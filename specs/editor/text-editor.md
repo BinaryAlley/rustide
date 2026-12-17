@@ -1,9 +1,11 @@
 # Text editor
 
-Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured, editor zoom 90%
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured, editor zoom 90% (100% in some
+fourth-round captures)
 Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from three more captures, a
 capture of Rustide itself and the operator's review of Rustide's first editor (marked **operator**); revised by a third
-agent session, 2026-12-17, from two more captures and the operator's feedback on column carets and zoom
+agent session, 2026-12-17, from two more captures and the operator's feedback on column carets and zoom; revised by a
+fourth agent session, 2026-12-18, from the operator's answers to open questions 1 to 27 and sixteen more captures
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text (page dated 2026-10-08, multi-caret
 selection); https://devblogs.microsoft.com/visualstudio/?p=183943 ("Improving your productivity in the Visual Studio
@@ -57,9 +59,19 @@ and Ctrl+Shift+drag make no rectangular selection in Rustide, and Shift+Alt+arro
 shorter lines instead of in the caret's column. The same round records operator decisions on the zoom box
 (EDITOR-042, EDITOR-044) and answers question 26. Measurements are in the table under "Column carets compared".
 
-**Zoom note.** Both captures show the editor at 90% zoom (the zoom box reads "90 %"). The editor's text and its left
-margins scale with the zoom; the bottom bar may too (question 1). Sizes below are measured at 90% and also given at
-100% by dividing by 0.9, marked "about"; the 100% values are inferred until a capture at 100% zoom confirms them.
+**Fourth round.** The operator answered open questions 1 to 27 and made sixteen more captures of the product, all
+cropped to one part of the window: the Fonts and Colors options page, the zoom box's list, change marks, a block whose
+opening brace ends its declaration line, the preview tooltip of a collapsed region, a collapsed method and a collapsed
+class, a selection over six lines with the editor focused and unfocused, the menus of the indentation and line ending
+items, the prompt shown when closing a changed document, the window shown while Ctrl+Tab is held, collapsed `#region`
+blocks with and without a name, a conditional compilation block, and the navigation bar after Ctrl+Alt+Up or Down. Some
+of them are at 90% zoom (line pitch 15.3 px) and some at 100% (line pitch 17 px); each measurement says which.
+Measurements are in the table under "Fourth round".
+
+**Zoom note.** The first two captures show the editor at 90% zoom (the zoom box reads "90 %"). The editor's text and
+its left margins scale with the zoom; the bottom bar does not (EDITOR-041). Sizes below are measured at 90% and also
+given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at 100% zoom confirm the character pitch
+(7.6 px) and the line pitch (17 px); the other 100% values are still inferred.
 
 ## Requirements
 
@@ -94,10 +106,22 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
 - **EDITOR-007** — When change tracking is on, a vertical yellow mark in the selection margin shows lines changed
   since the file was last saved; when the file is saved the marks of those lines turn green (public documentation:
   options page, "Track changes"). In the capture the mark column is 5 px wide at 90% (about 6 px at 100%), its right
-  side 2 px left of the outlining margin's glyphs, as tall as the line (THEMEDARK-059).
-- **EDITOR-008** — A collapsed region that contains changed lines shows a hollow mark on its one visible line: a 1 px
-  yellow outline of the same 5 × line-height box (capture; that the outline stands for changes hidden inside the
-  region is inferred).
+  side 2 px left of the outlining margin's glyphs, as tall as the line (THEMEDARK-059). *Revised (fourth round):* the
+  operator could not make the product show the marks on purpose: after editing, only the tab's "*" appeared, and
+  turning the editor's change tracking option off and on only hid and showed one blue mark in the vertical scroll bar,
+  beside lines other than the one being edited (operator, 2026-12-17; capture). That capture shows, in the same 5 px
+  column of the selection margin, a different kind of mark beside three lines some way below the caret's line: a
+  solid blue bar (#0078D4) crossed by thin dark diagonal stripes about 7 px apart, with a matching striped mark at
+  the left side of the vertical scroll bar (capture). What the striped blue marks stand for is not known, and Rustide
+  does not draw them until question 4 is answered.
+- **EDITOR-008** — Changed lines are marked with a hollow box: a 1 px yellow outline (#D0B132 at 100% zoom) of a box
+  5 px wide in the change mark column, drawn around a whole run of consecutive changed lines as one box, with no line
+  between the rows of the run; a collapsed row counts as one row of the run (capture, fourth round: one outline beside
+  five rows the operator had just typed, two of them collapsed `#region` rows, and one beside at least seven rows (its
+  top is cut off) holding a just-typed conditional compilation block, neither saved yet; that the outline stands for
+  unsaved changes is inferred). The first round's hollow mark on a collapsed region's row is the same mark, around a
+  run of one row. *Revised:* the earlier text read the outline as a sign of changes hidden inside a collapsed region;
+  the fourth round shows it beside ordinary lines too. How the marks look after saving is open (question 4).
 - **EDITOR-009** — Clicking in the selection margin (between the line numbers and the text) selects that whole line;
   dragging there selects consecutive lines (public documentation: options page, "Selection margin").
 
@@ -127,7 +151,9 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   documentation: the region "appears under a caret sign", and selecting it expands the region). Double-clicking a
   line in the region's span on the outlining margin collapses the region (public documentation).
 - **EDITOR-015** — Hovering over the outlining margin highlights the region under the pointer (public documentation;
-  its look is open, question 7).
+  its look is open, question 7). *Revised (operator, 2026-12-17):* hovering changes nothing in the margin or in the
+  text: no highlight of the region's line, glyph or text. The only effect of hovering is the preview tooltip of a
+  collapsed region (EDITOR-018).
 
 ### Collapsed regions
 
@@ -136,11 +162,48 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   cells, and its text is drawn in a uniform gray instead of the usual colors. In the captures the replacement text is
   the start of the region's first line followed by " ..." (capture). For code blocks the replacement text is chosen by
   the language and is open (question 8). For a `#region` the replacement text is the region's name (EDITOR-089).
+  *Revised (fourth round):* the first round's collapsed region was a `#region` whose name is a long row of "="
+  signs around a word, so its box held the region's name, not the start of a line followed by " ..." (capture,
+  first round, looked at again). There are two forms:
+  - A region over a block or a multi-line construct (a type, a member, a multi-line statement, EDITOR-013 and
+    EDITOR-088) keeps its first line's text in its usual colors, and right after that line's last character, with
+    no space, shows a box holding "..." (three periods) in gray. The rest of the region, from the end of its first
+    line through its last line, is hidden behind the box (capture, fourth round: a collapsed method shows its whole
+    declaration line, which ends with its parameter list, then the box; a collapsed class shows its declaration line,
+    then the box; neither shows its braces). At 100% zoom the box is 25 px wide (three character cells and 1 px more
+    on each side) and as tall as the line, 17 px, with a 1 px #808080 border; the periods sit on the baseline, in a
+    dim gray (capture).
+  - A `#region` (EDITOR-089) shows only its box, holding the region's name, with nothing before it on the row.
+  A multi-line documentation comment collapses like a block, keeping its first line and showing the "..." box
+  (inferred; not captured).
 - **EDITOR-017** — The whole row of a collapsed region, from the text area's left edge to the vertical scroll bar, has
   a fill slightly lighter than the editor background (THEMEDARK-058) (capture, both captures).
 - **EDITOR-018** — Hovering over a collapsed region's box shows the hidden text in a tooltip (public documentation).
+  *Revised (fourth round):* hovering over a collapsed region shows a preview tooltip (operator, 2026-12-17: also
+  when hovering in the outlining margin beside it; capture). The tooltip holds the region's whole text, every line
+  of it from the region's first line through its last (for a `#region`, from the `#region` line through the
+  `#endregion` line), with the same syntax colors as in the editor, in the editor's monospaced font but smaller: a
+  line pitch of 12.75 px while the editor, at 100% zoom, has 17 px (capture). It is a box with a #2E2E2E fill and a
+  1 px border (#424242 on the left and top, #3A3A3A on the right and bottom), with the text 8 px from its left
+  border and 7 px from its top and bottom borders; it is as wide as its longest line needs, ending 12 px past it. It
+  opens below the collapsed row, its top 11 px below the row's bottom, its left edge near the pointer (capture; that
+  it follows the pointer's x is inferred), and closes when the pointer leaves the box or the glyph (inferred).
+  Whether hovering beside an expanded region shows a preview is not known; Rustide shows none there (inferred). A
+  region with more lines than fit on the screen shows as many as fit (inferred).
 - **EDITOR-019** — Copying or cutting a collapsed region copies all its text; pasting gives the text with its regions
   expanded (public documentation). Undo and redo also undo and redo collapsing and expanding (public documentation).
+- **EDITOR-123** — **Editing at a collapsed row** (operator, 2026-12-17, answering question 6): typing a character
+  with the caret on a collapsed row expands the region and inserts the character at the caret (operator: a space).
+  Backspace with the caret right after the "..." box deletes everything the box stands for, so only the text before
+  the box stays on the row (operator); the box counts as one unit for Backspace. Delete removes only a line break,
+  not the hidden text (operator). Which line break that is depends on where the caret was, which the answer does not
+  say: with the caret just before the box it would be the line break the hidden text starts with, and with the caret
+  after the box the one that ends the region's last line; in both cases Delete removes the single next character of
+  the text, as it does anywhere else (inferred; question 6). The caret stands either before the box or after it,
+  never inside it: Left and Right step over the box as one character (inferred). Whether Backspace and Delete expand
+  the region first, as typing does, is open (question 6); until it is answered, Backspace that deletes the box leaves
+  nothing to expand, and Delete expands the region before deleting (inferred). All of these are one undo step each,
+  and undo brings back the deleted text expanded (inferred).
 
 ### Collapsing keeps the view still
 
@@ -166,11 +229,22 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   `#region` on its line, trimmed) in the collapsed box of EDITOR-016, at the column of the `#` (inferred from public
   documentation: the C++ reference says the region's optional name is shown in the code editor, and a Microsoft blog
   says C# shows it on the collapsed line without repeating it; question 18). A `#region` without a name shows
-  `#region` in the box (inferred).
+  `#region` in the box (inferred). *Confirmed (operator, 2026-12-17; capture, fourth round):* a collapsed `#region`
+  with a name shows only the name in the box, and one without a name shows `#region`; in both the box's left border
+  is at the column where the `#region` line's text starts, 2 px left of the first character, with nothing before it
+  on the row. At 100% zoom the box is as tall as the line (17 px) and as wide as its text's character cells plus
+  about 1 px on each side; the border is #808080 and the text a uniform gray (capture: names of 4 and of about 165
+  characters).
 - **EDITOR-090** — A conditional compilation block, from an `#if` line through its matching `#endif` line, is a
   collapsible region with its glyph on the `#if` line (operator). The collapsed line shows the start of the `#if`
   line followed by " ..." in the box, like other regions (inferred). Whether each `#elif` and `#else` branch is also a
-  region of its own is open (question 19); until it is answered, the block is one region.
+  region of its own is open (question 19); until it is answered, the block is one region. *Contradiction (fourth
+  round):* the product makes no region of a conditional compilation block: beside an `#if`, `#elif`, `#endif` block
+  the outlining margin shows no glyph on any of the three lines (operator, 2026-12-17: "they don't seem to be
+  collapsible"; capture: a block whose branches hold only blank lines). This requirement is the operator's own
+  decision, which stands even where the product differs, so Rustide keeps it until the operator says otherwise
+  (question 31). Until then the collapsed line follows the code block form of EDITOR-016 (the `#if` line's text, then
+  the "..." box) instead of the " ..." text above (inferred).
 - **EDITOR-091** — Preprocessor regions nest with each other and with brace regions as their lines say: a `#region`
   inside a class body is drawn inside the class's region line in the outlining margin, and a class inside a `#region`
   inside the region's line (inferred). C# does not allow a `#region` block to overlap an `#if` block (public
@@ -191,7 +265,8 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   even when its parameter list continues over more lines); for a parenthesized list, the first line of the statement
   or declaration that holds the list. The guide's x is that line's first non-blank character's column, on the
   vertical stroke of an opening brace placed at that column: 2 px right of the character cell's left edge at 90%
-  (about 2 px at 100%; a third of a character width) (capture: guides of nested blocks at columns 0, 4 and 8 with
+  and 3 px at 100% (a third of a character width, rounded to whole pixels; capture, fourth round at 100%: the guide
+  of column 4 on the vertical stroke of a `{` at column 4) (capture: guides of nested blocks at columns 0, 4 and 8 with
   four-space indentation; second round: a method body's guide at the method's column 4, although the line before its
   `{` is indented to column 8). *Revised:* Rustide's first editor places a block's guide at the indentation of the line
   just before the `{`, which puts the body guide of a method with a multi-line parameter list one level too deep,
@@ -204,14 +279,22 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   parameter list there are two guides at the same column: one beside the parameter lines, ending on the line with
   the closing parenthesis, and one beside the body; the line holding the `{` has no guide (capture, second round, in
   both the product and Rustide). Guides are drawn through blank lines, collapsed rows and reference hint rows alike
-  (capture).
+  (capture). *Confirmed (fourth round):* when the opening brace ends the declaration line itself (`... ) {`), the
+  body's guide starts at the top of the line right after the declaration line, at the declaration's column, and ends
+  at the bottom of the line before the closing brace's line, the same rule (capture: a method at column 4 whose `{`
+  ends its declaration line; the guide runs from the first body line through the last, and the closing brace's line
+  has none).
 - **EDITOR-023** — Guide lines are 1 px wide and drawn in a mid gray (THEMEDARK-054) as dashes: one period is 6 px at
   100%, 4 px drawn and 2 px blank; at 90% the period is 5.4 px with about two thirds drawn, the dash ends blended into
   the background (capture, second round: the product at 90% measures 27 px for five periods, covering 0.67 of the
   length; Rustide at 100% draws exactly 4 px on, 2 px off in the same #676767). Each guide's pattern starts with a dash
   at its own top and runs on continuously, regardless of line boundaries; two guides at the same column, such as the
   parameter list's and the body's (EDITOR-022), each start their own pattern (capture: the body guide's dashes are
-  about half a period out of step with the parameter list guide's above it).
+  about half a period out of step with the parameter list guide's above it). *Measured at 100% (fourth round):* each
+  6 px period of the product's guide is 3 px at #717171, 1 px at about half strength (#484848), 1 px of background
+  and 1 px at half strength, so a dash covers 4 px with its ends on half pixels. The dash color at 100% is #717171;
+  the #676767 measured at 90% is that color drawn 0.9 px wide (inferred: #1E1E1E plus 0.9 of the difference to
+  #717171 gives #676767). THEMEDARK-054 should be checked against this (capture).
 - **EDITOR-024** — Guide lines are drawn over the caret line's highlight box and over the selection, blended with the
   selection color (capture).
 - **EDITOR-025** — Guide lines take no room: text is not shifted by them (capture).
@@ -238,14 +321,21 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
 - **EDITOR-026** — Text is drawn in a monospaced font. Visual Studio 2022's default editor font is Cascadia Mono
   (public documentation: product blog); Rustide bundles Cascadia Mono (AGENTS.md rule 18). In the captures the
   character pitch is 6.85 px at 90% (about 7.6 px at 100%), and the line pitch is 15.3 px at 90% (about 17 px at 100%)
-  (capture: 36 lines in 551 px). The font size the operator uses is open (question 2).
+  (capture: 36 lines in 551 px). The font size the operator uses is open (question 2). *Answered (operator,
+  2026-12-17; capture of the Fonts and Colors options page with settings shown for the text editor):* the editor font
+  is Cascadia Mono at size 10, so Rustide's default editor font is Cascadia Mono 10 pt. At 100% zoom the product's
+  character pitch is 7.6 px and its line pitch 17 px (capture, fourth round: an 85-character line 646 px long, and
+  rows 17 px apart); why the pitch is a little narrower than Cascadia Mono's advance at 10 pt and 96 dpi (about
+  7.8 px) is not known, and the line pitch includes spacing beyond the font's own height (inferred).
 - **EDITOR-027** — Text without any coloring is near-white (THEMEDARK-050) on the editor background (THEMEDARK-046).
   Syntax coloring is out of scope here.
 - **EDITOR-028** — The first line starts directly below the navigation bar, with no padding above it; the first
   character cell starts at the text area's left edge (capture).
 - **EDITOR-029** — The view can be scrolled so that the last line is above the bottom of the view (capture: the last
   line of the file shows with empty editor below it while earlier lines are scrolled out at the top; how far past the
-  end is open, question 9).
+  end is open, question 9). *Answered (operator, 2026-12-17):* the view scrolls down until the last line is the first
+  line at the top of the view, with only empty editor below it, and no further. With collapsed regions, the last
+  line means the last visible row (inferred).
 - **EDITOR-030** — Tabs are shown at the tab size, 4 columns by default; indentation is 4 columns by default (public
   documentation). The captured file is indented with four spaces per level (capture).
 
@@ -260,14 +350,20 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   without such a setting, 530 ms (inferred). Every caret movement, edit, click or selection change shows the caret at
   once and restarts the blink cycle, so the caret stays solid while the user types or moves it and starts blinking
   again one interval after the last action (inferred). With several carets (EDITOR-096) they blink together. When the
-  editor loses focus the caret is hidden (inferred). Blinking changes only the caret: it causes no other repainting or
+  editor loses focus the caret is hidden (inferred; capture, fourth round: after a click into Solution Explorer the
+  editor draws no caret at the end of its selection). Blinking changes only the caret: it causes no other repainting or
   work (AGENTS.md rule 46).
 
 ### Mouse pointer
 
 - **EDITOR-092** — Over the text area the mouse pointer is the text-selection I-beam (operator: "cursor needs to be the
   beam one over the editor"). Over the margins, the scroll bars, the bottom bar and the navigation bar it is the normal
-  arrow (inferred; whether the line number and selection margins show a different arrow is open, question 20). Over a
+  arrow (inferred; whether the line number and selection margins show a different arrow is open, question 20).
+  *Revised (operator, 2026-12-17):* over the line number margin and the selection margin the pointer is an arrow
+  pointing to the right instead of the normal arrow; it tells the user that a click there selects lines (EDITOR-009)
+  (operator; that it is the normal arrow mirrored, pointing up and to the right, is inferred, since pointers do not
+  show in captures). Rustide draws its own pointer image for it where the operating system has none (AGENTS.md rule
+  16). Over the indicator margin and the outlining margin it stays the normal arrow (inferred). Over a
   collapsed region's box the pointer is the normal arrow, since the box is one unit (inferred). During a drag
   selection started in the text the pointer stays the I-beam (inferred).
 - **EDITOR-032** — The caret's line is marked with a box around the line, without a fill: a 2 px border at top and
@@ -283,6 +379,16 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   full line height; text keeps its own colors on it (capture). The fill of a line ends at the last selected character
   (capture, single-line selection). How a selection that spans line ends looks, and the unfocused selection color,
   are open (question 10). A column rectangle's fill also covers the empty space past line ends (EDITOR-104).
+  *Answered (capture, fourth round, at 100% zoom):* a selection over several lines is filled line by line, and the
+  fill does not run to the right edge of the view. On the first line it starts at the selection's start; on every
+  later line it starts at the text area's left edge (column 0, including the indentation). On each line whose line
+  ending is selected, the fill runs to one character cell past the line's last character, the cell standing for the
+  line ending; an empty line inside the selection shows just that one cell (8 px at 100%). On the last line the fill
+  ends at the caret. A line longer than the view is filled to the view's edge. So the fill's right edge is ragged,
+  following each line's length (capture: a selection from a word in the middle of one line to the middle of a line
+  five lines below, over lines of different lengths and one empty line). The fill is #264F78 while the editor has
+  focus. When the editor loses focus (here, a click into Solution Explorer), the selection keeps the same shape and
+  turns a neutral gray, #343434, and the caret is no longer drawn (capture).
 - **EDITOR-035** — The selection is drawn over the caret line's area and under the text; structure guides show through
   it (EDITOR-024) (capture).
 
@@ -296,7 +402,10 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061).
 - **EDITOR-038** — The vertical scroll bar also shows a mark for each changed line or collapsed region holding
   changes: a small yellow mark at the bar's left side, hollow like EDITOR-008 in the capture (capture). Other marks
-  (errors, breakpoints, find results) are out of scope.
+  (errors, breakpoints, find results) are out of scope. *Note (fourth round):* when the operator edited lines on
+  purpose, no mark appeared in the scroll bar; the only scroll bar mark seen was a striped blue one, 6 px wide at the
+  bar's left side, at the height of the striped blue margin marks of EDITOR-007, which the change tracking option
+  hides and shows (operator, 2026-12-17; capture). When the bar shows marks for changed lines is open (question 4).
 - **EDITOR-039** — The horizontal scroll bar sits in the bottom bar (EDITOR-041), between the bottom bar's left items
   and the caret position: a left triangle, a thumb 9 px tall in the same gray as the vertical thumb, and a right
   triangle (capture).
@@ -309,7 +418,10 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   across the full width of the well. From left to right it holds: the zoom box (EDITOR-042), then the file health
   indicator (EDITOR-045), a 1 px vertical separator, a code cleanup button, the horizontal scroll bar (EDITOR-039),
   the caret position (EDITOR-046), and two boxed items for indentation and line endings (EDITOR-047, EDITOR-048)
-  (capture). The capture also shows a third-party glyph right after the zoom box; Rustide omits it.
+  (capture). The capture also shows a third-party glyph right after the zoom box; Rustide omits it. *Revised
+  (operator, 2026-12-17; capture, fourth round):* the bottom bar does not scale with the zoom: its height, its items
+  and their text keep the same size at every zoom (measured alike at 90% and at 100%: the bar 17 px tall, capitals
+  8 px tall; and the zoom box 60 px wide at 212%).
 - **EDITOR-042** — The zoom box is a 60 px wide editable drop-down at the bar's left end, with a 1 px border and a fill
   lighter than the bar (THEMEDARK-060). It shows the current zoom as a number, a space and "%" (for example "90 %"),
   2 px from its left edge, and a small downward arrow 2 px from its right edge (capture). The user can type a zoom
@@ -322,12 +434,21 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   current zoom again in its usual form ("90 %") (operator for the unchanged zoom; what the box shows is inferred).
   After Enter or Esc, keyboard focus returns to the editor's text; leaving the box any other way (clicking elsewhere)
   acts like Esc (inferred). A value applied from the box is shown in the usual form ("150" becomes "150 %") (inferred).
+  *Answered (capture, fourth round):* the list holds seven values, from top to bottom "20 %", "50 %", "70 %",
+  "100 %", "150 %", "200 %" and "400 %", and opens upward from the box, as wide as the box (60 px), its bottom border
+  directly on the box's top edge. The list has a #2E2E2E fill and a 1 px #424242 border; each value takes a 17 px
+  row, its text 8 px from the list's left border, in near-white. While the list is open the box is drawn with a
+  darker fill (#1F1F1F) and a lighter border (#707070), and its text is selected (a #006CBF fill under white
+  text), ready to be typed over. The box may show a zoom that is not in the list (the capture shows "212 %"); then
+  no list value is marked. Choosing a value applies it at once and closes the list (inferred). How the value under
+  the pointer is marked was not captured; Rustide marks it as its other drop-down lists do (inferred).
 - **EDITOR-043** — Zoom scales the editor's text, line height and left margins together (capture: all of them at 90%;
-  inferred as a rule). Zoom belongs to each editor view: zooming one document does not zoom the others (public
-  documentation: product blog). The zoom of a newly opened document is 100% (inferred).
+  inferred as a rule). It does not scale the bottom bar (EDITOR-041). Zoom belongs to each editor view: zooming one
+  document does not zoom the others (public documentation: product blog). The zoom of a newly opened document is 100% (inferred).
 - **EDITOR-044** — Ctrl + mouse wheel zooms in (wheel away) and out (wheel toward the user) (public documentation;
   directions inferred). Ctrl+Shift+. zooms in and Ctrl+Shift+, zooms out (public documentation). The step between
-  levels and the smallest and largest zoom are open (question 3). *Revised (operator decision 2026-12-17):* the zoom
+  levels and the smallest and largest zoom are open (question 3; the zoom box's list is in EDITOR-042). *Revised
+  (operator decision 2026-12-17):* the zoom
   ranges from 20% to 400% (operator). Each Ctrl + mouse wheel step changes the zoom by 10 percentage points, up or
   down, and no longer steps through the zoom box's list (operator). The result is kept within 20 to 400: one step up
   from 395% gives 400%, and a step beyond either end does nothing (inferred). A step from a typed value that is not a
@@ -347,6 +468,31 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   for the other kinds (inferred). Public documentation lists, for Visual Studio 2022, the bar's possible items as
   Line/Col, Selections, Insert/Overwrite, Tab/Space and Line endings, which the user can turn off (options page, "Show
   editing context in the editor"). What clicking the indentation and line ending items does is open (question 11).
+  *Answered (capture, fourth round):* clicking either item opens a small menu: EDITOR-118 and EDITOR-119.
+- **EDITOR-118** — **Indentation menu**: clicking the indentation item ("SPC" or "TAB", EDITOR-047) opens a menu with
+  two items, "Spaces" and "Tabs", with a check mark before the one the document uses (capture, fourth round: "Spaces"
+  checked while the item reads "SPC"). Choosing the other item makes the document indent with it from then on: Tab
+  and Enter insert that kind of indentation (EDITOR-066, EDITOR-067), and the bottom bar item changes to "SPC" or
+  "TAB" (inferred). Whether choosing it also converts the indentation already in the file is open (question 33); until
+  it is answered, Rustide changes no text and the document is not marked changed (inferred). The choice belongs to
+  the open document and is not saved as a setting (inferred). Choosing the checked item, pressing Esc or clicking
+  elsewhere closes the menu and changes nothing (inferred).
+- **EDITOR-119** — **Line ending menu**: clicking the line ending item ("CRLF", "LF" or "CR", EDITOR-048) opens a menu
+  with three items, "CRLF", "LF" and "CR", in that order, with a check mark before the kind the document uses
+  (capture, fourth round: "LF" checked while the item reads "LF"). Choosing another kind makes Enter insert that
+  kind from then on, and the item shows it (inferred). Whether it also converts the line endings already in the file
+  is open (question 33); until it is answered, Rustide changes no text (inferred). Esc or a click elsewhere closes
+  the menu (inferred).
+- **EDITOR-120** — **How the two menus look** (capture, fourth round): each menu opens upward, above the bottom bar,
+  its bottom border 6 px above the bar's top (with its shadow between), its right edge 5 px left of the clicked
+  item's right edge. The menu has a #2E2E2E fill, a 1 px #424242 border, 2 px of
+  padding inside the border, and a soft dark shadow about 5 px wide along its right and bottom edges. Each item is
+  22 px tall; the label starts about 35 px from the menu's left border, in near-white (#FAFAFA); the check mark (a
+  light gray tick, #D6D6D6) sits about 12 px from the left border. The item under the pointer has a #3D3D3D fill and
+  a 1 px #707070 border across the menu's width; a checked item under the pointer also shows an 18 × 18 px square of
+  #333333 behind its check mark. The indentation menu is 130 px wide, the line ending menu 121 px (each about as
+  wide as its longest label needs plus the check column and padding, inferred). The items are commands with their
+  own ids, like every menu item (AGENTS.md rule 22).
 
 ### Keyboard: moving the caret
 
@@ -355,7 +501,11 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-049** — Left and Right move the caret one character; Up and Down move it one line, keeping its horizontal
   position as well as the line allows (keeping the position is inferred).
 - **EDITOR-050** — Home moves the caret to the start of the line and End to its end. Home first goes to the line's
-  first non-blank character, and a second Home goes to column 1 (inferred; question 12).
+  first non-blank character, and a second Home goes to column 1 (inferred; question 12). *Confirmed (operator,
+  2026-12-17):* with the caret in the middle of an indented line, the first Home moves it to the line's first
+  non-blank character and the second Home to the line's very start, the left edge. A third Home goes back to the
+  first non-blank character, and Home with the caret at the line's start also goes there (inferred). On a line
+  holding only blanks, Home goes to the line's start (inferred).
 - **EDITOR-051** — Ctrl+Left and Ctrl+Right move the caret to the previous and next word.
 - **EDITOR-052** — Page Up and Page Down move the caret and the view by one page.
 - **EDITOR-053** — Ctrl+Home and Ctrl+End move the caret to the start and the end of the document.
@@ -381,7 +531,9 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-063** — Shift+Alt with arrows, and Alt with a drag, make a column selection: one selection on each line
   of a rectangle of lines and columns. *Revised:* this is now in scope; EDITOR-103 and EDITOR-104 say how it works.
   *Revised (third round):* the rectangle keeps its columns on every line, also on lines too short to reach them
-  (EDITOR-116); the operator's feedback also names Ctrl+Shift+drag for it (EDITOR-104).
+  (EDITOR-116); the operator's feedback also names Ctrl+Shift+drag for it (EDITOR-104). *Revised (operator,
+  2026-12-17):* only Alt+drag and Shift+Alt+drag make the rectangle with the mouse; Ctrl+Shift+drag does not
+  (EDITOR-104).
 
 ### Keyboard: editing
 
@@ -400,12 +552,20 @@ All keys below are the documented defaults of the General profile (public docume
   (public documentation for the key; the multi-line behavior is inferred).
 - **EDITOR-069** — Ctrl+Z undoes the last edit; Alt+Backspace does the same. Ctrl+Y redoes; Ctrl+Shift+Z and
   Shift+Alt+Backspace do the same. Typing a run of characters undoes as one step (inferred; question 13). Undo restores
-  the selection the edit started from (inferred).
+  the selection the edit started from (inferred). *Revised (operator, 2026-12-17):* one undo step takes back a piece
+  of typing that is sometimes one word and sometimes several words, so neither "one character", "one word" nor "the
+  whole run" describes the product. What ends a piece is still open (question 13). Until it is answered, Rustide
+  ends an undo step of typing when the caret moves other than by typing, when a command other than typing runs, and
+  when a word is followed by a space, punctuation or Enter, so that each step takes back one word with what follows
+  it (inferred: the simplest rule that matches the "one word" cases).
 - **EDITOR-070** — Ctrl+X cuts and Ctrl+C copies the selection to the clipboard; Shift+Delete and Ctrl+Insert do the
   same. Ctrl+V pastes at the caret, replacing any selection; Shift+Insert does the same.
 - **EDITOR-071** — With nothing selected, Ctrl+X cuts and Ctrl+C copies the caret's whole line, including its line
   ending (public documentation: option "Cut or Copy the current line without selection", on by default (inferred)).
-  Pasting such a line inserts it as a whole line above the caret's line (inferred; question 14).
+  Pasting such a line inserts it as a whole line above the caret's line (inferred; question 14). *Confirmed (operator,
+  2026-12-17):* with the caret in the middle of another line, Ctrl+V puts the copied line above the caret's line,
+  whole, without splitting the caret's line. The caret stays at the same place in its own line, which moves down by
+  one (inferred).
 - **EDITOR-072** — Ctrl+L cuts the caret's line, and Ctrl+Shift+L deletes it.
 
 ### Multiple carets
@@ -424,14 +584,16 @@ submenu; its exact items are inferred from the command names).
   with a caret at its end (public documentation: "adds selections matching your current selection", one at a time).
   With an empty selection, the first press selects the word at the caret instead of adding anything (inferred).
   Matching is exact and case-sensitive (inferred). When no further occurrence exists, nothing is added and the main
-  window's status bar says so (inferred; AGENTS.md rule 30).
+  window's status bar says so (inferred; AGENTS.md rule 30). The view does not scroll to show an added selection that
+  is off screen: it stays where it is (operator, 2026-12-17).
 - **EDITOR-098** — **Skip Next Matching Caret** (Ctrl+Shift+Alt+.): moves the most recently added selection to the
   next occurrence, so an unwanted match can be skipped (public documentation: product blog, 2018; label inferred from
   the behavior).
 - **EDITOR-099** — **Insert Carets at All Matching** (Shift+Alt+;): adds a selection at every occurrence in the
   document of the selected text (public documentation: keyboard shortcuts page; the product blog of 2018 gives
   Ctrl+Shift+Alt+, for the same action, question 21). With an empty selection it first takes the word at the caret
-  (inferred).
+  (inferred). *Answered (operator, 2026-12-17):* only Shift+Alt+; does this, and it is the only key the product's
+  keyboard options list for the command; Ctrl+Shift+Alt+, is not bound to it, and Rustide does not bind it either.
 - **EDITOR-100** — With several carets, every editing action applies at each caret at once, as one undo step: typing,
   Backspace, Delete, Enter, Tab, the word deletions, and each caret movement of EDITOR-049 to EDITOR-053 with or
   without Shift (public documentation: "make the same edit in two or more places at the same time"; Ctrl+Shift+arrow
@@ -441,7 +603,12 @@ submenu; its exact items are inferred from the command names).
   order; any other paste inserts the whole clipboard at every caret (public documentation).
 - **EDITOR-102** — Esc removes every caret but the primary one (the first caret, or the last one added: question 22),
   and a second Esc clears its selection (EDITOR-058) (public documentation for Esc as "Selection cancel"; which caret
-  stays is inferred).
+  stays is inferred). *Answered (operator, 2026-12-17):* after carets were added with Ctrl+Alt+click or
+  Shift+Alt+., the caret that stays is the first one, the caret that was there before any was added. Which caret
+  stays after column carets (EDITOR-103, EDITOR-104) is not known: it may be the caret the rectangle grew from, or
+  the one drawn in red in the captures, where the movement ended (question 34). Until it is answered, Rustide keeps
+  the caret the rectangle grew from (the press point's line for a drag), so the rule is the same for every way of
+  adding carets (inferred).
 - **EDITOR-103** — **Column carets from the keyboard**: Shift+Alt+Up and Shift+Alt+Down extend the selection to a
   rectangle and give it one caret per line, in the caret's column (public documentation: in Visual Studio 2022 these
   keys and Shift+Alt+drag "select with multiple carets"; an option switches them back to box selection, which Rustide
@@ -458,7 +625,15 @@ submenu; its exact items are inferred from the command names).
   rectangle's left column, as EDITOR-116 says (inferred). Columns are display columns, with tabs counted at the tab
   size (EDITOR-030) (inferred). *Revised:* the earlier text put a shorter line's caret at the line's end, with an empty
   selection; Rustide built it so, the column was lost on shorter lines, and the operator marked it wrong. How the
-  carets are drawn: EDITOR-117.
+  carets are drawn: EDITOR-117. *Answered (operator, 2026-12-17):* in the operator's installation the option "Use box
+  selection" is off, and Shift+Alt+arrows make what the operator calls a box selection. This agrees with this
+  requirement and does not contradict it. The third round's captures, made in the same installation and so with the
+  option off (inferred), show both sides at once: the mouse rectangle is one solid box-shaped fill with a caret on
+  every line (EDITOR-104), and the Shift+Alt+arrow carets are four separately drawn carets in one column, the bottom
+  one in another color (EDITOR-117). So "box selection" in the operator's answer names the rectangle's look, and
+  "select with multiple carets" in the public documentation names how it is edited; both describe the behavior this
+  requirement gives, which is the one Rustide implements. What the product does with the option on was not observed
+  and stays out of scope.
 - **EDITOR-104** — **Column carets with the mouse**: Shift+Alt+drag and Alt+drag make the same rectangle as
   EDITOR-103, from the press point to the pointer (public documentation for Shift+Alt+drag; Alt+drag from the earlier
   key documentation of EDITOR-063). The bottom bar's caret position (EDITOR-046) shows the primary caret (inferred).
@@ -473,7 +648,9 @@ submenu; its exact items are inferred from the command names).
   (capture: a caret on all five lines at the right edge). The rectangle follows the pointer while the button is held;
   dragging past the view's edges scrolls as EDITOR-059 says (inferred). Alt+drag, Shift+Alt+drag and Ctrl+Shift+drag
   all make this rectangle (operator: "alt + mouse drag and ctrl+shift+mouse drag doesnt make a rectangular
-  selection"; Ctrl+Shift+drag is not in the public documentation, question 27).
+  selection"; Ctrl+Shift+drag is not in the public documentation, question 27). *Revised (operator, 2026-12-17):*
+  only Alt+drag and Shift+Alt+drag make this rectangle. Ctrl+Shift+drag makes no rectangle; the earlier feedback
+  meant Shift+Alt+drag. Rustide gives Ctrl+Shift+drag no column behavior.
 - **EDITOR-116** — **Carets past the end of a line**: a column caret (EDITOR-103, EDITOR-104) may stand in the empty
   space past the end of its line. There it is drawn exactly as on a long line, at the x of its column, with nothing
   between the line's last character and the caret (capture, third round: on two lines that end 8 and 14 columns before
@@ -505,7 +682,11 @@ submenu; its exact items are inferred from the command names).
   the line where the drag or the Shift+Alt+Up or Down movement ended, in a dark red, and the other carets in a dark
   blue, about 2 px wide (capture; which caret counts as primary is inferred from where each movement must have ended,
   question 22; whether those colors are the product's defaults is open, question 29). Until question 29 is answered,
-  Rustide draws every caret in the caret color of EDITOR-031, all blinking together (EDITOR-093).
+  Rustide draws every caret in the caret color of EDITOR-031, all blinking together (EDITOR-093). *Note (fourth
+  round):* the answer to question 22 says that Esc keeps the first caret, while the red caret here is on the line
+  where the movement ended, not on the first caret's line; so the red caret may not be the one Esc keeps. Which
+  caret counts as primary for column carets (the bright line number, the caret position of EDITOR-046 and Esc) is
+  open (question 34); until then Rustide treats the caret the rectangle grew from as primary (EDITOR-102).
 
 ### Line and selection commands
 
@@ -527,7 +708,11 @@ submenu; its exact items are inferred from the command names).
   behavior inferred). Rustide takes the units from the syntax tree (inferred).
 - **EDITOR-109** — **Make Uppercase** (Ctrl+Shift+U) and **Make Lowercase** (Ctrl+U) change the case of the selected
   text and keep it selected (public documentation for the keys; behavior inferred). With nothing selected, what they
-  change is open (question 24).
+  change is open (question 24). *Answered (operator, 2026-12-17):* with nothing selected, Ctrl+U makes the character
+  right after the caret lowercase and moves the caret one character to the right, past it; Ctrl+Shift+U does the
+  same, making it uppercase. Pressed again and again, they change one character after another. A character with no
+  case (a digit, a space, punctuation) is passed over the same way, unchanged (inferred). At the end of a line
+  nothing changes and the caret stays (inferred). With several carets, each caret does this (inferred).
 - **EDITOR-110** — **Comment Selection** (Ctrl+K, Ctrl+C) puts a line comment marker at the start of every line the
   selection touches (or the caret's line), all at the smallest indentation among those lines; **Uncomment Selection**
   (Ctrl+K, Ctrl+U) removes one marker from each of those lines; **Toggle Line Comment** (Ctrl+/, and Ctrl+K, Ctrl+/)
@@ -546,7 +731,19 @@ submenu; its exact items are inferred from the command names).
 - **EDITOR-115** — The product binds no Text Editor command to Ctrl+Alt+Up, Ctrl+Alt+Left or Ctrl+Alt+Right; its
   global Ctrl+Alt+Down opens the tab list (EDITOR-084). Alt+Left and Alt+Right are bound to navigating back and
   forward and to word completion, which come with later features (public documentation). Rustide binds nothing new to
-  these keys until the operator says what "Ctrl+Alt+Arrows" should do (question 25).
+  these keys until the operator says what "Ctrl+Alt+Arrows" should do (question 25). *Answered (operator,
+  2026-12-17; capture, fourth round):* in the operator's installation, Ctrl+Alt+Up and Ctrl+Alt+Down, pressed in the
+  editor, move the keyboard focus out of the text into the navigation bar (DOCWELL-020), onto its first box, the
+  project box. The capture shows that box focused: its fill a lighter gray (#3D3D3D), a dotted 1 px focus rectangle
+  (#9B9B9B dots) just inside its edges around the glyph and the name, and its tooltip open below it, on a light
+  background (#F1F2F7), naming the box and Ctrl+F2 as its shortcut, with one sentence of help under it. The answer
+  asks for the same in Rustide: Ctrl+Alt+Up and Ctrl+Alt+Down, while the editor has focus, run the same command as
+  Ctrl+F2 (move focus to the navigation bar's project box). Since the navigation bar comes later (DOCWELL-020), until
+  it exists these keys do nothing in the editor, and the command reports that the bar is not available (AGENTS.md
+  rule 30). *Contradiction:* this differs from EDITOR-084 and DOCWELL-016, where Ctrl+Alt+Down opens the list of open
+  documents (public documentation). The capture does not show which of the two keys was pressed or whether the list
+  opened as well; question 32 asks. Until it is answered, inside the editor Ctrl+Alt+Down follows this answer, and
+  everywhere else it still opens the list (inferred).
 
 ### Outlining commands
 
@@ -561,7 +758,11 @@ These are in the **Edit > Outlining** menu (public documentation).
 - **EDITOR-076** — **Stop Outlining** (Ctrl+M, Ctrl+P) removes all regions from the document: every region expands and
   the expander glyphs disappear. **Start Automatic Outlining** in the same menu turns them back on.
 - **EDITOR-077** — A chord such as Ctrl+M, Ctrl+M is two key presses in a row; after the first, the editor waits for
-  the second (how the waiting state is shown is open, question 15).
+  the second (how the waiting state is shown is open, question 15). *Partly answered (operator, 2026-12-17):* after
+  the first key of a chord, the main window's status bar shows a sign that the second key is awaited. Its text and
+  look were not captured and are open (question 15). Until then Rustide shows, in its own words, the first key
+  pressed and that it waits for the next one, at the status bar's left (inferred), and clears it when the chord ends,
+  whether it completed, was cancelled with Esc, or the second key matched nothing (inferred).
 
 ### Zoom commands
 
@@ -578,9 +779,51 @@ These are in the **Edit > Outlining** menu (public documentation).
 - **EDITOR-081** — **Close** (Ctrl+F4) closes the active document. (Ctrl+W does the same in the General profile, but
   not in the Visual C# profile, public documentation; Rustide binds Ctrl+F4 (inferred) and the operator decides about
   Ctrl+W.) Closing a document with unsaved changes asks whether to save (inferred; the prompt is open, question 16).
+  *Answered (capture, fourth round):* the prompt is EDITOR-121.
+- **EDITOR-121** — **Save prompt**: closing a document with unsaved changes opens a modal dialog (capture, fourth
+  round). From top to bottom: a title bar holding the application's name (Rustide shows "Rustide") and a close button
+  at its right; a one-line question asking whether to save the changes to the items listed below (Rustide words it
+  itself, AGENTS.md rule 15, for example "Do you want to save the changes to these items?"); a list box with one row
+  per changed document, its file name followed by "*"; and, at the bottom right, three buttons, "Save", "Don't Save"
+  and "Cancel". "Save" is the default button, drawn with a light border (capture), so Enter saves (inferred). Save
+  saves the listed documents and then closes; Don't Save closes without saving; Cancel, Esc and the title bar's close
+  button close the dialog and leave the document open, changed (inferred). A document that has never been saved
+  asks for a file name first when Save is chosen (inferred). When several changed documents are closed at once (for
+  example by closing the main window), the list shows them all (inferred from the list box). Sizes (capture): the
+  dialog is 336 px wide and 292 px tall with a 30 px title bar (drawn light, #FFFFFF, by the operating system in the
+  capture); the body is #242424; the question's text starts 21 px from the dialog's left edge and its capitals' tops
+  are 24 px below the title bar; the list box (1 px #424242 border, the same fill) is 294 px wide and 157 px tall,
+  6 px under the question, its rows' text 7 px from its left border; the buttons are 80 × 24 px with 10 px between them, the right
+  one ending at the list box's right edge, 20 px above the dialog's bottom; "Save" has a #333333 fill and a 1 px
+  #999999 border, the other two a #3D3D3D fill and no visible border. Text is near-white (#FAFAFA).
 - **EDITOR-082** — Ctrl+Tab and Ctrl+Shift+Tab switch to the next and previous document in the order they were last
   used, with a navigator list while Ctrl is held (public documentation names these "nav" commands; the list's look is
   open, question 17). Ctrl+F6 and Ctrl+Shift+F6 switch to the next and previous document window directly.
+  *Answered (capture, fourth round):* the navigator is EDITOR-122.
+- **EDITOR-122** — **Navigator**: while Ctrl is held after Ctrl+Tab or Ctrl+Shift+Tab, a window shows the open tool
+  windows and documents (capture, fourth round). Its parts, from top to bottom:
+  - a header for the selected item: its 16 px glyph and its name in bold, larger UI text, and under them a short
+    description of its kind (for a document, the kind of file, such as a C# file; Rustide words it itself);
+  - two columns, each under a bold heading: "Active Tool Windows" on the left, listing the open tool windows, each
+    with its glyph, and "Active Files" on the right, listing the open documents, each with its file type glyph and
+    file name, the most recently used first, so the document being left is the first row and the one Ctrl+Tab moves
+    to is the second (capture: the second row selected after one Ctrl+Tab; the order is from the public
+    documentation's "in the order they were last used"). Names too long for their column end with "..." (capture);
+  - a footer with the selected item's full path, shortened in the middle with "..." when it is too long (capture:
+    the drive, then "...", then the last folders and the file name).
+
+  The selected row has a violet fill (#7160E8) across its column, 20 px tall, with its text in white; other rows are
+  near-white on the window's fill. Each further Tab moves the selection one row down, and Shift+Tab one row up,
+  through the files column (inferred); the arrow keys move it within and between the columns, and a click selects a
+  row (inferred). Releasing Ctrl activates the selected item and closes the window; Esc closes it and keeps the
+  current document (inferred). Sizes (capture): the window is 389 px wide and 353 px tall with this content,
+  #1F1F1F fill, a 1 px #3D3D3D border and a soft shadow about 5 px wide along its right and bottom edges; content
+  starts 15 px from the left border; the header's name is 12 px below the top border; the column headings are about
+  65 px from the top; rows are 21 px apart; in the left column the glyphs start 16 px and the names 37 px from the
+  left border; the right column's glyphs start 199 px and its names 222 px from the left border; the selected row
+  spans 198 px to 376 px from the left border; the path's text is 327 px from the top. Where the window appears on
+  screen was not captured; Rustide centers it on the main window (inferred). Rustide's tool windows and documents
+  use their own glyphs (AGENTS.md rule 16).
 - **EDITOR-083** — Ctrl+Alt+Page Down and Ctrl+Alt+Page Up activate the next and previous tab in tab order (public
   documentation).
 - **EDITOR-084** — Ctrl+Alt+Down opens the list of open documents (DOCWELL-016).
@@ -611,19 +854,19 @@ minus the x of the document well's left border.
 | Region line | 1 px, #545454 (#5B5B5B where two overlap); end tick 4 px | 1 px; tick 4 px | pixel columns |
 | Gap between region line and a glyph | 3 px above and below | 3 px | pixel column |
 | Text area left edge | offset 123 | 137 | collapsed-row fill, selection, current line box |
-| Character pitch | 6.85 px (6.83–6.86 over lines of 143 and 172 characters) | 7.6 px | glyph extents |
-| Line pitch | 15.3 px (36 lines in 551 px) | 17 px | line number rows |
-| Structure guide | 1 px; #676767 dashes; period 5.4 px, about 3.5 px drawn | period 6 px: 4 px dash, 2 px gap | pixel column |
-| Guide offset from the character cell | 2 px | 2 px | guides at columns 0, 4, 8 |
+| Character pitch | 6.85 px (6.83–6.86 over lines of 143 and 172 characters) | 7.6 px (measured at 100%, fourth round) | glyph extents |
+| Line pitch | 15.3 px (36 lines in 551 px) | 17 px (measured at 100%, fourth round) | line number rows |
+| Structure guide | 1 px; #676767 dashes; period 5.4 px, about 3.5 px drawn | measured at 100%, fourth round: period 6 px: 3 px #717171, 1 px #484848, 1 px gap, 1 px #484848 | pixel column |
+| Guide offset from the character cell | 2 px | 3 px (measured at 100%, fourth round) | guides at columns 0, 4, 8; at 100% a guide on a `{` stroke |
 | Current line box | 15 px tall; top and bottom 2 px (#3D3D3D, #464646); left 1 px #414141 | 2 px border #464646 | pixel rows and columns |
 | Caret | 2 columns: #959595 to #A4A4A4 and #4D4D4D; line height | about 1 px | pixel columns |
-| Selection | fill #264F78; last row darker #213040 | — | pixel columns |
+| Selection | fill #264F78; last row darker #213040 | fourth round: focused #264F78, unfocused #343434, no darker row | pixel columns |
 | Collapsed row | fill #232323 from the text area to the scroll bar; box border #747474 (#7F7F7F corners); text brightest #808080 | — | pixel rows |
-| Hollow change mark | 1 px outline #BA9F30 (corners #CDAE31), 5 × 15 px | — | pixel rows |
+| Hollow change mark | 1 px outline #BA9F30 (corners #CDAE31), 5 × 15 px | fourth round: 1 px outline #D0B132, 5 px wide, around a run of rows | pixel rows |
 | Plain text | brightest #D9D9D9 | — | glyph samples |
 | Vertical scroll bar | about 20 px wide; thumb 11 px wide #4D4D4D; track #2E2E2E; arrows #999999, 5 px tall | same (inferred) | pixel rows and columns |
 | Caret mark in scroll bar | 2 px tall, full bar width, #DCDCDC | — | pixel column |
-| Bottom bar | 17 px tall, fill #2E2E2E, followed by the well's 1 px bottom border | question 1 | pixel column |
+| Bottom bar | 17 px tall, fill #2E2E2E, followed by the well's 1 px bottom border | 17 px tall, measured at 100% (fourth round): the bar does not scale | pixel column |
 | Zoom box | offsets 1–60 (60 px) × 17 px; fill #383838; border #424242; text from offset 3, #F6F6F6; arrow offsets 52–57, #D6D6D6 | — | pixel extents |
 | File health indicator | glyph offsets 104–114 (11 px), green #92E492; label offsets 120–203 | — | pixel extents |
 | Separator | offset 262, 1 px × 13 px, #B6BDC5 | — | pixel column |
@@ -679,6 +922,36 @@ tabs show.
 | Caret line box with several carets | none on any caret line | on the top caret's line: 2 px rows of #464646 at top and bottom, from x 4 to the pane's right edge | pixel rows |
 | Line numbers | the top caret line's number bright, the other three gray | not in the crop | visual |
 
+### Fourth round
+
+Sixteen captures of the product only, each a crop of one part of the window, background #1E1E1E. Zoom is given per
+row: at 90% the line pitch is 15.3 px, at 100% it is 17 px. Positions are image pixels or distances within the
+captured item. Single-pixel samples as above.
+
+| Item | Measured | Zoom | How measured |
+|---|---|---|---|
+| Font setting | Cascadia Mono, size 10, on the options page with settings shown for the text editor | — | read from the capture |
+| Character pitch | 7.6 px (an 85-character line from x 130 to x 775) | 100% | glyph extents |
+| Line pitch | 17 px (rows of line numbers and fills 17 px apart) | 100% | line number rows |
+| Structure guide | period 6 px: 3 px #717171, 1 px #484848, 1 px background, 1 px #484848; guide x on the `{` stroke (x 113 for both) | 100% | pixel columns |
+| Guide of a block whose `{` ends the declaration line | at the declaration's column; from y 52 (top of the next line) to y 264 (bottom of the line before the `}`), the `}` row starting at y 265 | 90% | pixel column |
+| Selection over six lines | fill #264F78; first line from the selection's start; later lines from the text area's left edge; each line with a selected line ending filled 8–10 px (one cell) past its last glyph; an empty line 8 px (x 91–98); last line to the caret (x 715–716) | 100% | pixel rows per line |
+| Unfocused selection | fill #343434, same extents; no caret drawn | 100% | pixel rows per line |
+| Collapsed block | declaration text in its own colors; box right after the last character (1 px gap), 25 × 17 px, border #808080, fill #232323 (the row's fill); three periods, dim | 100% | pixel rows and columns |
+| Collapsed `#region` | box 2 px left of the text column; 17 px tall; border #808080; text uniform gray; "#region" box 55 px wide | 100% | pixel rows and columns |
+| Collapsed row fill | #232323 from the text area's left edge (x 97 in that crop) to the right | 100% | pixel row |
+| Preview tooltip | fill #2E2E2E; border #424242 left and top, #3A3A3A right and bottom; text 8 px from the left border, 7 px from top and bottom, 12 px from the right; line pitch 12.75 px (17 lines in 204 px); top 11 px below the collapsed row | 100% | pixel rows and columns |
+| Hollow change mark | 1 px #D0B132 outline, 5 px wide; one box over 5 rows (85 px) | 100% | pixel columns |
+| Striped blue mark, selection margin | 5 px wide; #0078D4 with dark diagonal stripes (#1C262D to #153853) about 7 px apart | 90% | pixel columns |
+| Striped blue mark, scroll bar | about 6 px wide at the bar's left side, same colors, 39 px tall | 90% | pixel column |
+| Zoom list | 60 px wide (as the box), 121 px tall; fill #2E2E2E; border #424242; 7 rows of 17 px; text 8 px from the left border | at 212% | pixel rows and columns |
+| Zoom box while the list is open | fill #1F1F1F; border #707070; text selected, #006CBF fill | at 212% | pixel rows |
+| Bottom bar | 17 px tall (#2E2E2E), then a 1 px #3D3D3D line; capitals 8 px tall | 100% | pixel column |
+| Indentation and line ending menus | fill #2E2E2E; 1 px border #424242; 2 px inner padding; items 22 px tall; hovered item fill #3D3D3D, 1 px border #707070; label 35–36 px and check mark 11–12 px from the left border; label #FAFAFA; check #D6D6D6; shadow #151515 to #1D1D1D, about 5 px; widths 130 px (2 items, 50 px tall) and 121 px (3 items, 72 px tall) | — | pixel rows and columns |
+| Save prompt | 336 × 292 px; title bar 30 px, #FFFFFF; body #242424; border #232323; list box 294 × 157 px, border #424242; buttons 80 × 24 px, 10 px apart, 20 px above the bottom; "Save" #333333 with #999999 border, others #3D3D3D; text #FAFAFA | — | pixel rows and columns |
+| Navigator | 389 × 353 px; fill #1F1F1F; border #3D3D3D; shadow #111111 to #1C1C1C, about 5 px; rows 21 px apart; selected row #7160E8, 20 px tall | — | pixel rows and columns |
+| Focused navigation bar box | fill #3D3D3D; dotted focus rectangle #9B9B9B; tooltip background #F1F2F7 | — | pixel rows |
+
 ## Edge cases
 
 - Empty file: one line, numbered 1, with the caret at its start (inferred).
@@ -688,9 +961,9 @@ tabs show.
 - Very large files (100,000 lines): the line number margin widens to fit the largest number (inferred), and
   performance budgets apply (AGENTS.md rule 46).
 - Editing inside a collapsed region (for example by Find and Replace): the region may lose its outlining (public
-  documentation); typing with the caret on a collapsed row expands the region (inferred; question 6).
-- A block whose opening brace sits at the end of the declaration line: where its guide starts is inferred from
-  EDITOR-022 (question 5).
+  documentation); typing with the caret on a collapsed row expands the region (operator, EDITOR-123).
+- A block whose opening brace sits at the end of the declaration line: its guide follows EDITOR-022 (capture, fourth
+  round).
 - Collapsing a region while several carets are inside it: each hidden caret moves to the collapsed line's start, and
   carets that end up in the same place merge (inferred from EDITOR-095 and EDITOR-100).
 - Insert Next Matching Caret in a very large file: the search for the next occurrence must not block typing or
@@ -717,59 +990,85 @@ tabs show.
 
 ## Open questions
 
-1. Does the bottom bar (its height, the zoom box, the text) scale with the zoom, as the margins do? Please capture the
-   editor at 100% zoom, the same file and scroll position as now, so every size can be measured without dividing by
-   0.9.
-2. Which editor font and size are set? Please capture Tools > Options > Environment > Fonts and Colors with "Show
-   settings for" set to Text Editor. (The measured pitch, 7.6 px at 100%, is a little narrower than Cascadia Mono at
-   10 points would give.)
+1. Does the bottom bar (its height, the zoom box, the text) scale with the zoom, as the margins do? *Answered
+   (operator, 2026-12-17):* no; the bar and its items keep their size at every zoom, confirmed by a capture at 100%
+   (EDITOR-041, EDITOR-043).
+2. Which editor font and size are set? *Answered (operator, 2026-12-17):* Cascadia Mono, size 10, as the Fonts and
+   Colors page shows (EDITOR-026). Why the measured pitch (7.6 px at 100%) is a little narrower than that font's
+   advance at 10 points is not known; it needs no further capture.
 3. Please capture the zoom box's list open, and say the smallest and largest zoom reachable with Ctrl + mouse wheel and
-   how much one wheel notch changes it. *Partly answered (operator decision 2026-12-17):* Rustide's zoom ranges from
-   20% to 400% and the wheel changes it by 10 percentage points (EDITOR-044); the list's values are still open.
-4. Is change tracking on in the captures, and how do the marks of changed and of saved lines look? Please edit
-   two lines, capture, save, and capture again, at 100% zoom.
+   how much one wheel notch changes it. *Answered (operator, 2026-12-17):* Rustide's zoom ranges from 20% to 400% and
+   the wheel changes it by 10 percentage points (operator decision, EDITOR-044); the list holds 20, 50, 70, 100, 150,
+   200 and 400 % and opens upward (capture, EDITOR-042).
+4. Is change tracking on in the captures, and how do the marks of changed and of saved lines look? *Still open
+   (operator, 2026-12-17):* the operator could not reproduce the marks, because of a problem with their installation:
+   after editing, only the tab's "*" appeared, and turning the option off and on only hid and showed a striped blue
+   mark in the scroll bar beside lines other than the edited one (EDITOR-007, EDITOR-038). Two later captures show
+   hollow yellow outlines beside lines just typed and not saved (EDITOR-008). Still needed: how the marks look after
+   saving, and what the striped blue marks stand for. Please try again once the installation works: edit two lines,
+   capture, save, and capture again, at 100% zoom.
 5. Please capture a block whose opening brace is at the end of the declaration line, to see where its guide starts.
-6. What happens when the user types on a collapsed row, or presses Delete or Backspace next to it?
-7. How does the outlining margin look while the pointer is over a region (the highlight color, and whether the region's
-   text is highlighted too)? Please capture it at 100% display scaling.
-8. What replacement text does a collapsed class or method show (for example "{...}")? Please collapse one of each and
-   capture. (For `#region`, see question 18.)
-9. How far can the view scroll past the last line: until the last line is at the top, or by one page?
-10. Please capture a selection spanning three lines (does the fill run to the right edge of the view on the lines
-    that continue?), and the same selection after clicking into Solution Explorer (the unfocused selection color).
-11. What happens when the "SPC" and "LF" items are clicked? Please capture any menu they open.
-12. With the caret in the middle of an indented line, what do the first and second Home presses do?
-13. Does undo take back typing word by word, or a whole run of typing at once?
+   *Answered (capture, 2026-12-17):* the guide starts on the line after the declaration line, as EDITOR-022 says.
+6. What happens when the user types on a collapsed row, or presses Delete or Backspace next to it? *Partly answered
+   (operator, 2026-12-17):* typing expands the region and inserts the character; Backspace right after the "..." box
+   deletes the hidden text; Delete removes only a line break (EDITOR-123). Still open: whether the caret stood before
+   or after the box when Delete was pressed, and whether Backspace and Delete expand the region first.
+7. How does the outlining margin look while the pointer is over a region? *Answered (operator, 2026-12-17):* it does
+   not change; hovering only shows a preview tooltip of a collapsed region (EDITOR-015, EDITOR-018).
+8. What replacement text does a collapsed class or method show? *Answered (capture, 2026-12-17):* its first line in
+   its usual colors, then a small box holding "..." (EDITOR-016).
+9. How far can the view scroll past the last line? *Answered (operator, 2026-12-17):* until the last line is the first
+   line at the top of the view (EDITOR-029).
+10. How does a selection spanning three lines look, focused and unfocused? *Answered (capture, 2026-12-17):* each
+    line's fill ends one character cell past the line's end, not at the view's edge, and the fill turns gray when the
+    editor loses focus (EDITOR-034).
+11. What happens when the "SPC" and "LF" items are clicked? *Answered (capture, 2026-12-17):* each opens a small menu,
+    "Spaces" and "Tabs", or "CRLF", "LF" and "CR", with the current one checked (EDITOR-118 to EDITOR-120). What
+    choosing an item does to the text already in the file is question 33.
+12. With the caret in the middle of an indented line, what do the first and second Home presses do? *Answered
+    (operator, 2026-12-17):* the first goes to the line's first non-blank character, the second to the line's start
+    (EDITOR-050).
+13. Does undo take back typing word by word, or a whole run of typing at once? *Partly answered (operator,
+    2026-12-17):* sometimes one word, sometimes several words (EDITOR-069). Still open: what ends an undo step. Please
+    type five words without pausing, press Ctrl+Z once and say what was taken back; then type five words with a pause
+    of about two seconds after each, and do the same.
 14. After copying a whole line with nothing selected (EDITOR-071), where does Ctrl+V put it when the caret is in the
-    middle of another line?
-15. After pressing Ctrl+M, is there any sign in the status bar that the editor waits for the second key?
-16. Please capture the prompt shown when closing a document with unsaved changes.
-17. Please capture the window shown while Ctrl+Tab is held with several documents open.
-18. Please collapse a `#region` with a name, and one without, and capture both, to confirm that the collapsed box shows
-    the name (EDITOR-089), and at which column.
+    middle of another line? *Answered (operator, 2026-12-17):* above the caret's line (EDITOR-071).
+15. After pressing Ctrl+M, is there any sign in the status bar that the editor waits for the second key? *Partly
+    answered (operator, 2026-12-17):* yes (EDITOR-077). Still open: its text and look. Please capture the main
+    window's status bar right after pressing Ctrl+M once.
+16. Please capture the prompt shown when closing a document with unsaved changes. *Answered (capture, 2026-12-17):*
+    EDITOR-121.
+17. Please capture the window shown while Ctrl+Tab is held with several documents open. *Answered (capture,
+    2026-12-17):* EDITOR-122. Where the window appears on the screen was not captured.
+18. Please collapse a `#region` with a name, and one without, and capture both. *Answered (capture, 2026-12-17):* the
+    box shows the name, or `#region` when there is none, at the column where the line's text starts (EDITOR-089).
 19. With `#if`, `#elif`, `#else` and `#endif` in a file, does each branch get its own expander glyph, or only the `#if`
-    line? Please capture the outlining margin beside such a block, expanded and with one branch collapsed.
-20. Which mouse pointer shows over the line numbers and the selection margin (the normal arrow, or an arrow pointing
-    to the right)? Please describe it, since pointers are not in screen captures.
-21. Does Ctrl+Shift+Alt+, still select all matches (the 2018 product blog gives it; the current keyboard page lists only
-    Shift+Alt+;)? Please look up the "Insert carets at all matching" command in Tools > Options > Environment > Keyboard
-    and say which keys it lists.
-22. After adding carets with Ctrl+Alt+click or Shift+Alt+., which caret stays when Esc is pressed: the first one, or
-    the last one added? And does the view follow the caret added by Shift+Alt+. when the match is off screen?
+    line? *Answered (operator, 2026-12-17):* neither; the product shows no glyph on any line of the block (EDITOR-090).
+    That contradicts the operator's earlier decision recorded in EDITOR-090: question 31.
+20. Which mouse pointer shows over the line numbers and the selection margin? *Answered (operator, 2026-12-17):* an
+    arrow pointing to the right (EDITOR-092).
+21. Does Ctrl+Shift+Alt+, still select all matches? *Answered (operator, 2026-12-17):* no; only Shift+Alt+; does, and
+    it is the only key the keyboard options list for the command (EDITOR-099).
+22. After adding carets with Ctrl+Alt+click or Shift+Alt+., which caret stays when Esc is pressed, and does the view
+    follow the caret added by Shift+Alt+. when the match is off screen? *Answered (operator, 2026-12-17):* the first
+    caret stays, and the view does not follow (EDITOR-102, EDITOR-097). For column carets: question 34.
 23. Is "Use box selection" (Tools > Options > Text Editor > Advanced) off in your installation, so Shift+Alt+arrows
-    make column carets? Rustide follows the documented default, column carets, and offers no box mode.
-24. With nothing selected, what do Ctrl+U and Ctrl+Shift+U change: the character after the caret, the word at the
-    caret, or nothing?
-25. What should Ctrl+Alt+Up and Ctrl+Alt+Down do in the editor? The product binds them to nothing there (Ctrl+Alt+Down
-    opens the tab list everywhere). Other editors use them to add a caret on the line above or below. Please decide;
-    until then Rustide keeps the product's bindings.
+    make column carets? *Answered (operator, 2026-12-17):* it is off, and Shift+Alt+arrows make a box-shaped
+    selection; with the third round's captures this is the rectangle with one caret per line that EDITOR-103 already
+    describes, so there is no contradiction (EDITOR-103).
+24. With nothing selected, what do Ctrl+U and Ctrl+Shift+U change? *Answered (operator, 2026-12-17):* the character
+    after the caret, after which the caret moves past it (EDITOR-109).
+25. What should Ctrl+Alt+Up and Ctrl+Alt+Down do in the editor? *Answered (operator, 2026-12-17):* what the product
+    does: move the focus to the navigation bar's project box (EDITOR-115). That Ctrl+Alt+Down is documented to open
+    the list of open documents (EDITOR-084) is question 32.
 26. In the Rustide capture with red marks, the guide beside the constructor's parameter list is marked too, but the
     product draws a guide in the same place in the side-by-side capture. What is wrong with that one: its position,
     that it is a separate guide from the body's, its dashes, or something else? *Answered (operator, 2026-12-17):*
     nothing; that guide is correct and stays as EDITOR-022 describes it.
-27. The feedback names Ctrl+Shift+drag, alongside Alt+drag, as a way to make a rectangle (EDITOR-104). The public
-    documentation gives Shift+Alt+drag. Should Ctrl+Shift+drag make a rectangle in Rustide, or was Shift+Alt+drag
-    meant? Until answered, Rustide makes the rectangle with all three.
+27. The feedback names Ctrl+Shift+drag, alongside Alt+drag, as a way to make a rectangle (EDITOR-104). Should
+    Ctrl+Shift+drag make a rectangle in Rustide, or was Shift+Alt+drag meant? *Answered (operator, 2026-12-17):*
+    Shift+Alt+drag was meant; only Alt+drag and Shift+Alt+drag make the rectangle (EDITOR-104, EDITOR-063).
 28. With column carets of which some stand past their lines' ends (EDITOR-116), what do Backspace and Delete do on the
     shorter lines, and is the padding typed there spaces even in a file indented with tabs? Please make four column
     carets over two long and two short lines, press Backspace, then Delete, then type a letter, and capture after
@@ -780,3 +1079,20 @@ tabs show.
 30. Zoom In and Zoom Out (Ctrl+Shift+. and Ctrl+Shift+,) change the zoom by one step "as Ctrl + mouse wheel does"
     (EDITOR-078), which now means 10 percentage points. Is that intended, or should the keys keep another step (for
     example the zoom box's list)?
+31. The product makes no collapsible region of an `#if` ... `#endif` block (question 19), while the operator's review
+    of Rustide asked for expander glyphs on "#regions and other # preprocessors" (EDITOR-090). Should Rustide keep
+    regions for conditional compilation blocks, and if so, one for the whole block or one per branch? (The captured
+    block's branches held only blank lines; a capture of a block with several lines of code in each branch would show
+    whether the product makes regions when the branches are not empty.)
+32. The public documentation, DOCWELL-016 and EDITOR-084 have Ctrl+Alt+Down open the list of open documents; the answer
+    to question 25 has Ctrl+Alt+Up and Ctrl+Alt+Down move the focus to the navigation bar's project box when pressed in
+    the editor. Which key was pressed for the capture, and in the editor does Ctrl+Alt+Down open the document list,
+    focus the navigation bar, or both? Should Rustide's Ctrl+Alt+Down in the editor follow the product?
+33. When "Tabs" or "Spaces", or another kind of line ending, is chosen from the bottom bar's menus (EDITOR-118,
+    EDITOR-119), does the product convert the text already in the file (the indentation of every line, or every line
+    ending), and does the document then show as changed? Please choose "Tabs" in a file indented with spaces, with
+    Edit > Advanced > View White Space on, and capture before and after; then do the same with "CRLF" in a file with
+    "LF" line endings and say whether the tab shows "*".
+34. With column carets made by Shift+Alt+Down or by a mouse drag, which caret stays when Esc is pressed: the one the
+    rectangle grew from, or the one drawn in red, on the line where the movement ended (EDITOR-102, EDITOR-117)? Which
+    line's number is drawn bright, and which caret's position does the bottom bar show?
