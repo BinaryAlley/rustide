@@ -1,0 +1,21 @@
+# Scratch files, scratch notes and captures. Deletable at any moment; see rule 55 of AGENTS.md.
+/temp/
+# The roadmap. Durable, but kept out of the repository history; see AGENTS.md.
+/plan/
+# Binaries produced by the scripts in build/.
+/bin/
+# Tools installed by build/install-tools.ps1.
+/tools/
+# Cargo's intermediate build output.
+/target/
+# Local agent tool files, including the skill stubs that point to docs/technical/templates/.
+/.claude/
+/.opencode/
+# Local MCP server registrations, with paths for this machine; see "This repository" in AGENTS.md.
+/.mcp.json
+/opencode.json
+# Intermediate build output of the language host's projects.
+/host/**/bin/
+/host/**/obj/
+# Icons generated from assets/icons/source/ by build/export-icons.ps1.
+/assets/icons/exported/
