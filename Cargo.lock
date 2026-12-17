@@ -4735,6 +4735,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "rustide-commands",
+ "rustide-platform",
  "rustide-theme",
  "rustide-workspace",
  "serde_json",

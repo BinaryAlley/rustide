@@ -12,6 +12,7 @@ autotests = false
 anyhow.workspace = true
 gpui.workspace = true
 rustide-commands.workspace = true
+rustide-platform.workspace = true
 rustide-theme.workspace = true
 rustide-workspace.workspace = true
 serde_json.workspace = true

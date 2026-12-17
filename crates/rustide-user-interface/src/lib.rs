@@ -2,6 +2,7 @@
 
 mod active_theme;
 mod asset_folder_source;
+mod caret_blink;
 mod command_dispatcher;
 mod dock_area;
 mod dock_guides;
@@ -39,6 +40,7 @@ mod tab_drag;
 mod tab_layout;
 mod tab_list_popup;
 mod tab_strip_layout;
+mod text_field;
 mod text_measure;
 mod theme_conversion;
 mod tool_window_entry;
@@ -52,6 +54,7 @@ mod vertical_label;
 
 pub use active_theme::ActiveTheme;
 pub use asset_folder_source::AssetFolderSource;
+pub use caret_blink::CaretBlink;
 pub use command_dispatcher::{CommandDispatcher, CommandHandler};
 pub use dock_area::DockArea;
 pub use dock_guides::{DockCross, DockGuide, cross_guides, drop_preview, edge_guides, guide_at};
@@ -88,6 +91,7 @@ pub use solution_service::SolutionService;
 pub use state_registry::{StateReader, StateRegistry};
 pub use status_message::StatusMessage;
 pub use tab_layout::TabLayout;
+pub use text_field::{TextField, TextFieldEvent, TextFieldStyle};
 pub use theme_conversion::{to_color, to_pixels};
 pub use tool_window_entry::ToolWindowEntry;
 pub use tool_window_id::ToolWindowId;
