@@ -1,11 +1,15 @@
 # Document well
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from two more captures (the tab
+list open, and the tab strip in several rows) and the operator's review of Rustide's first document well (marked
+**operator**)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
 2026-10-30); https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
-2026-10-15); https://devblogs.microsoft.com/visualstudio/too-many-tabs-open-no-problem/
+2026-10-15); https://devblogs.microsoft.com/visualstudio/too-many-tabs-open-no-problem/ (2023-07-20);
+https://devblogs.microsoft.com/visualstudio/scroll-to-expand-document-tabs/ (2023-12-04);
+https://devblogs.microsoft.com/visualstudio/doc-management-personalization/ (2022-06-01)
 
 ## Summary
 
@@ -22,8 +26,13 @@ earlier whole-window capture (which points to 100%, see THEMEDARK open question 
 x is counted from the document well's left border unless said otherwise. The tab strip and navigation bar are not
 affected by the editor's zoom (inferred: their sizes match the earlier capture, taken at the same 90% editor zoom).
 
-Each requirement names its source: **capture**, **public documentation**, or **inferred** (a reading of the evidence
-that a capture or the operator should confirm).
+Each requirement names its source: **capture**, **public documentation**, **operator** (a decision the operator stated
+while reviewing Rustide; it is authoritative even where the product differs), or **inferred** (a reading of the
+evidence that a capture or the operator should confirm).
+
+The second-round captures are a 497 × 595 crop around the strip's right end with the tab list open (24 documents
+open), and a 1430 × 167 crop of the strip laid out in four rows with the same 24 documents. Neither is scaled. The
+documents' names in them are the operator's and are not repeated here.
 
 ## Requirements
 
@@ -41,7 +50,8 @@ that a capture or the operator should confirm).
   active tab is the first one while others are open to its right; inferred as a rule). Where a newly opened document's
   tab goes is an open question (question 1).
 - **DOCWELL-005** — The active tab is filled with the tab color (THEMEDARK-037) over the full 22 px, so that it joins
-  the line under the strip. Its label is black, starts 8 px from the tab's left edge, and is vertically centered.
+  the line under the strip. Its label is black and bold (DOCWELL-024), starts 8 px from the tab's left edge, and is
+  vertically centered.
   After the label come two black glyph buttons: a pin, drawn as a pushpin lying on its side (8 px wide), then 10 px
   further a close cross (10 px wide), with 5 px of tab fill after the cross (capture; MAINWIN-024).
 - **DOCWELL-006** — An inactive tab starts 1 px lower than the active one and stops above the 2 px line. Its left
@@ -63,9 +73,8 @@ that a capture or the operator should confirm).
 - **DOCWELL-010** — The active tab always shows its close button; clicking it closes that document, the same as
   EDITOR-081 does for the active document (capture for the button; the action follows from the glyph, inferred).
   Whether an inactive tab shows its close button while the pointer is over it is open (question 3).
-- **DOCWELL-011** — The active tab always shows its pin button. Clicking it pins the document to its place in the tab
-  order (public documentation: documents can be pinned to their current position in the tab order). How a pinned
-  tab looks, and where pinned tabs go, is open (question 4).
+- **DOCWELL-011** — The active tab always shows its pin button. Clicking it pins the document; clicking it on a pinned
+  tab unpins it. Where pinned tabs go is DOCWELL-026 (operator). How a pinned tab looks is open (question 4).
 - **DOCWELL-012** — Clicking a tab makes its document the active one: its tab takes the active look (DOCWELL-005) and
   its view fills the well (inferred).
 - **DOCWELL-013** — Tab colors: each tab has a tab color, used for the active fill, the inactive stripe and the line
@@ -75,8 +84,34 @@ that a capture or the operator should confirm).
   MAINWIN-026).
 - **DOCWELL-014** — Dragging a document by its tab moves it with the dock guides for documents, which allow docking
   only within the document area; Ctrl while dragging moves it without docking; Ctrl + double-click on a tab toggles
-  between floating and its last docked place (public documentation; DOCK-026, DOCK-027, DOCK-029). Reordering tabs by
-  dragging within the strip is open (question 5).
+  between floating and its last docked place (public documentation; DOCK-026, DOCK-027, DOCK-029). A drag that stays
+  within the strip reorders the tabs instead (DOCWELL-025).
+
+### Active label, reordering and pinning
+
+- **DOCWELL-024** — The active tab's label is drawn in the bold weight of the UI font; inactive labels use the regular
+  weight (operator: "current active tab should have a bold text"). The product does not do this by default: its
+  captures show the active label in the regular weight, at the same width as the same name in the regular weight, and
+  it offers bold as an option (public documentation: "apply bold formatting to your current active tab"). The tab's
+  width follows its bold label, so a tab may grow slightly when it becomes active (inferred); its label is shortened by
+  DOCWELL-008's rule measured in the bold weight.
+- **DOCWELL-025** — The user reorders tabs by dragging a tab along the strip (operator: "tab headers should be
+  rearrangeable"). Pressing on a tab activates it; once the pointer has moved a few pixels, the tab follows the pointer
+  horizontally, and the other tabs shift aside to open a gap where it would land; releasing drops it into the gap
+  (inferred; the look during the drag is open, question 5). Dragging the tab vertically out of the strip by more than
+  about a tab's height turns the drag into the docking drag of DOCWELL-014 (inferred). Esc during the drag puts the tab
+  back (inferred). A drag never crosses the boundary between pinned and unpinned tabs: an unpinned tab stops at the
+  first place after the last pinned tab, and a pinned tab stays among the pinned tabs (public documentation, for the
+  keyboard way of moving tabs in a newer version: "movement preserves the boundary between pinned and unpinned tabs";
+  whether pinned tabs can be reordered among themselves is open, question 13).
+- **DOCWELL-026** — Pinned tabs come first, before every unpinned tab, in the order they were pinned: pinning a tab
+  moves it to the end of the pinned group, right after the tab pinned before it (operator: "pin items should go before
+  unpinned ones, in the order they were pinned"). Unpinning a tab moves it to the start of the unpinned tabs, right
+  after the pinned group (inferred). Pinned tabs are never hidden by overflow while an unpinned tab is shown (inferred
+  from their place at the start of the strip).
+- **DOCWELL-027** — With tabs in several rows (DOCWELL-035), the pinned tabs take a row of their own, above the rows of
+  unpinned tabs (public documentation: "pinned tabs show up in a separate row from unpinned tabs"; the row's place is
+  inferred).
 
 ### Right end of the strip
 
@@ -85,15 +120,81 @@ that a capture or the operator should confirm).
   9 px further a small gear (10 px wide), ending 1 px before the well's right border (capture; MAINWIN-028).
 - **DOCWELL-016** — The tab list button opens a list of all open documents; choosing one activates it (public
   documentation: the chevron at the right of the tab well shows the full list). Ctrl+Alt+Down opens the same list from
-  the keyboard (public documentation). The list's look is open (question 6).
+  the keyboard (public documentation). The button is shown whenever the strip has tabs, not only when some are hidden
+  (capture: shown with all tabs visible, and in the multi-row capture). Its look while open and the list itself:
+  DOCWELL-028 to DOCWELL-033.
 - **DOCWELL-017** — When the open documents do not all fit in one row, the tabs that do not fit are hidden, and are
   reached through the tab list (public documentation). In one capture, with six full tabs shown and about 107 px of
   free space left (less than a tab needs), a narrow tab-shaped item follows the free space: a 4 px stripe in the tab
   color, 1 px of frame background, then a 22 × 19 px dark gray fill (THEMEDARK-038) holding a light gray double
   chevron pointing left ("<<", 10 × 8 px), placed 8 px before the tab list button. The earlier capture, where all
   tabs fit, has no such item. That this item stands for the hidden tabs is inferred; what clicking it does is open
-  (question 7).
+  (question 7). The tab list capture shows the same item again (22 px fill, 1 px gap, 4 px stripe) while the list is
+  open; the multi-row capture has none (DOCWELL-035). The operator's request for "an arrow to drop down a list" of
+  the tabs that do not fit is met by the tab list button (DOCWELL-016, operator).
 - **DOCWELL-018** — The gear opens the tab well's options (inferred from the glyph). Its menu is out of scope here.
+
+### Tab list
+
+- **DOCWELL-028** — While the tab list is open, the tab list button shows as pressed: a 14 × 14 px square of
+  near-white fill (THEMEDARK-065) behind the glyph, and the glyph turns black (capture).
+- **DOCWELL-029** — The tab list drops down from the button: its top border is the row of pixels right under the
+  button, and its left border lines up with the button's left edge, so the list extends to the right of the button
+  and may cover the window to the well's right (capture). It is a box with a 1 px border and a dark gray fill
+  (THEMEDARK-064), with a soft shadow about 3 px wide along its right and bottom sides (capture). It is as wide as its
+  longest name needs: 39 px from the left border to the names, then the longest name, then about 58 px of room
+  (capture; how the width is chosen is inferred). It is as tall as its rows (capture: 24 rows); when there are more
+  rows than fit between the button and the bottom of the screen, it scrolls (inferred). If there is no room to the
+  right, it opens to the left of the button instead (inferred).
+- **DOCWELL-030** — Each row of the list is 22 px tall and shows, left to right: a 4 px stripe in the document's tab
+  color (THEMEDARK-037), after 2 px of fill inside the list's left border, running the full height of the row so that
+  the stripes of all rows join into one line (it stops 2 px short of the list's top and bottom borders); a file type
+  glyph, 14 px wide in the capture, 4 px after the stripe (a green "C#" for C# files); and, 15 px after the glyph, the
+  document's file name in the UI font, near-white, with "*" after it when the document has unsaved changes (capture). Names are not shortened in the list (capture: names shortened in
+  their tabs appear whole). Rustide draws its own file type glyphs (AGENTS.md rule 16).
+- **DOCWELL-031** — The list holds every open document, visible tabs and hidden ones alike, sorted alphabetically by
+  name, ignoring case, independent of the order of the tabs in the strip (capture: 24 rows in alphabetical order
+  while the strip's order is not alphabetical). Hidden documents look the same as visible ones (capture; the product
+  can show them in italics as an option, public documentation; out of scope).
+- **DOCWELL-032** — The active document's row is highlighted: filled with the tab color from the stripe to 2 px
+  before the list's right border, its name in black, in the regular weight (capture). Moving the pointer over a row
+  highlights that row instead, the same way (inferred). The Up and Down keys move the highlight, Enter chooses the highlighted row, and
+  typing a letter moves the highlight to the next name starting with it (inferred).
+- **DOCWELL-033** — Choosing a row closes the list and activates that document. If its tab was hidden, the tab is
+  brought into the strip: it takes the place just before the strip's overflow point, and the least recently used
+  unpinned tab that no longer fits becomes hidden instead (inferred from public documentation describing the same
+  displacement when several rows collapse to one, DOCWELL-036). Esc, a click outside the list, or a second click on
+  the button closes the list without changing anything (inferred).
+
+### Several rows of tabs
+
+- **DOCWELL-034** — Turning the mouse wheel down (toward the user) while the pointer is over the tab strip lays the
+  tabs out in several rows, so every open document's tab is visible; turning it up over the strip returns to one row
+  (operator: "when scrolling down over them should open multirow"; public documentation: built into the product from
+  version 17.9, which also turns the "Show tabs in multiple rows" option on and off with it). The choice is remembered
+  like an option (public documentation). Wheel turns over the strip never scroll the editor below it (inferred).
+- **DOCWELL-035** — In several rows, tabs keep their order and fill the rows left to right, top row first; a tab that
+  does not fit in the rest of a row starts the next row (capture, inferred from the order: the first tab is the
+  active one at the top left, and the rows end ragged, 35 to 161 px short of the well's right border). Rows are 22 px
+  apart with 1 px of frame background between them; tabs keep their single-row sizes and looks (DOCWELL-005 to DOCWELL-008), the
+  active tab being 21 px tall here and the inactive fills 19 px; the 2 px line in the tab color (DOCWELL-002) runs only
+  under the last row. The tab list button and the gear sit at the right end of the last row, the row next to the
+  document; the "<<" item of DOCWELL-017 is not shown (capture). With 24 documents the strip has four rows and is 88 px
+  tall from the top of the first row to the bottom of the line (capture). The document's view below shrinks by the
+  strip's extra height (inferred).
+- **DOCWELL-036** — Returning to one row keeps the active tab visible: if it sat in a lower row, it takes the
+  rightmost place of the single row, displacing one or more of the least recently used tabs into the hidden set
+  (public documentation).
+- **DOCWELL-037** — The first time the tabs overflow one row, a tooltip over the strip tells the user that the mouse
+  wheel switches between one row and several (public documentation). Rustide writes its own text for it (AGENTS.md
+  rule 15) and shows it once per user (inferred).
+
+### Automation
+
+- **DOCWELL-038** — Reordering a tab, pinning and unpinning, opening the tab list, choosing from it, and switching
+  between one row and several are commands that also work headless and through MCP; the tab order, which tabs are
+  pinned (in pin order), which are hidden, and the row layout can be read as state (AGENTS.md rules 22 and 61; not an
+  observation).
 
 ### Empty well
 
@@ -123,8 +224,11 @@ that a capture or the operator should confirm).
 ### Preview tab (later)
 
 - **DOCWELL-023** — A document can be opened as a preview: its tab appears on the right side of the tab strip, and it
-  becomes an ordinary open document when it is edited or opened explicitly (public documentation). Not in the
-  captures; its look is open (question 9).
+  becomes an ordinary open document when it is edited or opened explicitly (public documentation). Its look is open
+  (question 9). The multi-row capture shows, alone at the right end of the last row just before the tab list button,
+  a tab with an inactive tab's stripe and fill, a brighter label and two light gray glyph buttons (a small box with a
+  raised corner, then a close cross); that this is a preview tab and the first glyph its keep-open button is inferred
+  (question 12).
 
 ## Measurements
 
@@ -148,18 +252,52 @@ pixel of the glyphs.
 | Navigation box content | glyph offsets 5–18; text from offset 22, capitals 9 px tall, #FAFAFA; arrow offsets 459–464, #D6D6D6 | pixel extents |
 | Split button | offsets 1410–1427, fill #2E2E2E; glyph 11 × 13 px, #D6D6D6 | pixel extents |
 
+Second round. Tab list capture (x and y are image pixels of the 497 × 595 crop):
+
+| Item | Value | How measured |
+|---|---|---|
+| Pressed tab list button | fill #FAFAFA, x 173–186, y 22–35 (14 × 14 px); glyph #000000 | pixel rows and columns |
+| "<<" item while the list is open | stripe x 141–144, 1 px gap, fill x 146–167 (#2E2E2E), y 20–38; glyph x 153–160, #D6D6D6 | pixel rows |
+| List box | border #424242 at x 173 and 479, y 36 and 569 (307 × 534 px); fill #2E2E2E | pixel rows and columns |
+| List shadow | 3 px right of and below the border: #161616, #181818, #1B1B1B | pixel rows and columns |
+| Row stripe | x 176–179, y 39–566, #2AA0A4 | pixel column |
+| Row pitch | 22 px (24 rows in 532 px) | pixel rows |
+| File type glyph | x 184–197; green, brightest #84DC84 | pixel extents |
+| Names | from x 212; longest ends at x 420; brightest #D6D6D6 | pixel extents |
+| Highlighted row | fill #2AA0A4 x 181–475 (#2C6769 blended edges at 180 and 476), y 215–236; name #000000, same width as the regular weight | pixel rows |
+
+Multi-row capture (1430 × 167 crop; the well's left border is at about x 6):
+
+| Item | Value | How measured |
+|---|---|---|
+| Rows | stripes y 14–34, 36–56, 58–78, 80–99; 1 px gaps at y 35, 57, 79; line #2AA0A4 at y 100–101; navigation bar from y 102 | pixel column at x 8 |
+| Active tab (top row) | x 7–117, y 14–34 (21 px), fill #2AA0A4; label black, regular weight | pixel rows |
+| Inactive fills | 19 px tall (y 15–33, 37–55, 59–77, 81–99), #2E2E2E; gaps between tabs 4 to 5 px | pixel rows and columns |
+| Row ends | row 1 at x 1394, row 2 at 1268, row 3 at 1274; row 4: three tabs to x 631, then the right-hand tab x 1188–1397 | pixel rows |
+| Tab list button and gear on the last row | glyphs x 1385–1390 and from x 1424, y about 84–95 | pixel rows |
+| Tabs per row | 8, 6, 6, 3 + 1 at the right end (24 documents, the same count as the list) | count |
+
 ## Edge cases
 
 - A name longer than the label area is shortened in the middle (DOCWELL-008). A name so long that even the end does
   not fit: not observed.
-- More documents than fit in one row: DOCWELL-017. Visual Studio also offers tabs in several rows, and tabs on the
-  left or right side, as options (public documentation); out of scope here.
-- Two documents with the same file name in different folders: not observed (question 10).
+- More documents than fit in one row: DOCWELL-017 and the tab list; or several rows (DOCWELL-034). Tabs on the left
+  or right side are an option of the product (public documentation); out of scope here.
+- So many documents that several rows would take most of the well: not observed; the strip's height is not capped in
+  the capture (question 14).
+- Pinning a tab that is hidden by overflow (from the keyboard or automation): it moves into the pinned group at the
+  start of the strip and becomes visible (inferred from DOCWELL-026).
+- Closing a pinned tab: the tabs after it in the pinned group move up; the pin order of the rest is kept (inferred).
+- Dragging a tab while the strip shows several rows: the tab can be dropped into any row; tabs reflow (inferred).
+- Two documents with the same file name in different folders: not observed (question 10). In the tab list they sort
+  next to each other (inferred).
 
 ## Out of scope
 
-- Tab colorization settings and the Set Tab Color menu; tab layout on the left or right; several rows of tabs; the
-  larger unsaved-changes dot; showing hidden tabs in italics.
+- Tab colorization settings and the Set Tab Color menu; tab layout on the left or right; the larger unsaved-changes
+  dot; showing hidden tabs in italics in the tab list; an option to turn bold active labels off; moving tabs with
+  Ctrl+Shift+Page Up and Ctrl+Shift+Page Down (a newer product version's keys, which clash with the editor's
+  Ctrl+Shift+Page Up selection keys).
 - The document tab context menu and the gear's options menu.
 - Splitting an editor (DOCWELL-022) and Window > New Window.
 - The diff view's own toolbar seen in an earlier capture.
@@ -175,13 +313,25 @@ pixel of the glyphs.
 3. Does an inactive tab show its close button (and pin) while the pointer is over it? Please capture an inactive tab
    under the pointer, and the active tab's close button under the pointer, at 100% display scaling, so the hover
    colors can be measured.
-4. How does a pinned tab look (the pin glyph upright?), and where does it move? Please pin a tab that is not the
-   first one and capture the strip.
-5. Can a tab be dragged to a new place within the strip, and how does that look during the drag?
-6. Please capture the tab list (the button at the strip's right end) open, with some tabs hidden.
+4. How does a pinned tab look (the pin glyph upright? the close button always shown?), active and inactive? Please pin
+   two tabs and capture the strip. (Where pinned tabs go is now the operator's decision, DOCWELL-026.)
+5. How does a tab look while it is dragged along the strip: does it follow the pointer, do the others slide aside, is
+   there a drop marker? Please capture the strip in the middle of such a drag. (That tabs can be reordered is now the
+   operator's decision, DOCWELL-025.)
+6. Answered by the tab list capture: DOCWELL-028 to DOCWELL-033.
 7. What is the narrow "<<" item after the free space (DOCWELL-017), and what happens when it is clicked? Please
    capture the strip before and after clicking it.
 8. Please capture the document well with every document closed.
 9. Please capture a preview tab: select a file once in Solution Explorer (single click) and capture the strip.
 10. When two open files have the same name, does the tab label add the folder or project to tell them apart?
 11. Does middle-clicking a tab close it? Does double-clicking a tab do anything?
+12. In the multi-row capture, the tab alone at the right end of the last row shows two glyph buttons and a brighter
+    label. Is it a preview tab (DOCWELL-023), and what does its first glyph (a small box with a raised corner) do?
+13. May pinned tabs be dragged into a different order among themselves, or do they always keep the order they were
+    pinned in (DOCWELL-025, DOCWELL-026)?
+14. With many more documents (for example 60), does the multi-row strip grow without limit, or does it stop at some
+    number of rows and scroll? Please capture it.
+15. Does choosing a hidden document from the tab list move its tab into the visible part of the strip, and where
+    (DOCWELL-033)? Please capture the strip before and after choosing a hidden document.
+16. In the tab list, does the highlight follow the pointer, and does the list scroll when it is taller than the
+    screen?

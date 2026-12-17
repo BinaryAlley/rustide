@@ -1,8 +1,17 @@
 # Text editor
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured, editor zoom 90%
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from three more captures, a
+capture of Rustide itself and the operator's review of Rustide's first editor (marked **operator**)
 Sources: operator-provided captures of the product (not kept in the repository);
+https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text (page dated 2026-10-08, multi-caret
+selection); https://devblogs.microsoft.com/visualstudio/?p=183943 ("Improving your productivity in the Visual Studio
+Editor", 2018-08-30: multiple carets, duplicate, expand selection);
+https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/preprocessor-directives (page dated 2026-05-01);
+https://learn.microsoft.com/en-us/cpp/preprocessor/region-endregion and
+https://learn.microsoft.com/en-au/archive/blogs/zainnab/visual-studio-2013-organize-your-code-with-named-regions
+(region names); https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getcaretblinktime (caret blink
+time, page dated 2024-02-22);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
 2026-10-15, General profile); https://learn.microsoft.com/en-us/visualstudio/ide/reference/options-text-editor-general
 (page dated 2026-10-08); https://learn.microsoft.com/en-us/visualstudio/ide/outlining (page dated 2026-10-08);
@@ -19,16 +28,24 @@ The text editor is the document view for any text file: it shows the file's line
 indicator margin, line numbers, change marks, the outlining margin with its expand and collapse glyphs), dashed
 structure guide lines that join the start and end of each block, the caret, the selection, scroll bars, and a bar
 along its bottom with the zoom box and the caret position. A user opens a file into it, moves around, selects,
-edits, collapses regions they are not working on, and zooms. This spec covers the basic editor: what it shows and the
-standard keyboard and mouse behavior. Syntax highlighting, language services and the navigation bar
+edits, collapses regions they are not working on, and zooms. This spec covers the basic editor: what it shows, the
+standard keyboard and mouse behavior, and the line, selection and multiple-caret commands a programmer reaches for
+while editing. Syntax highlighting, language services and the navigation bar
 ([../shell/document-well.md](../shell/document-well.md), DOCWELL-020) come later. Colors are in
 [../theme/dark.md](../theme/dark.md).
 
 The code in the captures is the operator's private work. This spec describes only its structure ("a class", "a method
 body", "a documentation comment"), never its text.
 
-Each requirement names its source: **capture**, **public documentation**, or **inferred** (a reading of the evidence
-that a capture or the operator should confirm).
+Each requirement names its source: **capture**, **public documentation**, **operator** (a decision the operator stated
+while reviewing Rustide; it is authoritative even where the product differs), or **inferred** (a reading of the
+evidence that a capture or the operator should confirm).
+
+**Second round.** One newer capture puts the product (left, 90% zoom, with semantic coloring) beside Rustide's first
+editor (right, 100% zoom, no coloring), showing the same kind of code: a method whose parameter list spans many lines,
+two `if` statements whose body is a single statement on the next line without braces, and a `return` of a constructor
+call whose argument list spans many lines. Another capture shows only Rustide, with the operator's red marks on two of
+its guide lines. Measurements from both are in the table under "Structure guides compared".
 
 **Zoom note.** Both captures show the editor at 90% zoom (the zoom box reads "90 %"). The editor's text and its left
 margins scale with the zoom; the bottom bar may too (question 1). Sizes below are measured at 90% and also given at
@@ -89,8 +106,13 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   slightly brighter (#5B5B5B instead of #545454), as if the lines were drawn partly transparent (capture).
 - **EDITOR-013** — Collapsible regions in the captures: a multi-line documentation comment (from its first to its
   last line), a type declaration and a member declaration (each from the declaration's first line, where the glyph
-  sits, through the line of its closing brace), and a group of lines at the top of the file. Which constructs form
-  regions comes from the language (inferred; Rustide computes them from the syntax tree, AGENTS.md rule 4).
+  sits, through the line of its closing brace), and a group of lines at the top of the file. When a member's
+  declaration spans several lines (a parameter list over many lines), its region and its glyph start on the
+  declaration's last line, the one that ends the parameter list just before the body, not on its first line: the
+  margin beside the earlier declaration lines shows only the enclosing region's line (capture, second round; Rustide
+  already does this). Which constructs form regions comes from the language (inferred; Rustide computes them from the
+  syntax tree, AGENTS.md rule 4). Further regions: EDITOR-088 (multi-line statements), EDITOR-089 and EDITOR-090
+  (preprocessor directives).
 - **EDITOR-014** — Clicking an expander glyph collapses an expanded region or expands a collapsed one (public
   documentation: the region "appears under a caret sign", and selecting it expands the region). Double-clicking a
   line in the region's span on the outlining margin collapses the region (public documentation).
@@ -103,33 +125,103 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   the region's first line's text starts. The box has a 1 px gray border (THEMEDARK-058) drawn around the characters'
   cells, and its text is drawn in a uniform gray instead of the usual colors. In the captures the replacement text is
   the start of the region's first line followed by " ..." (capture). For code blocks the replacement text is chosen by
-  the language and is open (question 8).
+  the language and is open (question 8). For a `#region` the replacement text is the region's name (EDITOR-089).
 - **EDITOR-017** — The whole row of a collapsed region, from the text area's left edge to the vertical scroll bar, has
   a fill slightly lighter than the editor background (THEMEDARK-058) (capture, both captures).
 - **EDITOR-018** — Hovering over a collapsed region's box shows the hidden text in a tooltip (public documentation).
 - **EDITOR-019** — Copying or cutting a collapsed region copies all its text; pasting gives the text with its regions
   expanded (public documentation). Undo and redo also undo and redo collapsing and expanding (public documentation).
 
+### Collapsing keeps the view still
+
+- **EDITOR-094** — Collapsing or expanding a region never scrolls the view on its own: the region's first line (the
+  line with its glyph, which stays visible either way) stays at the same height on screen, and only the lines below
+  it move up or down. This holds for a click on the glyph, a double-click in the outlining margin, Toggle Outlining
+  Expansion and the other outlining commands (operator: Rustide's first editor scrolls the view to the caret's line
+  after a collapse, so the user has to search for the line they just collapsed). The commands that change many
+  regions at once (EDITOR-074 to EDITOR-076) keep the first line visible at the top of the view in place, or, if that
+  line becomes hidden, the visible line that now contains it (inferred).
+- **EDITOR-095** — When a collapse hides the caret, the caret moves to the start of the collapsed region's one
+  visible line, and a selection reaching into the hidden lines is cleared (inferred). Moving the caret this way does
+  not scroll the view (EDITOR-094); the caret's line is visible already, since it is the line that was toggled. A
+  collapse started from the keyboard while the region's first line is scrolled out above the view scrolls just far
+  enough to show that line at the top of the view (inferred; this is the only case where outlining scrolls).
+
+### Preprocessor regions
+
+- **EDITOR-089** — A `#region` directive and its matching `#endregion` form a collapsible region, from the `#region`
+  line through the `#endregion` line, with the expander glyph on the `#region` line (operator: "#regions and other #
+  preprocessors should also have collapsable arrows"; public documentation: C# reference, regions can be expanded and
+  collapsed with the editor's outlining). The collapsed region shows one line: the region's name (the text after
+  `#region` on its line, trimmed) in the collapsed box of EDITOR-016, at the column of the `#` (inferred from public
+  documentation: the C++ reference says the region's optional name is shown in the code editor, and a Microsoft blog
+  says C# shows it on the collapsed line without repeating it; question 18). A `#region` without a name shows
+  `#region` in the box (inferred).
+- **EDITOR-090** — A conditional compilation block, from an `#if` line through its matching `#endif` line, is a
+  collapsible region with its glyph on the `#if` line (operator). The collapsed line shows the start of the `#if`
+  line followed by " ..." in the box, like other regions (inferred). Whether each `#elif` and `#else` branch is also a
+  region of its own is open (question 19); until it is answered, the block is one region.
+- **EDITOR-091** — Preprocessor regions nest with each other and with brace regions as their lines say: a `#region`
+  inside a class body is drawn inside the class's region line in the outlining margin, and a class inside a `#region`
+  inside the region's line (inferred). C# does not allow a `#region` block to overlap an `#if` block (public
+  documentation); a directive region that overlaps a brace region (opens inside one block and closes in another) is
+  still shown, and the margin draws its line at its own nesting depth (inferred). Directive regions get no structure
+  guide lines (inferred: they have no braces). Directives that cover only their own line (`#pragma`, `#nullable`,
+  `#define`, `#error` and the like) get no glyph. A directive with no match (an `#endregion` or `#endif` without its
+  start, or a start without its end) forms no region (inferred).
+
 ### Structure guide lines
 
 - **EDITOR-020** — Dashed vertical structure guide lines show the extent of each multi-line block: a block in braces,
   and also a parenthesized list spread over several lines, such as a parameter list or an argument list (capture;
-  public documentation: options page, "Show structure guide lines").
-- **EDITOR-021** — A guide line sits at the indentation of the line where its construct starts (the column of that
-  line's first non-blank character), 2 px right of that character cell's left edge at 90% (about 2 px at 100%; a
-  third of a character width) (capture: guides of nested blocks at columns 0, 4 and 8 with four-space indentation).
-- **EDITOR-022** — A guide line runs from the top of the line after the line holding the construct's opening brace or
-  parenthesis to the bottom of the last line before the line holding its closing brace; when the closing delimiter
-  ends a line of content instead of starting its own line, the guide runs through that line (capture: a class body
-  whose braces sit on their own lines; an argument list closed at the end of its last argument line). It is drawn
-  through blank lines, collapsed rows and reference hint rows alike (capture).
-- **EDITOR-023** — Guide lines are 1 px wide and drawn in a mid gray (THEMEDARK-054) as dashes: one period is 5.4 px
-  at 90% (6 px at 100%), with about two thirds of each period drawn and one third left blank (inferred 4 px dash and
-  2 px gap at 100%). The dash pattern runs on continuously from the guide's top, regardless of line boundaries
+  public documentation: options page, "Show structure guide lines"). A statement whose body is a single statement
+  without braces gets no guide (EDITOR-086).
+- **EDITOR-021** — A guide line sits at the indentation of the line where its construct begins: for a block, the
+  first line of the declaration or statement that owns the block (for a method, the line with its modifiers and name,
+  even when its parameter list continues over more lines); for a parenthesized list, the first line of the statement
+  or declaration that holds the list. The guide's x is that line's first non-blank character's column, on the
+  vertical stroke of an opening brace placed at that column: 2 px right of the character cell's left edge at 90%
+  (about 2 px at 100%; a third of a character width) (capture: guides of nested blocks at columns 0, 4 and 8 with
+  four-space indentation; second round: a method body's guide at the method's column 4, although the line before its
+  `{` is indented to column 8). *Revised:* Rustide's first editor places a block's guide at the indentation of the line
+  just before the `{`, which puts the body guide of a method with a multi-line parameter list one level too deep,
+  on top of the body's text (operator marked this as wrong).
+- **EDITOR-022** — A block's guide runs from the top of the line after the line holding its opening brace to the
+  bottom of the last line before the line holding its closing brace. A parenthesized list's guide runs from the top
+  of the line after the line holding its opening parenthesis to the bottom of the line holding its closing
+  parenthesis when that line also holds the last item (as in `last);`), or to the bottom of the last item's line when
+  the closing parenthesis starts a line of its own (inferred for the second case). So for a method with a multi-line
+  parameter list there are two guides at the same column: one beside the parameter lines, ending on the line with
+  the closing parenthesis, and one beside the body; the line holding the `{` has no guide (capture, second round, in
+  both the product and Rustide). Guides are drawn through blank lines, collapsed rows and reference hint rows alike
   (capture).
+- **EDITOR-023** — Guide lines are 1 px wide and drawn in a mid gray (THEMEDARK-054) as dashes: one period is 6 px at
+  100%, 4 px drawn and 2 px blank; at 90% the period is 5.4 px with about two thirds drawn, the dash ends blended into
+  the background (capture, second round: the product at 90% measures 27 px for five periods, covering 0.67 of the
+  length; Rustide at 100% draws exactly 4 px on, 2 px off in the same #676767). Each guide's pattern starts with a dash
+  at its own top and runs on continuously, regardless of line boundaries; two guides at the same column, such as the
+  parameter list's and the body's (EDITOR-022), each start their own pattern (capture: the body guide's dashes are
+  about half a period out of step with the parameter list guide's above it).
 - **EDITOR-024** — Guide lines are drawn over the caret line's highlight box and over the selection, blended with the
   selection color (capture).
 - **EDITOR-025** — Guide lines take no room: text is not shifted by them (capture).
+- **EDITOR-086** — An `if`, `else`, `for`, `foreach`, `while`, `do`, `using`, `lock` or `fixed` statement whose body is
+  a single statement without braces gets no structure guide and no collapsible region, even when the body sits on the
+  next line (operator: "single statement ifs don't have dashed lines"; capture, second round: two `if` statements
+  with a one-line body show neither a guide nor a glyph; the loops and other statements are inferred to behave the
+  same). When the body is a braced block, the block gets its guide and region as usual.
+- **EDITOR-087** — A guide line is drawn under the text, never over it: where a character's glyph covers the guide's
+  column (text written at a lower indentation than the block, such as a comment or a directive at column 0), the
+  glyph is drawn whole on top of the guide (inferred: in the product's captures no guide crosses a character, while
+  Rustide's first editor paints its misplaced guide's dashes over the characters' pixels).
+
+### Multi-line statement regions
+
+- **EDITOR-088** — A statement that spans several lines because of a parenthesized list (for example a `return` of a
+  constructor call whose arguments are on lines of their own) is a collapsible region from the statement's first line,
+  where its glyph sits, through the line where the statement ends (capture, second round: a glyph on such a statement's
+  first line, and a region line ending with its tick on the last argument line, which holds the closing `);`; Rustide's
+  first editor shows no glyph there). The argument list keeps its own guide (EDITOR-020).
 
 ### Text, font and lines
 
@@ -150,8 +242,24 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
 ### Caret and current line
 
 - **EDITOR-031** — The caret is a thin vertical bar, the full height of the line, in light gray (THEMEDARK-057), about
-  1 px wide (capture: spread over 2 pixel columns at 90%). It blinks (inferred; the blink rate follows the operating
-  system's setting, inferred).
+  1 px wide (capture: spread over 2 pixel columns at 90%). It blinks as EDITOR-093 says.
+- **EDITOR-093** — While the editor has keyboard focus, the caret blinks: it is shown for one blink interval, hidden
+  for the next, and so on (operator: "the text caret doesn't pulsate, like any normal text cursor"). The interval is
+  the operating system's caret blink time (public documentation: Windows gives the time to show or hide the caret in
+  milliseconds, set by the user, or a value meaning "do not blink", in which case the caret stays shown); on systems
+  without such a setting, 530 ms (inferred). Every caret movement, edit, click or selection change shows the caret at
+  once and restarts the blink cycle, so the caret stays solid while the user types or moves it and starts blinking
+  again one interval after the last action (inferred). With several carets (EDITOR-096) they blink together. When the
+  editor loses focus the caret is hidden (inferred). Blinking changes only the caret: it causes no other repainting or
+  work (AGENTS.md rule 46).
+
+### Mouse pointer
+
+- **EDITOR-092** — Over the text area the mouse pointer is the text-selection I-beam (operator: "cursor needs to be the
+  beam one over the editor"). Over the margins, the scroll bars, the bottom bar and the navigation bar it is the normal
+  arrow (inferred; whether the line number and selection margins show a different arrow is open, question 20). Over a
+  collapsed region's box the pointer is the normal arrow, since the box is one unit (inferred). During a drag
+  selection started in the text the pointer stays the I-beam (inferred).
 - **EDITOR-032** — The caret's line is marked with a box around the line, without a fill: a 2 px border at top and
   bottom (THEMEDARK-055) and a thinner border at the left and right ends. The box spans from the text area's left
   edge to the vertical scroll bar and is the line's height (capture). Public documentation describes it as "a gray box"
@@ -247,8 +355,8 @@ All keys below are the documented defaults of the General profile (public docume
   click" option, off unless chosen, makes it select part of a word instead).
 - **EDITOR-061** — Shift+click extends the selection from its anchor to the clicked point (inferred).
 - **EDITOR-062** — Clicking in the selection margin selects the line; dragging there selects lines (EDITOR-009).
-- **EDITOR-063** — Shift+Alt with arrows, and Alt with a drag, make a box (column) selection (public documentation for
-  the keys). Box selection is out of scope for the basic editor.
+- **EDITOR-063** — Shift+Alt with arrows, and Alt with a drag, make a column selection: one selection on each line
+  of a rectangle of lines and columns. *Revised:* this is now in scope; EDITOR-103 and EDITOR-104 say how it works.
 
 ### Keyboard: editing
 
@@ -274,6 +382,93 @@ All keys below are the documented defaults of the General profile (public docume
   ending (public documentation: option "Cut or Copy the current line without selection", on by default (inferred)).
   Pasting such a line inserts it as a whole line above the caret's line (inferred; question 14).
 - **EDITOR-072** — Ctrl+L cuts the caret's line, and Ctrl+Shift+L deletes it.
+
+### Multiple carets
+
+The operator asked for "advanced text editing like Ctrl+Alt+Shift, Ctrl+Alt+Arrows, Alt+Arrows, etc (multi row
+selection, etc)". The keys below are the product's documented defaults (public documentation: keyboard shortcuts page,
+Text Editor context, and the multi-caret section of the find and replace page), unless marked otherwise. Command
+labels are given in bold; they also appear in an **Edit > Multiple Carets** submenu (public documentation names the
+submenu; its exact items are inferred from the command names).
+
+- **EDITOR-096** — **Add Caret**: Ctrl+Alt+click adds a caret at the clicked point and keeps the existing carets and
+  their selections (public documentation). Ctrl+Alt+drag adds a caret with a selection from the press point to the
+  pointer (inferred). Ctrl+Alt+click on an existing caret removes that caret, unless it is the only one (inferred).
+- **EDITOR-097** — **Insert Next Matching Caret** (Shift+Alt+.): adds a selection at the next occurrence, after the
+  last added one and wrapping at the end of the document, of the text selected by the most recently added selection,
+  with a caret at its end (public documentation: "adds selections matching your current selection", one at a time).
+  With an empty selection, the first press selects the word at the caret instead of adding anything (inferred).
+  Matching is exact and case-sensitive (inferred). When no further occurrence exists, nothing is added and the main
+  window's status bar says so (inferred; AGENTS.md rule 30).
+- **EDITOR-098** — **Skip Next Matching Caret** (Ctrl+Shift+Alt+.): moves the most recently added selection to the
+  next occurrence, so an unwanted match can be skipped (public documentation: product blog, 2018; label inferred from
+  the behavior).
+- **EDITOR-099** — **Insert Carets at All Matching** (Shift+Alt+;): adds a selection at every occurrence in the
+  document of the selected text (public documentation: keyboard shortcuts page; the product blog of 2018 gives
+  Ctrl+Shift+Alt+, for the same action, question 21). With an empty selection it first takes the word at the caret
+  (inferred).
+- **EDITOR-100** — With several carets, every editing action applies at each caret at once, as one undo step: typing,
+  Backspace, Delete, Enter, Tab, the word deletions, and each caret movement of EDITOR-049 to EDITOR-053 with or
+  without Shift (public documentation: "make the same edit in two or more places at the same time"; Ctrl+Shift+arrow
+  expands every selection). Carets whose selections come to touch or overlap merge into one (inferred).
+- **EDITOR-101** — Copy and cut with several selections put the selections' texts on the clipboard one per line, in
+  document order (inferred). Pasting text with as many lines as there are carets puts one line at each caret, in
+  order; any other paste inserts the whole clipboard at every caret (public documentation).
+- **EDITOR-102** — Esc removes every caret but the primary one (the first caret, or the last one added: question 22),
+  and a second Esc clears its selection (EDITOR-058) (public documentation for Esc as "Selection cancel"; which caret
+  stays is inferred).
+- **EDITOR-103** — **Column carets from the keyboard**: Shift+Alt+Up and Shift+Alt+Down extend the selection to a
+  rectangle and give it one caret per line, in the caret's column (public documentation: in Visual Studio 2022 these
+  keys and Shift+Alt+drag "select with multiple carets"; an option switches them back to box selection, which Rustide
+  does not offer, question 23). Shift+Alt+Left and Shift+Alt+Right widen or narrow the rectangle by one character,
+  Ctrl+Shift+Alt+Left and Ctrl+Shift+Alt+Right by one word, Shift+Alt+Home and Shift+Alt+End to the start and the end
+  of each line (public documentation for the keys). A line shorter than the rectangle's left edge gets its caret at
+  its end and an empty selection (inferred). Typing then replaces each line's part of the rectangle, or inserts on
+  every line when the rectangle has no width (inferred).
+- **EDITOR-104** — **Column carets with the mouse**: Shift+Alt+drag and Alt+drag make the same rectangle as
+  EDITOR-103, from the press point to the pointer (public documentation for Shift+Alt+drag; Alt+drag from the earlier
+  key documentation of EDITOR-063). The bottom bar's caret position (EDITOR-046) shows the primary caret (inferred).
+
+### Line and selection commands
+
+- **EDITOR-105** — **Move Selected Lines Up** (Alt+Up) and **Move Selected Lines Down** (Alt+Down) move the caret's
+  line, or every line the selection touches, one line up or down, past the neighboring line; the caret and selection
+  move with the text (public documentation for the keys and labels; behavior inferred). At the first or last line
+  nothing moves. A collapsed region next to the moved lines is passed as one line (inferred). With several carets,
+  each caret's lines move (inferred).
+- **EDITOR-106** — **Duplicate** (Ctrl+D) inserts a copy of the caret's line below it when nothing is selected, or a
+  copy of the selected text right after the selection, and leaves the clipboard unchanged (public documentation:
+  product blog). The caret moves into the copy (inferred).
+- **EDITOR-107** — **Line Open Above** (Ctrl+Enter) and **Line Open Below** (Ctrl+Shift+Enter) insert an empty line
+  above or below the caret's line, wherever the caret is in that line, and put the caret on it, indented like the
+  caret's line (public documentation for the keys and labels; behavior inferred).
+- **EDITOR-108** — **Expand Selection** (Shift+Alt+=) grows the selection to the next larger syntactic unit around it
+  (word, expression, statement, block, member, type), and **Contract Selection** (Shift+Alt+-) steps back to the
+  previous, smaller one (public documentation: product blog, "the next logical code block"). **Expand Selection to
+  Containing Block** (Shift+Alt+]) grows it straight to the enclosing braced block (public documentation for the key;
+  behavior inferred). Rustide takes the units from the syntax tree (inferred).
+- **EDITOR-109** — **Make Uppercase** (Ctrl+Shift+U) and **Make Lowercase** (Ctrl+U) change the case of the selected
+  text and keep it selected (public documentation for the keys; behavior inferred). With nothing selected, what they
+  change is open (question 24).
+- **EDITOR-110** — **Comment Selection** (Ctrl+K, Ctrl+C) puts a line comment marker at the start of every line the
+  selection touches (or the caret's line), all at the smallest indentation among those lines; **Uncomment Selection**
+  (Ctrl+K, Ctrl+U) removes one marker from each of those lines; **Toggle Line Comment** (Ctrl+/, and Ctrl+K, Ctrl+/)
+  comments the lines if any of them is not commented and uncomments them otherwise (public documentation for the keys
+  and labels; placement and toggling inferred). The marker comes from the document's language (`//` for C#); a
+  language without line comments makes these commands report that they do not apply (inferred; AGENTS.md rule 30).
+- **EDITOR-111** — **Line Transpose** (Shift+Alt+T) swaps the caret's line with the line below; **Word Transpose**
+  (Ctrl+Shift+T) swaps the word at the caret with the next word (public documentation for the keys and labels;
+  behavior inferred).
+- **EDITOR-112** — **Swap Anchor** (Ctrl+K, Ctrl+A) moves the caret to the other end of the selection, keeping the
+  selection (public documentation for the key and label; behavior inferred).
+- **EDITOR-113** — **Go to Brace** (Ctrl+]) moves the caret to the bracket matching the one next to it; **Go to Brace
+  Extend** (Ctrl+Shift+]) also selects up to it (public documentation for the keys and labels; behavior inferred).
+- **EDITOR-114** — **Delete Horizontal White Space** (Ctrl+K, Ctrl+\\) removes the spaces and tabs around the caret, or
+  within the selection (public documentation for the key and label; behavior inferred).
+- **EDITOR-115** — The product binds no Text Editor command to Ctrl+Alt+Up, Ctrl+Alt+Left or Ctrl+Alt+Right; its
+  global Ctrl+Alt+Down opens the tab list (EDITOR-084). Alt+Left and Alt+Right are bound to navigating back and
+  forward and to word completion, which come with later features (public documentation). Rustide binds nothing new to
+  these keys until the operator says what "Ctrl+Alt+Arrows" should do (question 25).
 
 ### Outlining commands
 
@@ -315,8 +510,9 @@ These are in the **Edit > Outlining** menu (public documentation).
 ### Automation
 
 - **EDITOR-085** — Everything above that a user can do (open, move the caret, select, edit, undo, collapse, zoom,
-  save, close) is a command that also works headless and through MCP, and the editor's state (open documents, their
-  text, caret, selections, collapsed regions, zoom) can be read (AGENTS.md rules 22 and 61; not an observation).
+  save, close, add and remove carets, the line and selection commands) is a command that also works headless and
+  through MCP, and the editor's state (open documents, their text, every caret and selection, collapsed regions, zoom)
+  can be read (AGENTS.md rules 22 and 61; not an observation).
 
 ## Measurements
 
@@ -359,6 +555,31 @@ minus the x of the document well's left border.
 | Line endings item | box offsets 1397–1427; "LF" 1407–1417 | — | pixel extents |
 | Well width in the capture | 1429 px including borders | — | pixel row |
 
+### Structure guides compared (second round)
+
+The side-by-side capture is 1267 × 689: the product on the left at 90% zoom (line pitch 15.3 px), Rustide on the right
+at 100% (line pitch 17 px). The Rustide-only capture is 1222 × 735 at 100%. Background #1E1E1E in all three. Positions
+are image pixels.
+
+| Item | Product (90%) | Rustide (100%) | How measured |
+|---|---|---|---|
+| Guide color | #676767 at the dashes' cores; ends blended (#5E5E5E, #4C4C4C, #424242, #393939, #303030, #272727) | #676767, no blending | pixel columns |
+| Dash pattern | period 5.4 px (27 px for 5 periods); 0.67 of the length covered; about 3.6 px dash, 1.8 px gap | period 6 px: 4 px dash, 2 px gap | pixel columns, intensity summed over 5 periods |
+| Pattern phase | restarts at each guide's top; the body guide is about half a period out of step with the parameter list guide above it at the same column | restarts at each guide's top | dash positions compared between columns |
+| Guide x vs. brace | guide column x 137, `{` stroke at x 136–138 | guide x 727, `{` stroke at x 726–728 | pixel rows through the brace |
+| Columns of the guides | 0, 4 (parameter list and body), 8 (argument list) at x 109, 137, 164 | 0 at x 697; 4 (parameter list only) at x 727; body guide at column 8, x 758 | pixel rows |
+| Body guide of a method with a multi-line parameter list | column 4, the method's own column | column 8, the column of the last parameter line; its dashes replace the pixels of the body's characters | pixel columns |
+| Line holding the `{` | no guide at its column | no guide at its column | pixel column |
+| Guide beside single-statement `if` bodies | none | none of its own (the misplaced body guide at column 8 runs past the `if` lines) | pixel rows |
+| Multi-line `return` with an argument list | expander glyph on its first line; region line ends with a tick on the last argument line; argument guide at the statement's column, from the next line through the last argument line | no glyph; argument guide coincides with the misplaced body guide | pixel columns |
+| Outlining region line | #545454, #5B5B5B where two overlap | #545454 | pixel column |
+
+In the Rustide-only capture the operator drew a red brace with a cross beside two guides: the guide beside a
+constructor's multi-line parameter list (at the constructor's column, from the line after the one with the opening
+parenthesis to the line with the closing parenthesis) and the guide beside its body (one level deeper than the
+constructor, over the body's first characters). The second is the misplaced body guide described above. The first
+matches what the product draws in the side-by-side capture; what is wrong with it is open (question 26).
+
 ## Edge cases
 
 - Empty file: one line, numbered 1, with the caret at its start (inferred).
@@ -371,6 +592,14 @@ minus the x of the document well's left border.
   documentation); typing with the caret on a collapsed row expands the region (inferred; question 6).
 - A block whose opening brace sits at the end of the declaration line: where its guide starts is inferred from
   EDITOR-022 (question 5).
+- Collapsing a region while several carets are inside it: each hidden caret moves to the collapsed line's start, and
+  carets that end up in the same place merge (inferred from EDITOR-095 and EDITOR-100).
+- Insert Next Matching Caret in a very large file: the search for the next occurrence must not block typing or
+  scrolling (AGENTS.md rule 24); Insert Carets at All Matching with tens of thousands of matches is bounded by the
+  performance budgets (AGENTS.md rule 46).
+- A `#region` whose name is longer than the view: the collapsed box shows as much as fits (inferred).
+- Deleting a `#endregion` or `#endif` line: the region disappears; if it was collapsed it expands first, so no text
+  stays hidden without a glyph (inferred).
 
 ## Out of scope
 
@@ -379,8 +608,10 @@ minus the x of the document well's left border.
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
   text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
 - The navigation bar (DOCWELL-020) and splitting the editor.
-- Box selection, multiple carets, drag and drop of text, word wrap, visible white space, sticky scroll, line spacing
-  options, the scroll bar's map mode, bookmarks and breakpoints.
+- The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of
+  text, word wrap, visible white space, sticky scroll, line spacing options, the scroll bar's map mode, bookmarks and
+  breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
+  (they need language services); next and previous highlighted reference.
 - Encoding detection and conversion; the Insert/Overwrite and Selections items of the bottom bar.
 
 ## Open questions
@@ -399,8 +630,8 @@ minus the x of the document well's left border.
 6. What happens when the user types on a collapsed row, or presses Delete or Backspace next to it?
 7. How does the outlining margin look while the pointer is over a region (the highlight color, and whether the region's
    text is highlighted too)? Please capture it at 100% display scaling.
-8. What replacement text does a collapsed class, method or `#region` show (for example "{...}", or the region's
-   name)? Please collapse one of each and capture.
+8. What replacement text does a collapsed class or method show (for example "{...}")? Please collapse one of each and
+   capture. (For `#region`, see question 18.)
 9. How far can the view scroll past the last line: until the last line is at the top, or by one page?
 10. Please capture a selection spanning three lines (does the fill run to the right edge of the view on the lines
     that continue?), and the same selection after clicking into Solution Explorer (the unfocused selection color).
@@ -412,3 +643,24 @@ minus the x of the document well's left border.
 15. After pressing Ctrl+M, is there any sign in the status bar that the editor waits for the second key?
 16. Please capture the prompt shown when closing a document with unsaved changes.
 17. Please capture the window shown while Ctrl+Tab is held with several documents open.
+18. Please collapse a `#region` with a name, and one without, and capture both, to confirm that the collapsed box shows
+    the name (EDITOR-089), and at which column.
+19. With `#if`, `#elif`, `#else` and `#endif` in a file, does each branch get its own expander glyph, or only the `#if`
+    line? Please capture the outlining margin beside such a block, expanded and with one branch collapsed.
+20. Which mouse pointer shows over the line numbers and the selection margin (the normal arrow, or an arrow pointing
+    to the right)? Please describe it, since pointers are not in screen captures.
+21. Does Ctrl+Shift+Alt+, still select all matches (the 2018 product blog gives it; the current keyboard page lists only
+    Shift+Alt+;)? Please look up the "Insert carets at all matching" command in Tools > Options > Environment > Keyboard
+    and say which keys it lists.
+22. After adding carets with Ctrl+Alt+click or Shift+Alt+., which caret stays when Esc is pressed: the first one, or
+    the last one added? And does the view follow the caret added by Shift+Alt+. when the match is off screen?
+23. Is "Use box selection" (Tools > Options > Text Editor > Advanced) off in your installation, so Shift+Alt+arrows
+    make column carets? Rustide follows the documented default, column carets, and offers no box mode.
+24. With nothing selected, what do Ctrl+U and Ctrl+Shift+U change: the character after the caret, the word at the
+    caret, or nothing?
+25. What should Ctrl+Alt+Up and Ctrl+Alt+Down do in the editor? The product binds them to nothing there (Ctrl+Alt+Down
+    opens the tab list everywhere). Other editors use them to add a caret on the line above or below. Please decide;
+    until then Rustide keeps the product's bindings.
+26. In the Rustide capture with red marks, the guide beside the constructor's parameter list is marked too, but the
+    product draws a guide in the same place in the side-by-side capture. What is wrong with that one: its position,
+    that it is a separate guide from the body's, its dashes, or something else?

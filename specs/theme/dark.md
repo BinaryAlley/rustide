@@ -156,6 +156,10 @@ so their true colors may be slightly brighter.
   Split button fill #2E2E2E, glyph #D6D6D6.
 - **THEMEDARK-063** — Buttons at the right end of the document tab strip (tab list, gear, the "<<" item's glyph):
   #D6D6D6.
+- **THEMEDARK-064** — Document tab list (DOCWELL-029 to DOCWELL-032): border #424242; fill #2E2E2E; shadow along the
+  right and bottom sides #161616, #181818, #1B1B1B (3 px, outermost lightest); names near-white, brightest #D6D6D6; C#
+  file type glyph green, brightest #84DC84; highlighted row fill the tab color (THEMEDARK-037) with a black name.
+- **THEMEDARK-065** — A tab strip button while its menu or list is open (pressed): fill #FAFAFA, glyph #000000.
 
 ## Measurements
 
