@@ -1,7 +1,8 @@
 //! Unit tests for [`EditorModel`].
 
 use proptest::prelude::*;
-use rustide_text::{ByteOffset, LineEnding, LineIndex};
+use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, TextChange, TextError, TextVersion};
 
 use crate::{
     BraceStructureProvider, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode,
@@ -1154,4 +1155,159 @@ fn mark_saved_at_when_edited_during_the_save_should_stay_modified_until_undone_t
     // Assert
     assert!(after_save);
     assert!(!editor.is_modified());
+}
+
+/// The classification the classification tests give keywords.
+const KEYWORD: Classification = Classification::new("keyword");
+
+/// Returns the classified spans of each line of the model's text, as (start, end, classification name) counted from the
+/// line's start.
+fn classified_lines_of(model: &EditorModel) -> Vec<Vec<(usize, usize, &'static str)>> {
+    let snapshot = model.snapshot();
+    (0..snapshot.line_count())
+        .map(|line| {
+            let spans = model.classifications().spans_on_line(LineIndex::new(line));
+            spans.iter().map(|span| (span.range.start.get(), span.range.end.get(), span.classification.name())).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn apply_classification_update_when_the_update_is_for_the_current_version_should_take_it_as_it_is() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let update = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+
+    // Act
+    editor.apply_classification_update(update, editor.version());
+
+    // Assert
+    assert_eq!(classified_lines_of(&editor), [vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
+}
+
+#[test]
+fn apply_classification_update_when_lines_were_inserted_since_should_move_the_spans_with_their_text() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let classified_version = editor.version();
+    let update = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.insert_text("// new\n").expect("the edit applies");
+
+    // Act
+    editor.apply_classification_update(update, classified_version);
+
+    // Assert
+    assert_eq!(text_of(&editor), "// new\nint a;\nint b;");
+    assert_eq!(classified_lines_of(&editor), [vec![], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
+}
+
+#[test]
+fn apply_classification_update_when_text_was_typed_on_a_line_since_should_keep_the_spans_on_their_text() {
+    // Arrange
+    let mut editor = model("int a; int b;");
+    let classified_version = editor.version();
+    let update = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.set_selection(caret(4));
+    editor.insert_text("x").expect("the edit applies");
+    editor.insert_text("y").expect("the edit applies");
+
+    // Act
+    editor.apply_classification_update(update, classified_version);
+
+    // Assert
+    assert_eq!(text_of(&editor), "int xya; int b;");
+    assert_eq!(classified_lines_of(&editor), [vec![(0, 3, "keyword"), (9, 12, "keyword")]]);
+}
+
+#[test]
+fn insert_newline_when_the_text_is_classified_should_move_the_classifications_with_their_lines() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let update = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.apply_classification_update(update, editor.version());
+
+    // Act
+    editor.insert_newline().expect("the edit applies");
+
+    // Assert
+    assert_eq!(classified_lines_of(&editor), [vec![], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
+}
+
+#[test]
+fn delete_backward_when_the_text_is_classified_should_move_the_classifications_with_their_text() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let update = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.apply_classification_update(update, editor.version());
+    editor.set_selection(caret(7));
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "int a;int b;");
+    assert_eq!(classified_lines_of(&editor), [vec![(0, 3, "keyword"), (6, 9, "keyword")]]);
+}
+
+#[test]
+fn undo_when_the_text_is_classified_should_move_the_classifications_back_with_the_text() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let update = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.apply_classification_update(update, editor.version());
+    editor.insert_text("// new\n").expect("the edit applies");
+
+    // Act
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "int a;\nint b;");
+    assert_eq!(classified_lines_of(&editor), [vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
+}
+
+#[test]
+fn changed_since_when_text_was_typed_should_return_the_typed_range() {
+    // Arrange
+    let mut editor = model("abc");
+    let before = editor.version();
+    editor.set_selection(caret(1));
+    editor.insert_text("x").expect("the edit applies");
+    editor.insert_text("y").expect("the edit applies");
+
+    // Act
+    let change = editor.changed_since(before);
+
+    // Assert
+    assert_eq!(change, Ok(Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(1), new_end: ByteOffset::new(3) })));
+    assert_eq!(editor.changed_since(editor.version()), Ok(None));
+}
+
+#[test]
+fn changed_since_when_the_version_is_newer_than_the_text_should_fail() {
+    // Arrange
+    let editor = model("abc");
+
+    // Act
+    let change = editor.changed_since(TextVersion::new(4));
+
+    // Assert
+    assert_eq!(change, Err(crate::EditorError::EditRejected { source: TextError::UnknownVersion { version: TextVersion::new(4), current: editor.version() } }));
 }

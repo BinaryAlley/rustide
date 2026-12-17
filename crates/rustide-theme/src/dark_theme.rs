@@ -1,7 +1,7 @@
 //! The Dark theme's values, from the measurements in `specs/theme/dark.md`, `specs/shell/main-window.md`,
 //! `specs/shell/menu-bar.md` and the Solution Explorer specs.
 
-use crate::{LogicalPixels, Theme, ThemeColor, ThemeColors, ThemeFonts, ThemeMetrics};
+use crate::{ClassificationStyle, ClassificationStyles, LogicalPixels, Theme, ThemeColor, ThemeColors, ThemeFonts, ThemeMetrics};
 
 /// Returns the Dark theme.
 pub(crate) fn dark_theme() -> Theme {
@@ -9,6 +9,7 @@ pub(crate) fn dark_theme() -> Theme {
         name: "Dark",
         colors: dark_colors(),
         metrics: dark_metrics(),
+        classification_styles: dark_classification_styles(),
         fonts: ThemeFonts {
             user_interface_family: "Segoe UI",
             user_interface_size: LogicalPixels::new(12.0),
@@ -66,7 +67,7 @@ const fn dark_colors() -> ThemeColors {
         document_tab_list_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         document_tab_list_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
         document_tab_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),
-        editor_text: ThemeColor::rgb(0xD9, 0xD9, 0xD9),
+        editor_text: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
         indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),
@@ -160,6 +161,46 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_horizontal_thumb_height: LogicalPixels::new(9.0),
         editor_scroll_caret_mark: LogicalPixels::new(2.0),
     }
+}
+
+/// Returns the Dark theme's colors of code (THEMEDARK-066 to THEMEDARK-091). Kinds that have no color of their own in
+/// Dark (namespaces, fields, properties, events, constants, enum members, labels, range variables, tuple elements and
+/// plain directive text, THEMEDARK-071) are left out, so they are drawn in the plain code text color.
+fn dark_classification_styles() -> ClassificationStyles {
+    ClassificationStyles::new(vec![
+        ("keyword", ClassificationStyle { color: ThemeColor::rgb(0x56, 0x9C, 0xD6), is_underlined: false }), // THEMEDARK-066
+        ("keyword.control", ClassificationStyle { color: ThemeColor::rgb(0xD8, 0xA0, 0xDF), is_underlined: false }), // THEMEDARK-067
+        ("operator", ClassificationStyle { color: ThemeColor::rgb(0xB4, 0xB4, 0xB4), is_underlined: false }), // THEMEDARK-068
+        ("operator.overloaded", ClassificationStyle { color: ThemeColor::rgb(0xDC, 0xDC, 0xAA), is_underlined: false }), // THEMEDARK-084
+        ("punctuation", ClassificationStyle { color: ThemeColor::rgb(0xDC, 0xDC, 0xDC), is_underlined: false }), // THEMEDARK-069
+        ("number", ClassificationStyle { color: ThemeColor::rgb(0xB5, 0xCE, 0xA8), is_underlined: false }),  // THEMEDARK-072
+        ("string", ClassificationStyle { color: ThemeColor::rgb(0xD6, 0x9D, 0x85), is_underlined: false }),  // THEMEDARK-073
+        ("string.escape", ClassificationStyle { color: ThemeColor::rgb(0xFF, 0xD6, 0x8F), is_underlined: false }), // THEMEDARK-074
+        ("comment", ClassificationStyle { color: ThemeColor::rgb(0x57, 0xA6, 0x4A), is_underlined: false }), // THEMEDARK-075
+        ("comment.documentation", ClassificationStyle { color: ThemeColor::rgb(0x60, 0x8B, 0x4E), is_underlined: false }), // THEMEDARK-076
+        ("comment.documentation.attribute", ClassificationStyle { color: ThemeColor::rgb(0xC8, 0xC8, 0xC8), is_underlined: false }), // THEMEDARK-077
+        ("comment.documentation.cdata", ClassificationStyle { color: ThemeColor::rgb(0xE9, 0xD5, 0x85), is_underlined: false }), // THEMEDARK-078
+        ("preprocessor.keyword", ClassificationStyle { color: ThemeColor::rgb(0x9B, 0x9B, 0x9B), is_underlined: false }), // THEMEDARK-079
+        ("inactive", ClassificationStyle { color: ThemeColor::rgb(0x9B, 0x9B, 0x9B), is_underlined: false }), // THEMEDARK-080
+        ("type", ClassificationStyle { color: ThemeColor::rgb(0x4E, 0xC9, 0xB0), is_underlined: false }),    // THEMEDARK-081
+        ("type.class", ClassificationStyle { color: ThemeColor::rgb(0x4E, 0xC9, 0xB0), is_underlined: false }), // THEMEDARK-081
+        ("type.record", ClassificationStyle { color: ThemeColor::rgb(0x4E, 0xC9, 0xB0), is_underlined: false }), // THEMEDARK-081
+        ("type.delegate", ClassificationStyle { color: ThemeColor::rgb(0x4E, 0xC9, 0xB0), is_underlined: false }), // THEMEDARK-081
+        ("type.struct", ClassificationStyle { color: ThemeColor::rgb(0x86, 0xC6, 0x91), is_underlined: false }), // THEMEDARK-082
+        ("type.record-struct", ClassificationStyle { color: ThemeColor::rgb(0x86, 0xC6, 0x91), is_underlined: false }), // THEMEDARK-082
+        ("type.interface", ClassificationStyle { color: ThemeColor::rgb(0xB8, 0xD7, 0xA3), is_underlined: false }), // THEMEDARK-083
+        ("type.enum", ClassificationStyle { color: ThemeColor::rgb(0xB8, 0xD7, 0xA3), is_underlined: false }), // THEMEDARK-083
+        ("type.parameter", ClassificationStyle { color: ThemeColor::rgb(0xB8, 0xD7, 0xA3), is_underlined: false }), // THEMEDARK-083
+        ("method", ClassificationStyle { color: ThemeColor::rgb(0xDC, 0xDC, 0xAA), is_underlined: false }),  // THEMEDARK-084
+        ("method.extension", ClassificationStyle { color: ThemeColor::rgb(0xDC, 0xDC, 0xAA), is_underlined: false }), // THEMEDARK-084
+        ("variable.local", ClassificationStyle { color: ThemeColor::rgb(0x9C, 0xDC, 0xFE), is_underlined: false }), // THEMEDARK-085
+        ("variable.parameter", ClassificationStyle { color: ThemeColor::rgb(0x9C, 0xDC, 0xFE), is_underlined: false }), // THEMEDARK-085
+        ("regex.anchor", ClassificationStyle { color: ThemeColor::rgb(0xF9, 0x79, 0xAE), is_underlined: false }), // THEMEDARK-088
+        ("regex.character-class", ClassificationStyle { color: ThemeColor::rgb(0x2E, 0xAB, 0xFE), is_underlined: false }), // THEMEDARK-089
+        ("regex.group", ClassificationStyle { color: ThemeColor::rgb(0x05, 0xC3, 0xBA), is_underlined: false }), // THEMEDARK-090
+        ("json.property-name", ClassificationStyle { color: ThemeColor::rgb(0xDC, 0xDC, 0xAA), is_underlined: false }), // THEMEDARK-091
+        ("link", ClassificationStyle { color: ThemeColor::rgb(0x56, 0x9C, 0xD6), is_underlined: true }),     // THEMEDARK-086
+    ])
 }
 
 #[cfg(test)]

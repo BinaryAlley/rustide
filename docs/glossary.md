@@ -42,8 +42,19 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Structure guide**: the dotted vertical line beside the inner lines of a region, broken where a line's text
   reaches into its column.
 - **Structure provider**: what finds a text's regions.
-- **Language support**: what a language gives the text editor (`LanguageSupport`): its structure provider and its
-  line comment marker; a language service registers it for its files.
+- **Language support**: what a language gives the text editor (`LanguageSupport`): its structure provider, its
+  line comment marker and its classifier; a language service registers it for its files.
+- **Classification**: what a piece of text is, for coloring, named with dotted names such as `keyword.control` that
+  fall back to their parents (`Classification`). A **classified span** is a range of text with its classification;
+  the theme gives each classification its **classification style**.
+- **Classifier**: what classifies a language's text (`Classifier`); for each open document it starts a **document
+  classifier**, which classifies each new version and returns the range that changed (`ClassificationUpdate`).
+- **Syntax pass** and **semantic pass**: the two passes of coloring. The syntax pass classifies by the grammar alone,
+  in the frontend, as soon as the text changes; the semantic pass classifies by meaning, from the language host,
+  when its answer arrives.
+- **Syntax extension**: what a language adds to a grammar-based classifier (`SyntaxExtension`): the text the grammar
+  must not see, such as preprocessor directives and inactive code, and finer spans inside the query's spans.
+- **Inactive code**: code that conditional compilation leaves out, shown dimmed.
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.
 - **Zoom**: how large the editor draws its text and margins, in percent of the normal size (`ZoomLevel`).

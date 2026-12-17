@@ -1,8 +1,8 @@
 //! Unit tests for [`TextBuffer`].
 
-use proptest::prelude::*;
+use proptest::{collection, prelude::*};
 
-use crate::{Bias, ByteOffset, LineIndex, TextBuffer, TextEdit, TextError, TextVersion};
+use crate::{Bias, ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextError, TextVersion};
 
 #[test]
 fn apply_when_edits_are_in_order_should_make_the_next_version_with_every_edit() {
@@ -106,6 +106,110 @@ fn map_offset_when_the_version_is_newer_than_the_buffer_should_fail() {
     assert_eq!(mapped, Err(TextError::UnknownVersion { version: TextVersion::new(5), current: TextVersion::default() }));
 }
 
+#[test]
+fn changed_since_when_nothing_changed_should_return_none() {
+    // Arrange
+    let mut buffer = TextBuffer::new("0123456789");
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(3), "ab")]).expect("a valid edit");
+    buffer.apply(&[]).expect("no edits are valid");
+
+    // Act
+    let change = buffer.changed_since(buffer.version());
+
+    // Assert
+    assert_eq!(change, Ok(None));
+}
+
+#[test]
+fn changed_since_when_the_version_is_newer_than_the_buffer_should_fail() {
+    // Arrange
+    let buffer = TextBuffer::new("text");
+
+    // Act
+    let change = buffer.changed_since(TextVersion::new(3));
+
+    // Assert
+    assert_eq!(change, Err(TextError::UnknownVersion { version: TextVersion::new(3), current: TextVersion::default() }));
+}
+
+#[test]
+fn changed_since_when_one_edit_was_made_should_return_exactly_that_edit() {
+    // Arrange
+    let cases = [
+        ("insertion inside the text", TextEdit::insert(ByteOffset::new(4), "ab"), (4, 4, 6)),
+        ("insertion at the start", TextEdit::insert(ByteOffset::new(0), "s"), (0, 0, 1)),
+        ("insertion at the end", TextEdit::insert(ByteOffset::new(10), "e"), (10, 10, 11)),
+        ("deletion inside the text", TextEdit::delete(ByteOffset::new(2)..ByteOffset::new(5)), (2, 5, 2)),
+        ("deletion at the start", TextEdit::delete(ByteOffset::new(0)..ByteOffset::new(2)), (0, 2, 0)),
+        ("deletion at the end", TextEdit::delete(ByteOffset::new(8)..ByteOffset::new(10)), (8, 10, 8)),
+        ("deletion of the whole text", TextEdit::delete(ByteOffset::new(0)..ByteOffset::new(10)), (0, 10, 0)),
+        ("replacement", TextEdit::new(ByteOffset::new(3)..ByteOffset::new(6), "\u{e9}"), (3, 6, 5)),
+    ];
+
+    for (case, edit, (start, old_end, new_end)) in cases {
+        let mut buffer = TextBuffer::new("0123456789");
+        let before = buffer.version();
+        buffer.apply(&[edit]).expect("the edit is valid");
+
+        // Act
+        let change = buffer.changed_since(before);
+
+        // Assert
+        let expected = TextChange { start: ByteOffset::new(start), old_end: ByteOffset::new(old_end), new_end: ByteOffset::new(new_end) };
+        assert_eq!(change, Ok(Some(expected)), "case: {case}");
+    }
+}
+
+#[test]
+fn changed_since_when_one_version_has_several_edits_should_span_from_the_first_to_the_last() {
+    // Arrange
+    let mut buffer = TextBuffer::new("0123456789");
+    let before = buffer.version();
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(1), "ab"), TextEdit::delete(ByteOffset::new(6)..ByteOffset::new(8))]).expect("valid edits");
+
+    // Act
+    let change = buffer.changed_since(before);
+
+    // Assert
+    assert_eq!(buffer.snapshot().to_text(), "0ab1234589");
+    assert_eq!(change, Ok(Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(8), new_end: ByteOffset::new(8) })));
+}
+
+#[test]
+fn changed_since_when_several_versions_were_made_should_span_the_changes_of_every_one() {
+    // Arrange
+    let mut buffer = TextBuffer::new("0123456789");
+    let first = buffer.version();
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(7), "xy")]).expect("a valid edit");
+    let second = buffer.version();
+    buffer.apply(&[TextEdit::delete(ByteOffset::new(1)..ByteOffset::new(3))]).expect("a valid edit");
+
+    // Act
+    let since_first = buffer.changed_since(first);
+    let since_second = buffer.changed_since(second);
+
+    // Assert
+    assert_eq!(buffer.snapshot().to_text(), "03456xy789");
+    assert_eq!(since_first, Ok(Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(7), new_end: ByteOffset::new(7) })));
+    assert_eq!(since_second, Ok(Some(TextChange { start: ByteOffset::new(1), old_end: ByteOffset::new(3), new_end: ByteOffset::new(1) })));
+}
+
+#[test]
+fn changed_since_when_versions_edited_both_ends_should_span_the_whole_text() {
+    // Arrange
+    let mut buffer = TextBuffer::new("0123456789");
+    let before = buffer.version();
+    buffer.apply(&[TextEdit::delete(ByteOffset::new(0)..ByteOffset::new(1))]).expect("a valid edit");
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(9), "z")]).expect("a valid edit");
+
+    // Act
+    let change = buffer.changed_since(before);
+
+    // Assert
+    assert_eq!(buffer.snapshot().to_text(), "123456789z");
+    assert_eq!(change, Ok(Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(10), new_end: ByteOffset::new(10) })));
+}
+
 /// Returns a strategy for a text and an edit of it whose range lies on character boundaries.
 ///
 /// The boundaries are derived from the text, never filtered from arbitrary offsets, so every generated case is valid.
@@ -119,6 +223,13 @@ fn text_with_edit() -> impl Strategy<Value = (String, usize, usize, String)> {
             (text, start, end, replacement)
         })
     })
+}
+
+/// Returns a strategy for a text, the edits of several versions of it and a seed for the version to compare with. Each
+/// edit is a seed for where it starts, how many characters it removes and the text it inserts; the test snaps the seeds
+/// to the character boundaries of the text the edit applies to, so every generated case is valid.
+fn text_with_versions() -> impl Strategy<Value = (String, Vec<(usize, usize, String)>, usize)> {
+    ("[a\u{e9}\u{4e2d}\\n ]{0,40}", collection::vec((0..=64_usize, 0..=4_usize, "[x\u{1d11e}\\n]{0,4}"), 1..=6), 0..=6_usize)
 }
 
 #[test]
@@ -149,5 +260,42 @@ proptest! {
         prop_assert_eq!(snapshot.to_text(), expected);
         prop_assert_eq!(buffer.map_offset(ByteOffset::new(start), TextVersion::default(), Bias::Left), Ok(ByteOffset::new(start)));
         prop_assert_eq!(buffer.map_offset(ByteOffset::new(text.len()), TextVersion::default(), Bias::Right), Ok(ByteOffset::new(text.len() - (end - start) + replacement.len())));
+    }
+
+    #[test]
+    fn changed_since_when_versions_were_edited_should_cover_every_change((text, versions, from_seed) in text_with_versions()) {
+        // Arrange
+        let mut buffer = TextBuffer::new(&text);
+        let mut texts = vec![text];
+        for (position_seed, removed_characters, inserted) in versions {
+            let current = buffer.snapshot().to_text();
+            let boundaries: Vec<usize> = current.char_indices().map(|(index, _)| index).chain([current.len()]).collect();
+            let start_index = position_seed % boundaries.len();
+            let end_index = (start_index + removed_characters).min(boundaries.len() - 1);
+            let start = boundaries.get(start_index).copied().unwrap_or_default();
+            let end = boundaries.get(end_index).copied().unwrap_or_default();
+            buffer.apply(&[TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), inserted)]).expect("the seeds are snapped to character boundaries");
+            texts.push(buffer.snapshot().to_text());
+        }
+        let from_index = from_seed % texts.len();
+        let from = TextVersion::new(u64::try_from(from_index).expect("a handful of versions fits in 64 bits"));
+        let earlier = texts.get(from_index).cloned().unwrap_or_default();
+        let later = buffer.snapshot().to_text();
+
+        // Act
+        let change = buffer.changed_since(from);
+
+        // Assert
+        match change {
+            Ok(None) => prop_assert_eq!(&earlier, &later, "nothing changed, so the texts must be the same"),
+            Ok(Some(change)) => {
+                let (start, old_end, new_end) = (change.start.get(), change.old_end.get(), change.new_end.get());
+                prop_assert!(start <= old_end && start <= new_end, "the range is ordered: {:?}", change);
+                prop_assert!(old_end <= earlier.len() && new_end <= later.len(), "the range is inside both texts: {:?}", change);
+                prop_assert_eq!(earlier.as_bytes().get(..start), later.as_bytes().get(..start), "the text before the range is the same");
+                prop_assert_eq!(earlier.as_bytes().get(old_end..), later.as_bytes().get(new_end..), "the text after the range is the same");
+            }
+            Err(error) => prop_assert!(false, "the version is known to the buffer: {}", error),
+        }
     }
 }

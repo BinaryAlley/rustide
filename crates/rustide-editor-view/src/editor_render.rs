@@ -49,6 +49,7 @@ impl EditorView {
             frame,
             geometry,
             colors: theme.colors.clone(),
+            classification_styles: theme.classification_styles.clone(),
             font,
             font_size,
             caret_width: metrics.editor_caret_width.get(),

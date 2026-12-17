@@ -1,6 +1,11 @@
 //! Unit tests for the Dark theme's values.
 
-use crate::dark_theme::dark_theme;
+use rustide_syntax::Classification;
+
+use crate::{ThemeColor, dark_theme::dark_theme};
+
+/// Plain code text (THEMEDARK-070).
+const PLAIN_CODE_TEXT: ThemeColor = ThemeColor::rgb(0xDC, 0xDC, 0xDC);
 
 #[test]
 fn dark_theme_when_called_should_keep_text_lighter_than_the_surfaces_it_sits_on() {
@@ -115,4 +120,102 @@ fn dark_theme_when_called_should_size_the_document_tab_list_and_rows() {
     assert!(metrics.document_tab_height > metrics.tab_strip_pressed_button, "DOCWELL-028: the pressed square fits in the strip");
     assert!(metrics.document_tab_row_gap < metrics.document_tab_line, "DOCWELL-035");
     assert!(metrics.document_tab_list_shadow > metrics.document_tab_row_gap);
+}
+
+#[test]
+fn dark_theme_when_called_should_draw_plain_editor_text_in_the_plain_code_text_color() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    assert_eq!(theme.colors.editor_text, PLAIN_CODE_TEXT, "THEMEDARK-070 is the exact value of THEMEDARK-050");
+}
+
+#[test]
+fn dark_theme_when_called_should_color_each_classification_with_its_token() {
+    // Arrange
+    let cases = [
+        ("THEMEDARK-066 keyword", Classification::KEYWORD, ThemeColor::rgb(0x56, 0x9C, 0xD6)),
+        ("THEMEDARK-067 control keyword", Classification::KEYWORD_CONTROL, ThemeColor::rgb(0xD8, 0xA0, 0xDF)),
+        ("THEMEDARK-068 operator", Classification::OPERATOR, ThemeColor::rgb(0xB4, 0xB4, 0xB4)),
+        ("THEMEDARK-069 punctuation", Classification::PUNCTUATION, ThemeColor::rgb(0xDC, 0xDC, 0xDC)),
+        ("THEMEDARK-072 number", Classification::NUMBER, ThemeColor::rgb(0xB5, 0xCE, 0xA8)),
+        ("THEMEDARK-073 string", Classification::STRING, ThemeColor::rgb(0xD6, 0x9D, 0x85)),
+        ("THEMEDARK-073 verbatim string", Classification::STRING_VERBATIM, ThemeColor::rgb(0xD6, 0x9D, 0x85)),
+        ("THEMEDARK-074 string escape", Classification::STRING_ESCAPE, ThemeColor::rgb(0xFF, 0xD6, 0x8F)),
+        ("THEMEDARK-075 comment", Classification::COMMENT, ThemeColor::rgb(0x57, 0xA6, 0x4A)),
+        ("THEMEDARK-076 documentation comment", Classification::COMMENT_DOCUMENTATION, ThemeColor::rgb(0x60, 0x8B, 0x4E)),
+        ("THEMEDARK-077 documentation comment attribute", Classification::COMMENT_DOCUMENTATION_ATTRIBUTE, ThemeColor::rgb(0xC8, 0xC8, 0xC8)),
+        ("THEMEDARK-078 documentation comment CDATA content", Classification::COMMENT_DOCUMENTATION_CDATA, ThemeColor::rgb(0xE9, 0xD5, 0x85)),
+        ("THEMEDARK-079 preprocessor keyword", Classification::PREPROCESSOR_KEYWORD, ThemeColor::rgb(0x9B, 0x9B, 0x9B)),
+        ("THEMEDARK-080 inactive code", Classification::INACTIVE, ThemeColor::rgb(0x9B, 0x9B, 0x9B)),
+        ("THEMEDARK-081 class name", Classification::TYPE_CLASS, ThemeColor::rgb(0x4E, 0xC9, 0xB0)),
+        ("THEMEDARK-081 record class name", Classification::TYPE_RECORD, ThemeColor::rgb(0x4E, 0xC9, 0xB0)),
+        ("THEMEDARK-081 delegate name", Classification::TYPE_DELEGATE, ThemeColor::rgb(0x4E, 0xC9, 0xB0)),
+        ("THEMEDARK-082 struct name", Classification::TYPE_STRUCT, ThemeColor::rgb(0x86, 0xC6, 0x91)),
+        ("THEMEDARK-082 record struct name", Classification::TYPE_RECORD_STRUCT, ThemeColor::rgb(0x86, 0xC6, 0x91)),
+        ("THEMEDARK-083 interface name", Classification::TYPE_INTERFACE, ThemeColor::rgb(0xB8, 0xD7, 0xA3)),
+        ("THEMEDARK-083 enum name", Classification::TYPE_ENUM, ThemeColor::rgb(0xB8, 0xD7, 0xA3)),
+        ("THEMEDARK-083 type parameter name", Classification::TYPE_PARAMETER, ThemeColor::rgb(0xB8, 0xD7, 0xA3)),
+        ("THEMEDARK-084 method name", Classification::METHOD, ThemeColor::rgb(0xDC, 0xDC, 0xAA)),
+        ("THEMEDARK-084 extension method name", Classification::METHOD_EXTENSION, ThemeColor::rgb(0xDC, 0xDC, 0xAA)),
+        ("THEMEDARK-084 user-defined operator use", Classification::OPERATOR_OVERLOADED, ThemeColor::rgb(0xDC, 0xDC, 0xAA)),
+        ("THEMEDARK-085 local name", Classification::VARIABLE_LOCAL, ThemeColor::rgb(0x9C, 0xDC, 0xFE)),
+        ("THEMEDARK-085 parameter name", Classification::VARIABLE_PARAMETER, ThemeColor::rgb(0x9C, 0xDC, 0xFE)),
+        ("THEMEDARK-086 link", Classification::LINK, ThemeColor::rgb(0x56, 0x9C, 0xD6)),
+        ("THEMEDARK-088 regular expression anchor and quantifier", Classification::REGEX_ANCHOR, ThemeColor::rgb(0xF9, 0x79, 0xAE)),
+        ("THEMEDARK-089 regular expression character class and escape", Classification::REGEX_CHARACTER_CLASS, ThemeColor::rgb(0x2E, 0xAB, 0xFE)),
+        ("THEMEDARK-090 regular expression group", Classification::REGEX_GROUP, ThemeColor::rgb(0x05, 0xC3, 0xBA)),
+        ("THEMEDARK-091 JSON property name", Classification::JSON_PROPERTY_NAME, ThemeColor::rgb(0xDC, 0xDC, 0xAA)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, classification, expected) in cases {
+        let color = theme.classification_styles.style_for(classification.name()).map(|style| style.color);
+        assert_eq!(color, Some(expected), "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-040 and SYNTAX-058 and SYNTAX-063.
+#[test]
+fn dark_theme_when_called_should_draw_kinds_without_a_color_of_their_own_in_plain_code_text() {
+    // Arrange
+    let cases = [
+        ("THEMEDARK-071 namespace name", Classification::NAMESPACE),
+        ("THEMEDARK-071 field name", Classification::FIELD),
+        ("THEMEDARK-071 property name", Classification::PROPERTY),
+        ("THEMEDARK-071 event name", Classification::EVENT),
+        ("THEMEDARK-071 constant name", Classification::CONSTANT),
+        ("THEMEDARK-071 enum member name", Classification::ENUM_MEMBER),
+        ("THEMEDARK-071 label name", Classification::LABEL),
+        ("THEMEDARK-071 query range variable name", Classification::VARIABLE_RANGE),
+        ("THEMEDARK-071 tuple element name", Classification::TUPLE_ELEMENT),
+        ("THEMEDARK-070 preprocessor directive text", Classification::PREPROCESSOR_TEXT),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, classification) in cases {
+        // No style of its own leaves the text in the editor's plain text color, which is the plain code text color too.
+        let color = theme.classification_styles.style_for(classification.name()).map_or(theme.colors.editor_text, |style| style.color);
+        assert_eq!(color, PLAIN_CODE_TEXT, "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-001 and SYNTAX-069.
+#[test]
+fn dark_theme_when_called_should_underline_links_only() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for classification in Classification::WELL_KNOWN {
+        let is_underlined = theme.classification_styles.style_for(classification.name()).is_some_and(|style| style.is_underlined);
+        assert_eq!(is_underlined, classification == Classification::LINK, "case: {classification}");
+    }
 }

@@ -1,6 +1,6 @@
 //! The [`TextBuffer`] type.
 
-use crate::{Bias, ByteOffset, TextEdit, TextError, TextSnapshot, TextVersion};
+use crate::{Bias, ByteOffset, TextChange, TextEdit, TextError, TextSnapshot, TextVersion};
 
 /// A document's changing text: the current snapshot, and how each version changed from the one before, so positions
 /// computed for an older version can be mapped to the current one (AGENTS.md rule 25).
@@ -69,6 +69,42 @@ impl TextBuffer {
         Ok(self.snapshot())
     }
 
+    /// Returns how the current text differs from the text at version `from`: one range that covers every change made
+    /// since, or `None` when nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer.
+    pub fn changed_since(&self, from: TextVersion) -> Result<Option<TextChange>, TextError> {
+        if from > self.version() {
+            return Err(TextError::UnknownVersion { version: from, current: self.version() });
+        }
+        // Walking back from the current text, each version's changes leave a common prefix and suffix with the text
+        // before them; the prefix and suffix that every version left are unchanged across all of them.
+        let mut new_length = self.snapshot.length().get();
+        let mut unchanged_prefix = usize::MAX;
+        let mut unchanged_suffix = usize::MAX;
+        let mut has_changes = false;
+        for version in self.history.iter().rev().take_while(|changes| changes.version > from) {
+            let (Some(first), Some(last)) = (version.changes.first(), version.changes.last()) else { continue };
+            has_changes = true;
+            let growth: isize = version.changes.iter().map(Change::growth).sum();
+            let last_growth_before = growth.saturating_sub(last.growth());
+            let last_new_end = last.start.saturating_add_signed(last_growth_before).saturating_add(last.inserted);
+            unchanged_prefix = unchanged_prefix.min(first.start);
+            unchanged_suffix = unchanged_suffix.min(new_length.saturating_sub(last_new_end));
+            new_length = new_length.saturating_add_signed(growth.saturating_neg());
+        }
+        if !has_changes {
+            return Ok(None);
+        }
+        let old_length = new_length;
+        let start = unchanged_prefix;
+        let old_end = old_length.saturating_sub(unchanged_suffix).max(start);
+        let new_end = self.snapshot.length().get().saturating_sub(unchanged_suffix).max(start);
+        Ok(Some(TextChange { start: ByteOffset::new(start), old_end: ByteOffset::new(old_end), new_end: ByteOffset::new(new_end) }))
+    }
+
     /// Returns where `offset`, a position in the text at version `from`, is now. A position inside text that was
     /// replaced moves to the replaced range's start; one exactly where text was inserted keeps to `bias`'s side.
     ///
@@ -125,6 +161,13 @@ struct Change {
     removed: usize,
     /// How many bytes replaced them.
     inserted: usize,
+}
+
+impl Change {
+    /// Returns how many bytes longer the text became, negative when it became shorter.
+    fn growth(&self) -> isize {
+        isize::try_from(self.inserted).unwrap_or(isize::MAX).saturating_sub(isize::try_from(self.removed).unwrap_or(isize::MAX))
+    }
 }
 
 #[cfg(test)]

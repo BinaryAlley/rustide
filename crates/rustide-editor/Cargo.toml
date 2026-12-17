@@ -9,8 +9,10 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+rustide-syntax.workspace = true
 rustide-text.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

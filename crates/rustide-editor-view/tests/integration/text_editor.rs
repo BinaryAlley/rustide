@@ -1,9 +1,11 @@
 //! Integration tests for the text editor, driven through its commands as automation drives it (AGENTS.md rule 62).
 
-use std::fs;
+use std::{fs, sync::Arc};
 
 use rustide_commands::CommandOutcome;
-use serde_json::Value;
+use rustide_syntax::{Classification, fixtures::FakeClassifier};
+use rustide_text::{ByteOffset, TextChange};
+use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
 
@@ -594,4 +596,114 @@ fn column_commands_when_a_line_is_shorter_should_report_how_far_past_its_end_the
     assert_eq!(past_end, [0, 2], "EDITOR-116: automation reports the columns past the line's end");
     assert_eq!(state.get("caret"), Some(&serde_json::json!({ "line": 2, "character": 5 })), "EDITOR-116: Ch counts them");
     assert_eq!(fixture.text(), "abcdXef\nab  X\nabcdef\n");
+}
+
+/// A C# file of our own with a character of two bytes before a classified word.
+const CLASSIFIED_SAMPLE: &str = "class Shelf\n{\n    int caf\u{e9} = total;\n}\n";
+
+/// Returns a fake classifier that classifies the words of [`CLASSIFIED_SAMPLE`].
+fn sample_classifier() -> Arc<FakeClassifier> {
+    let classifier = Arc::new(FakeClassifier::default());
+    classifier.classify_word("class", Classification::new("keyword"));
+    classifier.classify_word("Shelf", Classification::new("type.class"));
+    classifier.classify_word("caf\u{e9}", Classification::new("variable"));
+    classifier.classify_word("total", Classification::new("variable"));
+    classifier
+}
+
+#[test]
+fn open_file_when_a_classifier_serves_the_file_should_report_the_classified_lines() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let classifier = sample_classifier();
+    fixture.classify_csharp_with(&classifier);
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+
+    // Assert
+    let expected = json!([
+        { "line": 1, "spans": [
+            { "character": 1, "length": 5, "classification": "keyword" },
+            { "character": 7, "length": 5, "classification": "type.class" },
+        ] },
+        { "line": 3, "spans": [
+            { "character": 9, "length": 4, "classification": "variable" },
+            { "character": 16, "length": 5, "classification": "variable" },
+        ] },
+    ]);
+    assert_eq!(fixture.state().get("classifiedLines"), Some(&expected), "character columns and lengths count characters, not bytes");
+    assert_eq!(classifier.started_document_count(), 1, "the editor starts one document classifier for the opened file");
+    let calls = classifier.calls();
+    assert_eq!(calls.first().map(|(snapshot, change)| (snapshot.to_text(), *change)), Some((CLASSIFIED_SAMPLE.to_owned(), None)));
+}
+
+#[test]
+fn insert_text_when_a_classifier_serves_the_file_should_classify_the_edited_text_and_report_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let classifier = sample_classifier();
+    fixture.classify_csharp_with(&classifier);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+    let offset = CLASSIFIED_SAMPLE.find("total").expect("the sample has the word");
+    fixture.run("editor.set-selection", &[("anchor", &offset.to_string())]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_classifications();
+
+    // Assert
+    let calls = classifier.calls();
+    let (snapshot, change) = calls.last().cloned().expect("the editor classified the text");
+    assert_eq!(snapshot.to_text(), fixture.text(), "the classifier was given the edited text");
+    assert_eq!(change, Some(TextChange { start: ByteOffset::new(offset), old_end: ByteOffset::new(offset), new_end: ByteOffset::new(offset + 1) }));
+    let line = fixture.state().get("classifiedLines").and_then(|lines| lines.get(1)).cloned();
+    let expected = json!({ "line": 3, "spans": [
+        { "character": 9, "length": 4, "classification": "variable" },
+        { "character": 17, "length": 5, "classification": "variable" },
+    ] });
+    assert_eq!(line, Some(expected), "the classifications follow the typed text");
+}
+
+#[test]
+fn open_file_when_no_classifier_serves_the_file_should_report_no_classified_lines() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let classifier = sample_classifier();
+    fixture.classify_csharp_with(&classifier);
+
+    // Act
+    fixture.open("notes.txt", "class Shelf\n").expect("the file opens");
+    fixture.wait_for_classifications();
+
+    // Assert
+    assert_eq!(fixture.state().get("classifiedLines"), Some(&json!([])));
+    assert_eq!(classifier.started_document_count(), 0, "the classifier serves C# files only");
+}
+
+#[test]
+fn open_file_when_classified_lines_are_out_of_view_should_report_the_visible_lines_only() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let classifier = sample_classifier();
+    fixture.classify_csharp_with(&classifier);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+
+    // Act
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_classifications();
+
+    // Assert
+    let state = fixture.state();
+    let first_visible = state.get("firstVisibleLine").and_then(Value::as_u64).expect("the state has the first visible line");
+    let visible_rows = state.get("visibleRowCount").and_then(Value::as_u64).expect("the state has the visible row count");
+    let lines: Vec<u64> = state
+        .get("classifiedLines")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |all| all.iter().filter_map(|line| line.get("line").and_then(Value::as_u64)).collect());
+    assert_eq!(lines.first(), Some(&1), "the first line is in view and classified");
+    assert!(lines.iter().all(|line| *line >= first_visible && *line < first_visible + visible_rows), "only visible lines are reported: {lines:?}");
+    assert!(!lines.contains(&302), "the last line is out of view");
 }

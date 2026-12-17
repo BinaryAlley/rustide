@@ -1,6 +1,6 @@
 //! The [`Theme`] type.
 
-use crate::{ThemeColors, ThemeFonts, ThemeMetrics, dark_theme};
+use crate::{ClassificationStyles, ThemeColors, ThemeFonts, ThemeMetrics, dark_theme};
 
 /// A complete set of theme tokens.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +13,8 @@ pub struct Theme {
     pub metrics: ThemeMetrics,
     /// The fonts.
     pub fonts: ThemeFonts,
+    /// The colors of code, by the classification of each piece of it (specs/editor/syntax-coloring.md).
+    pub classification_styles: ClassificationStyles,
 }
 
 impl Theme {

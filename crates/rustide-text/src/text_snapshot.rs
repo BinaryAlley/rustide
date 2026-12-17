@@ -169,6 +169,13 @@ impl TextSnapshot {
         self.rope.chunks()
     }
 
+    /// Returns the piece of the text that holds the byte at `offset`, and where that piece starts, for code that reads
+    /// the text piece by piece from any position without copying it, such as a parser. At the text's end it returns
+    /// the last piece; past the end, `None`.
+    pub fn chunk_at(&self, offset: ByteOffset) -> Option<(&str, ByteOffset)> {
+        self.rope.get_chunk_at_byte(offset.get()).map(|(chunk, start, _, _)| (chunk, ByteOffset::new(start)))
+    }
+
     /// Returns the rope, for the buffer that makes the next version from it.
     pub(crate) const fn rope(&self) -> &Rope {
         &self.rope

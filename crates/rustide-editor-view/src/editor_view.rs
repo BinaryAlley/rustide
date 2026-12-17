@@ -2,7 +2,7 @@
 
 use std::{
     cell::Cell,
-    fmt,
+    fmt, mem,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,12 +11,14 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task, px};
+use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding};
+use rustide_syntax::DocumentClassifier;
+use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
 use rustide_workspace::{TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -24,7 +26,7 @@ use serde_json::{Value, json};
 use crate::{
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
-    language_support::{line_comment_for, structure_provider_for},
+    language_support::{classifier_for, line_comment_for, structure_provider_for},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -61,6 +63,8 @@ pub struct EditorView {
     line_comment: Option<&'static str>,
     /// Works out the regions in the background; replacing it cancels the previous computation.
     structure_task: Option<Task<()>>,
+    /// Classifies the text for coloring; `None` for files no classifier serves.
+    classification: Option<DocumentClassification>,
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// The open zoom list and the subscription to its events.
@@ -71,6 +75,18 @@ pub struct EditorView {
     pub(crate) zoom_field: (Entity<TextField>, Subscription),
     /// Wheel movement with Ctrl not yet making a whole notch of zoom.
     pub(crate) wheel_zoom_notches: f32,
+}
+
+/// The coloring of an open document: its document classifier and how far it got (specs/editor/syntax-coloring.md).
+struct DocumentClassification {
+    /// The language's classifier for this document, shared with the background thread that runs it.
+    document: Arc<Mutex<Box<dyn DocumentClassifier>>>,
+    /// The version of the text the classifier was last given, or `None` before the first classification.
+    classified_version: Option<TextVersion>,
+    /// The running classification, if any.
+    task: Option<Task<()>>,
+    /// Whether the text changed while the classification ran, so it must run again.
+    is_stale: bool,
 }
 
 /// Whether the document's file is loading, failed to load, or is open.
@@ -116,6 +132,12 @@ impl EditorView {
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
+        let classification = classifier_for(app, &path).map(|classifier| DocumentClassification {
+            document: Arc::new(Mutex::new(classifier.start_document())),
+            classified_version: None,
+            task: None,
+            is_stale: false,
+        });
         let theme = ActiveTheme::of(app);
         let field_style = TextFieldStyle {
             caret: to_color(theme.colors.caret),
@@ -139,6 +161,7 @@ impl EditorView {
                 structure_provider,
                 line_comment,
                 structure_task: None,
+                classification,
                 load_task: None,
                 zoom_menu: None,
                 caret_blink: CaretBlink::default(),
@@ -205,6 +228,7 @@ impl EditorView {
             Err(error) => DocumentState::Failed(error.to_string()),
         };
         self.schedule_structure(Duration::ZERO, context);
+        self.schedule_classification(context);
         context.notify();
     }
 
@@ -229,6 +253,52 @@ impl EditorView {
                 tracing::debug!(%error, "an editor closed before its structure was worked out");
             }
         }));
+    }
+
+    /// Classifies the current text on a background thread, so its colors follow the edit (SYNTAX-004); when a
+    /// classification is already running, runs again as soon as it ends, since the document classifier takes one text
+    /// at a time, each as a change from the one before.
+    fn schedule_classification(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        let version = snapshot.version();
+        let Some(classification) = self.classification.as_ref() else { return };
+        if classification.task.is_some() {
+            if let Some(running) = self.classification.as_mut() {
+                running.is_stale = true;
+            }
+            return;
+        }
+        let change = match classification.classified_version {
+            Some(classified) if classified == version => return,
+            Some(classified) => model.changed_since(classified).ok().flatten(),
+            None => None,
+        };
+        let document = Arc::clone(&classification.document);
+        let executor = context.background_executor().clone();
+        let task = context.spawn(async move |view, task_context| {
+            let update = executor.spawn(async move { document.lock().classify(&snapshot, change) }).await;
+            let applied = view.update(task_context, |this, update_context| {
+                if let Ok(open) = this.model_mut() {
+                    open.apply_classification_update(update, version);
+                }
+                let should_rerun = this.classification.as_mut().is_some_and(|finished| {
+                    finished.classified_version = Some(version);
+                    finished.task = None;
+                    mem::take(&mut finished.is_stale)
+                });
+                if should_rerun {
+                    this.schedule_classification(update_context);
+                }
+                update_context.notify();
+            });
+            if let Err(error) = applied {
+                tracing::debug!(%error, "an editor closed before its text was classified");
+            }
+        });
+        if let Some(scheduled) = self.classification.as_mut() {
+            scheduled.task = Some(task);
+        }
     }
 
     /// Shows the caret and starts its blinking over, at the operating system's blink time, as after every key and
@@ -295,6 +365,7 @@ impl EditorView {
         if self.model().is_some_and(|current| current.version() != version) {
             self.marked = None;
             self.schedule_structure(STRUCTURE_DELAY, context);
+            self.schedule_classification(context);
         }
         match anchor {
             Some((line, offset_from_top)) => self.keep_line_at(line, offset_from_top),
@@ -466,6 +537,31 @@ impl EditorView {
         })
     }
 
+    /// Returns the classified spans of the visible lines that have any, for automation (AGENTS.md rule 61): each
+    /// line's 1-based number and its spans, each with its 1-based starting character, its length in characters and its
+    /// classification's name.
+    fn classified_lines(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Vec<Value> {
+        let display = model.outlining().display_map();
+        let first_row = to_count(self.scroll_top);
+        let rows = first_row..first_row.saturating_add(self.page_rows().saturating_add(1)).min(display.row_count());
+        rows.map(|row| display.line_of_row(DisplayRow::new(row)))
+            .filter_map(|line| {
+                let spans = model.classifications().spans_on_line(line);
+                let text = snapshot.line_text(line)?;
+                let characters_before = |offset: usize| text.get(..offset.min(text.len())).map_or(0, |before| before.chars().count());
+                let reported: Vec<Value> = spans
+                    .iter()
+                    .map(|span| {
+                        let start = characters_before(span.range.start.get());
+                        let length = characters_before(span.range.end.get()).saturating_sub(start);
+                        json!({ "character": start.saturating_add(1), "length": length, "classification": span.classification.name() })
+                    })
+                    .collect();
+                (!reported.is_empty()).then(|| json!({ "line": line.get().saturating_add(1), "spans": reported }))
+            })
+            .collect()
+    }
+
     /// Returns what automation shows about the document (AGENTS.md rule 61).
     fn document_state(&self) -> Value {
         let path = self.path.display().to_string();
@@ -515,6 +611,7 @@ impl EditorView {
                     "indentation": model.settings().indentation.short_name(),
                     "isOutliningOn": model.settings().should_show_outlining,
                     "regions": regions,
+                    "classifiedLines": self.classified_lines(model, &snapshot),
                     "firstVisibleLine": outlining.display_map().line_of_row(DisplayRow::new(to_count(self.scroll_top))).get().saturating_add(1),
                     "visibleRowCount": self.page_rows().saturating_add(1),
                 })

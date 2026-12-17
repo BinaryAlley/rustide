@@ -167,3 +167,96 @@ fn utf16_of_and_offset_of_utf16_when_text_has_wide_characters_should_convert_bot
     assert_eq!(offsets, [0, 1, 3, 3, 7, 8, 8]);
     assert_eq!(snapshot.utf16_length(), 5);
 }
+
+#[test]
+fn chunk_at_when_reading_on_from_each_piece_should_give_the_whole_text() {
+    // Arrange
+    let text: String = (0..10_000).map(|index| index.to_string() + " line \u{e9}\u{1f980}\n").collect();
+    let snapshot = snapshot(&text);
+    let length = snapshot.length();
+    let mut joined = String::new();
+    let mut offset = ByteOffset::new(0);
+    let mut piece_count = 0_usize;
+
+    for _ in 0..length.get() {
+        if offset >= length {
+            break;
+        }
+
+        // Act
+        let piece = snapshot.chunk_at(offset);
+
+        // Assert
+        let (chunk, start) = piece.expect("an offset inside the text is in a piece");
+        assert_eq!(start, offset, "the next piece starts where the previous one ended");
+        assert!(!chunk.is_empty(), "a piece inside the text holds text");
+        joined.push_str(chunk);
+        offset = ByteOffset::new(start.get() + chunk.len());
+        piece_count += 1;
+    }
+    assert_eq!(joined, text);
+    assert!(piece_count > 1, "the text is long enough to be stored in several pieces");
+}
+
+#[test]
+fn chunk_at_when_the_offset_is_inside_the_text_should_return_the_piece_holding_that_byte() {
+    // Arrange
+    let text: String = (0..10_000).map(|index| index.to_string() + " line \u{e9}\u{1f980}\n").collect();
+    let snapshot = snapshot(&text);
+    let inside_a_character = text.find('\u{1f980}').map_or(0, |index| index + 2);
+    let offsets = [0, 1, inside_a_character, text.len() / 3, text.len() / 2, text.len() - 1];
+
+    for offset in offsets {
+        // Act
+        let piece = snapshot.chunk_at(ByteOffset::new(offset));
+
+        // Assert
+        let (chunk, start) = piece.expect("an offset inside the text is in a piece");
+        let end = start.get() + chunk.len();
+        assert!(start.get() <= offset && offset < end, "offset {offset} is in the piece from {start} to {end}");
+        assert_eq!(text.get(start.get()..end), Some(chunk), "the piece is the text from its start, at offset {offset}");
+    }
+}
+
+#[test]
+fn chunk_at_when_the_offset_is_the_end_should_return_the_last_piece() {
+    // Arrange
+    let cases = [("short text", "one\ntwo".to_owned()), ("long text", (0..10_000).map(|index| index.to_string() + " line\n").collect::<String>())];
+
+    for (case, text) in cases {
+        let snapshot = snapshot(&text);
+
+        // Act
+        let piece = snapshot.chunk_at(snapshot.length());
+
+        // Assert
+        let (chunk, start) = piece.expect("the end of the text is in the last piece");
+        assert!(!chunk.is_empty(), "case: {case}");
+        assert_eq!(start.get() + chunk.len(), text.len(), "case: {case}");
+        assert_eq!(text.get(start.get()..), Some(chunk), "case: {case}");
+    }
+}
+
+#[test]
+fn chunk_at_when_the_offset_is_past_the_end_should_return_none() {
+    // Arrange
+    let snapshot = snapshot("one\ntwo");
+
+    // Act
+    let pieces = [8, 9, usize::MAX].map(|offset| snapshot.chunk_at(ByteOffset::new(offset)));
+
+    // Assert
+    assert_eq!(pieces, [None, None, None]);
+}
+
+#[test]
+fn chunk_at_when_the_text_is_empty_should_return_no_text() {
+    // Arrange
+    let snapshot = snapshot("");
+
+    // Act
+    let piece = snapshot.chunk_at(ByteOffset::new(0));
+
+    // Assert
+    assert!(piece.is_none_or(|(chunk, start)| chunk.is_empty() && start == ByteOffset::new(0)), "unexpected piece: {piece:?}");
+}

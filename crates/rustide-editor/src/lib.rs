@@ -3,6 +3,7 @@
 
 mod brace_structure_provider;
 mod caret_navigation;
+mod classification_map;
 mod copied_text;
 mod display_map;
 mod display_row;
@@ -24,6 +25,7 @@ mod zoom_level;
 
 pub use brace_structure_provider::BraceStructureProvider;
 pub use caret_navigation::{offset_at_visual_column, visual_column};
+pub use classification_map::ClassificationMap;
 pub use copied_text::CopiedText;
 pub use display_map::DisplayMap;
 pub use display_row::DisplayRow;

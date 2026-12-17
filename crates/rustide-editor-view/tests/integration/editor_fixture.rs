@@ -1,10 +1,11 @@
 //! The [`EditorFixture`]: a shell with the text editor registered, and a folder of files to open in it.
 
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_editor_view::register_text_editor;
+use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
+use rustide_syntax::{Classifier, fixtures::FakeClassifier};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, register_shell_commands};
 use rustide_workspace::HostLaunchOptions;
@@ -13,6 +14,9 @@ use tempfile::TempDir;
 
 /// How long the tests wait for the editor to work out the structure again after an edit.
 const STRUCTURE_WAIT: Duration = Duration::from_millis(500);
+
+/// How long the tests wait for the editor to classify the text after it was opened or changed.
+const CLASSIFICATION_WAIT: Duration = Duration::from_millis(500);
 
 /// A shell with the text editor registered, the test's application, and a temporary folder for its files.
 pub(crate) struct EditorFixture {
@@ -76,6 +80,28 @@ impl EditorFixture {
     /// Lets the structure be worked out again after edits.
     pub(crate) fn wait_for_structure(&self) {
         self.context.executor().advance_clock(STRUCTURE_WAIT);
+        self.context.run_until_parked();
+    }
+
+    /// Registers `classifier` as the classifier of C# files (`.cs`), after the text editor's own registrations.
+    pub(crate) fn classify_csharp_with(&self, classifier: &Arc<FakeClassifier>) {
+        let registered: Arc<dyn Classifier> = Arc::<FakeClassifier>::clone(classifier);
+        self.context.update(|app| {
+            register_language(
+                app,
+                LanguageSupport {
+                    can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                    structure_provider: None,
+                    line_comment: None,
+                    classifier: Some(registered),
+                },
+            );
+        });
+    }
+
+    /// Lets the text be classified after it was opened or changed.
+    pub(crate) fn wait_for_classifications(&self) {
+        self.context.executor().advance_clock(CLASSIFICATION_WAIT);
         self.context.run_until_parked();
     }
 

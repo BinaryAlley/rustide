@@ -3,14 +3,14 @@
 
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
-    Pixels, SharedString, TextAlign, TextRun, Window, fill, point, px, quad, size,
+    Pixels, SharedString, TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, quad, size,
 };
-use rustide_theme::ThemeColors;
+use rustide_theme::{ClassificationStyles, ThemeColors};
 use rustide_user_interface::to_color;
 
 use crate::{
     EditorView,
-    editor_frame::{CollapsedBox, EditorFrame, FrameOutline},
+    editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline},
     editor_geometry::{EditorGeometry, to_float, vertical_thumb},
 };
 
@@ -22,6 +22,8 @@ pub(crate) struct EditorPaint {
     pub(crate) geometry: EditorGeometry,
     /// The theme's colors.
     pub(crate) colors: ThemeColors,
+    /// The theme's colors of code, by classification.
+    pub(crate) classification_styles: ClassificationStyles,
     /// The text font.
     pub(crate) font: Font,
     /// The text size at the zoom.
@@ -89,7 +91,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         }
         window.with_content_mask(Some(ContentMask { bounds: rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height)) }), |window| {
             for row in &paint.frame.rows {
-                paint_text(&row.text, at(row.text_left, row.top), to_color(colors.editor_text), paint, window, app);
+                paint_classified_text(&row.text, &row.runs, at(row.text_left, row.top), paint, window, app);
                 if let Some(collapsed) = &row.collapsed_box {
                     paint_collapsed_box(collapsed, &at, paint, window, app);
                 }
@@ -137,6 +139,28 @@ fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &Edit
     }
     let run = TextRun { len: text.len(), font: paint.font.clone(), color, background_color: None, underline: None, strikethrough: None };
     let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &[run], None);
+    if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
+        tracing::warn!(%error, "a line of editor text could not be painted");
+    }
+}
+
+/// Paints a row's `text` at `origin`, each of its `runs` in the color its classification has in the theme, or in the
+/// plain text color (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001).
+fn paint_classified_text(text: &str, runs: &[ClassifiedRun], origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    if text.is_empty() {
+        return;
+    }
+    let plain = to_color(paint.colors.editor_text);
+    let text_runs: Vec<TextRun> = runs
+        .iter()
+        .map(|run| {
+            let style = run.classification.and_then(|classification| paint.classification_styles.style_for(classification.name()));
+            let color = style.map_or(plain, |found| to_color(found.color));
+            let underline = style.filter(|found| found.is_underlined).map(|_| UnderlineStyle { thickness: px(1.0), color: Some(color), wavy: false });
+            TextRun { len: run.length, font: paint.font.clone(), color, background_color: None, underline, strikethrough: None }
+        })
+        .collect();
+    let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &text_runs, None);
     if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
         tracing::warn!(%error, "a line of editor text could not be painted");
     }

@@ -4,6 +4,7 @@ use std::{fmt, path::Path, sync::Arc};
 
 use gpui::{App, Global};
 use rustide_editor::StructureProvider;
+use rustide_syntax::Classifier;
 
 /// The file extensions of languages written with braces, which the brace structure provider serves until a language
 /// service gives exact regions.
@@ -24,6 +25,9 @@ pub struct LanguageSupport {
     /// The marker that starts a line comment, for the comment commands (EDITOR-110); `None` leaves it to another
     /// registration.
     pub line_comment: Option<&'static str>,
+    /// Tells what each piece of a file's text is, for coloring it; `None` leaves it to another registration, and a file
+    /// no registration classifies is drawn in the plain text color.
+    pub classifier: Option<Arc<dyn Classifier>>,
 }
 
 impl fmt::Debug for LanguageSupport {
@@ -45,6 +49,11 @@ impl Global for Languages {}
 /// registration can replace one part and leave the others. The editor calls [`StructureProvider::regions`] on a
 /// background thread, a short while after the text last changed, with a snapshot of the text; the regions it returns
 /// are moved through the edits made since, so a provider may take its time. A provider must not keep the snapshot.
+///
+/// For coloring, the editor asks the [`Classifier`] for a document classifier when it opens the file, and hands it each
+/// new version of the text on a background thread, one call at a time, soon after the text changes; until an answer
+/// comes, the text keeps the colors it had, moved along with the edits. An answer for a text that has changed since is
+/// moved to the current text (AGENTS.md rule 25). A file without a classifier is drawn in the plain text color.
 pub fn register_language(app: &mut App, language: LanguageSupport) {
     app.default_global::<Languages>().0.push(language);
 }
@@ -53,6 +62,12 @@ pub fn register_language(app: &mut App, language: LanguageSupport) {
 pub(crate) fn structure_provider_for(app: &App, path: &Path) -> Option<Arc<dyn StructureProvider>> {
     let languages = app.try_global::<Languages>()?;
     languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.structure_provider.as_ref().map(Arc::clone))
+}
+
+/// Returns the classifier for the file at `path`: the last registered one that serves it.
+pub(crate) fn classifier_for(app: &App, path: &Path) -> Option<Arc<dyn Classifier>> {
+    let languages = app.try_global::<Languages>()?;
+    languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.classifier.as_ref().map(Arc::clone))
 }
 
 /// Returns the line comment marker for the file at `path`: the last registered one that serves it.

@@ -7,11 +7,12 @@ use std::{
     ops::{Range, RangeInclusive},
 };
 
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextEdit, TextSnapshot, TextVersion};
+use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
-    CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, Selections, StructureKind,
-    StructureRegion, VirtualSpace, ZoomLevel,
+    ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, Selections,
+    StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     selections::Caret,
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
@@ -41,6 +42,8 @@ pub struct EditorModel {
     history: UndoHistory,
     /// The collapsible regions and the rows shown.
     outlining: Outlining,
+    /// What each piece of the text is, which the editor colors it by.
+    classifications: ClassificationMap,
 }
 
 impl EditorModel {
@@ -59,6 +62,7 @@ impl EditorModel {
             zoom: ZoomLevel::default(),
             history: UndoHistory::default(),
             outlining,
+            classifications: ClassificationMap::default(),
         }
     }
 
@@ -851,6 +855,44 @@ impl EditorModel {
         self.outlining.set_regions(mapped, &self.buffer.snapshot());
     }
 
+    /// Takes the classification update `update`, worked out for the text at `version`, moving it to the current
+    /// version first when the text changed since (AGENTS.md rule 25).
+    pub fn apply_classification_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
+        let snapshot = self.buffer.snapshot();
+        if version == self.buffer.version() {
+            self.classifications.apply_update(&update, &snapshot);
+            return;
+        }
+        let map = |offset: ByteOffset, bias: Bias| self.buffer.map_offset(offset, version, bias);
+        let (Ok(start), Ok(end)) = (map(update.range.start, Bias::Left), map(update.range.end, Bias::Right)) else {
+            tracing::debug!(%version, "a classification update for an unknown version was dropped");
+            return;
+        };
+        let spans = update
+            .spans
+            .into_iter()
+            .filter_map(|span| {
+                let (Ok(span_start), Ok(span_end)) = (map(span.range.start, Bias::Right), map(span.range.end, Bias::Left)) else { return None };
+                (span_start < span_end).then_some(ClassifiedSpan { range: span_start..span_end, classification: span.classification })
+            })
+            .collect();
+        self.classifications.apply_update(&ClassificationUpdate { range: start..end, spans }, &snapshot);
+    }
+
+    /// Returns the classifications of the current text, which the editor colors it by.
+    pub const fn classifications(&self) -> &ClassificationMap {
+        &self.classifications
+    }
+
+    /// Returns how the current text differs from the text at `version`, or `None` when it does not.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditorError`] when `version` is newer than the current text.
+    pub fn changed_since(&self, version: TextVersion) -> Result<Option<TextChange>, EditorError> {
+        Ok(self.buffer.changed_since(version)?)
+    }
+
     /// Collapses or expands the region whose glyph is on `line`, as clicking the glyph does. Returns whether there is one.
     pub fn toggle_outlining_at_line(&mut self, line: LineIndex) -> bool {
         let toggled = self.outlining.toggle_at_header(line, &self.buffer.snapshot());
@@ -1263,7 +1305,9 @@ impl EditorModel {
     /// Applies `edits` to the buffer and moves the outlining along.
     fn apply_to_buffer(&mut self, edits: &[TextEdit]) -> Result<(), EditorError> {
         let version = self.buffer.version();
-        self.buffer.apply(edits)?;
+        let before = self.buffer.snapshot();
+        let after = self.buffer.apply(edits)?;
+        self.classifications.apply_edits(edits, &before, &after);
         let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
         let edited: Vec<Range<ByteOffset>> = edits
             .iter()

@@ -10,8 +10,10 @@ autotests = false
 
 [dependencies]
 gpui.workspace = true
+parking_lot.workspace = true
 rustide-commands.workspace = true
 rustide-editor.workspace = true
+rustide-syntax.workspace = true
 rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
@@ -21,6 +23,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+rustide-syntax = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 
 [[test]]

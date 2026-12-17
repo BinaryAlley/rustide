@@ -4,11 +4,12 @@ use std::{path::Path, sync::Arc};
 
 use gpui::TestAppContext;
 use rustide_editor::{BraceStructureProvider, StructureProvider, StructureRegion};
+use rustide_syntax::{Classifier, fixtures::FakeClassifier};
 use rustide_text::TextSnapshot;
 
 use crate::{
     LanguageSupport,
-    language_support::{has_slash_line_comments, is_brace_language, line_comment_for, structure_provider_for},
+    language_support::{classifier_for, has_slash_line_comments, is_brace_language, line_comment_for, structure_provider_for},
     register_language,
 };
 
@@ -41,7 +42,12 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
     context.update(|app| {
         register_language(
             app,
-            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(BraceStructureProvider)), line_comment: Some("//") },
+            LanguageSupport {
+                can_handle: is_brace_language,
+                structure_provider: Some(Arc::new(BraceStructureProvider)),
+                line_comment: Some("//"),
+                classifier: None,
+            },
         );
         register_language(
             app,
@@ -49,6 +55,7 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
                 can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
                 structure_provider: Some(Arc::new(FakeStructureProvider)),
                 line_comment: None,
+                classifier: None,
             },
         );
     });
@@ -71,10 +78,10 @@ fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_m
     // Arrange
     let context = TestAppContext::single();
     context.update(|app| {
-        register_language(app, LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//") });
+        register_language(app, LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//"), classifier: None });
         register_language(
             app,
-            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(FakeStructureProvider)), line_comment: None },
+            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(FakeStructureProvider)), line_comment: None, classifier: None },
         );
     });
 
@@ -83,4 +90,74 @@ fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_m
 
     // Assert
     assert_eq!(markers, [Some("//"), None, None], "EDITOR-110: JSON has no line comments");
+}
+
+#[test]
+fn classifier_for_when_classifiers_overlap_should_pick_the_last_registered() {
+    // Arrange
+    let context = TestAppContext::single();
+    let before = context.read(|app| classifier_for(app, Path::new("a.cs")).is_some());
+    let brace_classifier: Arc<dyn Classifier> = Arc::new(FakeClassifier::default());
+    let csharp_classifier: Arc<dyn Classifier> = Arc::new(FakeClassifier::default());
+    context.update(|app| {
+        register_language(
+            app,
+            LanguageSupport { can_handle: is_brace_language, structure_provider: None, line_comment: None, classifier: Some(Arc::clone(&brace_classifier)) },
+        );
+        register_language(
+            app,
+            LanguageSupport {
+                can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                structure_provider: None,
+                line_comment: None,
+                classifier: Some(Arc::clone(&csharp_classifier)),
+            },
+        );
+    });
+
+    // Act
+    let csharp = context.read(|app| classifier_for(app, Path::new("a.cs")));
+    let rust = context.read(|app| classifier_for(app, Path::new("a.rs")));
+    let text = context.read(|app| classifier_for(app, Path::new("a.txt")));
+
+    // Assert
+    assert!(!before, "nothing is registered yet");
+    assert!(csharp.is_some_and(|found| Arc::ptr_eq(&found, &csharp_classifier)), "the later classifier wins");
+    assert!(rust.is_some_and(|found| Arc::ptr_eq(&found, &brace_classifier)));
+    assert!(text.is_none());
+}
+
+#[test]
+fn classifier_for_when_a_later_registration_has_none_should_keep_the_earlier_classifier() {
+    // Arrange
+    let context = TestAppContext::single();
+    let csharp_classifier: Arc<dyn Classifier> = Arc::new(FakeClassifier::default());
+    context.update(|app| {
+        register_language(
+            app,
+            LanguageSupport {
+                can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                structure_provider: None,
+                line_comment: None,
+                classifier: Some(Arc::clone(&csharp_classifier)),
+            },
+        );
+        register_language(
+            app,
+            LanguageSupport {
+                can_handle: is_brace_language,
+                structure_provider: Some(Arc::new(FakeStructureProvider)),
+                line_comment: Some("//"),
+                classifier: None,
+            },
+        );
+    });
+
+    // Act
+    let csharp = context.read(|app| classifier_for(app, Path::new("a.cs")));
+    let rust = context.read(|app| classifier_for(app, Path::new("a.rs")));
+
+    // Assert
+    assert!(csharp.is_some_and(|found| Arc::ptr_eq(&found, &csharp_classifier)), "a registration without a classifier leaves it to the earlier one");
+    assert!(rust.is_none(), "no registration classifies Rust");
 }

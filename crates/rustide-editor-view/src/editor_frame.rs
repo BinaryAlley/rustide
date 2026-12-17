@@ -3,6 +3,7 @@
 use std::{iter, ops::Range};
 
 use rustide_editor::{DisplayRow, EditorModel, Outlining, Selection, StructureKind, StructureRegion, VirtualSpace, visual_column};
+use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::editor_geometry::{EditorGeometry, to_count, to_float};
@@ -37,10 +38,21 @@ pub(crate) struct FrameRow {
     pub(crate) is_caret_line: bool,
     /// The visible part of the line's text, with tabs drawn as spaces.
     pub(crate) text: String,
+    /// The visible text's classified runs, in order, together covering all of it.
+    pub(crate) runs: Vec<ClassifiedRun>,
     /// Where the visible text starts.
     pub(crate) text_left: f32,
     /// The box that stands for the hidden text, when the row is a collapsed region (EDITOR-016).
     pub(crate) collapsed_box: Option<CollapsedBox>,
+}
+
+/// A run of a row's visible text and its classification, which decides its color (specs/editor/syntax-coloring.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClassifiedRun {
+    /// The run's length in bytes of the visible text.
+    pub(crate) length: usize,
+    /// What the run's text is; `None` for plain text.
+    pub(crate) classification: Option<Classification>,
 }
 
 /// The box of a collapsed region and the replacement text in it (EDITOR-016, EDITOR-089).
@@ -137,7 +149,8 @@ impl EditorFrame {
         let top = geometry.y_of_row(row, viewport.scroll_top);
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
-        let (visible, visible_start) = visible_columns(&text, tab_size, first_column, geometry.columns_in(viewport.width).saturating_add(2));
+        let shown = ShownColumns { first: first_column, count: geometry.columns_in(viewport.width).saturating_add(2), tab_size };
+        let (visible, visible_start, runs) = visible_columns(&text, model.classifications().spans_on_line(line), shown);
         let collapsed = collapsed_region_at(model.outlining(), snapshot, line, tab_size);
         let collapsed_box = collapsed.as_ref().map(|(_, replacement)| CollapsedBox {
             rectangle: FrameRectangle {
@@ -148,9 +161,9 @@ impl EditorFrame {
             },
             text: replacement.text.clone(),
         });
-        let visible = match &collapsed {
-            Some((_, replacement)) if !replacement.keeps_line_text => String::new(),
-            Some(_) | None => visible,
+        let (visible, runs) = match &collapsed {
+            Some((_, replacement)) if !replacement.keeps_line_text => (String::new(), Vec::new()),
+            Some(_) | None => (visible, runs),
         };
         let row_start = snapshot.line_start(line).unwrap_or_default();
         let row_end = collapsed.as_ref().map_or_else(|| snapshot.line_end(line).unwrap_or_default(), |(hidden, _)| hidden.end);
@@ -181,6 +194,7 @@ impl EditorFrame {
             number: line.get().saturating_add(1),
             is_caret_line,
             text: visible,
+            runs,
             text_left: geometry.x_of_column(to_float(visible_start), viewport.scroll_left),
             collapsed_box,
         });
@@ -351,30 +365,52 @@ fn next_column(column: usize, character: char, tab_size: usize) -> usize {
     }
 }
 
-/// Returns the part of `text` drawn in the `count` columns from `first`, with tabs as spaces and other control
-/// characters as a replacement mark, and the column it starts at.
-fn visible_columns(text: &str, tab_size: usize, first: usize, count: usize) -> (String, usize) {
-    let end = first.saturating_add(count);
+/// Which columns of a line a row shows.
+#[derive(Debug, Clone, Copy)]
+struct ShownColumns {
+    /// The first column shown.
+    first: usize,
+    /// How many columns are shown.
+    count: usize,
+    /// The columns a tab advances to the multiple of.
+    tab_size: usize,
+}
+
+/// Returns the part of the line `text` that `shown` shows, with tabs drawn as spaces and control characters as a
+/// replacement character, the column it starts at, and its runs classified by `spans`, the line's classified spans
+/// counted in bytes from the line's start.
+fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) -> (String, usize, Vec<ClassifiedRun>) {
+    let end = shown.first.saturating_add(shown.count);
     let mut visible = String::new();
+    let mut runs: Vec<ClassifiedRun> = Vec::new();
+    let mut remaining_spans = spans.iter().peekable();
     let mut start = None;
     let mut column = 0_usize;
-    for character in text.chars() {
+    for (offset, character) in text.char_indices() {
         if column >= end {
             break;
         }
-        let next = next_column(column, character, tab_size);
-        if next > first {
-            let shown_from = column.max(first);
+        let next = next_column(column, character, shown.tab_size);
+        if next > shown.first {
+            let shown_from = column.max(shown.first);
             start.get_or_insert(shown_from);
+            let length_before = visible.len();
             match character {
                 '\t' => visible.extend(iter::repeat_n(' ', next.saturating_sub(shown_from))),
                 character if character.is_control() => visible.push('\u{fffd}'),
                 character => visible.push(character),
             }
+            while remaining_spans.next_if(|span| span.range.end.get() <= offset).is_some() {}
+            let classification = remaining_spans.peek().filter(|span| span.range.start.get() <= offset).map(|span| span.classification);
+            let length = visible.len().saturating_sub(length_before);
+            match runs.last_mut() {
+                Some(run) if run.classification == classification => run.length = run.length.saturating_add(length),
+                Some(_) | None => runs.push(ClassifiedRun { length, classification }),
+            }
         }
         column = next;
     }
-    (visible, start.unwrap_or(first))
+    (visible, start.unwrap_or(shown.first), runs)
 }
 
 #[cfg(test)]
