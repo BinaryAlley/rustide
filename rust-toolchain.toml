@@ -1,0 +1,5 @@
+# Every build uses this toolchain. Formatting alone uses nightly; see `rustfmt.toml`.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "llvm-tools", "rustfmt"]
+profile = "minimal"

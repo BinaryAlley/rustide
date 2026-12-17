@@ -1,0 +1,23 @@
+# Dependency policy, checked by `cargo deny check`. The license list matches rule 31 of `AGENTS.md`.
+[graph]
+all-features = true
+
+[licenses]
+allow = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "ISC", "MIT", "MPL-2.0", "OFL-1.1", "Unicode-3.0", "Zlib"]
+confidence-threshold = 0.93
+# The list is a policy, so a license no current dependency uses stays allowed without a warning.
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[advisories]
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# gpui, pinned in the root `Cargo.toml`.
+allow-git = ["https://github.com/zed-industries/gpui"]

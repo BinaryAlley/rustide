@@ -1,0 +1,45 @@
+//! The [`CrateRole`] type.
+
+use crate::Layer;
+
+/// The role of every crate in the workspace. This list is where AGENTS.md rule 21 places each crate in a layer; a new crate is added here.
+const CRATE_ROLES: [(&str, CrateRole); 16] = [
+    ("rustide-text", CrateRole::Layered(Layer::Zero)),
+    ("rustide-syntax", CrateRole::Layered(Layer::One)),
+    ("rustide-host-protocol", CrateRole::Layered(Layer::One)),
+    ("rustide-debug-adapter", CrateRole::Layered(Layer::One)),
+    ("rustide-platform", CrateRole::Layered(Layer::One)),
+    ("rustide-editor", CrateRole::Layered(Layer::Two)),
+    ("rustide-commands", CrateRole::Layered(Layer::Two)),
+    ("rustide-theme", CrateRole::Layered(Layer::Two)),
+    ("rustide-workspace", CrateRole::Layered(Layer::Three)),
+    ("rustide-user-interface", CrateRole::Layered(Layer::Four)),
+    ("rustide-automation", CrateRole::Layered(Layer::Four)),
+    ("rustide-solution-explorer", CrateRole::Layered(Layer::Features)),
+    ("rustide", CrateRole::Layered(Layer::Applications)),
+    ("rustide-cli", CrateRole::Layered(Layer::Applications)),
+    ("rustide-testkit", CrateRole::TestSupport),
+    ("xtask", CrateRole::BuildTooling),
+];
+
+/// What a crate is for, which decides what it may depend on and what may depend on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum CrateRole {
+    /// A crate in one of the ordered layers.
+    Layered(Layer),
+    /// The test support crate. Other crates use it only as a dev-dependency or behind their `fixtures` feature.
+    TestSupport,
+    /// The repository's build tooling. No crate depends on it.
+    BuildTooling,
+}
+
+impl CrateRole {
+    /// Returns the role of the crate named `crate_name`, or `None` when the layer table does not list it.
+    pub(crate) fn of_crate(crate_name: &str) -> Option<Self> {
+        CRATE_ROLES.iter().find(|(name, _)| *name == crate_name).map(|(_, role)| *role)
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/crate_role.rs"]
+mod tests;

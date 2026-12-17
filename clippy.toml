@@ -1,0 +1,18 @@
+# Clippy settings for every crate. The lint levels themselves live in `[workspace.lints]` in the root `Cargo.toml`.
+absolute-paths-max-segments = 2
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = false
+allowed-idents-below-min-chars = ["x", "y"]
+avoid-breaking-exported-api = false
+doc-valid-idents = ["..", "DirectWrite", "ClearType", "MSBuild", "NuGet", "OpenType", "TrueType"]
+too-many-arguments-threshold = 6
+too-many-lines-threshold = 60
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "Blocking a thread stalls the UI or a worker. Use a timer from the executor instead." },
+]
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "Use parking_lot::Mutex, which does not poison and needs no unwrap." },
+    { path = "std::sync::RwLock", reason = "Use parking_lot::RwLock, which does not poison and needs no unwrap." },
+]
