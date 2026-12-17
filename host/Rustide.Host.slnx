@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Rustide.Host/Rustide.Host.csproj" />
+  <Project Path="Rustide.Host.Tests/Rustide.Host.Tests.csproj" />
+</Solution>
