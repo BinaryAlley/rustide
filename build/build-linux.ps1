@@ -1,0 +1,97 @@
+# Builds and tests Rustide for Linux inside a container, and puts the Linux binaries in bin/linux-x64/<configuration>/:
+# rustide, rustide-cli, the language host (host/) and the exported icons (assets/icons/). The same files are packed in
+# bin/linux-x64/rustide-linux-x64-<configuration>.tar.gz, which keeps the executables' permissions: copy it to a Linux
+# machine, unpack it with `tar -xzf`, and run rustide/rustide there. The language host needs a .NET runtime on that
+# machine, found as `dotnet` on the PATH or named by RUSTIDE_DOTNET.
+#     .\build\build-linux.ps1                                  # debug, with tests
+#     .\build\build-linux.ps1 -Configuration Release
+#     .\build\build-linux.ps1 -SkipTests
+# It needs Docker (Docker Desktop on Windows), running; see docs/technical/linux-builds.md. Nothing else is installed on this machine: the
+# toolchains live in the image rustide-linux-build:local, built from build/linux/Containerfile at the versions pinned in
+# rust-toolchain.toml and build/install-tools.ps1. Crate downloads, NuGet packages and Cargo's target folder are kept in
+# Docker volumes named rustide-linux-*, so later builds are fast; remove them with `docker volume rm` to start over.
+# The repository is mounted read-only: the Linux build writes nothing into it except bin/linux-x64/.
+# Export the icons first with .\build\export-icons.ps1 when their sources changed.
+
+param(
+    [ValidateSet('Debug', 'Release')]
+    [string] $Configuration = 'Debug',
+    [switch] $SkipTests
+)
+
+$ErrorActionPreference = 'Stop'
+
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+$imageName = 'rustide-linux-build:local'
+$outputFolder = Join-Path $repositoryRoot 'bin/linux-x64'
+
+# Runs a native command and stops the script when it fails. Error output from native commands is not treated as a
+# failure by itself, because docker and cargo report progress on it.
+function Invoke-NativeCommand {
+    param([string] $Command, [string[]] $Arguments)
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $Command @Arguments
+    $exitCode = $LASTEXITCODE
+    $ErrorActionPreference = $previousPreference
+    if ($exitCode -ne 0) {
+        throw "$Command $($Arguments[0]) failed with exit code $exitCode."
+    }
+}
+
+# Returns the first group that the pattern captures in the file, and stops the script when it does not match.
+function Read-PinnedValue {
+    param([string] $RelativePath, [string] $Pattern)
+    $content = Get-Content -Raw (Join-Path $repositoryRoot $RelativePath)
+    $match = [regex]::Match($content, $Pattern, 'Multiline')
+    if (-not $match.Success) {
+        throw "$RelativePath has no value matching $Pattern."
+    }
+    return $match.Groups[1].Value
+}
+
+if ($null -eq (Get-Command docker -ErrorAction SilentlyContinue)) {
+    throw 'docker is not on the PATH. Install Docker Desktop and start it, then run this script again.'
+}
+
+$toolchainComponents = (Read-PinnedValue 'rust-toolchain.toml' '^components\s*=\s*\[([^\]]*)\]') -replace '[\s"]', ''
+$buildArguments = [ordered]@{
+    RUST_TOOLCHAIN         = Read-PinnedValue 'rust-toolchain.toml' '^channel\s*=\s*"([^"]+)"'
+    RUST_COMPONENTS        = $toolchainComponents
+    CARGO_DENY_VERSION     = Read-PinnedValue 'build/install-tools.ps1' "'cargo-deny'\s*=\s*'([^']+)'"
+    CARGO_LLVM_COV_VERSION = Read-PinnedValue 'build/install-tools.ps1' "'cargo-llvm-cov'\s*=\s*'([^']+)'"
+    CARGO_NEXTEST_VERSION  = Read-PinnedValue 'build/install-tools.ps1' "'cargo-nextest'\s*=\s*'([^']+)'"
+    DOTNET_SDK_VERSION     = Read-PinnedValue 'build/install-tools.ps1' "^\`$dotnetSdkVersion\s*=\s*'([^']+)'"
+}
+
+# The build context is build/linux/ alone, so the daemon is sent the Containerfile and nothing of the repository.
+$imageArguments = @('build', '--tag', $imageName, '--file', (Join-Path $PSScriptRoot 'linux/Containerfile'))
+foreach ($name in $buildArguments.Keys) {
+    $imageArguments += @('--build-arg', "$name=$($buildArguments[$name])")
+}
+$imageArguments += (Join-Path $PSScriptRoot 'linux')
+Invoke-NativeCommand 'docker' $imageArguments
+
+New-Item -ItemType Directory -Force $outputFolder | Out-Null
+$containerArguments = @(
+    'run', '--rm',
+    '--volume', "${repositoryRoot}:/workspace/rustide:ro",
+    '--volume', "${outputFolder}:/out",
+    '--volume', 'rustide-linux-cargo-registry:/opt/cargo/registry',
+    '--volume', 'rustide-linux-cargo-git:/opt/cargo/git',
+    '--volume', 'rustide-linux-target:/workspace/target',
+    '--volume', 'rustide-linux-nuget:/root/.nuget/packages',
+    '--env', "RUSTIDE_CONFIGURATION=$Configuration",
+    '--env', "RUSTIDE_SKIP_TESTS=$(if ($SkipTests) { 1 } else { 0 })",
+    $imageName,
+    'bash', '/workspace/rustide/build/linux/build-in-container.sh'
+)
+try {
+    Invoke-NativeCommand 'docker' $containerArguments
+}
+catch {
+    throw "The Linux build, its smoke test or its tests failed; the output above says which. $($_.Exception.Message)"
+}
+
+$configurationName = $Configuration.ToLowerInvariant()
+Write-Host "Rustide for Linux is in $(Join-Path $outputFolder $configurationName), and packed in $(Join-Path $outputFolder "rustide-linux-x64-$configurationName.tar.gz")."
