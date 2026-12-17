@@ -1,0 +1,212 @@
+# Main window
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-17
+Sources: operator-provided captures of the product (not kept in the repository)
+
+## Summary
+
+The main window is the frame every other part of the IDE lives in: a title area, the menu strip, one toolbar row,
+the dock area (the document well in the middle, tool window panes around it, auto-hidden tool window tabs along the
+edges) and the status bar. This spec records the layout of one capture of the whole window, maximized, with a
+solution open, a code document open and the tool window pane that holds Solution Explorer docked on the right. The
+menu strip and its menus are in [menu-bar.md](menu-bar.md); docking behavior is in [docking.md](docking.md); colors
+are in [../theme/dark.md](../theme/dark.md).
+
+Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
+
+## Requirements
+
+### Overall layout
+
+- **MAINWIN-001** — From top to bottom the window shows: the title area, the menu strip, one toolbar row, the dock
+  area, a strip of auto-hidden tool window tabs, and the status bar. All of them span the full window width, except
+  that the dock area leaves room on the right for a vertical strip of auto-hidden tabs (MAINWIN-020).
+- **MAINWIN-002** — All of the frame (title area, menu strip, toolbar row, the gaps between panes, the auto-hide
+  strips) shares one plain background color, the same as the tool window background (THEMEDARK-001). Only the status
+  bar has a different fill (THEMEDARK-047).
+- **MAINWIN-003** — At a window of 1920 × 1040 image pixels, the vertical bands are: title and menu row 34 px, toolbar
+  row 24 px, a 13 px gap, the dock area 914 px, the bottom auto-hide strip 31 px, the status bar 24 px. When the
+  window is resized, only the dock area changes height (inferred).
+
+### Title area
+
+- **MAINWIN-004** — Rustide uses the platform's native title bar (operator's decision). The title bar itself (window
+  title, window icon, minimize, maximize and close) is drawn by the operating system and is not specified here. The
+  window title names the open solution and the product, for example "SampleSolution - Rustide" (inferred; the
+  product draws its own title area, so no native title text is visible in the capture).
+- **MAINWIN-005** — In the capture, the product merges its title bar and its menu strip into one 34 px row. Left to
+  right it holds: the product logo, the menu strip, a thin vertical separator, a Search button, a solution name
+  badge, empty space, an account picture, and the three window buttons (minimize, maximize, close). In Rustide, the
+  row directly under the native title bar holds the same items from the menu strip to the solution name badge, in
+  the same order and with the same spacing; the window buttons stay in the native title bar.
+- **MAINWIN-006** — The product logo (16 × 20 px area at the far left, 12 px from the window edge) is a third-party
+  mark. Rustide shows its own icon there or omits it; with the native title bar the window icon already appears in
+  the title bar, so Rustide starts the row with the menu strip (inferred).
+- **MAINWIN-007** — The account picture near the right end of the row is out of scope; Rustide leaves it out.
+- **MAINWIN-008** — After the last top-level menu ("Help") comes a 1 px vertical separator line, 20 px tall,
+  vertically centered in the row, about 16 px after the end of the "Help" label.
+- **MAINWIN-009** — After the separator, about 15 px further, sits a Search button: a magnifier glyph, the label
+  "Search", and a small downward arrow, with no box around them at rest. It opens the command search (the search
+  itself is not specified here).
+- **MAINWIN-010** — About 22 px after the Search button sits the solution name badge: the open solution's name in
+  near-white text on a filled gray rectangle with square corners, 24 px tall, with 8 px of padding left and right of
+  the text, vertically centered in the row. With no solution open the badge is not shown (inferred).
+
+### Toolbar row
+
+- **MAINWIN-011** — Below the menu strip is a single toolbar row, 24 px tall. It begins at the left with a grip: three
+  columns of single-pixel dots, 2 px apart, with dots every 4 px vertically and the middle column offset by 2 px,
+  about 17 px tall, starting 12 px from the window edge.
+- **MAINWIN-012** — Toolbar buttons are 22 px wide and 24 px tall with a 16 px glyph in the middle. A button with a
+  drop-down part shows a small downward arrow (6 px wide) right after its glyph. Groups of buttons are divided by a
+  1 px separator line, 20 px tall. Disabled buttons show their glyph in a dark gray (THEMEDARK-043). Toggled-on buttons
+  use the checked style (THEMEDARK-007).
+- **MAINWIN-013** — The toolbar's groups, left to right, as captured: navigate backward (with drop-down) and navigate
+  forward; separator; new item (with drop-down), open, save, save all; separator; undo (with drop-down), redo (with
+  drop-down); separator; the solution configuration drop-down (showing "Debug", 65 px wide) and the solution platform
+  drop-down (showing "Any CPU", 110 px wide); a launch profile button (gear glyph plus label, with drop-down); the start
+  button (green filled triangle plus the label "Start", with drop-down); start without debugging (green outlined
+  triangle); a hot reload button (flame glyph, disabled, with drop-down); a restart-style button (circular arrow, with
+  drop-down); then further groups of editor-related buttons (comment and uncomment, previous and next location,
+  two toggles, bookmarks), and at the very end a toolbar options glyph (a short line over a small downward triangle).
+  For milestone work, Rustide's toolbar MAY show fewer buttons; those it shows follow this order and style.
+- **MAINWIN-014** — The toolbar's drop-down boxes (configuration, platform) are 22 px tall, filled, with a 1 px
+  border, the current value in near-white text 3 px from the left edge and a small downward arrow 4 px from the right
+  edge. A drop-down with nothing to show is drawn with a darker fill and border (THEMEDARK-042).
+- **MAINWIN-015** — At the right end of the toolbar row the capture shows a third-party assistant badge (logo and
+  name) and a person glyph. These are third-party marks; Rustide omits them.
+
+### Dock area
+
+- **MAINWIN-016** — The dock area starts 13 px below the toolbar row. Its left edge is 6 px in from the window edge.
+- **MAINWIN-017** — The document well fills the dock area left of the tool window pane: in the capture it spans
+  1429 px of the 1920 px window width (about 74%), from the top of the dock area down to the bottom auto-hide strip.
+  It has a document tab strip along its top (MAINWIN-022 to MAINWIN-028) and a 1 px border on its left, right and
+  bottom sides (THEMEDARK-008 color).
+- **MAINWIN-018** — Between the document well and the tool window pane is a 6 px gap of frame background (the
+  splitter).
+- **MAINWIN-019** — The tool window pane on the right holds Solution Explorer, tabbed with "Git Changes" and
+  "Notifications" (tab strip at the bottom of the pane, as in DOCK-005). It is 448 px wide including its borders
+  (about 23% of the window width), and runs from the top of the dock area to the bottom auto-hide strip (914 px).
+  This is Rustide's default position and size for Solution Explorer: docked on the right, the full height of the
+  dock area, about 23% of the window width (inferred as a default; the capture shows the operator's arrangement).
+- **MAINWIN-020** — Between the tool window pane and the window's right edge is a 31 px vertical strip of
+  auto-hidden tool window tabs. In the capture it holds one tab, "Properties", at its top.
+- **MAINWIN-021** — When a tool window pane is not the active one, its title bar has no accent line and no grip
+  dots: it shows only the title in a dimmer gray (THEMEDARK-039) and the three title bar buttons (window position menu,
+  pin, close). The pane's top border is the ordinary 1 px border color.
+
+### Document tab strip
+
+- **MAINWIN-022** — The document tab strip is 22 px tall, including a 2 px line along its bottom that spans the full
+  width of the document well. That line has the active document tab's color.
+- **MAINWIN-023** — Tabs run left to right from the left edge of the well, with a 4 px gap between them. Each tab is
+  as wide as its label plus about 8 px on the left and room on the right for two small buttons (about 43 px after the
+  label), so tabs do not change width when their buttons appear (inferred).
+- **MAINWIN-024** — The active document tab is filled with its tab color, with black label text, and shows two
+  buttons after its label: a pin (a pushpin lying on its side) and a close cross, both black. It runs from the top of
+  the strip down into the bottom line.
+- **MAINWIN-025** — An inactive document tab starts 1 px lower than the active one. It shows, at its left, a 4 px
+  vertical stripe in its tab color running the full height of the strip, then a 1 px gap, then a dark gray fill
+  (THEMEDARK-038) with the label in a dimmer gray. It shows no buttons at rest.
+- **MAINWIN-026** — Tab colors are assigned per group of documents; in the capture every tab has the same teal color,
+  which fits a coloring by file type, all tabs being C# files (inferred). Rustide uses one tab color for all
+  documents until tab coloring is specified (inferred).
+- **MAINWIN-027** — A document with unsaved changes has a "*" after its name in the tab label, for example
+  "Customer.cs*".
+- **MAINWIN-028** — At the right end of the document tab strip are two glyph buttons: a tab list menu (a short
+  horizontal bar over a small downward triangle) and a small gear for tab well options (inferred).
+
+### Document area
+
+- **MAINWIN-029** — Below the tab strip, the document well shows the active document. A code document has a dark
+  editor surface (THEMEDARK-046) that is slightly darker than the frame. The editor's own parts (navigation bar,
+  margins, scroll bars, zoom box, caret position readout) are not specified here.
+- **MAINWIN-030** — With no document open, the document well shows the frame background color and nothing else
+  (inferred).
+
+### Bottom auto-hide strip
+
+- **MAINWIN-031** — Below the dock area is a 31 px strip of auto-hidden tool window tabs, starting at the left edge of
+  the document well. In the capture, left to right: "Error List", "Task List", "Find Symbol Results", a find results
+  window titled with its search text (for example `Find "Customer"`), a tool window added by an installed
+  extension, "Output", "Call Hierarchy".
+- **MAINWIN-032** — Each auto-hidden tab is its label in a dimmer gray, with a 6 px bar along the window edge side
+  exactly as wide as the label. On the bottom strip, the label sits about 9 px below the top of the strip and the bar
+  runs along the strip's bottom edge, with 12 px between tabs. On the right strip, the label is turned a quarter turn
+  clockwise to read top to bottom, with the tops of the letters toward the window edge, and the bar runs along the
+  window's right edge, as long as the label, with 12 px between tabs there too (DOCK-012, DOCK-039, DOCK-040).
+
+### Status bar
+
+- **MAINWIN-033** — The status bar is 24 px tall and spans the full window width, filled with a mid gray
+  (THEMEDARK-047). Its text is near-white.
+- **MAINWIN-034** — At its left, 4 px from the window edge, is a 16 px glyph (a small framed box), and 8 px after it
+  the status text, which reads "Ready" when the IDE is idle.
+- **MAINWIN-035** — At its right, right-aligned, the capture shows repository items, each a 16 px glyph, a value and,
+  for most, a small upward triangle that opens a menu: outgoing and incoming commit counts (shown as "99+ / 0"),
+  the count of changed files (pencil glyph), the current branch name (branch glyph), and the repository name
+  (repository glyph). Groups are about 24 to 30 px apart. These items appear only when the solution is in a source
+  control repository (inferred).
+- **MAINWIN-036** — The rightmost status bar item is a notifications bell, 6 px from the right edge, with a small
+  pink count badge on it when there are unread notifications.
+
+## Measurements
+
+The capture is 1920 × 1040 image pixels: a maximized window on a 1920 × 1080 screen with a 40 px taskbar, which
+points to 100% display scaling (inferred). Colors are single-pixel samples (System.Drawing GetPixel) of the PNG.
+
+| Item | Value | How measured |
+|---|---|---|
+| Title and menu row | y 0–33 (34 px) | pixel columns |
+| Menu strip first item box | starts at x 34 | pixel row |
+| Separator after "Help" | x 690, y 5–24, 1 px | pixel column |
+| Search button | glyph x 706–718, label x 725–759, arrow x 765–770 | pixel extents |
+| Solution name badge | x 792–849, y 4–27; text inset 8 px each side | pixel row and column |
+| Account picture | 20 × 20 px, at x 1743 | pixel extents |
+| Window buttons (product's own) | glyph centers 46 px apart, last at x 1892–1901 | pixel extents |
+| Toolbar row | y 34–57 (24 px) | checked button border rows |
+| Toolbar grip | dots at x 12, 14, 16; y 37–53; every 4 px, middle column offset 2 px | pixel columns |
+| Toolbar separator | 1 px, y 36–55 | pixel column |
+| Toolbar button pitch | 22 px (save at x 146, save all at x 168) | glyph positions |
+| Checked button | 22 × 24 px including a 1 px border | pixel row and column |
+| Configuration drop-down | x 275–339, y 35–56 (65 × 22 px) | pixel row and column |
+| Platform drop-down | x 346–455 (110 px wide), 6 px after the configuration box | pixel row |
+| Disabled empty drop-down | x 785–864 (80 px) | pixel row |
+| Gap below the toolbar | y 58–70 (13 px) | pixel column |
+| Dock area | y 71–984 | pixel columns |
+| Document well | x 6–1434 including borders | pixel rows |
+| Splitter gap | x 1435–1440 (6 px) | pixel row |
+| Tool window pane | x 1441–1888 (448 px) including borders; top border y 71 | pixel row and column |
+| Right auto-hide strip | x 1889–1919; label x 1896–1907; bar x 1914–1919; tab y 71–123 | pixel extents |
+| Document tab strip | y 71–92; bottom line y 91–92 | pixel column |
+| Active document tab | x 7–190; label starts x 15; pin glyph x 158–165; close x 176–185 | pixel extents |
+| Inactive tab stripe | 4 px (x 195–198), 1 px gap, fill from x 200; fill rows y 72–90 | pixel row and column |
+| Gap between document tabs | 4 px | pixel row |
+| Inactive tab widths | 168 to 184 px for labels of 14 to 26 characters | pixel rows |
+| Tab strip end buttons | x 1406–1413 and x 1423–1432 | pixel extents |
+| Bottom auto-hide strip | y 985–1015; labels y 994–1005; bars y 1010–1015 (6 px); gaps 12 px | pixel extents |
+| Status bar | y 1016–1039 (24 px) | pixel column |
+| Status glyph and "Ready" | glyph x 4–19; text x 28–60, y 1023–1034 | pixel extents |
+| Status right items | x 1417–1909; notification bell x 1890–1909 | pixel extents |
+| Inactive pane title text | x 1446, y 77–89 | pixel extents |
+
+## Edge cases
+
+- No solution open: the solution name badge and the repository items in the status bar are not shown (inferred).
+- No document open: the document well shows only its background (inferred), and the document tab strip is empty.
+- A long solution name in the badge: not observed; Rustide truncates it with an ellipsis (inferred).
+
+## Out of scope
+
+- The native title bar's own look; window buttons; the account picture and account features.
+- The command search behind the Search button.
+- The code editor and the diff view, including the editor's navigation bar, margins and zoom box.
+- Git Changes, Notifications and the other tool windows' content; Solution Explorer content is in
+  `specs/solution-explorer/`.
+- The behavior of each toolbar button.
+- Tab coloring settings, tab pinning and tab overflow.
+
+Not visible in the captures: the main window at sizes other than maximized; the menu row with a native title bar;
+document tab hover states; the status bar in states other than idle (building, debugging).

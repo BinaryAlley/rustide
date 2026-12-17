@@ -1,0 +1,9 @@
+# Feature names
+
+Our names for features whose names in other products are trademarks (AGENTS.md rule 19). Generic names such as
+Solution Explorer, Error List or Output are used as they are and are not listed.
+
+| Our name | What it is |
+| --- | --- |
+| Database Object Explorer | The tool window that browses database servers and their objects. |
+| Assistant Chat | The tool window for chatting with a coding assistant. |

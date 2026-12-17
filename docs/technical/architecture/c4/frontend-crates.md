@@ -1,0 +1,66 @@
+# Frontend crates
+
+C4 level 3: the crates inside the desktop app and the command-line app, by layer (AGENTS.md rule 21). A crate depends
+only on crates in its own layer or a lower one; `cargo xtask layers` checks this. Arrows point from a crate to the
+crates it uses.
+
+```mermaid
+flowchart TB
+    subgraph applications["Apps"]
+        rustide["rustide<br/><i>desktop app; the shared workbench library</i>"]
+        rustide_cli["rustide-cli<br/><i>headless CLI, MCP server</i>"]
+    end
+    subgraph features["Features"]
+        solution_explorer["rustide-solution-explorer<br/><i>Solution Explorer tool window</i>"]
+    end
+    subgraph layer_four["L4"]
+        user_interface["rustide-user-interface<br/><i>gpui shell, docking, tool windows, editor view</i>"]
+        automation["rustide-automation<br/><i>commands and state, headless</i>"]
+    end
+    subgraph layer_three["L3"]
+        workspace["rustide-workspace<br/><i>the session: solution, documents, host and debugger clients</i>"]
+    end
+    subgraph layer_two["L2"]
+        editor["rustide-editor<br/><i>editor model, no drawing</i>"]
+        commands["rustide-commands<br/><i>command registry, keybindings</i>"]
+        theme["rustide-theme<br/><i>theme tokens</i>"]
+    end
+    subgraph layer_one["L1"]
+        syntax["rustide-syntax<br/><i>tree-sitter</i>"]
+        host_protocol["rustide-host-protocol<br/><i>language host messages</i>"]
+        debug_adapter["rustide-debug-adapter<br/><i>Debug Adapter Protocol client</i>"]
+        platform["rustide-platform<br/><i>operating system calls</i>"]
+    end
+    subgraph layer_zero["L0"]
+        text["rustide-text<br/><i>ropes, snapshots, edits</i>"]
+    end
+
+    rustide --> user_interface
+    rustide --> solution_explorer
+    solution_explorer --> user_interface
+    solution_explorer --> workspace
+    solution_explorer --> commands
+    rustide --> automation
+    rustide_cli --> rustide
+    rustide_cli --> automation
+    automation --> user_interface
+    user_interface --> workspace
+    user_interface --> theme
+    user_interface --> commands
+    workspace --> editor
+    workspace --> commands
+    workspace --> host_protocol
+    workspace --> debug_adapter
+    workspace --> platform
+    editor --> syntax
+    editor --> text
+    syntax --> text
+```
+
+A feature crate never depends on another feature crate (rule 60); it plugs into the shell through the extension
+points of [ADR 0001](../architecture-knowledge-management/architecture-decision-log/architecture-decision-record-0001.md)
+and [ADR 0002](../architecture-knowledge-management/architecture-decision-log/architecture-decision-record-0002.md).
+`rustide-automation` knows no feature: it answers from the shell's command dispatcher and state registry. The desktop
+app and `rustide-cli` build the same workbench from the `rustide` library crate.
+
+Not shown: `rustide-testkit`, which crates use only in tests, and `xtask`, the build tooling.
