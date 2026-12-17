@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured, editor zoom 90%
 Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from three more captures, a
-capture of Rustide itself and the operator's review of Rustide's first editor (marked **operator**)
+capture of Rustide itself and the operator's review of Rustide's first editor (marked **operator**); revised by a third
+agent session, 2026-12-17, from two more captures and the operator's feedback on column carets and zoom
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text (page dated 2026-10-08, multi-caret
 selection); https://devblogs.microsoft.com/visualstudio/?p=183943 ("Improving your productivity in the Visual Studio
@@ -46,6 +47,15 @@ editor (right, 100% zoom, no coloring), showing the same kind of code: a method 
 two `if` statements whose body is a single statement on the next line without braces, and a `return` of a constructor
 call whose argument list spans many lines. Another capture shows only Rustide, with the operator's red marks on two of
 its guide lines. Measurements from both are in the table under "Structure guides compared".
+
+**Third round.** Two more captures and the operator's feedback on Rustide's column carets. The first capture shows only
+the product, at 90% zoom: a rectangle selected with the mouse across five lines of a method body, most of it in the
+empty space past the lines' ends. The second puts Rustide (left, 100% zoom, no coloring) beside the product (right,
+90% zoom, with semantic coloring), each with four column carets made with Shift+Alt and an arrow key over the same
+kind of lines: two long lines and two shorter ones that end before the carets' column. The operator's feedback: Alt+drag
+and Ctrl+Shift+drag make no rectangular selection in Rustide, and Shift+Alt+arrows put the new carets at the end of
+shorter lines instead of in the caret's column. The same round records operator decisions on the zoom box
+(EDITOR-042, EDITOR-044) and answers question 26. Measurements are in the table under "Column carets compared".
 
 **Zoom note.** Both captures show the editor at 90% zoom (the zoom box reads "90 %"). The editor's text and its left
 margins scale with the zoom; the bottom bar may too (question 1). Sizes below are measured at 90% and also given at
@@ -272,7 +282,7 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
 - **EDITOR-034** — Selected text is shown on a blue fill (THEMEDARK-056) covering each selected character cell over the
   full line height; text keeps its own colors on it (capture). The fill of a line ends at the last selected character
   (capture, single-line selection). How a selection that spans line ends looks, and the unfocused selection color,
-  are open (question 10).
+  are open (question 10). A column rectangle's fill also covers the empty space past line ends (EDITOR-104).
 - **EDITOR-035** — The selection is drawn over the caret line's area and under the text; structure guides show through
   it (EDITOR-024) (capture).
 
@@ -304,13 +314,26 @@ margins scale with the zoom; the bottom bar may too (question 1). Sizes below ar
   lighter than the bar (THEMEDARK-060). It shows the current zoom as a number, a space and "%" (for example "90 %"),
   2 px from its left edge, and a small downward arrow 2 px from its right edge (capture). The user can type a zoom
   level into it (public documentation: product blog) or pick one from its list; the list's values are open
-  (question 3).
+  (question 3). *Revised (operator decision 2026-12-17):* the box's text is editable: clicking it lets the user type
+  any whole-number zoom from 20% to 400%, written either as a percent ("150%", also "150 %") or as a bare integer
+  ("150") (operator); spaces before and after the value are ignored (inferred). Enter applies the typed value to the
+  editor at once; Esc puts back the current zoom's text and changes nothing (operator). A value outside 20 to 400, a
+  number with a fraction, or text that is not a number leaves the zoom unchanged, and on Enter the box shows the
+  current zoom again in its usual form ("90 %") (operator for the unchanged zoom; what the box shows is inferred).
+  After Enter or Esc, keyboard focus returns to the editor's text; leaving the box any other way (clicking elsewhere)
+  acts like Esc (inferred). A value applied from the box is shown in the usual form ("150" becomes "150 %") (inferred).
 - **EDITOR-043** — Zoom scales the editor's text, line height and left margins together (capture: all of them at 90%;
   inferred as a rule). Zoom belongs to each editor view: zooming one document does not zoom the others (public
   documentation: product blog). The zoom of a newly opened document is 100% (inferred).
 - **EDITOR-044** — Ctrl + mouse wheel zooms in (wheel away) and out (wheel toward the user) (public documentation;
   directions inferred). Ctrl+Shift+. zooms in and Ctrl+Shift+, zooms out (public documentation). The step between
-  levels and the smallest and largest zoom are open (question 3).
+  levels and the smallest and largest zoom are open (question 3). *Revised (operator decision 2026-12-17):* the zoom
+  ranges from 20% to 400% (operator). Each Ctrl + mouse wheel step changes the zoom by 10 percentage points, up or
+  down, and no longer steps through the zoom box's list (operator). The result is kept within 20 to 400: one step up
+  from 395% gives 400%, and a step beyond either end does nothing (inferred). A step from a typed value that is not a
+  multiple of 10 adds or subtracts 10 (155% becomes 165% or 145%) (inferred). One wheel notch is one step; on a
+  touchpad or a wheel that reports smaller movements, movements add up until they make a notch's worth (inferred).
+  The zoom box shows the new value at once (inferred).
 - **EDITOR-045** — The file health indicator shows a green round check glyph and "No issues found" when the file has
   no errors or warnings (capture; public documentation: options page, "Show file health indicator"). It needs
   diagnostics from language services; until then Rustide shows it only when it can tell the truth (AGENTS.md rule 30),
@@ -357,6 +380,8 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-062** — Clicking in the selection margin selects the line; dragging there selects lines (EDITOR-009).
 - **EDITOR-063** — Shift+Alt with arrows, and Alt with a drag, make a column selection: one selection on each line
   of a rectangle of lines and columns. *Revised:* this is now in scope; EDITOR-103 and EDITOR-104 say how it works.
+  *Revised (third round):* the rectangle keeps its columns on every line, also on lines too short to reach them
+  (EDITOR-116); the operator's feedback also names Ctrl+Shift+drag for it (EDITOR-104).
 
 ### Keyboard: editing
 
@@ -422,12 +447,65 @@ submenu; its exact items are inferred from the command names).
   keys and Shift+Alt+drag "select with multiple carets"; an option switches them back to box selection, which Rustide
   does not offer, question 23). Shift+Alt+Left and Shift+Alt+Right widen or narrow the rectangle by one character,
   Ctrl+Shift+Alt+Left and Ctrl+Shift+Alt+Right by one word, Shift+Alt+Home and Shift+Alt+End to the start and the end
-  of each line (public documentation for the keys). A line shorter than the rectangle's left edge gets its caret at
-  its end and an empty selection (inferred). Typing then replaces each line's part of the rectangle, or inserts on
-  every line when the rectangle has no width (inferred).
+  of each line (public documentation for the keys). Every line of the rectangle gets its caret in the same column (the
+  column of the caret the rectangle grew from, or the column Shift+Alt+Left or Right moved it to), whatever the line's
+  length: a line that ends before that column,
+  including an empty line, gets its caret in the empty space past its end, in that column (EDITOR-116) (operator:
+  "adds carets on new lines at the end of the text on that line, not the column where the caret originally was
+  located"; capture, third round: the product's four carets stand in one column, two of them 8 and 14 columns past the
+  ends of their lines). Typing then replaces each line's part of the rectangle, or inserts on every line when the
+  rectangle has no width (inferred); a line whose part lies wholly or partly past its end is first padded up to the
+  rectangle's left column, as EDITOR-116 says (inferred). Columns are display columns, with tabs counted at the tab
+  size (EDITOR-030) (inferred). *Revised:* the earlier text put a shorter line's caret at the line's end, with an empty
+  selection; Rustide built it so, the column was lost on shorter lines, and the operator marked it wrong. How the
+  carets are drawn: EDITOR-117.
 - **EDITOR-104** — **Column carets with the mouse**: Shift+Alt+drag and Alt+drag make the same rectangle as
   EDITOR-103, from the press point to the pointer (public documentation for Shift+Alt+drag; Alt+drag from the earlier
   key documentation of EDITOR-063). The bottom bar's caret position (EDITOR-046) shows the primary caret (inferred).
+  *Revised (third round):* the rectangle spans every line from the press point's line to the pointer's line, and the
+  columns from the press point's column to the pointer's column, measured in display columns, so either corner may
+  lie past the end of its line (capture: a drag over five lines whose left edge is in the middle of the first line's
+  text and whose right edge is 11 columns past the end of the longest line). The selection fill covers the
+  rectangle's columns on every line, including empty lines and the parts past each line's end, so it forms one solid
+  rectangle with no gaps between the lines (capture: the fill is unbroken from the first line's top to the last line's
+  bottom, and from the left edge to the right edge on all five lines, although on four of them the text ends before
+  the left edge). Each line has a caret at the pointer's column, at the rectangle's edge where the drag ended
+  (capture: a caret on all five lines at the right edge). The rectangle follows the pointer while the button is held;
+  dragging past the view's edges scrolls as EDITOR-059 says (inferred). Alt+drag, Shift+Alt+drag and Ctrl+Shift+drag
+  all make this rectangle (operator: "alt + mouse drag and ctrl+shift+mouse drag doesnt make a rectangular
+  selection"; Ctrl+Shift+drag is not in the public documentation, question 27).
+- **EDITOR-116** — **Carets past the end of a line**: a column caret (EDITOR-103, EDITOR-104) may stand in the empty
+  space past the end of its line. There it is drawn exactly as on a long line, at the x of its column, with nothing
+  between the line's last character and the caret (capture, third round: on two lines that end 8 and 14 columns before
+  the carets' column, the product draws the caret at the same x as on the long lines, in empty background). Placing,
+  moving or drawing such a caret does not change the text: the line keeps its length, the document is not marked
+  changed, and nothing goes into undo (operator: the caret keeps its column; that no text changes is inferred, since
+  the capture shows nothing added to the shorter lines). The selection fill of a rectangle is drawn there too
+  (EDITOR-104). When the user types, pastes, or types over a rectangle at such a caret, that line is first filled with
+  spaces from its end up to the caret's column (or the rectangle's left column), then the text is inserted there, so
+  every line's insertion lands in the same column; the padding and the insertion are one undo step together with the
+  edits at the other carets (inferred). The padding is always spaces, even in a file indented with tabs (inferred;
+  question 28). Enter at such a caret breaks the line at its end, without padding (inferred). Backspace at such a caret
+  moves it one column to the left without changing the text, and Delete there changes nothing on that line, while the
+  carets on longer lines delete as usual (inferred; question 28). Left and Right move every column caret one column,
+  so a caret past the end of its line stays in the carets' common column (Left from one column past the end puts it
+  at the end); Up and Down move them as EDITOR-049 says; End puts each caret at its own line's end, Home as EDITOR-050
+  says (inferred). Once only one caret is left (Esc, EDITOR-102), a caret past its line's end moves to the line's end
+  (inferred). Outside column carets the caret never stands past a line's end: a single caret clicked past the end goes
+  to the end (EDITOR-059), and the product's option to allow that everywhere is out of scope. The caret position
+  (EDITOR-046) of a primary caret past its line's end shows the column it stands in, as if the line were padded
+  (inferred). Through automation (EDITOR-085) each caret reports its place in the text and, separately, how many
+  columns past the line's end it stands (zero on a normal caret) (inferred; AGENTS.md rule 61).
+- **EDITOR-117** — **How several carets are drawn**: every caret is drawn on its own line, the line's full height, at
+  its column's x, so column carets form one straight vertical row of bars, broken only by the gaps between lines
+  (capture, third round, both captures). With several carets, no line gets the caret line's box (EDITOR-032), not even
+  the primary caret's line (capture: the product draws no box on any of its four caret lines, while Rustide's first
+  editor draws the box on the top caret's line). Only the primary caret's line number is drawn in near-white
+  (EDITOR-005); the other caret lines' numbers stay gray (capture). The product draws the primary caret, the one on
+  the line where the drag or the Shift+Alt+Up or Down movement ended, in a dark red, and the other carets in a dark
+  blue, about 2 px wide (capture; which caret counts as primary is inferred from where each movement must have ended,
+  question 22; whether those colors are the product's defaults is open, question 29). Until question 29 is answered,
+  Rustide draws every caret in the caret color of EDITOR-031, all blinking together (EDITOR-093).
 
 ### Line and selection commands
 
@@ -578,7 +656,28 @@ In the Rustide-only capture the operator drew a red brace with a cross beside tw
 constructor's multi-line parameter list (at the constructor's column, from the line after the one with the opening
 parenthesis to the line with the closing parenthesis) and the guide beside its body (one level deeper than the
 constructor, over the body's first characters). The second is the misplaced body guide described above. The first
-matches what the product draws in the side-by-side capture; what is wrong with it is open (question 26).
+matches what the product draws in the side-by-side capture. *Answered (operator, 2026-12-17):* that first guide is
+correct and stays; only the misplaced body guide was wrong (question 26).
+
+### Column carets compared (third round)
+
+The rectangle capture is 686 × 245 and shows only the product at 90% zoom. The side-by-side capture is 1056 × 192:
+Rustide on the left at 100% zoom, the product on the right at 90%. Background #1E1E1E in both. Positions are image
+pixels. Columns count from 0 at the first character of the method declaration; the body's statements start at column
+4 and the one-line bodies of its `if` statements at column 8. The code is indented with four spaces per level; no
+tabs show.
+
+| Item | Product | Rustide (100%) | How measured |
+|---|---|---|---|
+| Line pitch | 15.5 px (five lines in 78 px) | 17 px | fill rows; caret heights |
+| Character pitch | about 6.9 to 7.0 px (a 29-character word in 201 px; two line ends 6 columns apart, 42 px apart) | about 7.6 to 7.7 px | glyph extents |
+| Rectangle from a mouse drag | five lines: the first ends at column 58, inside the rectangle, then an empty line, then three lines ending at columns 26, 30 and 26, all before the rectangle's left edge; rectangle from column 41 to column 69 on all five, so its right edge is 11 columns past the longest line's end | — | fill edges against glyph columns |
+| Rectangle fill | #264F78 from x 305 to x 497 on every line, unbroken between lines from y 99 to y 176; left edge pixel #22374B; last row #26496D | — | pixel rows and columns |
+| Carets of the rectangle | one per line at x 498–499 (the right edge, the drag's end column): #0C70B5 and #163C55 on the four upper lines, each broken by 1 to 2 px where lines meet; #A4151C and #531718 on the bottom line | — | pixel column |
+| Column carets from Shift+Alt+arrow | four lines; carets at x 891–892, column 41, on all four: the first line ends at x 834 (column 33, 8 columns short), the third at x 792 (column 27, 14 columns short), the second and fourth have text through the column and the caret stands between two characters | four lines; carets at x 286 (end of the first line, column 33), x 340 (second line, column 40, between two characters), x 241 (end of the third line, column 27), x 340 (fourth line, column 40) | pixel columns |
+| Caret look | 2 px wide, 14 px tall; top line #891212 and #6E1515; the other three #0F5B8D and #134C71 (lighter where drawn over glyphs) | 1 px wide, 17 px tall, #DCDCDC on all four | pixel columns |
+| Caret line box with several carets | none on any caret line | on the top caret's line: 2 px rows of #464646 at top and bottom, from x 4 to the pane's right edge | pixel rows |
+| Line numbers | the top caret line's number bright, the other three gray | not in the crop | visual |
 
 ## Edge cases
 
@@ -608,6 +707,8 @@ matches what the product draws in the side-by-side capture; what is wrong with i
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
   text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
 - The navigation bar (DOCWELL-020) and splitting the editor.
+- The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
+  carets).
 - The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of
   text, word wrap, visible white space, sticky scroll, line spacing options, the scroll bar's map mode, bookmarks and
   breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
@@ -623,7 +724,8 @@ matches what the product draws in the side-by-side capture; what is wrong with i
    settings for" set to Text Editor. (The measured pitch, 7.6 px at 100%, is a little narrower than Cascadia Mono at
    10 points would give.)
 3. Please capture the zoom box's list open, and say the smallest and largest zoom reachable with Ctrl + mouse wheel and
-   how much one wheel notch changes it.
+   how much one wheel notch changes it. *Partly answered (operator decision 2026-12-17):* Rustide's zoom ranges from
+   20% to 400% and the wheel changes it by 10 percentage points (EDITOR-044); the list's values are still open.
 4. Is change tracking on in the captures, and how do the marks of changed and of saved lines look? Please edit
    two lines, capture, save, and capture again, at 100% zoom.
 5. Please capture a block whose opening brace is at the end of the declaration line, to see where its guide starts.
@@ -663,4 +765,18 @@ matches what the product draws in the side-by-side capture; what is wrong with i
     until then Rustide keeps the product's bindings.
 26. In the Rustide capture with red marks, the guide beside the constructor's parameter list is marked too, but the
     product draws a guide in the same place in the side-by-side capture. What is wrong with that one: its position,
-    that it is a separate guide from the body's, its dashes, or something else?
+    that it is a separate guide from the body's, its dashes, or something else? *Answered (operator, 2026-12-17):*
+    nothing; that guide is correct and stays as EDITOR-022 describes it.
+27. The feedback names Ctrl+Shift+drag, alongside Alt+drag, as a way to make a rectangle (EDITOR-104). The public
+    documentation gives Shift+Alt+drag. Should Ctrl+Shift+drag make a rectangle in Rustide, or was Shift+Alt+drag
+    meant? Until answered, Rustide makes the rectangle with all three.
+28. With column carets of which some stand past their lines' ends (EDITOR-116), what do Backspace and Delete do on the
+    shorter lines, and is the padding typed there spaces even in a file indented with tabs? Please make four column
+    carets over two long and two short lines, press Backspace, then Delete, then type a letter, and capture after
+    each step (with Edit > Advanced > View White Space on, so the padding shows).
+29. Are the product's caret colors in the third round's captures (dark red on the primary caret, dark blue on the
+    others) its defaults, or set in Tools > Options > Environment > Fonts and Colors? Please capture that page with the
+    caret items selected. A single caret in the earlier captures is light gray.
+30. Zoom In and Zoom Out (Ctrl+Shift+. and Ctrl+Shift+,) change the zoom by one step "as Ctrl + mouse wheel does"
+    (EDITOR-078), which now means 10 percentage points. Is that intended, or should the keys keep another step (for
+    example the zoom box's list)?
