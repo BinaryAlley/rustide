@@ -37,8 +37,10 @@ server_name=$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<< "$answers")
 [[ "$server_name" == rustide ]] || fail 'initialize did not name the rustide server.'
 tool_count=$(jq -r 'select(.id == 2) | .result.tools | length' <<< "$answers")
 [[ "$tool_count" -gt 0 ]] || fail 'tools/list returned no tools.'
-jq -e 'select(.id == 2) | .result.tools | any(.name == "state_workspace_solution")' <<< "$answers" > /dev/null \
-    || fail 'tools/list has no state_workspace_solution tool.'
+# The printed value is compared rather than jq's exit status: jq 1.6, as AlmaLinux 9 has it, exits with status 4 when the
+# last input gives no output, even after printing true.
+has_solution_tool=$(jq -r 'select(.id == 2) | .result.tools | any(.name == "state_workspace_solution")' <<< "$answers")
+[[ "$has_solution_tool" == true ]] || fail 'tools/list has no state_workspace_solution tool.'
 solution=$(jq -r 'select(.id == 3) | .result.content[0].text' <<< "$answers")
 [[ $(jq -r '.name' <<< "$solution") == Smoke ]] || fail 'state_workspace_solution does not show the Smoke solution.'
 
