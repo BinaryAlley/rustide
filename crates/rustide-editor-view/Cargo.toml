@@ -12,7 +12,6 @@ autotests = false
 gpui.workspace = true
 rustide-commands.workspace = true
 rustide-editor.workspace = true
-rustide-platform.workspace = true
 rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true

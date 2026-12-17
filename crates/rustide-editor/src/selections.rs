@@ -1,6 +1,6 @@
 //! The [`Selections`] type.
 
-use std::ops::Range;
+use std::{cmp::Ordering, ops::Range};
 
 use rustide_text::ByteOffset;
 
@@ -20,13 +20,14 @@ pub struct Selections {
 impl Selections {
     /// Creates the selections of a document with one caret, selecting `selection`.
     pub fn new(selection: Selection) -> Self {
-        Self { carets: vec![Caret { selection, goal_column: None }], primary: 0 }
+        Self { carets: vec![Caret { selection, goal_column: None, virtual_space: VirtualSpace::default() }], primary: 0 }
     }
 
     /// Creates the selections `selections`, with the one at `primary` as the primary one. Selections that touch or
     /// overlap merge into one; an empty list gives one caret at the start of the text.
     pub fn from_selections(selections: impl IntoIterator<Item = Selection>, primary: usize) -> Self {
-        let carets: Vec<Caret> = selections.into_iter().map(|selection| Caret { selection, goal_column: None }).collect();
+        let carets: Vec<Caret> =
+            selections.into_iter().map(|selection| Caret { selection, goal_column: None, virtual_space: VirtualSpace::default() }).collect();
         Self::from_carets(carets, primary)
     }
 
@@ -45,11 +46,33 @@ impl Selections {
         self.carets.iter().map(|caret| caret.selection)
     }
 
-    /// Returns the selections that reach into `range`, ends included, in text order: those a row showing `range` draws.
-    /// Finding the first takes a binary search, so drawing a row costs the same however many carets there are.
-    pub fn overlapping(&self, range: Range<ByteOffset>) -> impl Iterator<Item = Selection> + '_ {
+    /// Returns the selections that reach into `range`, ends included, in text order, each with how far its ends stand
+    /// past their line's end: those a row showing `range` draws. Finding the first takes a binary search, so drawing a
+    /// row costs the same however many carets there are.
+    pub fn overlapping(&self, range: Range<ByteOffset>) -> impl Iterator<Item = (Selection, VirtualSpace)> + '_ {
         let first = self.carets.partition_point(|caret| caret.selection.end() < range.start);
-        self.carets.get(first..).unwrap_or_default().iter().map(|caret| caret.selection).take_while(move |selection| selection.start() <= range.end)
+        self.carets
+            .get(first..)
+            .unwrap_or_default()
+            .iter()
+            .map(|caret| (caret.selection, caret.virtual_space))
+            .take_while(move |(selection, _)| selection.start() <= range.end)
+    }
+
+    /// Returns how far each selection's ends stand past their line's end, in the order of [`Self::all`].
+    pub fn virtual_spaces(&self) -> impl ExactSizeIterator<Item = VirtualSpace> + '_ {
+        self.carets.iter().map(|caret| caret.virtual_space)
+    }
+
+    /// Returns how far the primary selection's ends stand past their line's end.
+    pub fn primary_virtual_space(&self) -> VirtualSpace {
+        self.carets.get(self.primary).map_or_else(VirtualSpace::default, |caret| caret.virtual_space)
+    }
+
+    /// Returns these selections with every caret back at the text, none past its line's end.
+    #[must_use]
+    pub fn without_virtual_space(&self) -> Self {
+        Self { carets: self.carets.iter().map(|caret| Caret { virtual_space: VirtualSpace::default(), ..*caret }).collect(), primary: self.primary }
     }
 
     /// Returns the number of carets.
@@ -94,7 +117,7 @@ impl Selections {
 
     /// Returns these selections with every caret's goal column cleared, as the undo history keeps them.
     pub(crate) fn without_goals(&self) -> Self {
-        Self { carets: self.carets.iter().map(|caret| Caret { selection: caret.selection, goal_column: None }).collect(), primary: self.primary }
+        Self { carets: self.carets.iter().map(|caret| Caret { goal_column: None, ..*caret }).collect(), primary: self.primary }
     }
 }
 
@@ -111,6 +134,37 @@ pub(crate) struct Caret {
     pub(crate) selection: Selection,
     /// The visual column up and down try to keep, set by the first of a run of vertical moves.
     pub(crate) goal_column: Option<usize>,
+    /// How far the selection's ends stand past their line's end.
+    pub(crate) virtual_space: VirtualSpace,
+}
+
+impl Caret {
+    /// Returns how far the selection's start stands past its line's end: the columns typing there pads with spaces.
+    pub(crate) fn start_virtual_columns(&self) -> usize {
+        let (selection, space) = (self.selection, self.virtual_space);
+        match selection.anchor.cmp(&selection.head) {
+            Ordering::Less => space.anchor,
+            Ordering::Greater => space.head,
+            Ordering::Equal => space.anchor.min(space.head),
+        }
+    }
+
+    /// Returns whether the selection lies wholly past its line's end: it selects no text, but its ends stand at
+    /// different columns.
+    pub(crate) fn is_virtual_only(&self) -> bool {
+        self.selection.is_empty() && self.virtual_space.anchor != self.virtual_space.head
+    }
+}
+
+/// How many columns past the end of its line each end of a selection stands. Only column carets stand there
+/// (EDITOR-116): a column of carets keeps its column on lines shorter than it, and typing on such a line first pads
+/// it with spaces up to the caret.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct VirtualSpace {
+    /// The columns past the line's end of the selection's anchor.
+    pub anchor: usize,
+    /// The columns past the line's end of the caret.
+    pub head: usize,
 }
 
 #[cfg(test)]

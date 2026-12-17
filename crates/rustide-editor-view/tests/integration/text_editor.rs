@@ -553,3 +553,45 @@ fn whitespace_and_line_opening_commands_when_run_should_edit_around_the_caret() 
     assert_eq!(joined, "ab\n", "EDITOR-114");
     assert_eq!(fixture.text(), "ab\n\n\n", "EDITOR-107, EDITOR-111");
 }
+
+#[test]
+fn set_zoom_when_run_should_take_a_typed_percent_and_refuse_anything_else() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Zoom.cs", SAMPLE).expect("the file opens");
+
+    // Act
+    let typed = fixture.run("editor.set-zoom", &[("percent", "135%")]);
+    let zoom = fixture.state().get("zoomPercent").and_then(Value::as_u64);
+    let outside = fixture.run("editor.set-zoom", &[("percent", "401")]);
+    let not_a_number = fixture.run("editor.set-zoom", &[("percent", "big")]);
+
+    // Assert
+    assert_eq!(typed, CommandOutcome::Completed);
+    assert_eq!(zoom, Some(135), "EDITOR-042: any whole percent from 20 to 400");
+    assert!(matches!(outside, CommandOutcome::Failed { .. }), "EDITOR-042");
+    assert!(matches!(not_a_number, CommandOutcome::Failed { .. }));
+    assert_eq!(fixture.state().get("zoomPercent").and_then(Value::as_u64), Some(135), "a refused zoom changes nothing");
+}
+
+#[test]
+fn column_commands_when_a_line_is_shorter_should_report_how_far_past_its_end_the_caret_stands() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Short.txt", "abcdef\nab\nabcdef\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "4")]);
+
+    // Act
+    fixture.run("editor.column-extend-down", &[]);
+    let state = fixture.state();
+    let past_end: Vec<u64> = state
+        .get("selections")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |all| all.iter().filter_map(|each| each.get("headColumnsPastLineEnd").and_then(Value::as_u64)).collect());
+    fixture.run("editor.insert-text", &[("text", "X")]);
+
+    // Assert
+    assert_eq!(past_end, [0, 2], "EDITOR-116: automation reports the columns past the line's end");
+    assert_eq!(state.get("caret"), Some(&serde_json::json!({ "line": 2, "character": 5 })), "EDITOR-116: Ch counts them");
+    assert_eq!(fixture.text(), "abcdXef\nab  X\nabcdef\n");
+}

@@ -54,7 +54,7 @@ fn overlapping_when_a_range_is_given_should_give_the_selections_reaching_into_it
     let selections = Selections::from_selections([selection(0, 2), selection(5, 9), selection(12, 12), selection(20, 30)], 0);
 
     // Act
-    let found: Vec<Selection> = selections.overlapping(ByteOffset::new(9)..ByteOffset::new(12)).collect();
+    let found: Vec<Selection> = selections.overlapping(ByteOffset::new(9)..ByteOffset::new(12)).map(|(each, _)| each).collect();
 
     // Assert
     assert_eq!(found, [selection(5, 9), selection(12, 12)]);

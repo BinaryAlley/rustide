@@ -1,17 +1,20 @@
 //! The editor's mouse handling: placing the caret, selecting by dragging, clicking outlining glyphs, the scroll bar
 //! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062, EDITOR-096, EDITOR-104).
 
-use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, px};
+use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, px};
 use rustide_commands::CommandArguments;
-use rustide_editor::Selection;
+use rustide_editor::{EditorModel, Selection, ZoomLevel};
 use rustide_text::LineIndex;
 
 use crate::{
     EditorView,
     editor_commands::{CaretAction, EditorAction, OutliningAction, ViewAction},
-    editor_geometry::{EditorArea, scroll_for_thumb, to_float, vertical_thumb},
+    editor_geometry::{EditorArea, scroll_for_thumb, to_count, to_float, vertical_thumb},
     editor_view::{PointerDrag, report},
 };
+
+/// How many rows of pixel scrolling, as touchpads send, make one notch of Ctrl+wheel zoom.
+const PIXEL_ROWS_PER_NOTCH: f32 = 3.0;
 
 impl EditorView {
     /// Handles a press of the left button.
@@ -73,12 +76,13 @@ impl EditorView {
         let delta = event.delta.pixel_delta(px(geometry.line_height));
         let (delta_x, delta_y) = (f32::from(delta.x), f32::from(delta.y));
         if event.modifiers.control {
-            let action = EditorAction::View(if delta_y > 0.0 { ViewAction::ZoomIn } else { ViewAction::ZoomOut });
-            if delta_y != 0.0
-                && let Err(message) = self.run_action(action, &CommandArguments::default(), context)
-            {
-                report(context, message);
-            }
+            let notches = match event.delta {
+                ScrollDelta::Lines(lines) if lines.y > 0.0 => 1.0,
+                ScrollDelta::Lines(lines) if lines.y < 0.0 => -1.0,
+                ScrollDelta::Lines(_) => 0.0,
+                ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / (geometry.line_height * PIXEL_ROWS_PER_NOTCH),
+            };
+            self.zoom_by_wheel(notches, context);
             return;
         }
         let (rows, columns) = if event.modifiers.shift {
@@ -88,6 +92,25 @@ impl EditorView {
         };
         self.scroll_to(self.scroll_top + rows, self.scroll_left + columns);
         context.notify();
+    }
+
+    /// Zooms by `notches` of the wheel, 10 percentage points each, through the command automation runs (EDITOR-044).
+    /// Parts of a notch, as touchpads send, add up until they make a whole one.
+    fn zoom_by_wheel(&mut self, notches: f32, context: &mut Context<'_, Self>) {
+        self.wheel_zoom_notches += notches;
+        let whole = self.wheel_zoom_notches.trunc();
+        if whole == 0.0 {
+            return;
+        }
+        self.wheel_zoom_notches -= whole;
+        let Some(zoom) = self.model().map(EditorModel::zoom) else { return };
+        let steps = i16::try_from(to_count(whole.abs())).unwrap_or(i16::MAX);
+        let points = steps.saturating_mul(ZoomLevel::WHEEL_STEP);
+        let stepped = zoom.stepped(if whole < 0.0 { points.saturating_neg() } else { points });
+        let arguments = CommandArguments::default().with("percent", stepped.get().to_string());
+        if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
+            report(context, message);
+        }
     }
 
     /// Clicks the outlining margin on `line`: collapses or expands the region whose glyph is there, if any.
@@ -102,7 +125,8 @@ impl EditorView {
     }
 
     /// Clicks the text: places the caret, extends the selection with Shift, selects a word on a double click and a
-    /// line on a triple click.
+    /// line on a triple click. Ctrl+Alt adds a caret (EDITOR-096); Alt or Ctrl+Shift starts a column rectangle, and
+    /// Shift+Alt extends the one under way from its anchor (EDITOR-104).
     fn click_text(&mut self, event: &MouseDownEvent, context: &mut Context<'_, Self>) -> Result<(), String> {
         let Some(offset) = self.offset_at(event.position) else { return Ok(()) };
         let modifiers = event.modifiers;
@@ -110,10 +134,14 @@ impl EditorView {
             self.drag = Some(PointerDrag::AddedCaret(offset));
             return self.select(CaretAction::AddSelection, Selection::caret(offset), context);
         }
-        if modifiers.alt
-            && let Some(cell) = self.cell_at(event.position)
-        {
-            let anchor = if modifiers.shift { self.model().and_then(|model| self.cell_of(model.selection().anchor)).unwrap_or(cell) } else { cell };
+        let is_column = (modifiers.alt && !modifiers.control) || (modifiers.control && modifiers.shift && !modifiers.alt);
+        if is_column && let Some(cell) = self.cell_at(event.position) {
+            let extends = modifiers.shift && modifiers.alt;
+            let primary_anchor = self.model().and_then(|model| {
+                let (line, column) = self.cell_of(model.selection().anchor)?;
+                Some((line, column.saturating_add(model.selections().primary_virtual_space().anchor)))
+            });
+            let anchor = if extends { primary_anchor.unwrap_or(cell) } else { cell };
             self.drag = Some(PointerDrag::Column(anchor.0, anchor.1));
             return self.select_column(anchor, cell, context);
         }
@@ -135,7 +163,7 @@ impl EditorView {
 
     /// Selects the lines from `anchor` to `line`, whole, with their line breaks (EDITOR-009).
     fn select_lines(&mut self, anchor: LineIndex, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let Some(snapshot) = self.model().map(rustide_editor::EditorModel::snapshot) else { return Ok(()) };
+        let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return Ok(()) };
         let start_of = |target: LineIndex| snapshot.line_start(target).unwrap_or_else(|| snapshot.length());
         let after = |target: LineIndex| snapshot.line_start(LineIndex::new(target.get().saturating_add(1))).unwrap_or_else(|| snapshot.length());
         let selection = if line >= anchor { Selection::new(start_of(anchor), after(line)) } else { Selection::new(after(anchor), start_of(line)) };
@@ -166,7 +194,7 @@ impl EditorView {
     }
 
     /// Selects what `select` picks in the model, such as the word or the line at the pointer.
-    fn select_with(&mut self, context: &mut Context<'_, Self>, select: impl FnOnce(&mut rustide_editor::EditorModel)) -> Result<(), String> {
+    fn select_with(&mut self, context: &mut Context<'_, Self>, select: impl FnOnce(&mut EditorModel)) -> Result<(), String> {
         select(self.model_mut()?);
         self.restart_caret_blink(context);
         context.notify();

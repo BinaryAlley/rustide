@@ -4,8 +4,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, CursorStyle, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Render, Styled as _, Window, canvas, div, fill, point, px, size,
+    AnyElement, AppContext as _, Bounds, Context, CursorStyle, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window, canvas, div, fill, point, px, size,
 };
 use rustide_commands::MenuItem;
 use rustide_editor::{DisplayRow, EditorModel, visual_column};
@@ -58,7 +58,7 @@ impl EditorView {
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             rows: (self.scroll_top, display.row_count(), caret_row),
             is_focused: self.focus_handle.is_focused(window),
-            is_caret_visible: self.is_caret_visible,
+            is_caret_visible: self.caret_blink.is_visible(),
             is_dragging: self.drag.is_some(),
             view: context.entity(),
             focus_handle: self.focus_handle.clone(),
@@ -69,6 +69,8 @@ impl EditorView {
             .flex_1()
             .relative()
             .overflow_hidden()
+            .track_focus(&self.focus_handle)
+            .key_context(KEY_CONTEXT)
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width))
@@ -114,7 +116,7 @@ impl EditorView {
             .border_1()
             .border_color(to_color(colors.zoom_box_border))
             .text_color(to_color(colors.editor_bottom_bar_text))
-            .child(model.zoom().to_string())
+            .child(div().flex_1().h_full().child(self.zoom_field.0.clone()))
             .child(icon("dropdown-arrow", window))
             .on_mouse_down(
                 MouseButton::Left,
@@ -169,10 +171,12 @@ impl EditorView {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface)).track_focus(&self.focus_handle).key_context(KEY_CONTEXT);
+        let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));
         if let Some(message) = message {
             return root
+                .track_focus(&self.focus_handle)
+                .key_context(KEY_CONTEXT)
                 .p(px(8.0))
                 .text_color(to_color(theme.colors.text_secondary))
                 .font_family(theme.fonts.user_interface_family)
@@ -180,6 +184,9 @@ impl Render for EditorView {
                 .child(message);
         }
         self.follow_focus(self.focus_handle.is_focused(window), context);
+        if !self.zoom_field.0.focus_handle(context).is_focused(window) {
+            self.show_zoom(context);
+        }
         let text_area = self.render_text_area(&theme, window, context);
         let bottom_bar = self.model().map(|model| self.render_bottom_bar(model, &theme, window, context));
         root.child(text_area).children(bottom_bar).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))

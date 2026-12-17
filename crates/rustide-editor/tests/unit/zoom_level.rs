@@ -41,3 +41,23 @@ fn factor_and_display_when_called_should_describe_the_zoom() {
     // Assert
     assert_eq!(described, (1.5, "150 %".to_owned(), ZoomLevel::NORMAL));
 }
+
+#[test]
+fn parse_when_given_typed_text_should_accept_whole_percents_from_20_to_400_only() {
+    // Act
+    let accepted = ["150", "150%", " 150 % ", "20", "400%"].map(ZoomLevel::parse);
+    let refused = ["19", "401", "15.5", "abc", "", "%", "-50", "+50", "1 50"].map(ZoomLevel::parse);
+
+    // Assert
+    assert_eq!(accepted.map(|zoom| zoom.map(ZoomLevel::get)), [Some(150), Some(150), Some(150), Some(20), Some(400)], "EDITOR-042");
+    assert_eq!(refused, [None; 9], "EDITOR-042: out of range or not a whole number");
+}
+
+#[test]
+fn stepped_when_near_the_limits_should_keep_the_zoom_inside() {
+    // Act
+    let steps = [(155, 10), (155, -10), (395, 10), (25, -10), (400, 10)].map(|(percent, points)| ZoomLevel::new(percent).stepped(points).get());
+
+    // Assert
+    assert_eq!(steps, [165, 145, 400, 20, 400], "EDITOR-044");
+}

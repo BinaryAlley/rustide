@@ -188,6 +188,8 @@ pub(crate) enum ViewAction {
     ZoomOut,
     /// Zooms to a level in percent (EDITOR-042).
     Zoom(u16),
+    /// Zooms to the argument `percent`, a whole number from 20 to 400 with or without a percent sign (EDITOR-042).
+    SetZoom,
 }
 
 /// The input every editor command takes: which document, the active one by default.
@@ -217,6 +219,17 @@ const SET_SELECTION_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The input of `editor.set-zoom`.
+const ZOOM_PARAMETERS: &[CommandParameter] = &[
+    PATH_PARAMETER,
+    CommandParameter {
+        name: "percent",
+        description: "The zoom, a whole number of percent from 20 to 400, such as 150 or 150%.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
 /// The input of `editor.select-column-rectangle`.
 const COLUMN_PARAMETERS: &[CommandParameter] = &[
     PATH_PARAMETER,
@@ -233,7 +246,7 @@ const LINE_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// Every editor command: identifier, label, shortcut text and action.
-pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 94] = [
+pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 95] = [
     ("editor.caret-left", "Move Left", Some("Left Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Left))),
     ("editor.caret-right", "Move Right", Some("Right Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Right))),
     ("editor.caret-up", "Move Up", Some("Up Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Up))),
@@ -293,6 +306,7 @@ pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 94]
     ("editor.zoom-150", "150 %", None, EditorAction::View(ViewAction::Zoom(150))),
     ("editor.zoom-200", "200 %", None, EditorAction::View(ViewAction::Zoom(200))),
     ("editor.zoom-400", "400 %", None, EditorAction::View(ViewAction::Zoom(400))),
+    ("editor.set-zoom", "Set Zoom", None, EditorAction::View(ViewAction::SetZoom)),
     ("editor.insert-text", "Insert Text", None, EditorAction::Edit(EditAction::InsertText)),
     ("editor.set-selection", "Set Selection", None, EditorAction::Caret(CaretAction::SetSelection)),
     ("edit.insert-caret", "Add Caret", None, EditorAction::Caret(CaretAction::AddSelection)),
@@ -376,6 +390,7 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
                 EditorAction::Edit(EditAction::InsertText) => INSERT_TEXT_PARAMETERS,
                 EditorAction::Caret(CaretAction::SetSelection | CaretAction::AddSelection | CaretAction::SetPrimarySelection) => SET_SELECTION_PARAMETERS,
                 EditorAction::Caret(CaretAction::ColumnRectangle) => COLUMN_PARAMETERS,
+                EditorAction::View(ViewAction::SetZoom) => ZOOM_PARAMETERS,
                 EditorAction::Caret(_) | EditorAction::Edit(_) | EditorAction::Outlining(_) | EditorAction::View(_) => PATH_PARAMETERS,
             };
             let mut command = Command::new(CommandId::new(id), label).with_parameters(parameters).with_shortcut_context(KEY_CONTEXT);

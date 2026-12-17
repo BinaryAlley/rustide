@@ -35,7 +35,7 @@ pub use outlining::Outlining;
 pub use save_point::SavePoint;
 pub use selection::Selection;
 pub use selection_mode::SelectionMode;
-pub use selections::Selections;
+pub use selections::{Selections, VirtualSpace};
 pub use structure_kind::StructureKind;
 pub use structure_provider::StructureProvider;
 pub use structure_region::StructureRegion;

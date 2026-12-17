@@ -206,6 +206,27 @@ fn pointer_down_when_alt_is_held_should_select_a_column_rectangle() {
 }
 
 #[test]
+fn pointer_down_when_ctrl_and_shift_are_held_should_select_a_column_rectangle_past_line_ends() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let start = cell(window, &editor, 0, 8.0);
+    let end = cell(window, &editor, 2, 14.0);
+    let control_shift = Modifiers { control: true, shift: true, ..Modifiers::default() };
+
+    // Act
+    drag(window, start, end, control_shift);
+
+    // Assert
+    let spaces: Vec<(usize, usize)> = editor.read_with(window, |view, _| {
+        view.model().map_or_else(Vec::new, |model| model.selections().virtual_spaces().map(|space| (space.anchor, space.head)).collect())
+    });
+    assert_eq!(selections(window, &editor), [(8, 11), (13, 13), (22, 28)], "EDITOR-104: Ctrl+Shift+drag selects a rectangle");
+    assert_eq!(spaces, [(0, 3), (7, 13), (0, 0)], "EDITOR-116: the shorter lines reach past their ends");
+}
+
+#[test]
 fn pointer_down_when_clicking_twice_or_three_times_should_select_a_word_or_a_line() {
     // Arrange
     let mut context = TestAppContext::single();
@@ -289,14 +310,16 @@ fn wheel_when_turned_should_scroll_and_with_ctrl_zoom() {
     let scrolled_down = scroll(window);
     wheel(window, inside, point(0.0, -2.0), Modifiers::shift());
     let scrolled_right = scroll(window);
-    wheel(window, inside, point(0.0, 1.0), Modifiers::control());
+    wheel(window, inside, point(0.0, 3.0), Modifiers::control());
     let zoomed_in = zoom(window);
-    wheel(window, inside, point(0.0, -1.0), Modifiers::control());
+    wheel(window, inside, point(0.0, 3.0), Modifiers::control());
+    wheel(window, inside, point(0.0, -3.0), Modifiers::control());
+    wheel(window, inside, point(0.0, -3.0), Modifiers::control());
 
     // Assert
     assert!(scrolled_down.0 > 0.0, "EDITOR-040");
     assert!(scrolled_right.1 > 0.0, "EDITOR-040: Shift scrolls sideways");
-    assert_eq!(zoomed_in, Some(150), "EDITOR-044");
+    assert_eq!(zoomed_in, Some(110), "EDITOR-044: a notch is 10 points, however many lines it scrolls");
     assert_eq!(zoom(window), Some(100));
 }
 
@@ -360,18 +383,54 @@ fn text_input_when_typing_and_composing_should_edit_the_text() {
 }
 
 #[test]
-fn zoom_box_when_pressed_should_open_the_zoom_list() {
+fn zoom_box_when_its_arrow_is_pressed_should_open_the_zoom_list() {
     // Arrange
     let mut context = TestAppContext::single();
     let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
     let window = show(&mut context, &editor);
     let zoom_box = window.debug_bounds("editor-zoom-box").expect("the bottom bar shows the zoom box");
+    let arrow = point(zoom_box.right() - px(4.0), zoom_box.center().y);
 
     // Act
-    press(window, zoom_box.center(), 1, Modifiers::none());
+    press(window, arrow, 1, Modifiers::none());
 
     // Assert
     assert!(editor.read_with(window, |view, _| view.zoom_menu.is_some()), "EDITOR-042");
+}
+
+#[test]
+fn zoom_box_when_a_zoom_is_typed_should_apply_it_on_enter_and_refuse_other_text() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let zoom_box = window.debug_bounds("editor-zoom-box").expect("the bottom bar shows the zoom box");
+    let text_part = point(zoom_box.left() + px(6.0), zoom_box.center().y);
+    let zoom = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.model().map(|model| model.zoom().get()));
+    let shown = |visual: &mut VisualTestContext| editor.read_with(visual, |view, view_context| view.zoom_field.0.read(view_context).text().to_owned());
+    let in_text = cell(window, &editor, 0, 1.0);
+    press(window, in_text, 1, Modifiers::none());
+
+    // Act
+    press(window, text_part, 1, Modifiers::none());
+    window.simulate_input("135%");
+    window.simulate_keystrokes("enter");
+    let applied = (zoom(window), shown(window));
+    let editor_focus = editor.read_with(window, |view, _| view.focus_handle.clone());
+    let focus_returned = window.update(|focused_window, _| editor_focus.is_focused(focused_window));
+    press(window, text_part, 1, Modifiers::none());
+    window.simulate_input("500");
+    window.simulate_keystrokes("enter");
+    let refused = (zoom(window), shown(window));
+    press(window, text_part, 1, Modifiers::none());
+    window.simulate_input("80");
+    window.simulate_keystrokes("escape");
+
+    // Assert
+    assert_eq!(applied, (Some(135), "135 %".to_owned()), "EDITOR-042: a typed zoom applies on Enter");
+    assert!(focus_returned, "EDITOR-042: Enter gives the focus back to the text");
+    assert_eq!(refused, (Some(135), "135 %".to_owned()), "EDITOR-042: a zoom outside 20 to 400 leaves the zoom alone");
+    assert_eq!((zoom(window), shown(window)), (Some(135), "135 %".to_owned()), "EDITOR-042: Esc puts the zoom back");
 }
 
 #[test]
@@ -423,7 +482,7 @@ fn restart_caret_blink_when_time_passes_should_hide_and_show_the_caret_in_turn()
     let window = show(&mut context, &editor);
     let start = cell(window, &editor, 0, 0.0);
     press(window, start, 1, Modifiers::none());
-    let visible = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.is_caret_visible);
+    let visible = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.caret_blink.is_visible());
     let after_click = visible(window);
 
     // Act
@@ -453,5 +512,5 @@ fn follow_focus_when_the_focus_leaves_should_stop_blinking() {
     window.run_until_parked();
 
     // Assert
-    assert!(editor.read_with(window, |view, _| view.is_caret_visible), "an editor without the focus does not blink");
+    assert!(editor.read_with(window, |view, _| view.caret_blink.is_visible()), "an editor without the focus does not blink");
 }

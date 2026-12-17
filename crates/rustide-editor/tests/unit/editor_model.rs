@@ -5,7 +5,7 @@ use rustide_text::{ByteOffset, LineEnding, LineIndex};
 
 use crate::{
     BraceStructureProvider, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode,
-    Selections, StructureProvider, ZoomLevel,
+    Selections, StructureProvider, VirtualSpace, ZoomLevel,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -37,6 +37,11 @@ fn with_carets(text: &str, carets: &[(usize, usize)]) -> EditorModel {
     let selections = carets.iter().map(|(anchor, head)| Selection::new(ByteOffset::new(*anchor), ByteOffset::new(*head)));
     editor.set_selections(&Selections::from_selections(selections, carets.len().saturating_sub(1)));
     editor
+}
+
+/// Returns how far each caret stands past its line's end.
+fn virtual_heads_of(model: &EditorModel) -> Vec<usize> {
+    model.selections().virtual_spaces().map(|space| space.head).collect()
 }
 
 /// Returns every selection of the model as its anchor and head.
@@ -738,6 +743,86 @@ fn extend_column_selection_when_moving_down_and_right_should_put_a_caret_on_each
     // Assert
     assert_eq!(rectangle, [(1, 3), (6, 7), (9, 11)], "EDITOR-103: a short line gets its caret at its end");
     assert_eq!(text_of(&editor), "aXd\neX\ngXj\n", "EDITOR-103: typing replaces each line's part");
+}
+
+#[test]
+fn extend_column_selection_when_a_line_is_shorter_should_keep_the_column_past_its_end() {
+    // Arrange
+    let mut editor = with_carets("abcdef\nab\nabcdef", &[(4, 4)]);
+
+    // Act
+    editor.extend_column_selection(Movement::Down);
+    editor.extend_column_selection(Movement::Down);
+    let (carets, columns) = (carets_of(&editor), virtual_heads_of(&editor));
+    editor.insert_text("X").expect("the edit applies");
+    let typed = text_of(&editor);
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert_eq!(carets, [(4, 4), (9, 9), (14, 14)], "EDITOR-103: the short line's caret stands at its end in the text");
+    assert_eq!(columns, [0, 2, 0], "EDITOR-116: two columns past the short line's end");
+    assert_eq!(typed, "abcdXef\nab  X\nabcdXef", "EDITOR-116: typing pads the short line up to the column");
+    assert_eq!(text_of(&editor), "abcdef\nab\nabcdef", "EDITOR-116: padding and typing undo as one step");
+    assert_eq!(virtual_heads_of(&editor), [0, 2, 0], "undo brings the carets back past the line's end");
+}
+
+#[test]
+fn delete_backward_and_forward_when_a_caret_is_past_its_line_end_should_move_it_without_editing() {
+    // Arrange
+    let mut backward = with_carets("abcdef\nab\nabcdef", &[(4, 4)]);
+    let mut forward = with_carets("abcdef\nab\nabcdef", &[(4, 4)]);
+    for editor in [&mut backward, &mut forward] {
+        editor.extend_column_selection(Movement::Down);
+        editor.extend_column_selection(Movement::Down);
+    }
+
+    // Act
+    backward.delete_backward().expect("the edit applies");
+    let after_backspace = (text_of(&backward), virtual_heads_of(&backward));
+    backward.move_caret(Movement::Right, SelectionMode::Move);
+    let after_right = virtual_heads_of(&backward);
+    backward.insert_text("X").expect("the edit applies");
+    forward.delete_forward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(after_backspace, ("abcef\nab\nabcef".to_owned(), vec![0, 1, 0]), "EDITOR-116: Backspace steps the caret a column left");
+    assert_eq!(after_right, [0, 2, 0], "EDITOR-116: Right moves every caret a column, past the line's end too");
+    assert_eq!(text_of(&backward), "abceXf\nab  X\nabceXf");
+    assert_eq!(text_of(&forward), "abcdf\nab\nabcdf", "EDITOR-116: Delete leaves the short line alone");
+    assert_eq!(virtual_heads_of(&forward), [0, 2, 0]);
+}
+
+#[test]
+fn select_column_rectangle_when_a_line_ends_before_it_should_type_at_its_left_column() {
+    // Arrange
+    let mut editor = model("abcdef\na\nabcdef");
+    editor.select_column_rectangle((LineIndex::new(0), 3), (LineIndex::new(2), 5));
+    let spaces: Vec<VirtualSpace> = editor.selections().virtual_spaces().collect();
+
+    // Act
+    editor.insert_text("Z").expect("the edit applies");
+
+    // Assert
+    assert_eq!(spaces.get(1), Some(&VirtualSpace { anchor: 2, head: 4 }), "EDITOR-104: the rectangle reaches past the short line's end");
+    assert_eq!(text_of(&editor), "abcZf\na  Z\nabcZf", "EDITOR-116: typing over the rectangle pads to its left column");
+    assert_eq!(virtual_heads_of(&editor), [0, 0, 0]);
+}
+
+#[test]
+fn clear_selection_and_caret_character_column_when_a_caret_is_past_its_line_end_should_count_and_then_snap_back() {
+    // Arrange
+    let mut editor = model("abcdef\nab\nabcdef");
+    editor.select_column_rectangle((LineIndex::new(0), 4), (LineIndex::new(1), 4));
+
+    // Act
+    let column = editor.caret_character_column();
+    editor.clear_selection();
+
+    // Assert
+    assert_eq!(column, 4, "EDITOR-116: the bottom bar counts the columns past the line's end");
+    assert_eq!(carets_of(&editor), [(9, 9)], "EDITOR-102: the primary caret stays");
+    assert_eq!(virtual_heads_of(&editor), [0], "EDITOR-116: a lone caret snaps back to its line's end");
+    assert_eq!(editor.caret_character_column(), 2);
 }
 
 #[test]

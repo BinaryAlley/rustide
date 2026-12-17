@@ -26,7 +26,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   same typing and commands. The **primary caret** is the one most recently added, which the bottom bar shows and
   which stays when the others are cleared.
 - **Column selection**: one selection per line across a rectangle of lines and visual columns, made with Shift+Alt
-  and the arrows or Alt and the mouse.
+  and the arrows, or with Alt, Shift+Alt or Ctrl+Shift and the mouse.
+- **Past the line's end** (virtual space): where a column caret stands on a line shorter than its column
+  (`VirtualSpace`, counted in columns). Nothing there is text until something is typed, which first pads the line
+  with spaces up to the caret.
 - **Goal column**: the visual column moving up and down tries to keep.
 - **Visual column**: a column as drawn, with tabs reaching the next tab stop.
 - **Region**: a multi-line construct the editor knows about (`StructureRegion`): a **block** in braces, which can be
@@ -53,5 +56,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Document well**: the area holding the open documents, with a tab for each.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
+- **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc
+  report to the view that owns it.
 - **Command**: a user action with a stable identifier; menus, keys and automation all run commands.
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.

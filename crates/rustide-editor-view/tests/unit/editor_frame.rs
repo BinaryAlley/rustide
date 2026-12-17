@@ -217,3 +217,21 @@ fn build_when_there_are_several_carets_should_draw_each_caret_and_selection() {
     assert!(tops.first() < tops.get(1), "the first caret is on the first row");
     assert_eq!(tops.get(1), tops.get(2), "two carets share the third row");
 }
+
+#[test]
+fn build_when_column_carets_pass_a_shorter_line_should_draw_them_in_one_column_without_a_caret_line_box() {
+    // Arrange
+    let mut editor = model("abcdef\n\nabcdef\n");
+    editor.select_column_rectangle((LineIndex::new(0), 2), (LineIndex::new(2), 5));
+
+    // Act
+    let frame = EditorFrame::build(&editor, &geometry(&editor), viewport(0.0));
+
+    // Assert
+    let lefts: Vec<f32> = frame.carets.iter().map(|(left, _)| *left).collect();
+    assert_eq!(lefts.len(), 3, "EDITOR-117: a caret on every line");
+    assert!(lefts.windows(2).all(|pair| pair.first() == pair.last()), "EDITOR-116: the empty line's caret stands in the same column");
+    assert_eq!(frame.selection.len(), 3, "EDITOR-104: the rectangle is filled on the empty line too");
+    assert!(frame.selection.windows(2).all(|pair| pair.first().map(|fill| (fill.left, fill.width)) == pair.last().map(|fill| (fill.left, fill.width))));
+    assert_eq!(frame.caret_line_top, None, "EDITOR-117: no caret line box with several carets");
+}

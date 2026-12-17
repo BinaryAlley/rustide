@@ -15,6 +15,8 @@ impl ZoomLevel {
     pub const NORMAL: Self = Self(100);
     /// The levels the zoom list offers and zooming in and out steps through.
     pub const PRESETS: [Self; 7] = [Self(20), Self(50), Self(70), Self(100), Self(150), Self(200), Self(400)];
+    /// How far one notch of Ctrl and the mouse wheel changes the zoom, in percentage points (EDITOR-044).
+    pub const WHEEL_STEP: i16 = 10;
 
     /// Creates a zoom of `percent`, kept between [`Self::MINIMUM`] and [`Self::MAXIMUM`].
     pub fn new(percent: u16) -> Self {
@@ -29,6 +31,27 @@ impl ZoomLevel {
     /// Returns the zoom as a factor of the normal size.
     pub fn factor(self) -> f32 {
         f32::from(self.0) / 100.0
+    }
+
+    /// Returns the zoom a person typed in the zoom box: a whole number of percent from 20 to 400, written with or
+    /// without a percent sign, such as "150%", "150 %" or "150", spaces around it ignored; `None` for anything else
+    /// (EDITOR-042).
+    pub fn parse(text: &str) -> Option<Self> {
+        let trimmed = text.trim();
+        let number = trimmed.strip_suffix('%').map_or(trimmed, str::trim_end);
+        if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let percent = number.parse::<u16>().ok()?;
+        (Self::MINIMUM.0..=Self::MAXIMUM.0).contains(&percent).then_some(Self(percent))
+    }
+
+    /// Returns this zoom changed by `points` percentage points, kept between [`Self::MINIMUM`] and [`Self::MAXIMUM`].
+    #[must_use]
+    pub fn stepped(self, points: i16) -> Self {
+        let percent = i32::from(self.0).saturating_add(i32::from(points));
+        let kept = percent.clamp(i32::from(Self::MINIMUM.0), i32::from(Self::MAXIMUM.0));
+        Self(u16::try_from(kept).unwrap_or(Self::NORMAL.0))
     }
 
     /// Returns the next larger preset, or this zoom at the largest.

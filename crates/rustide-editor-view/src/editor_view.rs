@@ -10,15 +10,14 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task};
+use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task, px};
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_platform::caret_blink_interval;
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding};
-use rustide_user_interface::{MenuPopup, StatusMessage};
+use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
 use rustide_workspace::{TextFile, TextFileError};
 use serde_json::{Value, json};
 
@@ -66,10 +65,12 @@ pub struct EditorView {
     load_task: Option<Task<()>>,
     /// The open zoom list and the subscription to its events.
     pub(crate) zoom_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// Whether the blinking caret is in its shown phase.
-    pub(crate) is_caret_visible: bool,
-    /// Blinks the caret while the view has the focus; dropping it stops the blinking.
-    caret_blink_task: Option<Task<()>>,
+    /// The caret's blinking.
+    pub(crate) caret_blink: CaretBlink,
+    /// The zoom box, where a zoom can be typed (EDITOR-042), and the subscription to what it reports.
+    pub(crate) zoom_field: (Entity<TextField>, Subscription),
+    /// Wheel movement with Ctrl not yet making a whole notch of zoom.
+    pub(crate) wheel_zoom_notches: f32,
 }
 
 /// Whether the document's file is loading, failed to load, or is open.
@@ -115,7 +116,16 @@ impl EditorView {
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
+        let theme = ActiveTheme::of(app);
+        let field_style = TextFieldStyle {
+            caret: to_color(theme.colors.caret),
+            caret_width: px(theme.metrics.editor_caret_width.get()),
+            selection: to_color(theme.colors.selection_fill),
+        };
         app.new(|context: &mut Context<'_, Self>| {
+            let zoom_text = ZoomLevel::NORMAL.to_string();
+            let field = context.new(|field_context| TextField::new(&zoom_text, field_style, field_context));
+            let subscription = context.subscribe(&field, |this: &mut Self, _, event: &TextFieldEvent, event_context| this.zoom_typed(event, event_context));
             let mut view = Self {
                 path,
                 state: DocumentState::Loading,
@@ -131,8 +141,9 @@ impl EditorView {
                 structure_task: None,
                 load_task: None,
                 zoom_menu: None,
-                is_caret_visible: true,
-                caret_blink_task: None,
+                caret_blink: CaretBlink::default(),
+                zoom_field: (field, subscription),
+                wheel_zoom_notches: 0.0,
             };
             view.load(context);
             view
@@ -222,35 +233,37 @@ impl EditorView {
 
     /// Shows the caret and starts its blinking over, at the operating system's blink time, as after every key and
     /// click, so the caret never disappears while it moves (EDITOR-093). When the user turned blinking off, the caret
-    /// just stays shown.
+    /// Shows the caret and blinks it from now on.
     pub(crate) fn restart_caret_blink(&mut self, context: &mut Context<'_, Self>) {
-        self.is_caret_visible = true;
-        let Some(interval) = caret_blink_interval() else {
-            self.caret_blink_task = None;
-            return;
-        };
-        let executor = context.background_executor().clone();
-        self.caret_blink_task = Some(context.spawn(async move |view, task_context| {
-            loop {
-                executor.timer(interval).await;
-                let blinked = view.update(task_context, |this, update_context| {
-                    this.is_caret_visible = !this.is_caret_visible;
-                    update_context.notify();
-                });
-                if blinked.is_err() {
-                    break;
-                }
-            }
-        }));
+        self.caret_blink.restart(|view: &mut Self| &mut view.caret_blink, context);
     }
 
     /// Blinks the caret while the view has the focus, and stops the blinking when it loses it.
     pub(crate) fn follow_focus(&mut self, is_focused: bool, context: &mut Context<'_, Self>) {
-        match (is_focused, self.caret_blink_task.is_some()) {
-            (true, false) => self.restart_caret_blink(context),
-            (false, true) => self.caret_blink_task = None,
-            (true, true) | (false, false) => {}
+        self.caret_blink.follow_focus(is_focused, |view: &mut Self| &mut view.caret_blink, context);
+    }
+
+    /// Applies a zoom typed in the zoom box on Enter, through the command automation runs, or shows the current zoom
+    /// again on Esc or when the text is not a zoom (EDITOR-042).
+    fn zoom_typed(&mut self, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
+        if let TextFieldEvent::Submitted(text) = event {
+            let arguments = CommandArguments::default().with("percent", text.clone());
+            if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
+                report(context, message);
+            }
         }
+        self.show_zoom(context);
+    }
+
+    /// Shows the current zoom in the zoom box.
+    pub(crate) fn show_zoom(&self, context: &mut Context<'_, Self>) {
+        let Some(zoom) = self.model().map(EditorModel::zoom) else { return };
+        let text = zoom.to_string();
+        self.zoom_field.0.update(context, |field, field_context| {
+            if field.text() != text {
+                field.set_text(&text, field_context);
+            }
+        });
     }
 
     /// Runs `action`, with `arguments` for the actions that take some, and redraws.
@@ -274,7 +287,7 @@ impl EditorView {
             },
             EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
             EditorAction::View(view) => {
-                self.apply_view(view);
+                self.apply_view(view, arguments)?;
                 context.notify();
                 return Ok(());
             }
@@ -323,17 +336,28 @@ impl EditorView {
     }
 
     /// Scrolls or zooms the view.
-    fn apply_view(&mut self, action: ViewAction) {
+    fn apply_view(&mut self, action: ViewAction, arguments: &CommandArguments) -> Result<(), String> {
         let zoom = match action {
-            ViewAction::ScrollLineUp => return self.scroll_to(self.scroll_top - 1.0, self.scroll_left),
-            ViewAction::ScrollLineDown => return self.scroll_to(self.scroll_top + 1.0, self.scroll_left),
+            ViewAction::ScrollLineUp => {
+                self.scroll_to(self.scroll_top - 1.0, self.scroll_left);
+                return Ok(());
+            }
+            ViewAction::ScrollLineDown => {
+                self.scroll_to(self.scroll_top + 1.0, self.scroll_left);
+                return Ok(());
+            }
             ViewAction::ZoomIn => self.model().map(|current| current.zoom().zoomed_in()),
             ViewAction::ZoomOut => self.model().map(|current| current.zoom().zoomed_out()),
             ViewAction::Zoom(percent) => Some(ZoomLevel::new(percent)),
+            ViewAction::SetZoom => {
+                let text = arguments.get("percent").ok_or_else(|| "The argument percent is missing.".to_owned())?;
+                Some(ZoomLevel::parse(text).ok_or_else(|| format!("The zoom must be a whole number from 20 to 400, such as 150 or 150%, not {text}."))?)
+            }
         };
         if let (Some(zoom), Ok(model)) = (zoom, self.model_mut()) {
             model.set_zoom(zoom);
         }
+        Ok(())
     }
 
     /// Returns the number of rows a page moves: the rows that fit in the view, or a default before it is drawn.
@@ -472,7 +496,17 @@ impl EditorView {
                     "lineCount": snapshot.line_count(),
                     "isModified": model.is_modified(),
                     "selection": { "anchor": selection.anchor.get(), "head": selection.head.get() },
-                    "selections": model.selections().all().map(|each| json!({ "anchor": each.anchor.get(), "head": each.head.get() })).collect::<Vec<Value>>(),
+                    "selections": model
+                        .selections()
+                        .all()
+                        .zip(model.selections().virtual_spaces())
+                        .map(|(each, space)| json!({
+                            "anchor": each.anchor.get(),
+                            "head": each.head.get(),
+                            "anchorColumnsPastLineEnd": space.anchor,
+                            "headColumnsPastLineEnd": space.head,
+                        }))
+                        .collect::<Vec<Value>>(),
                     "primarySelection": model.selections().primary_index(),
                     "caret": { "line": model.caret_line().get().saturating_add(1), "character": model.caret_character_column().saturating_add(1) },
                     "zoomPercent": model.zoom().get(),

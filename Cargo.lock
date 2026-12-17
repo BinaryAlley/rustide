@@ -4668,7 +4668,6 @@ dependencies = [
  "gpui",
  "rustide-commands",
  "rustide-editor",
- "rustide-platform",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",

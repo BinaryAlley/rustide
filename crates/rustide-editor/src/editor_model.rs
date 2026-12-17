@@ -11,7 +11,7 @@ use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextEdit
 
 use crate::{
     CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, Selections, StructureKind,
-    StructureRegion, ZoomLevel,
+    StructureRegion, VirtualSpace, ZoomLevel,
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     selections::Caret,
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
@@ -147,7 +147,8 @@ impl EditorModel {
         let snapshot = self.buffer.snapshot();
         let head = self.selection().head;
         let start = snapshot.line_start(snapshot.line_of(head)).unwrap_or_default();
-        snapshot.text_in(start..head).map_or(0, |before| before.chars().count())
+        let characters = snapshot.text_in(start..head).map_or(0, |before| before.chars().count());
+        characters.saturating_add(self.selections.primary_virtual_space().head)
     }
 
     /// Selects `selection` as the only caret, kept inside the text and on character boundaries.
@@ -200,9 +201,19 @@ impl EditorModel {
     pub fn move_caret(&mut self, movement: Movement, mode: SelectionMode) {
         let snapshot = self.buffer.snapshot();
         self.history.break_merging();
-        let carets: Vec<Caret> = self.selections.carets().iter().map(|caret| self.moved_caret(*caret, movement, mode, &snapshot)).collect();
+        let has_virtual_space = !self.selections.is_single() && self.selections.virtual_spaces().any(|space| space != VirtualSpace::default());
+        let carets: Vec<Caret> = self
+            .selections
+            .carets()
+            .iter()
+            .map(|caret| {
+                let stepped = (has_virtual_space && mode == SelectionMode::Move).then(|| step_past_line_end(*caret, movement, &snapshot)).flatten();
+                stepped.unwrap_or_else(|| self.moved_caret(*caret, movement, mode, &snapshot))
+            })
+            .collect();
         let primary = self.selections.primary_index();
-        self.selections = Selections::from_carets(carets, primary);
+        let moved = Selections::from_carets(carets, primary);
+        self.selections = if moved.is_single() { moved.without_virtual_space() } else { moved };
         self.column_selection = None;
         self.expansions.clear();
     }
@@ -312,7 +323,8 @@ impl EditorModel {
     }
 
     /// Selects the rectangle from `anchor` to `head`, each a line and a visual column, with one caret per line, as
-    /// Alt+drag and Shift+Alt+drag do (EDITOR-104). Lines shorter than the rectangle get their caret at their end.
+    /// Alt+drag and Shift+Alt+drag do (EDITOR-104). On lines shorter than the rectangle the carets stand past the line's
+    /// end, at the rectangle's columns (EDITOR-116).
     pub fn select_column_rectangle(&mut self, anchor: (LineIndex, usize), head: (LineIndex, usize)) {
         self.select_column(anchor, (head.0, ColumnEdge::At(head.1)));
         self.column_selection = Some(ColumnSelection { anchor, head: (head.0, ColumnEdge::At(head.1)) });
@@ -326,7 +338,7 @@ impl EditorModel {
     pub fn insert_text(&mut self, text: &str) -> Result<(), EditorError> {
         let kind = if text.chars().count() == 1 && !text.contains(['\n', '\r']) { EditKind::Typing } else { EditKind::Other };
         let text = self.with_line_ending(text);
-        self.edit_carets(kind, |_, _, selection| CaretEdit::replace(selection.range(), text.clone()))
+        self.type_at_carets(kind, |_| text.clone())
     }
 
     /// Starts a new line at each caret, indented like the caret's line.
@@ -349,7 +361,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_backward(&mut self) -> Result<(), EditorError> {
-        self.delete_at_carets(|snapshot, head| previous_boundary(snapshot, head)..head)
+        self.delete_past_line_ends(true, |snapshot, head| previous_boundary(snapshot, head)..head)
     }
 
     /// Deletes each selection, or the character after each caret.
@@ -358,7 +370,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_forward(&mut self) -> Result<(), EditorError> {
-        self.delete_at_carets(|snapshot, head| head..next_boundary(snapshot, head))
+        self.delete_past_line_ends(false, |snapshot, head| head..next_boundary(snapshot, head))
     }
 
     /// Deletes each selection, or back to the start of the word before each caret, as Ctrl+Backspace does.
@@ -531,17 +543,15 @@ impl EditorModel {
         let lines: Vec<&str> = text.split(self.line_ending.as_str()).collect();
         let carets = self.selections.count();
         if carets > 1 && !copied.is_whole_line && lines.len() == carets {
-            let edits: Vec<CaretEdit> =
-                self.selections.all().zip(lines).map(|(selection, line)| CaretEdit::replace(selection.range(), line.to_owned())).collect();
-            return self.apply_caret_edits(edits, EditKind::Other);
+            return self.type_at_carets(EditKind::Other, |index| lines.get(index).map_or_else(String::new, |line| (*line).to_owned()));
         }
         if !copied.is_whole_line || self.selections.all().any(|selection| !selection.is_empty()) {
-            return self.edit_carets(EditKind::Other, |_, _, selection| CaretEdit::replace(selection.range(), text.clone()));
+            return self.type_at_carets(EditKind::Other, |_| text.clone());
         }
         self.edit_carets(EditKind::Other, |_, snapshot, selection| {
             let line_start = snapshot.line_start(snapshot.line_of(selection.head)).unwrap_or_default();
             let caret = text.len().saturating_add(selection.head.get().saturating_sub(line_start.get()));
-            CaretEdit { range: line_start..line_start, text: text.clone(), anchor: caret, head: caret }
+            CaretEdit { range: line_start..line_start, text: text.clone(), anchor: caret, head: caret, virtual_space: VirtualSpace::default() }
         })
     }
 
@@ -608,13 +618,19 @@ impl EditorModel {
             if !selection.is_empty() {
                 let copied = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
                 let length = copied.len();
-                return CaretEdit { range: selection.end()..selection.end(), text: copied, anchor: 0, head: length };
+                return CaretEdit { range: selection.end()..selection.end(), text: copied, anchor: 0, head: length, virtual_space: VirtualSpace::default() };
             }
             let line = snapshot.line_of(selection.head);
             let (start, end) = (snapshot.line_start(line).unwrap_or_default(), snapshot.line_end(line).unwrap_or_default());
             let line_text = snapshot.text_in(start..end).map_or_else(|_| String::new(), Cow::into_owned);
             let caret = model.line_ending.as_str().len().saturating_add(selection.head.get().saturating_sub(start.get()));
-            CaretEdit { range: end..end, text: format!("{}{line_text}", model.line_ending.as_str()), anchor: caret, head: caret }
+            CaretEdit {
+                range: end..end,
+                text: format!("{}{line_text}", model.line_ending.as_str()),
+                anchor: caret,
+                head: caret,
+                virtual_space: VirtualSpace::default(),
+            }
         })
     }
 
@@ -630,7 +646,13 @@ impl EditorModel {
             let start = snapshot.line_start(line).unwrap_or_default();
             let indentation = indentation_of(snapshot, line);
             let caret = indentation.len();
-            CaretEdit { range: start..start, text: format!("{indentation}{}", model.line_ending.as_str()), anchor: caret, head: caret }
+            CaretEdit {
+                range: start..start,
+                text: format!("{indentation}{}", model.line_ending.as_str()),
+                anchor: caret,
+                head: caret,
+                virtual_space: VirtualSpace::default(),
+            }
         })
     }
 
@@ -646,7 +668,7 @@ impl EditorModel {
             let end = snapshot.line_end(line).unwrap_or_default();
             let text = format!("{}{}", model.line_ending.as_str(), indentation_of(snapshot, line));
             let caret = text.len();
-            CaretEdit { range: end..end, text, anchor: caret, head: caret }
+            CaretEdit { range: end..end, text, anchor: caret, head: caret, virtual_space: VirtualSpace::default() }
         })
     }
 
@@ -726,7 +748,7 @@ impl EditorModel {
                 let between = text_of(first.end..second.start);
                 let text = format!("{}{between}{}", text_of(second.clone()), text_of(first.clone()));
                 let caret = text.len();
-                Some(CaretEdit { range: first.start..second.end, text, anchor: caret, head: caret })
+                Some(CaretEdit { range: first.start..second.end, text, anchor: caret, head: caret, virtual_space: VirtualSpace::default() })
             })
             .collect();
         if edits.is_empty() {
@@ -873,7 +895,7 @@ impl EditorModel {
         let selection = caret.selection;
         if mode == SelectionMode::Move && !selection.is_empty() && matches!(movement, Movement::Left | Movement::Right) {
             let edge = if movement == Movement::Left { selection.start() } else { selection.end() };
-            return Caret { selection: Selection::caret(edge), goal_column: None };
+            return Caret { selection: Selection::caret(edge), goal_column: None, virtual_space: VirtualSpace::default() };
         }
         let (mut target, goal_column) = self.target_of(caret, movement, snapshot);
         if let Some(hidden) = self.outlining.collapsed_range_containing(target, snapshot) {
@@ -883,7 +905,7 @@ impl EditorModel {
             SelectionMode::Move => Selection::caret(target),
             SelectionMode::Extend => Selection::new(selection.anchor, target),
         };
-        Caret { selection: moved, goal_column }
+        Caret { selection: moved, goal_column, virtual_space: VirtualSpace::default() }
     }
 
     /// Returns where `movement` takes `caret`, and the goal column to keep for vertical moves.
@@ -929,15 +951,20 @@ impl EditorModel {
         let snapshot = self.buffer.snapshot();
         let tab_size = self.settings.tab_size;
         let (first, last) = (anchor.0.min(head.0), anchor.0.max(head.0));
-        let selections = (first.get()..=last.get()).map(LineIndex::new).map(|line| {
-            let head_offset = match head.1 {
-                ColumnEdge::At(column) => offset_at_visual_column(&snapshot, line, column, tab_size),
-                ColumnEdge::LineEnd => snapshot.line_end(line).unwrap_or_default(),
+        let carets = (first.get()..=last.get()).map(LineIndex::new).map(|line| {
+            let end = snapshot.line_end(line).unwrap_or_default();
+            let end_column = visual_column(&snapshot, end, tab_size);
+            let head_column = match head.1 {
+                ColumnEdge::At(column) => column,
+                ColumnEdge::LineEnd => end_column,
             };
-            Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, tab_size), head_offset)
+            let selection =
+                Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, tab_size), offset_at_visual_column(&snapshot, line, head_column, tab_size));
+            let virtual_space = VirtualSpace { anchor: anchor.1.saturating_sub(end_column), head: head_column.saturating_sub(end_column) };
+            Caret { selection, goal_column: None, virtual_space }
         });
         let primary = head.0.get().saturating_sub(first.get());
-        self.selections = Selections::from_selections(selections, primary);
+        self.selections = Selections::from_carets(carets.collect(), primary);
         self.history.break_merging();
         self.expansions.clear();
     }
@@ -1098,6 +1125,31 @@ impl EditorModel {
         text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', self.line_ending.as_str())
     }
 
+    /// Deletes as Backspace (`is_backward`) or Delete does, with `range_of` giving the text an empty selection
+    /// deletes. A caret past its line's end deletes no text: Backspace moves it a column left and Delete leaves it,
+    /// and a selection wholly past the line's end shrinks to its start (EDITOR-116).
+    fn delete_past_line_ends(&mut self, is_backward: bool, range_of: impl Fn(&TextSnapshot, ByteOffset) -> Range<ByteOffset>) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let edits: Vec<CaretEdit> = self
+            .selections
+            .carets()
+            .iter()
+            .map(|caret| {
+                let (selection, space) = (caret.selection, caret.virtual_space);
+                if caret.is_virtual_only() {
+                    CaretEdit::stay_past_line_end(selection.head, caret.start_virtual_columns())
+                } else if selection.is_empty() && space.head > 0 {
+                    let columns = if is_backward { space.head.saturating_sub(1) } else { space.head };
+                    CaretEdit::stay_past_line_end(selection.head, columns)
+                } else {
+                    let range = if selection.is_empty() { range_of(&snapshot, selection.head) } else { selection.range() };
+                    CaretEdit::replace(range, String::new())
+                }
+            })
+            .collect();
+        self.apply_caret_edits(edits, EditKind::Other)
+    }
+
     /// Deletes each selection, or the range `range_of` gives for each empty one, leaving the carets at their starts.
     fn delete_at_carets(&mut self, range_of: impl Fn(&TextSnapshot, ByteOffset) -> Range<ByteOffset>) -> Result<(), EditorError> {
         self.edit_carets(EditKind::Other, |_, snapshot, selection| {
@@ -1110,6 +1162,22 @@ impl EditorModel {
     fn edit_carets(&mut self, kind: EditKind, edit_of: impl Fn(&Self, &TextSnapshot, Selection) -> CaretEdit) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let edits: Vec<CaretEdit> = self.selections.all().map(|selection| edit_of(self, &snapshot, selection)).collect();
+        self.apply_caret_edits(edits, kind)
+    }
+
+    /// Replaces each selection with the text `text_of` gives for its index, as typing does: a caret standing past its
+    /// line's end first pads the line with spaces up to it (EDITOR-116).
+    fn type_at_carets(&mut self, kind: EditKind, text_of: impl Fn(usize) -> String) -> Result<(), EditorError> {
+        let edits: Vec<CaretEdit> = self
+            .selections
+            .carets()
+            .iter()
+            .enumerate()
+            .map(|(index, caret)| {
+                let padding = " ".repeat(caret.start_virtual_columns());
+                CaretEdit::replace(caret.selection.range(), format!("{padding}{}", text_of(index)))
+            })
+            .collect();
         self.apply_caret_edits(edits, kind)
     }
 
@@ -1128,14 +1196,15 @@ impl EditorModel {
         let mut text_edits = Vec::with_capacity(edits.len());
         for edit in edits {
             let new_start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
-            carets.push(Selection::new(ByteOffset::new(new_start.saturating_add(edit.anchor)), ByteOffset::new(new_start.saturating_add(edit.head))));
+            let selection = Selection::new(ByteOffset::new(new_start.saturating_add(edit.anchor)), ByteOffset::new(new_start.saturating_add(edit.head)));
+            carets.push(Caret { selection, goal_column: None, virtual_space: edit.virtual_space });
             removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
             inserted_before = inserted_before.saturating_add(edit.text.len());
             if !edit.range.is_empty() || !edit.text.is_empty() {
                 text_edits.push(TextEdit::new(edit.range, edit.text));
             }
         }
-        let after = Selections::from_selections(carets, self.selections.primary_index());
+        let after = Selections::from_carets(carets, self.selections.primary_index());
         if text_edits.is_empty() {
             self.replace_selections(after);
             return Ok(());
@@ -1227,6 +1296,32 @@ impl EditorModel {
     }
 }
 
+/// Returns `caret`, of a column of carets, moved one column by Left or Right through the space past its line's end,
+/// collapsing its selection; `None` for other movements and for carets that leave or never reach that space
+/// (EDITOR-116).
+fn step_past_line_end(caret: Caret, movement: Movement, snapshot: &TextSnapshot) -> Option<Caret> {
+    let (selection, space) = (caret.selection, caret.virtual_space);
+    let at_line_end = snapshot.line_end(snapshot.line_of(selection.head)) == Some(selection.head);
+    let columns = match movement {
+        Movement::Right if at_line_end && selection.is_empty() => space.head.saturating_add(1),
+        Movement::Left if space.head > 0 && selection.is_empty() => space.head.saturating_sub(1),
+        Movement::Up
+        | Movement::Down
+        | Movement::Left
+        | Movement::Right
+        | Movement::WordLeft
+        | Movement::WordRight
+        | Movement::LineStart
+        | Movement::LineEnd
+        | Movement::PageUp(_)
+        | Movement::PageDown(_)
+        | Movement::DocumentStart
+        | Movement::DocumentEnd
+        | Movement::Row(_) => return None,
+    };
+    Some(Caret { selection: Selection::caret(selection.head), goal_column: None, virtual_space: VirtualSpace { anchor: columns, head: columns } })
+}
+
 /// Which case Make Uppercase and Make Lowercase change the selected text to (EDITOR-109).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LetterCase {
@@ -1259,20 +1354,27 @@ struct CaretEdit {
     anchor: usize,
     /// Where the caret ends, in bytes from the start of the new text.
     head: usize,
+    /// How far the selection's ends stand past their line's end afterwards.
+    virtual_space: VirtualSpace,
 }
 
 impl CaretEdit {
     /// Replaces `range` with `text`, leaving the caret after it.
     fn replace(range: Range<ByteOffset>, text: String) -> Self {
         let length = text.len();
-        Self { range, text, anchor: length, head: length }
+        Self { range, text, anchor: length, head: length, virtual_space: VirtualSpace::default() }
+    }
+
+    /// Changes no text but leaves the caret at `offset`, `columns` past its line's end.
+    fn stay_past_line_end(offset: ByteOffset, columns: usize) -> Self {
+        Self { range: offset..offset, text: String::new(), anchor: 0, head: 0, virtual_space: VirtualSpace { anchor: columns, head: columns } }
     }
 
     /// Replaces `selection` with `text`, selecting the new text in the selection's direction.
     fn keeping_direction(selection: Selection, text: String) -> Self {
         let length = text.len();
         let (anchor, head) = if selection.head < selection.anchor { (length, 0) } else { (0, length) };
-        Self { range: selection.range(), text, anchor, head }
+        Self { range: selection.range(), text, anchor, head, virtual_space: VirtualSpace::default() }
     }
 }
 

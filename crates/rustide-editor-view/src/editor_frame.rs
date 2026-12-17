@@ -2,7 +2,7 @@
 
 use std::{iter, ops::Range};
 
-use rustide_editor::{DisplayRow, EditorModel, Outlining, StructureKind, StructureRegion, visual_column};
+use rustide_editor::{DisplayRow, EditorModel, Outlining, Selection, StructureKind, StructureRegion, VirtualSpace, visual_column};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::editor_geometry::{EditorGeometry, to_count, to_float};
@@ -155,8 +155,12 @@ impl EditorFrame {
         let row_start = snapshot.line_start(line).unwrap_or_default();
         let row_end = collapsed.as_ref().map_or_else(|| snapshot.line_end(line).unwrap_or_default(), |(hidden, _)| hidden.end);
         let box_end = collapsed.as_ref().map(|(_, replacement)| replacement.column.saturating_add(replacement.text.chars().count()));
-        for selection in model.selections().overlapping(row_start..row_end) {
-            let span = selection_span(snapshot, selection.range(), row_start..row_end, tab_size, box_end).filter(|_| !selection.is_empty());
+        for (selection, space) in model.selections().overlapping(row_start..row_end) {
+            let span = if space == VirtualSpace::default() {
+                selection_span(snapshot, selection.range(), row_start..row_end, tab_size, box_end).filter(|_| !selection.is_empty())
+            } else {
+                virtual_span(snapshot, selection, space, tab_size)
+            };
             self.selection.extend(span.map(|(start, end)| FrameRectangle {
                 left: geometry.x_of_column(to_float(start), viewport.scroll_left),
                 top,
@@ -164,12 +168,13 @@ impl EditorFrame {
                 height: geometry.line_height,
             }));
             if snapshot.line_of(selection.head) == line {
-                self.carets.push((geometry.x_of_column(to_float(visual_column(snapshot, selection.head, tab_size)), viewport.scroll_left), top));
+                let column = visual_column(snapshot, selection.head, tab_size).saturating_add(space.head);
+                self.carets.push((geometry.x_of_column(to_float(column), viewport.scroll_left), top));
             }
         }
         let is_caret_line = line == model.caret_line();
         if is_caret_line {
-            self.caret_line_top = model.selection().is_empty().then_some(top);
+            self.caret_line_top = (model.selections().is_single() && model.selection().is_empty()).then_some(top);
         }
         self.rows.push(FrameRow {
             top,
@@ -319,6 +324,15 @@ fn selection_span(
     if selected.end > row.end {
         end = end.saturating_add(1);
     }
+    (end > start).then_some((start, end))
+}
+
+/// Returns the columns a column caret's selection covers on its line, `space` past the line's end at either end, or
+/// `None` when it covers none (EDITOR-034, EDITOR-104).
+fn virtual_span(snapshot: &TextSnapshot, selection: Selection, space: VirtualSpace, tab_size: usize) -> Option<(usize, usize)> {
+    let anchor = visual_column(snapshot, selection.anchor, tab_size).saturating_add(space.anchor);
+    let head = visual_column(snapshot, selection.head, tab_size).saturating_add(space.head);
+    let (start, end) = (anchor.min(head), anchor.max(head));
     (end > start).then_some((start, end))
 }
 
