@@ -4,7 +4,8 @@ use proptest::prelude::*;
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 
 use crate::{
-    BraceStructureProvider, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, Movement, Selection, SelectionMode, StructureProvider, ZoomLevel,
+    BraceStructureProvider, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode,
+    Selections, StructureProvider, ZoomLevel,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -28,6 +29,19 @@ fn outlined(text: &str) -> EditorModel {
     let snapshot = editor.snapshot();
     editor.set_regions(BraceStructureProvider.regions(&snapshot), snapshot.version());
     editor
+}
+
+/// Returns a model of `text` with a selection from each anchor to each head in `carets`, the last one primary.
+fn with_carets(text: &str, carets: &[(usize, usize)]) -> EditorModel {
+    let mut editor = model(text);
+    let selections = carets.iter().map(|(anchor, head)| Selection::new(ByteOffset::new(*anchor), ByteOffset::new(*head)));
+    editor.set_selections(&Selections::from_selections(selections, carets.len().saturating_sub(1)));
+    editor
+}
+
+/// Returns every selection of the model as its anchor and head.
+fn carets_of(model: &EditorModel) -> Vec<(usize, usize)> {
+    model.selections().all().map(|selection| (selection.anchor.get(), selection.head.get())).collect()
 }
 
 #[test]
@@ -453,8 +467,35 @@ fn toggle_outlining_when_the_caret_is_inside_should_collapse_and_keep_the_caret_
 
     // Assert
     assert!(toggled);
-    assert_eq!(editor.selection(), caret(3), "the caret moves to the end of the header line");
+    assert_eq!(editor.selection(), caret(0), "EDITOR-095: the caret moves to the start of the collapsed line");
     assert_eq!(editor.outlining().display_map().row_count(), 2);
+}
+
+#[test]
+fn toggle_outlining_when_a_selection_reaches_into_the_region_should_clear_it() {
+    // Arrange
+    let mut editor = outlined("c\na {\n    b;\n}\n");
+    editor.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(10)));
+
+    // Act
+    let toggled = editor.toggle_outlining_at_line(LineIndex::new(1));
+
+    // Assert
+    assert!(toggled);
+    assert_eq!(editor.selection(), caret(2), "EDITOR-095: the selection is cleared");
+}
+
+#[test]
+fn toggle_outlining_when_the_selection_is_outside_should_keep_it() {
+    // Arrange
+    let mut editor = outlined("c\na {\n    b;\n}\n");
+    editor.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(1)));
+
+    // Act
+    editor.toggle_outlining_at_line(LineIndex::new(1));
+
+    // Assert
+    assert_eq!(editor.selection(), Selection::new(ByteOffset::new(0), ByteOffset::new(1)));
 }
 
 #[test]
@@ -541,6 +582,452 @@ fn apply(editor: &mut EditorModel, action: &Action) -> Result<(), crate::EditorE
         Action::Outdent => editor.outdent(),
         Action::Cut => editor.cut().map(|_| ()),
     }
+}
+
+#[test]
+fn insert_text_when_there_are_several_carets_should_type_at_each_as_one_undo_step() {
+    // Arrange
+    let mut editor = with_carets("ab\ncd\nef", &[(1, 1), (4, 4), (6, 8)]);
+
+    // Act
+    editor.insert_text("x").expect("the edit applies");
+    editor.insert_text("y").expect("the edit applies");
+    let typed = text_of(&editor);
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert_eq!(typed, "axyb\ncxyd\nxy", "EDITOR-100");
+    assert_eq!(text_of(&editor), "ab\ncd\nef", "EDITOR-100: one undo step");
+    assert_eq!(carets_of(&editor), [(1, 1), (4, 4), (6, 8)], "undo brings every caret back");
+}
+
+#[test]
+fn delete_backward_and_move_caret_when_carets_meet_should_merge_them() {
+    // Arrange
+    let mut editor = with_carets("abc", &[(1, 1), (2, 2)]);
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "c");
+    assert_eq!(carets_of(&editor), [(0, 0)], "EDITOR-100: carets that meet merge");
+}
+
+#[test]
+fn move_caret_when_there_are_several_carets_should_move_and_extend_each() {
+    // Arrange
+    let mut editor = with_carets("one two\nthree four", &[(0, 0), (8, 8)]);
+
+    // Act
+    editor.move_caret(Movement::WordRight, SelectionMode::Extend);
+
+    // Assert
+    assert_eq!(carets_of(&editor), [(0, 4), (8, 14)], "EDITOR-100");
+}
+
+#[test]
+fn add_selection_when_clicking_new_and_existing_carets_should_add_then_remove_them() {
+    // Arrange
+    let mut editor = model("abcdef");
+
+    // Act
+    editor.add_selection(caret(3));
+    let added = carets_of(&editor);
+    editor.add_selection(caret(0));
+    let removed = carets_of(&editor);
+    editor.add_selection(caret(3));
+
+    // Assert
+    assert_eq!(added, [(0, 0), (3, 3)], "EDITOR-096");
+    assert_eq!(removed, [(3, 3)], "EDITOR-096: a click on a caret removes it");
+    assert_eq!(carets_of(&editor), [(3, 3)], "the only caret stays");
+}
+
+#[test]
+fn set_primary_selection_when_dragged_over_another_caret_should_replace_the_primary_and_merge() {
+    // Arrange
+    let mut editor = with_carets("abcdefgh", &[(1, 1), (6, 6)]);
+
+    // Act
+    editor.set_primary_selection(Selection::new(ByteOffset::new(6), ByteOffset::new(4)));
+    let kept = carets_of(&editor);
+    editor.set_primary_selection(Selection::new(ByteOffset::new(6), ByteOffset::new(0)));
+
+    // Assert
+    assert_eq!(kept, [(1, 1), (6, 4)], "EDITOR-096: the other carets stay");
+    assert_eq!(carets_of(&editor), [(6, 0)], "EDITOR-100: a caret it covers merges into it");
+}
+
+#[test]
+fn clear_selection_when_there_are_several_carets_should_keep_the_primary_then_clear_it() {
+    // Arrange
+    let mut editor = with_carets("abcdef", &[(0, 1), (3, 5)]);
+
+    // Act
+    editor.clear_selection();
+    let first = carets_of(&editor);
+    editor.clear_selection();
+
+    // Assert
+    assert_eq!(first, [(3, 5)], "EDITOR-102: the primary caret stays");
+    assert_eq!(carets_of(&editor), [(5, 5)], "EDITOR-102: the second Esc clears its selection");
+}
+
+#[test]
+fn insert_next_matching_caret_when_pressed_repeatedly_should_select_the_word_then_each_match() {
+    // Arrange
+    let mut editor = with_carets("cat dog cat cat", &[(1, 1)]);
+
+    // Act
+    let word = (editor.insert_next_matching_caret(), carets_of(&editor));
+    let second = (editor.insert_next_matching_caret(), carets_of(&editor));
+    editor.insert_next_matching_caret();
+    let at_end = editor.insert_next_matching_caret();
+
+    // Assert
+    assert_eq!(word, (true, vec![(0, 3)]), "EDITOR-097: an empty selection takes the word first");
+    assert_eq!(second, (true, vec![(0, 3), (8, 11)]), "EDITOR-097");
+    assert_eq!(carets_of(&editor), [(0, 3), (8, 11), (12, 15)]);
+    assert!(!at_end, "EDITOR-097: no further occurrence");
+}
+
+#[test]
+fn skip_next_matching_caret_when_a_match_is_unwanted_should_move_the_newest_selection_on() {
+    // Arrange
+    let mut editor = with_carets("cat dog cat cat", &[(0, 3)]);
+    editor.insert_next_matching_caret();
+
+    // Act
+    let skipped = editor.skip_next_matching_caret();
+
+    // Assert
+    assert!(skipped);
+    assert_eq!(carets_of(&editor), [(0, 3), (12, 15)], "EDITOR-098");
+    assert_eq!(editor.selection(), Selection::new(ByteOffset::new(12), ByteOffset::new(15)));
+}
+
+#[test]
+fn insert_carets_at_all_matching_when_called_should_select_every_occurrence() {
+    // Arrange
+    let mut editor = with_carets("cat dog cat cat", &[(9, 9)]);
+
+    // Act
+    let selected = editor.insert_carets_at_all_matching();
+
+    // Assert
+    assert!(selected);
+    assert_eq!(carets_of(&editor), [(0, 3), (8, 11), (12, 15)], "EDITOR-099");
+    assert_eq!(editor.selection(), Selection::new(ByteOffset::new(8), ByteOffset::new(11)), "the primary caret stays primary");
+    assert!(!model("").insert_carets_at_all_matching(), "an empty text has nothing to match");
+}
+
+#[test]
+fn extend_column_selection_when_moving_down_and_right_should_put_a_caret_on_each_line() {
+    // Arrange
+    let mut editor = with_carets("abcd\nef\nghij\n", &[(1, 1)]);
+
+    // Act
+    editor.extend_column_selection(Movement::Down);
+    editor.extend_column_selection(Movement::Down);
+    editor.extend_column_selection(Movement::Right);
+    editor.extend_column_selection(Movement::Right);
+    let rectangle = carets_of(&editor);
+    editor.insert_text("X").expect("the edit applies");
+
+    // Assert
+    assert_eq!(rectangle, [(1, 3), (6, 7), (9, 11)], "EDITOR-103: a short line gets its caret at its end");
+    assert_eq!(text_of(&editor), "aXd\neX\ngXj\n", "EDITOR-103: typing replaces each line's part");
+}
+
+#[test]
+fn extend_column_selection_when_reaching_line_ends_and_words_should_follow_each_line() {
+    // Arrange
+    let mut editor = with_carets("ab cd\nx\n", &[(0, 0)]);
+
+    // Act
+    editor.extend_column_selection(Movement::Down);
+    editor.extend_column_selection(Movement::LineEnd);
+    let ends = carets_of(&editor);
+    editor.extend_column_selection(Movement::LineStart);
+    editor.extend_column_selection(Movement::WordRight);
+    editor.extend_column_selection(Movement::WordLeft);
+    editor.extend_column_selection(Movement::Left);
+    editor.extend_column_selection(Movement::Up);
+
+    // Assert
+    assert_eq!(ends, [(0, 5), (6, 7)], "EDITOR-103: End reaches each line's end");
+    assert_eq!(carets_of(&editor), [(0, 0)]);
+}
+
+#[test]
+fn select_column_rectangle_when_dragged_should_select_the_rectangle() {
+    // Arrange
+    let mut editor = model("abcd\nefgh\n");
+
+    // Act
+    editor.select_column_rectangle((LineIndex::new(1), 3), (LineIndex::new(0), 1));
+
+    // Assert
+    assert_eq!(carets_of(&editor), [(3, 1), (8, 6)], "EDITOR-104");
+    assert_eq!(editor.selection(), Selection::new(ByteOffset::new(3), ByteOffset::new(1)), "the head's line is primary");
+}
+
+#[test]
+fn copy_and_paste_when_there_are_several_selections_should_go_one_line_per_caret() {
+    // Arrange
+    let mut editor = with_carets("a1 b2 c3", &[(0, 2), (3, 5), (6, 8)]);
+
+    // Act
+    let copied = editor.copy();
+    editor.move_caret(Movement::Right, SelectionMode::Move);
+    editor.paste(&copied).expect("the edit applies");
+    let distributed = text_of(&editor);
+    let mut single = model("x");
+    single.paste(&copied).expect("the edit applies");
+
+    // Assert
+    assert_eq!(copied, CopiedText { text: "a1\nb2\nc3".to_owned(), is_whole_line: false }, "EDITOR-101");
+    assert_eq!(distributed, "a1a1 b2b2 c3c3", "EDITOR-101: one line per caret");
+    assert_eq!(text_of(&single), "a1\nb2\nc3x");
+}
+
+#[test]
+fn cut_when_several_carets_have_no_selection_should_cut_their_lines() {
+    // Arrange
+    let mut editor = with_carets("one\ntwo\nthree\n", &[(1, 1), (9, 9)]);
+
+    // Act
+    let cut = editor.cut().expect("the edit applies");
+
+    // Assert
+    assert_eq!(cut, CopiedText { text: "one\nthree\n".to_owned(), is_whole_line: true });
+    assert_eq!(text_of(&editor), "two\n");
+}
+
+#[test]
+fn move_lines_up_and_down_when_called_should_move_the_lines_and_the_caret_with_them() {
+    // Arrange
+    let mut editor = with_carets("one\ntwo\nthree", &[(5, 5)]);
+
+    // Act
+    let up = editor.move_lines_up().expect("the edit applies");
+    let after_up = (text_of(&editor), carets_of(&editor));
+    let at_top = editor.move_lines_up().expect("the edit applies");
+    editor.move_lines_down().expect("the edit applies");
+    editor.move_lines_down().expect("the edit applies");
+    let at_bottom = editor.move_lines_down().expect("the edit applies");
+
+    // Assert
+    assert!(up && !at_top && !at_bottom, "EDITOR-105: nothing moves past the first or last line");
+    assert_eq!(after_up, ("two\none\nthree".to_owned(), vec![(1, 1)]), "EDITOR-105");
+    assert_eq!(text_of(&editor), "one\nthree\ntwo");
+    assert_eq!(carets_of(&editor), [(11, 11)], "the caret moves with its line");
+}
+
+#[test]
+fn move_lines_down_when_whole_lines_are_selected_should_keep_them_selected() {
+    // Arrange
+    let mut editor = with_carets("a\nb\nc\n", &[(0, 4)]);
+
+    // Act
+    editor.move_lines_down().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "c\na\nb\n", "EDITOR-105");
+    assert_eq!(carets_of(&editor), [(2, 6)]);
+}
+
+#[test]
+fn move_lines_up_when_a_collapsed_region_is_above_should_pass_it_as_one_line() {
+    // Arrange
+    let mut editor = outlined("a {\n    b;\n}\nc\n");
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+    editor.set_selection(caret(13));
+
+    // Act
+    editor.move_lines_up().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "c\na {\n    b;\n}\n", "EDITOR-105");
+    assert_eq!(carets_of(&editor), [(0, 0)]);
+}
+
+#[test]
+fn transpose_lines_when_called_should_swap_the_caret_line_with_the_next() {
+    // Arrange
+    let mut editor = with_carets("one\ntwo\n", &[(1, 1)]);
+
+    // Act
+    let swapped = editor.transpose_lines().expect("the edit applies");
+
+    // Assert
+    assert!(swapped);
+    assert_eq!(text_of(&editor), "two\none\n", "EDITOR-111");
+    assert_eq!(carets_of(&editor), [(5, 5)]);
+}
+
+#[test]
+fn duplicate_when_called_should_copy_the_line_or_the_selection_after_itself() {
+    // Arrange
+    let mut line = with_carets("ab\ncd", &[(1, 1)]);
+    let mut selected = with_carets("ab cd", &[(0, 2)]);
+
+    // Act
+    line.duplicate().expect("the edit applies");
+    selected.duplicate().expect("the edit applies");
+
+    // Assert
+    assert_eq!((text_of(&line), carets_of(&line)), ("ab\nab\ncd".to_owned(), vec![(4, 4)]), "EDITOR-106");
+    assert_eq!((text_of(&selected), carets_of(&selected)), ("abab cd".to_owned(), vec![(2, 4)]), "EDITOR-106");
+}
+
+#[test]
+fn open_line_above_and_below_when_called_should_add_an_indented_line_and_go_there() {
+    // Arrange
+    let mut above = with_carets("  ab\ncd", &[(3, 3)]);
+    let mut below = with_carets("  ab\ncd", &[(3, 3)]);
+
+    // Act
+    above.open_line_above().expect("the edit applies");
+    below.open_line_below().expect("the edit applies");
+
+    // Assert
+    assert_eq!((text_of(&above), carets_of(&above)), ("  \n  ab\ncd".to_owned(), vec![(2, 2)]), "EDITOR-107");
+    assert_eq!((text_of(&below), carets_of(&below)), ("  ab\n  \ncd".to_owned(), vec![(7, 7)]), "EDITOR-107");
+}
+
+#[test]
+fn change_case_when_text_is_selected_should_change_it_and_keep_it_selected() {
+    // Arrange
+    let mut editor = with_carets("Hello World", &[(11, 6)]);
+    let mut empty = model("abc");
+
+    // Act
+    let changed = editor.change_case(LetterCase::Upper).expect("the edit applies");
+    let nothing = empty.change_case(LetterCase::Lower).expect("nothing to change applies");
+    editor.change_case(LetterCase::Lower).expect("the edit applies");
+
+    // Assert
+    assert!(changed && !nothing, "EDITOR-109");
+    assert_eq!(text_of(&editor), "Hello world");
+    assert_eq!(carets_of(&editor), [(11, 6)], "the selection stays, in its direction");
+}
+
+#[test]
+fn comment_lines_when_toggled_should_comment_at_the_smallest_indentation_then_uncomment() {
+    // Arrange
+    let mut editor = with_carets("    a;\n\n  b;\n", &[(0, 11)]);
+
+    // Act
+    let commented = editor.comment_lines("//", CommentAction::Toggle).expect("the edit applies");
+    let after_comment = text_of(&editor);
+    editor.comment_lines("//", CommentAction::Toggle).expect("the edit applies");
+    let after_uncomment = text_of(&editor);
+    let nothing = editor.comment_lines("//", CommentAction::Uncomment).expect("the edit applies");
+    editor.comment_lines("//", CommentAction::Comment).expect("the edit applies");
+
+    // Assert
+    assert!(commented && !nothing, "EDITOR-110");
+    assert_eq!(after_comment, "  //  a;\n\n  //b;\n", "EDITOR-110: at the smallest indentation, blank lines left alone");
+    assert_eq!(after_uncomment, "    a;\n\n  b;\n");
+    assert_eq!(text_of(&editor), "  //  a;\n\n  //b;\n");
+}
+
+#[test]
+fn transpose_words_when_the_caret_is_in_a_word_should_swap_it_with_the_next() {
+    // Arrange
+    let mut editor = with_carets("one, two three", &[(1, 1)]);
+    let mut last = with_carets("one", &[(3, 3)]);
+
+    // Act
+    let swapped = editor.transpose_words().expect("the edit applies");
+    let nothing = last.transpose_words().expect("nothing to swap applies");
+
+    // Assert
+    assert!(swapped && !nothing);
+    assert_eq!(text_of(&editor), "two, one three", "EDITOR-111");
+    assert_eq!(carets_of(&editor), [(8, 8)]);
+}
+
+#[test]
+fn swap_anchor_when_called_should_move_each_caret_to_the_other_end() {
+    // Arrange
+    let mut editor = with_carets("abcdef", &[(0, 2), (3, 5)]);
+
+    // Act
+    editor.swap_anchor();
+
+    // Assert
+    assert_eq!(carets_of(&editor), [(2, 0), (5, 3)], "EDITOR-112");
+}
+
+#[test]
+fn go_to_brace_when_beside_a_bracket_should_move_or_extend_to_its_match() {
+    // Arrange
+    let mut editor = with_carets("f(a, (b))", &[(1, 1)]);
+    let mut nowhere = with_carets("ab", &[(1, 1)]);
+
+    // Act
+    let moved = editor.go_to_brace(SelectionMode::Move);
+    let at_match = carets_of(&editor);
+    editor.go_to_brace(SelectionMode::Extend);
+
+    // Assert
+    assert!(moved && !nowhere.go_to_brace(SelectionMode::Move), "EDITOR-113");
+    assert_eq!(at_match, [(9, 9)]);
+    assert_eq!(carets_of(&editor), [(9, 1)], "EDITOR-113: the extending form selects up to the match");
+}
+
+#[test]
+fn delete_horizontal_white_space_when_called_should_remove_spaces_around_carets_and_in_selections() {
+    // Arrange
+    let mut editor = with_carets("a  \t b\nc d e", &[(2, 2), (8, 13)]);
+
+    // Act
+    editor.delete_horizontal_white_space().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "ab\ncde", "EDITOR-114");
+}
+
+#[test]
+fn expand_and_contract_selection_when_repeated_should_grow_through_units_and_back() {
+    // Arrange
+    let mut editor = outlined("fn a() {\n    let value = 1;\n}\n");
+    editor.set_selection(caret(18));
+
+    // Act
+    let word = (editor.expand_selection(), carets_of(&editor));
+    let line = (editor.expand_selection(), carets_of(&editor));
+    let block = (editor.expand_selection(), carets_of(&editor));
+    let contracted = (editor.contract_selection(), carets_of(&editor));
+    editor.contract_selection();
+    editor.contract_selection();
+    let nothing_left = editor.contract_selection();
+
+    // Assert
+    assert_eq!(word, (true, vec![(17, 22)]), "EDITOR-108: the word first");
+    assert_eq!(line, (true, vec![(13, 27)]), "EDITOR-108: then the line's text");
+    assert_eq!(block, (true, vec![(0, 29)]), "EDITOR-108: then the region");
+    assert_eq!(contracted, (true, vec![(13, 27)]), "EDITOR-108: contract steps back");
+    assert!(!nothing_left);
+    assert_eq!(carets_of(&editor), [(18, 18)]);
+}
+
+#[test]
+fn expand_to_containing_block_when_inside_braces_should_select_the_block() {
+    // Arrange
+    let mut editor = outlined("fn a() {\n    b;\n}\n");
+    editor.set_selection(caret(14));
+    let mut outside = outlined("x\n");
+
+    // Act
+    let expanded = editor.expand_to_containing_block();
+
+    // Assert
+    assert!(expanded && !outside.expand_to_containing_block(), "EDITOR-108");
+    assert_eq!(carets_of(&editor), [(7, 17)]);
 }
 
 proptest! {

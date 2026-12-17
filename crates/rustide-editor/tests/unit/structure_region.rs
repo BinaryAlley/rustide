@@ -64,3 +64,25 @@ fn is_valid_in_when_the_delimiters_moved_or_the_region_fits_one_line_should_be_f
     assert_eq!(validity, [true, false, false, false]);
     assert_eq!(region.open, ByteOffset::new(2));
 }
+
+#[test]
+fn guide_lines_when_the_region_is_a_statement_or_directive_should_be_empty() {
+    // Arrange
+    let snapshot = TextSnapshot::new("Call(\n    a,\n    b);\n", TextVersion::default());
+    let region = StructureRegion {
+        header: ByteOffset::new(0),
+        start: ByteOffset::new(0),
+        open: ByteOffset::new(4),
+        close: ByteOffset::new(18),
+        kind: StructureKind::Statement,
+    };
+
+    // Act
+    let guide = region.guide_lines(&snapshot);
+
+    // Assert
+    assert!(guide.is_empty(), "EDITOR-088: the statement has no guide of its own");
+    assert!(region.is_collapsible());
+    assert!(region.is_valid_in(&snapshot));
+    assert_eq!(region.mapped(|offset| offset.get().checked_sub(1).map(ByteOffset::new)), None, "the start cannot move before the text");
+}

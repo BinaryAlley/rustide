@@ -1,5 +1,5 @@
-//! The text editor's commands (EDITOR-049 to EDITOR-078): one table, each row a command with its shortcut and the
-//! action it runs on the target editor.
+//! The text editor's commands (EDITOR-049 to EDITOR-078, EDITOR-096 to EDITOR-114): one table, each row a command
+//! with its shortcut and the action it runs on the target editor.
 
 use std::{path::Path, rc::Rc};
 
@@ -71,6 +71,32 @@ pub(crate) enum CaretAction {
     ClearSelection,
     /// Selects from the argument `anchor` to `head` (EDITOR-059).
     SetSelection,
+    /// Adds a caret selecting from the argument `anchor` to `head`, or removes the caret there (EDITOR-096).
+    AddSelection,
+    /// Makes the primary selection go from the argument `anchor` to `head`, keeping the other carets.
+    SetPrimarySelection,
+    /// Adds a selection at the next occurrence of the selected text (EDITOR-097).
+    InsertNextMatching,
+    /// Moves the newest selection to the next occurrence (EDITOR-098).
+    SkipNextMatching,
+    /// Selects every occurrence of the selected text (EDITOR-099).
+    InsertAllMatching,
+    /// Extends the column carets (EDITOR-103).
+    Column(CaretTarget),
+    /// Selects the rectangle between the arguments' lines and columns, a caret on each line (EDITOR-104).
+    ColumnRectangle,
+    /// Moves each caret to the other end of its selection (EDITOR-112).
+    SwapAnchor,
+    /// Moves to the matching bracket (EDITOR-113).
+    GoToBrace,
+    /// Selects up to the matching bracket.
+    GoToBraceExtend,
+    /// Grows the selection to the next unit (EDITOR-108).
+    ExpandSelection,
+    /// Steps the selection back.
+    ContractSelection,
+    /// Grows the selection to the braced block around it.
+    ExpandToBlock,
 }
 
 /// A command that changes the text or copies it.
@@ -106,6 +132,32 @@ pub(crate) enum EditAction {
     Paste,
     /// Inserts the argument `text` as typing does (EDITOR-064).
     InsertText,
+    /// Moves the selected lines up (EDITOR-105).
+    MoveLinesUp,
+    /// Moves the selected lines down.
+    MoveLinesDown,
+    /// Duplicates the line or the selection (EDITOR-106).
+    Duplicate,
+    /// Opens a line above (EDITOR-107).
+    OpenLineAbove,
+    /// Opens a line below.
+    OpenLineBelow,
+    /// Makes the selection upper case (EDITOR-109).
+    Uppercase,
+    /// Makes the selection lower case.
+    Lowercase,
+    /// Comments the selected lines (EDITOR-110).
+    Comment,
+    /// Uncomments the selected lines.
+    Uncomment,
+    /// Comments or uncomments the selected lines.
+    ToggleComment,
+    /// Swaps the caret's line with the next (EDITOR-111).
+    TransposeLines,
+    /// Swaps the caret's word with the next.
+    TransposeWords,
+    /// Deletes the spaces and tabs around the caret (EDITOR-114).
+    DeleteHorizontalWhiteSpace,
 }
 
 /// A command that collapses or expands regions.
@@ -165,6 +217,15 @@ const SET_SELECTION_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The input of `editor.select-column-rectangle`.
+const COLUMN_PARAMETERS: &[CommandParameter] = &[
+    PATH_PARAMETER,
+    CommandParameter { name: "anchorLine", description: "The 1-based line where the rectangle starts.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter { name: "anchorColumn", description: "The 1-based column where the rectangle starts.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter { name: "headLine", description: "The 1-based line of the rectangle's moving corner.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter { name: "headColumn", description: "The 1-based column of the rectangle's moving corner.", kind: ParameterKind::Text, is_required: true },
+];
+
 /// The input of `editor.toggle-outlining-at-line`.
 const LINE_PARAMETERS: &[CommandParameter] = &[
     PATH_PARAMETER,
@@ -172,7 +233,7 @@ const LINE_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// Every editor command: identifier, label, shortcut text and action.
-pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 61] = [
+pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 94] = [
     ("editor.caret-left", "Move Left", Some("Left Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Left))),
     ("editor.caret-right", "Move Right", Some("Right Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Right))),
     ("editor.caret-up", "Move Up", Some("Up Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Up))),
@@ -234,6 +295,59 @@ pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 61]
     ("editor.zoom-400", "400 %", None, EditorAction::View(ViewAction::Zoom(400))),
     ("editor.insert-text", "Insert Text", None, EditorAction::Edit(EditAction::InsertText)),
     ("editor.set-selection", "Set Selection", None, EditorAction::Caret(CaretAction::SetSelection)),
+    ("edit.insert-caret", "Add Caret", None, EditorAction::Caret(CaretAction::AddSelection)),
+    ("editor.set-primary-selection", "Set Primary Selection", None, EditorAction::Caret(CaretAction::SetPrimarySelection)),
+    ("edit.insert-next-matching-caret", "Insert Next Matching Caret", Some("Shift+Alt+."), EditorAction::Caret(CaretAction::InsertNextMatching)),
+    ("edit.skip-next-matching-caret", "Skip Next Matching Caret", Some("Ctrl+Shift+Alt+."), EditorAction::Caret(CaretAction::SkipNextMatching)),
+    ("edit.insert-carets-at-all-matching", "Insert Carets at All Matching", Some("Shift+Alt+;"), EditorAction::Caret(CaretAction::InsertAllMatching)),
+    ("editor.column-extend-up", "Column Extend Up", Some("Shift+Alt+Up Arrow"), EditorAction::Caret(CaretAction::Column(CaretTarget::Up))),
+    ("editor.column-extend-down", "Column Extend Down", Some("Shift+Alt+Down Arrow"), EditorAction::Caret(CaretAction::Column(CaretTarget::Down))),
+    ("editor.column-extend-left", "Column Extend Left", Some("Shift+Alt+Left Arrow"), EditorAction::Caret(CaretAction::Column(CaretTarget::Left))),
+    ("editor.column-extend-right", "Column Extend Right", Some("Shift+Alt+Right Arrow"), EditorAction::Caret(CaretAction::Column(CaretTarget::Right))),
+    (
+        "editor.column-extend-word-left",
+        "Column Extend to Previous Word",
+        Some("Ctrl+Shift+Alt+Left Arrow"),
+        EditorAction::Caret(CaretAction::Column(CaretTarget::WordLeft)),
+    ),
+    (
+        "editor.column-extend-word-right",
+        "Column Extend to Next Word",
+        Some("Ctrl+Shift+Alt+Right Arrow"),
+        EditorAction::Caret(CaretAction::Column(CaretTarget::WordRight)),
+    ),
+    (
+        "editor.column-extend-line-start",
+        "Column Extend to Line Start",
+        Some("Shift+Alt+Home"),
+        EditorAction::Caret(CaretAction::Column(CaretTarget::LineStart)),
+    ),
+    ("editor.column-extend-line-end", "Column Extend to Line End", Some("Shift+Alt+End"), EditorAction::Caret(CaretAction::Column(CaretTarget::LineEnd))),
+    ("editor.select-column-rectangle", "Select Column Rectangle", None, EditorAction::Caret(CaretAction::ColumnRectangle)),
+    ("edit.swap-anchor", "Swap Anchor", Some("Ctrl+K, Ctrl+A"), EditorAction::Caret(CaretAction::SwapAnchor)),
+    ("edit.go-to-brace", "Go to Brace", Some("Ctrl+]"), EditorAction::Caret(CaretAction::GoToBrace)),
+    ("edit.go-to-brace-extend", "Go to Brace Extend", Some("Ctrl+Shift+]"), EditorAction::Caret(CaretAction::GoToBraceExtend)),
+    ("edit.expand-selection", "Expand Selection", Some("Shift+Alt+="), EditorAction::Caret(CaretAction::ExpandSelection)),
+    ("edit.contract-selection", "Contract Selection", Some("Shift+Alt+-"), EditorAction::Caret(CaretAction::ContractSelection)),
+    ("edit.expand-selection-to-containing-block", "Expand Selection to Containing Block", Some("Shift+Alt+]"), EditorAction::Caret(CaretAction::ExpandToBlock)),
+    ("edit.move-selected-lines-up", "Move Selected Lines Up", Some("Alt+Up Arrow"), EditorAction::Edit(EditAction::MoveLinesUp)),
+    ("edit.move-selected-lines-down", "Move Selected Lines Down", Some("Alt+Down Arrow"), EditorAction::Edit(EditAction::MoveLinesDown)),
+    ("edit.duplicate", "Duplicate", Some("Ctrl+D"), EditorAction::Edit(EditAction::Duplicate)),
+    ("edit.line-open-above", "Line Open Above", Some("Ctrl+Enter"), EditorAction::Edit(EditAction::OpenLineAbove)),
+    ("edit.line-open-below", "Line Open Below", Some("Ctrl+Shift+Enter"), EditorAction::Edit(EditAction::OpenLineBelow)),
+    ("edit.make-uppercase", "Make Uppercase", Some("Ctrl+Shift+U"), EditorAction::Edit(EditAction::Uppercase)),
+    ("edit.make-lowercase", "Make Lowercase", Some("Ctrl+U"), EditorAction::Edit(EditAction::Lowercase)),
+    ("edit.comment-selection", "Comment Selection", Some("Ctrl+K, Ctrl+C"), EditorAction::Edit(EditAction::Comment)),
+    ("edit.uncomment-selection", "Uncomment Selection", Some("Ctrl+K, Ctrl+U"), EditorAction::Edit(EditAction::Uncomment)),
+    ("edit.toggle-line-comment", "Toggle Line Comment", Some("Ctrl+/"), EditorAction::Edit(EditAction::ToggleComment)),
+    ("edit.line-transpose", "Line Transpose", Some("Shift+Alt+T"), EditorAction::Edit(EditAction::TransposeLines)),
+    ("edit.word-transpose", "Word Transpose", Some("Ctrl+Shift+T"), EditorAction::Edit(EditAction::TransposeWords)),
+    (
+        "edit.delete-horizontal-white-space",
+        "Delete Horizontal White Space",
+        Some("Ctrl+K, Ctrl+\\"),
+        EditorAction::Edit(EditAction::DeleteHorizontalWhiteSpace),
+    ),
 ];
 
 /// The command that clicks an outlining glyph, kept apart from the table because it takes a line.
@@ -258,12 +372,11 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
     let mut commands: Vec<(Command, Option<EditorAction>)> = EDITOR_COMMANDS
         .iter()
         .map(|(id, label, shortcut, action)| {
-            let parameters = if *action == EditorAction::Edit(EditAction::InsertText) {
-                INSERT_TEXT_PARAMETERS
-            } else if *action == EditorAction::Caret(CaretAction::SetSelection) {
-                SET_SELECTION_PARAMETERS
-            } else {
-                PATH_PARAMETERS
+            let parameters = match action {
+                EditorAction::Edit(EditAction::InsertText) => INSERT_TEXT_PARAMETERS,
+                EditorAction::Caret(CaretAction::SetSelection | CaretAction::AddSelection | CaretAction::SetPrimarySelection) => SET_SELECTION_PARAMETERS,
+                EditorAction::Caret(CaretAction::ColumnRectangle) => COLUMN_PARAMETERS,
+                EditorAction::Caret(_) | EditorAction::Edit(_) | EditorAction::Outlining(_) | EditorAction::View(_) => PATH_PARAMETERS,
             };
             let mut command = Command::new(CommandId::new(id), label).with_parameters(parameters).with_shortcut_context(KEY_CONTEXT);
             if let Some(shortcut) = shortcut {

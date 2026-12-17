@@ -236,7 +236,7 @@ fn outlining_commands_when_run_should_collapse_and_expand_regions() {
     assert_eq!(after_mixed, [(1, false), (3, false), (5, false)], "EDITOR-074: some collapsed expands all");
     assert_eq!(after_expanded, [(1, true), (3, true), (5, true)], "EDITOR-074: none collapsed collapses all");
     assert_eq!(at_caret, [(1, false), (3, false), (5, true)], "EDITOR-073: the innermost region at the caret collapses");
-    assert_eq!(caret_after_collapse, (60, 60), "the caret moves out of the hidden text, to the header line's end");
+    assert_eq!(caret_after_collapse, (41, 41), "EDITOR-095: the caret moves out of the hidden text, to the start of the header line");
     assert_eq!(stopped, Some(Value::Bool(false)), "EDITOR-076");
     assert_eq!(fixture.state().get("isOutliningOn"), Some(&Value::Bool(true)));
 }
@@ -338,4 +338,218 @@ fn editor_commands_when_the_document_is_missing_or_not_open_should_fail() {
     for outcome in [nothing_open, wrong_path, missing_argument, bad_offset, nothing_to_undo, nothing_to_redo] {
         assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
     }
+}
+
+#[test]
+fn toggle_outlining_at_line_when_the_caret_is_out_of_view_should_keep_the_view_where_it_is() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let text = format!("{}block\n{{\n    inner;\n}}\n", "line\n".repeat(200));
+    fixture.open("long.cs", &text).expect("the file opens");
+    for _ in 0..190 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+    let before = fixture.state().get("firstVisibleLine").cloned();
+
+    // Act
+    let outcome = fixture.run("editor.toggle-outlining-at-line", &[("line", "201")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(fixture.state().get("firstVisibleLine").cloned(), before, "EDITOR-014: collapsing does not scroll to the caret");
+    assert_eq!(fixture.selection(), (0, 0), "the caret outside the region stays where it was");
+}
+
+#[test]
+fn toggle_outlining_expansion_when_the_region_starts_above_the_view_should_show_its_first_line_at_the_top() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let text = format!("block\n{{\n{}}}\n", "    inner;\n".repeat(100));
+    fixture.open("long.cs", &text).expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "200")]);
+    for _ in 0..40 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+
+    // Act
+    let outcome = fixture.run("edit.toggle-outlining-expansion", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(fixture.state().get("firstVisibleLine"), Some(&Value::from(1)), "EDITOR-095: the region's first line shows at the top");
+    assert_eq!(fixture.selection(), (0, 0), "EDITOR-095: the caret goes to the start of the collapsed line");
+}
+
+#[test]
+fn toggle_all_outlining_when_the_view_is_scrolled_should_keep_its_top_line() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let text = format!("{}last\n{{\n    inner;\n}}\n", "line\n".repeat(100));
+    fixture.open("long.cs", &text).expect("the file opens");
+    for _ in 0..50 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+    let before = fixture.state().get("firstVisibleLine").cloned();
+
+    // Act
+    fixture.run("edit.toggle-all-outlining", &[]);
+
+    // Assert
+    assert_eq!(fixture.state().get("firstVisibleLine").cloned(), before, "EDITOR-094");
+}
+
+/// Returns the selections of the state as (anchor, head).
+fn selections(fixture: &EditorFixture) -> Vec<(u64, u64)> {
+    let state = fixture.state();
+    let all = state.get("selections").and_then(Value::as_array).cloned().unwrap_or_default();
+    all.iter()
+        .map(|each| (each.get("anchor").and_then(Value::as_u64).unwrap_or_default(), each.get("head").and_then(Value::as_u64).unwrap_or_default()))
+        .collect()
+}
+
+#[test]
+fn multiple_caret_commands_when_run_should_add_carets_and_type_at_each() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Words.txt", "cat dog cat\nbird cat\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "1")]);
+
+    // Act
+    let word = fixture.run("edit.insert-next-matching-caret", &[]);
+    fixture.run("edit.insert-next-matching-caret", &[]);
+    let two = selections(&fixture);
+    fixture.run("edit.skip-next-matching-caret", &[]);
+    let skipped = selections(&fixture);
+    fixture.run("edit.insert-carets-at-all-matching", &[]);
+    let all = selections(&fixture);
+    let primary = fixture.state().get("primarySelection").and_then(Value::as_u64);
+    fixture.run("editor.insert-text", &[("text", "ox")]);
+    let typed = fixture.text();
+    fixture.run("edit.insert-caret", &[("anchor", "0")]);
+    let added = selections(&fixture).len();
+    fixture.run("editor.clear-selection", &[]);
+
+    // Assert
+    assert_eq!(word, CommandOutcome::Completed);
+    assert_eq!(two, [(0, 3), (8, 11)], "EDITOR-097");
+    assert_eq!(skipped, [(0, 3), (17, 20)], "EDITOR-098");
+    assert_eq!(all, [(0, 3), (8, 11), (17, 20)], "EDITOR-099");
+    assert_eq!(primary, Some(2), "EDITOR-085: the state names the primary selection");
+    assert_eq!(typed, "ox dog ox\nbird ox\n", "EDITOR-100");
+    assert_eq!(added, 4, "EDITOR-096");
+    assert_eq!(selections(&fixture).len(), 1, "EDITOR-102");
+}
+
+#[test]
+fn column_commands_when_run_should_extend_a_rectangle_of_carets() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Grid.txt", "abcd\nefgh\nijkl\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "1")]);
+
+    // Act
+    fixture.run("editor.column-extend-down", &[]);
+    fixture.run("editor.column-extend-right", &[]);
+    let extended = selections(&fixture);
+    let rectangle = fixture.run("editor.select-column-rectangle", &[("anchorLine", "1"), ("anchorColumn", "2"), ("headLine", "3"), ("headColumn", "4")]);
+    let dragged = selections(&fixture);
+    let wrong = fixture.run("editor.select-column-rectangle", &[("anchorLine", "0"), ("anchorColumn", "1"), ("headLine", "1"), ("headColumn", "1")]);
+
+    // Assert
+    assert_eq!(extended, [(1, 2), (6, 7)], "EDITOR-103");
+    assert_eq!(rectangle, CommandOutcome::Completed);
+    assert_eq!(dragged, [(1, 3), (6, 8), (11, 13)], "EDITOR-104");
+    assert!(matches!(wrong, CommandOutcome::Failed { .. }), "lines count from 1");
+}
+
+#[test]
+fn line_commands_when_run_should_move_duplicate_and_comment_lines() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Lines.cs", "a();\nb();").expect("the file opens");
+
+    // Act
+    fixture.run("edit.move-selected-lines-down", &[]);
+    let moved = fixture.text();
+    let at_bottom = fixture.run("edit.move-selected-lines-down", &[]);
+    fixture.run("edit.duplicate", &[]);
+    let duplicated = fixture.text();
+    fixture.run("edit.toggle-line-comment", &[]);
+    let commented = fixture.text();
+    fixture.run("edit.uncomment-selection", &[]);
+    fixture.run("edit.make-uppercase", &[]);
+    let nothing_selected = fixture.text();
+
+    // Assert
+    assert_eq!(moved, "b();\na();", "EDITOR-105");
+    assert!(matches!(at_bottom, CommandOutcome::Failed { .. }), "AGENTS.md rule 30: nothing moved, so the command says so");
+    assert_eq!(duplicated, "b();\na();\na();", "EDITOR-106");
+    assert_eq!(commented, "b();\na();\n//a();", "EDITOR-110");
+    assert_eq!(nothing_selected, "b();\na();\na();", "EDITOR-109: nothing selected, nothing changed");
+}
+
+#[test]
+fn selection_and_text_commands_when_run_should_change_what_they_name() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Code.cs", "f(one two);\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "1")]);
+
+    // Act
+    let brace = fixture.run("edit.go-to-brace", &[]);
+    let at_match = fixture.selection();
+    fixture.run("edit.go-to-brace-extend", &[]);
+    let extended = fixture.selection();
+    fixture.run("edit.swap-anchor", &[]);
+    let swapped = fixture.selection();
+    fixture.run("editor.set-selection", &[("anchor", "3")]);
+    fixture.run("edit.expand-selection", &[]);
+    let expanded = fixture.selection();
+    let contracted = fixture.run("edit.contract-selection", &[]);
+    let not_expanded = fixture.run("edit.contract-selection", &[]);
+    fixture.run("edit.word-transpose", &[]);
+    let transposed = fixture.text();
+
+    // Assert
+    assert_eq!(brace, CommandOutcome::Completed, "EDITOR-113");
+    assert_eq!(at_match, (10, 10));
+    assert_eq!(extended, (10, 1));
+    assert_eq!(swapped, (1, 10), "EDITOR-112");
+    assert_eq!(expanded, (2, 5), "EDITOR-108");
+    assert_eq!(contracted, CommandOutcome::Completed);
+    assert!(matches!(not_expanded, CommandOutcome::Failed { .. }), "AGENTS.md rule 30");
+    assert_eq!(transposed, "f(two one);\n", "EDITOR-111");
+}
+
+#[test]
+fn comment_commands_when_the_language_has_no_line_comments_should_fail() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Notes.txt", "plain\n").expect("the file opens");
+
+    // Act
+    let outcome = fixture.run("edit.comment-selection", &[]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "EDITOR-110, AGENTS.md rule 30");
+    assert_eq!(fixture.text(), "plain\n");
+}
+
+#[test]
+fn whitespace_and_line_opening_commands_when_run_should_edit_around_the_caret() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Spaces.cs", "a   b\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "2")]);
+
+    // Act
+    fixture.run("edit.delete-horizontal-white-space", &[]);
+    let joined = fixture.text();
+    fixture.run("edit.line-open-below", &[]);
+    fixture.run("edit.line-open-above", &[]);
+    fixture.run("edit.line-transpose", &[]);
+
+    // Assert
+    assert_eq!(joined, "ab\n", "EDITOR-114");
+    assert_eq!(fixture.text(), "ab\n\n\n", "EDITOR-107, EDITOR-111");
 }

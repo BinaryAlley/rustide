@@ -1,11 +1,11 @@
 //! Drawing the [`EditorView`]: the text area, and the bottom bar with the zoom box, the horizontal scroll bar, the
 //! caret position, the indentation and the line endings (EDITOR-041 to EDITOR-048).
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Render, Styled as _, Window,
-    canvas, div, fill, point, px, size,
+    AnyElement, AppContext as _, Bounds, Context, CursorStyle, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Pixels, Render, Styled as _, Window, canvas, div, fill, point, px, size,
 };
 use rustide_commands::MenuItem;
 use rustide_editor::{DisplayRow, EditorModel, visual_column};
@@ -38,7 +38,7 @@ impl EditorView {
         let size_now = self
             .text_bounds
             .get()
-            .map_or_else(|| text_area(gpui::Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()), scroll_bar_width).size, |bounds| bounds.size);
+            .map_or_else(|| text_area(Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()), scroll_bar_width).size, |bounds| bounds.size);
         let viewport =
             Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size_now.width), height: f32::from(size_now.height) };
         let frame = EditorFrame::build(model, &geometry, viewport);
@@ -58,6 +58,7 @@ impl EditorView {
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             rows: (self.scroll_top, display.row_count(), caret_row),
             is_focused: self.focus_handle.is_focused(window),
+            is_caret_visible: self.is_caret_visible,
             is_dragging: self.drag.is_some(),
             view: context.entity(),
             focus_handle: self.focus_handle.clone(),
@@ -70,16 +71,7 @@ impl EditorView {
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
-            .child(
-                canvas(
-                    move |bounds, _, _| recorded.set(Some(text_area(bounds, scroll_bar_width))),
-                    move |bounds, (), paint_window, app| paint_editor(bounds, &paint, paint_window, app),
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
+            .child(text_canvas(paint, recorded, scroll_bar_width))
             .into_any_element()
     }
 
@@ -104,7 +96,7 @@ impl EditorView {
                 let top = bounds.origin.y + (bounds.size.height - px(thumb_height)) / 2.0;
                 let left = bounds.origin.x + px((left_fraction * width).clamp(0.0, width));
                 paint_window
-                    .paint_quad(fill(gpui::Bounds::new(point(left, top), size(px((thumb_fraction * width).clamp(8.0, width)), px(thumb_height))), thumb_color));
+                    .paint_quad(fill(Bounds::new(point(left, top), size(px((thumb_fraction * width).clamp(8.0, width)), px(thumb_height))), thumb_color));
             },
         )
         .flex_1()
@@ -187,8 +179,32 @@ impl Render for EditorView {
                 .text_size(to_pixels(theme.fonts.user_interface_size))
                 .child(message);
         }
+        self.follow_focus(self.focus_handle.is_focused(window), context);
         let text_area = self.render_text_area(&theme, window, context);
         let bottom_bar = self.model().map(|model| self.render_bottom_bar(model, &theme, window, context));
         root.child(text_area).children(bottom_bar).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
+}
+
+/// Returns the canvas that paints the text area from `paint`, records where the text area is in `recorded`, and shows
+/// the text pointer over the text but not over the margins (EDITOR-059).
+fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
+    let text_left = paint.geometry.text_left;
+    canvas(
+        move |bounds, prepaint_window, _| {
+            let area = text_area(bounds, scroll_bar_width);
+            recorded.set(Some(area));
+            let margins = px(text_left).min(area.size.width);
+            let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, area.size.height));
+            prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal)
+        },
+        move |bounds, text_hitbox, paint_window, app| {
+            paint_window.set_cursor_style(CursorStyle::IBeam, &text_hitbox);
+            paint_editor(bounds, &paint, paint_window, app);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }

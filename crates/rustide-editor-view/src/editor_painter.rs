@@ -10,7 +10,7 @@ use rustide_user_interface::to_color;
 
 use crate::{
     EditorView,
-    editor_frame::{COLLAPSED_TEXT, EditorFrame, FrameOutline, FrameRectangle},
+    editor_frame::{CollapsedBox, EditorFrame, FrameOutline},
     editor_geometry::{EditorGeometry, to_float, vertical_thumb},
 };
 
@@ -40,6 +40,8 @@ pub(crate) struct EditorPaint {
     pub(crate) rows: (f32, usize, usize),
     /// Whether the editor has the focus: the caret shows only then.
     pub(crate) is_focused: bool,
+    /// Whether the blinking caret is in its shown phase.
+    pub(crate) is_caret_visible: bool,
     /// Whether the pointer is dragging in the editor: the drag then follows the pointer anywhere in the window.
     pub(crate) is_dragging: bool,
     /// The view, which takes the platform's text input.
@@ -88,7 +90,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         window.with_content_mask(Some(ContentMask { bounds: rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height)) }), |window| {
             for row in &paint.frame.rows {
                 paint_text(&row.text, at(row.text_left, row.top), to_color(colors.editor_text), paint, window, app);
-                if let Some(collapsed) = row.collapsed_box {
+                if let Some(collapsed) = &row.collapsed_box {
                     paint_collapsed_box(collapsed, &at, paint, window, app);
                 }
             }
@@ -103,10 +105,10 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         for outline in &paint.frame.outlines {
             paint_outline(*outline, &at, paint, window);
         }
-        if paint.is_focused
-            && let Some((left, top)) = paint.frame.caret.filter(|(left, _)| *left >= geometry.text_left)
-        {
-            window.paint_quad(fill(rectangle(left, top, paint.caret_width, geometry.line_height), to_color(colors.caret)));
+        if paint.is_focused && paint.is_caret_visible {
+            for (left, top) in paint.frame.carets.iter().copied().filter(|(left, _)| *left >= geometry.text_left) {
+                window.paint_quad(fill(rectangle(left, top, paint.caret_width, geometry.line_height), to_color(colors.caret)));
+            }
         }
     });
     paint_scroll_bar(bounds, area, paint, window);
@@ -147,14 +149,15 @@ fn shaped_width(text: &str, paint: &EditorPaint, window: &Window) -> f32 {
 }
 
 /// Paints the box of a collapsed region, with its replacement text (EDITOR-016).
-fn paint_collapsed_box(collapsed: FrameRectangle, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+fn paint_collapsed_box(collapsed: &CollapsedBox, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     let colors = &paint.colors;
+    let box_bounds = collapsed.rectangle;
     window.paint_quad(gpui::outline(
-        Bounds::new(at(collapsed.left, collapsed.top), size(px(collapsed.width), px(collapsed.height))),
+        Bounds::new(at(box_bounds.left, box_bounds.top), size(px(box_bounds.width), px(box_bounds.height))),
         to_color(colors.collapsed_box_border),
         BorderStyle::Solid,
     ));
-    paint_text(COLLAPSED_TEXT, at(collapsed.left, collapsed.top), to_color(colors.collapsed_box_text), paint, window, app);
+    paint_text(&collapsed.text, at(box_bounds.left, box_bounds.top), to_color(colors.collapsed_box_text), paint, window, app);
 }
 
 /// Paints the dashed structure guides; each pattern starts at its guide's top (EDITOR-023).
@@ -162,11 +165,15 @@ fn paint_guides(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixel
     let (dash, gap) = paint.guide_pattern;
     let color = to_color(paint.colors.structure_guide);
     for guide in &paint.frame.guides {
-        let mut top = guide.top;
+        let period = dash + gap;
+        let mut top = guide.top - (guide.top - guide.pattern_top).rem_euclid(period);
         while top < guide.bottom {
-            let length = dash.min(guide.bottom - top);
-            window.paint_quad(fill(Bounds::new(at(guide.left, top), size(px(1.0), px(length))), color));
-            top += dash + gap;
+            let start = top.max(guide.top);
+            let end = (top + dash).min(guide.bottom);
+            if end > start {
+                window.paint_quad(fill(Bounds::new(at(guide.left, start), size(px(1.0), px(end - start))), color));
+            }
+            top += period;
         }
     }
 }

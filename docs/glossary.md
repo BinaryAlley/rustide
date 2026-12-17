@@ -22,15 +22,25 @@ this list (see `docs/technical/templates/RustConventions.md`).
 
 - **Selection**: the selected text, from its **anchor**, where it started, to its **head**, where the caret is. An
   empty selection is just the **caret**.
+- **Carets**: an editor can have several selections at once (`Selections`), each with its caret; they all take the
+  same typing and commands. The **primary caret** is the one most recently added, which the bottom bar shows and
+  which stays when the others are cleared.
+- **Column selection**: one selection per line across a rectangle of lines and visual columns, made with Shift+Alt
+  and the arrows or Alt and the mouse.
 - **Goal column**: the visual column moving up and down tries to keep.
 - **Visual column**: a column as drawn, with tabs reaching the next tab stop.
 - **Region**: a multi-line construct the editor knows about (`StructureRegion`): a **block** in braces, which can be
-  collapsed, or a **list** in parentheses, which only gets a structure guide. Its **header** line carries the
-  collapse glyph.
+  collapsed; a **list** in parentheses, which only gets a structure guide; a **statement** whose parenthesized
+  arguments span lines, which can be collapsed but gets no guide; or a **directive** region from `#region` or `#if`
+  to its closing directive, which can be collapsed. Its **header** line carries the collapse glyph, and its **start**
+  line, where the construct begins, places its guide.
 - **Outlining**: collapsing and expanding regions. A **collapsed** region shows as its header row with a box standing
   for the hidden text.
-- **Structure guide**: the dashed vertical line beside the inner lines of a region.
-- **Structure provider**: what finds a text's regions; a language service contributes one for its languages.
+- **Structure guide**: the dotted vertical line beside the inner lines of a region, broken where a line's text
+  reaches into its column.
+- **Structure provider**: what finds a text's regions.
+- **Language support**: what a language gives the text editor (`LanguageSupport`): its structure provider and its
+  line comment marker; a language service registers it for its files.
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.
 - **Zoom**: how large the editor draws its text and margins, in percent of the normal size (`ZoomLevel`).

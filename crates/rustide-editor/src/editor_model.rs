@@ -2,27 +2,35 @@
 
 use std::{
     borrow::Cow,
+    collections::BTreeSet,
+    mem,
     ops::{Range, RangeInclusive},
 };
 
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
-    CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, StructureRegion, ZoomLevel,
+    CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, Selections, StructureKind,
+    StructureRegion, ZoomLevel,
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
+    selections::Caret,
+    text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
     undo_history::{EditKind, UndoHistory, UndoStep},
 };
 
-/// A document being edited, without drawing: its text, the selection, undo, outlining and zoom. Every editing action
-/// is a method here, so the editor view, commands and tests all change a document the same way.
+/// A document being edited, without drawing: its text, its carets and selections, undo, outlining and zoom. Every
+/// editing action is a method here, so the editor view, commands and tests all change a document the same way. With
+/// several carets, each action applies at every caret as one undo step (EDITOR-100).
 #[derive(Debug, Clone)]
 pub struct EditorModel {
     /// The text.
     buffer: TextBuffer,
-    /// The selection; empty, it is the caret.
-    selection: Selection,
-    /// The visual column up and down try to keep, set by the first of a run of vertical moves.
-    goal_column: Option<usize>,
+    /// The carets and their selections.
+    selections: Selections,
+    /// The rectangle the column caret commands extend, while they run one after another (EDITOR-103).
+    column_selection: Option<ColumnSelection>,
+    /// The selections Expand Selection grew from, most recent last, for Contract Selection (EDITOR-108).
+    expansions: Vec<Selections>,
     /// The line ending new lines get.
     line_ending: LineEnding,
     /// The user's preferences.
@@ -43,8 +51,9 @@ impl EditorModel {
         outlining.rebuild(&buffer.snapshot());
         Self {
             buffer,
-            selection: Selection::default(),
-            goal_column: None,
+            selections: Selections::default(),
+            column_selection: None,
+            expansions: Vec::new(),
             line_ending,
             settings,
             zoom: ZoomLevel::default(),
@@ -63,9 +72,14 @@ impl EditorModel {
         self.buffer.version()
     }
 
-    /// Returns the selection.
-    pub const fn selection(&self) -> Selection {
-        self.selection
+    /// Returns the primary selection, which the bottom bar's caret position shows.
+    pub fn selection(&self) -> Selection {
+        self.selections.primary()
+    }
+
+    /// Returns every caret and its selection.
+    pub const fn selections(&self) -> &Selections {
+        &self.selections
     }
 
     /// Returns the line ending new lines get.
@@ -123,47 +137,74 @@ impl EditorModel {
         self.history.can_redo()
     }
 
-    /// Returns the caret's line.
+    /// Returns the primary caret's line.
     pub fn caret_line(&self) -> LineIndex {
-        self.buffer.snapshot().line_of(self.selection.head)
+        self.buffer.snapshot().line_of(self.selection().head)
     }
 
-    /// Returns the number of characters before the caret on its line.
+    /// Returns the number of characters before the primary caret on its line.
     pub fn caret_character_column(&self) -> usize {
         let snapshot = self.buffer.snapshot();
-        let start = snapshot.line_start(snapshot.line_of(self.selection.head)).unwrap_or_default();
-        snapshot.text_in(start..self.selection.head).map_or(0, |before| before.chars().count())
+        let head = self.selection().head;
+        let start = snapshot.line_start(snapshot.line_of(head)).unwrap_or_default();
+        snapshot.text_in(start..head).map_or(0, |before| before.chars().count())
     }
 
-    /// Selects `selection`, kept inside the text and on character boundaries.
+    /// Selects `selection` as the only caret, kept inside the text and on character boundaries.
     pub fn set_selection(&mut self, selection: Selection) {
-        let snapshot = self.buffer.snapshot();
-        self.selection = Selection::new(snapshot.floor_to_character(selection.anchor), snapshot.floor_to_character(selection.head));
-        self.goal_column = None;
-        self.history.break_merging();
+        self.set_selections(&Selections::new(selection));
     }
 
-    /// Moves the caret by `movement`, moving or extending the selection by `mode`. Collapsed regions are stepped over
-    /// as a whole.
+    /// Selects `selections`, each kept inside the text and on character boundaries.
+    pub fn set_selections(&mut self, selections: &Selections) {
+        let snapshot = self.buffer.snapshot();
+        let fitted =
+            selections.all().map(|selection| Selection::new(snapshot.floor_to_character(selection.anchor), snapshot.floor_to_character(selection.head)));
+        self.replace_selections(Selections::from_selections(fitted, selections.primary_index()));
+    }
+
+    /// Adds a caret with `selection`, keeping the others, as Ctrl+Alt+click and Ctrl+Alt+drag do; the new caret becomes
+    /// the primary one. A click on an existing caret removes it instead, unless it is the only one (EDITOR-096).
+    pub fn add_selection(&mut self, selection: Selection) {
+        let snapshot = self.buffer.snapshot();
+        let added = Selection::new(snapshot.floor_to_character(selection.anchor), snapshot.floor_to_character(selection.head));
+        let existing = self.selections.all().position(|current| added.is_empty() && current == added);
+        let mut carets: Vec<Selection> = self.selections.all().collect();
+        let primary = match existing {
+            Some(index) if carets.len() > 1 => {
+                carets.remove(index);
+                carets.len().saturating_sub(1)
+            }
+            Some(index) => index,
+            None => {
+                carets.push(added);
+                carets.len().saturating_sub(1)
+            }
+        };
+        self.replace_selections(Selections::from_selections(carets, primary));
+    }
+
+    /// Replaces the primary selection with `selection`, keeping the other carets, as Ctrl+Alt+drag does
+    /// (EDITOR-096). Carets it comes to touch merge into it.
+    pub fn set_primary_selection(&mut self, selection: Selection) {
+        let snapshot = self.buffer.snapshot();
+        let replaced = Selection::new(snapshot.floor_to_character(selection.anchor), snapshot.floor_to_character(selection.head));
+        let primary = self.selections.primary_index();
+        let carets = self.selections.all().enumerate().map(|(index, current)| if index == primary { replaced } else { current });
+        let selections = Selections::from_selections(carets.collect::<Vec<Selection>>(), primary);
+        self.replace_selections(selections);
+    }
+
+    /// Moves every caret by `movement`, moving or extending its selection by `mode`. Collapsed regions are stepped over
+    /// as a whole, and carets that come to touch merge (EDITOR-100).
     pub fn move_caret(&mut self, movement: Movement, mode: SelectionMode) {
         let snapshot = self.buffer.snapshot();
         self.history.break_merging();
-        if mode == SelectionMode::Move && !self.selection.is_empty() && matches!(movement, Movement::Left | Movement::Right) {
-            let edge = if movement == Movement::Left { self.selection.start() } else { self.selection.end() };
-            self.selection = Selection::caret(edge);
-            self.goal_column = None;
-            return;
-        }
-        let head = self.selection.head;
-        let (mut target, goal) = self.target_of(movement, &snapshot);
-        if let Some(hidden) = self.outlining.collapsed_range_containing(target, &snapshot) {
-            target = if target > head { hidden.end } else { hidden.start };
-        }
-        self.selection = match mode {
-            SelectionMode::Move => Selection::caret(target),
-            SelectionMode::Extend => Selection::new(self.selection.anchor, target),
-        };
-        self.goal_column = goal;
+        let carets: Vec<Caret> = self.selections.carets().iter().map(|caret| self.moved_caret(*caret, movement, mode, &snapshot)).collect();
+        let primary = self.selections.primary_index();
+        self.selections = Selections::from_carets(carets, primary);
+        self.column_selection = None;
+        self.expansions.clear();
     }
 
     /// Selects the whole text.
@@ -187,7 +228,97 @@ impl EditorModel {
         self.set_selection(Selection::new(start, end));
     }
 
-    /// Replaces the selection with `text`, as typing does; typed characters join one undo step until the caret moves.
+    /// Clears the selections as Esc does: the first press removes every caret but the primary one, the next clears
+    /// its selection (EDITOR-058, EDITOR-102).
+    pub fn clear_selection(&mut self) {
+        let primary = self.selection();
+        if self.selections.is_single() {
+            self.set_selection(Selection::caret(primary.head));
+        } else {
+            self.set_selection(primary);
+        }
+    }
+
+    /// Adds a selection at the next occurrence of the primary selection's text, after it and wrapping at the end of
+    /// the text; it becomes the primary one. With nothing selected, selects the word at the caret instead. Returns
+    /// whether anything changed (EDITOR-097).
+    pub fn insert_next_matching_caret(&mut self) -> bool {
+        let Some(needle) = self.needle_or_select_word() else { return true };
+        let snapshot = self.buffer.snapshot();
+        let from = self.selection().end();
+        let taken: Vec<Range<ByteOffset>> = self.selections.all().map(|selection| selection.range()).collect();
+        let Some(found) = next_occurrence(&snapshot, &needle, from, |found| taken.iter().all(|range| found.end <= range.start || found.start >= range.end))
+        else {
+            return false;
+        };
+        self.add_selection(Selection::new(found.start, found.end));
+        true
+    }
+
+    /// Moves the primary selection to the next occurrence of its text, skipping the current one. Returns whether there
+    /// was one (EDITOR-098).
+    pub fn skip_next_matching_caret(&mut self) -> bool {
+        let primary = self.selection();
+        let snapshot = self.buffer.snapshot();
+        let needle = snapshot.text_in(primary.range()).map_or_else(|_| String::new(), Cow::into_owned);
+        let others: Vec<Range<ByteOffset>> = self.selections.all().filter(|selection| *selection != primary).map(|selection| selection.range()).collect();
+        let Some(found) = next_occurrence(&snapshot, &needle, primary.end(), |found| {
+            *found != primary.range() && others.iter().all(|range| found.end <= range.start || found.start >= range.end)
+        }) else {
+            return false;
+        };
+        let mut carets: Vec<Selection> = self.selections.all().filter(|selection| *selection != primary).collect();
+        carets.push(Selection::new(found.start, found.end));
+        let primary_index = carets.len().saturating_sub(1);
+        self.replace_selections(Selections::from_selections(carets, primary_index));
+        true
+    }
+
+    /// Selects every occurrence of the primary selection's text, taking the word at the caret first when nothing is
+    /// selected. Returns whether there was anything to select (EDITOR-099).
+    pub fn insert_carets_at_all_matching(&mut self) -> bool {
+        if self.selection().is_empty() {
+            self.select_word_at_primary();
+        }
+        let snapshot = self.buffer.snapshot();
+        let primary = self.selection();
+        if primary.is_empty() {
+            return false;
+        }
+        let needle = snapshot.text_in(primary.range()).map_or_else(|_| String::new(), Cow::into_owned);
+        let found = occurrences(&snapshot, &needle);
+        let primary_index = found.iter().position(|range| *range == primary.range()).unwrap_or(0);
+        if found.is_empty() {
+            return false;
+        }
+        self.replace_selections(Selections::from_selections(found.into_iter().map(|range| Selection::new(range.start, range.end)), primary_index));
+        true
+    }
+
+    /// Extends the column selection by `movement`, starting one from the primary selection when none is under way:
+    /// Up and Down add rows, Left and Right a character, the word movements a word, and the line movements reach the
+    /// start or end of each line. Every row of the rectangle gets a caret (EDITOR-103).
+    pub fn extend_column_selection(&mut self, movement: Movement) {
+        let snapshot = self.buffer.snapshot();
+        let tab_size = self.settings.tab_size;
+        let mut column = self.column_selection.unwrap_or_else(|| {
+            let primary = self.selection();
+            let anchor = (snapshot.line_of(primary.anchor), visual_column(&snapshot, primary.anchor, tab_size));
+            ColumnSelection { anchor, head: (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, tab_size))) }
+        });
+        column.head = column.moved_head(movement, &snapshot, tab_size);
+        self.select_column(column.anchor, column.head);
+        self.column_selection = Some(column);
+    }
+
+    /// Selects the rectangle from `anchor` to `head`, each a line and a visual column, with one caret per line, as
+    /// Alt+drag and Shift+Alt+drag do (EDITOR-104). Lines shorter than the rectangle get their caret at their end.
+    pub fn select_column_rectangle(&mut self, anchor: (LineIndex, usize), head: (LineIndex, usize)) {
+        self.select_column(anchor, (head.0, ColumnEdge::At(head.1)));
+        self.column_selection = Some(ColumnSelection { anchor, head: (head.0, ColumnEdge::At(head.1)) });
+    }
+
+    /// Replaces each selection with `text`, as typing does; typed characters join one undo step until a caret moves.
     ///
     /// # Errors
     ///
@@ -195,140 +326,128 @@ impl EditorModel {
     pub fn insert_text(&mut self, text: &str) -> Result<(), EditorError> {
         let kind = if text.chars().count() == 1 && !text.contains(['\n', '\r']) { EditKind::Typing } else { EditKind::Other };
         let text = self.with_line_ending(text);
-        self.replace_selection(&text, kind)
+        self.edit_carets(kind, |_, _, selection| CaretEdit::replace(selection.range(), text.clone()))
     }
 
-    /// Starts a new line at the caret, indented like the caret's line.
+    /// Starts a new line at each caret, indented like the caret's line.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn insert_newline(&mut self) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let line = snapshot.line_of(self.selection.start());
-        let indentation_end = first_non_space(&snapshot, line).min(self.selection.start());
-        let indentation = snapshot.text_in(snapshot.line_start(line).unwrap_or_default()..indentation_end).map_or_else(|_| String::new(), Cow::into_owned);
-        let text = format!("{}{indentation}", self.line_ending.as_str());
-        self.replace_selection(&text, EditKind::Other)
+        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+            let line = snapshot.line_of(selection.start());
+            let indentation_end = first_non_space(snapshot, line).min(selection.start());
+            let indentation = snapshot.text_in(snapshot.line_start(line).unwrap_or_default()..indentation_end).map_or_else(|_| String::new(), Cow::into_owned);
+            CaretEdit::replace(selection.range(), format!("{}{indentation}", model.line_ending.as_str()))
+        })
     }
 
-    /// Deletes the selection, or the character before the caret.
+    /// Deletes each selection, or the character before each caret.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_backward(&mut self) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let range = if self.selection.is_empty() { previous_boundary(&snapshot, self.selection.head)..self.selection.head } else { self.selection.range() };
-        self.delete_range(range)
+        self.delete_at_carets(|snapshot, head| previous_boundary(snapshot, head)..head)
     }
 
-    /// Deletes the selection, or the character after the caret.
+    /// Deletes each selection, or the character after each caret.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_forward(&mut self) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let range = if self.selection.is_empty() { self.selection.head..next_boundary(&snapshot, self.selection.head) } else { self.selection.range() };
-        self.delete_range(range)
+        self.delete_at_carets(|snapshot, head| head..next_boundary(snapshot, head))
     }
 
-    /// Deletes the selection, or back to the start of the word before the caret, as Ctrl+Backspace does.
+    /// Deletes each selection, or back to the start of the word before each caret, as Ctrl+Backspace does.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_backward(&mut self) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let range = if self.selection.is_empty() { word_left(&snapshot, self.selection.head)..self.selection.head } else { self.selection.range() };
-        self.delete_range(range)
+        self.delete_at_carets(|snapshot, head| word_left(snapshot, head)..head)
     }
 
-    /// Deletes the selection, or on to the start of the next word, as Ctrl+Delete does.
+    /// Deletes each selection, or on to the start of the next word, as Ctrl+Delete does.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_forward(&mut self) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let range = if self.selection.is_empty() { self.selection.head..word_right(&snapshot, self.selection.head) } else { self.selection.range() };
-        self.delete_range(range)
+        self.delete_at_carets(|snapshot, head| head..word_right(snapshot, head))
     }
 
-    /// Deletes the lines the selection touches, or the caret's line, with their line breaks, as Ctrl+Shift+L does.
+    /// Deletes the lines the selections touch, or the carets' lines, with their line breaks, as Ctrl+Shift+L does.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_lines(&mut self) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
-        let range = self.lines_range(&snapshot);
-        self.delete_range(range)
+        let edits: Vec<CaretEdit> =
+            self.line_blocks(&snapshot).into_iter().map(|lines| CaretEdit::replace(lines_range(&snapshot, &lines), String::new())).collect();
+        self.apply_caret_edits(edits, EditKind::Other)
     }
 
-    /// Cuts the lines the selection touches, or the caret's line, as Ctrl+L does: returns them as whole lines.
+    /// Cuts the lines the selections touch, or the carets' lines, as Ctrl+L does: returns them as whole lines.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn cut_lines(&mut self) -> Result<CopiedText, EditorError> {
         let snapshot = self.buffer.snapshot();
-        let lines = self.selected_lines(&snapshot);
-        let start = snapshot.line_start(*lines.start()).unwrap_or_default();
-        let next = snapshot.line_start(LineIndex::new(lines.end().get().saturating_add(1)));
-        let mut text = snapshot.text_in(start..next.unwrap_or_else(|| snapshot.length())).map_or_else(|_| String::new(), Cow::into_owned);
-        if next.is_none() {
-            text.push_str(self.line_ending.as_str());
-        }
+        let text: String = self.line_blocks(&snapshot).into_iter().map(|lines| self.whole_lines_text(&snapshot, &lines)).collect();
         self.delete_lines()?;
         Ok(CopiedText { text, is_whole_line: true })
     }
 
-    /// Clears the selection, leaving the caret where it is, as Esc does (EDITOR-058).
-    pub fn clear_selection(&mut self) {
-        self.set_selection(Selection::caret(self.selection.head));
-    }
-
-    /// Indents the selected lines one level when the selection spans lines; otherwise inserts indentation at the
-    /// caret, up to the next indentation stop, as Tab does.
+    /// Indents the selected lines one level when a selection spans lines; otherwise inserts indentation at each caret,
+    /// up to the next indentation stop, as Tab does.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn indent(&mut self) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
-        let lines = self.selected_lines(&snapshot);
-        if lines.start() == lines.end() {
-            let unit = match self.settings.indentation {
-                Indentation::Tabs => "\t".to_owned(),
-                Indentation::Spaces => {
-                    let size = self.settings.indent_size.max(1);
-                    " ".repeat(size.saturating_sub(visual_column(&snapshot, self.selection.start(), self.settings.tab_size) % size))
-                }
-            };
-            return self.replace_selection(&unit, EditKind::Other);
+        let spans_lines = self.selections.all().any(|selection| {
+            let lines = selected_lines(&snapshot, selection);
+            lines.start() != lines.end()
+        });
+        if !spans_lines {
+            return self.edit_carets(EditKind::Other, |model, current, selection| {
+                let unit = match model.settings.indentation {
+                    Indentation::Tabs => "\t".to_owned(),
+                    Indentation::Spaces => {
+                        let size = model.settings.indent_size.max(1);
+                        " ".repeat(size.saturating_sub(visual_column(current, selection.start(), model.settings.tab_size) % size))
+                    }
+                };
+                CaretEdit::replace(selection.range(), unit)
+            });
         }
         let unit = self.indent_unit();
-        let edits: Vec<TextEdit> = (lines.start().get()..=lines.end().get())
-            .map(LineIndex::new)
+        let edits: Vec<TextEdit> = self
+            .selected_line_set(&snapshot)
+            .into_iter()
             .filter(|line| snapshot.line_length(*line).is_some_and(|length| length.get() > 0))
             .filter_map(|line| snapshot.line_start(line).map(|start| TextEdit::insert(start, unit.clone())))
             .collect();
-        self.apply_lines_edit(edits)
+        self.apply_line_edits(edits)
     }
 
-    /// Removes one level of indentation from the selected lines, or from the caret's line, as Shift+Tab does.
+    /// Removes one level of indentation from the selected lines, or from the carets' lines, as Shift+Tab does.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn outdent(&mut self) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
-        let lines = self.selected_lines(&snapshot);
         let size = self.settings.indent_size.max(1);
-        let edits: Vec<TextEdit> = (lines.start().get()..=lines.end().get())
-            .map(LineIndex::new)
+        let edits: Vec<TextEdit> = self
+            .selected_line_set(&snapshot)
+            .into_iter()
             .filter_map(|line| {
                 let text = snapshot.line_text(line)?;
                 let removed = if text.starts_with('\t') { 1 } else { text.chars().take(size).take_while(|character| *character == ' ').count() };
@@ -336,10 +455,7 @@ impl EditorModel {
                 (removed > 0).then(|| TextEdit::delete(start..ByteOffset::new(start.get().saturating_add(removed))))
             })
             .collect();
-        if edits.is_empty() {
-            return Ok(());
-        }
-        self.apply_lines_edit(edits)
+        self.apply_line_edits(edits)
     }
 
     /// Undoes the newest action. Returns whether there was one.
@@ -352,8 +468,7 @@ impl EditorModel {
         for step in entry.steps.iter().rev() {
             self.apply_to_buffer(&step.inverse)?;
         }
-        self.selection = entry.before;
-        self.goal_column = None;
+        self.replace_selections(entry.before);
         Ok(true)
     }
 
@@ -367,26 +482,26 @@ impl EditorModel {
         for step in &entry.steps {
             self.apply_to_buffer(&step.edits)?;
         }
-        self.selection = entry.after;
-        self.goal_column = None;
+        self.replace_selections(entry.after);
         Ok(true)
     }
 
-    /// Returns the selected text, or the caret's whole line when nothing is selected.
+    /// Returns the selected texts, one per line in text order when there are several selections, or the carets' whole
+    /// lines when nothing is selected (EDITOR-071, EDITOR-101).
     pub fn copy(&self) -> CopiedText {
         let snapshot = self.buffer.snapshot();
-        if !self.selection.is_empty() {
-            let text = snapshot.text_in(self.selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
-            return CopiedText { text, is_whole_line: false };
+        if self.selections.all().all(|selection| selection.is_empty()) {
+            let text: String = self.line_blocks(&snapshot).into_iter().map(|lines| self.whole_lines_text(&snapshot, &lines)).collect();
+            return CopiedText { text, is_whole_line: true };
         }
-        let line = snapshot.line_of(self.selection.head);
-        let start = snapshot.line_start(line).unwrap_or_default();
-        let next = snapshot.line_start(LineIndex::new(line.get().saturating_add(1)));
-        let mut text = snapshot.text_in(start..next.unwrap_or_else(|| snapshot.length())).map_or_else(|_| String::new(), Cow::into_owned);
-        if next.is_none() {
-            text.push_str(self.line_ending.as_str());
-        }
-        CopiedText { text, is_whole_line: true }
+        let texts: Vec<String> = self
+            .selections
+            .all()
+            .filter(|selection| !selection.is_empty())
+            .filter_map(|selection| snapshot.text_in(selection.range()).ok())
+            .map(Cow::into_owned)
+            .collect();
+        CopiedText { text: texts.join(self.line_ending.as_str()), is_whole_line: false }
     }
 
     /// Copies as [`Self::copy`] does and deletes what was copied.
@@ -396,60 +511,342 @@ impl EditorModel {
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn cut(&mut self) -> Result<CopiedText, EditorError> {
         let copied = self.copy();
-        let snapshot = self.buffer.snapshot();
-        let range = if self.selection.is_empty() { self.lines_range(&snapshot) } else { self.selection.range() };
-        self.delete_range(range)?;
+        if copied.is_whole_line {
+            self.delete_lines()?;
+        } else {
+            self.edit_carets(EditKind::Other, |_, _, selection| CaretEdit::replace(selection.range(), String::new()))?;
+        }
         Ok(copied)
     }
 
-    /// Pastes `copied`: a whole line, with nothing selected, goes above the caret's line; anything else replaces the
-    /// selection. Line breaks become this document's.
+    /// Pastes `copied`: as many lines as there are carets go one to each caret; a whole line, with nothing selected,
+    /// goes above each caret's line; anything else replaces every selection. Line breaks become this document's
+    /// (EDITOR-071, EDITOR-101).
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn paste(&mut self, copied: &CopiedText) -> Result<(), EditorError> {
         let text = self.with_line_ending(&copied.text);
-        if !copied.is_whole_line || !self.selection.is_empty() {
-            return self.replace_selection(&text, EditKind::Other);
+        let lines: Vec<&str> = text.split(self.line_ending.as_str()).collect();
+        let carets = self.selections.count();
+        if carets > 1 && !copied.is_whole_line && lines.len() == carets {
+            let edits: Vec<CaretEdit> =
+                self.selections.all().zip(lines).map(|(selection, line)| CaretEdit::replace(selection.range(), line.to_owned())).collect();
+            return self.apply_caret_edits(edits, EditKind::Other);
         }
+        if !copied.is_whole_line || self.selections.all().any(|selection| !selection.is_empty()) {
+            return self.edit_carets(EditKind::Other, |_, _, selection| CaretEdit::replace(selection.range(), text.clone()));
+        }
+        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+            let line_start = snapshot.line_start(snapshot.line_of(selection.head)).unwrap_or_default();
+            let caret = text.len().saturating_add(selection.head.get().saturating_sub(line_start.get()));
+            CaretEdit { range: line_start..line_start, text: text.clone(), anchor: caret, head: caret }
+        })
+    }
+
+    /// Moves the lines each selection touches, or each caret's line, one line up past the line above, as Alt+Up does.
+    /// A collapsed region above is passed as one line. Returns whether anything moved (EDITOR-105).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn move_lines_up(&mut self) -> Result<bool, EditorError> {
         let snapshot = self.buffer.snapshot();
-        let line_start = snapshot.line_start(snapshot.line_of(self.selection.head)).unwrap_or_default();
-        let caret = self.selection.head;
-        let moved = ByteOffset::new(caret.get().saturating_add(text.len()));
-        self.apply_edits(vec![TextEdit::insert(line_start, text)], EditKind::Other, |_| Selection::caret(moved))
+        let swaps: Vec<LineSwap> = self
+            .line_blocks(&snapshot)
+            .into_iter()
+            .filter_map(|block| {
+                let above = self.unit_above(&snapshot, *block.start())?;
+                Some(LineSwap { upper: above, lower: block, moves_lower: true })
+            })
+            .collect();
+        self.swap_lines(&snapshot, &swaps)
+    }
+
+    /// Moves the lines each selection touches, or each caret's line, one line down past the line below, as Alt+Down
+    /// does. A collapsed region below is passed as one line. Returns whether anything moved (EDITOR-105).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn move_lines_down(&mut self) -> Result<bool, EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let swaps: Vec<LineSwap> = self
+            .line_blocks(&snapshot)
+            .into_iter()
+            .filter_map(|block| {
+                let below = self.unit_below(&snapshot, *block.end())?;
+                Some(LineSwap { upper: block, lower: below, moves_lower: false })
+            })
+            .collect();
+        self.swap_lines(&snapshot, &swaps)
+    }
+
+    /// Swaps each caret's line with the line below, the caret moving with its line, as Shift+Alt+T does. Returns whether
+    /// anything moved (EDITOR-111).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn transpose_lines(&mut self) -> Result<bool, EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let lines: BTreeSet<LineIndex> = self.selections.all().map(|selection| snapshot.line_of(selection.head)).collect();
+        let swaps: Vec<LineSwap> =
+            lines.into_iter().filter_map(|line| Some(LineSwap { upper: line..=line, lower: self.unit_below(&snapshot, line)?, moves_lower: false })).collect();
+        self.swap_lines(&snapshot, &swaps)
+    }
+
+    /// Duplicates each caret's line below it, or each selection right after it, leaving the clipboard alone; the caret
+    /// moves into the copy, and a copied selection is selected (EDITOR-106).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn duplicate(&mut self) -> Result<(), EditorError> {
+        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+            if !selection.is_empty() {
+                let copied = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
+                let length = copied.len();
+                return CaretEdit { range: selection.end()..selection.end(), text: copied, anchor: 0, head: length };
+            }
+            let line = snapshot.line_of(selection.head);
+            let (start, end) = (snapshot.line_start(line).unwrap_or_default(), snapshot.line_end(line).unwrap_or_default());
+            let line_text = snapshot.text_in(start..end).map_or_else(|_| String::new(), Cow::into_owned);
+            let caret = model.line_ending.as_str().len().saturating_add(selection.head.get().saturating_sub(start.get()));
+            CaretEdit { range: end..end, text: format!("{}{line_text}", model.line_ending.as_str()), anchor: caret, head: caret }
+        })
+    }
+
+    /// Inserts an empty line above each caret's line, indented like it, and puts the caret there, as Ctrl+Enter does
+    /// (EDITOR-107).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn open_line_above(&mut self) -> Result<(), EditorError> {
+        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+            let line = snapshot.line_of(selection.head);
+            let start = snapshot.line_start(line).unwrap_or_default();
+            let indentation = indentation_of(snapshot, line);
+            let caret = indentation.len();
+            CaretEdit { range: start..start, text: format!("{indentation}{}", model.line_ending.as_str()), anchor: caret, head: caret }
+        })
+    }
+
+    /// Inserts an empty line below each caret's line, indented like it, and puts the caret there, as Ctrl+Shift+Enter
+    /// does (EDITOR-107).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn open_line_below(&mut self) -> Result<(), EditorError> {
+        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+            let line = snapshot.line_of(selection.head);
+            let end = snapshot.line_end(line).unwrap_or_default();
+            let text = format!("{}{}", model.line_ending.as_str(), indentation_of(snapshot, line));
+            let caret = text.len();
+            CaretEdit { range: end..end, text, anchor: caret, head: caret }
+        })
+    }
+
+    /// Changes the selected text to upper case, or to lower case, keeping it selected. Returns whether anything was
+    /// selected (EDITOR-109).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn change_case(&mut self, case: LetterCase) -> Result<bool, EditorError> {
+        if self.selections.all().all(|selection| selection.is_empty()) {
+            return Ok(false);
+        }
+        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+            let text = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
+            let changed = match case {
+                LetterCase::Upper => text.to_uppercase(),
+                LetterCase::Lower => text.to_lowercase(),
+            };
+            CaretEdit::keeping_direction(selection, changed)
+        })?;
+        Ok(true)
+    }
+
+    /// Comments, uncomments or toggles the comments of the lines the selections touch, or the carets' lines, with the
+    /// line comment `marker`, placed at the smallest indentation among those lines (EDITOR-110). Returns whether any
+    /// line changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn comment_lines(&mut self, marker: &str, action: CommentAction) -> Result<bool, EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let lines: Vec<(LineIndex, String)> = self
+            .selected_line_set(&snapshot)
+            .into_iter()
+            .filter_map(|line| snapshot.line_text(line).map(|text| (line, text.into_owned())))
+            .filter(|(_, text)| !text.trim().is_empty())
+            .collect();
+        let is_commented = |text: &str| text.trim_start().starts_with(marker);
+        let should_comment = match action {
+            CommentAction::Comment => true,
+            CommentAction::Uncomment => false,
+            CommentAction::Toggle => lines.iter().any(|(_, text)| !is_commented(text)),
+        };
+        let tab_size = self.settings.tab_size;
+        let column = lines.iter().map(|(line, _)| visual_column(&snapshot, first_non_space(&snapshot, *line), tab_size)).min().unwrap_or(0);
+        let edits: Vec<TextEdit> = lines
+            .iter()
+            .filter_map(|(line, text)| {
+                if should_comment {
+                    return Some(TextEdit::insert(offset_at_visual_column(&snapshot, *line, column, tab_size), marker.to_owned()));
+                }
+                let start = first_non_space(&snapshot, *line);
+                is_commented(text).then(|| TextEdit::delete(start..ByteOffset::new(start.get().saturating_add(marker.len()))))
+            })
+            .collect();
+        let changed = !edits.is_empty();
+        self.apply_line_edits(edits)?;
+        Ok(changed)
+    }
+
+    /// Swaps the word at or before each caret with the next word, the caret ending after them, as Ctrl+Shift+T does.
+    /// Returns whether anything was swapped (EDITOR-111).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn transpose_words(&mut self) -> Result<bool, EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let edits: Vec<CaretEdit> = self
+            .selections
+            .all()
+            .filter_map(|selection| {
+                let (first, second) = word_and_next(&snapshot, selection.head)?;
+                let text_of = |range: Range<ByteOffset>| snapshot.text_in(range).map_or_else(|_| String::new(), Cow::into_owned);
+                let between = text_of(first.end..second.start);
+                let text = format!("{}{between}{}", text_of(second.clone()), text_of(first.clone()));
+                let caret = text.len();
+                Some(CaretEdit { range: first.start..second.end, text, anchor: caret, head: caret })
+            })
+            .collect();
+        if edits.is_empty() {
+            return Ok(false);
+        }
+        self.apply_caret_edits(edits, EditKind::Other)?;
+        Ok(true)
+    }
+
+    /// Moves each caret to the other end of its selection, keeping the selection, as Ctrl+K, Ctrl+A does (EDITOR-112).
+    pub fn swap_anchor(&mut self) {
+        let swapped: Vec<Selection> = self.selections.all().map(|selection| Selection::new(selection.head, selection.anchor)).collect();
+        self.replace_selections(Selections::from_selections(swapped, self.selections.primary_index()));
+    }
+
+    /// Moves each caret next to the bracket matching the one beside it, also selecting up to it with
+    /// [`SelectionMode::Extend`]. Returns whether any caret was beside a matched bracket (EDITOR-113).
+    pub fn go_to_brace(&mut self, mode: SelectionMode) -> bool {
+        let snapshot = self.buffer.snapshot();
+        let mut has_moved = false;
+        let moved: Vec<Selection> = self
+            .selections
+            .all()
+            .map(|selection| match matching_bracket(&snapshot, selection.head) {
+                Some(target) => {
+                    has_moved = true;
+                    match mode {
+                        SelectionMode::Move => Selection::caret(target),
+                        SelectionMode::Extend => Selection::new(selection.anchor, target),
+                    }
+                }
+                None => selection,
+            })
+            .collect();
+        self.replace_selections(Selections::from_selections(moved, self.selections.primary_index()));
+        has_moved
+    }
+
+    /// Removes the spaces and tabs around each caret, or within each selection, as Ctrl+K, Ctrl+\ does (EDITOR-114).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
+    pub fn delete_horizontal_white_space(&mut self) -> Result<(), EditorError> {
+        let is_blank = |character: &char| *character == ' ' || *character == '\t';
+        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+            if !selection.is_empty() {
+                let text = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
+                return CaretEdit::keeping_direction(selection, text.chars().filter(|character| !is_blank(character)).collect());
+            }
+            let before: usize = snapshot.chars_before(selection.head).take_while(is_blank).map(char::len_utf8).sum();
+            let after: usize = snapshot.chars_after(selection.head).take_while(is_blank).map(char::len_utf8).sum();
+            let range = ByteOffset::new(selection.head.get().saturating_sub(before))..ByteOffset::new(selection.head.get().saturating_add(after));
+            CaretEdit::replace(range, String::new())
+        })
+    }
+
+    /// Grows the primary selection to the next larger unit around it: the word, then the line's text, then each
+    /// enclosing region from the innermost out, then the whole text, as Shift+Alt+= does (EDITOR-108). Returns whether
+    /// it grew.
+    pub fn expand_selection(&mut self) -> bool {
+        let snapshot = self.buffer.snapshot();
+        let current = self.selection().range();
+        let Some(grown) = self.expansion_candidates(&snapshot).into_iter().find(|candidate| contains_strictly(candidate, &current)) else { return false };
+        self.select_expanded(grown);
+        true
+    }
+
+    /// Grows the primary selection straight to the braced block around it, braces included, as Shift+Alt+] does.
+    /// Returns whether there was one (EDITOR-108).
+    pub fn expand_to_containing_block(&mut self) -> bool {
+        let current = self.selection().range();
+        let block = self
+            .outlining
+            .regions()
+            .iter()
+            .filter(|region| region.kind == StructureKind::Block)
+            .map(|region| region.open..ByteOffset::new(region.close.get().saturating_add(1)))
+            .filter(|range| contains_strictly(range, &current))
+            .min_by_key(|range| range.end.get().saturating_sub(range.start.get()));
+        let Some(block) = block else { return false };
+        self.select_expanded(block);
+        true
+    }
+
+    /// Steps the selection back to what it was before the last Expand Selection, as Shift+Alt+- does. Returns whether
+    /// there was an expansion to undo (EDITOR-108).
+    pub fn contract_selection(&mut self) -> bool {
+        let Some(previous) = self.expansions.pop() else { return false };
+        let rest = mem::take(&mut self.expansions);
+        self.set_selections(&previous);
+        self.expansions = rest;
+        true
     }
 
     /// Takes the regions `regions`, found in the text at `version`, moving them to the current version first.
     pub fn set_regions(&mut self, regions: Vec<StructureRegion>, version: TextVersion) {
         let map = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Right);
-        let mapped: Vec<StructureRegion> = regions
-            .into_iter()
-            .filter_map(|region| {
-                Some(StructureRegion { header: map(region.header).ok()?, open: map(region.open).ok()?, close: map(region.close).ok()?, kind: region.kind })
-            })
-            .collect();
+        let mapped: Vec<StructureRegion> = regions.into_iter().filter_map(|region| region.mapped(|offset| map(offset).ok())).collect();
         self.outlining.set_regions(mapped, &self.buffer.snapshot());
     }
 
     /// Collapses or expands the region whose glyph is on `line`, as clicking the glyph does. Returns whether there is one.
     pub fn toggle_outlining_at_line(&mut self, line: LineIndex) -> bool {
         let toggled = self.outlining.toggle_at_header(line, &self.buffer.snapshot());
-        self.keep_selection_visible();
+        self.keep_selections_visible();
         toggled
     }
 
-    /// Collapses or expands the innermost region around the caret. Returns whether there is one.
+    /// Collapses or expands the innermost region around the primary caret. Returns whether there is one.
     pub fn toggle_outlining_expansion(&mut self) -> bool {
         let toggled = self.outlining.toggle_innermost(self.caret_line(), &self.buffer.snapshot());
-        self.keep_selection_visible();
+        self.keep_selections_visible();
         toggled
     }
 
     /// Expands every region when any is collapsed, and otherwise collapses them all (EDITOR-074).
     pub fn toggle_all_outlining(&mut self) {
         self.outlining.toggle_all(&self.buffer.snapshot());
-        self.keep_selection_visible();
+        self.keep_selections_visible();
     }
 
     /// Turns outlining off: every region expands and the glyphs go until outlining is turned on again.
@@ -463,9 +860,35 @@ impl EditorModel {
         self.settings.should_show_outlining = true;
     }
 
-    /// Returns where `movement` takes the caret, and the goal column to keep for vertical moves.
-    fn target_of(&self, movement: Movement, snapshot: &TextSnapshot) -> (ByteOffset, Option<usize>) {
-        let head = self.selection.head;
+    /// Replaces the selections, ending any typing run, column selection or expansion under way.
+    fn replace_selections(&mut self, selections: Selections) {
+        self.selections = selections;
+        self.column_selection = None;
+        self.expansions.clear();
+        self.history.break_merging();
+    }
+
+    /// Returns `caret` moved by `movement` in `snapshot`, its selection moved or extended by `mode`.
+    fn moved_caret(&self, caret: Caret, movement: Movement, mode: SelectionMode, snapshot: &TextSnapshot) -> Caret {
+        let selection = caret.selection;
+        if mode == SelectionMode::Move && !selection.is_empty() && matches!(movement, Movement::Left | Movement::Right) {
+            let edge = if movement == Movement::Left { selection.start() } else { selection.end() };
+            return Caret { selection: Selection::caret(edge), goal_column: None };
+        }
+        let (mut target, goal_column) = self.target_of(caret, movement, snapshot);
+        if let Some(hidden) = self.outlining.collapsed_range_containing(target, snapshot) {
+            target = if target > selection.head { hidden.end } else { hidden.start };
+        }
+        let moved = match mode {
+            SelectionMode::Move => Selection::caret(target),
+            SelectionMode::Extend => Selection::new(selection.anchor, target),
+        };
+        Caret { selection: moved, goal_column }
+    }
+
+    /// Returns where `movement` takes `caret`, and the goal column to keep for vertical moves.
+    fn target_of(&self, caret: Caret, movement: Movement, snapshot: &TextSnapshot) -> (ByteOffset, Option<usize>) {
+        let head = caret.selection.head;
         let line = snapshot.line_of(head);
         match movement {
             Movement::Left => (previous_boundary(snapshot, head), None),
@@ -479,36 +902,184 @@ impl EditorModel {
             Movement::LineEnd => (snapshot.line_end(line).unwrap_or(head), None),
             Movement::DocumentStart => (ByteOffset::default(), None),
             Movement::DocumentEnd => (snapshot.length(), None),
-            Movement::Up => self.vertical_target(snapshot, -1),
-            Movement::Down => self.vertical_target(snapshot, 1),
+            Movement::Up => self.vertical_target(caret, snapshot, -1),
+            Movement::Down => self.vertical_target(caret, snapshot, 1),
             Movement::Row(row) => {
-                let goal = self.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.tab_size));
+                let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.tab_size));
                 let row_line = self.outlining.display_map().line_of_row(row);
                 (offset_at_visual_column(snapshot, row_line, goal, self.settings.tab_size), Some(goal))
             }
-            Movement::PageUp(rows) => self.vertical_target(snapshot, -isize::try_from(rows).unwrap_or(isize::MAX)),
-            Movement::PageDown(rows) => self.vertical_target(snapshot, isize::try_from(rows).unwrap_or(isize::MAX)),
+            Movement::PageUp(rows) => self.vertical_target(caret, snapshot, -isize::try_from(rows).unwrap_or(isize::MAX)),
+            Movement::PageDown(rows) => self.vertical_target(caret, snapshot, isize::try_from(rows).unwrap_or(isize::MAX)),
         }
     }
 
-    /// Returns the offset `rows` rows below the caret (above when negative), at the goal column.
-    fn vertical_target(&self, snapshot: &TextSnapshot, rows: isize) -> (ByteOffset, Option<usize>) {
+    /// Returns the offset `rows` rows below `caret` (above when negative), at its goal column.
+    fn vertical_target(&self, caret: Caret, snapshot: &TextSnapshot, rows: isize) -> (ByteOffset, Option<usize>) {
         let display = self.outlining.display_map();
-        let goal = self.goal_column.unwrap_or_else(|| visual_column(snapshot, self.selection.head, self.settings.tab_size));
-        let row = display.row_of_line(snapshot.line_of(self.selection.head)).get();
+        let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.tab_size));
+        let row = display.row_of_line(snapshot.line_of(caret.selection.head)).get();
         let target = row.saturating_add_signed(rows).min(display.row_count().saturating_sub(1));
         let line = display.line_of_row(DisplayRow::new(target));
         (offset_at_visual_column(snapshot, line, goal, self.settings.tab_size), Some(goal))
     }
 
-    /// Returns the lines the selection touches; a selection ending at a line's start leaves that line out.
-    fn selected_lines(&self, snapshot: &TextSnapshot) -> RangeInclusive<LineIndex> {
-        let start = snapshot.line_of(self.selection.start());
-        let mut end = snapshot.line_of(self.selection.end());
-        if end > start && snapshot.line_start(end) == Some(self.selection.end()) {
-            end = LineIndex::new(end.get().saturating_sub(1));
+    /// Selects the rectangle from `anchor` to `head` with one caret per line.
+    fn select_column(&mut self, anchor: (LineIndex, usize), head: (LineIndex, ColumnEdge)) {
+        let snapshot = self.buffer.snapshot();
+        let tab_size = self.settings.tab_size;
+        let (first, last) = (anchor.0.min(head.0), anchor.0.max(head.0));
+        let selections = (first.get()..=last.get()).map(LineIndex::new).map(|line| {
+            let head_offset = match head.1 {
+                ColumnEdge::At(column) => offset_at_visual_column(&snapshot, line, column, tab_size),
+                ColumnEdge::LineEnd => snapshot.line_end(line).unwrap_or_default(),
+            };
+            Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, tab_size), head_offset)
+        });
+        let primary = head.0.get().saturating_sub(first.get());
+        self.selections = Selections::from_selections(selections, primary);
+        self.history.break_merging();
+        self.expansions.clear();
+    }
+
+    /// Selects `range` as Expand Selection does, remembering the selections before for Contract Selection.
+    fn select_expanded(&mut self, range: Range<ByteOffset>) {
+        let mut previous = mem::take(&mut self.expansions);
+        previous.push(self.selections.without_goals());
+        self.set_selection(Selection::new(range.start, range.end));
+        self.expansions = previous;
+    }
+
+    /// Returns the primary selection's text, or, when nothing is selected, selects the word at the caret and returns
+    /// `None`.
+    fn needle_or_select_word(&mut self) -> Option<String> {
+        let primary = self.selection();
+        if primary.is_empty() {
+            self.select_word_at_primary();
+            return None;
         }
-        start..=end
+        self.buffer.snapshot().text_in(primary.range()).ok().map(Cow::into_owned)
+    }
+
+    /// Selects the word at the primary caret, keeping the other carets.
+    fn select_word_at_primary(&mut self) {
+        let snapshot = self.buffer.snapshot();
+        let (start, end) = word_around(&snapshot, self.selection().head);
+        let mut carets: Vec<Selection> = self.selections.all().collect();
+        if let Some(slot) = carets.get_mut(self.selections.primary_index()) {
+            *slot = Selection::new(start, end);
+        }
+        self.replace_selections(Selections::from_selections(carets, self.selections.primary_index()));
+    }
+
+    /// Returns the ranges Expand Selection grows through, from the smallest: the word at the caret, the line's text,
+    /// each region from the innermost, and the whole text.
+    fn expansion_candidates(&self, snapshot: &TextSnapshot) -> Vec<Range<ByteOffset>> {
+        let head = self.selection().head;
+        let line = snapshot.line_of(head);
+        let (word_start, word_end) = word_around(snapshot, head);
+        let mut candidates = vec![word_start..word_end, first_non_space(snapshot, line)..snapshot.line_end(line).unwrap_or(head)];
+        let mut regions: Vec<Range<ByteOffset>> =
+            self.outlining.regions().iter().map(|region| region.start..snapshot.line_end(region.close_line(snapshot)).unwrap_or(region.close)).collect();
+        regions.sort_by_key(|range| range.end.get().saturating_sub(range.start.get()));
+        candidates.extend(regions);
+        candidates.push(ByteOffset::default()..snapshot.length());
+        candidates
+    }
+
+    /// Returns the lines the selections touch, or the carets' lines, as blocks of consecutive lines in text order.
+    fn line_blocks(&self, snapshot: &TextSnapshot) -> Vec<RangeInclusive<LineIndex>> {
+        let mut blocks: Vec<RangeInclusive<LineIndex>> = Vec::new();
+        for lines in self.selections.all().map(|selection| selected_lines(snapshot, selection)) {
+            match blocks.last_mut() {
+                Some(last) if lines.start().get() <= last.end().get().saturating_add(1) => *last = *last.start()..=(*last.end()).max(*lines.end()),
+                Some(_) | None => blocks.push(lines),
+            }
+        }
+        blocks
+    }
+
+    /// Returns every line the selections touch, or the carets' lines, in text order.
+    fn selected_line_set(&self, snapshot: &TextSnapshot) -> BTreeSet<LineIndex> {
+        self.line_blocks(snapshot).into_iter().flat_map(|lines| (lines.start().get()..=lines.end().get()).map(LineIndex::new)).collect()
+    }
+
+    /// Returns the text of `lines` with their line breaks, the last line given one when it ends the text.
+    fn whole_lines_text(&self, snapshot: &TextSnapshot, lines: &RangeInclusive<LineIndex>) -> String {
+        let start = snapshot.line_start(*lines.start()).unwrap_or_default();
+        let next = snapshot.line_start(LineIndex::new(lines.end().get().saturating_add(1)));
+        let mut text = snapshot.text_in(start..next.unwrap_or_else(|| snapshot.length())).map_or_else(|_| String::new(), Cow::into_owned);
+        if next.is_none() {
+            text.push_str(self.line_ending.as_str());
+        }
+        text
+    }
+
+    /// Returns the lines just above `line` that move as one: the line above, or the whole collapsed region it belongs
+    /// to; `None` at the first line.
+    fn unit_above(&self, snapshot: &TextSnapshot, line: LineIndex) -> Option<RangeInclusive<LineIndex>> {
+        let above = LineIndex::new(line.get().checked_sub(1)?);
+        let collapsed = self
+            .outlining
+            .regions()
+            .iter()
+            .filter(|region| self.outlining.is_collapsed(region) && region.hidden_lines(snapshot).contains(&above))
+            .map(|region| region.header_line(snapshot))
+            .min();
+        Some(collapsed.unwrap_or(above)..=above)
+    }
+
+    /// Returns the lines just below `line` that move as one: the line below, or the whole collapsed region whose
+    /// header it is; `None` at the last line.
+    fn unit_below(&self, snapshot: &TextSnapshot, line: LineIndex) -> Option<RangeInclusive<LineIndex>> {
+        let below = LineIndex::new(line.get().saturating_add(1));
+        snapshot.line_start(below)?;
+        let collapsed = self.outlining.region_at_header(below, snapshot).filter(|region| self.outlining.is_collapsed(region));
+        Some(collapsed.map_or(below..=below, |region| below..=region.close_line(snapshot)))
+    }
+
+    /// Swaps the line ranges of `swaps`, moving each selection along with its text.
+    fn swap_lines(&mut self, snapshot: &TextSnapshot, swaps: &[LineSwap]) -> Result<bool, EditorError> {
+        if swaps.is_empty() {
+            return Ok(false);
+        }
+        let break_text = self.line_ending.as_str();
+        let mut edits = Vec::with_capacity(swaps.len());
+        let mut placements = Vec::with_capacity(swaps.len());
+        for swap in swaps {
+            let upper = lines_text_range(snapshot, &swap.upper);
+            let lower = lines_text_range(snapshot, &swap.lower);
+            let after_lower = snapshot.line_start(LineIndex::new(swap.lower.end().get().saturating_add(1))).unwrap_or(lower.end);
+            let upper_text = snapshot.text_in(upper.clone()).map_or_else(|_| String::new(), Cow::into_owned);
+            let lower_text = snapshot.text_in(lower.clone()).map_or_else(|_| String::new(), Cow::into_owned);
+            edits.push(TextEdit::new(upper.start..lower.end, format!("{lower_text}{break_text}{upper_text}")));
+            placements.push(SwapPlacement {
+                upper,
+                lower,
+                after_lower,
+                moves_lower: swap.moves_lower,
+                new_start: 0,
+                upper_shift: lower_text.len().saturating_add(break_text.len()),
+            });
+        }
+        let mut delta = 0_isize;
+        for (placement, edit) in placements.iter_mut().zip(&edits) {
+            placement.new_start = edit.range.start.get().saturating_add_signed(delta);
+            let removed = isize::try_from(edit.range.end.get().saturating_sub(edit.range.start.get())).unwrap_or(0);
+            delta = delta.saturating_add(isize::try_from(edit.text.len()).unwrap_or(0)).saturating_sub(removed);
+        }
+        let selections: Vec<Selection> = self.selections.all().collect();
+        let (primary, version) = (self.selections.primary_index(), self.buffer.version());
+        self.apply_edits(edits, EditKind::Other, |buffer| {
+            let place = |offset: ByteOffset| {
+                placements
+                    .iter()
+                    .find_map(|placement| placement.place(offset))
+                    .unwrap_or_else(|| buffer.map_offset(offset, version, Bias::Right).unwrap_or(offset))
+            };
+            Selections::from_selections(selections.iter().map(|selection| Selection::new(place(selection.anchor), place(selection.head))), primary)
+        })?;
+        Ok(true)
     }
 
     /// Returns one level of indentation.
@@ -527,49 +1098,79 @@ impl EditorModel {
         text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', self.line_ending.as_str())
     }
 
-    /// Returns the range deleting the selected lines takes: the lines and the line break after them, or the break
-    /// before them when they end the text.
-    fn lines_range(&self, snapshot: &TextSnapshot) -> Range<ByteOffset> {
-        let lines = self.selected_lines(snapshot);
-        let start = snapshot.line_start(*lines.start()).unwrap_or_default();
-        match snapshot.line_start(LineIndex::new(lines.end().get().saturating_add(1))) {
-            Some(next) => start..next,
-            None => lines.start().get().checked_sub(1).and_then(|previous| snapshot.line_end(LineIndex::new(previous))).unwrap_or(start)..snapshot.length(),
-        }
-    }
-
-    /// Deletes `range`, leaving the caret at its start.
-    fn delete_range(&mut self, range: Range<ByteOffset>) -> Result<(), EditorError> {
-        if range.is_empty() {
-            return Ok(());
-        }
-        let start = range.start;
-        self.apply_edits(vec![TextEdit::delete(range)], EditKind::Other, |_| Selection::caret(start))
-    }
-
-    /// Replaces the selection with `text`, leaving the caret after it.
-    fn replace_selection(&mut self, text: &str, kind: EditKind) -> Result<(), EditorError> {
-        let start = self.selection.start();
-        let caret = ByteOffset::new(start.get().saturating_add(text.len()));
-        self.apply_edits(vec![TextEdit::new(self.selection.range(), text)], kind, |_| Selection::caret(caret))
-    }
-
-    /// Applies edits at line starts, keeping the selection on the same text: an end at a line start stays at it.
-    fn apply_lines_edit(&mut self, edits: Vec<TextEdit>) -> Result<(), EditorError> {
-        let before = self.selection;
-        let version = self.buffer.version();
-        let snapshot = self.buffer.snapshot();
-        let is_line_start = |offset: ByteOffset| snapshot.line_start(snapshot.line_of(offset)) == Some(offset);
-        let anchor_bias = if is_line_start(before.anchor) { Bias::Left } else { Bias::Right };
-        let head_bias = if is_line_start(before.head) { Bias::Left } else { Bias::Right };
-        self.apply_edits(edits, EditKind::Other, |buffer| {
-            let map = |offset: ByteOffset, bias: Bias| buffer.map_offset(offset, version, bias).unwrap_or(offset);
-            Selection::new(map(before.anchor, anchor_bias), map(before.head, head_bias))
+    /// Deletes each selection, or the range `range_of` gives for each empty one, leaving the carets at their starts.
+    fn delete_at_carets(&mut self, range_of: impl Fn(&TextSnapshot, ByteOffset) -> Range<ByteOffset>) -> Result<(), EditorError> {
+        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+            let range = if selection.is_empty() { range_of(snapshot, selection.head) } else { selection.range() };
+            CaretEdit::replace(range, String::new())
         })
     }
 
-    /// Applies `edits` as one undoable step of `kind`, then selects what `selection_after` gives for the new text.
-    fn apply_edits(&mut self, edits: Vec<TextEdit>, kind: EditKind, selection_after: impl FnOnce(&TextBuffer) -> Selection) -> Result<(), EditorError> {
+    /// Makes the edit `edit_of` gives for each selection, all as one undoable step of `kind`.
+    fn edit_carets(&mut self, kind: EditKind, edit_of: impl Fn(&Self, &TextSnapshot, Selection) -> CaretEdit) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let edits: Vec<CaretEdit> = self.selections.all().map(|selection| edit_of(self, &snapshot, selection)).collect();
+        self.apply_caret_edits(edits, kind)
+    }
+
+    /// Applies `edits`, one per caret in text order, as one undoable step of `kind`; each caret ends where its edit
+    /// says. Edits that would overlap are cut back to start where the previous one ends.
+    fn apply_caret_edits(&mut self, mut edits: Vec<CaretEdit>, kind: EditKind) -> Result<(), EditorError> {
+        edits.sort_by_key(|edit| edit.range.start);
+        let mut previous_end = ByteOffset::default();
+        for edit in &mut edits {
+            let start = edit.range.start.max(previous_end);
+            edit.range = start..edit.range.end.max(start);
+            previous_end = edit.range.end;
+        }
+        let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
+        let mut carets = Vec::with_capacity(edits.len());
+        let mut text_edits = Vec::with_capacity(edits.len());
+        for edit in edits {
+            let new_start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
+            carets.push(Selection::new(ByteOffset::new(new_start.saturating_add(edit.anchor)), ByteOffset::new(new_start.saturating_add(edit.head))));
+            removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
+            inserted_before = inserted_before.saturating_add(edit.text.len());
+            if !edit.range.is_empty() || !edit.text.is_empty() {
+                text_edits.push(TextEdit::new(edit.range, edit.text));
+            }
+        }
+        let after = Selections::from_selections(carets, self.selections.primary_index());
+        if text_edits.is_empty() {
+            self.replace_selections(after);
+            return Ok(());
+        }
+        self.apply_edits(text_edits, kind, |_| after)
+    }
+
+    /// Applies edits at line starts, keeping every selection on the same text: an end at a line start stays at it.
+    fn apply_line_edits(&mut self, edits: Vec<TextEdit>) -> Result<(), EditorError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        let before: Vec<Selection> = self.selections.all().collect();
+        let primary = self.selections.primary_index();
+        let version = self.buffer.version();
+        let snapshot = self.buffer.snapshot();
+        let is_line_start = |offset: ByteOffset| snapshot.line_start(snapshot.line_of(offset)) == Some(offset);
+        let biased: Vec<(Selection, Bias, Bias)> = before
+            .iter()
+            .map(|selection| {
+                let bias = |offset: ByteOffset| if is_line_start(offset) { Bias::Left } else { Bias::Right };
+                (*selection, bias(selection.anchor), bias(selection.head))
+            })
+            .collect();
+        self.apply_edits(edits, EditKind::Other, |buffer| {
+            let map = |offset: ByteOffset, bias: Bias| buffer.map_offset(offset, version, bias).unwrap_or(offset);
+            Selections::from_selections(
+                biased.iter().map(|(selection, anchor, head)| Selection::new(map(selection.anchor, *anchor), map(selection.head, *head))),
+                primary,
+            )
+        })
+    }
+
+    /// Applies `edits` as one undoable step of `kind`, then selects what `selections_after` gives for the new text.
+    fn apply_edits(&mut self, edits: Vec<TextEdit>, kind: EditKind, selections_after: impl FnOnce(&TextBuffer) -> Selections) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let mut inverse = Vec::with_capacity(edits.len());
         let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
@@ -581,11 +1182,12 @@ impl EditorModel {
             inserted_before = inserted_before.saturating_add(edit.text.len());
         }
         self.apply_to_buffer(&edits)?;
-        let before = self.selection;
-        let after = selection_after(&self.buffer);
-        self.selection = after;
-        self.goal_column = None;
-        self.history.record(UndoStep { edits, inverse, before, after }, kind);
+        let before = self.selections.without_goals();
+        let after = selections_after(&self.buffer);
+        self.selections = after.clone();
+        self.column_selection = None;
+        self.expansions.clear();
+        self.history.record(UndoStep { edits, inverse, before, after: after.without_goals() }, kind);
         Ok(())
     }
 
@@ -607,12 +1209,198 @@ impl EditorModel {
         Ok(())
     }
 
-    /// Moves the selection's ends out of collapsed regions, to the end of their header lines.
-    fn keep_selection_visible(&mut self) {
+    /// When a collapse hid an end of a selection, clears that selection and puts its caret at the start of the
+    /// collapsed region's visible line (EDITOR-095).
+    fn keep_selections_visible(&mut self) {
         let snapshot = self.buffer.snapshot();
-        let visible = |offset: ByteOffset| self.outlining.collapsed_range_containing(offset, &snapshot).map_or(offset, |hidden| hidden.start);
-        self.selection = Selection::new(visible(self.selection.anchor), visible(self.selection.head));
+        let visible: Vec<Selection> = self
+            .selections
+            .all()
+            .map(|selection| {
+                let hidden = [selection.head, selection.anchor].into_iter().find_map(|offset| self.outlining.collapsed_range_containing(offset, &snapshot));
+                hidden.map_or(selection, |range| Selection::caret(snapshot.line_start(snapshot.line_of(range.start)).unwrap_or(range.start)))
+            })
+            .collect();
+        if visible.iter().copied().ne(self.selections.all()) {
+            self.replace_selections(Selections::from_selections(visible, self.selections.primary_index()));
+        }
     }
+}
+
+/// Which case Make Uppercase and Make Lowercase change the selected text to (EDITOR-109).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LetterCase {
+    /// Capital letters.
+    Upper,
+    /// Small letters.
+    Lower,
+}
+
+/// What a comment command does to the lines (EDITOR-110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommentAction {
+    /// Puts a comment marker on every line.
+    Comment,
+    /// Removes one comment marker from every line that has one.
+    Uncomment,
+    /// Comments the lines when any of them is not commented, and uncomments them otherwise.
+    Toggle,
+}
+
+/// The edit made at one caret: the range replaced, the new text, and where the caret's selection ends, counted from
+/// the start of the new text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CaretEdit {
+    /// The text replaced.
+    range: Range<ByteOffset>,
+    /// The new text.
+    text: String,
+    /// Where the selection's anchor ends, in bytes from the start of the new text.
+    anchor: usize,
+    /// Where the caret ends, in bytes from the start of the new text.
+    head: usize,
+}
+
+impl CaretEdit {
+    /// Replaces `range` with `text`, leaving the caret after it.
+    fn replace(range: Range<ByteOffset>, text: String) -> Self {
+        let length = text.len();
+        Self { range, text, anchor: length, head: length }
+    }
+
+    /// Replaces `selection` with `text`, selecting the new text in the selection's direction.
+    fn keeping_direction(selection: Selection, text: String) -> Self {
+        let length = text.len();
+        let (anchor, head) = if selection.head < selection.anchor { (length, 0) } else { (0, length) };
+        Self { range: selection.range(), text, anchor, head }
+    }
+}
+
+/// Two neighboring blocks of lines to swap, and which of them carries the selections.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LineSwap {
+    /// The upper block.
+    upper: RangeInclusive<LineIndex>,
+    /// The lower block.
+    lower: RangeInclusive<LineIndex>,
+    /// Whether the lower block is the one moving (up); otherwise the upper one moves down.
+    moves_lower: bool,
+}
+
+/// Where the text of one line swap goes, to move the selections in it along.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SwapPlacement {
+    /// The upper block's text, without its last line break.
+    upper: Range<ByteOffset>,
+    /// The lower block's text, without its last line break.
+    lower: Range<ByteOffset>,
+    /// The start of the line after the lower block.
+    after_lower: ByteOffset,
+    /// Whether the lower block is the one moving (up).
+    moves_lower: bool,
+    /// Where the swapped text starts in the new text.
+    new_start: usize,
+    /// How far into the swapped text the upper block now starts.
+    upper_shift: usize,
+}
+
+impl SwapPlacement {
+    /// Returns where `offset` goes when it lies in one of the swapped blocks: a selection end just past the moving
+    /// block, at the next line's start, goes along with it.
+    fn place(&self, offset: ByteOffset) -> Option<ByteOffset> {
+        let upper_end = if self.moves_lower { self.upper.end } else { self.lower.start };
+        let lower_end = if self.moves_lower { self.after_lower } else { self.lower.end };
+        let in_upper = self.upper.start <= offset && offset <= upper_end;
+        let in_lower = self.lower.start <= offset && offset <= lower_end;
+        let upper_place =
+            || ByteOffset::new(self.new_start.saturating_add(self.upper_shift).saturating_add(offset.get().saturating_sub(self.upper.start.get())));
+        let lower_place = || ByteOffset::new(self.new_start.saturating_add(offset.get().saturating_sub(self.lower.start.get())));
+        match (self.moves_lower, in_upper, in_lower) {
+            (true, _, true) | (false, false, true) => Some(lower_place()),
+            (false, true, _) | (true, true, false) => Some(upper_place()),
+            (_, false, false) => None,
+        }
+    }
+}
+
+/// A rectangle of column carets under way: where it started and where its moving corner is (EDITOR-103).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ColumnSelection {
+    /// The line and visual column where it started.
+    anchor: (LineIndex, usize),
+    /// The line and column of its moving corner.
+    head: (LineIndex, ColumnEdge),
+}
+
+impl ColumnSelection {
+    /// Returns the moving corner moved by `movement`.
+    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot, tab_size: usize) -> (LineIndex, ColumnEdge) {
+        let (line, edge) = self.head;
+        let column = match edge {
+            ColumnEdge::At(column) => column,
+            ColumnEdge::LineEnd => snapshot.line_end(line).map_or(0, |end| visual_column(snapshot, end, tab_size)),
+        };
+        let at_column = |offset: ByteOffset| ColumnEdge::At(visual_column(snapshot, offset, tab_size));
+        let offset = offset_at_visual_column(snapshot, line, column, tab_size);
+        let last_line = LineIndex::new(snapshot.line_count().saturating_sub(1));
+        match movement {
+            Movement::Up | Movement::PageUp(_) => (LineIndex::new(line.get().saturating_sub(1)), edge),
+            Movement::Down | Movement::PageDown(_) => (LineIndex::new(line.get().saturating_add(1)).min(last_line), edge),
+            Movement::Left => (line, ColumnEdge::At(column.saturating_sub(1))),
+            Movement::Right => (line, ColumnEdge::At(column.saturating_add(1))),
+            Movement::WordLeft => (line, at_column(word_left(snapshot, offset))),
+            Movement::WordRight => (line, at_column(word_right(snapshot, offset))),
+            Movement::LineStart => (line, ColumnEdge::At(0)),
+            Movement::LineEnd => (line, ColumnEdge::LineEnd),
+            Movement::DocumentStart | Movement::DocumentEnd | Movement::Row(_) => self.head,
+        }
+    }
+}
+
+/// Where a column caret sits on its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ColumnEdge {
+    /// At a visual column, or the line's end when the line is shorter.
+    At(usize),
+    /// At the end of each line.
+    LineEnd,
+}
+
+/// Returns the lines `selection` touches; a selection ending at a line's start leaves that line out.
+fn selected_lines(snapshot: &TextSnapshot, selection: Selection) -> RangeInclusive<LineIndex> {
+    let start = snapshot.line_of(selection.start());
+    let mut end = snapshot.line_of(selection.end());
+    if end > start && snapshot.line_start(end) == Some(selection.end()) {
+        end = LineIndex::new(end.get().saturating_sub(1));
+    }
+    start..=end
+}
+
+/// Returns the range deleting `lines` takes: the lines and the line break after them, or the break before them when
+/// they end the text.
+fn lines_range(snapshot: &TextSnapshot, lines: &RangeInclusive<LineIndex>) -> Range<ByteOffset> {
+    let start = snapshot.line_start(*lines.start()).unwrap_or_default();
+    match snapshot.line_start(LineIndex::new(lines.end().get().saturating_add(1))) {
+        Some(next) => start..next,
+        None => lines.start().get().checked_sub(1).and_then(|previous| snapshot.line_end(LineIndex::new(previous))).unwrap_or(start)..snapshot.length(),
+    }
+}
+
+/// Returns the range of the text of `lines`, from the first line's start to the last line's end, without the last
+/// line's break.
+fn lines_text_range(snapshot: &TextSnapshot, lines: &RangeInclusive<LineIndex>) -> Range<ByteOffset> {
+    snapshot.line_start(*lines.start()).unwrap_or_default()..snapshot.line_end(*lines.end()).unwrap_or_default()
+}
+
+/// Returns the leading spaces and tabs of `line`.
+fn indentation_of(snapshot: &TextSnapshot, line: LineIndex) -> String {
+    let start = snapshot.line_start(line).unwrap_or_default();
+    snapshot.text_in(start..first_non_space(snapshot, line)).map_or_else(|_| String::new(), Cow::into_owned)
+}
+
+/// Returns whether `outer` holds `inner` and is larger.
+fn contains_strictly(outer: &Range<ByteOffset>, inner: &Range<ByteOffset>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end && outer != inner
 }
 
 #[cfg(test)]

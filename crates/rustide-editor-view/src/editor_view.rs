@@ -13,9 +13,10 @@ use std::{
 use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task};
 use rustide_commands::CommandArguments;
 use rustide_editor::{
-    CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, Movement, Selection, SelectionMode, StructureProvider, ZoomLevel,
-    offset_at_visual_column, visual_column,
+    CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
+    ZoomLevel, offset_at_visual_column, visual_column,
 };
+use rustide_platform::caret_blink_interval;
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding};
 use rustide_user_interface::{MenuPopup, StatusMessage};
 use rustide_workspace::{TextFile, TextFileError};
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 use crate::{
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
-    structure_providers::structure_provider_for,
+    language_support::{line_comment_for, structure_provider_for},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -57,12 +58,18 @@ pub struct EditorView {
     pub(crate) marked: Option<Range<ByteOffset>>,
     /// Finds the text's regions; `None` for files no provider serves.
     structure_provider: Option<Arc<dyn StructureProvider>>,
+    /// The marker that starts a line comment in the file's language, for the comment commands; `None` when it has none.
+    line_comment: Option<&'static str>,
     /// Works out the regions in the background; replacing it cancels the previous computation.
     structure_task: Option<Task<()>>,
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// The open zoom list and the subscription to its events.
     pub(crate) zoom_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Whether the blinking caret is in its shown phase.
+    pub(crate) is_caret_visible: bool,
+    /// Blinks the caret while the view has the focus; dropping it stops the blinking.
+    caret_blink_task: Option<Task<()>>,
 }
 
 /// Whether the document's file is loading, failed to load, or is open.
@@ -88,6 +95,10 @@ pub(crate) enum PointerDrag {
     Text,
     /// Whole lines in the selection margin, from the line pressed (EDITOR-009).
     Lines(LineIndex),
+    /// The selection of a caret added with Ctrl+Alt, from the offset pressed (EDITOR-096).
+    AddedCaret(ByteOffset),
+    /// A column rectangle with Alt, from the line and visual column pressed (EDITOR-104).
+    Column(LineIndex, usize),
     /// The vertical scroll bar's thumb, held this far below its top.
     Thumb(f32),
 }
@@ -103,6 +114,7 @@ impl EditorView {
     /// a background thread.
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
+        let line_comment = line_comment_for(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
             let mut view = Self {
                 path,
@@ -115,9 +127,12 @@ impl EditorView {
                 drag: None,
                 marked: None,
                 structure_provider,
+                line_comment,
                 structure_task: None,
                 load_task: None,
                 zoom_menu: None,
+                is_caret_visible: true,
+                caret_blink_task: None,
             };
             view.load(context);
             view
@@ -205,6 +220,39 @@ impl EditorView {
         }));
     }
 
+    /// Shows the caret and starts its blinking over, at the operating system's blink time, as after every key and
+    /// click, so the caret never disappears while it moves (EDITOR-093). When the user turned blinking off, the caret
+    /// just stays shown.
+    pub(crate) fn restart_caret_blink(&mut self, context: &mut Context<'_, Self>) {
+        self.is_caret_visible = true;
+        let Some(interval) = caret_blink_interval() else {
+            self.caret_blink_task = None;
+            return;
+        };
+        let executor = context.background_executor().clone();
+        self.caret_blink_task = Some(context.spawn(async move |view, task_context| {
+            loop {
+                executor.timer(interval).await;
+                let blinked = view.update(task_context, |this, update_context| {
+                    this.is_caret_visible = !this.is_caret_visible;
+                    update_context.notify();
+                });
+                if blinked.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Blinks the caret while the view has the focus, and stops the blinking when it loses it.
+    pub(crate) fn follow_focus(&mut self, is_focused: bool, context: &mut Context<'_, Self>) {
+        match (is_focused, self.caret_blink_task.is_some()) {
+            (true, false) => self.restart_caret_blink(context),
+            (false, true) => self.caret_blink_task = None,
+            (true, true) | (false, false) => {}
+        }
+    }
+
     /// Runs `action`, with `arguments` for the actions that take some, and redraws.
     ///
     /// # Errors
@@ -214,11 +262,16 @@ impl EditorView {
     pub(crate) fn run_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let page = self.page_rows();
         let first_row = to_count(self.scroll_top.ceil());
+        let anchor = self.outlining_anchor(action, arguments);
+        let line_comment = self.line_comment;
         let model = self.model_mut()?;
         let version = model.version();
         match action {
             EditorAction::Caret(caret) => apply_caret(model, caret, arguments, page, first_row)?,
-            EditorAction::Edit(edit) => apply_edit(model, edit, arguments, context)?,
+            EditorAction::Edit(edit) => match edit_lines(model, edit, line_comment) {
+                Some(result) => result?,
+                None => apply_edit(model, edit, arguments, context)?,
+            },
             EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
             EditorAction::View(view) => {
                 self.apply_view(view);
@@ -230,9 +283,43 @@ impl EditorView {
             self.marked = None;
             self.schedule_structure(STRUCTURE_DELAY, context);
         }
-        self.reveal_caret();
+        match anchor {
+            Some((line, offset_from_top)) => self.keep_line_at(line, offset_from_top),
+            None => self.reveal_caret(),
+        }
+        self.restart_caret_blink(context);
         context.notify();
         Ok(())
+    }
+
+    /// Returns, for an outlining action, the line that must stay where it is on screen and how many rows below the
+    /// top of the view it is (EDITOR-094): the header line of the region toggled, moved to the top of the view when a
+    /// keyboard toggle finds it scrolled out above (EDITOR-095), or the line at the top of the view for the actions
+    /// that change every region. Other actions get `None`: they scroll the caret into view instead.
+    fn outlining_anchor(&self, action: EditorAction, arguments: &CommandArguments) -> Option<(LineIndex, f32)> {
+        let EditorAction::Outlining(outlining) = action else { return None };
+        let model = self.model()?;
+        let snapshot = model.snapshot();
+        let display = model.outlining().display_map();
+        let offset_of = |line: LineIndex| to_float(display.row_of_line(line).get()) - self.scroll_top;
+        match outlining {
+            OutliningAction::ToggleAtLine => line_argument(arguments).ok().map(|line| (line, offset_of(line))),
+            OutliningAction::ToggleExpansion => {
+                let header = model.outlining().innermost_at(model.caret_line(), &snapshot)?.header_line(&snapshot);
+                Some((header, offset_of(header).max(0.0)))
+            }
+            OutliningAction::ToggleAll | OutliningAction::Stop | OutliningAction::Start => {
+                let top_line = display.line_of_row(DisplayRow::new(to_count(self.scroll_top)));
+                Some((top_line, offset_of(top_line)))
+            }
+        }
+    }
+
+    /// Scrolls so that `line` is `offset_from_top` rows below the top of the view, as it was before outlining changed
+    /// the rows around it (EDITOR-094).
+    fn keep_line_at(&mut self, line: LineIndex, offset_from_top: f32) {
+        let Some(row) = self.model().map(|model| model.outlining().display_map().row_of_line(line)) else { return };
+        self.scroll_to(to_float(row.get()) - offset_from_top, self.scroll_left);
     }
 
     /// Scrolls or zooms the view.
@@ -289,6 +376,21 @@ impl EditorView {
             self.scroll_left
         };
         self.scroll_to(top, left);
+    }
+
+    /// Returns the line and the visual column of `offset`.
+    pub(crate) fn cell_of(&self, offset: ByteOffset) -> Option<(LineIndex, usize)> {
+        let model = self.model()?;
+        let snapshot = model.snapshot();
+        Some((snapshot.line_of(offset), visual_column(&snapshot, offset, model.settings().tab_size)))
+    }
+
+    /// Returns the line and the visual column at `position` in the window, the column past the line's end when the
+    /// point is (EDITOR-104).
+    pub(crate) fn cell_at(&self, position: Point<Pixels>) -> Option<(LineIndex, usize)> {
+        let (geometry, bounds) = (self.geometry?, self.text_bounds.get()?);
+        let column = geometry.column_at(f32::from(position.x - bounds.origin.x), self.scroll_left);
+        Some((self.line_at(position)?, column))
     }
 
     /// Returns the text offset at `position` in the window: the nearest character boundary on the row there. On a
@@ -370,6 +472,8 @@ impl EditorView {
                     "lineCount": snapshot.line_count(),
                     "isModified": model.is_modified(),
                     "selection": { "anchor": selection.anchor.get(), "head": selection.head.get() },
+                    "selections": model.selections().all().map(|each| json!({ "anchor": each.anchor.get(), "head": each.head.get() })).collect::<Vec<Value>>(),
+                    "primarySelection": model.selections().primary_index(),
                     "caret": { "line": model.caret_line().get().saturating_add(1), "character": model.caret_character_column().saturating_add(1) },
                     "zoomPercent": model.zoom().get(),
                     "encoding": encoding.name(),
@@ -391,18 +495,163 @@ const DEFAULT_PAGE_ROWS: usize = 30;
 /// Moves the caret or changes the selection of `model`. A page is `page` rows, and the view's first whole row is
 /// `first_row`.
 fn apply_caret(model: &mut EditorModel, action: CaretAction, arguments: &CommandArguments, page: usize, first_row: usize) -> Result<(), String> {
-    match action {
-        CaretAction::Move(target) => model.move_caret(movement_to(target, page, first_row), SelectionMode::Move),
-        CaretAction::Select(target) => model.move_caret(movement_to(target, page, first_row), SelectionMode::Extend),
-        CaretAction::SelectAll => model.select_all(),
-        CaretAction::ClearSelection => model.clear_selection(),
-        CaretAction::SetSelection => {
-            let anchor = offset_argument(arguments, "anchor")?;
-            let head = arguments.get("head").map_or(Ok(anchor), |_| offset_argument(arguments, "head"))?;
-            model.set_selection(Selection::new(anchor, head));
+    let has_worked = match action {
+        CaretAction::Move(target) => {
+            model.move_caret(movement_to(target, page, first_row), SelectionMode::Move);
+            true
         }
+        CaretAction::Select(target) => {
+            model.move_caret(movement_to(target, page, first_row), SelectionMode::Extend);
+            true
+        }
+        CaretAction::Column(target) => {
+            model.extend_column_selection(movement_to(target, page, first_row));
+            true
+        }
+        CaretAction::SelectAll => {
+            model.select_all();
+            true
+        }
+        CaretAction::ClearSelection => {
+            model.clear_selection();
+            true
+        }
+        CaretAction::SwapAnchor => {
+            model.swap_anchor();
+            true
+        }
+        CaretAction::SetSelection => {
+            model.set_selection(selection_argument(arguments)?);
+            true
+        }
+        CaretAction::AddSelection => {
+            model.add_selection(selection_argument(arguments)?);
+            true
+        }
+        CaretAction::SetPrimarySelection => {
+            model.set_primary_selection(selection_argument(arguments)?);
+            true
+        }
+        CaretAction::ColumnRectangle => {
+            select_column_rectangle(model, arguments)?;
+            true
+        }
+        CaretAction::InsertNextMatching | CaretAction::SkipNextMatching | CaretAction::InsertAllMatching => return find_matches(model, action),
+        CaretAction::GoToBrace => model.go_to_brace(SelectionMode::Move),
+        CaretAction::GoToBraceExtend => model.go_to_brace(SelectionMode::Extend),
+        CaretAction::ExpandSelection => model.expand_selection(),
+        CaretAction::ContractSelection => model.contract_selection(),
+        CaretAction::ExpandToBlock => model.expand_to_containing_block(),
+    };
+    has_worked.then_some(()).ok_or_else(|| refusal_of(action).to_owned())
+}
+
+/// Returns why `action` did nothing (AGENTS.md rule 30).
+const fn refusal_of(action: CaretAction) -> &'static str {
+    match action {
+        CaretAction::GoToBrace | CaretAction::GoToBraceExtend => "No caret is next to a bracket that has a match.",
+        CaretAction::ExpandSelection | CaretAction::ExpandToBlock => "The selection cannot grow any further.",
+        CaretAction::ContractSelection => "The selection was not expanded.",
+        CaretAction::InsertNextMatching | CaretAction::SkipNextMatching | CaretAction::InsertAllMatching => "No further occurrence of the selected text.",
+        CaretAction::Move(_)
+        | CaretAction::Select(_)
+        | CaretAction::Column(_)
+        | CaretAction::SelectAll
+        | CaretAction::ClearSelection
+        | CaretAction::SwapAnchor
+        | CaretAction::SetSelection
+        | CaretAction::AddSelection
+        | CaretAction::SetPrimarySelection
+        | CaretAction::ColumnRectangle => "",
     }
+}
+
+/// Returns the selection given as the arguments `anchor` and `head`, the head being the anchor when left out.
+fn selection_argument(arguments: &CommandArguments) -> Result<Selection, String> {
+    let anchor = offset_argument(arguments, "anchor")?;
+    let head = arguments.get("head").map_or(Ok(anchor), |_| offset_argument(arguments, "head"))?;
+    Ok(Selection::new(anchor, head))
+}
+
+/// Selects the column rectangle the arguments give, as lines and visual columns from 1 (EDITOR-104).
+fn select_column_rectangle(model: &mut EditorModel, arguments: &CommandArguments) -> Result<(), String> {
+    let anchor = (LineIndex::new(number_argument(arguments, "anchorLine")?), number_argument(arguments, "anchorColumn")?);
+    let head = (LineIndex::new(number_argument(arguments, "headLine")?), number_argument(arguments, "headColumn")?);
+    model.select_column_rectangle(anchor, head);
     Ok(())
+}
+
+/// Adds or moves selections at the occurrences of the selected text, saying so when there is none (EDITOR-097 to
+/// EDITOR-099).
+fn find_matches(model: &mut EditorModel, action: CaretAction) -> Result<(), String> {
+    let has_found = match action {
+        CaretAction::SkipNextMatching => model.skip_next_matching_caret(),
+        CaretAction::InsertAllMatching => model.insert_carets_at_all_matching(),
+        CaretAction::InsertNextMatching
+        | CaretAction::Move(_)
+        | CaretAction::Select(_)
+        | CaretAction::Column(_)
+        | CaretAction::SelectAll
+        | CaretAction::ClearSelection
+        | CaretAction::SwapAnchor
+        | CaretAction::SetSelection
+        | CaretAction::AddSelection
+        | CaretAction::SetPrimarySelection
+        | CaretAction::ColumnRectangle
+        | CaretAction::GoToBrace
+        | CaretAction::GoToBraceExtend
+        | CaretAction::ExpandSelection
+        | CaretAction::ContractSelection
+        | CaretAction::ExpandToBlock => model.insert_next_matching_caret(),
+    };
+    has_found.then_some(()).ok_or_else(|| refusal_of(action).to_owned())
+}
+
+/// Runs the line and selection commands of EDITOR-105 to EDITOR-114 on `model`, commenting with `line_comment`; `None`
+/// for the other edit actions.
+fn edit_lines(model: &mut EditorModel, action: EditAction, line_comment: Option<&str>) -> Option<Result<(), String>> {
+    let comment = |editor: &mut EditorModel, comment_action: CommentAction| match line_comment {
+        Some(marker) => editor.comment_lines(marker, comment_action),
+        None => Ok(true),
+    };
+    let result = match action {
+        EditAction::MoveLinesUp => model.move_lines_up(),
+        EditAction::MoveLinesDown => model.move_lines_down(),
+        EditAction::TransposeLines => model.transpose_lines(),
+        EditAction::TransposeWords => model.transpose_words(),
+        EditAction::Uppercase => model.change_case(LetterCase::Upper),
+        EditAction::Lowercase => model.change_case(LetterCase::Lower),
+        EditAction::Comment | EditAction::Uncomment | EditAction::ToggleComment if line_comment.is_none() => {
+            return Some(Err("This file's language has no line comments.".to_owned()));
+        }
+        EditAction::Comment => comment(model, CommentAction::Comment),
+        EditAction::Uncomment => comment(model, CommentAction::Uncomment),
+        EditAction::ToggleComment => comment(model, CommentAction::Toggle),
+        EditAction::Duplicate => model.duplicate().map(|()| true),
+        EditAction::OpenLineAbove => model.open_line_above().map(|()| true),
+        EditAction::OpenLineBelow => model.open_line_below().map(|()| true),
+        EditAction::DeleteHorizontalWhiteSpace => model.delete_horizontal_white_space().map(|()| true),
+        EditAction::DeleteBackward
+        | EditAction::DeleteForward
+        | EditAction::DeleteWordBackward
+        | EditAction::DeleteWordForward
+        | EditAction::NewLine
+        | EditAction::Indent
+        | EditAction::Outdent
+        | EditAction::CutLines
+        | EditAction::DeleteLines
+        | EditAction::Undo
+        | EditAction::Redo
+        | EditAction::Cut
+        | EditAction::Copy
+        | EditAction::Paste
+        | EditAction::InsertText => return None,
+    };
+    Some(match result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("There is nothing for this command to change here.".to_owned()),
+        Err(error) => Err(error.to_string()),
+    })
 }
 
 /// Returns the movement to `target`, for a page of `page` rows in a view whose first whole row is `first_row`.
@@ -449,6 +698,19 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
         EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
         EditAction::Undo => return model.undo().map_err(|error| error.to_string())?.then_some(()).ok_or_else(|| "There is nothing to undo.".to_owned()),
         EditAction::Redo => return model.redo().map_err(|error| error.to_string())?.then_some(()).ok_or_else(|| "There is nothing to redo.".to_owned()),
+        EditAction::MoveLinesUp
+        | EditAction::MoveLinesDown
+        | EditAction::Duplicate
+        | EditAction::OpenLineAbove
+        | EditAction::OpenLineBelow
+        | EditAction::Uppercase
+        | EditAction::Lowercase
+        | EditAction::Comment
+        | EditAction::Uncomment
+        | EditAction::ToggleComment
+        | EditAction::TransposeLines
+        | EditAction::TransposeWords
+        | EditAction::DeleteHorizontalWhiteSpace => return edit_lines(model, action, None).unwrap_or(Ok(())),
     };
     edited.map_err(|error| error.to_string())
 }
@@ -478,6 +740,12 @@ fn apply_outlining(model: &mut EditorModel, action: OutliningAction, arguments: 
 fn offset_argument(arguments: &CommandArguments, name: &str) -> Result<ByteOffset, String> {
     let text = arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))?;
     text.parse::<usize>().map(ByteOffset::new).map_err(|_| format!("The argument {name} must be a byte offset, not {text}."))
+}
+
+/// Returns the 0-based number given as the 1-based argument `name`.
+fn number_argument(arguments: &CommandArguments, name: &str) -> Result<usize, String> {
+    let text = arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))?;
+    text.parse::<usize>().ok().and_then(|number| number.checked_sub(1)).ok_or_else(|| format!("The argument {name} must be a number from 1, not {text}."))
 }
 
 /// Returns the line given as the 1-based argument `line`.

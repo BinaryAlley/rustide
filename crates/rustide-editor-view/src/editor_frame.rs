@@ -2,7 +2,7 @@
 
 use std::{iter, ops::Range};
 
-use rustide_editor::{DisplayRow, EditorModel, Outlining, StructureRegion, visual_column};
+use rustide_editor::{DisplayRow, EditorModel, Outlining, StructureKind, StructureRegion, visual_column};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::editor_geometry::{EditorGeometry, to_count, to_float};
@@ -16,8 +16,8 @@ pub(crate) struct EditorFrame {
     pub(crate) rows: Vec<FrameRow>,
     /// The selection's fill, a rectangle per row (EDITOR-034).
     pub(crate) selection: Vec<FrameRectangle>,
-    /// The caret's top left corner, when its row is visible (EDITOR-031).
-    pub(crate) caret: Option<(f32, f32)>,
+    /// The top left corner of every caret on a visible row (EDITOR-031, EDITOR-096).
+    pub(crate) carets: Vec<(f32, f32)>,
     /// The top of the caret's row, when the caret line's box is drawn (EDITOR-032, EDITOR-033).
     pub(crate) caret_line_top: Option<f32>,
     /// The structure guides (EDITOR-020 to EDITOR-022).
@@ -40,7 +40,16 @@ pub(crate) struct FrameRow {
     /// Where the visible text starts.
     pub(crate) text_left: f32,
     /// The box that stands for the hidden text, when the row is a collapsed region (EDITOR-016).
-    pub(crate) collapsed_box: Option<FrameRectangle>,
+    pub(crate) collapsed_box: Option<CollapsedBox>,
+}
+
+/// The box of a collapsed region and the replacement text in it (EDITOR-016, EDITOR-089).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CollapsedBox {
+    /// Where the box is.
+    pub(crate) rectangle: FrameRectangle,
+    /// The replacement text.
+    pub(crate) text: String,
 }
 
 /// A rectangle.
@@ -61,8 +70,11 @@ pub(crate) struct FrameRectangle {
 pub(crate) struct FrameGuide {
     /// The guide's horizontal position.
     pub(crate) left: f32,
-    /// Where it starts; the dash pattern starts here.
+    /// Where it starts.
     pub(crate) top: f32,
+    /// Where the guide's dash pattern starts: the top of the whole guide, which may lie above this piece of it, so
+    /// the dashes stay in step with the text while it scrolls (EDITOR-023).
+    pub(crate) pattern_top: f32,
     /// Where it ends.
     pub(crate) bottom: f32,
 }
@@ -80,6 +92,9 @@ pub(crate) struct FrameOutline {
 
 /// The text a collapsed region's box shows (EDITOR-016; the replacement text of code blocks is open in the spec).
 pub(crate) const COLLAPSED_TEXT: &str = "...";
+
+/// The directive that opens a named region, whose name a collapsed region shows (EDITOR-089).
+const REGION_DIRECTIVE: &str = "#region";
 
 /// Where the view is and how large it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,7 +125,7 @@ impl EditorFrame {
         }
         let first_line = display.line_of_row(DisplayRow::new(first_row));
         let last_line = display.line_of_row(DisplayRow::new(end_row.saturating_sub(1)));
-        frame.add_regions(&input, first_line, last_line);
+        frame.add_regions(&input, first_line, last_line, first_row..end_row);
         frame
     }
 
@@ -123,30 +138,38 @@ impl EditorFrame {
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
         let (visible, visible_start) = visible_columns(&text, tab_size, first_column, geometry.columns_in(viewport.width).saturating_add(2));
-        let line_end_column = text_columns(&text, tab_size);
-        let collapsed = collapsed_region_at(model.outlining(), snapshot, line);
-        let collapsed_box = collapsed.as_ref().map(|_| FrameRectangle {
-            left: geometry.x_of_column(to_float(line_end_column.saturating_add(1)), viewport.scroll_left),
-            top,
-            width: geometry.character_width * to_float(COLLAPSED_TEXT.len()),
-            height: geometry.line_height,
+        let collapsed = collapsed_region_at(model.outlining(), snapshot, line, tab_size);
+        let collapsed_box = collapsed.as_ref().map(|(_, replacement)| CollapsedBox {
+            rectangle: FrameRectangle {
+                left: geometry.x_of_column(to_float(replacement.column), viewport.scroll_left),
+                top,
+                width: geometry.character_width * to_float(replacement.text.chars().count()),
+                height: geometry.line_height,
+            },
+            text: replacement.text.clone(),
         });
-        let selection = model.selection();
-        if !selection.is_empty() {
-            let row_start = snapshot.line_start(line).unwrap_or_default();
-            let row_end = collapsed.as_ref().map_or_else(|| snapshot.line_end(line).unwrap_or_default(), |hidden| hidden.end);
-            let span = selection_span(snapshot, selection.range(), row_start..row_end, tab_size, collapsed_box.map(|_| line_end_column));
+        let visible = match &collapsed {
+            Some((_, replacement)) if !replacement.keeps_line_text => String::new(),
+            Some(_) | None => visible,
+        };
+        let row_start = snapshot.line_start(line).unwrap_or_default();
+        let row_end = collapsed.as_ref().map_or_else(|| snapshot.line_end(line).unwrap_or_default(), |(hidden, _)| hidden.end);
+        let box_end = collapsed.as_ref().map(|(_, replacement)| replacement.column.saturating_add(replacement.text.chars().count()));
+        for selection in model.selections().overlapping(row_start..row_end) {
+            let span = selection_span(snapshot, selection.range(), row_start..row_end, tab_size, box_end).filter(|_| !selection.is_empty());
             self.selection.extend(span.map(|(start, end)| FrameRectangle {
                 left: geometry.x_of_column(to_float(start), viewport.scroll_left),
                 top,
                 width: to_float(end.saturating_sub(start)) * geometry.character_width,
                 height: geometry.line_height,
             }));
+            if snapshot.line_of(selection.head) == line {
+                self.carets.push((geometry.x_of_column(to_float(visual_column(snapshot, selection.head, tab_size)), viewport.scroll_left), top));
+            }
         }
         let is_caret_line = line == model.caret_line();
         if is_caret_line {
-            self.caret = Some((geometry.x_of_column(to_float(visual_column(snapshot, selection.head, tab_size)), viewport.scroll_left), top));
-            self.caret_line_top = selection.is_empty().then_some(top);
+            self.caret_line_top = model.selection().is_empty().then_some(top);
         }
         self.rows.push(FrameRow {
             top,
@@ -159,17 +182,15 @@ impl EditorFrame {
     }
 
     /// Adds the structure guides and outlining marks of the regions that reach the lines `first_line` to `last_line`.
-    fn add_regions(&mut self, input: &FrameInput<'_>, first_line: LineIndex, last_line: LineIndex) {
+    fn add_regions(&mut self, input: &FrameInput<'_>, first_line: LineIndex, last_line: LineIndex, rows: Range<usize>) {
         let FrameInput { model, snapshot, geometry, viewport } = input;
         let outlining = model.outlining();
         let display = outlining.display_map();
         let visible_range = snapshot.line_start(first_line).unwrap_or_default()..snapshot.line_end(last_line).unwrap_or_default();
         let visible_regions = outlining.regions().iter().filter(|region| region.header <= visible_range.end && region.close >= visible_range.start);
         for region in visible_regions {
-            if model.settings().should_show_structure_guides
-                && let Some(guide) = guide_of(region, model, geometry, *viewport, snapshot)
-            {
-                self.guides.push(guide);
+            if model.settings().should_show_structure_guides {
+                add_guide(&mut self.guides, region, input, &rows);
             }
             if model.settings().should_show_outlining && region.is_collapsible() && !display.is_hidden(region.header_line(snapshot)) {
                 let header_row = display.row_of_line(region.header_line(snapshot));
@@ -196,51 +217,101 @@ struct FrameInput<'model> {
     viewport: Viewport,
 }
 
-/// Returns the hidden text of the collapsed region whose header is `line`, if there is one.
-fn collapsed_region_at(outlining: &Outlining, snapshot: &TextSnapshot, line: LineIndex) -> Option<Range<ByteOffset>> {
-    let header = outlining.region_at_header(line, snapshot).filter(|region| outlining.is_collapsed(region))?;
-    Some(Outlining::collapsed_range(&header, snapshot))
+/// The text a collapsed region shows in its box, and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Replacement {
+    /// The text in the box.
+    text: String,
+    /// The column where the box starts.
+    column: usize,
+    /// Whether the header line's own text shows before the box; a `#region` shows only its name (EDITOR-089).
+    keeps_line_text: bool,
 }
 
-/// Returns the structure guide of `region`, when it is expanded and has lines between its delimiters.
-fn guide_of(region: &StructureRegion, model: &EditorModel, geometry: &EditorGeometry, viewport: Viewport, snapshot: &TextSnapshot) -> Option<FrameGuide> {
+/// Returns the hidden text of the collapsed region whose header is `line`, and what its box shows, if there is one.
+fn collapsed_region_at(outlining: &Outlining, snapshot: &TextSnapshot, line: LineIndex, tab_size: usize) -> Option<(Range<ByteOffset>, Replacement)> {
+    let header = outlining.region_at_header(line, snapshot).filter(|region| outlining.is_collapsed(region))?;
+    let text = snapshot.line_text(line).unwrap_or_default();
+    let trimmed = text.trim_start();
+    let region_name = trimmed.strip_prefix(REGION_DIRECTIVE).filter(|_| header.kind == StructureKind::Directive);
+    let replacement = match region_name {
+        Some(name) => Replacement {
+            text: if name.trim().is_empty() { REGION_DIRECTIVE.to_owned() } else { name.trim().to_owned() },
+            column: text_columns(text.get(..text.len().saturating_sub(trimmed.len())).unwrap_or_default(), tab_size),
+            keeps_line_text: false,
+        },
+        None => Replacement { text: COLLAPSED_TEXT.to_owned(), column: text_columns(&text, tab_size).saturating_add(1), keeps_line_text: true },
+    };
+    Some((Outlining::collapsed_range(&header, snapshot), replacement))
+}
+
+/// Adds the visible pieces of `region`'s structure guide to `guides`, when it is expanded and has lines between its
+/// delimiters. The guide sits at the indentation of the line where the construct begins (EDITOR-021), and leaves out
+/// the rows whose text reaches its column, so it never crosses a character (EDITOR-087).
+fn add_guide(guides: &mut Vec<FrameGuide>, region: &StructureRegion, input: &FrameInput<'_>, rows: &Range<usize>) {
+    let FrameInput { model, snapshot, geometry, viewport } = input;
     let outlining = model.outlining();
     let display = outlining.display_map();
     let lines = region.guide_lines(snapshot);
     if lines.is_empty() || outlining.is_collapsed(region) || display.is_hidden(region.header_line(snapshot)) {
-        return None;
+        return;
     }
-    let header_text = snapshot.line_text(region.header_line(snapshot)).unwrap_or_default();
-    let indentation: String = header_text.chars().take_while(|character| *character == ' ' || *character == '\t').collect();
-    let column = text_columns(&indentation, model.settings().tab_size);
+    let tab_size = model.settings().tab_size;
+    let column = indentation_columns(&snapshot.line_text(region.start_line(snapshot)).unwrap_or_default(), tab_size);
     let left = (geometry.x_of_column(to_float(column), viewport.scroll_left) + geometry.character_width / 3.0).round();
     if left < geometry.text_left {
-        return None;
+        return;
     }
-    Some(FrameGuide {
+    let (first_row, last_row) = (display.row_of_line(*lines.start()).get(), display.row_of_line(*lines.end()).get());
+    let pattern_top = geometry.y_of_row(DisplayRow::new(first_row), viewport.scroll_top);
+    let mut piece_start = None;
+    for row in first_row.max(rows.start)..=last_row.min(rows.end.saturating_sub(1)) {
+        let text = snapshot.line_text(display.line_of_row(DisplayRow::new(row))).unwrap_or_default();
+        let is_crossed = !text.trim().is_empty() && indentation_columns(&text, tab_size) <= column;
+        match (is_crossed, piece_start) {
+            (false, None) => piece_start = Some(row),
+            (true, Some(start)) => {
+                guides.push(guide_piece(geometry, viewport, left, pattern_top, start..row));
+                piece_start = None;
+            }
+            (false, Some(_)) | (true, None) => {}
+        }
+    }
+    if let Some(start) = piece_start {
+        guides.push(guide_piece(geometry, viewport, left, pattern_top, start..last_row.min(rows.end.saturating_sub(1)).saturating_add(1)));
+    }
+}
+
+/// Returns the piece of a guide at `left` over `rows`, whose dash pattern starts at `pattern_top`.
+fn guide_piece(geometry: &EditorGeometry, viewport: &Viewport, left: f32, pattern_top: f32, rows: Range<usize>) -> FrameGuide {
+    FrameGuide {
         left,
-        top: geometry.y_of_row(display.row_of_line(*lines.start()), viewport.scroll_top),
-        bottom: geometry.y_of_row(display.row_of_line(*lines.end()), viewport.scroll_top) + geometry.line_height,
-    })
+        top: geometry.y_of_row(DisplayRow::new(rows.start), viewport.scroll_top),
+        pattern_top,
+        bottom: geometry.y_of_row(DisplayRow::new(rows.end), viewport.scroll_top),
+    }
+}
+
+/// Returns the columns the leading spaces and tabs of `text` span.
+fn indentation_columns(text: &str, tab_size: usize) -> usize {
+    text.chars().take_while(|character| *character == ' ' || *character == '\t').fold(0, |column, character| next_column(column, character, tab_size))
 }
 
 /// Returns the columns of the selection `selected` on the row showing `row`: from its start to its end, one column
-/// further when it goes on past the row's end. On a collapsed row, whose text ends at column `collapsed_after`, a
-/// selection reaching into the hidden text covers the box.
+/// further when it goes on past the row's end. On a collapsed row, whose box ends at column `box_end`, a selection
+/// reaching into the hidden text covers the box.
 fn selection_span(
     snapshot: &TextSnapshot,
     selected: Range<ByteOffset>,
     row: Range<ByteOffset>,
     tab_size: usize,
-    collapsed_after: Option<usize>,
+    box_end: Option<usize>,
 ) -> Option<(usize, usize)> {
     if selected.end < row.start || selected.start > row.end || (selected.end == row.start && selected.start < row.start) {
         return None;
     }
-    let column = |offset: ByteOffset| match collapsed_after {
-        Some(text_end) if offset > snapshot.line_end(snapshot.line_of(row.start)).unwrap_or(row.end) => {
-            text_end.saturating_add(1).saturating_add(COLLAPSED_TEXT.len())
-        }
+    let column = |offset: ByteOffset| match box_end {
+        Some(end) if offset > snapshot.line_end(snapshot.line_of(row.start)).unwrap_or(row.end) => end,
         _ => visual_column(snapshot, offset, tab_size),
     };
     let start = column(selected.start.max(row.start));

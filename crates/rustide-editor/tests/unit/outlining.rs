@@ -30,7 +30,7 @@ fn toggle_at_header_when_the_line_has_a_glyph_should_hide_the_region_until_toggl
     assert!(collapsed && expanded);
     assert_eq!(rows_collapsed, snapshot.line_count() - 4);
     assert_eq!(outlining.display_map().row_count(), snapshot.line_count());
-    assert!(!outlining.toggle_at_header(LineIndex::new(4), &snapshot), "a list has no glyph");
+    assert!(!outlining.toggle_at_header(LineIndex::new(5), &snapshot), "a line where no region starts has no glyph");
 }
 
 #[test]
@@ -40,14 +40,14 @@ fn toggle_innermost_when_inside_nested_blocks_should_collapse_the_smallest() {
     let mut outlining = outlined(&snapshot);
 
     // Act
-    let toggled = outlining.toggle_innermost(LineIndex::new(5), &snapshot);
+    let toggled = outlining.toggle_innermost(LineIndex::new(7), &snapshot);
 
     // Assert
     assert!(toggled);
     let collapsed: Vec<usize> =
         outlining.regions().iter().filter(|region| outlining.is_collapsed(region)).map(|region| region.header_line(&snapshot).get()).collect();
-    assert_eq!(collapsed, [2]);
-    assert_eq!(outlining.display_map().line_of_row(DisplayRow::new(3)), LineIndex::new(7));
+    assert_eq!(collapsed, [7]);
+    assert_eq!(outlining.display_map().line_of_row(DisplayRow::new(8)), LineIndex::new(10));
     assert!(!outlining.toggle_innermost(LineIndex::new(20), &snapshot));
 }
 

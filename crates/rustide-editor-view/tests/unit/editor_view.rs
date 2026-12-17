@@ -1,7 +1,7 @@
 //! Unit tests for [`EditorView`] drawn in a headless window: the mouse, the wheel, the scroll bar, platform text input
 //! and saving.
 
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
     Bounds, Context, Entity, EntityInputHandler as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
@@ -12,7 +12,12 @@ use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, DocumentView as _, StatusMessage};
 use tempfile::TempDir;
 
-use crate::{EditorView, editor_geometry::EditorGeometry, register_structure_provider, structure_providers::is_brace_language};
+use crate::{
+    EditorView, LanguageSupport,
+    editor_geometry::EditorGeometry,
+    language_support::{has_slash_line_comments, is_brace_language},
+    register_language,
+};
 
 /// The text the tests show.
 const SAMPLE: &str = "class Shelf\n{\n    void Fill(int count)\n    {\n        Count = count;\n    }\n}\n";
@@ -41,7 +46,11 @@ fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, Tem
     let editor = context.update(|app| {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
-        register_structure_provider(app, is_brace_language, Arc::new(BraceStructureProvider));
+        register_language(
+            app,
+            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(BraceStructureProvider)), line_comment: None },
+        );
+        register_language(app, LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//") });
         EditorView::open(path.clone(), app)
     });
     context.run_until_parked();
@@ -78,6 +87,20 @@ fn margin(window: &mut VisualTestContext, editor: &Entity<EditorView>, row: usiz
 /// Returns the editor's selection as (anchor, head).
 fn selection(window: &mut VisualTestContext, editor: &Entity<EditorView>) -> (usize, usize) {
     editor.read_with(window, |view, _| view.model().map_or((usize::MAX, usize::MAX), |model| (model.selection().anchor.get(), model.selection().head.get())))
+}
+
+/// Returns every selection of the editor as (anchor, head), in text order.
+fn selections(window: &mut VisualTestContext, editor: &Entity<EditorView>) -> Vec<(usize, usize)> {
+    editor.read_with(window, |view, _| {
+        view.model().map_or_else(Vec::new, |model| model.selections().all().map(|each| (each.anchor.get(), each.head.get())).collect())
+    })
+}
+
+/// Drags with the left button from `start` to `end` holding `modifiers`.
+fn drag(window: &mut VisualTestContext, start: Point<Pixels>, end: Point<Pixels>, modifiers: Modifiers) {
+    window.simulate_mouse_down(start, MouseButton::Left, modifiers);
+    window.simulate_mouse_move(end, Some(MouseButton::Left), modifiers);
+    window.simulate_mouse_up(end, MouseButton::Left, modifiers);
 }
 
 /// Presses the left button at `position` with `click_count` clicks and `modifiers`.
@@ -130,6 +153,56 @@ fn pointer_down_when_clicking_and_dragging_text_should_place_the_caret_and_selec
     assert_eq!(clicked, (18, 18), "EDITOR-059");
     assert_eq!(dragged, (18, 53), "EDITOR-059: dragging selects");
     assert_eq!(extended, (18, 2), "EDITOR-061");
+}
+
+#[test]
+fn pointer_down_when_ctrl_and_alt_are_held_should_add_and_remove_carets() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let row_0_column_0 = cell(window, &editor, 0, 0.0);
+    let row_0_column_5 = cell(window, &editor, 0, 5.0);
+    let row_2_column_4 = cell(window, &editor, 2, 4.0);
+    let row_4_column_8 = cell(window, &editor, 4, 8.0);
+    let control_alt = Modifiers { control: true, alt: true, ..Modifiers::default() };
+    press(window, row_2_column_4, 1, Modifiers::none());
+
+    // Act
+    press(window, row_4_column_8, 1, control_alt);
+    let added = selections(window, &editor);
+    drag(window, row_0_column_0, row_0_column_5, control_alt);
+    let dragged = selections(window, &editor);
+    press(window, row_2_column_4, 1, control_alt);
+
+    // Assert
+    assert_eq!(added, [(18, 18), (53, 53)], "EDITOR-096: Ctrl+Alt+click adds a caret");
+    assert_eq!(dragged, [(0, 5), (18, 18), (53, 53)], "EDITOR-096: Ctrl+Alt+drag selects with the added caret");
+    assert_eq!(selections(window, &editor), [(0, 5), (53, 53)], "EDITOR-096: Ctrl+Alt+click on a caret removes it");
+}
+
+#[test]
+fn pointer_down_when_alt_is_held_should_select_a_column_rectangle() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let row_0_column_2 = cell(window, &editor, 0, 2.0);
+    let row_2_column_4 = cell(window, &editor, 2, 4.0);
+    let row_4_column_8 = cell(window, &editor, 4, 8.0);
+    let alt = Modifiers { alt: true, ..Modifiers::default() };
+
+    // Act
+    drag(window, row_2_column_4, row_4_column_8, alt);
+    let rectangle = selections(window, &editor);
+    press(window, row_0_column_2, 1, Modifiers { shift: true, ..alt });
+    let extended = selections(window, &editor);
+
+    // Assert
+    assert_eq!(rectangle, [(18, 22), (43, 44), (49, 53)], "EDITOR-104: a caret on each line, short lines at their end");
+    assert_eq!(extended.len(), 5, "EDITOR-104: Shift+Alt+click extends the rectangle from its anchor");
+    assert_eq!(extended.first(), Some(&(4, 2)));
+    assert_eq!(extended.last(), Some(&(49, 47)));
 }
 
 #[test]
@@ -340,4 +413,45 @@ fn render_when_the_file_cannot_be_read_should_show_why() {
     assert!(editor.read_with(window, |view, _| view.model().is_some()));
     let saving = missing.update(window, EditorView::save);
     drop(saving);
+}
+
+#[test]
+fn restart_caret_blink_when_time_passes_should_hide_and_show_the_caret_in_turn() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let start = cell(window, &editor, 0, 0.0);
+    press(window, start, 1, Modifiers::none());
+    let visible = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.is_caret_visible);
+    let after_click = visible(window);
+
+    // Act
+    window.executor().advance_clock(Duration::from_millis(600));
+    window.run_until_parked();
+    let after_one_interval = visible(window);
+    window.executor().advance_clock(Duration::from_millis(600));
+    window.run_until_parked();
+
+    // Assert
+    assert!(after_click, "EDITOR-031: a click shows the caret at once");
+    assert!(!after_one_interval, "EDITOR-031: the caret blinks");
+    assert!(visible(window));
+}
+
+#[test]
+fn follow_focus_when_the_focus_leaves_should_stop_blinking() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    editor.update(window, EditorView::restart_caret_blink);
+
+    // Act
+    editor.update(window, |view, view_context| view.follow_focus(false, view_context));
+    window.executor().advance_clock(Duration::from_millis(600));
+    window.run_until_parked();
+
+    // Assert
+    assert!(editor.read_with(window, |view, _| view.is_caret_visible), "an editor without the focus does not blink");
 }

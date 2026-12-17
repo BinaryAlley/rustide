@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
-use crate::{DisplayMap, StructureRegion};
+use crate::{DisplayMap, StructureKind, StructureRegion};
 
 /// The collapsible regions of a document, which of them are collapsed, and the rows that leaves.
 #[derive(Debug, Clone, Default)]
@@ -38,10 +38,26 @@ impl Outlining {
         self.regions.iter().filter(|region| region.is_collapsible() && region.header_line(snapshot) == line).max_by_key(|region| region.close).copied()
     }
 
-    /// Returns the text a collapsed `region` hides: from the end of its header line to after its closing brace.
+    /// Returns the smallest collapsible region from whose header line through whose closing line `line` lies: the one
+    /// Toggle Outlining Expansion collapses or expands.
+    pub fn innermost_at(&self, line: LineIndex, snapshot: &TextSnapshot) -> Option<StructureRegion> {
+        self.regions
+            .iter()
+            .filter(|region| region.is_collapsible() && region.header_line(snapshot) <= line && line <= region.close_line(snapshot))
+            .min_by_key(|region| region.close.get().saturating_sub(region.header.get()))
+            .copied()
+    }
+
+    /// Returns the text a collapsed `region` hides: from the end of its header line to after its closing brace, or to
+    /// the end of its closing line for a statement or a preprocessor block, whose closing line ends after its delimiter.
     pub fn collapsed_range(region: &StructureRegion, snapshot: &TextSnapshot) -> Range<ByteOffset> {
         let start = snapshot.line_end(region.header_line(snapshot)).unwrap_or(region.open);
-        start..ByteOffset::new(region.close.get().saturating_add(1))
+        let after_close = ByteOffset::new(region.close.get().saturating_add(1));
+        let end = match region.kind {
+            StructureKind::Block | StructureKind::List => after_close,
+            StructureKind::Statement | StructureKind::Directive => snapshot.line_end(region.close_line(snapshot)).unwrap_or(after_close),
+        };
+        start..end
     }
 
     /// Returns the hidden text of the collapsed region containing `offset`, if any.
@@ -68,11 +84,7 @@ impl Outlining {
     pub(crate) fn map_forward(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {
         let snapshot = buffer.snapshot();
         let map = |offset: ByteOffset| buffer.map_offset(offset, from, Bias::Right).unwrap_or(offset);
-        let mut regions: Vec<StructureRegion> = self
-            .regions
-            .iter()
-            .map(|region| StructureRegion { header: map(region.header), open: map(region.open), close: map(region.close), kind: region.kind })
-            .collect();
+        let mut regions: Vec<StructureRegion> = self.regions.iter().filter_map(|region| region.mapped(|offset| Some(map(offset)))).collect();
         // A region no edit reached keeps its delimiters and its lines, so only the regions an edit touched are checked,
         // which keeps typing fast in a file with many regions.
         let is_touched = |region: &StructureRegion| edited.iter().any(|range| range.start <= region.close && region.header <= range.end);
@@ -104,13 +116,7 @@ impl Outlining {
 
     /// Collapses or expands the innermost region containing `line`. Returns whether there is one.
     pub(crate) fn toggle_innermost(&mut self, line: LineIndex, snapshot: &TextSnapshot) -> bool {
-        let innermost = self
-            .regions
-            .iter()
-            .filter(|region| region.is_collapsible() && region.header_line(snapshot) <= line && line <= region.close_line(snapshot))
-            .min_by_key(|region| region.close.get().saturating_sub(region.header.get()))
-            .copied();
-        let Some(region) = innermost else { return false };
+        let Some(region) = self.innermost_at(line, snapshot) else { return false };
         self.toggle(region.header, snapshot);
         true
     }

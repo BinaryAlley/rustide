@@ -2,7 +2,7 @@
 
 use rustide_text::TextEdit;
 
-use crate::{SavePoint, Selection};
+use crate::{SavePoint, Selections};
 
 /// The changes that can be undone and redone. Each entry is one user action, such as typing a run of characters,
 /// and may hold several steps; undoing applies their inverses in reverse order.
@@ -28,13 +28,13 @@ impl UndoHistory {
         if let Some(last) =
             self.undo.last_mut().filter(|last| can_join && last.kind == EditKind::Typing && Some(last.id) != self.saved && last.after == step.before)
         {
-            last.after = step.after;
+            last.after = step.after.clone();
             last.steps.push(step);
             return;
         }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        self.undo.push(UndoEntry { id, kind, before: step.before, after: step.after, steps: vec![step] });
+        self.undo.push(UndoEntry { id, kind, before: step.before.clone(), after: step.after.clone(), steps: vec![step] });
         self.can_merge = kind == EditKind::Typing;
     }
 
@@ -98,10 +98,10 @@ pub(crate) struct UndoEntry {
     id: u64,
     /// What made it.
     kind: EditKind,
-    /// The selection before the action.
-    pub(crate) before: Selection,
-    /// The selection after the action.
-    pub(crate) after: Selection,
+    /// The selections before the action.
+    pub(crate) before: Selections,
+    /// The selections after the action.
+    pub(crate) after: Selections,
     /// The changes, in the order they were made.
     pub(crate) steps: Vec<UndoStep>,
 }
@@ -113,10 +113,10 @@ pub(crate) struct UndoStep {
     pub(crate) edits: Vec<TextEdit>,
     /// The edits that undo them, in the text after them.
     pub(crate) inverse: Vec<TextEdit>,
-    /// The selection before the change.
-    pub(crate) before: Selection,
-    /// The selection after the change.
-    pub(crate) after: Selection,
+    /// The selections before the change.
+    pub(crate) before: Selections,
+    /// The selections after the change.
+    pub(crate) after: Selections,
 }
 
 /// What made a change, which decides whether it joins the previous undo entry.

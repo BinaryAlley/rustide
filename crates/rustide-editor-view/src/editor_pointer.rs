@@ -1,5 +1,5 @@
 //! The editor's mouse handling: placing the caret, selecting by dragging, clicking outlining glyphs, the scroll bar
-//! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062).
+//! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062, EDITOR-096, EDITOR-104).
 
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, px};
 use rustide_commands::CommandArguments;
@@ -45,6 +45,10 @@ impl EditorView {
         let result = match drag {
             PointerDrag::Text => self.extend_to(event.position, context),
             PointerDrag::Lines(anchor) => self.line_at(event.position).map_or(Ok(()), |line| self.select_lines(anchor, line, context)),
+            PointerDrag::AddedCaret(anchor) => {
+                self.offset_at(event.position).map_or(Ok(()), |offset| self.select(CaretAction::SetPrimarySelection, Selection::new(anchor, offset), context))
+            }
+            PointerDrag::Column(line, column) => self.cell_at(event.position).map_or(Ok(()), |head| self.select_column((line, column), head, context)),
             PointerDrag::Thumb(grab) => {
                 self.move_thumb(event.position, grab);
                 Ok(())
@@ -101,6 +105,18 @@ impl EditorView {
     /// line on a triple click.
     fn click_text(&mut self, event: &MouseDownEvent, context: &mut Context<'_, Self>) -> Result<(), String> {
         let Some(offset) = self.offset_at(event.position) else { return Ok(()) };
+        let modifiers = event.modifiers;
+        if modifiers.alt && modifiers.control {
+            self.drag = Some(PointerDrag::AddedCaret(offset));
+            return self.select(CaretAction::AddSelection, Selection::caret(offset), context);
+        }
+        if modifiers.alt
+            && let Some(cell) = self.cell_at(event.position)
+        {
+            let anchor = if modifiers.shift { self.model().and_then(|model| self.cell_of(model.selection().anchor)).unwrap_or(cell) } else { cell };
+            self.drag = Some(PointerDrag::Column(anchor.0, anchor.1));
+            return self.select_column(anchor, cell, context);
+        }
         self.drag = Some(PointerDrag::Text);
         let anchor = match (event.click_count, event.modifiers.shift) {
             (2, _) => return self.select_with(context, |model| model.select_word_at(offset)),
@@ -128,13 +144,31 @@ impl EditorView {
 
     /// Selects `selection` through the same action automation runs.
     fn set_selection(&mut self, selection: Selection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.select(CaretAction::SetSelection, selection, context)
+    }
+
+    /// Runs `action`, one of the actions that take an anchor and a head, with `selection`'s.
+    fn select(&mut self, action: CaretAction, selection: Selection, context: &mut Context<'_, Self>) -> Result<(), String> {
         let arguments = CommandArguments::default().with("anchor", selection.anchor.get().to_string()).with("head", selection.head.get().to_string());
-        self.run_action(EditorAction::Caret(CaretAction::SetSelection), &arguments, context)
+        self.run_action(EditorAction::Caret(action), &arguments, context)
+    }
+
+    /// Selects the column rectangle from `anchor` to `head`, each a line and a visual column, through the same action
+    /// automation runs (EDITOR-104).
+    fn select_column(&mut self, anchor: (LineIndex, usize), head: (LineIndex, usize), context: &mut Context<'_, Self>) -> Result<(), String> {
+        let one_based = |number: usize| number.saturating_add(1).to_string();
+        let arguments = CommandArguments::default()
+            .with("anchorLine", one_based(anchor.0.get()))
+            .with("anchorColumn", one_based(anchor.1))
+            .with("headLine", one_based(head.0.get()))
+            .with("headColumn", one_based(head.1));
+        self.run_action(EditorAction::Caret(CaretAction::ColumnRectangle), &arguments, context)
     }
 
     /// Selects what `select` picks in the model, such as the word or the line at the pointer.
     fn select_with(&mut self, context: &mut Context<'_, Self>, select: impl FnOnce(&mut rustide_editor::EditorModel)) -> Result<(), String> {
         select(self.model_mut()?);
+        self.restart_caret_blink(context);
         context.notify();
         Ok(())
     }

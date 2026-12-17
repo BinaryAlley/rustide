@@ -1,4 +1,4 @@
-//! Unit tests for the structure provider extension point.
+//! Unit tests for the language extension point.
 
 use std::{path::Path, sync::Arc};
 
@@ -7,8 +7,9 @@ use rustide_editor::{BraceStructureProvider, StructureProvider, StructureRegion}
 use rustide_text::TextSnapshot;
 
 use crate::{
-    register_structure_provider,
-    structure_providers::{is_brace_language, structure_provider_for},
+    LanguageSupport,
+    language_support::{has_slash_line_comments, is_brace_language, line_comment_for, structure_provider_for},
+    register_language,
 };
 
 /// A provider that finds no regions, to tell apart from the brace provider.
@@ -38,8 +39,18 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
     let context = TestAppContext::single();
     let before = context.read(|app| structure_provider_for(app, Path::new("a.cs")).is_some());
     context.update(|app| {
-        register_structure_provider(app, is_brace_language, Arc::new(BraceStructureProvider));
-        register_structure_provider(app, |path| path.extension().is_some_and(|extension| extension == "cs"), Arc::new(FakeStructureProvider));
+        register_language(
+            app,
+            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(BraceStructureProvider)), line_comment: Some("//") },
+        );
+        register_language(
+            app,
+            LanguageSupport {
+                can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                structure_provider: Some(Arc::new(FakeStructureProvider)),
+                line_comment: None,
+            },
+        );
     });
     let snapshot = TextSnapshot::new("a {\n}\n", rustide_text::TextVersion::default());
 
@@ -53,4 +64,23 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
     assert_eq!(csharp.map(|provider| provider.regions(&snapshot).len()), Some(0), "the later provider wins");
     assert_eq!(rust.map(|provider| provider.regions(&snapshot).len()), Some(1));
     assert!(text.is_none());
+}
+
+#[test]
+fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_marker() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| {
+        register_language(app, LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//") });
+        register_language(
+            app,
+            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(FakeStructureProvider)), line_comment: None },
+        );
+    });
+
+    // Act
+    let markers = context.read(|app| ["a.cs", "a.json", "a.txt"].map(|name| line_comment_for(app, Path::new(name))));
+
+    // Assert
+    assert_eq!(markers, [Some("//"), None, None], "EDITOR-110: JSON has no line comments");
 }

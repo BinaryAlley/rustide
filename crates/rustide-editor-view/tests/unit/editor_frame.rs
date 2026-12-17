@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use rustide_editor::{BraceStructureProvider, EditorModel, EditorSettings, Selection, StructureProvider, ZoomLevel};
+use rustide_editor::{BraceStructureProvider, DisplayRow, EditorModel, EditorSettings, Selection, Selections, StructureProvider, ZoomLevel};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
@@ -60,8 +60,8 @@ fn build_when_a_region_is_collapsed_should_skip_its_numbers_and_show_a_box() {
     let numbers: Vec<usize> = frame.rows.iter().map(|row| row.number).collect();
     assert_eq!(numbers, [1, 2, 3, 8, 9], "EDITOR-006");
     let header = frame.rows.get(2).expect("the header row is shown");
-    let collapsed_box = header.collapsed_box.expect("EDITOR-016: the collapsed row has a box");
-    assert!(collapsed_box.left > header.text_left);
+    let collapsed_box = header.collapsed_box.as_ref().expect("EDITOR-016: the collapsed row has a box");
+    assert!(collapsed_box.rectangle.left > header.text_left);
     assert!(frame.outlines.iter().any(|outline| outline.is_collapsed));
 }
 
@@ -81,7 +81,7 @@ fn build_when_nothing_is_selected_should_mark_the_caret_line_and_otherwise_fill_
     assert_eq!(selected.caret_line_top, None, "EDITOR-033");
     assert_eq!(selected.selection.len(), 3, "EDITOR-034: one fill per selected row");
     assert!(selected.selection.iter().all(|fill| fill.width > 0.0));
-    assert!(selected.caret.is_some());
+    assert_eq!(selected.carets.len(), 1, "EDITOR-031");
 }
 
 #[test]
@@ -151,4 +151,69 @@ fn build_when_guides_and_outlining_are_off_should_draw_neither() {
     // Assert
     assert_eq!(frame.guides, []);
     assert!(frame.outlines.is_empty(), "EDITOR-076");
+}
+
+#[test]
+fn build_when_a_method_has_a_multi_line_parameter_list_should_put_its_body_guide_at_the_method_column() {
+    // Arrange
+    let editor = model("class A\n{\n    void B(\n        int first,\n        int second)\n    {\n        Go();\n    }\n}\n");
+    let layout = geometry(&editor);
+
+    // Act
+    let frame = EditorFrame::build(&editor, &layout, viewport(0.0));
+
+    // Assert
+    let method_column = (layout.x_of_column(4.0, 0.0) + layout.character_width / 3.0).round();
+    let at_method_column = frame.guides.iter().filter(|guide| (guide.left - method_column).abs() < 0.5).count();
+    assert_eq!(at_method_column, 2, "EDITOR-021, EDITOR-022: the parameter list's guide and the body's guide: {:?}", frame.guides);
+}
+
+#[test]
+fn build_when_text_reaches_a_guide_column_should_leave_the_guide_out_on_that_row() {
+    // Arrange
+    let editor = model("void B()\n{\n    one();\n// note\n    two();\n}\n");
+    let layout = geometry(&editor);
+
+    // Act
+    let frame = EditorFrame::build(&editor, &layout, viewport(0.0));
+
+    // Assert
+    let comment_top = layout.y_of_row(DisplayRow::new(3), 0.0);
+    assert_eq!(frame.guides.len(), 2, "EDITOR-087: the guide stops above the comment and goes on below it: {:?}", frame.guides);
+    assert!(frame.guides.iter().all(|guide| guide.bottom <= comment_top || guide.top > comment_top));
+    assert!(frame.guides.iter().all(|guide| guide.pattern_top <= guide.top), "EDITOR-023: one dash pattern for the whole guide");
+}
+
+#[test]
+fn build_when_a_named_region_is_collapsed_should_show_its_name_in_the_box_alone() {
+    // Arrange
+    let mut editor = model("    #region Fields of the shelf\nint a;\n    #endregion\n#region\nint b;\n#endregion\n");
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+    editor.toggle_outlining_at_line(LineIndex::new(3));
+
+    // Act
+    let frame = EditorFrame::build(&editor, &geometry(&editor), viewport(0.0));
+
+    // Assert
+    let boxes: Vec<(&str, &str)> =
+        frame.rows.iter().filter_map(|row| row.collapsed_box.as_ref().map(|collapsed| (row.text.as_str(), collapsed.text.as_str()))).collect();
+    assert_eq!(boxes, [("", "Fields of the shelf"), ("", "#region")], "EDITOR-089");
+}
+
+#[test]
+fn build_when_there_are_several_carets_should_draw_each_caret_and_selection() {
+    // Arrange
+    let mut editor = model(TEXT);
+    let carets = [Selection::caret(ByteOffset::new(2)), Selection::new(ByteOffset::new(14), ByteOffset::new(18)), Selection::caret(ByteOffset::new(20))];
+    editor.set_selections(&Selections::from_selections(carets, 0));
+
+    // Act
+    let frame = EditorFrame::build(&editor, &geometry(&editor), viewport(0.0));
+
+    // Assert
+    assert_eq!(frame.carets.len(), 3, "EDITOR-096: every caret is drawn");
+    assert_eq!(frame.selection.len(), 1, "EDITOR-034: only the non-empty selection is filled");
+    let tops: Vec<f32> = frame.carets.iter().map(|(_, top)| *top).collect();
+    assert!(tops.first() < tops.get(1), "the first caret is on the first row");
+    assert_eq!(tops.get(1), tops.get(2), "two carets share the third row");
 }

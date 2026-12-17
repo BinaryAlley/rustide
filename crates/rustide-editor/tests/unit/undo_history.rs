@@ -3,7 +3,7 @@
 use rustide_text::{ByteOffset, TextEdit};
 
 use crate::{
-    Selection,
+    Selection, Selections,
     undo_history::{EditKind, UndoHistory, UndoStep},
 };
 
@@ -11,7 +11,12 @@ use crate::{
 fn typed(offset: usize) -> UndoStep {
     let at = ByteOffset::new(offset);
     let next = ByteOffset::new(offset + 1);
-    UndoStep { edits: vec![TextEdit::insert(at, "x")], inverse: vec![TextEdit::delete(at..next)], before: Selection::caret(at), after: Selection::caret(next) }
+    UndoStep {
+        edits: vec![TextEdit::insert(at, "x")],
+        inverse: vec![TextEdit::delete(at..next)],
+        before: Selections::new(Selection::caret(at)),
+        after: Selections::new(Selection::caret(next)),
+    }
 }
 
 #[test]
@@ -31,7 +36,7 @@ fn record_when_typing_follows_typing_should_join_one_entry_until_merging_breaks(
     assert_eq!(newest.map(|entry| entry.steps.len()), Some(1));
     assert_eq!(
         older.map(|entry| (entry.steps.len(), entry.before, entry.after)),
-        Some((2, Selection::caret(ByteOffset::new(0)), Selection::caret(ByteOffset::new(2))))
+        Some((2, Selections::new(Selection::caret(ByteOffset::new(0))), Selections::new(Selection::caret(ByteOffset::new(2)))))
     );
     assert!(!history.can_undo() && history.can_redo());
 }

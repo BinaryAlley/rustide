@@ -138,3 +138,71 @@ fn regions_when_called_should_order_them_by_where_they_start() {
     assert!(regions.windows(2).all(|pair| pair.first() <= pair.last()), "{regions:?}");
     assert_eq!(regions.first().map(|region| region.header_line(&snapshot)), Some(LineIndex::new(0)));
 }
+
+#[test]
+fn regions_when_a_declaration_spans_lines_should_start_its_guides_on_the_declaration_first_line() {
+    // Arrange
+    let text = "class A\n{\n    [Test]\n    public void Run(\n        int first,\n        int second)\n    {\n        Go();\n    }\n}\n";
+    let snapshot = TextSnapshot::new(text, TextVersion::default());
+
+    // Act
+    let regions = BraceStructureProvider.regions(&snapshot);
+
+    // Assert
+    let starts: Vec<(StructureKind, usize, usize)> =
+        regions.iter().map(|region| (region.kind, region.header_line(&snapshot).get(), region.start_line(&snapshot).get())).collect();
+    assert!(starts.contains(&(StructureKind::Block, 5, 3)), "EDITOR-013, EDITOR-021: glyph on the last line, guide from the name's line: {starts:?}");
+    assert!(starts.contains(&(StructureKind::List, 3, 3)), "EDITOR-021: {starts:?}");
+    assert!(!starts.iter().any(|(kind, _, _)| *kind == StructureKind::Statement), "a parameter list before a body is no statement");
+}
+
+#[test]
+fn regions_when_a_statement_spans_lines_by_its_arguments_should_make_a_collapsible_statement() {
+    // Arrange
+    let text = "var made =\n    Make(\n        first,\n        second);\nCall(a,\n    b)\n    .Then();\n";
+
+    // Act
+    let statements = lines_of(text, StructureKind::Statement);
+
+    // Assert
+    assert_eq!(statements, [(0, 1, 3)], "EDITOR-088: from the statement's first line through its end");
+}
+
+#[test]
+fn regions_when_a_statement_has_a_single_statement_body_should_give_no_region() {
+    // Arrange
+    let text = "if (ready)\n    Go();\nwhile (busy)\n    Wait();\n";
+    let snapshot = TextSnapshot::new(text, TextVersion::default());
+
+    // Act
+    let regions = BraceStructureProvider.regions(&snapshot);
+
+    // Assert
+    assert_eq!(regions, [], "EDITOR-086");
+}
+
+#[test]
+fn regions_when_preprocessor_blocks_are_present_should_pair_region_and_if_directives() {
+    // Arrange
+    let text = "#region Fields {\nint a;\n  #if DEBUG\nint b;\n  #endif\n#endregion\n#endif\n#region Open\n#pragma warning disable\n";
+
+    // Act
+    let directives = lines_of(text, StructureKind::Directive);
+
+    // Assert
+    assert_eq!(directives, [(0, 0, 5), (2, 2, 4)], "EDITOR-089 to EDITOR-091");
+    assert_eq!(region_lines(text), [], "a brace in a directive's text is not a block");
+}
+
+#[test]
+fn regions_when_a_line_starts_with_a_rust_attribute_should_keep_its_list() {
+    // Arrange
+    let text = "#[cfg(any(\n    test,\n    unix))]\nfn run() {}\n";
+
+    // Act
+    let lists = lines_of(text, StructureKind::List);
+
+    // Assert
+    assert_eq!(lists, [(0, 0, 2), (0, 0, 2)], "a # before a bracket starts no directive");
+    assert_eq!(lines_of(text, StructureKind::Directive), []);
+}
