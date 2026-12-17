@@ -1,8 +1,10 @@
 # Dark theme
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
-Sources: operator-provided captures of the product (not kept in the repository)
+Observer: agent session, 2026-12-17; code coloring values (THEMEDARK-066 to THEMEDARK-091) by an agent session,
+2026-12-18, in Visual Studio 2022 Community (version not recorded), Windows, Dark theme, on our own sample files
+Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
+files (not kept in the repository)
 
 ## Summary
 
@@ -161,12 +163,67 @@ so their true colors may be slightly brighter.
   file type glyph green, brightest #84DC84; highlighted row fill the tab color (THEMEDARK-037) with a black name.
 - **THEMEDARK-065** — A tab strip button while its menu or list is open (pressed): fill #FAFAFA, glyph #000000.
 
+### Code coloring
+
+The colors the text editor gives each kind of code text ([../editor/syntax-coloring.md](../editor/syntax-coloring.md)).
+Each requirement is one color; where it names several kinds, each kind is still its own token in the theme file, so
+another theme can tell them apart, and in the Dark theme they share the value. All values are on the code editor
+surface (THEMEDARK-046, #1E1E1E).
+
+How measured: the editor was zoomed to 200%, so glyph strokes are two or more pixels wide. For each token of our own
+sample files a script took every pixel inside the token's character cells, dropped those close to the background, and
+reported the most common remaining color, which is the solid inside of the strokes; the antialiased edges vary pixel
+by pixel and never win. Each value below was the most common color in the tokens of that kind, across many tokens
+(apart from a few small tokens crossed by the caret line's border).
+Keywords, the member access dot, braces, semicolons, commas and the assignment sign were measured again at 400%, with
+the same results. These values are exact, unlike the brightest-pixel values of THEMEDARK-050 and THEMEDARK-057.
+
+- **THEMEDARK-066** — Keyword: #569CD6.
+- **THEMEDARK-067** — Control keyword (branching, looping, jumping, exception handling, `await`, `yield`): #D8A0DF.
+- **THEMEDARK-068** — Operator (including the member access dot, `=>`, `?.`, `??`, `::`, and the `?` and `*` of
+  nullable and pointer types): #B4B4B4.
+- **THEMEDARK-069** — Punctuation (`;`, `,`, parentheses, brackets, braces, `:` and the angle brackets of type
+  arguments): #DCDCDC.
+- **THEMEDARK-070** — Plain code text, for text that no other kind covers (names that do not resolve, and the
+  free text of preprocessor directives such as symbols, warning codes, region names and messages): #DCDCDC, the same
+  value as THEMEDARK-069. This is the exact value of THEMEDARK-050's "editor text without coloring", which was a
+  brightest-pixel sample at 90% zoom.
+- **THEMEDARK-071** — Names that have no color of their own in the Dark theme, each its own token: namespace name,
+  field name, property name, event name, constant name, enum member name, label name, query range variable name and
+  tuple element name: #DCDCDC, the same value as THEMEDARK-069.
+- **THEMEDARK-072** — Number: #B5CEA8.
+- **THEMEDARK-073** — String (also character literals and the format specifier in an interpolation hole): #D69D85.
+- **THEMEDARK-074** — String escape: #FFD68F.
+- **THEMEDARK-075** — Comment: #57A64A.
+- **THEMEDARK-076** — Documentation comment (the `///` marker, tag delimiters and names, text, entity references and
+  XML comments inside it): #608B4E.
+- **THEMEDARK-077** — Documentation comment attribute (attribute name, its quotes, and a value that names no symbol):
+  #C8C8C8.
+- **THEMEDARK-078** — Documentation comment CDATA content: #E9D585.
+- **THEMEDARK-079** — Preprocessor keyword (the `#`, the directive's name and its keyword arguments): #9B9B9B.
+- **THEMEDARK-080** — Inactive code (lines excluded by conditional compilation): #9B9B9B, the same value as
+  THEMEDARK-079.
+- **THEMEDARK-081** — Class name, record class name and delegate name, each its own token: #4EC9B0.
+- **THEMEDARK-082** — Struct name and record struct name, each its own token: #86C691.
+- **THEMEDARK-083** — Interface name, enum name and type parameter name, each its own token: #B8D7A3.
+- **THEMEDARK-084** — Method name, extension method name and user-defined operator use, each its own token: #DCDCAA.
+- **THEMEDARK-085** — Local name and parameter name, each its own token: #9CDCFE.
+- **THEMEDARK-086** — Link (a URL in a comment, documentation comment or string): text and its underline #569CD6, the
+  same value as THEMEDARK-066.
+- **THEMEDARK-087** — Raw string indentation guide: #5B5B5B.
+- **THEMEDARK-088** — Regular expression anchors and quantifiers: #F979AE.
+- **THEMEDARK-089** — Regular expression character classes and escapes: #2EABFE.
+- **THEMEDARK-090** — Regular expression groups (parentheses and group names): #05C3BA.
+- **THEMEDARK-091** — JSON property name: #DCDCAA, the same value as THEMEDARK-084.
+
 ## Measurements
 
 | Item | Value | How measured |
 |---|---|---|
 | All colors above | as listed | single-pixel samples of the operator's PNG captures |
 | Capital letter height, menu and tree text | 9 px | glyph rows; suggests a 9-point UI font at 100% scaling, unconfirmed |
+| Code coloring, THEMEDARK-066 to THEMEDARK-091 | as listed | most common color inside each token's glyphs at 200% zoom, our own captures; spot checks at 400% |
+| Selection fill behind colored code | #264F78, as THEMEDARK-056 | same method, our own capture of a selection over colored code |
 
 ## Edge cases
 
@@ -175,7 +232,7 @@ so their true colors may be slightly brighter.
 ## Out of scope
 
 - Light, Blue and Blue (extra contrast) themes, and high-contrast modes (backlog).
-- Syntax highlighting colors.
+- Code coloring for languages other than C#.
 
 ## Open questions
 
