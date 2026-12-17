@@ -1,0 +1,67 @@
+//! The [`HostLaunchOptions`] type.
+
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// The environment variables a launched language host must not inherit: they would point it at another .NET or
+/// MSBuild than the one the solution's own folder chooses.
+const VARIABLES_NOT_INHERITED: [&str; 6] =
+    ["DOTNET_ROOT", "DOTNET_MULTILEVEL_LOOKUP", "MSBUILD_EXE_PATH", "MSBuildExtensionsPath", "MSBuildSDKsPath", "MSBUILDNOINPROCNODE"];
+
+/// How to start the language host: which `dotnet` runs it, and where its assembly is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostLaunchOptions {
+    /// The `dotnet` program that runs the host.
+    dotnet_path: PathBuf,
+    /// The host's assembly, `Rustide.Host.dll`.
+    host_assembly_path: PathBuf,
+}
+
+impl HostLaunchOptions {
+    /// Creates options that run `host_assembly_path` with `dotnet_path`.
+    pub const fn new(dotnet_path: PathBuf, host_assembly_path: PathBuf) -> Self {
+        Self { dotnet_path, host_assembly_path }
+    }
+
+    /// Returns the options for this process: `dotnet` from `RUSTIDE_DOTNET` or else the `PATH`, and the host assembly
+    /// from `RUSTIDE_HOST_PATH` or else `host/Rustide.Host.dll` next to the running program.
+    pub fn from_environment() -> Self {
+        let dotnet_path = env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from);
+        let host_assembly_path = env::var_os("RUSTIDE_HOST_PATH").map_or_else(
+            || {
+                let program_folder = env::current_exe().ok().and_then(|program| program.parent().map(Path::to_path_buf)).unwrap_or_default();
+                program_folder.join("host").join("Rustide.Host.dll")
+            },
+            PathBuf::from,
+        );
+        Self { dotnet_path, host_assembly_path }
+    }
+
+    /// Returns the `dotnet` program that runs the host.
+    pub fn dotnet_path(&self) -> &Path {
+        &self.dotnet_path
+    }
+
+    /// Returns the host's assembly.
+    pub fn host_assembly_path(&self) -> &Path {
+        &self.host_assembly_path
+    }
+
+    /// Returns the command that starts the host, with its standard streams piped, ready to spawn.
+    pub(crate) fn command(&self) -> Command {
+        let mut command = Command::new(&self.dotnet_path);
+        command.arg(&self.host_assembly_path).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        for variable in VARIABLES_NOT_INHERITED {
+            command.env_remove(variable);
+        }
+        rustide_platform::hide_console_window(&mut command);
+        command
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/host_launch_options.rs"]
+mod tests;

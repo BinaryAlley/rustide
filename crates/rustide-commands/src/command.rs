@@ -1,0 +1,86 @@
+//! The [`Command`] type.
+
+use crate::{CommandArguments, CommandAvailability, CommandError, CommandId, CommandParameter};
+
+/// A user action that menus, toolbars and keybindings can run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Command {
+    /// The command's stable identifier.
+    pub id: CommandId,
+    /// The label menus show, such as `Project/Solution...`.
+    pub label: &'static str,
+    /// The keyboard shortcut menus show next to the label, such as `Ctrl+Shift+O`. It is also the key binding that
+    /// runs the command (see [`crate::shortcut_keystrokes`]).
+    pub shortcut: Option<&'static str>,
+    /// Where the shortcut works: `None` everywhere, or the key context of the view that must hold the focus, such as
+    /// `SolutionExplorer`.
+    pub shortcut_context: Option<&'static str>,
+    /// The inputs the command takes when an agent or a test runs it. A user gives them by where they click.
+    pub parameters: &'static [CommandParameter],
+    /// The name of the icon menus show next to the label, such as `folder-open`.
+    pub icon: Option<&'static str>,
+    /// Whether the command does something yet.
+    pub availability: CommandAvailability,
+}
+
+impl Command {
+    /// Creates an available command with no shortcut and no icon.
+    pub const fn new(id: CommandId, label: &'static str) -> Self {
+        Self { id, label, shortcut: None, shortcut_context: None, parameters: &[], icon: None, availability: CommandAvailability::Available }
+    }
+
+    /// Returns the command with the keyboard shortcut `shortcut`.
+    #[must_use]
+    pub const fn with_shortcut(mut self, shortcut: &'static str) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// Returns the command whose shortcut works only while a view with the key context `context` holds the focus.
+    #[must_use]
+    pub const fn with_shortcut_context(mut self, context: &'static str) -> Self {
+        self.shortcut_context = Some(context);
+        self
+    }
+
+    /// Returns the command taking `parameters`.
+    #[must_use]
+    pub const fn with_parameters(mut self, parameters: &'static [CommandParameter]) -> Self {
+        self.parameters = parameters;
+        self
+    }
+
+    /// Checks that `arguments` give every required parameter and nothing the command does not take.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::UnknownArgument`] for an argument no parameter names, and
+    /// [`CommandError::MissingArgument`] for a required parameter without an argument.
+    pub fn check_arguments(&self, arguments: &CommandArguments) -> Result<(), CommandError> {
+        if let Some(name) = arguments.names().find(|name| !self.parameters.iter().any(|parameter| parameter.name == *name)) {
+            return Err(CommandError::UnknownArgument { id: self.id, name: name.to_owned() });
+        }
+        match self.parameters.iter().find(|parameter| parameter.is_required && arguments.get(parameter.name).is_none()) {
+            Some(parameter) => Err(CommandError::MissingArgument { id: self.id, name: parameter.name }),
+            None => Ok(()),
+        }
+    }
+
+    /// Returns the command with the icon named `icon`.
+    #[must_use]
+    pub const fn with_icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Returns the command marked as not implemented yet.
+    #[must_use]
+    pub const fn not_implemented(mut self) -> Self {
+        self.availability = CommandAvailability::NotImplemented;
+        self
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/command.rs"]
+mod tests;

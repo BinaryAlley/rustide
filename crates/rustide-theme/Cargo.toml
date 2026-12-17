@@ -1,0 +1,16 @@
+[package]
+name = "rustide-theme"
+description = "Theme tokens: the colors, sizes and fonts every part of the user interface takes its look from."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

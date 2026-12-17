@@ -1,0 +1,181 @@
+//! Building a project's part of the [`SolutionTree`] from its MSBuild evaluation.
+
+use std::{
+    collections::BTreeMap,
+    path::{Component, Path, PathBuf},
+};
+
+use rustide_host_protocol::{EvaluatedProject, ProjectItem};
+
+use crate::{DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree, file_nesting::nest_files, solution_file::file_stem_text};
+
+/// The name of a web project's web root folder.
+const WEB_ROOT_FOLDER: &str = "wwwroot";
+
+/// Adds the contents of the project at `project_path` under its node `project_node`: the Dependencies node, the
+/// properties folder, the web root folder, then the other folders and the files.
+pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project_path: &Path, project: &EvaluatedProject) {
+    let project_folder = project_path.parent().unwrap_or_else(|| Path::new(""));
+    let mut root = FolderContents::default();
+    for item in &project.items {
+        root.add_item(project_folder, item);
+    }
+    if project.is_sdk_style {
+        add_dependencies(tree, project_node, project_key, project);
+    }
+    if let Some(properties_folder) = project.properties_folder.as_deref()
+        && let Some((name, path, contents)) = root.take_folder(properties_folder)
+    {
+        let node = tree.add_child(project_node, project_key.child(&name), NodeKind::PropertiesFolder, name.clone(), Some(path));
+        add_folder_contents(tree, node, &project_key.child(&name), &contents);
+    }
+    if project.is_web_project
+        && let Some((name, path, contents)) = root.take_folder(WEB_ROOT_FOLDER)
+    {
+        let node = tree.add_child(project_node, project_key.child(&name), NodeKind::WebRootFolder, name.clone(), Some(path));
+        add_folder_contents(tree, node, &project_key.child(&name), &contents);
+    }
+    add_folder_contents(tree, project_node, project_key, &root);
+}
+
+/// Adds the Dependencies node and its non-empty groups.
+fn add_dependencies(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project: &EvaluatedProject) {
+    let dependencies_key = project_key.child("|dependencies");
+    let dependencies_node = tree.add_child(project_node, dependencies_key.clone(), NodeKind::Dependencies, "Dependencies".to_owned(), None);
+    let groups = [
+        (DependencyGroupKind::Analyzers, project.analyzers.iter().map(|path| file_stem_text(Path::new(path))).collect::<Vec<_>>()),
+        (DependencyGroupKind::Frameworks, project.framework_references.clone()),
+        (
+            DependencyGroupKind::Packages,
+            project
+                .package_references
+                .iter()
+                .map(|package| package.version.as_ref().map_or_else(|| package.name.clone(), |version| format!("{} ({version})", package.name)))
+                .collect(),
+        ),
+        (DependencyGroupKind::Projects, project.project_references.iter().map(|path| file_stem_text(Path::new(path))).collect()),
+    ];
+    for (group_kind, mut names) in groups {
+        if names.is_empty() {
+            continue;
+        }
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup();
+        let group_key = dependencies_key.child(group_kind.label());
+        let group_node = tree.add_child(dependencies_node, group_key.clone(), NodeKind::DependencyGroup(group_kind), group_kind.label().to_owned(), None);
+        for name in names {
+            tree.add_child(group_node, group_key.child(&name), NodeKind::Dependency(group_kind), name, None);
+        }
+    }
+}
+
+/// Adds the folders, then the files, of `contents` under `parent`, each group sorted by name ignoring case.
+fn add_folder_contents(tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, contents: &FolderContents) {
+    for (name, path, folder) in contents.folders.values() {
+        let key = parent_key.child(name);
+        let node = tree.add_child(parent, key.clone(), NodeKind::Folder, name.clone(), Some(path.clone()));
+        add_folder_contents(tree, node, &key, folder);
+    }
+    let nesting_input: Vec<(&str, Option<&str>)> = contents.files.iter().map(|file| (file.name.as_str(), file.dependent_upon.as_deref())).collect();
+    let parents = nest_files(&nesting_input);
+    add_files(tree, parent, parent_key, contents, &parents, None);
+}
+
+/// Adds the files whose nesting parent is `nesting_parent`, and recursively the files nested under each of them.
+fn add_files(
+    tree: &mut SolutionTree,
+    parent: NodeId,
+    parent_key: &NodeKey,
+    contents: &FolderContents,
+    parents: &[Option<usize>],
+    nesting_parent: Option<usize>,
+) {
+    let mut indices: Vec<usize> = (0..contents.files.len()).filter(|index| parents.get(*index).copied().flatten() == nesting_parent).collect();
+    indices.sort_by_key(|index| contents.files.get(*index).map(|file| file.name.to_lowercase()));
+    for index in indices {
+        let Some(file) = contents.files.get(index) else {
+            continue;
+        };
+        let key = parent_key.child(&file.name);
+        let node = tree.add_child(parent, key.clone(), NodeKind::File(FileKind::of_path(&file.path)), file.name.clone(), Some(file.path.clone()));
+        add_files(tree, node, &key, contents, parents, Some(index));
+    }
+}
+
+/// The folders and files of one folder of a project, as its items place them.
+#[derive(Debug, Default)]
+struct FolderContents {
+    /// The subfolders, by lower-case name, with their display name and path.
+    folders: BTreeMap<String, (String, PathBuf, Self)>,
+    /// The files directly in this folder.
+    files: Vec<ProjectFile>,
+}
+
+/// A file of a project, as one item gives it.
+#[derive(Debug)]
+struct ProjectFile {
+    /// The file name shown.
+    name: String,
+    /// The file's path on disk.
+    path: PathBuf,
+    /// The file it nests under, from the `DependentUpon` metadata.
+    dependent_upon: Option<String>,
+}
+
+impl FolderContents {
+    /// Places `item` where it shows in the project: at its `Link` path, or at its path relative to `project_folder`, or
+    /// at the top by its file name when it lies outside the project folder.
+    fn add_item(&mut self, project_folder: &Path, item: &ProjectItem) {
+        let path = normalize(Path::new(&item.path));
+        let shown_path = item.link.as_ref().map_or_else(
+            || path.strip_prefix(project_folder).map_or_else(|_| PathBuf::from(path.file_name().unwrap_or_default()), Path::to_path_buf),
+            PathBuf::from,
+        );
+        let segments: Vec<String> = shown_path
+            .to_string_lossy()
+            .split(['\\', '/'])
+            .map(str::to_owned)
+            .filter(|segment| !segment.is_empty() && Path::new(segment).components().all(|component| matches!(component, Component::Normal(_))))
+            .collect();
+        let is_folder = item.item_type == "Folder";
+        let (folder_segments, file_name) =
+            if is_folder { (segments.as_slice(), None) } else { segments.split_last().map_or((&[][..], None), |(last, rest)| (rest, Some(last))) };
+        let mut folder = self;
+        let mut folder_path = project_folder.to_path_buf();
+        for segment in folder_segments {
+            folder_path.push(segment);
+            let entry = folder.folders.entry(segment.to_lowercase()).or_insert_with(|| (segment.clone(), folder_path.clone(), Self::default()));
+            folder = &mut entry.2;
+        }
+        if let Some(name) = file_name
+            && !folder.files.iter().any(|file| file.name.eq_ignore_ascii_case(name))
+        {
+            folder.files.push(ProjectFile { name: name.clone(), path, dependent_upon: item.dependent_upon.clone() });
+        }
+    }
+
+    /// Removes the top-level folder `name`, matched ignoring case, and returns its display name, path and contents.
+    fn take_folder(&mut self, name: &str) -> Option<(String, PathBuf, Self)> {
+        self.folders.remove(&name.trim_matches(['\\', '/']).to_lowercase())
+    }
+}
+
+/// Returns `path` with `.` segments removed and each `..` segment applied to the segment before it, without touching
+/// the disk.
+fn normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component),
+        }
+    }
+    normalized
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/project_tree_builder.rs"]
+mod tests;

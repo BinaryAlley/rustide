@@ -1,0 +1,3 @@
+//! Integration tests for the public API of `rustide-host-protocol`.
+
+mod hostile_input;

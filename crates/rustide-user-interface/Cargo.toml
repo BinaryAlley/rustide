@@ -1,0 +1,31 @@
+[package]
+name = "rustide-user-interface"
+description = "The gpui shell: the main window, menus, tool window frames, the tree view and the services features build on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+rustide-commands.workspace = true
+rustide-theme.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-channel.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

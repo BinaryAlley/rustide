@@ -1,0 +1,25 @@
+//! The command registry: every user action as a command with a stable id, and the menus that run them.
+
+mod command;
+mod command_arguments;
+mod command_availability;
+mod command_id;
+mod command_outcome;
+mod command_parameter;
+mod command_registry;
+mod error;
+mod menu_item;
+mod parameter_kind;
+mod shortcut_keystrokes;
+
+pub use command::Command;
+pub use command_arguments::CommandArguments;
+pub use command_availability::CommandAvailability;
+pub use command_id::CommandId;
+pub use command_outcome::CommandOutcome;
+pub use command_parameter::CommandParameter;
+pub use command_registry::CommandRegistry;
+pub use error::CommandError;
+pub use menu_item::MenuItem;
+pub use parameter_kind::ParameterKind;
+pub use shortcut_keystrokes::shortcut_keystrokes;

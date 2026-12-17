@@ -1,0 +1,173 @@
+//! Integration tests for [`SolutionExplorer`], drawn in a headless window with a loaded solution.
+
+use std::{fs, path::PathBuf};
+
+use gpui::{AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, point, px};
+use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOutcome};
+use rustide_solution_explorer::SolutionExplorer;
+use rustide_testkit::Override;
+use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry, StatusMessage};
+use rustide_workspace::{
+    HostLaunchOptions,
+    fixtures::{SolutionFileFixture, SolutionFileOverrides},
+};
+
+/// Returns a service that has loaded the solution at `path`.
+fn loaded_service(context: &mut TestAppContext, path: PathBuf) -> Entity<SolutionService> {
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+    let (signal, done) = async_channel::bounded::<()>(1);
+    let subscription = context.update(|app| {
+        app.observe(&service, move |service, app| {
+            if service.read(app).tree().is_some() && !service.read(app).is_loading() {
+                signal.close();
+            }
+        })
+    });
+    service.update(context, |service, service_context| service.open(path, service_context));
+    context.executor().allow_parking();
+    let outcome = context.foreground_executor().block_test(done.recv());
+    assert!(matches!(outcome, Err(async_channel::RecvError)), "the signal is only ever closed");
+    drop(subscription);
+    service
+}
+
+/// Returns the vertical middle of tree row `index`, in the window, for the explorer at the window's top.
+fn row_middle(index: u16) -> gpui::Pixels {
+    let toolbar = 31.0;
+    let search = 21.0;
+    let gap = 2.0;
+    px(toolbar + search + gap + f32::from(index).mul_add(19.0, 9.5))
+}
+
+#[test]
+fn create_when_called_should_register_its_commands_once() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("dotnet"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+
+    // Act
+    let first = context.update(|app| SolutionExplorer::create(&service, app).map(|_| ()));
+    let second = context.update(|app| SolutionExplorer::create(&service, app).map(|_| ()));
+
+    // Assert
+    assert_eq!(first, Ok(()));
+    assert!(second.is_err());
+    let collapse_all = context.read(|app| CommandDispatcher::command(app, CommandId::new("solution-explorer.collapse-all")));
+    assert_eq!(collapse_all.map(|command| command.availability), Some(CommandAvailability::Available));
+}
+
+#[test]
+fn render_when_rows_are_toggled_and_right_clicked_should_expand_collapse_and_open_menus() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Sample.slnx");
+    fs::write(&path, "<Solution><Folder Name=\"/docs/\"><File Path=\"readme.md\" /></Folder><Folder Name=\"/src/\" /></Solution>")
+        .expect("the solution file can be written");
+    let service = loaded_service(&mut context, path);
+    let explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let (_root, window) = context.add_window_view(|_, _| ExplorerHost(explorer.clone()));
+    window.run_until_parked();
+    let description = |visual: &mut gpui::VisualTestContext| visual.update(|_, app| format!("{:?}", explorer.read(app)));
+
+    // Act
+    window.simulate_click(point(px(28.0), row_middle(1)), Modifiers::none());
+    window.run_until_parked();
+    let expanded = description(window);
+    window.simulate_mouse_down(point(px(60.0), row_middle(2)), MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    let with_menu = description(window);
+    window.update(|_, app| {
+        CommandDispatcher::run(CommandId::new("solution-explorer.copy-full-path"), &CommandArguments::default(), app);
+        CommandDispatcher::run(CommandId::new("solution-explorer.collapse-all-descendants"), &CommandArguments::default(), app);
+        CommandDispatcher::run(CommandId::new("solution-explorer.collapse-all"), &CommandArguments::default(), app);
+        CommandDispatcher::run(CommandId::new("solution-explorer.properties"), &CommandArguments::default(), app);
+    });
+    window.run_until_parked();
+
+    // Assert
+    assert!(expanded.contains("depth: 2"), "explorer: {expanded}");
+    assert!(with_menu.contains("context_menu: Some"), "explorer: {with_menu}");
+    assert_eq!(window.update(|_, app| StatusMessage::text(app)).as_ref(), "Properties is not available in Rustide yet.");
+    assert!(!description(window).contains("depth: 2"));
+}
+
+/// A window root that shows the explorer, as the main window's frame would.
+struct ExplorerHost(Entity<SolutionExplorer>);
+
+impl gpui::Render for ExplorerHost {
+    fn render(&mut self, _window: &mut gpui::Window, _context: &mut gpui::Context<'_, Self>) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        gpui::div().size_full().child(self.0.clone())
+    }
+}
+
+/// Returns the key of the visible row whose text is `text` in the Solution Explorer's state `state`.
+fn row_key(state: &serde_json::Value, text: &str) -> Option<String> {
+    state.get("rows")?.as_array()?.iter().find(|row| row.get("text").and_then(serde_json::Value::as_str) == Some(text))?.get("key")?.as_str().map(str::to_owned)
+}
+
+#[test]
+fn run_when_node_commands_are_run_should_change_the_tree_and_its_state() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create_with(SolutionFileOverrides {
+        solution_folders: Override::Fixed(vec![("docs".to_owned(), vec!["readme.md".to_owned()]), ("tools".to_owned(), vec!["notes.md".to_owned()])]),
+        ..SolutionFileOverrides::default()
+    });
+    let service = loaded_service(&mut context, solution_file.path().to_path_buf());
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let read_state = |test_context: &TestAppContext| test_context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+    let run = |test_context: &TestAppContext, id: &'static str, node: &str| {
+        test_context.update(|app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default().with("node", node), app))
+    };
+    let docs = row_key(&read_state(&context), "docs").unwrap_or_default();
+
+    // Act
+    let expanded = run(&context, "solution-explorer.expand-node", &docs);
+    let after_expand = read_state(&context);
+    let readme = row_key(&after_expand, "readme.md").unwrap_or_default();
+    let collapsed = run(&context, "solution-explorer.collapse-node", &docs);
+    let after_collapse = read_state(&context);
+    let selected = run(&context, "solution-explorer.select-node", &readme);
+    let after_select = read_state(&context);
+    let leaf_expanded = run(&context, "solution-explorer.expand-node", &readme);
+    let unknown = run(&context, "solution-explorer.select-node", "no/such/node");
+
+    // Assert
+    assert_eq!(expanded, CommandOutcome::Completed);
+    assert_ne!(readme, "");
+    assert_eq!(collapsed, CommandOutcome::Completed);
+    assert_eq!(row_key(&after_collapse, "readme.md"), None);
+    assert_eq!(selected, CommandOutcome::Completed);
+    assert_eq!(after_select.get("selectedNode").and_then(serde_json::Value::as_str), Some(readme.as_str()));
+    assert!(
+        after_select
+            .get("contextMenu")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|rows| rows.iter().any(|row| row.get("command") == Some(&serde_json::json!("solution-explorer.copy-full-path"))))
+    );
+    assert!(matches!(leaf_expanded, CommandOutcome::Failed { .. }));
+    assert!(matches!(unknown, CommandOutcome::Failed { message } if message.contains("no/such/node")));
+}
+
+#[test]
+fn state_when_no_solution_is_open_should_have_no_rows() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("dotnet"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+
+    // Act
+    let state = context.read(|app| StateRegistry::read(app, "solution-explorer.tree"));
+    let selected =
+        context.update(|app| CommandDispatcher::run(CommandId::new("solution-explorer.select-node"), &CommandArguments::default().with("node", "any"), app));
+
+    // Assert
+    assert_eq!(state, Some(serde_json::json!({ "rows": [], "selectedNode": null, "contextMenu": null, "isContextMenuOpen": false })));
+    assert!(matches!(selected, CommandOutcome::Failed { .. }));
+}

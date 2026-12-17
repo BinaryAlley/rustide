@@ -1,0 +1,45 @@
+[package]
+name = "rustide"
+description = "The Rustide desktop app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[lib]
+name = "rustide"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rustide"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+rustide-automation.workspace = true
+rustide-solution-explorer.workspace = true
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-channel.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+rustide-automation = { workspace = true, features = ["fixtures"] }
+rustide-testkit.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

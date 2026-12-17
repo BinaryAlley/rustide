@@ -1,0 +1,194 @@
+//! Drawing a tool window group: its title bar, content and tab strip (DOCK-001 to DOCK-010, DOCK-018), the same
+//! docked, slid out or floating.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+};
+use rustide_commands::{CommandArguments, CommandId};
+use rustide_theme::Theme;
+
+use crate::{
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, POSITION_MENU, SHOW_TOOL_WINDOW, ToolWindowGroup,
+    ToolWindowId, TooltipView, dot_grip, icon, to_color,
+};
+
+/// The width of the title bar buttons of a tool window.
+const TITLE_BUTTON_WIDTH: f32 = 16.0;
+
+/// What a press on a title bar does beyond the shell's own handling: the dock area starts a drag from it.
+pub(crate) type TitlePress = Rc<dyn Fn(ToolWindowId, &MouseDownEvent, &mut Window, &mut App)>;
+
+/// Where a group frame is drawn, which decides its title bar buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FramePlace {
+    /// Docked in the dock area: position menu, pin, close (DOCK-002).
+    Docked,
+    /// Slid out from an auto-hide tab: the same buttons, the pin lying down (DOCK-034).
+    SlidOut,
+    /// In its own window: position menu, maximize, close; the title bar moves the window (DOCK-010).
+    Floating,
+}
+
+/// Runs `command` for the tool window `id`, as a click on one of its controls does.
+pub(crate) fn run_for(command: CommandId, id: ToolWindowId, app: &mut App) {
+    let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("toolWindow", id.as_str()), app);
+    tracing::debug!(%command, %id, ?outcome, "tool window control used");
+}
+
+/// Returns the window position menu of `id` (DOCK-021): what does not apply where the window is, is disabled.
+pub(crate) fn position_menu_items(service: &DockingService, id: ToolWindowId) -> Vec<rustide_commands::MenuItem> {
+    use rustide_commands::MenuItem;
+    let is_floating = service.layout().is_floating(id);
+    let enabled_when = |is_enabled: bool, command: CommandId| if is_enabled { MenuItem::Command(command) } else { MenuItem::DisabledCommand(command) };
+    vec![
+        enabled_when(!is_floating, FLOAT),
+        enabled_when(is_floating, DOCK),
+        MenuItem::Command(crate::DOCK_AS_TABBED_DOCUMENT),
+        enabled_when(!is_floating, AUTO_HIDE),
+        MenuItem::Command(CLOSE_TOOL_WINDOW),
+    ]
+}
+
+/// Returns the frame of `group`, or `None` when none of its windows is open or registered.
+pub(crate) fn render_group_frame(
+    group: &ToolWindowGroup,
+    docking: &Entity<DockingService>,
+    place: FramePlace,
+    on_title_press: Option<TitlePress>,
+    window: &mut Window,
+    app: &mut App,
+) -> Option<AnyElement> {
+    let service = docking.read(app);
+    let shown = service.layout().shown_window(group)?;
+    let entry = service.tool_window(shown)?.entry.clone();
+    let open_windows = service.layout().open_windows(group);
+    let titles: Vec<(ToolWindowId, gpui::SharedString)> =
+        open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.title().clone()))).collect();
+    let theme = crate::ActiveTheme::of(app);
+    let colors = &theme.colors;
+    let is_active = entry.focus_handle().contains_focused(window, app);
+    let active_docking = docking.clone();
+    let frame = div()
+        .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
+        .flex()
+        .flex_col()
+        .size_full()
+        .border_1()
+        .border_color(to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border }))
+        .bg(to_color(colors.tool_window_background))
+        .on_mouse_down(MouseButton::Left, move |_, _, mouse_app| {
+            active_docking.update(mouse_app, |docking_service, context| docking_service.set_active(shown, context));
+        })
+        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window))
+        .child(div().flex_1().min_h_0().child(entry.view().clone()))
+        .when(titles.len() > 1, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
+    Some(frame.into_any_element())
+}
+
+/// What a title bar shows.
+struct TitleBar {
+    /// The window shown in the group.
+    id: ToolWindowId,
+    /// Its title.
+    title: gpui::SharedString,
+    /// Whether it holds the focus.
+    is_active: bool,
+    /// Where the group is drawn.
+    place: FramePlace,
+}
+
+/// Returns the title bar of a group (DOCK-002, DOCK-003, DOCK-010, DOCK-018).
+fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, window: &Window) -> AnyElement {
+    let TitleBar { id, title, is_active, place } = bar;
+    let colors = &theme.colors;
+    let metrics = &theme.metrics;
+    let title_color = if is_active { colors.text_primary } else { colors.text_dim };
+    let button = |name: &'static str, icon_name: &'static str, tooltip: &'static str, command: CommandId| {
+        div()
+            .id(name)
+            .w(px(TITLE_BUTTON_WIDTH))
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .child(icon(icon_name, window))
+            .tooltip(TooltipView::builder(tooltip))
+            .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
+            .on_click(move |_, _, app| run_for(command, id, app))
+    };
+    let middle_button = match place {
+        FramePlace::Docked | FramePlace::SlidOut => button("title-pin", "pin", "Auto Hide", AUTO_HIDE),
+        FramePlace::Floating => button("title-maximize", "maximize", "Maximize", FLOAT),
+    };
+    let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| grip.child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots))));
+    let row = div()
+        .id("tool-window-title")
+        .flex()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .pl(px(5.0))
+        .pr(px(2.0))
+        .text_color(to_color(title_color))
+        .when(place == FramePlace::Floating, |row| row.window_control_area(WindowControlArea::Drag))
+        .on_mouse_down(MouseButton::Left, move |event, press_window, press_app| {
+            if event.click_count == 2 && event.modifiers.control {
+                let command = if place == FramePlace::Floating { DOCK } else { FLOAT };
+                run_for(command, id, press_app);
+                return;
+            }
+            if let Some(on_press) = &on_press {
+                on_press(id, event, press_window, press_app);
+            }
+        })
+        .on_mouse_down(MouseButton::Right, move |_, _, press_app| run_for(POSITION_MENU, id, press_app))
+        .child(div().whitespace_nowrap().child(title))
+        .child(grip)
+        .child(button("title-position-menu", "dropdown-arrow", "Window Position", POSITION_MENU))
+        .child(middle_button)
+        .child(button("title-close", "close", "Close", CLOSE_TOOL_WINDOW));
+    div()
+        .flex()
+        .flex_col()
+        .h(px(metrics.tool_window_title_height.get()))
+        .flex_none()
+        .child(div().h(px(metrics.accent_line_height.get())).flex_none().w_full().when(is_active, |line| line.bg(to_color(colors.accent))))
+        .child(row)
+        .into_any_element()
+}
+
+/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007).
+fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, theme: &Theme) -> AnyElement {
+    let colors = &theme.colors;
+    let metrics = &theme.metrics;
+    let tabs = titles.iter().map(|(id, title)| {
+        let id = *id;
+        let is_selected = id == selected;
+        div()
+            .id(gpui::ElementId::Name(format!("tool-window-tab-{id}").into()))
+            .h_full()
+            .flex()
+            .items_center()
+            .px(px(metrics.tab_padding.get()))
+            .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))
+            .when(is_selected, |tab| tab.bg(to_color(colors.tool_window_background)).border_b_1().border_color(to_color(colors.pane_border)))
+            .child(title.clone())
+            .on_click(move |_, _, app| run_for(SHOW_TOOL_WINDOW, id, app))
+    });
+    div()
+        .flex()
+        .flex_row()
+        .h(px(metrics.tab_strip_height.get()))
+        .flex_none()
+        .border_t_1()
+        .border_color(to_color(colors.pane_border))
+        .bg(to_color(colors.frame_background))
+        .children(tabs)
+        .into_any_element()
+}

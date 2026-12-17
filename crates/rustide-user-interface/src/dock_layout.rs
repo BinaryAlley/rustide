@@ -1,0 +1,538 @@
+//! The [`DockLayout`] type: where every tool window is, as data. Drawing it is the main window's job.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
+
+use serde_json::{Value, json};
+
+use crate::{
+    DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPosition, SplitAxis, SplitChild, ToolWindowGroup,
+    ToolWindowId,
+};
+
+/// The smallest share of two neighbors' space a splitter leaves either of them.
+const MINIMUM_SHARE: f32 = 0.05;
+
+/// The share of a pane a window takes when it is docked beside that pane (an inner or outer target).
+const BESIDE_SHARE: f32 = 0.5;
+
+/// Where every tool window is: docked in the tree around the document well, auto-hidden, floating, or closed.
+///
+/// A closed window keeps its place in its group, so showing it again puts it back where it was. A window not in the
+/// layout at all has never been shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DockLayout {
+    /// The docked panes and the document well.
+    root: DockNode,
+    /// The floating groups.
+    floating: Vec<FloatingGroup>,
+    /// The closed windows.
+    closed: BTreeSet<ToolWindowId>,
+    /// For each floating window, the docked group it left, to dock it back into.
+    previous_group: BTreeMap<ToolWindowId, GroupId>,
+    /// The share of the main window a window takes when docked along one of its edges.
+    edge_share: f32,
+    /// The number the next new group gets.
+    next_group: u32,
+}
+
+impl DockLayout {
+    /// Creates a layout holding only the document well. A window docked along an edge of the main window takes
+    /// `edge_share` of the width or height (between 0.05 and 0.95).
+    pub fn new(edge_share: f32) -> Self {
+        Self {
+            root: DockNode::DocumentWell,
+            floating: Vec::new(),
+            closed: BTreeSet::new(),
+            previous_group: BTreeMap::new(),
+            edge_share: edge_share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE),
+            next_group: 1,
+        }
+    }
+
+    /// Returns the docked tree.
+    pub const fn root(&self) -> &DockNode {
+        &self.root
+    }
+
+    /// Returns the floating groups.
+    pub fn floating(&self) -> &[FloatingGroup] {
+        &self.floating
+    }
+
+    /// Returns whether `id` is anywhere in the layout, closed or not.
+    pub fn contains(&self, id: ToolWindowId) -> bool {
+        self.group_of(id).is_some()
+    }
+
+    /// Returns whether `id` is in the layout and not closed.
+    pub fn is_open(&self, id: ToolWindowId) -> bool {
+        self.contains(id) && !self.closed.contains(&id)
+    }
+
+    /// Returns the group holding `id`, docked or floating.
+    pub fn group_of(&self, id: ToolWindowId) -> Option<&ToolWindowGroup> {
+        self.all_groups().into_iter().find(|group| group.windows.contains(&id))
+    }
+
+    /// Returns the group numbered `group`, docked or floating.
+    pub fn group(&self, group: GroupId) -> Option<&ToolWindowGroup> {
+        self.all_groups().into_iter().find(|candidate| candidate.id == group)
+    }
+
+    /// Returns whether the group of `id` floats.
+    pub fn is_floating(&self, id: ToolWindowId) -> bool {
+        self.floating.iter().any(|floating| floating.group.windows.contains(&id))
+    }
+
+    /// Returns the open windows of `group`, in tab order.
+    pub fn open_windows(&self, group: &ToolWindowGroup) -> Vec<ToolWindowId> {
+        group.windows.iter().copied().filter(|id| !self.closed.contains(id)).collect()
+    }
+
+    /// Returns the window `group` shows: its selected window if open, otherwise its first open window.
+    pub fn shown_window(&self, group: &ToolWindowGroup) -> Option<ToolWindowId> {
+        group.selected.filter(|id| !self.closed.contains(id)).or_else(|| self.open_windows(group).first().copied())
+    }
+
+    /// Returns whether `node` takes space in the docked area: the document well, a split with such a child, or a
+    /// group that is not auto-hidden and has an open window.
+    pub fn takes_space(&self, node: &DockNode) -> bool {
+        match node {
+            DockNode::DocumentWell => true,
+            DockNode::Group(group) => !group.is_auto_hidden && !self.open_windows(group).is_empty(),
+            DockNode::Split(split) => split.children.iter().any(|child| self.takes_space(&child.node)),
+        }
+    }
+
+    /// Returns the open windows auto-hidden to each edge of the main window, in order (DOCK-012).
+    pub fn auto_hidden(&self) -> BTreeMap<DockSide, Vec<ToolWindowId>> {
+        let mut sides: BTreeMap<DockSide, Vec<ToolWindowId>> = BTreeMap::new();
+        for group in self.root.groups().into_iter().filter(|group| group.is_auto_hidden) {
+            let side = self.auto_hide_side(group.id);
+            sides.entry(side).or_default().extend(self.open_windows(group));
+        }
+        sides.retain(|_, windows| !windows.is_empty());
+        sides
+    }
+
+    /// Returns the edge of the main window a docked group is hidden to: the side of the document well it is on, in
+    /// the innermost split that holds both.
+    pub fn auto_hide_side(&self, group: GroupId) -> DockSide {
+        let group_path = self.root.find_path(&|node| matches!(node, DockNode::Group(candidate) if candidate.id == group));
+        let well_path = self.root.find_path(&|node| matches!(node, DockNode::DocumentWell));
+        let (Some(group_path), Some(well_path)) = (group_path, well_path) else { return DockSide::Right };
+        let common = group_path.iter().zip(&well_path).take_while(|(first, second)| first == second).count();
+        let (Some(group_index), Some(well_index)) = (group_path.get(common), well_path.get(common)) else { return DockSide::Right };
+        let axis = match self.root.at(group_path.get(..common).unwrap_or_default()) {
+            Some(DockNode::Split(split)) => split.axis,
+            Some(DockNode::DocumentWell | DockNode::Group(_)) | None => SplitAxis::Row,
+        };
+        match (axis, group_index < well_index) {
+            (SplitAxis::Row, true) => DockSide::Left,
+            (SplitAxis::Row, false) => DockSide::Right,
+            (SplitAxis::Column, true) => DockSide::Top,
+            (SplitAxis::Column, false) => DockSide::Bottom,
+        }
+    }
+
+    /// Opens `id` again where it was, selecting it in its group. A window never shown before is docked along the
+    /// `default_side` edge of the main window.
+    pub fn show(&mut self, id: ToolWindowId, default_side: DockSide) {
+        if !self.contains(id) {
+            self.insert_at_edge(id, default_side);
+        }
+        self.closed.remove(&id);
+        self.select(id);
+    }
+
+    /// Closes `id`. It keeps its place, so [`Self::show`] puts it back there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is not in the layout.
+    pub fn close(&mut self, id: ToolWindowId) -> Result<(), DockingError> {
+        self.require(id)?;
+        self.closed.insert(id);
+        Ok(())
+    }
+
+    /// Selects `id` in its group, so the group shows it.
+    pub fn select(&mut self, id: ToolWindowId) {
+        if let Some(group) = self.group_of_mut(id) {
+            group.selected = Some(id);
+        }
+    }
+
+    /// Auto-hides the docked group of `id`, or docks it again when it is auto-hidden (the pin, DOCK-002).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is not in the layout, and [`DockingError::NotDocked`]
+    /// when it floats.
+    pub fn toggle_auto_hide(&mut self, id: ToolWindowId) -> Result<(), DockingError> {
+        self.require(id)?;
+        if self.is_floating(id) {
+            return Err(DockingError::NotDocked { id: id.to_string() });
+        }
+        if let Some(group) = self.group_of_mut(id) {
+            group.is_auto_hidden = !group.is_auto_hidden;
+        }
+        Ok(())
+    }
+
+    /// Returns whether the group of `id` is auto-hidden.
+    pub fn is_auto_hidden(&self, id: ToolWindowId) -> bool {
+        self.group_of(id).is_some_and(|group| group.is_auto_hidden && !self.is_floating(id))
+    }
+
+    /// Moves `id` to `target`, opening it if it was closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when the target group does not exist.
+    pub fn dock(&mut self, id: ToolWindowId, target: DockTarget) -> Result<(), DockingError> {
+        if let DockTarget::Group { group, position } = target {
+            let target_group = self.group(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
+            let is_alone_in_target = !target_group.windows.is_empty() && target_group.windows.iter().all(|window| *window == id);
+            if is_alone_in_target {
+                if position != GroupPosition::Center {
+                    return Ok(());
+                }
+                self.closed.remove(&id);
+                return Ok(());
+            }
+            if self.floating.iter().any(|floating| floating.group.id == group) && position != GroupPosition::Center {
+                return Err(DockingError::UnknownGroup { group: group.0 });
+            }
+        }
+        self.detach(id);
+        self.closed.remove(&id);
+        self.previous_group.remove(&id);
+        self.prune_empty_groups(target);
+        match target {
+            DockTarget::MainWindowEdge(side) => self.insert_at_edge(id, side),
+            DockTarget::Group { group, position: GroupPosition::Center } => self.insert_as_tab(id, group),
+            DockTarget::Group { group, position: GroupPosition::Inside(side) } => {
+                let path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
+                let new_group = self.new_group(id);
+                self.insert_beside(&path, side, new_group, BESIDE_SHARE);
+            }
+            DockTarget::Group { group, position: GroupPosition::Outside(side) } => {
+                let mut path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
+                path.pop();
+                let new_group = self.new_group(id);
+                if path.is_empty() {
+                    self.insert_at_root_edge(new_group, side, BESIDE_SHARE);
+                } else {
+                    self.insert_beside(&path, side, new_group, BESIDE_SHARE);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Floats `id` in its own window at `bounds` (DOCK-009), remembering the docked group it left.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is not in the layout.
+    pub fn float(&mut self, id: ToolWindowId, bounds: FloatingBounds) -> Result<(), DockingError> {
+        self.require(id)?;
+        let left_group = self.root.groups().into_iter().find(|group| group.windows.contains(&id)).map(|group| group.id);
+        match left_group.and_then(|_| self.group_of_mut(id)) {
+            Some(docked) => {
+                docked.windows.retain(|window| *window != id);
+                if docked.selected == Some(id) {
+                    docked.selected = None;
+                }
+            }
+            None => self.detach(id),
+        }
+        if let Some(group) = left_group {
+            self.previous_group.insert(id, group);
+        }
+        self.closed.remove(&id);
+        let group = self.new_group(id);
+        self.floating.push(FloatingGroup { group, bounds });
+        Ok(())
+    }
+
+    /// Docks a floating `id` back into the group it left, or along the `default_side` edge when that group is gone.
+    /// Does nothing to a docked window.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is not in the layout.
+    pub fn dock_back(&mut self, id: ToolWindowId, default_side: DockSide) -> Result<(), DockingError> {
+        self.require(id)?;
+        if !self.is_floating(id) {
+            return Ok(());
+        }
+        let target = match self.previous_group.get(&id).copied().filter(|group| self.group_path(*group).is_some()) {
+            Some(group) => DockTarget::Group { group, position: GroupPosition::Center },
+            None => DockTarget::MainWindowEdge(default_side),
+        };
+        self.dock(id, target)
+    }
+
+    /// Records that the floating group `group` was moved or resized to `bounds`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when no floating group has this number.
+    pub fn move_floating(&mut self, group: GroupId, bounds: FloatingBounds) -> Result<(), DockingError> {
+        let floating = self.floating.iter_mut().find(|floating| floating.group.id == group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
+        floating.bounds = bounds;
+        Ok(())
+    }
+
+    /// Moves the splitter after child `index` of the split at `path`, so that child takes `share` of the space it and
+    /// the next child that takes space have together. The share is kept between 0.05 and 0.95.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownSplitter`] when there is no such split or no child taking space after `index`.
+    pub fn resize(&mut self, path: &[usize], index: usize, share: f32) -> Result<(), DockingError> {
+        let unknown = || DockingError::UnknownSplitter { path: path.iter().map(ToString::to_string).collect::<Vec<_>>().join("/"), index };
+        let Some(DockNode::Split(split)) = self.root.at(path) else { return Err(unknown()) };
+        let next = split
+            .children
+            .iter()
+            .enumerate()
+            .skip(index.saturating_add(1))
+            .find(|(_, child)| self.takes_space(&child.node))
+            .map(|(next, _)| next)
+            .ok_or_else(unknown)?;
+        let Some(DockNode::Split(resized)) = self.root.at_mut(path) else { return Err(unknown()) };
+        let total = match (resized.children.get(index), resized.children.get(next)) {
+            (Some(first), Some(second)) => first.weight + second.weight,
+            _ => return Err(unknown()),
+        };
+        let share = share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE);
+        if let Some(first) = resized.children.get_mut(index) {
+            first.weight = total * share;
+        }
+        if let Some(second) = resized.children.get_mut(next) {
+            second.weight = total * (1.0 - share);
+        }
+        Ok(())
+    }
+
+    /// Returns the layout as automation shows it.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "docked": self.node_json(&self.root),
+            "floating": self.floating.iter().map(|floating| json!({
+                "group": self.group_json(&floating.group),
+                "bounds": { "x": floating.bounds.x, "y": floating.bounds.y, "width": floating.bounds.width, "height": floating.bounds.height },
+            })).collect::<Vec<_>>(),
+            "autoHidden": self.auto_hidden().into_iter().map(|(side, windows)| (side.name().to_owned(), json!(windows.iter().map(|id| id.as_str()).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>(),
+            "closed": self.closed.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Returns `node` as automation shows it.
+    fn node_json(&self, node: &DockNode) -> Value {
+        match node {
+            DockNode::DocumentWell => json!({ "kind": "documentWell" }),
+            DockNode::Group(group) => self.group_json(group),
+            DockNode::Split(split) => json!({
+                "kind": "split",
+                "axis": match split.axis { SplitAxis::Row => "row", SplitAxis::Column => "column" },
+                "children": split.children.iter().map(|child| json!({ "weight": child.weight, "node": self.node_json(&child.node) })).collect::<Vec<_>>(),
+            }),
+        }
+    }
+
+    /// Returns `group` as automation shows it.
+    fn group_json(&self, group: &ToolWindowGroup) -> Value {
+        json!({
+            "kind": "group",
+            "id": group.id.0,
+            "windows": group.windows.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            "openWindows": self.open_windows(group).iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            "shownWindow": self.shown_window(group).map(ToolWindowId::as_str),
+            "isAutoHidden": group.is_auto_hidden,
+        })
+    }
+
+    /// Returns an error unless `id` is in the layout.
+    fn require(&self, id: ToolWindowId) -> Result<(), DockingError> {
+        if self.contains(id) { Ok(()) } else { Err(DockingError::UnknownToolWindow { id: id.to_string() }) }
+    }
+
+    /// Returns every group, docked first, then floating.
+    fn all_groups(&self) -> Vec<&ToolWindowGroup> {
+        let mut groups = self.root.groups();
+        groups.extend(self.floating.iter().map(|floating| &floating.group));
+        groups
+    }
+
+    /// Returns the group holding `id`, for changing it.
+    fn group_of_mut(&mut self, id: ToolWindowId) -> Option<&mut ToolWindowGroup> {
+        if let Some(floating) = self.floating.iter_mut().find(|floating| floating.group.windows.contains(&id)) {
+            return Some(&mut floating.group);
+        }
+        let path = self.root.find_path(&|node| matches!(node, DockNode::Group(group) if group.windows.contains(&id)))?;
+        match self.root.at_mut(&path) {
+            Some(DockNode::Group(group)) => Some(group),
+            Some(DockNode::DocumentWell | DockNode::Split(_)) | None => None,
+        }
+    }
+
+    /// Returns the path of the docked group `group`.
+    fn group_path(&self, group: GroupId) -> Option<Vec<usize>> {
+        self.root.find_path(&|node| matches!(node, DockNode::Group(candidate) if candidate.id == group))
+    }
+
+    /// Returns a new group holding only `id`, selected.
+    fn new_group(&mut self, id: ToolWindowId) -> ToolWindowGroup {
+        let group = ToolWindowGroup { id: GroupId(self.next_group), windows: vec![id], selected: Some(id), is_auto_hidden: false };
+        self.next_group = self.next_group.saturating_add(1);
+        group
+    }
+
+    /// Adds `id` as the last tab of `group` and selects it.
+    fn insert_as_tab(&mut self, id: ToolWindowId, group: GroupId) {
+        let target = self.floating.iter_mut().map(|floating| &mut floating.group).find(|candidate| candidate.id == group);
+        if let Some(target) = target {
+            target.windows.push(id);
+            target.selected = Some(id);
+            return;
+        }
+        if let Some(path) = self.group_path(group)
+            && let Some(DockNode::Group(docked)) = self.root.at_mut(&path)
+        {
+            docked.windows.push(id);
+            docked.selected = Some(id);
+        }
+    }
+
+    /// Docks `id` in a new group along the `side` edge of the main window.
+    fn insert_at_edge(&mut self, id: ToolWindowId, side: DockSide) {
+        let group = self.new_group(id);
+        self.insert_at_root_edge(group, side, self.edge_share);
+    }
+
+    /// Puts `group` at the `side` end of the whole docked tree, taking `share` of its space.
+    fn insert_at_root_edge(&mut self, group: ToolWindowGroup, side: DockSide, share: f32) {
+        let new_node = DockNode::Group(group);
+        match &mut self.root {
+            DockNode::Split(split) if split.axis == side.axis() => {
+                let total: f32 = split.children.iter().map(|child| child.weight).sum();
+                let weight = total * share / (1.0 - share);
+                let child = SplitChild { node: new_node, weight };
+                if side.comes_first() {
+                    split.children.insert(0, child);
+                } else {
+                    split.children.push(child);
+                }
+            }
+            DockNode::DocumentWell | DockNode::Group(_) | DockNode::Split(_) => {
+                let old_root = mem::replace(&mut self.root, DockNode::DocumentWell);
+                self.root = Self::split_of(side, new_node, old_root, share);
+            }
+        }
+    }
+
+    /// Puts `group` on the `side` of the node at `path` (not the root), taking `share` of that node's space.
+    fn insert_beside(&mut self, path: &[usize], side: DockSide, group: ToolWindowGroup, share: f32) {
+        let Some((index, parent_path)) = path.split_last() else {
+            self.insert_at_root_edge(group, side, share);
+            return;
+        };
+        let Some(DockNode::Split(parent)) = self.root.at_mut(parent_path) else { return };
+        let new_node = DockNode::Group(group);
+        if parent.axis == side.axis() {
+            let Some(existing) = parent.children.get_mut(*index) else { return };
+            let weight = existing.weight * share;
+            existing.weight -= weight;
+            let position = if side.comes_first() { *index } else { index.saturating_add(1) };
+            parent.children.insert(position, SplitChild { node: new_node, weight });
+            return;
+        }
+        let Some(existing) = parent.children.get_mut(*index) else { return };
+        let old_node = mem::replace(&mut existing.node, DockNode::DocumentWell);
+        existing.node = Self::split_of(side, new_node, old_node, share);
+    }
+
+    /// Returns a split putting `new_node` on the `side` of `old_node`, with `share` of the space.
+    fn split_of(side: DockSide, new_node: DockNode, old_node: DockNode, share: f32) -> DockNode {
+        let new_child = SplitChild { node: new_node, weight: share };
+        let old_child = SplitChild { node: old_node, weight: 1.0 - share };
+        let children = if side.comes_first() { vec![new_child, old_child] } else { vec![old_child, new_child] };
+        DockNode::Split(DockSplit { axis: side.axis(), children })
+    }
+
+    /// Takes `id` out of its group; removes the group when it is left empty, and a split left with one child.
+    fn detach(&mut self, id: ToolWindowId) {
+        for floating in &mut self.floating {
+            floating.group.windows.retain(|window| *window != id);
+            if floating.group.selected == Some(id) {
+                floating.group.selected = None;
+            }
+        }
+        self.floating.retain(|floating| !floating.group.windows.is_empty());
+        Self::detach_from(&mut self.root, id);
+    }
+
+    /// Removes the empty groups no floating window will dock back into, except the group `target` names, and tidies
+    /// the tree.
+    fn prune_empty_groups(&mut self, target: DockTarget) {
+        let mut kept: BTreeSet<GroupId> = self.previous_group.values().copied().collect();
+        if let DockTarget::Group { group, .. } = target {
+            kept.insert(group);
+        }
+        Self::prune_from(&mut self.root, &kept);
+    }
+
+    /// Removes the empty groups under `node` that are not in `kept`, returning whether `node` itself is now empty.
+    fn prune_from(node: &mut DockNode, kept: &BTreeSet<GroupId>) -> bool {
+        match node {
+            DockNode::DocumentWell => false,
+            DockNode::Group(group) => group.windows.is_empty() && !kept.contains(&group.id),
+            DockNode::Split(split) => {
+                split.children.retain_mut(|child| !Self::prune_from(&mut child.node, kept));
+                if split.children.len() == 1
+                    && let Some(only) = split.children.pop()
+                {
+                    *node = only.node;
+                    return false;
+                }
+                split.children.is_empty()
+            }
+        }
+    }
+
+    /// Takes `id` out of the groups under `node` and tidies the tree, returning whether `node` itself is now empty.
+    fn detach_from(node: &mut DockNode, id: ToolWindowId) -> bool {
+        match node {
+            DockNode::DocumentWell => false,
+            DockNode::Group(group) => {
+                let count = group.windows.len();
+                group.windows.retain(|window| *window != id);
+                if group.selected == Some(id) {
+                    group.selected = None;
+                }
+                group.windows.len() < count && group.windows.is_empty()
+            }
+            DockNode::Split(split) => {
+                split.children.retain_mut(|child| !Self::detach_from(&mut child.node, id));
+                if split.children.len() == 1
+                    && let Some(only) = split.children.pop()
+                {
+                    *node = only.node;
+                    return false;
+                }
+                split.children.is_empty()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/dock_layout.rs"]
+mod tests;

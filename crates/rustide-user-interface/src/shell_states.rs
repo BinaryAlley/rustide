@@ -1,0 +1,91 @@
+//! The shell's own states: what the status bar says, what the menus hold and which solution is open.
+
+use std::rc::Rc;
+
+use gpui::{App, Entity};
+use rustide_commands::MenuItem;
+use rustide_workspace::ProjectState;
+use serde_json::{Value, json};
+
+use crate::{CommandDispatcher, SolutionService, StateRegistry, StatusMessage, main_menus};
+
+/// Registers the shell's states, reading the open solution from `solution`.
+///
+/// # Errors
+///
+/// Returns the identifier of a state that is already registered.
+pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) -> Result<(), &'static str> {
+    StateRegistry::register(
+        app,
+        "shell.status-bar",
+        "The text of the status bar at the bottom of the main window.",
+        Rc::new(|reader_app| json!({ "text": StatusMessage::text(reader_app).as_ref() })),
+    )?;
+    StateRegistry::register(
+        app,
+        "shell.menus",
+        "The menus of the menu strip, with the label, shortcut and state of every row.",
+        Rc::new(|reader_app| {
+            Value::Array(main_menus().iter().map(|menu| json!({ "label": menu.label, "rows": menu_rows_state(&menu.items, reader_app) })).collect())
+        }),
+    )?;
+    let solution = solution.clone();
+    StateRegistry::register(
+        app,
+        "workspace.solution",
+        "The open solution: its file, its folder, whether it is still loading, and the load state of each project; null when none is open.",
+        Rc::new(move |reader_app| solution_state(solution.read(reader_app))),
+    )
+}
+
+/// Returns the rows of a menu as state: each row's kind, command, label, shortcut and whether it is enabled.
+pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
+    Value::Array(
+        items
+            .iter()
+            .map(|item| match item {
+                MenuItem::Command(id) | MenuItem::DisabledCommand(id) => {
+                    let command = CommandDispatcher::command(app, *id);
+                    json!({
+                        "kind": "command",
+                        "command": id.as_str(),
+                        "label": command.as_ref().map_or(id.as_str(), |command| command.label),
+                        "shortcut": command.as_ref().and_then(|command| command.shortcut),
+                        "isEnabled": matches!(item, MenuItem::Command(_)),
+                    })
+                }
+                MenuItem::Submenu { label, items: submenu_items } => json!({ "kind": "submenu", "label": label, "rows": menu_rows_state(submenu_items, app) }),
+                MenuItem::Separator => json!({ "kind": "separator" }),
+            })
+            .collect(),
+    )
+}
+
+/// Returns the state of the open solution, or null when none is open.
+fn solution_state(service: &SolutionService) -> Value {
+    let Some(session) = service.session() else { return Value::Null };
+    let solution = session.solution();
+    let projects: Vec<Value> = solution
+        .project_paths()
+        .iter()
+        .map(|path| {
+            let (state, message) = match session.project_state(path) {
+                Some(ProjectState::Loaded(_)) => ("loaded", None),
+                Some(ProjectState::Failed { message }) => ("failed", Some(message.clone())),
+                Some(ProjectState::Loading) | None => ("loading", None),
+            };
+            json!({ "path": path.display().to_string(), "state": state, "message": message })
+        })
+        .collect();
+    json!({
+        "path": solution.path().display().to_string(),
+        "folder": solution.folder().display().to_string(),
+        "name": solution.name(),
+        "isLoading": service.is_loading(),
+        "projects": projects,
+    })
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/shell_states.rs"]
+mod tests;

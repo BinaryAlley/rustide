@@ -1,0 +1,19 @@
+[package]
+name = "rustide-commands"
+description = "The command registry: every user action as a command with a stable id, and the menus that run them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+thiserror.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

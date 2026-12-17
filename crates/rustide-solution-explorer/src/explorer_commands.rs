@@ -1,0 +1,171 @@
+//! The Solution Explorer's commands (SETOOL-002 to SETOOL-014, SECTX-006 and the menus of SECTX-010 to SECTX-022).
+
+use rustide_commands::{Command, CommandId, CommandParameter, ParameterKind};
+
+/// Toolbar: Switch Views.
+pub(crate) const SWITCH_VIEWS: CommandId = CommandId::new("solution-explorer.switch-views");
+/// Toolbar: Pending Changes Filter.
+pub(crate) const PENDING_CHANGES_FILTER: CommandId = CommandId::new("solution-explorer.pending-changes-filter");
+/// Toolbar: Sync with Active Document.
+pub(crate) const SYNC_WITH_ACTIVE_DOCUMENT: CommandId = CommandId::new("solution-explorer.sync-with-active-document");
+/// Toolbar: Collapse All.
+pub(crate) const COLLAPSE_ALL: CommandId = CommandId::new("solution-explorer.collapse-all");
+/// Toolbar: Show All Files.
+pub(crate) const SHOW_ALL_FILES: CommandId = CommandId::new("solution-explorer.show-all-files");
+/// Toolbar: File Nesting.
+pub(crate) const FILE_NESTING: CommandId = CommandId::new("solution-explorer.file-nesting");
+/// Toolbar and context menus: Properties.
+pub(crate) const PROPERTIES: CommandId = CommandId::new("solution-explorer.properties");
+/// Toolbar: Preview Selected Items.
+pub(crate) const PREVIEW_SELECTED_ITEMS: CommandId = CommandId::new("solution-explorer.preview-selected-items");
+/// Search box.
+pub(crate) const SEARCH: CommandId = CommandId::new("solution-explorer.search");
+/// Context menus: Collapse All Descendants.
+pub(crate) const COLLAPSE_ALL_DESCENDANTS: CommandId = CommandId::new("solution-explorer.collapse-all-descendants");
+/// Context menus: Copy Full Path.
+pub(crate) const COPY_FULL_PATH: CommandId = CommandId::new("solution-explorer.copy-full-path");
+/// Clicking a row: selects a node.
+pub(crate) const SELECT_NODE: CommandId = CommandId::new("solution-explorer.select-node");
+/// Clicking a collapsed row's chevron: expands a node.
+pub(crate) const EXPAND_NODE: CommandId = CommandId::new("solution-explorer.expand-node");
+/// Clicking an expanded row's chevron: collapses a node.
+pub(crate) const COLLAPSE_NODE: CommandId = CommandId::new("solution-explorer.collapse-node");
+
+/// The key context of the Solution Explorer: shortcuts of commands that act on the selected node work only while it
+/// holds the focus.
+pub(crate) const KEY_CONTEXT: &str = "SolutionExplorer";
+
+/// The input of the commands that act on one node.
+const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "node",
+    description: "The key of the node, as the state solution-explorer.tree lists it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer holds the
+/// focus. The others' shortcuts work everywhere.
+const FOCUSED_SHORTCUTS: [&str; 9] = [
+    "solution-explorer.collapse-all-descendants",
+    "solution-explorer.cut",
+    "solution-explorer.copy",
+    "solution-explorer.paste",
+    "solution-explorer.remove",
+    "solution-explorer.delete",
+    "solution-explorer.rename",
+    "solution-explorer.properties",
+    "solution-explorer.open",
+];
+
+/// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 68] = [
+    ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
+    ("solution-explorer.pending-changes-filter", "Pending Changes Filter", Some("Ctrl+[, P"), Some("pending-changes-filter")),
+    ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
+    ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
+    ("solution-explorer.file-nesting", "File Nesting", None, Some("file-nesting")),
+    ("solution-explorer.properties", "Properties", Some("Alt+Enter"), Some("wrench")),
+    ("solution-explorer.preview-selected-items", "Preview Selected Items", None, Some("preview-selected-items")),
+    ("solution-explorer.search", "Search Solution Explorer", Some("Ctrl+;"), Some("search")),
+    ("solution-explorer.build-solution", "Build Solution", Some("F6"), Some("build")),
+    ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
+    ("solution-explorer.clean-solution", "Clean Solution", None, None),
+    ("solution-explorer.modernize", "Modernize", None, None),
+    ("solution-explorer.batch-build", "Batch Build...", None, None),
+    ("solution-explorer.configuration-manager", "Configuration Manager...", None, None),
+    ("solution-explorer.manage-packages-for-solution", "Manage NuGet Packages for Solution...", None, Some("packages")),
+    ("solution-explorer.restore-packages", "Restore NuGet Packages", None, None),
+    ("solution-explorer.run-tests", "Run Tests", None, Some("run-tests")),
+    ("solution-explorer.debug-tests", "Debug Tests", None, Some("debug-tests")),
+    ("solution-explorer.new-view", "New Solution Explorer View", None, Some("new-view")),
+    ("solution-explorer.project-dependencies", "Project Dependencies...", None, None),
+    ("solution-explorer.project-build-order", "Project Build Order...", None, None),
+    ("solution-explorer.sync-namespaces", "Sync Namespaces", None, None),
+    ("solution-explorer.configure-startup-projects", "Configure Startup Projects...", None, Some("gear")),
+    ("solution-explorer.paste", "Paste", Some("Ctrl+V"), Some("paste")),
+    ("solution-explorer.rename", "Rename", Some("F2"), Some("rename")),
+    ("solution-explorer.open-folder-in-file-explorer", "Open Folder in File Explorer", None, Some("go-to")),
+    ("solution-explorer.open-in-terminal", "Open in Terminal", None, Some("terminal")),
+    ("solution-explorer.save-as-solution-filter", "Save As Solution Filter", None, None),
+    ("solution-explorer.hide-unloaded-projects", "Hide Unloaded Projects", None, None),
+    ("solution-explorer.build", "Build", None, Some("build")),
+    ("solution-explorer.rebuild", "Rebuild", None, None),
+    ("solution-explorer.clean", "Clean", None, None),
+    ("solution-explorer.scope-to-this", "Scope to This", None, None),
+    ("solution-explorer.cut", "Cut", Some("Ctrl+X"), Some("cut")),
+    ("solution-explorer.copy", "Copy", Some("Ctrl+C"), Some("copy")),
+    ("solution-explorer.remove", "Remove", Some("Del"), Some("remove")),
+    ("solution-explorer.delete", "Delete", Some("Del"), Some("remove")),
+    ("solution-explorer.reload-project", "Reload Project", None, None),
+    ("solution-explorer.unload-project", "Unload Project", None, None),
+    ("solution-explorer.hide-folder", "Hide Folder", None, None),
+    ("solution-explorer.unhide-folders", "Unhide Folders", None, Some("unhide")),
+    ("solution-explorer.pack", "Pack", None, None),
+    ("solution-explorer.publish", "Publish...", None, Some("publish")),
+    ("solution-explorer.show-in-test-explorer", "Show in Test Explorer", None, None),
+    ("solution-explorer.edit-project-file", "Edit Project File", None, Some("go-to")),
+    ("solution-explorer.manage-packages", "Manage NuGet Packages...", None, Some("packages")),
+    ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
+    ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
+    ("solution-explorer.set-as-startup-project", "Set as Startup Project", None, None),
+    ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
+    ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
+    ("solution-explorer.configure-application-insights", "Configure Application Insights...", None, None),
+    ("solution-explorer.overview", "Overview", None, None),
+    ("solution-explorer.manage-client-side-libraries", "Manage Client-Side Libraries...", None, None),
+    ("solution-explorer.add-project-reference", "Add Project Reference...", None, None),
+    ("solution-explorer.add-shared-project-reference", "Add Shared Project Reference...", None, None),
+    ("solution-explorer.add-com-reference", "Add COM Reference...", None, None),
+    ("solution-explorer.update-packages", "Update...", None, None),
+    ("solution-explorer.open", "Open", None, Some("go-to")),
+    ("solution-explorer.exclude-from-project", "Exclude From Project", None, None),
+    ("solution-explorer.view-in-browser", "View in Browser", None, Some("browser-window")),
+    ("solution-explorer.browse-with", "Browse With...", None, None),
+    ("solution-explorer.open-with", "Open With...", None, None),
+    ("solution-explorer.compare-with", "Compare With...", None, None),
+    ("solution-explorer.open-containing-folder", "Open Containing Folder", None, None),
+    ("solution-explorer.task-runner-explorer", "Task Runner Explorer", None, None),
+    ("solution-explorer.configure-external-tools", "Configure External Tools...", None, None),
+    ("solution-explorer.build-docker-image", "Build Docker Image", None, None),
+];
+
+/// The identifier returned for a suffix that names no command; tests check that every menu resolves.
+const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
+
+/// Returns the identifier of the Solution Explorer command `solution-explorer.<suffix>`.
+pub(crate) fn command_id(suffix: &str) -> CommandId {
+    let known = [COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COPY_FULL_PATH, SELECT_NODE, EXPAND_NODE, COLLAPSE_NODE]
+        .into_iter()
+        .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
+    known.into_iter().find(|id| id.as_str().strip_prefix("solution-explorer.") == Some(suffix)).unwrap_or(UNKNOWN)
+}
+
+/// Returns every command of the Solution Explorer: those that work, then those that do nothing yet.
+pub(crate) fn explorer_commands() -> Vec<Command> {
+    let mut commands = vec![
+        Command::new(COLLAPSE_ALL, "Collapse All").with_icon("collapse-all"),
+        Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),
+        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"),
+        Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
+        Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
+        Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),
+    ];
+    for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
+        let mut command = Command::new(CommandId::new(id), label).not_implemented();
+        if let Some(shortcut) = shortcut {
+            command = command.with_shortcut(shortcut);
+        }
+        if let Some(icon) = icon {
+            command = command.with_icon(icon);
+        }
+        commands.push(command);
+    }
+    commands
+        .into_iter()
+        .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(KEY_CONTEXT) } else { command })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/explorer_commands.rs"]
+mod tests;

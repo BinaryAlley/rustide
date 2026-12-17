@@ -1,0 +1,485 @@
+//! Unit tests for [`AutomationToolset`].
+
+use std::{collections::BTreeMap, slice};
+
+use rustide_automation::{
+    AutomationError, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription,
+    fixtures::FakeAutomationClient,
+};
+use serde_json::{Map, Value, json};
+use tempfile::TempDir;
+
+use crate::{automation_toolset::AutomationToolset, error::JsonRpcError};
+
+#[test]
+fn list_when_commands_and_states_are_registered_should_return_one_tool_each_commands_first() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands {
+        commands: vec![CommandDescription {
+            id: "file.exit".to_owned(),
+            label: "Exit".to_owned(),
+            shortcut: None,
+            is_implemented: true,
+            parameters: Vec::new(),
+        }],
+    }));
+    client.push_response(Ok(AutomationResponse::States {
+        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned() }],
+    }));
+    let toolset = AutomationToolset::new(&client, &[]);
+
+    // Act
+    let tools = toolset.list().expect("both lists were answered");
+
+    // Assert
+    let names: Vec<Value> = tools.iter().map(|tool| tool.to_json()["name"].clone()).collect();
+    assert_eq!(names, [json!("command_file_exit"), json!("state_workspace_solution")]);
+    assert_eq!(client.requests(), [AutomationRequest::ListCommands, AutomationRequest::ListStates]);
+}
+
+#[test]
+fn list_when_an_identifier_cannot_be_a_tool_name_should_leave_it_out() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands {
+        commands: vec![CommandDescription {
+            id: "File_Exit".to_owned(),
+            label: "Exit".to_owned(),
+            shortcut: None,
+            is_implemented: true,
+            parameters: Vec::new(),
+        }],
+    }));
+    client.push_response(Ok(AutomationResponse::States {
+        states: vec![StateDescription { id: "workspace_solution".to_owned(), description: "The open solution.".to_owned() }],
+    }));
+    let toolset = AutomationToolset::new(&client, &[]);
+
+    // Act
+    let tools = toolset.list().expect("both lists were answered");
+
+    // Assert
+    assert_eq!(tools, Vec::new());
+}
+
+#[test]
+fn list_when_rustide_cannot_list_should_return_an_internal_error() {
+    // Arrange
+    let cases = [
+        ("commands unreachable", vec![Err(AutomationError::ConnectionFailed { reason: "refused".to_owned() })]),
+        ("commands refused", vec![Ok(AutomationResponse::Error { message: "busy".to_owned() })]),
+        ("commands answered with the wrong kind", vec![Ok(AutomationResponse::States { states: Vec::new() })]),
+        (
+            "states unreachable",
+            vec![Ok(AutomationResponse::Commands { commands: Vec::new() }), Err(AutomationError::Disconnected { reason: "closed".to_owned() })],
+        ),
+        (
+            "states answered with the wrong kind",
+            vec![Ok(AutomationResponse::Commands { commands: Vec::new() }), Ok(AutomationResponse::Commands { commands: Vec::new() })],
+        ),
+    ];
+
+    for (case, responses) in cases {
+        let client = FakeAutomationClient::default();
+        for response in responses {
+            client.push_response(response);
+        }
+        let toolset = AutomationToolset::new(&client, &[]);
+
+        // Act
+        let result = toolset.list();
+
+        // Assert
+        assert!(matches!(result, Err(JsonRpcError::InternalError { .. })), "case: {case}, unexpected result: {result:?}");
+    }
+}
+
+#[test]
+fn call_when_name_is_not_a_tool_name_should_return_invalid_params_without_sending_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    let toolset = AutomationToolset::new(&client, &[]);
+
+    // Act
+    let result = toolset.call("get_weather", &Map::new());
+
+    // Assert
+    assert!(matches!(result, Err(JsonRpcError::InvalidParams { .. })), "unexpected result: {result:?}");
+    assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}
+
+#[test]
+fn call_when_an_argument_is_not_a_string_should_return_invalid_params_without_sending_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    let toolset = AutomationToolset::new(&client, &[]);
+    let cases = [("null", json!(null)), ("boolean", json!(true)), ("number", json!(42)), ("array", json!(["a"])), ("object", json!({ "a": "b" }))];
+
+    for (case, value) in cases {
+        let mut arguments = Map::new();
+        arguments.insert("path".to_owned(), value);
+
+        // Act
+        let result = toolset.call("command_file_open", &arguments);
+
+        // Assert
+        assert!(matches!(result, Err(JsonRpcError::InvalidParams { .. })), "case: {case}, unexpected result: {result:?}");
+    }
+    assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}
+
+#[test]
+fn call_when_command_completes_should_return_its_outcome_and_send_the_arguments() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands {
+        commands: vec![CommandDescription {
+            id: "edit.go-to-line".to_owned(),
+            label: "Go To Line...".to_owned(),
+            shortcut: Some("Ctrl+G".to_owned()),
+            is_implemented: true,
+            parameters: vec![ParameterDescription {
+                name: "line".to_owned(),
+                description: "The line to go to.".to_owned(),
+                parameter_type: ParameterType::Text,
+                is_required: true,
+            }],
+        }],
+    }));
+    client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
+    let toolset = AutomationToolset::new(&client, &[]);
+    let mut arguments = Map::new();
+    arguments.insert("line".to_owned(), json!("12"));
+
+    // Act
+    let result = toolset.call("command_edit_go-to-line", &arguments).expect("the tool exists and the arguments match");
+
+    // Assert
+    assert_eq!(result.to_json()["isError"], false);
+    assert_eq!(result.to_json()["content"][0]["text"], r#"{"kind":"completed","statusMessage":"Ready"}"#);
+    assert_eq!(
+        client.requests(),
+        [
+            AutomationRequest::ListCommands,
+            AutomationRequest::RunCommand { command: "edit.go-to-line".to_owned(), arguments: BTreeMap::from([("line".to_owned(), "12".to_owned())]) },
+        ]
+    );
+}
+
+#[test]
+fn call_when_command_is_not_registered_should_return_invalid_params_without_running_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands { commands: Vec::new() }));
+    let toolset = AutomationToolset::new(&client, &[]);
+
+    // Act
+    let result = toolset.call("command_file_exit", &Map::new());
+
+    // Assert
+    assert!(matches!(result, Err(JsonRpcError::InvalidParams { .. })), "unexpected result: {result:?}");
+    assert_eq!(client.requests(), [AutomationRequest::ListCommands]);
+}
+
+#[test]
+fn call_when_arguments_do_not_match_the_parameters_should_return_invalid_params_without_running_anything() {
+    // Arrange
+    let cases = [("unknown argument", vec![("line", "12"), ("column", "3")]), ("missing required argument", Vec::new())];
+
+    for (case, argument_pairs) in cases {
+        let client = FakeAutomationClient::default();
+        client.push_response(Ok(AutomationResponse::Commands {
+            commands: vec![CommandDescription {
+                id: "edit.go-to-line".to_owned(),
+                label: "Go To Line...".to_owned(),
+                shortcut: None,
+                is_implemented: true,
+                parameters: vec![ParameterDescription {
+                    name: "line".to_owned(),
+                    description: "The line to go to.".to_owned(),
+                    parameter_type: ParameterType::Text,
+                    is_required: true,
+                }],
+            }],
+        }));
+        let toolset = AutomationToolset::new(&client, &[]);
+        let arguments: Map<String, Value> = argument_pairs.into_iter().map(|(name, value)| (name.to_owned(), json!(value))).collect();
+
+        // Act
+        let result = toolset.call("command_edit_go-to-line", &arguments);
+
+        // Assert
+        assert!(matches!(result, Err(JsonRpcError::InvalidParams { .. })), "case: {case}, unexpected result: {result:?}");
+        assert_eq!(client.requests(), [AutomationRequest::ListCommands], "case: {case}");
+    }
+}
+
+#[test]
+fn call_when_command_does_not_do_its_work_should_return_an_error_result() {
+    // Arrange
+    let cases = [
+        ("not implemented", Ok(AutomationResponse::CommandRun { outcome: RunOutcome::NotImplemented { message: "Not yet".to_owned() } })),
+        ("failed", Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message: "Busy".to_owned() } })),
+        ("unknown command", Ok(AutomationResponse::CommandRun { outcome: RunOutcome::UnknownCommand })),
+        ("refused", Ok(AutomationResponse::Error { message: "refused".to_owned() })),
+        ("wrong kind of answer", Ok(AutomationResponse::States { states: Vec::new() })),
+        ("disconnected while running", Err(AutomationError::Disconnected { reason: "closed".to_owned() })),
+    ];
+
+    for (case, run_response) in cases {
+        let client = FakeAutomationClient::default();
+        client.push_response(Ok(AutomationResponse::Commands {
+            commands: vec![CommandDescription {
+                id: "file.exit".to_owned(),
+                label: "Exit".to_owned(),
+                shortcut: None,
+                is_implemented: true,
+                parameters: Vec::new(),
+            }],
+        }));
+        client.push_response(run_response);
+        let toolset = AutomationToolset::new(&client, &[]);
+
+        // Act
+        let result = toolset.call("command_file_exit", &Map::new()).expect("the tool exists and takes no arguments");
+
+        // Assert
+        assert_eq!(result.to_json()["isError"], true, "case: {case}");
+    }
+}
+
+#[test]
+fn call_when_commands_cannot_be_listed_should_return_an_error_result_without_running_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Err(AutomationError::ConnectionFailed { reason: "refused".to_owned() }));
+    let toolset = AutomationToolset::new(&client, &[]);
+
+    // Act
+    let result = toolset.call("command_file_exit", &Map::new()).expect("a failure to reach Rustide is a tool result");
+
+    // Assert
+    assert_eq!(result.to_json()["isError"], true);
+    assert_eq!(client.requests(), [AutomationRequest::ListCommands]);
+}
+
+#[test]
+fn call_when_path_is_inside_an_allowed_folder_should_run_without_reading_the_solution() {
+    // Arrange
+    let allowed_folder = TempDir::new().expect("a temporary folder can be created");
+    let path = allowed_folder.path().join("App.sln").to_string_lossy().into_owned();
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands {
+        commands: vec![CommandDescription {
+            id: "file.open".to_owned(),
+            label: "Open File...".to_owned(),
+            shortcut: None,
+            is_implemented: true,
+            parameters: vec![ParameterDescription {
+                name: "path".to_owned(),
+                description: "The file to open.".to_owned(),
+                parameter_type: ParameterType::Path,
+                is_required: true,
+            }],
+        }],
+    }));
+    client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
+    let toolset = AutomationToolset::new(&client, &[allowed_folder.path().to_path_buf()]);
+    let mut arguments = Map::new();
+    arguments.insert("path".to_owned(), json!(path));
+
+    // Act
+    let result = toolset.call("command_file_open", &arguments).expect("the tool exists and the arguments match");
+
+    // Assert
+    assert_eq!(result.to_json()["isError"], false);
+    assert_eq!(
+        client.requests(),
+        [
+            AutomationRequest::ListCommands,
+            AutomationRequest::RunCommand { command: "file.open".to_owned(), arguments: BTreeMap::from([("path".to_owned(), path)]) },
+        ]
+    );
+}
+
+#[test]
+fn call_when_path_is_inside_the_solution_folder_should_read_the_solution_and_run() {
+    // Arrange
+    let solution_folder = TempDir::new().expect("a temporary folder can be created");
+    let path = solution_folder.path().join("App").join("Program.cs").to_string_lossy().into_owned();
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands {
+        commands: vec![CommandDescription {
+            id: "file.open".to_owned(),
+            label: "Open File...".to_owned(),
+            shortcut: None,
+            is_implemented: true,
+            parameters: vec![ParameterDescription {
+                name: "path".to_owned(),
+                description: "The file to open.".to_owned(),
+                parameter_type: ParameterType::Path,
+                is_required: true,
+            }],
+        }],
+    }));
+    client.push_response(Ok(AutomationResponse::State {
+        state: "workspace.solution".to_owned(),
+        value: json!({ "folder": solution_folder.path().to_string_lossy(), "name": "App" }),
+    }));
+    client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
+    let toolset = AutomationToolset::new(&client, &[]);
+    let mut arguments = Map::new();
+    arguments.insert("path".to_owned(), json!(path));
+
+    // Act
+    let result = toolset.call("command_file_open", &arguments).expect("the tool exists and the arguments match");
+
+    // Assert
+    assert_eq!(result.to_json()["isError"], false);
+    assert_eq!(client.requests().get(1), Some(&AutomationRequest::ReadState { state: "workspace.solution".to_owned() }));
+    assert_eq!(client.requests().len(), 3);
+}
+
+#[test]
+fn call_when_path_is_not_accessible_should_return_an_error_result_without_running_the_command() {
+    // Arrange
+    let allowed_folder = TempDir::new().expect("a temporary folder can be created");
+    let outside_folder = TempDir::new().expect("a temporary folder can be created");
+    let outside_path = outside_folder.path().join("secret.txt").to_string_lossy().into_owned();
+    let escaping_path = allowed_folder.path().join("..").join("secret.txt").to_string_lossy().into_owned();
+    let cases = [
+        ("no solution open", outside_path.clone(), Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null })),
+        (
+            "outside the solution folder",
+            outside_path.clone(),
+            Ok(AutomationResponse::State {
+                state: "workspace.solution".to_owned(),
+                value: json!({ "folder": allowed_folder.path().join("solution").to_string_lossy() }),
+            }),
+        ),
+        (
+            "solution state without a folder",
+            outside_path.clone(),
+            Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: json!({ "name": "App" }) }),
+        ),
+        ("solution state refused", outside_path.clone(), Ok(AutomationResponse::Error { message: "unknown state".to_owned() })),
+        ("solution state unreachable", outside_path, Err(AutomationError::Disconnected { reason: "closed".to_owned() })),
+        ("relative path", "secret.txt".to_owned(), Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null })),
+        ("parent segments", escaping_path, Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null })),
+    ];
+
+    for (case, path, solution_response) in cases {
+        let client = FakeAutomationClient::default();
+        client.push_response(Ok(AutomationResponse::Commands {
+            commands: vec![CommandDescription {
+                id: "file.open".to_owned(),
+                label: "Open File...".to_owned(),
+                shortcut: None,
+                is_implemented: true,
+                parameters: vec![ParameterDescription {
+                    name: "path".to_owned(),
+                    description: "The file to open.".to_owned(),
+                    parameter_type: ParameterType::Path,
+                    is_required: true,
+                }],
+            }],
+        }));
+        client.push_response(solution_response);
+        let toolset = AutomationToolset::new(&client, slice::from_ref(&allowed_folder.path().to_path_buf()));
+        let mut arguments = Map::new();
+        arguments.insert("path".to_owned(), json!(path));
+
+        // Act
+        let result = toolset.call("command_file_open", &arguments).expect("the tool exists and the arguments match");
+
+        // Assert
+        assert_eq!(result.to_json()["isError"], true, "case: {case}");
+        assert!(!client.requests().iter().any(|request| matches!(request, AutomationRequest::RunCommand { .. })), "case: {case}");
+    }
+}
+
+#[test]
+fn call_when_a_text_argument_looks_like_a_path_outside_should_not_check_it() {
+    // Arrange
+    let outside_folder = TempDir::new().expect("a temporary folder can be created");
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Commands {
+        commands: vec![CommandDescription {
+            id: "edit.find".to_owned(),
+            label: "Find".to_owned(),
+            shortcut: None,
+            is_implemented: true,
+            parameters: vec![ParameterDescription {
+                name: "text".to_owned(),
+                description: "The text to find.".to_owned(),
+                parameter_type: ParameterType::Text,
+                is_required: true,
+            }],
+        }],
+    }));
+    client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
+    let toolset = AutomationToolset::new(&client, &[]);
+    let mut arguments = Map::new();
+    arguments.insert("text".to_owned(), json!(outside_folder.path().to_string_lossy()));
+
+    // Act
+    let result = toolset.call("command_edit_find", &arguments).expect("the tool exists and the arguments match");
+
+    // Assert
+    assert_eq!(result.to_json()["isError"], false);
+    assert_eq!(client.requests().len(), 2);
+}
+
+#[test]
+fn call_when_state_is_read_should_return_its_value_as_json() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: json!({ "name": "App" }) }));
+    let toolset = AutomationToolset::new(&client, &[]);
+
+    // Act
+    let result = toolset.call("state_workspace_solution", &Map::new()).expect("state tools take no arguments");
+
+    // Assert
+    assert_eq!(result.to_json(), json!({ "content": [{ "type": "text", "text": r#"{"name":"App"}"# }], "isError": false }));
+    assert_eq!(client.requests(), [AutomationRequest::ReadState { state: "workspace.solution".to_owned() }]);
+}
+
+#[test]
+fn call_when_state_cannot_be_read_should_return_an_error_result() {
+    // Arrange
+    let cases = [
+        ("unreachable", Err(AutomationError::ConnectionFailed { reason: "refused".to_owned() })),
+        ("refused", Ok(AutomationResponse::Error { message: "unknown state".to_owned() })),
+        ("wrong kind of answer", Ok(AutomationResponse::Commands { commands: Vec::new() })),
+    ];
+
+    for (case, response) in cases {
+        let client = FakeAutomationClient::default();
+        client.push_response(response);
+        let toolset = AutomationToolset::new(&client, &[]);
+
+        // Act
+        let result = toolset.call("state_workspace_solution", &Map::new()).expect("state tools take no arguments");
+
+        // Assert
+        assert_eq!(result.to_json()["isError"], true, "case: {case}");
+    }
+}
+
+#[test]
+fn call_when_state_tool_is_given_arguments_should_return_invalid_params_without_reading() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    let toolset = AutomationToolset::new(&client, &[]);
+    let mut arguments = Map::new();
+    arguments.insert("filter".to_owned(), json!("all"));
+
+    // Act
+    let result = toolset.call("state_workspace_solution", &arguments);
+
+    // Assert
+    assert!(matches!(result, Err(JsonRpcError::InvalidParams { .. })), "unexpected result: {result:?}");
+    assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}

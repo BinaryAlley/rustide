@@ -1,0 +1,34 @@
+//! Unit tests for [`RequestId`].
+
+use proptest::prelude::*;
+
+use crate::RequestId;
+
+#[test]
+fn serialize_when_called_should_produce_a_bare_number() {
+    // Act
+    let json = serde_json::to_string(&RequestId::new(42)).expect("a request id always serializes");
+
+    // Assert
+    assert_eq!(json, "42");
+}
+
+#[test]
+fn to_string_when_called_should_write_the_number() {
+    // Act
+    let text = RequestId::new(7).to_string();
+
+    // Assert
+    assert_eq!(text, "7");
+}
+
+proptest! {
+    #[test]
+    fn get_when_created_from_a_value_should_return_it(value in 0..=u64::MAX) {
+        // Act
+        let returned = RequestId::new(value).get();
+
+        // Assert
+        prop_assert_eq!(returned, value);
+    }
+}

@@ -1,0 +1,22 @@
+//! The [`CommandDescription`] type.
+
+use serde::{Deserialize, Serialize};
+
+use crate::ParameterDescription;
+
+/// A registered command, as automation shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommandDescription {
+    /// The stable identifier, such as `file.open-project-solution`.
+    pub id: String,
+    /// The label menus show.
+    pub label: String,
+    /// The keyboard shortcut, if any, as menus show it.
+    pub shortcut: Option<String>,
+    /// Whether the command does something yet; running one that does not returns
+    /// [`crate::RunOutcome::NotImplemented`].
+    pub is_implemented: bool,
+    /// The inputs the command takes.
+    pub parameters: Vec<ParameterDescription>,
+}

@@ -1,0 +1,9 @@
+//! Integration tests for the public API of `rustide-user-interface`.
+
+mod dock_area;
+mod docking;
+mod main_window;
+mod menu_popup;
+mod shell_states;
+mod solution_service;
+mod tree_view;

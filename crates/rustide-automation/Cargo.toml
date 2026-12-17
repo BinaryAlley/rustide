@@ -1,0 +1,37 @@
+[package]
+name = "rustide-automation"
+description = "The automation interface: run any command and read any registered state, in process or from another process."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[features]
+fixtures = ["dep:rustide-testkit"]
+
+[dependencies]
+async-channel.workspace = true
+gpui.workspace = true
+parking_lot.workspace = true
+rustide-commands.workspace = true
+rustide-testkit = { workspace = true, optional = true }
+rustide-user-interface.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-channel.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+rustide-automation = { path = ".", features = ["fixtures"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

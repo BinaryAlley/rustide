@@ -1,0 +1,301 @@
+//! Unit tests for [`DockLayout`].
+
+use crate::{DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPosition, SplitAxis, ToolWindowId};
+
+/// A tool window the tests dock.
+const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
+
+/// Another tool window the tests dock.
+const OUTPUT: ToolWindowId = ToolWindowId::new("output");
+
+/// A third tool window the tests dock.
+const PROPERTIES: ToolWindowId = ToolWindowId::new("properties");
+
+/// The bounds the tests float windows at.
+const BOUNDS: FloatingBounds = FloatingBounds { x: 100.0, y: 80.0, width: 300.0, height: 500.0 };
+
+/// Returns the axis and the children's kinds of the root split of `layout`, or `None` when the root is no split.
+fn root_shape(layout: &DockLayout) -> Option<(SplitAxis, Vec<&'static str>)> {
+    let DockNode::Split(split) = layout.root() else { return None };
+    let kinds = split
+        .children
+        .iter()
+        .map(|child| match &child.node {
+            DockNode::DocumentWell => "well",
+            DockNode::Group(_) => "group",
+            DockNode::Split(_) => "split",
+        })
+        .collect();
+    Some((split.axis, kinds))
+}
+
+/// Returns the number of the group holding `id`.
+fn group_number(layout: &DockLayout, id: ToolWindowId) -> Option<GroupId> {
+    layout.group_of(id).map(|group| group.id)
+}
+
+#[test]
+fn show_when_window_is_new_should_dock_it_along_the_default_edge_with_the_edge_share() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+
+    // Act
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Left);
+
+    // Assert
+    assert_eq!(root_shape(&layout), Some((SplitAxis::Row, vec!["group", "well", "group"])));
+    let DockNode::Split(split) = layout.root() else { return };
+    let total: f32 = split.children.iter().map(|child| child.weight).sum();
+    let shares: Vec<f32> = split.children.iter().map(|child| child.weight / total).collect();
+    assert!(shares.iter().all(|share| *share > 0.05), "shares: {shares:?}");
+    assert!(layout.is_open(EXPLORER) && layout.is_open(OUTPUT));
+}
+
+#[test]
+fn close_when_shown_again_should_put_the_window_back_where_it_was() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let before = layout.clone();
+
+    // Act
+    let closed = layout.close(EXPLORER);
+    let while_closed = (layout.is_open(EXPLORER), layout.contains(EXPLORER), layout.takes_space(layout.root().at(&[1]).unwrap_or(&DockNode::DocumentWell)));
+    layout.show(EXPLORER, DockSide::Left);
+
+    // Assert
+    assert_eq!(closed, Ok(()));
+    assert_eq!(while_closed, (false, true, false));
+    assert_eq!(layout, before);
+    assert_eq!(layout.close(OUTPUT), Err(DockingError::UnknownToolWindow { id: "output".to_owned() }));
+}
+
+#[test]
+fn dock_when_targets_are_groups_should_tab_or_split_their_panes() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Bottom);
+    let explorer_group = group_number(&layout, EXPLORER).unwrap_or(GroupId(0));
+
+    // Act
+    let tabbed = layout.dock(OUTPUT, DockTarget::Group { group: explorer_group, position: GroupPosition::Center });
+    let tabbed_windows = layout.group_of(OUTPUT).map(|group| (group.windows.clone(), group.selected));
+    let split = layout.dock(PROPERTIES, DockTarget::Group { group: explorer_group, position: GroupPosition::Inside(DockSide::Bottom) });
+
+    // Assert
+    assert_eq!(tabbed, Ok(()));
+    assert_eq!(tabbed_windows, Some((vec![EXPLORER, OUTPUT], Some(OUTPUT))));
+    assert_eq!(split, Ok(()));
+    assert_eq!(root_shape(&layout), Some((SplitAxis::Row, vec!["well", "split"])));
+    let explorer_path = layout.root().find_path(&|node| matches!(node, DockNode::Group(group) if group.id == explorer_group));
+    assert_eq!(explorer_path, Some(vec![1, 0]));
+    assert_ne!(group_number(&layout, PROPERTIES), Some(explorer_group));
+}
+
+#[test]
+fn dock_when_last_window_leaves_a_split_should_collapse_it() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let explorer_group = group_number(&layout, EXPLORER).unwrap_or(GroupId(0));
+    layout.dock(OUTPUT, DockTarget::Group { group: explorer_group, position: GroupPosition::Inside(DockSide::Top) }).expect("the group exists");
+
+    // Act
+    let moved = layout.dock(OUTPUT, DockTarget::MainWindowEdge(DockSide::Left));
+
+    // Assert
+    assert_eq!(moved, Ok(()));
+    assert_eq!(root_shape(&layout), Some((SplitAxis::Row, vec!["group", "well", "group"])));
+}
+
+#[test]
+fn dock_when_target_is_outside_a_group_should_go_beside_its_split() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Bottom);
+    let explorer_group = group_number(&layout, EXPLORER).unwrap_or(GroupId(0));
+
+    // Act
+    let docked = layout.dock(OUTPUT, DockTarget::Group { group: explorer_group, position: GroupPosition::Outside(DockSide::Left) });
+
+    // Assert
+    assert_eq!(docked, Ok(()));
+    assert_eq!(root_shape(&layout), Some((SplitAxis::Row, vec!["group", "split"])));
+}
+
+#[test]
+fn dock_when_target_is_invalid_or_the_window_itself_should_fail_or_change_nothing() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let explorer_group = group_number(&layout, EXPLORER).unwrap_or(GroupId(0));
+    let before = layout.clone();
+
+    // Act
+    let unknown = layout.dock(EXPLORER, DockTarget::Group { group: GroupId(99), position: GroupPosition::Center });
+    let onto_itself = layout.dock(EXPLORER, DockTarget::Group { group: explorer_group, position: GroupPosition::Inside(DockSide::Left) });
+    let into_itself = layout.dock(EXPLORER, DockTarget::Group { group: explorer_group, position: GroupPosition::Center });
+
+    // Assert
+    assert_eq!(unknown, Err(DockingError::UnknownGroup { group: 99 }));
+    assert_eq!((onto_itself, into_itself), (Ok(()), Ok(())));
+    assert_eq!(layout, before);
+}
+
+#[test]
+fn toggle_auto_hide_when_called_twice_should_hide_to_the_nearest_edge_and_pin_back() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Left);
+    layout.show(OUTPUT, DockSide::Bottom);
+    let before = layout.clone();
+
+    // Act
+    let hidden = (layout.toggle_auto_hide(EXPLORER), layout.toggle_auto_hide(OUTPUT));
+    let sides = layout.auto_hidden();
+    let while_hidden = layout.is_auto_hidden(EXPLORER);
+    let pinned = (layout.toggle_auto_hide(EXPLORER), layout.toggle_auto_hide(OUTPUT));
+
+    // Assert
+    assert_eq!(hidden, (Ok(()), Ok(())));
+    assert!(while_hidden);
+    assert_eq!(sides.get(&DockSide::Left), Some(&vec![EXPLORER]));
+    assert_eq!(sides.get(&DockSide::Bottom), Some(&vec![OUTPUT]));
+    assert_eq!(pinned, (Ok(()), Ok(())));
+    assert_eq!(layout, before);
+}
+
+#[test]
+fn float_when_docked_back_should_return_to_the_group_it_left() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let explorer_group = group_number(&layout, EXPLORER).unwrap_or(GroupId(0));
+    layout.dock(OUTPUT, DockTarget::Group { group: explorer_group, position: GroupPosition::Center }).expect("the group exists");
+
+    // Act
+    let floated = layout.float(OUTPUT, BOUNDS);
+    let floating = (layout.is_floating(OUTPUT), layout.floating().len(), layout.toggle_auto_hide(OUTPUT));
+    let floating_group = group_number(&layout, OUTPUT).unwrap_or(GroupId(0));
+    let moved = layout.move_floating(floating_group, FloatingBounds { x: 5.0, ..BOUNDS });
+    let docked_back = layout.dock_back(OUTPUT, DockSide::Left);
+
+    // Assert
+    assert_eq!(floated, Ok(()));
+    assert_eq!(floating, (true, 1, Err(DockingError::NotDocked { id: "output".to_owned() })));
+    assert_eq!(moved, Ok(()));
+    assert_eq!(docked_back, Ok(()));
+    assert_eq!(layout.floating().len(), 0);
+    assert_eq!(group_number(&layout, OUTPUT), Some(explorer_group));
+    assert_eq!(layout.move_floating(GroupId(99), BOUNDS), Err(DockingError::UnknownGroup { group: 99 }));
+}
+
+#[test]
+fn dock_back_when_the_window_was_alone_in_its_group_should_return_to_that_slot() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.float(EXPLORER, BOUNDS).expect("the window is in the layout");
+    let shape_while_floating = root_shape(&layout);
+
+    // Act
+    let docked_back = layout.dock_back(EXPLORER, DockSide::Left);
+    let again = layout.dock_back(EXPLORER, DockSide::Right);
+
+    // Assert
+    assert_eq!((docked_back, again), (Ok(()), Ok(())));
+    assert_eq!(shape_while_floating, Some((SplitAxis::Row, vec!["well", "group"])), "DOCK-030: the slot is kept but takes no space");
+    assert_eq!(root_shape(&layout), Some((SplitAxis::Row, vec!["well", "group"])), "DOCK-023: back where it was");
+    assert_eq!(layout.dock_back(OUTPUT, DockSide::Left), Err(DockingError::UnknownToolWindow { id: "output".to_owned() }));
+}
+
+#[test]
+fn dock_back_when_the_group_left_is_gone_should_dock_along_the_default_edge() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Bottom);
+    let slot = layout.group_of(EXPLORER).map(|group| group.id).expect("the window is docked");
+    layout.float(EXPLORER, BOUNDS).expect("the window is in the layout");
+    layout.dock(OUTPUT, DockTarget::Group { group: slot, position: GroupPosition::Center }).expect("the slot is kept");
+    layout.dock(OUTPUT, DockTarget::MainWindowEdge(DockSide::Bottom)).expect("the edge is a target");
+
+    // Act
+    let docked_back = layout.dock_back(EXPLORER, DockSide::Left);
+
+    // Assert
+    assert_eq!(docked_back, Ok(()));
+    assert_eq!(layout.group(slot), None, "the slot went when its last window left");
+    assert!(!layout.is_floating(EXPLORER));
+    assert_eq!(root_shape(&layout).map(|(axis, _)| axis), Some(SplitAxis::Row), "docked along the left edge");
+}
+
+#[test]
+fn resize_when_splitter_exists_should_share_the_neighbors_space_within_limits() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+
+    // Act
+    let resized = layout.resize(&[], 0, 0.6);
+    let shares = |measured: &DockLayout| match measured.root() {
+        DockNode::Split(split) => split.children.iter().map(|child| child.weight).collect::<Vec<_>>(),
+        DockNode::DocumentWell | DockNode::Group(_) => Vec::new(),
+    };
+    let after_resize = shares(&layout);
+    let clamped = layout.resize(&[], 0, 2.0);
+    let after_clamp = shares(&layout);
+
+    // Assert
+    assert_eq!((resized, clamped), (Ok(()), Ok(())));
+    assert!(after_resize.first().zip(after_resize.get(1)).is_some_and(|(first, second)| (first / (first + second) - 0.6).abs() < 0.001));
+    assert!(after_clamp.first().zip(after_clamp.get(1)).is_some_and(|(first, second)| (first / (first + second) - 0.95).abs() < 0.001));
+    assert!(matches!(layout.resize(&[], 1, 0.5), Err(DockingError::UnknownSplitter { .. })));
+    assert!(matches!(layout.resize(&[0], 0, 0.5), Err(DockingError::UnknownSplitter { .. })));
+}
+
+#[test]
+fn to_json_when_called_should_show_every_part_of_the_layout() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Bottom);
+    layout.show(PROPERTIES, DockSide::Left);
+    layout.toggle_auto_hide(OUTPUT).expect("the window is docked");
+    layout.float(PROPERTIES, BOUNDS).expect("the window is in the layout");
+    layout.close(EXPLORER).expect("the window is in the layout");
+
+    // Act
+    let value = layout.to_json();
+
+    // Assert
+    assert_eq!(value.pointer("/docked/kind").and_then(serde_json::Value::as_str), Some("split"));
+    assert_eq!(value.pointer("/autoHidden/bottom/0").and_then(serde_json::Value::as_str), Some("output"));
+    assert_eq!(value.pointer("/floating/0/group/windows/0").and_then(serde_json::Value::as_str), Some("properties"));
+    assert_eq!(value.pointer("/closed/0").and_then(serde_json::Value::as_str), Some("explorer"));
+}
+
+#[test]
+fn resize_when_a_closed_pane_sits_between_should_share_with_the_next_open_one() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Right);
+    layout.close(EXPLORER).expect("the window is in the layout");
+    let weights = |measured: &DockLayout| match measured.root() {
+        DockNode::Split(split) => split.children.iter().map(|child| child.weight).collect::<Vec<_>>(),
+        DockNode::DocumentWell | DockNode::Group(_) => Vec::new(),
+    };
+    let before = weights(&layout);
+
+    // Act
+    let resized = layout.resize(&[], 0, 0.5);
+    let after = weights(&layout);
+
+    // Assert
+    assert_eq!(resized, Ok(()));
+    assert_eq!(before.get(1), after.get(1), "the closed pane keeps its weight");
+    assert!(after.first().zip(after.get(2)).is_some_and(|(first, third)| (first - third).abs() < 0.001), "weights: {after:?}");
+}

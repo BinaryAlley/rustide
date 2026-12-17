@@ -1,0 +1,114 @@
+//! The [`DockNode`] type and the parts of a docking layout tree.
+
+use crate::{SplitAxis, ToolWindowId};
+
+/// The number of a tab group, unique within its layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GroupId(pub u32);
+
+/// One node of the docked part of a layout.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DockNode {
+    /// The document well, in the middle of the main window. Every layout has exactly one.
+    DocumentWell,
+    /// A pane holding one or more tool windows as tabs.
+    Group(ToolWindowGroup),
+    /// Panes side by side or one above the other, with splitters between them.
+    Split(DockSplit),
+}
+
+/// Panes side by side or one above the other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DockSplit {
+    /// How the children are laid out.
+    pub axis: SplitAxis,
+    /// The children, in order, with their share of the space.
+    pub children: Vec<SplitChild>,
+}
+
+/// A child of a split and its share of the split's space, relative to its siblings' weights.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitChild {
+    /// The child.
+    pub node: DockNode,
+    /// Its share, relative to the sum of the siblings' weights.
+    pub weight: f32,
+}
+
+/// A pane of tool windows shown as tabs (DOCK-005).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolWindowGroup {
+    /// The group's number.
+    pub id: GroupId,
+    /// The tool windows, in tab order, including closed ones, which keep their place for when they are shown again.
+    pub windows: Vec<ToolWindowId>,
+    /// The tool window last selected.
+    pub selected: Option<ToolWindowId>,
+    /// Whether the group is auto-hidden to a tab on the main window's edge (DOCK-012).
+    pub is_auto_hidden: bool,
+}
+
+/// A tool window group floating in its own window (DOCK-009).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatingGroup {
+    /// The group.
+    pub group: ToolWindowGroup,
+    /// Where its window is, in screen coordinates.
+    pub bounds: FloatingBounds,
+}
+
+/// The position and size of a floating window, in logical pixels on the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FloatingBounds {
+    /// The left edge.
+    pub x: f32,
+    /// The top edge.
+    pub y: f32,
+    /// The width.
+    pub width: f32,
+    /// The height.
+    pub height: f32,
+}
+
+impl DockNode {
+    /// Returns the node at `path`, child indexes from this node.
+    pub fn at(&self, path: &[usize]) -> Option<&Self> {
+        let Some((first, rest)) = path.split_first() else { return Some(self) };
+        match self {
+            Self::Split(split) => split.children.get(*first)?.node.at(rest),
+            Self::DocumentWell | Self::Group(_) => None,
+        }
+    }
+
+    /// Returns the node at `path`, for changing it.
+    pub(crate) fn at_mut(&mut self, path: &[usize]) -> Option<&mut Self> {
+        let Some((first, rest)) = path.split_first() else { return Some(self) };
+        match self {
+            Self::Split(split) => split.children.get_mut(*first)?.node.at_mut(rest),
+            Self::DocumentWell | Self::Group(_) => None,
+        }
+    }
+
+    /// Returns the path of the first node for which `is_match` holds, depth first.
+    pub fn find_path(&self, is_match: &impl Fn(&Self) -> bool) -> Option<Vec<usize>> {
+        if is_match(self) {
+            return Some(Vec::new());
+        }
+        let Self::Split(split) = self else { return None };
+        split.children.iter().enumerate().find_map(|(index, child)| {
+            child.node.find_path(is_match).map(|mut path| {
+                path.insert(0, index);
+                path
+            })
+        })
+    }
+
+    /// Returns every group in this subtree, depth first.
+    pub fn groups(&self) -> Vec<&ToolWindowGroup> {
+        match self {
+            Self::DocumentWell => Vec::new(),
+            Self::Group(group) => vec![group],
+            Self::Split(split) => split.children.iter().flat_map(|child| child.node.groups()).collect(),
+        }
+    }
+}

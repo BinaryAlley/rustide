@@ -1,0 +1,107 @@
+//! The [`Workbench`] type: the services and built-in features of one running Rustide.
+
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+use gpui::{App, AppContext as _, Bounds, Entity, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
+use rustide_automation::{listen_for_automation, start_automation};
+use rustide_solution_explorer::SolutionExplorer;
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, DockingService, MainWindow, SolutionService, StatusMessage, install_key_bindings, register_docking_commands, register_shell_commands,
+    register_shell_states,
+};
+use rustide_workspace::HostLaunchOptions;
+
+/// The environment variable that names the assets folder, overriding the one next to the executable.
+const ASSETS_VARIABLE: &str = "RUSTIDE_ASSETS_PATH";
+
+/// The size of the main window before it is maximized.
+const INITIAL_SIZE: (f32, f32) = (1280.0, 800.0);
+
+/// The services and built-in features of one running Rustide, with or without a window.
+#[derive(Debug, Clone)]
+pub struct Workbench {
+    /// The open solution.
+    pub solution: Entity<SolutionService>,
+    /// The Solution Explorer.
+    pub explorer: Entity<SolutionExplorer>,
+    /// The tool windows and where they are.
+    pub docking: Entity<DockingService>,
+}
+
+impl Workbench {
+    /// Sets up the services in `app`, registers every built-in command, state and feature, and binds the commands'
+    /// shortcuts. The language host is started with `host_options` when a solution is opened.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a command or state is registered twice, which means this was called twice.
+    pub fn create(app: &mut App, host_options: HostLaunchOptions) -> anyhow::Result<Self> {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+        let solution = app.new(|_| SolutionService::new(host_options));
+        register_shell_commands(app, &solution)?;
+        register_shell_states(app, &solution).map_err(|id| anyhow::anyhow!("the state {id} is registered twice"))?;
+        let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
+        let docking = app.new(|_| DockingService::new(edge_share));
+        register_docking_commands(app, &docking)?;
+        let explorer = SolutionExplorer::create(&solution, app)?;
+        SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
+        let bound = install_key_bindings(app);
+        tracing::debug!(bound, "key bindings installed");
+        Ok(Self { solution, explorer, docking })
+    }
+}
+
+/// Starts the desktop Rustide in `app`: creates the workbench, opens the main window at `bounds`, listens for agents
+/// attaching (publishing where in `endpoint_file`), and opens `solution_path` when given. An agent that cannot attach
+/// does not stop the start; it is logged.
+///
+/// # Errors
+///
+/// Returns the error of [`Workbench::create`].
+pub fn start_desktop(app: &mut App, solution_path: Option<PathBuf>, endpoint_file: &Path, bounds: WindowBounds) -> anyhow::Result<Workbench> {
+    let workbench = Workbench::create(app, HostLaunchOptions::from_environment())?;
+    open_main_window(app, &workbench, bounds);
+    let (client, answering) = start_automation(app);
+    answering.detach();
+    match listen_for_automation(client).and_then(|endpoint| endpoint.write(endpoint_file)) {
+        Ok(()) => tracing::debug!(file = %endpoint_file.display(), "listening for automation"),
+        Err(error) => tracing::warn!(%error, "agents cannot attach to this Rustide"),
+    }
+    if let Some(path) = solution_path {
+        workbench.solution.update(app, |service, context| service.open(path, context));
+    }
+    Ok(workbench)
+}
+
+/// Returns the bounds of a new main window: centered on the main display, maximized when `is_maximized`.
+pub fn main_window_bounds(app: &App, is_maximized: bool) -> WindowBounds {
+    let bounds = Bounds::centered(None, size(px(INITIAL_SIZE.0), px(INITIAL_SIZE.1)), app);
+    if is_maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }
+}
+
+/// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus.
+pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBounds) {
+    let options = WindowOptions { window_bounds: Some(bounds), ..WindowOptions::default() };
+    let solution = workbench.solution.clone();
+    let docking = workbench.docking.clone();
+    let explorer_focus = workbench.explorer.read(app).focus_handle(app);
+    app.open_window(options, move |window, window_app| {
+        window.focus(&explorer_focus, window_app);
+        window_app.new(|context| MainWindow::new(solution, docking, window, context))
+    })
+    .detach_and_log_err(app);
+}
+
+/// Returns the folder the assets are served from: the one `RUSTIDE_ASSETS_PATH` names, otherwise `assets` next to
+/// the executable.
+pub fn assets_folder() -> PathBuf {
+    env::var_os(ASSETS_VARIABLE).map_or_else(
+        || env::current_exe().ok().and_then(|executable| executable.parent().map(|folder| folder.join("assets"))).unwrap_or_else(|| PathBuf::from("assets")),
+        PathBuf::from,
+    )
+}

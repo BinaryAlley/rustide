@@ -1,0 +1,46 @@
+//! Unit tests for [`ProjectKind`].
+
+use std::path::Path;
+
+use rustide_host_protocol::EvaluatedProject;
+
+use crate::ProjectKind;
+
+/// Returns an evaluated project with the given flags and nothing else.
+fn evaluated(is_web_project: bool, is_test_project: bool) -> EvaluatedProject {
+    EvaluatedProject {
+        is_web_project,
+        is_test_project,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: Vec::new(),
+        items: Vec::new(),
+        package_references: Vec::new(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+    }
+}
+
+#[test]
+fn of_project_when_called_should_choose_the_kind_from_extension_and_evaluation() {
+    // Arrange
+    let web = evaluated(true, false);
+    let test = evaluated(false, true);
+    let library = evaluated(false, false);
+    let cases = [
+        ("C# project not evaluated yet", "Sample.App.csproj", None, ProjectKind::CSharp),
+        ("C# library", "Sample.Library.csproj", Some(&library), ProjectKind::CSharp),
+        ("web project", "Sample.App.CSPROJ", Some(&web), ProjectKind::Web),
+        ("test project", "Sample.Tests.csproj", Some(&test), ProjectKind::Test),
+        ("container project", "docker-compose.dcproj", Some(&web), ProjectKind::Other),
+    ];
+
+    for (case, path, evaluation, expected) in cases {
+        // Act
+        let kind = ProjectKind::of_project(Path::new(path), evaluation);
+
+        // Assert
+        assert_eq!(kind, expected, "case: {case}");
+    }
+}

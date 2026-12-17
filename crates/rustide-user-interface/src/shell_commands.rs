@@ -1,0 +1,240 @@
+//! The shell's own commands and the main menus (MENUBAR-001, MENUBAR-020, MENUBAR-022).
+
+use std::{path::PathBuf, rc::Rc};
+
+use gpui::{App, Entity, PathPromptOptions};
+use rustide_commands::{Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
+
+use crate::{CommandDispatcher, CommandHandler, SolutionService, StatusMessage, TopLevelMenu};
+
+/// File > Open > Project/Solution...
+pub const OPEN_PROJECT_SOLUTION: CommandId = CommandId::new("file.open-project-solution");
+
+/// File > Close Solution.
+const CLOSE_SOLUTION: CommandId = CommandId::new("file.close-solution");
+
+/// File > Exit.
+const EXIT: CommandId = CommandId::new("file.exit");
+
+/// The inputs of File > Open > Project/Solution...: without a path it asks for one with the platform's dialog.
+const OPEN_PARAMETERS: &[CommandParameter] =
+    &[CommandParameter { name: "path", description: "The absolute path of the .sln or .slnx file to open.", kind: ParameterKind::Path, is_required: false }];
+
+/// The shell's commands that do nothing yet: identifier, label, shortcut text and icon.
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 15] = [
+    ("file.open-folder", "Folder...", Some("Ctrl+Shift+Alt+O"), Some("folder-open")),
+    ("file.open-workspace", "Workspace...", None, Some("folder-open")),
+    ("file.open-web-site", "Web Site...", Some("Shift+Alt+O"), Some("web-root-folder")),
+    ("file.open-file", "File...", Some("Ctrl+O"), Some("folder-open")),
+    ("file.clone-repository", "Clone Repository...", None, None),
+    ("file.start-window", "Start Window", None, None),
+    ("file.close", "Close", None, None),
+    ("file.save", "Save", Some("Ctrl+S"), None),
+    ("file.save-as", "Save As...", None, None),
+    ("file.save-all", "Save All", Some("Ctrl+Shift+S"), None),
+    ("file.page-setup", "Page Setup...", None, None),
+    ("file.print", "Print...", Some("Ctrl+P"), None),
+    ("file.account-settings", "Account Settings...", None, None),
+    ("window.search", "Search", None, Some("search")),
+    ("window.tab-list", "Tab List", None, None),
+];
+
+/// The View menu's commands that do nothing yet (MENUBAR-024): identifier, label, shortcut text and icon. Each tool
+/// window's own row is registered with the tool window.
+const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 28] = [
+    ("view.open", "Open", None, None),
+    ("view.open-with", "Open With...", None, None),
+    ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
+    ("view.git-repository", "Git Repository", Some("Ctrl+0, Ctrl+R"), None),
+    ("view.team-explorer", "Team Explorer", Some("Ctrl+\\, Ctrl+M"), None),
+    ("view.server-explorer", "Server Explorer", Some("Ctrl+W, L"), None),
+    ("view.database-object-explorer", "Database Object Explorer", Some("Ctrl+\\, Ctrl+S"), None),
+    ("view.test-explorer", "Test Explorer", Some("Ctrl+E, T"), None),
+    ("view.assistant-chat", "Assistant Chat", Some("Ctrl+\\, C"), None),
+    ("view.bookmark-window", "Bookmark Window", Some("Ctrl+W, B"), None),
+    ("view.call-hierarchy", "Call Hierarchy", Some("Ctrl+W, K"), None),
+    ("view.class-view", "Class View", Some("Ctrl+W, C"), None),
+    ("view.code-definition-window", "Code Definition Window", Some("Ctrl+W, D"), None),
+    ("view.object-browser", "Object Browser", Some("Ctrl+W, J"), None),
+    ("view.error-list", "Error List", Some("Ctrl+W, E"), None),
+    ("view.output", "Output", Some("Ctrl+W, O"), None),
+    ("view.task-list", "Task List", Some("Ctrl+W, T"), None),
+    ("view.toolbox", "Toolbox", Some("Ctrl+W, X"), None),
+    ("view.notifications", "Notifications", Some("Ctrl+\\, Ctrl+N"), None),
+    ("view.terminal", "Terminal", Some("Ctrl+`"), None),
+    ("view.full-screen", "Full Screen", Some("Shift+Alt+Enter"), None),
+    ("view.all-windows", "All Windows", Some("Shift+Alt+M"), None),
+    ("view.navigate-backward", "Navigate Backward", Some("Ctrl+-"), None),
+    ("view.navigate-forward", "Navigate Forward", Some("Ctrl+Shift+-"), None),
+    ("view.next-task", "Next Task", None, None),
+    ("view.previous-task", "Previous Task", None, None),
+    ("view.properties-window", "Properties Window", Some("Ctrl+W, P"), Some("wrench")),
+    ("view.property-pages", "Property Pages", Some("Shift+F4"), None),
+];
+
+/// View > Solution Explorer: registered by the Solution Explorer with its tool window (MENUBAR-027).
+const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer");
+
+/// Registers the shell's commands, whose handlers act on `solution`.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
+pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>) -> Result<(), CommandError> {
+    let open_solution = solution.clone();
+    let open: CommandHandler = Rc::new(move |arguments, handler_app| {
+        if let Some(path) = arguments.get("path") {
+            open_solution.update(handler_app, |service, context| service.open(PathBuf::from(path), context));
+            return Ok(());
+        }
+        let receiver = handler_app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
+        let chosen_solution = open_solution.clone();
+        handler_app
+            .spawn(async move |task_app| {
+                let path = match receiver.await {
+                    Ok(Ok(Some(mut paths))) => paths.pop(),
+                    Ok(Ok(None)) | Err(_) => None,
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, "the open dialog failed");
+                        None
+                    }
+                };
+                if let Some(path) = path {
+                    chosen_solution.update(task_app, |service, context| service.open(path, context));
+                }
+            })
+            .detach();
+        Ok(())
+    });
+    let close_solution = solution.clone();
+    let close: CommandHandler = Rc::new(move |_, handler_app| {
+        close_solution.update(handler_app, SolutionService::close);
+        Ok(())
+    });
+    let exit: CommandHandler = Rc::new(|_, handler_app| {
+        handler_app.quit();
+        Ok(())
+    });
+    CommandDispatcher::register(
+        app,
+        Command::new(OPEN_PROJECT_SOLUTION, "Project/Solution...").with_shortcut("Ctrl+Shift+O").with_icon("solution").with_parameters(OPEN_PARAMETERS),
+        Some(open),
+    )?;
+    CommandDispatcher::register(app, Command::new(CLOSE_SOLUTION, "Close Solution"), Some(close))?;
+    CommandDispatcher::register(app, Command::new(EXIT, "Exit").with_shortcut("Alt+F4"), Some(exit))?;
+    for (id, label, shortcut, icon) in NOT_IMPLEMENTED.into_iter().chain(VIEW_NOT_IMPLEMENTED) {
+        let mut command = Command::new(CommandId::new(id), label).not_implemented();
+        if let Some(shortcut) = shortcut {
+            command = command.with_shortcut(shortcut);
+        }
+        if let Some(icon) = icon {
+            command = command.with_icon(icon);
+        }
+        CommandDispatcher::register(app, command, None)?;
+    }
+    StatusMessage::set(app, StatusMessage::READY);
+    Ok(())
+}
+
+/// Returns the menu strip's menus. Only the File menu has been observed so far; the others are listed with no rows.
+pub fn main_menus() -> Vec<TopLevelMenu> {
+    let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
+    let submenu = |label: &'static str, items: Vec<MenuItem>| MenuItem::Submenu { label, items };
+    let file = vec![
+        submenu("New", Vec::new()),
+        submenu(
+            "Open",
+            vec![
+                MenuItem::Command(OPEN_PROJECT_SOLUTION),
+                command("file.open-folder"),
+                command("file.open-workspace"),
+                command("file.open-web-site"),
+                MenuItem::Separator,
+                command("file.open-file"),
+            ],
+        ),
+        command("file.clone-repository"),
+        command("file.start-window"),
+        MenuItem::Separator,
+        submenu("Add", Vec::new()),
+        MenuItem::Separator,
+        command("file.close"),
+        MenuItem::Command(CLOSE_SOLUTION),
+        MenuItem::Separator,
+        MenuItem::DisabledCommand(CommandId::new("file.save")),
+        MenuItem::DisabledCommand(CommandId::new("file.save-as")),
+        command("file.save-all"),
+        MenuItem::Separator,
+        command("file.page-setup"),
+        command("file.print"),
+        MenuItem::Separator,
+        command("file.account-settings"),
+        MenuItem::Separator,
+        submenu("Recent Files", Vec::new()),
+        submenu("Recent Projects and Solutions", Vec::new()),
+        MenuItem::Separator,
+        submenu("Move into", Vec::new()),
+        MenuItem::Separator,
+        MenuItem::Command(EXIT),
+    ];
+    let mut menus = vec![
+        TopLevelMenu { label: "File", items: file },
+        TopLevelMenu { label: "Edit", items: Vec::new() },
+        TopLevelMenu { label: "View", items: view_menu() },
+    ];
+    for label in ["Git", "Project", "Build", "Debug", "Test", "Analyze", "Tools", "Extensions", "Window", "Help"] {
+        menus.push(TopLevelMenu { label, items: Vec::new() });
+    }
+    menus
+}
+
+/// Returns the View menu (MENUBAR-024).
+fn view_menu() -> Vec<MenuItem> {
+    let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
+    let disabled = |id: &'static str| MenuItem::DisabledCommand(CommandId::new(id));
+    let submenu = |label: &'static str| MenuItem::Submenu { label, items: Vec::new() };
+    vec![
+        command("view.open"),
+        command("view.open-with"),
+        MenuItem::Separator,
+        MenuItem::Command(VIEW_SOLUTION_EXPLORER),
+        command("view.git-changes"),
+        command("view.git-repository"),
+        command("view.team-explorer"),
+        command("view.server-explorer"),
+        command("view.database-object-explorer"),
+        command("view.test-explorer"),
+        command("view.assistant-chat"),
+        MenuItem::Separator,
+        command("view.bookmark-window"),
+        command("view.call-hierarchy"),
+        command("view.class-view"),
+        command("view.code-definition-window"),
+        command("view.object-browser"),
+        MenuItem::Separator,
+        command("view.error-list"),
+        command("view.output"),
+        command("view.task-list"),
+        command("view.toolbox"),
+        command("view.notifications"),
+        command("view.terminal"),
+        submenu("Find Results"),
+        submenu("Other Windows"),
+        MenuItem::Separator,
+        submenu("Toolbars"),
+        command("view.full-screen"),
+        disabled("view.all-windows"),
+        MenuItem::Separator,
+        command("view.navigate-backward"),
+        disabled("view.navigate-forward"),
+        command("view.next-task"),
+        command("view.previous-task"),
+        MenuItem::Separator,
+        command("view.properties-window"),
+        disabled("view.property-pages"),
+    ]
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/shell_commands.rs"]
+mod tests;

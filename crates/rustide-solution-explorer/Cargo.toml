@@ -1,0 +1,31 @@
+[package]
+name = "rustide-solution-explorer"
+description = "The Solution Explorer tool window: the open solution as a tree, with its toolbar, search box and context menus."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+gpui.workspace = true
+rustide-commands.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+async-channel.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+rustide-testkit.workspace = true
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

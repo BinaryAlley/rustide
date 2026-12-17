@@ -1,0 +1,97 @@
+//! The [`FloatingToolWindow`] type: a tool window group in its own window (DOCK-009 to DOCK-011, DOCK-028, DOCK-031).
+
+use std::fmt;
+
+use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, point, px};
+
+use crate::{
+    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, to_color,
+    tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
+};
+
+/// A floating tool window group, drawn in its own window. The window moves by its title bar; where it ends up is
+/// kept in the layout.
+pub struct FloatingToolWindow {
+    /// The layout and the registered tool windows.
+    docking: Entity<DockingService>,
+    /// The floating group this window shows.
+    group: GroupId,
+    /// The open window position menu and its subscription.
+    position_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The subscriptions that keep the window up to date.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl fmt::Debug for FloatingToolWindow {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("FloatingToolWindow").field("group", &self.group).finish_non_exhaustive()
+    }
+}
+
+impl FloatingToolWindow {
+    /// Creates the content of the window of the floating group `group`.
+    pub fn new(docking: Entity<DockingService>, group: GroupId, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        let subscriptions = vec![
+            context.observe(&docking, |_, _, context| context.notify()),
+            context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| {
+                if let DockingEvent::PositionMenuRequested(id) = *event {
+                    this.open_position_menu(id, window, context);
+                }
+            }),
+            // The window manager has already moved the window, so its new bounds go straight into the layout: running
+            // a command for it would move the window a second time.
+            context.observe_window_bounds(window, |this, window, context| {
+                let bounds = window.bounds();
+                let floating = FloatingBounds {
+                    x: f32::from(bounds.origin.x),
+                    y: f32::from(bounds.origin.y),
+                    width: f32::from(bounds.size.width),
+                    height: f32::from(bounds.size.height),
+                };
+                let moved_group = this.group;
+                if let Err(error) = this.docking.update(context, |service, _| service.move_floating(moved_group, floating)) {
+                    tracing::debug!(%error, "a floating window moved after its group docked");
+                }
+            }),
+        ];
+        Self { docking, group, position_menu: None, _subscriptions: subscriptions }
+    }
+
+    /// Opens the window position menu of `id` when it is in this window's group.
+    fn open_position_menu(&mut self, id: crate::ToolWindowId, window: &mut Window, context: &mut Context<'_, Self>) {
+        let service = self.docking.read(context);
+        if service.layout().group_of(id).map(|group| group.id) != Some(self.group) || !service.layout().is_floating(id) {
+            return;
+        }
+        let items = position_menu_items(service, id);
+        let title_height = ActiveTheme::of(context).metrics.tool_window_title_height.get();
+        let origin = point(window.viewport_size().width - px(50.0), px(title_height));
+        let popup = context.new(|popup_context| MenuPopup::new(items, origin, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.position_menu = None;
+                context.notify();
+            }
+        });
+        self.position_menu = Some((popup, subscription));
+        context.notify();
+    }
+}
+
+impl Render for FloatingToolWindow {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = ActiveTheme::of(context);
+        let group =
+            self.docking.read(context).layout().floating().iter().find(|floating| floating.group.id == self.group).map(|floating| floating.group.clone());
+        let docking = self.docking.clone();
+        let frame = group.and_then(|group| render_group_frame(&group, &docking, FramePlace::Floating, None, window, context));
+        div()
+            .size_full()
+            .font_family(theme.fonts.user_interface_family)
+            .text_size(px(theme.fonts.user_interface_size.get()))
+            .bg(to_color(theme.colors.tool_window_background))
+            .text_color(to_color(theme.colors.text_secondary))
+            .children(frame)
+            .children(self.position_menu.as_ref().map(|(popup, _)| popup.clone()))
+    }
+}

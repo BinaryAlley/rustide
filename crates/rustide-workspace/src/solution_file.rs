@@ -1,0 +1,94 @@
+//! The [`SolutionFile`] type.
+
+use std::{
+    fs,
+    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
+};
+
+use crate::{SolutionEntry, WorkspaceError, sln_reader, slnx_reader};
+
+/// A solution file as read from disk: its folders, projects and solution items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SolutionFile {
+    /// The absolute path of the solution file.
+    path: PathBuf,
+    /// The solution's name: the file name without its extension.
+    name: String,
+    /// The top-level entries.
+    entries: Vec<SolutionEntry>,
+}
+
+impl SolutionFile {
+    /// Reads the `.sln` or `.slnx` file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkspaceError::SolutionFileUnreadable`] when the file cannot be read, and the errors of [`Self::parse`].
+    pub fn read(path: &Path) -> Result<Self, WorkspaceError> {
+        let bytes = fs::read(path).map_err(|error| WorkspaceError::SolutionFileUnreadable { path: path.to_path_buf(), reason: error.to_string() })?;
+        let text = String::from_utf8_lossy(&bytes);
+        Self::parse(path, &text)
+    }
+
+    /// Parses `text` as the solution file at `path`, choosing the format by the file's extension. Relative paths in the
+    /// file are resolved against the file's folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkspaceError::UnsupportedSolutionFormat`] when the extension is neither `.sln` nor `.slnx`, and
+    /// [`WorkspaceError::SolutionFileInvalid`] when the text is not a valid file of that format.
+    pub fn parse(path: &Path, text: &str) -> Result<Self, WorkspaceError> {
+        let text = text.trim_start_matches('\u{FEFF}');
+        let folder = path.parent().unwrap_or_else(|| Path::new(""));
+        let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+        let entries = match extension.as_deref() {
+            Some("slnx") => slnx_reader::read_slnx(folder, text),
+            Some("sln") => sln_reader::read_sln(folder, text),
+            Some(_) | None => return Err(WorkspaceError::UnsupportedSolutionFormat { path: path.to_path_buf() }),
+        }
+        .map_err(|reason| WorkspaceError::SolutionFileInvalid { path: path.to_path_buf(), reason })?;
+        let name = path.file_stem().map_or_default(|stem| stem.to_string_lossy().into_owned());
+        Ok(Self { path: path.to_path_buf(), name, entries })
+    }
+
+    /// Returns the absolute path of the solution file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Returns the folder that holds the solution file.
+    pub fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or_else(|| Path::new(""))
+    }
+
+    /// Returns the solution's name: the file name without its extension.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns the top-level entries.
+    pub fn entries(&self) -> &[SolutionEntry] {
+        &self.entries
+    }
+
+    /// Returns the absolute paths of every project in the solution, in the order the file lists them.
+    pub fn project_paths(&self) -> Vec<PathBuf> {
+        let mut project_paths = Vec::new();
+        SolutionEntry::collect_project_paths(&self.entries, &mut project_paths);
+        project_paths
+    }
+}
+
+/// Returns `relative_path`, written with either kind of slash, resolved against `folder`.
+pub(crate) fn resolve_path(folder: &Path, relative_path: &str) -> PathBuf {
+    folder.join(relative_path.replace(['\\', '/'], MAIN_SEPARATOR_STR))
+}
+
+/// Returns the file name of `path` without its extension, or the whole path when it has none.
+pub(crate) fn file_stem_text(path: &Path) -> String {
+    path.file_stem().map_or_else(|| path.to_string_lossy().into_owned(), |stem| stem.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/solution_file.rs"]
+mod tests;

@@ -1,0 +1,136 @@
+//! The behavior test of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer through MCP
+//! alone, against a real workbench.
+
+use std::{path::PathBuf, thread};
+
+use gpui::TestAppContext;
+use rustide::Workbench;
+use rustide_automation::{ChannelAutomationClient, start_automation};
+use rustide_cli::serve_mcp;
+use rustide_testkit::Override;
+use rustide_user_interface::SolutionService;
+use rustide_workspace::{
+    HostLaunchOptions,
+    fixtures::{SolutionFileFixture, SolutionFileOverrides},
+};
+use serde_json::{Value, json};
+
+/// Serves the MCP messages `messages` to `client` on another thread while `context` answers, and returns the
+/// responses.
+fn mcp_session(context: &TestAppContext, client: &ChannelAutomationClient, allowed_folders: Vec<PathBuf>, messages: &[Value]) -> Vec<Value> {
+    let mut input = messages.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    input.push('\n');
+    let session_client = client.clone();
+    let (sender, receiver) = async_channel::bounded(1);
+    let worker = thread::spawn(move || {
+        let mut output = Vec::new();
+        let served = serve_mcp(input.as_bytes(), &mut output, &session_client, &allowed_folders);
+        let _sent = sender.send_blocking(served.map(|()| output));
+    });
+    context.executor().allow_parking();
+    let output = context.foreground_executor().block_test(receiver.recv()).ok().and_then(Result::ok).unwrap_or_default();
+    let _joined = worker.join();
+    String::from_utf8_lossy(&output).lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+}
+
+/// Returns a JSON-RPC request calling the tool `name` with `arguments`.
+fn tool_call(id: u32, name: &str, arguments: &Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
+}
+
+/// Returns the parsed text of the tool result in `response`, and whether it is an error.
+fn tool_result(response: Option<&Value>) -> (Value, bool) {
+    let result = response.and_then(|value| value.get("result"));
+    let text = result.and_then(|value| value.pointer("/content/0/text")).and_then(Value::as_str).unwrap_or_default();
+    (serde_json::from_str(text).unwrap_or(Value::Null), result.and_then(|value| value.get("isError")).and_then(Value::as_bool).unwrap_or(true))
+}
+
+/// Returns the key of the row whose text is `text` in the Solution Explorer state `tree`.
+fn row_key(tree: &Value, text: &str) -> Option<String> {
+    tree.get("rows")?.as_array()?.iter().find(|row| row.get("text") == Some(&json!(text)))?.get("key")?.as_str().map(str::to_owned)
+}
+
+/// Waits until the solution of `workbench` has loaded: its tree exists and nothing is loading.
+fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
+    let is_loaded = |service: &SolutionService| service.tree().is_some() && !service.is_loading();
+    if context.read(|app| is_loaded(workbench.solution.read(app))) {
+        return;
+    }
+    let (signal, loaded) = async_channel::bounded::<()>(1);
+    let _subscription = context.update(|app| {
+        app.observe(&workbench.solution, move |service, observer_app| {
+            if is_loaded(service.read(observer_app)) {
+                signal.close();
+            }
+        })
+    });
+    context.executor().allow_parking();
+    let _closed = context.foreground_executor().block_test(loaded.recv());
+}
+
+#[test]
+fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_solution_explorer() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create_with(SolutionFileOverrides {
+        solution_folders: Override::Fixed(vec![("docs".to_owned(), vec!["readme.md".to_owned()])]),
+        ..SolutionFileOverrides::default()
+    });
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let allowed = vec![solution_file.folder().to_path_buf()];
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let path = solution_file.path().display().to_string();
+
+    // Act
+    let opening = mcp_session(
+        &context,
+        &client,
+        allowed.clone(),
+        &[
+            initialize.clone(),
+            initialized.clone(),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            tool_call(3, "command_file_open-project-solution", &json!({ "path": path })),
+            tool_call(4, "command_file_open-project-solution", &json!({ "path": "/outside/Other.slnx" })),
+        ],
+    );
+    wait_until_loaded(&context, &workbench);
+    let reading =
+        mcp_session(&context, &client, allowed.clone(), &[initialize.clone(), initialized.clone(), tool_call(5, "state_solution-explorer_tree", &json!({}))]);
+    let (tree, _) = tool_result(reading.get(1));
+    let docs = row_key(&tree, "docs").unwrap_or_default();
+    let driving = mcp_session(
+        &context,
+        &client,
+        allowed,
+        &[
+            initialize,
+            initialized,
+            tool_call(6, "command_solution-explorer_expand-node", &json!({ "node": docs })),
+            tool_call(7, "state_solution-explorer_tree", &json!({})),
+            tool_call(8, "command_solution-explorer_search", &json!({})),
+        ],
+    );
+
+    // Assert
+    let tool_names: Vec<&str> = opening
+        .get(1)
+        .and_then(|response| response.pointer("/result/tools"))
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |tools| tools.iter().filter_map(|tool| tool.get("name").and_then(Value::as_str)).collect());
+    assert!(tool_names.contains(&"command_solution-explorer_select-node"), "tools: {tool_names:?}");
+    assert!(tool_names.contains(&"state_workspace_solution"), "tools: {tool_names:?}");
+    assert!(!tool_result(opening.get(2)).1, "open: {:?}", opening.get(2));
+    assert!(tool_result(opening.get(3)).1, "a path outside the allowed folders is refused: {:?}", opening.get(3));
+    assert_ne!(docs, "", "tree: {tree}");
+    assert!(!tool_result(driving.get(1)).1, "expand: {:?}", driving.get(1));
+    let (expanded_tree, _) = tool_result(driving.get(2));
+    assert!(row_key(&expanded_tree, "readme.md").is_some(), "tree: {expanded_tree}");
+    let (search, search_is_error) = tool_result(driving.get(3));
+    assert!(search_is_error, "a command that does nothing yet must not look like it worked: {search}");
+}

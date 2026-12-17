@@ -1,0 +1,33 @@
+//! The [`EvaluatedProject`] type.
+
+use crate::{PackageReference, ProjectItem};
+
+/// What MSBuild evaluation found in one project: its kind, its files and folders, and what it depends on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EvaluatedProject {
+    /// Whether the project uses the web SDK.
+    pub is_web_project: bool,
+    /// Whether the project is a test project.
+    pub is_test_project: bool,
+    /// Whether the project is an SDK-style project, which shows its dependencies as a Dependencies node.
+    pub is_sdk_style: bool,
+    /// The folder, relative to the project folder, that holds the project's properties files, such as `Properties`.
+    pub properties_folder: Option<String>,
+    /// The target frameworks, such as `net10.0`.
+    pub target_frameworks: Vec<String>,
+    /// The files and folders the project shows.
+    pub items: Vec<ProjectItem>,
+    /// The packages the project references.
+    pub package_references: Vec<PackageReference>,
+    /// The absolute paths of the projects the project references.
+    pub project_references: Vec<String>,
+    /// The shared frameworks the project references, such as `Microsoft.AspNetCore.App`.
+    pub framework_references: Vec<String>,
+    /// The absolute paths of the analyzer assemblies the project references.
+    pub analyzers: Vec<String>,
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/evaluated_project.rs"]
+mod tests;

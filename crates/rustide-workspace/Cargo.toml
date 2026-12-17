@@ -1,0 +1,35 @@
+[package]
+name = "rustide-workspace"
+description = "The session: the open solution, its projects as MSBuild evaluates them, and the language host that evaluates them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[features]
+fixtures = ["dep:rustide-testkit", "dep:tempfile"]
+
+[dependencies]
+async-channel.workspace = true
+parking_lot.workspace = true
+quick-xml.workspace = true
+rustide-host-protocol.workspace = true
+rustide-platform.workspace = true
+rustide-testkit = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rustide-testkit.workspace = true
+rustide-workspace = { path = ".", features = ["fixtures"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,235 @@
+//! The [`AutomationToolset`] type.
+
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::{Path, PathBuf},
+};
+
+use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse, CommandDescription, ParameterType, StateDescription};
+use serde_json::{Map, Value};
+
+use crate::{error::JsonRpcError, path_policy::PathPolicy, tool_definition::ToolDefinition, tool_name::ToolName, tool_result::ToolResult};
+
+/// The state whose value tells which solution is open, and so which folder agents may access besides the allowed
+/// folders.
+const SOLUTION_STATE_ID: &str = "workspace.solution";
+
+/// The MCP tools of a running Rustide: generated from its registered commands and states each time they are listed,
+/// and run through its automation interface (AGENTS.md rule 62).
+pub(crate) struct AutomationToolset<'client> {
+    /// The connection to the running Rustide.
+    client: &'client dyn AutomationClient,
+    /// Which paths agents may pass to commands.
+    path_policy: PathPolicy,
+}
+
+impl<'client> AutomationToolset<'client> {
+    /// Creates the tools of the Rustide behind `client`, allowing paths inside `allowed_folders` and the open
+    /// solution's folder.
+    pub(crate) fn new(client: &'client dyn AutomationClient, allowed_folders: &[PathBuf]) -> Self {
+        Self { client, path_policy: PathPolicy::new(allowed_folders) }
+    }
+
+    /// Returns one tool per registered command, then one per registered state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JsonRpcError::InternalError`] when the running Rustide cannot be reached or does not list its
+    /// commands and states.
+    pub(crate) fn list(&self) -> Result<Vec<ToolDefinition>, JsonRpcError> {
+        let commands = self.commands().map_err(|reason| JsonRpcError::InternalError { reason })?;
+        let states = self.states().map_err(|reason| JsonRpcError::InternalError { reason })?;
+        let command_tools = commands.iter().filter_map(|command| {
+            let tool = ToolDefinition::from_command(command);
+            if tool.is_none() {
+                tracing::warn!(command_id = %command.id, "command left out of the MCP tools because its identifier cannot be a tool name");
+            }
+            tool
+        });
+        let state_tools = states.iter().filter_map(|state| {
+            let tool = ToolDefinition::from_state(state);
+            if tool.is_none() {
+                tracing::warn!(state_id = %state.id, "state left out of the MCP tools because its identifier cannot be a tool name");
+            }
+            tool
+        });
+        Ok(command_tools.chain(state_tools).collect())
+    }
+
+    /// Calls the tool named `name` with `arguments`.
+    ///
+    /// Failures of the tool itself, such as a command that failed, a refused path or a Rustide that cannot be
+    /// reached, are results with `isError` set, so the agent can read them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JsonRpcError::InvalidParams`] when no tool has this name, or the arguments do not match the tool's
+    /// input schema.
+    pub(crate) fn call(&self, name: &str, arguments: &Map<String, Value>) -> Result<ToolResult, JsonRpcError> {
+        let tool = ToolName::parse(name).ok_or_else(|| JsonRpcError::InvalidParams { reason: format!("unknown tool {name}") })?;
+        let arguments = string_arguments(arguments)?;
+        match tool {
+            ToolName::Command { command_id } => self.run_command(name, command_id, arguments),
+            ToolName::State { state_id } => {
+                if let Some(argument) = arguments.keys().next() {
+                    return Err(JsonRpcError::InvalidParams { reason: format!("the state tool {name} takes no arguments, but was given {argument}") });
+                }
+                Ok(self.read_state(state_id))
+            }
+        }
+    }
+
+    /// Runs the command `command_id`, the tool named `name`, after checking `arguments` against its parameters and
+    /// the path policy.
+    fn run_command(&self, name: &str, command_id: String, arguments: BTreeMap<String, String>) -> Result<ToolResult, JsonRpcError> {
+        let commands = match self.commands() {
+            Ok(commands) => commands,
+            Err(reason) => return Ok(ToolResult::failure(reason)),
+        };
+        let command = commands
+            .into_iter()
+            .find(|command| command.id == command_id)
+            .ok_or_else(|| JsonRpcError::InvalidParams { reason: format!("unknown tool {name}") })?;
+        check_arguments(&command, &arguments)?;
+        if let Some(refusal) = self.refuse_paths(&command, &arguments) {
+            return Ok(refusal);
+        }
+        match self.client.send(AutomationRequest::RunCommand { command: command_id, arguments }) {
+            Ok(AutomationResponse::CommandRun { outcome }) => Ok(ToolResult::from_run_outcome(&outcome)),
+            Ok(response) => Ok(ToolResult::failure(unexpected_response_reason(&response))),
+            Err(error) => Ok(ToolResult::failure(error.to_string())),
+        }
+    }
+
+    /// Reads the state `state_id`.
+    fn read_state(&self, state_id: String) -> ToolResult {
+        match self.client.send(AutomationRequest::ReadState { state: state_id }) {
+            Ok(AutomationResponse::State { value, .. }) => ToolResult::success(value.to_string()),
+            Ok(response) => ToolResult::failure(unexpected_response_reason(&response)),
+            Err(error) => ToolResult::failure(error.to_string()),
+        }
+    }
+
+    /// Returns a failed result naming the first path argument of `command` that the path policy refuses, or `None`
+    /// when it allows them all. The open solution's folder is read only when an argument lies outside the allowed
+    /// folders.
+    fn refuse_paths(&self, command: &CommandDescription, arguments: &BTreeMap<String, String>) -> Option<ToolResult> {
+        let mut solution_folder: Option<Option<PathBuf>> = None;
+        for parameter in &command.parameters {
+            let is_path = match parameter.parameter_type {
+                ParameterType::Path => true,
+                ParameterType::Text => false,
+            };
+            let Some(argument) = arguments.get(&parameter.name).filter(|_| is_path) else {
+                continue;
+            };
+            let path = Path::new(argument);
+            if self.path_policy.allows(path, None) {
+                continue;
+            }
+            let folder = solution_folder.get_or_insert_with(|| self.solution_folder());
+            if folder.as_deref().is_none_or(|folder| !self.path_policy.allows(path, Some(folder))) {
+                return Some(ToolResult::failure(format!(
+                    "refused the path {argument} for {}: agents may only use absolute paths inside the open solution's folder or a folder this server was given",
+                    parameter.name
+                )));
+            }
+        }
+        None
+    }
+
+    /// Returns the folder of the open solution, or `None` when no solution is open or the running Rustide does not
+    /// say which one is.
+    fn solution_folder(&self) -> Option<PathBuf> {
+        match self.client.send(AutomationRequest::ReadState { state: SOLUTION_STATE_ID.to_owned() }) {
+            Ok(AutomationResponse::State { value: Value::Null, .. }) => None,
+            Ok(AutomationResponse::State { value, .. }) => {
+                let folder = value.get("folder").and_then(Value::as_str).map(PathBuf::from);
+                if folder.is_none() {
+                    tracing::warn!(%value, "the solution state has no folder, so only the allowed folders are accessible");
+                }
+                folder
+            }
+            Ok(response) => {
+                tracing::warn!(reason = %unexpected_response_reason(&response), "cannot read the solution's folder, so only the allowed folders are accessible");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the solution's folder, so only the allowed folders are accessible");
+                None
+            }
+        }
+    }
+
+    /// Returns every registered command, or why they cannot be listed.
+    fn commands(&self) -> Result<Vec<CommandDescription>, String> {
+        match self.client.send(AutomationRequest::ListCommands) {
+            Ok(AutomationResponse::Commands { commands }) => Ok(commands),
+            Ok(response) => Err(unexpected_response_reason(&response)),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Returns every registered state, or why they cannot be listed.
+    fn states(&self) -> Result<Vec<StateDescription>, String> {
+        match self.client.send(AutomationRequest::ListStates) {
+            Ok(AutomationResponse::States { states }) => Ok(states),
+            Ok(response) => Err(unexpected_response_reason(&response)),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+impl fmt::Debug for AutomationToolset<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("AutomationToolset").field("path_policy", &self.path_policy).finish_non_exhaustive()
+    }
+}
+
+/// Returns `arguments` as text by name.
+///
+/// # Errors
+///
+/// Returns [`JsonRpcError::InvalidParams`] when an argument is not a string, since every parameter takes text.
+fn string_arguments(arguments: &Map<String, Value>) -> Result<BTreeMap<String, String>, JsonRpcError> {
+    arguments
+        .iter()
+        .map(|(name, value)| match value {
+            Value::String(text) => Ok((name.clone(), text.clone())),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
+                Err(JsonRpcError::InvalidParams { reason: format!("the argument {name} must be a string") })
+            }
+        })
+        .collect()
+}
+
+/// Checks that `arguments` names only parameters of `command` and gives every required one.
+///
+/// # Errors
+///
+/// Returns [`JsonRpcError::InvalidParams`] naming the first unknown or missing argument.
+fn check_arguments(command: &CommandDescription, arguments: &BTreeMap<String, String>) -> Result<(), JsonRpcError> {
+    if let Some(unknown) = arguments.keys().find(|name| !command.parameters.iter().any(|parameter| &parameter.name == *name)) {
+        return Err(JsonRpcError::InvalidParams { reason: format!("the command {} has no parameter {unknown}", command.id) });
+    }
+    if let Some(missing) = command.parameters.iter().find(|parameter| parameter.is_required && !arguments.contains_key(&parameter.name)) {
+        return Err(JsonRpcError::InvalidParams { reason: format!("the command {} needs the argument {}", command.id, missing.name) });
+    }
+    Ok(())
+}
+
+/// Returns why `response` cannot be used: the running Rustide's own error message, or a note that it answered with
+/// the wrong kind of response.
+fn unexpected_response_reason(response: &AutomationResponse) -> String {
+    match response {
+        AutomationResponse::Error { message } => message.clone(),
+        AutomationResponse::Commands { .. } | AutomationResponse::CommandRun { .. } | AutomationResponse::States { .. } | AutomationResponse::State { .. } => {
+            "Rustide answered with a response of the wrong kind".to_owned()
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/automation_toolset.rs"]
+mod tests;

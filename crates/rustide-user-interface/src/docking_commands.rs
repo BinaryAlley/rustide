@@ -1,0 +1,268 @@
+//! The docking commands (DOCK-002, DOCK-004, DOCK-021 to DOCK-036), the `shell.docking` state, and registering a
+//! tool window, which gives it a command that shows it (MENUBAR-026).
+
+use std::rc::Rc;
+
+use gpui::{App, Entity};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+
+use crate::{
+    CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, RegisteredToolWindow, StateRegistry, ToolWindowEntry, ToolWindowId,
+};
+
+/// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
+pub const FLOAT: CommandId = CommandId::new("window.float");
+/// Dock: a floating tool window docks back where it was (DOCK-021, DOCK-023).
+pub const DOCK: CommandId = CommandId::new("window.dock");
+/// Dock as Tabbed Document (DOCK-024); there are no document tabs yet.
+pub const DOCK_AS_TABBED_DOCUMENT: CommandId = CommandId::new("window.dock-as-tabbed-document");
+/// Auto Hide: the pin (DOCK-002, DOCK-032, DOCK-034).
+pub const AUTO_HIDE: CommandId = CommandId::new("window.auto-hide");
+/// Close: Shift+Esc, the close button (DOCK-025).
+pub const CLOSE_TOOL_WINDOW: CommandId = CommandId::new("window.close-tool-window");
+/// The window position menu: Alt+- (DOCK-004, DOCK-020).
+pub const POSITION_MENU: CommandId = CommandId::new("window.position-menu");
+/// Reset Window Layout (DOCK-036).
+pub const RESET_WINDOW_LAYOUT: CommandId = CommandId::new("window.reset-window-layout");
+/// Shows a tool window by identifier: a click on its tab or its auto-hide tab.
+pub const SHOW_TOOL_WINDOW: CommandId = CommandId::new("window.show-tool-window");
+/// Moves a tool window to a dock target: a drop on a dock guide (DOCK-026).
+pub const DOCK_TOOL_WINDOW: CommandId = CommandId::new("window.dock-tool-window");
+/// Moves a splitter (DOCK-019).
+pub const RESIZE_PANE: CommandId = CommandId::new("window.resize-pane");
+/// Slides an auto-hidden window back in: a click outside it (DOCK-033).
+pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
+
+/// The size a tool window gets when it floats from a menu or command that gives none.
+const FLOATING_SIZE: (f32, f32) = (360.0, 520.0);
+
+/// Where a floating window opens when no position is given.
+const FLOATING_ORIGIN: (f32, f32) = (200.0, 150.0);
+
+/// The optional tool window argument of the commands that act on the active tool window by default.
+const TOOL_WINDOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "toolWindow",
+    description: "The identifier of the tool window, as the state shell.docking lists it; the active tool window when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// The arguments of Float: the tool window, and where and how big its window is; what is left out takes the default.
+const FLOAT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "toolWindow",
+        description: "The identifier of the tool window, as the state shell.docking lists it; the active tool window when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "x",
+        description: "The left edge of the floating window on the screen, in logical pixels.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "y",
+        description: "The top edge of the floating window on the screen, in logical pixels.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter { name: "width", description: "The width of the floating window, in logical pixels.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter { name: "height", description: "The height of the floating window, in logical pixels.", kind: ParameterKind::Text, is_required: false },
+];
+
+/// The argument of the command that shows a tool window.
+const SHOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "toolWindow",
+    description: "The identifier of the tool window, as the state shell.docking lists it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The arguments of the command that docks a tool window to a target.
+const DOCK_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter { name: "toolWindow", description: "The identifier of the tool window.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "target",
+        description: "Where to dock it: edge:<side>, group:<number>:center, group:<number>:inside:<side> or group:<number>:outside:<side>, with sides left, top, right or bottom and group numbers from the state shell.docking.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// The arguments of the command that moves a splitter.
+const RESIZE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "split",
+        description: "The path of the split from the root of the docked layout: child indexes separated by /, empty for the root.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter { name: "index", description: "The index of the child before the splitter.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "share",
+        description: "The share, between 0.05 and 0.95, of the space of the two children next to the splitter that the first one gets.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// Registers the docking commands acting on `docking`, and the `shell.docking` state.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when a command is already registered, and the same error for the state.
+pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
+    let on_window = |action: fn(&mut DockingService, ToolWindowId, &mut gpui::Context<'_, DockingService>) -> Result<(), crate::DockingError>| {
+        let docking = docking.clone();
+        let handler: CommandHandler = Rc::new(move |arguments, handler_app| {
+            let id = resolve_tool_window(&docking, arguments, handler_app)?;
+            docking.update(handler_app, |service, context| action(service, id, context)).map_err(|error| error.to_string())
+        });
+        handler
+    };
+    let float_docking = docking.clone();
+    let float: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&float_docking, arguments, handler_app)?;
+        let bounds = floating_bounds(arguments)?;
+        float_docking.update(handler_app, |service, context| service.float(id, bounds, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(FLOAT, "Float").with_parameters(FLOAT_PARAMETERS), Some(float))?;
+    CommandDispatcher::register(app, Command::new(DOCK, "Dock").with_parameters(TOOL_WINDOW_PARAMETERS), Some(on_window(DockingService::dock_back)))?;
+    CommandDispatcher::register(app, Command::new(DOCK_AS_TABBED_DOCUMENT, "Dock as Tabbed Document").not_implemented(), None)?;
+    CommandDispatcher::register(
+        app,
+        Command::new(AUTO_HIDE, "Auto Hide").with_icon("pin").with_parameters(TOOL_WINDOW_PARAMETERS),
+        Some(on_window(DockingService::toggle_auto_hide)),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_TOOL_WINDOW, "Close").with_shortcut("Shift+Esc").with_icon("close").with_parameters(TOOL_WINDOW_PARAMETERS),
+        Some(on_window(DockingService::close)),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(POSITION_MENU, "Window Position").with_shortcut("Alt+-").with_parameters(TOOL_WINDOW_PARAMETERS),
+        Some(on_window(DockingService::request_position_menu)),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(SHOW_TOOL_WINDOW, "Show Tool Window").with_parameters(SHOW_PARAMETERS),
+        Some(on_window(DockingService::show)),
+    )?;
+    register_layout_commands(app, docking)
+}
+
+/// Registers the docking commands that change the layout as a whole, and the `shell.docking` state.
+fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
+    let reset_docking = docking.clone();
+    let reset: CommandHandler = Rc::new(move |_, handler_app| {
+        reset_docking.update(handler_app, DockingService::reset);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(RESET_WINDOW_LAYOUT, "Reset Window Layout"), Some(reset))?;
+    let slide_docking = docking.clone();
+    let slide_in: CommandHandler = Rc::new(move |_, handler_app| {
+        slide_docking.update(handler_app, DockingService::slide_in);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SLIDE_IN, "Slide In Tool Window"), Some(slide_in))?;
+    let dock_docking = docking.clone();
+    let dock_to: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&dock_docking, arguments, handler_app)?;
+        let target = DockTarget::parse(arguments.get("target").unwrap_or_default()).map_err(|error| error.to_string())?;
+        dock_docking.update(handler_app, |service, context| service.dock(id, target, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(DOCK_TOOL_WINDOW, "Dock Tool Window").with_parameters(DOCK_PARAMETERS), Some(dock_to))?;
+    let resize_docking = docking.clone();
+    let resize: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let path = parse_split_path(arguments.get("split").unwrap_or_default())?;
+        let index = arguments.get("index").unwrap_or_default().parse::<usize>().map_err(|_| "index must be a whole number".to_owned())?;
+        let share = arguments
+            .get("share")
+            .unwrap_or_default()
+            .parse::<f32>()
+            .ok()
+            .filter(|share| share.is_finite())
+            .ok_or("share must be a number between 0.05 and 0.95")?;
+        resize_docking.update(handler_app, |service, context| service.resize(&path, index, share, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(RESIZE_PANE, "Resize Pane").with_parameters(RESIZE_PARAMETERS), Some(resize))?;
+    let state_docking = docking.clone();
+    StateRegistry::register(
+        app,
+        "shell.docking",
+        "The tool windows and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, and the active one.",
+        Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
+    )
+    .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
+}
+
+/// Registers the tool window `id` with `docking`, shown at once along `default_side`, and registers `show_command`,
+/// which shows it again after it was closed (MENUBAR-026).
+///
+/// This is the whole tool window extension point. A feature gives a stable `id`, a [`ToolWindowEntry`] (its title,
+/// view and focus handle), the edge it docks to at first, and the command for its View menu row. In return the shell
+/// draws it in a group frame with the title bar, tabs and buttons, and every docking command works on it: float, dock,
+/// auto hide, close, drag to the dock guides, resize, reset. A closed or floating window keeps its place in the
+/// layout, so showing or docking it again puts it back where it was. The feature never sees the layout; it shows up in
+/// the `shell.docking` state for automation like every other window.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the show command is already registered.
+pub fn register_tool_window(
+    app: &mut App,
+    docking: &Entity<DockingService>,
+    id: ToolWindowId,
+    tool_window: RegisteredToolWindow,
+    show_command: Command,
+) -> Result<(), CommandError> {
+    let show_docking = docking.clone();
+    let show: CommandHandler =
+        Rc::new(move |_, show_app| show_docking.update(show_app, |service, context| service.show(id, context)).map_err(|error| error.to_string()));
+    CommandDispatcher::register(app, show_command, Some(show))?;
+    docking.update(app, |service, context| service.register(id, tool_window, context));
+    Ok(())
+}
+
+/// Returns a registration for a tool window showing `entry`, docked along `default_side` at first.
+pub const fn tool_window(entry: ToolWindowEntry, default_side: DockSide) -> RegisteredToolWindow {
+    RegisteredToolWindow { entry, default_side }
+}
+
+/// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left
+/// out.
+fn floating_bounds(arguments: &CommandArguments) -> Result<FloatingBounds, String> {
+    let read = |name: &str, default: f32| match arguments.get(name) {
+        None => Ok(default),
+        Some(text) => text.parse::<f32>().ok().filter(|value| value.is_finite()).ok_or_else(|| format!("{name} must be a number")),
+    };
+    let width = read("width", FLOATING_SIZE.0)?;
+    let height = read("height", FLOATING_SIZE.1)?;
+    if width <= 0.0 || height <= 0.0 {
+        return Err("width and height must be more than 0".to_owned());
+    }
+    Ok(FloatingBounds { x: read("x", FLOATING_ORIGIN.0)?, y: read("y", FLOATING_ORIGIN.1)?, width, height })
+}
+
+/// Returns the tool window the `toolWindow` argument names, or the active one when it is left out.
+fn resolve_tool_window(docking: &Entity<DockingService>, arguments: &CommandArguments, app: &App) -> Result<ToolWindowId, String> {
+    let service = docking.read(app);
+    match arguments.get("toolWindow") {
+        Some(text) => service.find(text).ok_or_else(|| format!("no tool window is called {text}")),
+        None => service.active().ok_or_else(|| "no tool window is active".to_owned()),
+    }
+}
+
+/// Reads a split path: child indexes separated by `/`, empty for the root.
+fn parse_split_path(text: &str) -> Result<Vec<usize>, String> {
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    text.split('/').map(|part| part.parse::<usize>().map_err(|_| format!("{text} is not a split path"))).collect()
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/docking_commands.rs"]
+mod tests;

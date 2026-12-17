@@ -1,0 +1,256 @@
+//! The [`DockingService`] type: the tool windows features registered, and where each one is.
+
+use std::collections::BTreeMap;
+
+use gpui::{Context, EventEmitter};
+use serde_json::{Value, json};
+
+use crate::{DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, ToolWindowEntry, ToolWindowId};
+
+/// A tool window a feature registered, with the edge it docks to when first shown.
+#[derive(Debug, Clone)]
+pub struct RegisteredToolWindow {
+    /// The title and content.
+    pub entry: ToolWindowEntry,
+    /// The edge of the main window it docks to the first time it is shown, and after Reset Window Layout.
+    pub default_side: DockSide,
+}
+
+/// What the main window must do after the layout changed, beyond drawing it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockingEvent {
+    /// Give the keyboard focus to this tool window, which was just shown.
+    FocusRequested(ToolWindowId),
+    /// Open the window position menu of this tool window (DOCK-004).
+    PositionMenuRequested(ToolWindowId),
+}
+
+/// The registered tool windows and their [`DockLayout`]. Every change comes from a command, so agents can make
+/// the same changes (AGENTS.md rule 22).
+#[derive(Debug)]
+pub struct DockingService {
+    /// Where every tool window is.
+    layout: DockLayout,
+    /// The share of the main window a window docked along an edge takes.
+    edge_share: f32,
+    /// The registered tool windows, by identifier, in registration order of their identifiers.
+    tool_windows: BTreeMap<ToolWindowId, RegisteredToolWindow>,
+    /// The tool window last given the focus, which commands without a tool window argument act on.
+    active: Option<ToolWindowId>,
+    /// The auto-hidden tool window slid out over the main window, if any.
+    slid_out: Option<ToolWindowId>,
+}
+
+impl EventEmitter<DockingEvent> for DockingService {}
+
+impl DockingService {
+    /// Creates a service with no tool windows. A window docked along an edge takes `edge_share` of the main window.
+    pub fn new(edge_share: f32) -> Self {
+        Self { layout: DockLayout::new(edge_share), edge_share, tool_windows: BTreeMap::new(), active: None, slid_out: None }
+    }
+
+    /// Returns the layout.
+    pub const fn layout(&self) -> &DockLayout {
+        &self.layout
+    }
+
+    /// Returns the registered tool window `id`.
+    pub fn tool_window(&self, id: ToolWindowId) -> Option<&RegisteredToolWindow> {
+        self.tool_windows.get(&id)
+    }
+
+    /// Returns every registered tool window identifier.
+    pub fn tool_window_ids(&self) -> Vec<ToolWindowId> {
+        self.tool_windows.keys().copied().collect()
+    }
+
+    /// Returns the registered tool window whose identifier is `text`.
+    pub fn find(&self, text: &str) -> Option<ToolWindowId> {
+        self.tool_windows.keys().copied().find(|id| id.as_str() == text)
+    }
+
+    /// Returns the active tool window.
+    pub const fn active(&self) -> Option<ToolWindowId> {
+        self.active
+    }
+
+    /// Returns the auto-hidden tool window slid out over the main window.
+    pub const fn slid_out(&self) -> Option<ToolWindowId> {
+        self.slid_out
+    }
+
+    /// Adds the tool window `id` and shows it docked along its default edge.
+    pub fn register(&mut self, id: ToolWindowId, tool_window: RegisteredToolWindow, context: &mut Context<'_, Self>) {
+        let side = tool_window.default_side;
+        self.tool_windows.insert(id, tool_window);
+        self.layout.show(id, side);
+        context.notify();
+    }
+
+    /// Shows `id` where it was, selects it in its group, slides it out when its group is auto-hidden, and asks for the
+    /// focus to move to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
+    pub fn show(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let side = self.registered(id)?.default_side;
+        self.layout.show(id, side);
+        self.slid_out = self.layout.is_auto_hidden(id).then_some(id);
+        self.active = Some(id);
+        context.emit(DockingEvent::FocusRequested(id));
+        context.notify();
+        Ok(())
+    }
+
+    /// Records that `id` received the focus; slides in any other auto-hidden window.
+    pub fn set_active(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) {
+        if self.active != Some(id) || self.slid_out.is_some_and(|slid_out| slid_out != id) {
+            self.active = Some(id);
+            if self.slid_out != Some(id) {
+                self.slid_out = None;
+            }
+            context.notify();
+        }
+    }
+
+    /// Slides in the auto-hidden window that is out, if any.
+    pub fn slide_in(&mut self, context: &mut Context<'_, Self>) {
+        if self.slid_out.take().is_some() {
+            context.notify();
+        }
+    }
+
+    /// Closes `id` (DOCK-002, DOCK-004).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is not in the layout.
+    pub fn close(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.layout.close(id)?;
+        if self.slid_out == Some(id) {
+            self.slid_out = None;
+        }
+        if self.active == Some(id) {
+            self.active = None;
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Auto-hides the group of `id`, or pins it back (DOCK-002).
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`DockLayout::toggle_auto_hide`].
+    pub fn toggle_auto_hide(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.layout.toggle_auto_hide(id)?;
+        self.slid_out = None;
+        context.notify();
+        Ok(())
+    }
+
+    /// Moves `id` to `target`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] for an unregistered window and the errors of [`DockLayout::dock`].
+    pub fn dock(&mut self, id: ToolWindowId, target: DockTarget, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.registered(id)?;
+        self.layout.dock(id, target)?;
+        self.slid_out = None;
+        self.active = Some(id);
+        context.emit(DockingEvent::FocusRequested(id));
+        context.notify();
+        Ok(())
+    }
+
+    /// Floats `id` at `bounds`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`DockLayout::float`].
+    pub fn float(&mut self, id: ToolWindowId, bounds: FloatingBounds, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.layout.float(id, bounds)?;
+        self.slid_out = None;
+        context.notify();
+        Ok(())
+    }
+
+    /// Docks a floating `id` back where it came from.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] for an unregistered window and the errors of
+    /// [`DockLayout::dock_back`].
+    pub fn dock_back(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let side = self.registered(id)?.default_side;
+        self.layout.dock_back(id, side)?;
+        context.emit(DockingEvent::FocusRequested(id));
+        context.notify();
+        Ok(())
+    }
+
+    /// Records the new bounds of a floating group.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`DockLayout::move_floating`].
+    pub fn move_floating(&mut self, group: GroupId, bounds: FloatingBounds) -> Result<(), DockingError> {
+        self.layout.move_floating(group, bounds)
+    }
+
+    /// Moves a splitter.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`DockLayout::resize`].
+    pub fn resize(&mut self, path: &[usize], index: usize, share: f32, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.layout.resize(path, index, share)?;
+        context.notify();
+        Ok(())
+    }
+
+    /// Asks the main window to open the window position menu of `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is not open.
+    pub fn request_position_menu(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        if !self.layout.is_open(id) {
+            return Err(DockingError::UnknownToolWindow { id: id.to_string() });
+        }
+        self.active = Some(id);
+        context.emit(DockingEvent::PositionMenuRequested(id));
+        Ok(())
+    }
+
+    /// Puts every registered tool window back along its default edge, open, as at the first start.
+    pub fn reset(&mut self, context: &mut Context<'_, Self>) {
+        self.layout = DockLayout::new(self.edge_share);
+        for (id, tool_window) in &self.tool_windows {
+            self.layout.show(*id, tool_window.default_side);
+        }
+        self.slid_out = None;
+        context.notify();
+    }
+
+    /// Returns the docking state automation shows: the layout, the registered windows, the active and slid-out ones.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "layout": self.layout.to_json(),
+            "toolWindows": self.tool_windows.iter().map(|(id, tool_window)| json!({
+                "id": id.as_str(),
+                "title": tool_window.entry.title().as_ref(),
+                "isOpen": self.layout.is_open(*id),
+            })).collect::<Vec<_>>(),
+            "active": self.active.map(ToolWindowId::as_str),
+            "slidOut": self.slid_out.map(ToolWindowId::as_str),
+        })
+    }
+
+    /// Returns the registered tool window `id`, or an error.
+    fn registered(&self, id: ToolWindowId) -> Result<&RegisteredToolWindow, DockingError> {
+        self.tool_windows.get(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })
+    }
+}

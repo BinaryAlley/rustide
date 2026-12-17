@@ -1,0 +1,16 @@
+[package]
+name = "rustide-testkit"
+description = "Test support: pinned-or-random overrides and a deterministic, bounded random source for fixtures."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true
