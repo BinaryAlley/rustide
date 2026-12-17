@@ -1242,7 +1242,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4542,6 +4542,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ropey"
+version = "1.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93411e420bcd1a75ddd1dc3caf18c23155eda2c090631a85af21ba19e97093b5"
+dependencies = [
+ "smallvec",
+ "str_indices",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4586,6 +4596,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rustide-automation",
+ "rustide-editor-view",
  "rustide-solution-explorer",
  "rustide-testkit",
  "rustide-theme",
@@ -4642,6 +4653,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-editor"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "rustide-text",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustide-editor-view"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-editor",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-host-protocol"
 version = "0.0.0"
 dependencies = [
@@ -4675,6 +4711,15 @@ name = "rustide-testkit"
 version = "0.0.0"
 
 [[package]]
+name = "rustide-text"
+version = "0.0.0"
+dependencies = [
+ "proptest",
+ "ropey",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rustide-theme"
 version = "0.0.0"
 
@@ -4704,6 +4749,7 @@ dependencies = [
  "rustide-host-protocol",
  "rustide-platform",
  "rustide-testkit",
+ "rustide-text",
  "rustide-workspace",
  "tempfile",
  "thiserror 2.0.21",
@@ -5104,6 +5150,12 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "str_indices"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 
 [[package]]
 name = "strict-num"

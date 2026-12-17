@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Bounds, Entity, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
 use rustide_automation::{listen_for_automation, start_automation};
+use rustide_editor_view::register_text_editor;
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -53,6 +54,7 @@ impl Workbench {
         register_docking_commands(app, &docking)?;
         let explorer = SolutionExplorer::create(&solution, app)?;
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
+        register_text_editor(app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
         Ok(Self { solution, explorer, docking, documents })

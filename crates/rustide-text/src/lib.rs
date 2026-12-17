@@ -1,0 +1,25 @@
+//! Text for the editor: ropes, immutable versioned snapshots, edits, and mapping positions across versions.
+
+mod bias;
+mod byte_offset;
+mod error;
+mod line_ending;
+mod line_index;
+mod text_buffer;
+mod text_edit;
+mod text_encoding;
+mod text_position;
+mod text_snapshot;
+mod text_version;
+
+pub use bias::Bias;
+pub use byte_offset::ByteOffset;
+pub use error::TextError;
+pub use line_ending::LineEnding;
+pub use line_index::LineIndex;
+pub use text_buffer::TextBuffer;
+pub use text_edit::TextEdit;
+pub use text_encoding::{DecodedText, TextEncoding};
+pub use text_position::TextPosition;
+pub use text_snapshot::TextSnapshot;
+pub use text_version::TextVersion;

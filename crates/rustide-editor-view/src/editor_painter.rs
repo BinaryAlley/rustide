@@ -1,0 +1,234 @@
+//! Painting an [`EditorFrame`]: margins, selection, text, structure guides, outlining marks, the caret and the
+//! vertical scroll bar.
+
+use gpui::{
+    App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
+    Pixels, SharedString, TextAlign, TextRun, Window, fill, point, px, quad, size,
+};
+use rustide_theme::ThemeColors;
+use rustide_user_interface::to_color;
+
+use crate::{
+    EditorView,
+    editor_frame::{COLLAPSED_TEXT, EditorFrame, FrameOutline, FrameRectangle},
+    editor_geometry::{EditorGeometry, to_float, vertical_thumb},
+};
+
+/// Everything a frame needs to be painted.
+pub(crate) struct EditorPaint {
+    /// What to paint.
+    pub(crate) frame: EditorFrame,
+    /// Where the margins and rows are.
+    pub(crate) geometry: EditorGeometry,
+    /// The theme's colors.
+    pub(crate) colors: ThemeColors,
+    /// The text font.
+    pub(crate) font: Font,
+    /// The text size at the zoom.
+    pub(crate) font_size: Pixels,
+    /// The caret's width.
+    pub(crate) caret_width: f32,
+    /// The thickness of the caret line box's top and bottom border.
+    pub(crate) caret_line_border: f32,
+    /// The length of a guide dash and of the gap after it, at the zoom.
+    pub(crate) guide_pattern: (f32, f32),
+    /// The vertical scroll bar's width and its thumb's width.
+    pub(crate) scroll_bar: (f32, f32),
+    /// The caret mark's height in the scroll bar.
+    pub(crate) scroll_caret_mark: f32,
+    /// How many rows the view is scrolled down, how many rows there are and the caret's row.
+    pub(crate) rows: (f32, usize, usize),
+    /// Whether the editor has the focus: the caret shows only then.
+    pub(crate) is_focused: bool,
+    /// Whether the pointer is dragging in the editor: the drag then follows the pointer anywhere in the window.
+    pub(crate) is_dragging: bool,
+    /// The view, which takes the platform's text input.
+    pub(crate) view: Entity<EditorView>,
+    /// The view's focus handle.
+    pub(crate) focus_handle: FocusHandle,
+}
+
+/// Returns the text area of the editor drawn in `bounds`: all but the vertical scroll bar.
+pub(crate) fn text_area(bounds: Bounds<Pixels>, scroll_bar_width: f32) -> Bounds<Pixels> {
+    Bounds::new(bounds.origin, size((bounds.size.width - px(scroll_bar_width)).max(px(0.0)), bounds.size.height))
+}
+
+/// Paints `paint` in `bounds`.
+pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    let area = text_area(bounds, paint.scroll_bar.0);
+    window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, paint.view.clone()), app);
+    if paint.is_dragging {
+        follow_drag(&paint.view, window);
+    }
+    window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+        let at = |left: f32, top: f32| point(area.origin.x + px(left), area.origin.y + px(top));
+        let rectangle = |left: f32, top: f32, width: f32, height: f32| Bounds::new(at(left, top), size(px(width), px(height)));
+        let geometry = paint.geometry;
+        let colors = &paint.colors;
+        let area_width = f32::from(area.size.width);
+        window.paint_quad(fill(rectangle(0.0, 0.0, geometry.indicator_right, f32::from(area.size.height)), to_color(colors.indicator_margin)));
+        for row in paint.frame.rows.iter().filter(|row| row.collapsed_box.is_some()) {
+            window.paint_quad(fill(rectangle(geometry.text_left, row.top, area_width, geometry.line_height), to_color(colors.collapsed_row_fill)));
+        }
+        if let Some(top) = paint.frame.caret_line_top {
+            let border = paint.caret_line_border;
+            window.paint_quad(quad(
+                rectangle(geometry.text_left, top, area_width - geometry.text_left, geometry.line_height),
+                px(0.0),
+                gpui::transparent_black(),
+                gpui::Edges { top: px(border), bottom: px(border), left: px(1.0), right: px(1.0) },
+                to_color(colors.caret_line_border),
+                BorderStyle::Solid,
+            ));
+        }
+        for selected in &paint.frame.selection {
+            let left = selected.left.max(geometry.text_left);
+            window.paint_quad(fill(rectangle(left, selected.top, selected.left + selected.width - left, selected.height), to_color(colors.selection_fill)));
+        }
+        window.with_content_mask(Some(ContentMask { bounds: rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height)) }), |window| {
+            for row in &paint.frame.rows {
+                paint_text(&row.text, at(row.text_left, row.top), to_color(colors.editor_text), paint, window, app);
+                if let Some(collapsed) = row.collapsed_box {
+                    paint_collapsed_box(collapsed, &at, paint, window, app);
+                }
+            }
+            paint_guides(paint, &at, window);
+        });
+        for row in &paint.frame.rows {
+            let color = if row.is_caret_line { colors.line_number_current } else { colors.line_number };
+            let number = row.number.to_string();
+            let width = shaped_width(&number, paint, window);
+            paint_text(&number, at(geometry.line_numbers_right - width, row.top), to_color(color), paint, window, app);
+        }
+        for outline in &paint.frame.outlines {
+            paint_outline(*outline, &at, paint, window);
+        }
+        if paint.is_focused
+            && let Some((left, top)) = paint.frame.caret.filter(|(left, _)| *left >= geometry.text_left)
+        {
+            window.paint_quad(fill(rectangle(left, top, paint.caret_width, geometry.line_height), to_color(colors.caret)));
+        }
+    });
+    paint_scroll_bar(bounds, area, paint, window);
+}
+
+/// Makes a drag follow the pointer and end on release anywhere in the window, not only over the editor.
+fn follow_drag(view: &Entity<EditorView>, window: &mut Window) {
+    let moved_view = view.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, event_window, app| {
+        if phase == DispatchPhase::Bubble {
+            moved_view.update(app, |editor, context| editor.pointer_moved(event, event_window, context));
+        }
+    });
+    let released_view = view.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, event_window, app| {
+        if phase == DispatchPhase::Bubble {
+            released_view.update(app, |editor, context| editor.pointer_up(event, event_window, context));
+        }
+    });
+}
+
+/// Paints `text` with its top left corner at `origin`.
+fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    if text.is_empty() {
+        return;
+    }
+    let run = TextRun { len: text.len(), font: paint.font.clone(), color, background_color: None, underline: None, strikethrough: None };
+    let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &[run], None);
+    if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
+        tracing::warn!(%error, "a line of editor text could not be painted");
+    }
+}
+
+/// Returns the width of `text` in the editor font.
+fn shaped_width(text: &str, paint: &EditorPaint, window: &Window) -> f32 {
+    let run = TextRun { len: text.len(), font: paint.font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &[run], None).width)
+}
+
+/// Paints the box of a collapsed region, with its replacement text (EDITOR-016).
+fn paint_collapsed_box(collapsed: FrameRectangle, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    let colors = &paint.colors;
+    window.paint_quad(gpui::outline(
+        Bounds::new(at(collapsed.left, collapsed.top), size(px(collapsed.width), px(collapsed.height))),
+        to_color(colors.collapsed_box_border),
+        BorderStyle::Solid,
+    ));
+    paint_text(COLLAPSED_TEXT, at(collapsed.left, collapsed.top), to_color(colors.collapsed_box_text), paint, window, app);
+}
+
+/// Paints the dashed structure guides; each pattern starts at its guide's top (EDITOR-023).
+fn paint_guides(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    let (dash, gap) = paint.guide_pattern;
+    let color = to_color(paint.colors.structure_guide);
+    for guide in &paint.frame.guides {
+        let mut top = guide.top;
+        while top < guide.bottom {
+            let length = dash.min(guide.bottom - top);
+            window.paint_quad(fill(Bounds::new(at(guide.left, top), size(px(1.0), px(length))), color));
+            top += dash + gap;
+        }
+    }
+}
+
+/// Paints a region's glyph and, when it is expanded, its line and the tick at its end (EDITOR-011, EDITOR-012).
+fn paint_outline(outline: FrameOutline, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window) {
+    let geometry = paint.geometry;
+    let scale = geometry.scale;
+    let center_x = geometry.outlining_center.round() + 0.5;
+    let center_y = outline.header_top + geometry.line_height / 2.0;
+    let glyph = to_color(paint.colors.outlining_glyph);
+    let mut builder = PathBuilder::stroke(px(1.0));
+    if outline.is_collapsed {
+        let (half_width, half_height) = (2.5 * scale, 4.0 * scale);
+        builder.move_to(at(center_x - half_width, center_y - half_height));
+        builder.line_to(at(center_x + half_width, center_y));
+        builder.line_to(at(center_x - half_width, center_y + half_height));
+    } else {
+        let (half_width, half_height) = (4.0 * scale, 3.0 * scale);
+        builder.move_to(at(center_x - half_width, center_y - half_height));
+        builder.line_to(at(center_x, center_y + half_height));
+        builder.line_to(at(center_x + half_width, center_y - half_height));
+        let line_top = center_y + half_height + 3.0 * scale;
+        let line_bottom = outline.bottom - 1.0;
+        if line_bottom > line_top {
+            let line = to_color(paint.colors.outlining_line);
+            let left = center_x - 0.5;
+            window.paint_quad(fill(Bounds::new(at(left, line_top), size(px(1.0), px(line_bottom - line_top))), line));
+            window.paint_quad(fill(Bounds::new(at(left, line_bottom), size(px(4.0 * scale), px(1.0))), line));
+        }
+    }
+    // A glyph sits in a gap of 3 px above and below in the lines of the regions around it (EDITOR-012).
+    let glyph_half_height = if outline.is_collapsed { 4.0 } else { 3.0 } * scale;
+    let (gap_width, gap_height) = (5.0 * scale, glyph_half_height + 3.0 * scale);
+    window.paint_quad(fill(
+        Bounds::new(at(center_x - gap_width, center_y - gap_height), size(px(gap_width * 2.0), px(gap_height * 2.0))),
+        to_color(paint.colors.editor_surface),
+    ));
+    match builder.build() {
+        Ok(path) => window.paint_path(path, glyph),
+        Err(error) => tracing::warn!(%error, "an outlining glyph could not be built"),
+    }
+}
+
+/// Paints the vertical scroll bar at the right of `bounds`, with the caret's mark (EDITOR-036, EDITOR-037).
+fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window) {
+    let (bar_width, thumb_width) = paint.scroll_bar;
+    let (scroll_top, rows, caret_row) = paint.rows;
+    let track = f32::from(bounds.size.height);
+    let bar_left = area.origin.x + area.size.width;
+    window.paint_quad(fill(Bounds::new(point(bar_left, bounds.origin.y), size(px(bar_width), bounds.size.height)), to_color(paint.colors.scroll_bar_track)));
+    let visible = paint.geometry.rows_in(track);
+    let (thumb_top, thumb_height) = vertical_thumb(scroll_top, rows, visible, track);
+    let thumb_left = bar_left + px((bar_width - thumb_width) / 2.0);
+    window.paint_quad(fill(
+        Bounds::new(point(thumb_left, bounds.origin.y + px(thumb_top)), size(px(thumb_width), px(thumb_height))),
+        to_color(paint.colors.scroll_bar_thumb),
+    ));
+    let last_row = to_float(rows.saturating_sub(1));
+    let caret_top = if last_row > 0.0 { to_float(caret_row) / last_row * (track - paint.scroll_caret_mark) } else { 0.0 };
+    window.paint_quad(fill(
+        Bounds::new(point(bar_left, bounds.origin.y + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),
+        to_color(paint.colors.scroll_bar_caret_mark),
+    ));
+}

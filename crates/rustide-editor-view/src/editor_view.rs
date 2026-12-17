@@ -1,0 +1,550 @@
+//! The [`EditorView`] type.
+
+use std::{
+    cell::Cell,
+    fmt,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
+
+use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task};
+use rustide_commands::CommandArguments;
+use rustide_editor::{
+    CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, Movement, Selection, SelectionMode, StructureProvider, ZoomLevel,
+    offset_at_visual_column, visual_column,
+};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding};
+use rustide_user_interface::{MenuPopup, StatusMessage};
+use rustide_workspace::{TextFile, TextFileError};
+use serde_json::{Value, json};
+
+use crate::{
+    editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
+    editor_geometry::{EditorGeometry, to_count, to_float},
+    structure_providers::structure_provider_for,
+};
+
+/// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
+/// computation for every key.
+const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
+
+/// The clipboard metadata that marks a whole line copied with nothing selected (EDITOR-071).
+pub(crate) const WHOLE_LINE_METADATA: &str = "rustide.whole-line";
+
+/// The view of a text document: it loads the file in the background, shows its text with line numbers, outlining
+/// and structure guides, and edits it through an [`EditorModel`].
+pub struct EditorView {
+    /// The document's file.
+    path: PathBuf,
+    /// Whether the file is loading, failed to load, or is open.
+    state: DocumentState,
+    /// The view's focus handle.
+    pub(crate) focus_handle: FocusHandle,
+    /// How many rows the view is scrolled down; fractional while scrolling by pixels.
+    pub(crate) scroll_top: f32,
+    /// How many columns the view is scrolled right.
+    pub(crate) scroll_left: f32,
+    /// Where the text area was drawn last, for hit testing; set while painting.
+    pub(crate) text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The geometry of the last frame.
+    pub(crate) geometry: Option<EditorGeometry>,
+    /// What the pointer is dragging.
+    pub(crate) drag: Option<PointerDrag>,
+    /// The text an input method is composing, which it may still replace.
+    pub(crate) marked: Option<Range<ByteOffset>>,
+    /// Finds the text's regions; `None` for files no provider serves.
+    structure_provider: Option<Arc<dyn StructureProvider>>,
+    /// Works out the regions in the background; replacing it cancels the previous computation.
+    structure_task: Option<Task<()>>,
+    /// Loads the file.
+    load_task: Option<Task<()>>,
+    /// The open zoom list and the subscription to its events.
+    pub(crate) zoom_menu: Option<(Entity<MenuPopup>, Subscription)>,
+}
+
+/// Whether the document's file is loading, failed to load, or is open.
+#[derive(Debug)]
+enum DocumentState {
+    /// The file is being read.
+    Loading,
+    /// The file could not be opened; the message says why.
+    Failed(String),
+    /// The file is open.
+    Ready {
+        /// The text being edited.
+        model: Box<EditorModel>,
+        /// The encoding saving keeps.
+        encoding: TextEncoding,
+    },
+}
+
+/// What the pointer is dragging.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PointerDrag {
+    /// A selection in the text, from the press.
+    Text,
+    /// Whole lines in the selection margin, from the line pressed (EDITOR-009).
+    Lines(LineIndex),
+    /// The vertical scroll bar's thumb, held this far below its top.
+    Thumb(f32),
+}
+
+impl fmt::Debug for EditorView {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("EditorView").field("path", &self.path).field("state", &self.state).finish_non_exhaustive()
+    }
+}
+
+impl EditorView {
+    /// Opens the file at `path` in a new editor view, which shows that it is loading until the file has been read on
+    /// a background thread.
+    pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
+        let structure_provider = structure_provider_for(app, &path);
+        app.new(|context: &mut Context<'_, Self>| {
+            let mut view = Self {
+                path,
+                state: DocumentState::Loading,
+                focus_handle: context.focus_handle(),
+                scroll_top: 0.0,
+                scroll_left: 0.0,
+                text_bounds: Rc::new(Cell::new(None)),
+                geometry: None,
+                drag: None,
+                marked: None,
+                structure_provider,
+                structure_task: None,
+                load_task: None,
+                zoom_menu: None,
+            };
+            view.load(context);
+            view
+        })
+    }
+
+    /// Returns the document's file.
+    pub fn file_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Returns the model of the open text, or `None` while it loads or when it failed to.
+    pub fn model(&self) -> Option<&EditorModel> {
+        match &self.state {
+            DocumentState::Ready { model, .. } => Some(model),
+            DocumentState::Loading | DocumentState::Failed(_) => None,
+        }
+    }
+
+    /// Returns why the file could not be opened, if it could not.
+    pub fn load_error(&self) -> Option<&str> {
+        match &self.state {
+            DocumentState::Failed(message) => Some(message),
+            DocumentState::Loading | DocumentState::Ready { .. } => None,
+        }
+    }
+
+    /// Returns the model, or why there is none.
+    pub(crate) fn model_mut(&mut self) -> Result<&mut EditorModel, String> {
+        match &mut self.state {
+            DocumentState::Ready { model, .. } => Ok(model),
+            DocumentState::Loading => Err(format!("{} is still loading.", self.path.display())),
+            DocumentState::Failed(message) => Err(message.clone()),
+        }
+    }
+
+    /// Starts reading the file on a background thread.
+    fn load(&mut self, context: &mut Context<'_, Self>) {
+        let path = self.path.clone();
+        let read = context.background_spawn(async move { TextFile::read(&path) });
+        self.load_task = Some(context.spawn(async move |view, task_context| {
+            let result = read.await;
+            if let Err(error) = view.update(task_context, |this, update_context| this.finish_load(result, update_context)) {
+                tracing::debug!(%error, "an editor closed before its file loaded");
+            }
+        }));
+    }
+
+    /// Shows the file read, or why it could not be.
+    fn finish_load(&mut self, result: Result<TextFile, TextFileError>, context: &mut Context<'_, Self>) {
+        self.load_task = None;
+        self.state = match result {
+            Ok(file) => {
+                let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
+                let settings = EditorSettings { indentation, ..EditorSettings::default() };
+                let model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(platform_line_ending), settings);
+                DocumentState::Ready { model: Box::new(model), encoding: file.encoding }
+            }
+            Err(error) => DocumentState::Failed(error.to_string()),
+        };
+        self.schedule_structure(Duration::ZERO, context);
+        context.notify();
+    }
+
+    /// Works out the text's regions on a background thread after `delay`, unless the text changes first.
+    fn schedule_structure(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
+        let (Some(provider), Some(model)) = (self.structure_provider.clone(), self.model()) else { return };
+        let snapshot = model.snapshot();
+        let executor = context.background_executor().clone();
+        self.structure_task = Some(context.spawn(async move |view, task_context| {
+            if !delay.is_zero() {
+                executor.timer(delay).await;
+            }
+            let version = snapshot.version();
+            let regions = executor.spawn(async move { provider.regions(&snapshot) }).await;
+            let applied = view.update(task_context, |this, update_context| {
+                if let Ok(open) = this.model_mut() {
+                    open.set_regions(regions, version);
+                }
+                update_context.notify();
+            });
+            if let Err(error) = applied {
+                tracing::debug!(%error, "an editor closed before its structure was worked out");
+            }
+        }));
+    }
+
+    /// Runs `action`, with `arguments` for the actions that take some, and redraws.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the action could not run: the file is not open, an argument is missing or wrong, or the edit was
+    /// rejected.
+    pub(crate) fn run_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let page = self.page_rows();
+        let first_row = to_count(self.scroll_top.ceil());
+        let model = self.model_mut()?;
+        let version = model.version();
+        match action {
+            EditorAction::Caret(caret) => apply_caret(model, caret, arguments, page, first_row)?,
+            EditorAction::Edit(edit) => apply_edit(model, edit, arguments, context)?,
+            EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
+            EditorAction::View(view) => {
+                self.apply_view(view);
+                context.notify();
+                return Ok(());
+            }
+        }
+        if self.model().is_some_and(|current| current.version() != version) {
+            self.marked = None;
+            self.schedule_structure(STRUCTURE_DELAY, context);
+        }
+        self.reveal_caret();
+        context.notify();
+        Ok(())
+    }
+
+    /// Scrolls or zooms the view.
+    fn apply_view(&mut self, action: ViewAction) {
+        let zoom = match action {
+            ViewAction::ScrollLineUp => return self.scroll_to(self.scroll_top - 1.0, self.scroll_left),
+            ViewAction::ScrollLineDown => return self.scroll_to(self.scroll_top + 1.0, self.scroll_left),
+            ViewAction::ZoomIn => self.model().map(|current| current.zoom().zoomed_in()),
+            ViewAction::ZoomOut => self.model().map(|current| current.zoom().zoomed_out()),
+            ViewAction::Zoom(percent) => Some(ZoomLevel::new(percent)),
+        };
+        if let (Some(zoom), Ok(model)) = (zoom, self.model_mut()) {
+            model.set_zoom(zoom);
+        }
+    }
+
+    /// Returns the number of rows a page moves: the rows that fit in the view, or a default before it is drawn.
+    pub(crate) fn page_rows(&self) -> usize {
+        match (self.geometry, self.text_bounds.get()) {
+            (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)).saturating_sub(1).max(1),
+            _ => DEFAULT_PAGE_ROWS,
+        }
+    }
+
+    /// Scrolls to `top` rows and `left` columns, kept so that the last line can reach the top of the view
+    /// (EDITOR-029) and the view never scrolls left of the text.
+    pub(crate) fn scroll_to(&mut self, top: f32, left: f32) {
+        let last_row = self.model().map_or(0, |current| current.outlining().display_map().row_count().saturating_sub(1));
+        self.scroll_top = top.clamp(0.0, to_float(last_row));
+        self.scroll_left = left.max(0.0);
+    }
+
+    /// Scrolls so that the caret is inside the view.
+    pub(crate) fn reveal_caret(&mut self) {
+        let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return };
+        let snapshot = model.snapshot();
+        let head = model.selection().head;
+        let row = to_float(model.outlining().display_map().row_of_line(snapshot.line_of(head)).get());
+        let rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
+        let column = to_float(visual_column(&snapshot, head, model.settings().tab_size));
+        let columns = to_float(geometry.columns_in(f32::from(bounds.size.width)));
+        let top = if row < self.scroll_top {
+            row
+        } else if row + 1.0 > self.scroll_top + rows {
+            row + 1.0 - rows
+        } else {
+            self.scroll_top
+        };
+        let left = if column < self.scroll_left {
+            column
+        } else if column + 1.0 > self.scroll_left + columns {
+            column + 1.0 - columns
+        } else {
+            self.scroll_left
+        };
+        self.scroll_to(top, left);
+    }
+
+    /// Returns the text offset at `position` in the window: the nearest character boundary on the row there. On a
+    /// collapsed row, a point past the text gives the end of the hidden text.
+    pub(crate) fn offset_at(&self, position: Point<Pixels>) -> Option<ByteOffset> {
+        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
+        let local_x = f32::from(position.x - bounds.origin.x);
+        let local_y = f32::from(position.y - bounds.origin.y);
+        let snapshot = model.snapshot();
+        let display = model.outlining().display_map();
+        let row = geometry.row_at(local_y.max(0.0), self.scroll_top);
+        let line = display.line_of_row(row);
+        let column = geometry.column_at(local_x, self.scroll_left);
+        let offset = offset_at_visual_column(&snapshot, line, column, model.settings().tab_size);
+        let line_end = snapshot.line_end(line).unwrap_or(offset);
+        let collapsed = model.outlining().region_at_header(line, &snapshot).filter(|region| model.outlining().is_collapsed(region));
+        let past_text = column > visual_column(&snapshot, line_end, model.settings().tab_size);
+        Some(match collapsed {
+            Some(region) if offset == line_end && past_text => rustide_editor::Outlining::collapsed_range(&region, &snapshot).end,
+            _ => offset,
+        })
+    }
+
+    /// Returns the line shown at `position` in the window.
+    pub(crate) fn line_at(&self, position: Point<Pixels>) -> Option<LineIndex> {
+        let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
+        let row = geometry.row_at(f32::from(position.y - bounds.origin.y).max(0.0), self.scroll_top);
+        Some(model.outlining().display_map().line_of_row(row))
+    }
+
+    /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings.
+    fn start_save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        let (text, encoding, point) = match &self.state {
+            DocumentState::Ready { model, encoding } => (model.snapshot().to_text(), *encoding, model.save_point()),
+            DocumentState::Loading => return Task::ready(Err(format!("{} is still loading.", self.path.display()))),
+            DocumentState::Failed(message) => return Task::ready(Err(message.clone())),
+        };
+        let path = self.path.clone();
+        let write = context.background_spawn(async move { TextFile::write(&path, &text, encoding) });
+        context.spawn(async move |view, task_context| {
+            write.await.map_err(|error| error.to_string())?;
+            view.update(task_context, |this, update_context| {
+                if let Ok(saved) = this.model_mut() {
+                    saved.mark_saved_at(point);
+                }
+                update_context.notify();
+            })
+            .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Returns what automation shows about the document (AGENTS.md rule 61).
+    fn document_state(&self) -> Value {
+        let path = self.path.display().to_string();
+        match &self.state {
+            DocumentState::Loading => json!({ "path": path, "status": "loading" }),
+            DocumentState::Failed(message) => json!({ "path": path, "status": "failed", "error": message }),
+            DocumentState::Ready { model, encoding } => {
+                let snapshot = model.snapshot();
+                let selection = model.selection();
+                let outlining = model.outlining();
+                let regions: Vec<Value> = outlining
+                    .regions()
+                    .iter()
+                    .filter(|region| region.is_collapsible())
+                    .map(|region| {
+                        json!({
+                            "headerLine": region.header_line(&snapshot).get().saturating_add(1),
+                            "closeLine": region.close_line(&snapshot).get().saturating_add(1),
+                            "isCollapsed": outlining.is_collapsed(region),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "path": path,
+                    "status": "ready",
+                    "text": snapshot.to_text(),
+                    "version": model.version().get(),
+                    "lineCount": snapshot.line_count(),
+                    "isModified": model.is_modified(),
+                    "selection": { "anchor": selection.anchor.get(), "head": selection.head.get() },
+                    "caret": { "line": model.caret_line().get().saturating_add(1), "character": model.caret_character_column().saturating_add(1) },
+                    "zoomPercent": model.zoom().get(),
+                    "encoding": encoding.name(),
+                    "lineEnding": model.line_ending().name(),
+                    "indentation": model.settings().indentation.short_name(),
+                    "isOutliningOn": model.settings().should_show_outlining,
+                    "regions": regions,
+                    "firstVisibleLine": outlining.display_map().line_of_row(DisplayRow::new(to_count(self.scroll_top))).get().saturating_add(1),
+                    "visibleRowCount": self.page_rows().saturating_add(1),
+                })
+            }
+        }
+    }
+}
+
+/// The rows a page moves before the view has been drawn.
+const DEFAULT_PAGE_ROWS: usize = 30;
+
+/// Moves the caret or changes the selection of `model`. A page is `page` rows, and the view's first whole row is
+/// `first_row`.
+fn apply_caret(model: &mut EditorModel, action: CaretAction, arguments: &CommandArguments, page: usize, first_row: usize) -> Result<(), String> {
+    match action {
+        CaretAction::Move(target) => model.move_caret(movement_to(target, page, first_row), SelectionMode::Move),
+        CaretAction::Select(target) => model.move_caret(movement_to(target, page, first_row), SelectionMode::Extend),
+        CaretAction::SelectAll => model.select_all(),
+        CaretAction::ClearSelection => model.clear_selection(),
+        CaretAction::SetSelection => {
+            let anchor = offset_argument(arguments, "anchor")?;
+            let head = arguments.get("head").map_or(Ok(anchor), |_| offset_argument(arguments, "head"))?;
+            model.set_selection(Selection::new(anchor, head));
+        }
+    }
+    Ok(())
+}
+
+/// Returns the movement to `target`, for a page of `page` rows in a view whose first whole row is `first_row`.
+const fn movement_to(target: CaretTarget, page: usize, first_row: usize) -> Movement {
+    match target {
+        CaretTarget::Left => Movement::Left,
+        CaretTarget::Right => Movement::Right,
+        CaretTarget::WordLeft => Movement::WordLeft,
+        CaretTarget::WordRight => Movement::WordRight,
+        CaretTarget::Up => Movement::Up,
+        CaretTarget::Down => Movement::Down,
+        CaretTarget::PageUp => Movement::PageUp(page),
+        CaretTarget::PageDown => Movement::PageDown(page),
+        CaretTarget::LineStart => Movement::LineStart,
+        CaretTarget::LineEnd => Movement::LineEnd,
+        CaretTarget::DocumentStart => Movement::DocumentStart,
+        CaretTarget::DocumentEnd => Movement::DocumentEnd,
+        CaretTarget::ViewTop => Movement::Row(DisplayRow::new(first_row)),
+        CaretTarget::ViewBottom => Movement::Row(DisplayRow::new(first_row.saturating_add(page))),
+    }
+}
+
+/// Changes the text of `model`, or copies it, using the clipboard of `app`.
+fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let edited = match action {
+        EditAction::DeleteBackward => model.delete_backward(),
+        EditAction::DeleteForward => model.delete_forward(),
+        EditAction::DeleteWordBackward => model.delete_word_backward(),
+        EditAction::DeleteWordForward => model.delete_word_forward(),
+        EditAction::NewLine => model.insert_newline(),
+        EditAction::Indent => model.indent(),
+        EditAction::Outdent => model.outdent(),
+        EditAction::DeleteLines => model.delete_lines(),
+        EditAction::CutLines => model.cut_lines().map(|copied| write_clipboard(&copied, app)),
+        EditAction::Cut => model.cut().map(|copied| write_clipboard(&copied, app)),
+        EditAction::Copy => {
+            write_clipboard(&model.copy(), app);
+            Ok(())
+        }
+        EditAction::Paste => {
+            let copied = read_clipboard(app).ok_or_else(|| "The clipboard holds no text.".to_owned())?;
+            model.paste(&copied)
+        }
+        EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
+        EditAction::Undo => return model.undo().map_err(|error| error.to_string())?.then_some(()).ok_or_else(|| "There is nothing to undo.".to_owned()),
+        EditAction::Redo => return model.redo().map_err(|error| error.to_string())?.then_some(()).ok_or_else(|| "There is nothing to redo.".to_owned()),
+    };
+    edited.map_err(|error| error.to_string())
+}
+
+/// Collapses or expands regions of `model`.
+fn apply_outlining(model: &mut EditorModel, action: OutliningAction, arguments: &CommandArguments) -> Result<(), String> {
+    match action {
+        OutliningAction::ToggleExpansion => {
+            if !model.toggle_outlining_expansion() {
+                return Err("The caret is not inside a collapsible region.".to_owned());
+            }
+        }
+        OutliningAction::ToggleAtLine => {
+            let line = line_argument(arguments)?;
+            if !model.toggle_outlining_at_line(line) {
+                return Err(format!("No collapsible region starts on line {}.", line.get().saturating_add(1)));
+            }
+        }
+        OutliningAction::ToggleAll => model.toggle_all_outlining(),
+        OutliningAction::Stop => model.stop_outlining(),
+        OutliningAction::Start => model.start_outlining(),
+    }
+    Ok(())
+}
+
+/// Returns the byte offset given as the argument `name`.
+fn offset_argument(arguments: &CommandArguments, name: &str) -> Result<ByteOffset, String> {
+    let text = arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))?;
+    text.parse::<usize>().map(ByteOffset::new).map_err(|_| format!("The argument {name} must be a byte offset, not {text}."))
+}
+
+/// Returns the line given as the 1-based argument `line`.
+fn line_argument(arguments: &CommandArguments) -> Result<LineIndex, String> {
+    let text = arguments.get("line").ok_or_else(|| "The argument line is missing.".to_owned())?;
+    match text.parse::<usize>() {
+        Ok(number) if number > 0 => Ok(LineIndex::new(number.saturating_sub(1))),
+        _ => Err(format!("The argument line must be a line number from 1, not {text}.")),
+    }
+}
+
+/// Puts `copied` on the clipboard, marking a whole line so that pasting puts it above the caret's line.
+fn write_clipboard(copied: &CopiedText, app: &mut App) {
+    let item = if copied.is_whole_line {
+        ClipboardItem::new_string_with_metadata(copied.text.clone(), WHOLE_LINE_METADATA.to_owned())
+    } else {
+        ClipboardItem::new_string(copied.text.clone())
+    };
+    app.write_to_clipboard(item);
+}
+
+/// Returns the text on the clipboard, and whether it is a whole line copied by the editor.
+fn read_clipboard(app: &App) -> Option<CopiedText> {
+    let item = app.read_from_clipboard()?;
+    let text = item.text()?;
+    let is_whole_line = item.metadata().is_some_and(|metadata| metadata == WHOLE_LINE_METADATA);
+    Some(CopiedText { text, is_whole_line })
+}
+
+/// Returns the line ending new files and single-line files get: the platform's.
+const fn platform_line_ending() -> LineEnding {
+    if cfg!(windows) { LineEnding::CarriageReturnLineFeed } else { LineEnding::LineFeed }
+}
+
+impl Focusable for EditorView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl rustide_user_interface::DocumentView for EditorView {
+    fn title(&self) -> SharedString {
+        self.path.file_name().map_or_else(|| self.path.display().to_string(), |name| name.to_string_lossy().into_owned()).into()
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.model().is_some_and(EditorModel::is_modified)
+    }
+
+    fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        self.start_save(context)
+    }
+
+    fn state(&self, _: &App) -> Value {
+        self.document_state()
+    }
+}
+
+/// Shows `message` in the status bar.
+pub(crate) fn report(app: &mut App, message: String) {
+    StatusMessage::set(app, message);
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/editor_view.rs"]
+mod tests;

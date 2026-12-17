@@ -17,6 +17,7 @@ parking_lot.workspace = true
 quick-xml.workspace = true
 rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
+rustide-text.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true

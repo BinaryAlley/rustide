@@ -1,0 +1,23 @@
+[package]
+name = "rustide-editor"
+description = "The editor model without drawing: selections, caret movement, editing, undo, outlining and the display rows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+rustide-text.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

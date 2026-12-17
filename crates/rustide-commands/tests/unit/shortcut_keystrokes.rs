@@ -21,6 +21,10 @@ fn shortcut_keystrokes_when_text_is_a_shortcut_should_return_its_keystrokes() {
         ("Ctrl+[, P", "ctrl-[ p"),
         ("Alt+-", "alt--"),
         ("Shift+Esc", "shift-escape"),
+        ("Ctrl+Shift+Page Down", "ctrl-shift-pagedown"),
+        ("Page Up", "pageup"),
+        ("Ctrl+Ins", "ctrl-insert"),
+        ("Ctrl+M, Ctrl+M", "ctrl-m ctrl-m"),
     ];
 
     for (text, expected) in cases {

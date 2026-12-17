@@ -1,6 +1,8 @@
-//! The [`WorkspaceError`] type.
+//! The [`WorkspaceError`] and [`TextFileError`] types.
 
 use std::path::PathBuf;
+
+use rustide_text::TextError;
 
 /// Why opening or loading a solution failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,6 +39,35 @@ pub enum WorkspaceError {
     #[error("the language host failed: {reason}")]
     HostFailed {
         /// What went wrong, with the host's own message where it gave one.
+        reason: String,
+    },
+}
+
+/// Why reading or saving a document failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TextFileError {
+    /// The file could not be read from disk.
+    #[error("cannot read {path:?}: {reason}")]
+    Unreadable {
+        /// The file.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The file is not text in an encoding the editor reads.
+    #[error("cannot open {path:?} as text: {source}")]
+    NotText {
+        /// The file.
+        path: PathBuf,
+        /// Why its bytes are not text.
+        source: TextError,
+    },
+    /// The file could not be written.
+    #[error("cannot save {path:?}: {reason}")]
+    Unwritable {
+        /// The file.
+        path: PathBuf,
+        /// The operating system's reason.
         reason: String,
     },
 }

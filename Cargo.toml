@@ -7,10 +7,13 @@ members = [
     "crates/rustide-automation",
     "build/xtask",
     "crates/rustide-commands",
+    "crates/rustide-editor",
+    "crates/rustide-editor-view",
     "crates/rustide-host-protocol",
     "crates/rustide-platform",
     "crates/rustide-solution-explorer",
     "crates/rustide-testkit",
+    "crates/rustide-text",
     "crates/rustide-theme",
     "crates/rustide-user-interface",
     "crates/rustide-workspace",
@@ -34,13 +37,17 @@ gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "531fd5d
 parking_lot = "0.12"
 proptest = "1"
 quick-xml = "0.41"
+ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
 rustide = { path = "apps/rustide" }
 rustide-automation = { path = "crates/rustide-automation" }
 rustide-commands = { path = "crates/rustide-commands" }
+rustide-editor = { path = "crates/rustide-editor" }
+rustide-editor-view = { path = "crates/rustide-editor-view" }
 rustide-host-protocol = { path = "crates/rustide-host-protocol" }
 rustide-platform = { path = "crates/rustide-platform" }
 rustide-solution-explorer = { path = "crates/rustide-solution-explorer" }
 rustide-testkit = { path = "crates/rustide-testkit" }
+rustide-text = { path = "crates/rustide-text" }
 rustide-theme = { path = "crates/rustide-theme" }
 rustide-user-interface = { path = "crates/rustide-user-interface" }
 rustide-workspace = { path = "crates/rustide-workspace" }

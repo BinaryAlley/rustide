@@ -1,0 +1,343 @@
+//! Unit tests for [`EditorView`] drawn in a headless window: the mouse, the wheel, the scroll bar, platform text input
+//! and saving.
+
+use std::{fs, path::PathBuf, sync::Arc};
+
+use gpui::{
+    Bounds, Context, Entity, EntityInputHandler as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px,
+};
+use rustide_editor::{BraceStructureProvider, DisplayRow};
+use rustide_theme::Theme;
+use rustide_user_interface::{ActiveTheme, DocumentView as _, StatusMessage};
+use tempfile::TempDir;
+
+use crate::{EditorView, editor_geometry::EditorGeometry, register_structure_provider, structure_providers::is_brace_language};
+
+/// The text the tests show.
+const SAMPLE: &str = "class Shelf\n{\n    void Fill(int count)\n    {\n        Count = count;\n    }\n}\n";
+
+/// A window's root view that shows an editor.
+struct EditorHost {
+    /// The editor shown.
+    editor: Entity<EditorView>,
+}
+
+impl Render for EditorHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        div().size_full().child(self.editor.clone())
+    }
+}
+
+/// Sets up the theme and the brace structure provider, and opens `text` as a C# file in an editor, loaded.
+///
+/// # Errors
+///
+/// Returns why the file could not be written.
+fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, TempDir, PathBuf), String> {
+    let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let path = folder.path().join("Shelf.cs");
+    fs::write(&path, text).map_err(|error| error.to_string())?;
+    let editor = context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+        register_structure_provider(app, is_brace_language, Arc::new(BraceStructureProvider));
+        EditorView::open(path.clone(), app)
+    });
+    context.run_until_parked();
+    Ok((editor, folder, path))
+}
+
+/// Shows `editor` in a new window and draws it.
+fn show<'context>(context: &'context mut TestAppContext, editor: &Entity<EditorView>) -> &'context mut VisualTestContext {
+    let shown = editor.clone();
+    let (_, window) = context.add_window_view(|_, _| EditorHost { editor: shown });
+    window.run_until_parked();
+    window
+}
+
+/// Returns the window position of the middle of the character cell at `column` on `row`, as drawn.
+fn cell(window: &mut VisualTestContext, editor: &Entity<EditorView>, row: usize, column: f32) -> Point<Pixels> {
+    editor.read_with(window, |view, _| {
+        let (Some(bounds), Some(geometry)) = (view.text_bounds.get(), view.geometry) else { return point(px(0.0), px(0.0)) };
+        let x = geometry.x_of_column(column, view.scroll_left) + geometry.character_width / 4.0;
+        let y = geometry.y_of_row(DisplayRow::new(row), view.scroll_top) + geometry.line_height / 2.0;
+        point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+    })
+}
+
+/// Returns the window position at horizontal position `x` in the editor's margins, on `row`.
+fn margin(window: &mut VisualTestContext, editor: &Entity<EditorView>, row: usize, x: impl Fn(&EditorGeometry) -> f32) -> Point<Pixels> {
+    editor.read_with(window, |view, _| {
+        let (Some(bounds), Some(geometry)) = (view.text_bounds.get(), view.geometry) else { return point(px(0.0), px(0.0)) };
+        let y = geometry.y_of_row(DisplayRow::new(row), view.scroll_top) + geometry.line_height / 2.0;
+        point(bounds.origin.x + px(x(&geometry)), bounds.origin.y + px(y))
+    })
+}
+
+/// Returns the editor's selection as (anchor, head).
+fn selection(window: &mut VisualTestContext, editor: &Entity<EditorView>) -> (usize, usize) {
+    editor.read_with(window, |view, _| view.model().map_or((usize::MAX, usize::MAX), |model| (model.selection().anchor.get(), model.selection().head.get())))
+}
+
+/// Presses the left button at `position` with `click_count` clicks and `modifiers`.
+fn press(window: &mut VisualTestContext, position: Point<Pixels>, click_count: usize, modifiers: Modifiers) {
+    window.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count, first_mouse: false });
+    window.simulate_mouse_up(position, MouseButton::Left, modifiers);
+}
+
+/// Turns the wheel at `position` by `lines` lines, with `modifiers`.
+fn wheel(window: &mut VisualTestContext, position: Point<Pixels>, lines: Point<f32>, modifiers: Modifiers) {
+    window.simulate_event(ScrollEvent { position, delta: ScrollDelta::Lines(lines), modifiers, touch_phase: TouchPhase::Moved, ..ScrollEvent::default() });
+}
+
+#[test]
+fn render_when_the_file_loaded_should_record_where_the_text_is_drawn() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+
+    // Act
+    let window = show(&mut context, &editor);
+
+    // Assert
+    let (bounds, geometry) = editor.read_with(window, |view, _| (view.text_bounds.get(), view.geometry));
+    assert!(bounds.is_some_and(|area| area.size.width > px(0.0)));
+    assert!(geometry.is_some_and(|layout| layout.text_left > layout.outlining_left));
+}
+
+#[test]
+fn pointer_down_when_clicking_and_dragging_text_should_place_the_caret_and_select() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let start = cell(window, &editor, 2, 4.0);
+    let end = cell(window, &editor, 4, 8.0);
+
+    // Act
+    press(window, start, 1, Modifiers::none());
+    let clicked = selection(window, &editor);
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    let dragged = selection(window, &editor);
+    let top_left = cell(window, &editor, 0, 2.0);
+    press(window, top_left, 1, Modifiers::shift());
+    let extended = selection(window, &editor);
+
+    // Assert
+    assert_eq!(clicked, (18, 18), "EDITOR-059");
+    assert_eq!(dragged, (18, 53), "EDITOR-059: dragging selects");
+    assert_eq!(extended, (18, 2), "EDITOR-061");
+}
+
+#[test]
+fn pointer_down_when_clicking_twice_or_three_times_should_select_a_word_or_a_line() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let inside_fill = cell(window, &editor, 2, 10.0);
+
+    // Act
+    press(window, inside_fill, 2, Modifiers::none());
+    let word = selection(window, &editor);
+    press(window, inside_fill, 3, Modifiers::none());
+    let line = selection(window, &editor);
+
+    // Assert
+    assert_eq!(word, (23, 27), "EDITOR-060");
+    assert_eq!(line, (14, 39));
+}
+
+#[test]
+fn pointer_down_when_clicking_or_dragging_in_the_selection_margin_should_select_lines() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let first = margin(window, &editor, 1, |geometry| geometry.line_numbers_right + 2.0);
+    let third = margin(window, &editor, 3, |geometry| geometry.line_numbers_right + 2.0);
+
+    // Act
+    window.simulate_mouse_down(first, MouseButton::Left, Modifiers::none());
+    let one_line = selection(window, &editor);
+    window.simulate_mouse_move(third, Some(MouseButton::Left), Modifiers::none());
+    window.simulate_mouse_up(third, MouseButton::Left, Modifiers::none());
+    let three_lines = selection(window, &editor);
+    window.simulate_mouse_down(first, MouseButton::Left, Modifiers::none());
+    let first_cell = cell(window, &editor, 0, 0.0);
+    window.simulate_mouse_move(first_cell, Some(MouseButton::Left), Modifiers::none());
+    let upward = selection(window, &editor);
+
+    // Assert
+    assert_eq!(one_line, (12, 14), "EDITOR-062");
+    assert_eq!(three_lines, (12, 45), "EDITOR-009");
+    assert_eq!(upward, (14, 0));
+}
+
+#[test]
+fn pointer_down_when_clicking_a_glyph_should_collapse_and_expand_its_region() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let glyph = margin(window, &editor, 2, |geometry| geometry.outlining_center);
+    let no_glyph = margin(window, &editor, 4, |geometry| geometry.outlining_center);
+    let rows = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.model().map(|model| model.outlining().display_map().row_count()));
+
+    // Act
+    press(window, glyph, 1, Modifiers::none());
+    let collapsed = rows(window);
+    press(window, no_glyph, 1, Modifiers::none());
+    let unchanged = rows(window);
+    press(window, glyph, 1, Modifiers::none());
+
+    // Assert
+    assert_eq!(collapsed, Some(5), "EDITOR-014");
+    assert_eq!(unchanged, Some(5), "a click where no region starts does nothing");
+    assert_eq!(rows(window), Some(8));
+}
+
+#[test]
+fn wheel_when_turned_should_scroll_and_with_ctrl_zoom() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let text = "line\n".repeat(400);
+    let (editor, _folder, _) = open(&context, &text).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let inside = cell(window, &editor, 3, 2.0);
+    let scroll = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| (view.scroll_top, view.scroll_left));
+    let zoom = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.model().map(|model| model.zoom().get()));
+
+    // Act
+    wheel(window, inside, point(0.0, -5.0), Modifiers::none());
+    let scrolled_down = scroll(window);
+    wheel(window, inside, point(0.0, -2.0), Modifiers::shift());
+    let scrolled_right = scroll(window);
+    wheel(window, inside, point(0.0, 1.0), Modifiers::control());
+    let zoomed_in = zoom(window);
+    wheel(window, inside, point(0.0, -1.0), Modifiers::control());
+
+    // Assert
+    assert!(scrolled_down.0 > 0.0, "EDITOR-040");
+    assert!(scrolled_right.1 > 0.0, "EDITOR-040: Shift scrolls sideways");
+    assert_eq!(zoomed_in, Some(150), "EDITOR-044");
+    assert_eq!(zoom(window), Some(100));
+}
+
+#[test]
+fn scroll_bar_when_pressed_or_dragged_should_scroll_the_view() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let text = "line\n".repeat(2_000);
+    let (editor, _folder, _) = open(&context, &text).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let bar = editor.read_with(window, |view, _| view.text_bounds.get().map(|bounds| (bounds.right() + px(5.0), bounds.origin.y, bounds.bottom())));
+    let (bar_x, top, bottom) = bar.expect("the editor was drawn");
+    let scroll_top = |visual: &mut VisualTestContext| editor.read_with(visual, |view, _| view.scroll_top);
+
+    // Act
+    press(window, point(bar_x, bottom - px(5.0)), 1, Modifiers::none());
+    let paged = scroll_top(window);
+    let thumb = point(bar_x, top + px(1.0) + (bottom - top) * (paged / 2_000.0));
+    window.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(point(bar_x, bottom), Some(MouseButton::Left), Modifiers::none());
+    window.simulate_mouse_up(point(bar_x, bottom), MouseButton::Left, Modifiers::none());
+
+    // Assert
+    assert!(paged > 0.0, "a press below the thumb pages down");
+    assert!(scroll_top(window) > paged, "dragging the thumb to the bottom scrolls to the end");
+}
+
+#[test]
+fn text_input_when_typing_and_composing_should_edit_the_text() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, "ab\n").expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let after_a = cell(window, &editor, 0, 1.0);
+    press(window, after_a, 1, Modifiers::none());
+
+    // Act
+    window.simulate_input("x");
+    let composed = editor.update_in(window, |view, view_window, view_context| {
+        view.replace_and_mark_text_in_range(None, "ka", Some(1..2), view_window, view_context);
+        let marked = view.marked_text_range(view_window, view_context);
+        view.replace_text_in_range(None, "K", view_window, view_context);
+        marked
+    });
+    let (text, range, selected, index, bounds) = editor.update_in(window, |view, view_window, view_context| {
+        let mut adjusted = None;
+        let text = view.text_for_range(0..3, &mut adjusted, view_window, view_context);
+        let selected = view.selected_text_range(false, view_window, view_context).map(|selection| selection.range);
+        let bounds = view.bounds_for_range(0..1, Bounds::default(), view_window, view_context);
+        (text, adjusted, selected, view.character_index_for_point(point(px(-100.0), px(-100.0)), view_window, view_context), bounds)
+    });
+    editor.update_in(window, EditorView::unmark_text);
+
+    // Assert
+    assert_eq!(composed, Some(2..4), "the composed text stays marked");
+    assert_eq!(text.as_deref(), Some("axK"), "EDITOR-064");
+    assert_eq!(range, Some(0..3));
+    assert_eq!(selected, Some(3..3));
+    assert_eq!(index, Some(0), "a point above and left of the text gives its start");
+    assert!(bounds.is_some_and(|cell_bounds| cell_bounds.size.height > px(0.0)));
+}
+
+#[test]
+fn zoom_box_when_pressed_should_open_the_zoom_list() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let zoom_box = window.debug_bounds("editor-zoom-box").expect("the bottom bar shows the zoom box");
+
+    // Act
+    press(window, zoom_box.center(), 1, Modifiers::none());
+
+    // Assert
+    assert!(editor.read_with(window, |view, _| view.zoom_menu.is_some()), "EDITOR-042");
+}
+
+#[test]
+fn save_when_edited_should_write_the_file_and_clear_the_marker() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, path) = open(&context, "old").expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let start = cell(window, &editor, 0, 0.0);
+    press(window, start, 1, Modifiers::none());
+    window.simulate_input("new ");
+    let dirty = editor.read_with(window, |view, _| view.is_dirty());
+
+    // Act
+    let saving = editor.update(window, EditorView::save);
+    window.run_until_parked();
+
+    // Assert
+    assert!(dirty);
+    assert!(editor.read_with(window, |view, _| !view.is_dirty()));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new old"), "EDITOR-080");
+    drop(saving);
+    assert_eq!(editor.read_with(window, |view, _| view.title()).as_ref(), "Shelf.cs");
+}
+
+#[test]
+fn render_when_the_file_cannot_be_read_should_show_why() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, folder, _) = open(&context, "").expect("the file can be written");
+    let missing = context.update(|app| EditorView::open(folder.path().join("missing.cs"), app));
+    context.run_until_parked();
+
+    // Act
+    let window = show(&mut context, &missing);
+
+    // Assert
+    assert!(missing.read_with(window, |view, _| view.load_error().is_some()));
+    assert!(editor.read_with(window, |view, _| view.model().is_some()));
+    let saving = missing.update(window, EditorView::save);
+    drop(saving);
+}

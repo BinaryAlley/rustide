@@ -1,0 +1,184 @@
+//! The editor's mouse handling: placing the caret, selecting by dragging, clicking outlining glyphs, the scroll bar
+//! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062).
+
+use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, px};
+use rustide_commands::CommandArguments;
+use rustide_editor::Selection;
+use rustide_text::LineIndex;
+
+use crate::{
+    EditorView,
+    editor_commands::{CaretAction, EditorAction, OutliningAction, ViewAction},
+    editor_geometry::{EditorArea, scroll_for_thumb, to_float, vertical_thumb},
+    editor_view::{PointerDrag, report},
+};
+
+impl EditorView {
+    /// Handles a press of the left button.
+    pub(crate) fn pointer_down(&mut self, event: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        window.focus(&self.focus_handle, context);
+        let (Some(geometry), Some(bounds)) = (self.geometry, self.text_bounds.get()) else { return };
+        let local_x = f32::from(event.position.x - bounds.origin.x);
+        if local_x >= f32::from(bounds.size.width) {
+            self.scroll_bar_down(event.position);
+            context.notify();
+            return;
+        }
+        let Some(line) = self.line_at(event.position) else { return };
+        let result = match geometry.area_at(local_x) {
+            EditorArea::Outlining => self.click_outlining(line, context),
+            EditorArea::SelectionMargin | EditorArea::Numbers => {
+                self.drag = Some(PointerDrag::Lines(line));
+                self.select_lines(line, line, context)
+            }
+            EditorArea::Text => self.click_text(event, context),
+        };
+        if let Err(message) = result {
+            report(context, message);
+        }
+    }
+
+    /// Handles the pointer moving: extends a drag.
+    pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, _: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(drag) = self.drag.filter(|_| event.pressed_button.is_some()) else { return };
+        self.scroll_while_dragging(event.position);
+        let result = match drag {
+            PointerDrag::Text => self.extend_to(event.position, context),
+            PointerDrag::Lines(anchor) => self.line_at(event.position).map_or(Ok(()), |line| self.select_lines(anchor, line, context)),
+            PointerDrag::Thumb(grab) => {
+                self.move_thumb(event.position, grab);
+                Ok(())
+            }
+        };
+        if let Err(message) = result {
+            report(context, message);
+        }
+        context.notify();
+    }
+
+    /// Handles a release of a button: ends a drag.
+    pub(crate) fn pointer_up(&mut self, _: &MouseUpEvent, _: &mut Window, context: &mut Context<'_, Self>) {
+        if self.drag.take().is_some() {
+            context.notify();
+        }
+    }
+
+    /// Handles the wheel: scrolls, or with Ctrl zooms (EDITOR-040, EDITOR-044).
+    pub(crate) fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(geometry) = self.geometry else { return };
+        let delta = event.delta.pixel_delta(px(geometry.line_height));
+        let (delta_x, delta_y) = (f32::from(delta.x), f32::from(delta.y));
+        if event.modifiers.control {
+            let action = EditorAction::View(if delta_y > 0.0 { ViewAction::ZoomIn } else { ViewAction::ZoomOut });
+            if delta_y != 0.0
+                && let Err(message) = self.run_action(action, &CommandArguments::default(), context)
+            {
+                report(context, message);
+            }
+            return;
+        }
+        let (rows, columns) = if event.modifiers.shift {
+            (0.0, -delta_y / geometry.character_width)
+        } else {
+            (-delta_y / geometry.line_height, -delta_x / geometry.character_width)
+        };
+        self.scroll_to(self.scroll_top + rows, self.scroll_left + columns);
+        context.notify();
+    }
+
+    /// Clicks the outlining margin on `line`: collapses or expands the region whose glyph is there, if any.
+    fn click_outlining(&mut self, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let has_glyph =
+            self.model().is_some_and(|model| model.settings().should_show_outlining && model.outlining().region_at_header(line, &model.snapshot()).is_some());
+        if !has_glyph {
+            return Ok(());
+        }
+        let arguments = CommandArguments::default().with("line", line.get().saturating_add(1).to_string());
+        self.run_action(EditorAction::Outlining(OutliningAction::ToggleAtLine), &arguments, context)
+    }
+
+    /// Clicks the text: places the caret, extends the selection with Shift, selects a word on a double click and a
+    /// line on a triple click.
+    fn click_text(&mut self, event: &MouseDownEvent, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(offset) = self.offset_at(event.position) else { return Ok(()) };
+        self.drag = Some(PointerDrag::Text);
+        let anchor = match (event.click_count, event.modifiers.shift) {
+            (2, _) => return self.select_with(context, |model| model.select_word_at(offset)),
+            (count, _) if count >= 3 => return self.select_with(context, |model| model.select_line_at(offset)),
+            (_, true) => self.model().map_or(offset, |model| model.selection().anchor),
+            (_, false) => offset,
+        };
+        self.set_selection(Selection::new(anchor, offset), context)
+    }
+
+    /// Extends the selection to the text at `position`.
+    fn extend_to(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let (Some(offset), Some(anchor)) = (self.offset_at(position), self.model().map(|model| model.selection().anchor)) else { return Ok(()) };
+        self.set_selection(Selection::new(anchor, offset), context)
+    }
+
+    /// Selects the lines from `anchor` to `line`, whole, with their line breaks (EDITOR-009).
+    fn select_lines(&mut self, anchor: LineIndex, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(snapshot) = self.model().map(rustide_editor::EditorModel::snapshot) else { return Ok(()) };
+        let start_of = |target: LineIndex| snapshot.line_start(target).unwrap_or_else(|| snapshot.length());
+        let after = |target: LineIndex| snapshot.line_start(LineIndex::new(target.get().saturating_add(1))).unwrap_or_else(|| snapshot.length());
+        let selection = if line >= anchor { Selection::new(start_of(anchor), after(line)) } else { Selection::new(after(anchor), start_of(line)) };
+        self.set_selection(selection, context)
+    }
+
+    /// Selects `selection` through the same action automation runs.
+    fn set_selection(&mut self, selection: Selection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let arguments = CommandArguments::default().with("anchor", selection.anchor.get().to_string()).with("head", selection.head.get().to_string());
+        self.run_action(EditorAction::Caret(CaretAction::SetSelection), &arguments, context)
+    }
+
+    /// Selects what `select` picks in the model, such as the word or the line at the pointer.
+    fn select_with(&mut self, context: &mut Context<'_, Self>, select: impl FnOnce(&mut rustide_editor::EditorModel)) -> Result<(), String> {
+        select(self.model_mut()?);
+        context.notify();
+        Ok(())
+    }
+
+    /// Scrolls a row when a drag goes above or below the text area.
+    fn scroll_while_dragging(&mut self, position: Point<Pixels>) {
+        let Some(bounds) = self.text_bounds.get() else { return };
+        if matches!(self.drag, Some(PointerDrag::Thumb(_))) {
+            return;
+        }
+        if position.y < bounds.top() {
+            self.scroll_to(self.scroll_top - 1.0, self.scroll_left);
+        } else if position.y > bounds.bottom() {
+            self.scroll_to(self.scroll_top + 1.0, self.scroll_left);
+        }
+    }
+
+    /// Presses the vertical scroll bar at `position`: grabs the thumb, or pages toward the press.
+    fn scroll_bar_down(&mut self, position: Point<Pixels>) {
+        let (Some(bounds), Some(rows)) = (self.text_bounds.get(), self.row_count()) else { return };
+        let track = f32::from(bounds.size.height);
+        let visible = self.page_rows().saturating_add(1);
+        let (thumb_top, thumb_height) = vertical_thumb(self.scroll_top, rows, visible, track);
+        let local_y = f32::from(position.y - bounds.origin.y);
+        if local_y >= thumb_top && local_y <= thumb_top + thumb_height {
+            self.drag = Some(PointerDrag::Thumb(local_y - thumb_top));
+        } else {
+            let page = to_float(self.page_rows());
+            let top = if local_y < thumb_top { self.scroll_top - page } else { self.scroll_top + page };
+            self.scroll_to(top, self.scroll_left);
+        }
+    }
+
+    /// Moves the thumb, held `grab` below its top, to follow the pointer at `position`.
+    fn move_thumb(&mut self, position: Point<Pixels>, grab: f32) {
+        let (Some(bounds), Some(rows)) = (self.text_bounds.get(), self.row_count()) else { return };
+        let visible = self.page_rows().saturating_add(1);
+        let thumb_top = f32::from(position.y - bounds.origin.y) - grab;
+        let top = scroll_for_thumb(thumb_top, rows, visible, f32::from(bounds.size.height));
+        self.scroll_to(top, self.scroll_left);
+    }
+
+    /// Returns the number of rows shown, when the text is open.
+    fn row_count(&self) -> Option<usize> {
+        self.model().map(|model| model.outlining().display_map().row_count())
+    }
+}

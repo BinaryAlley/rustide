@@ -19,12 +19,13 @@ mod solution_load_event;
 mod solution_node;
 mod solution_session;
 mod solution_tree;
+mod text_file;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
-pub use error::WorkspaceError;
+pub use error::{TextFileError, WorkspaceError};
 pub use file_kind::FileKind;
 pub use host_launch_options::HostLaunchOptions;
 pub use node_id::NodeId;
@@ -38,3 +39,4 @@ pub use solution_load_event::SolutionLoadEvent;
 pub use solution_node::SolutionNode;
 pub use solution_session::{ProjectState, SolutionSession};
 pub use solution_tree::SolutionTree;
+pub use text_file::TextFile;
