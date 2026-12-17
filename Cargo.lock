@@ -4596,6 +4596,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rustide-automation",
+ "rustide-csharp",
  "rustide-editor-view",
  "rustide-solution-explorer",
  "rustide-testkit",
@@ -4650,6 +4651,20 @@ name = "rustide-commands"
 version = "0.0.0"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustide-csharp"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-editor-view",
+ "rustide-syntax",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "tempfile",
+ "tree-sitter-c-sharp",
 ]
 
 [[package]]
