@@ -69,4 +69,53 @@ pub struct ThemeColors {
     pub drop_preview_fill: ThemeColor,
     /// The border of the drop preview.
     pub drop_preview_border: ThemeColor,
+    /// The document tab color: the active tab's fill, an inactive tab's stripe and the line under the tab strip
+    /// (THEMEDARK-037, DOCWELL-013).
+    pub document_tab: ThemeColor,
+    /// The fill of an inactive document tab (THEMEDARK-038).
+    pub document_tab_inactive: ThemeColor,
+    /// The label of an inactive document tab (THEMEDARK-038).
+    pub document_tab_inactive_text: ThemeColor,
+    /// The label of the active document tab (DOCWELL-005).
+    pub document_tab_active_text: ThemeColor,
+    /// The document well's border (THEMEDARK-046).
+    pub document_well_border: ThemeColor,
+    /// Editor text without coloring (THEMEDARK-050).
+    pub editor_text: ThemeColor,
+    /// Line numbers (THEMEDARK-051).
+    pub line_number: ThemeColor,
+    /// The caret line's number (THEMEDARK-051).
+    pub line_number_current: ThemeColor,
+    /// The fill of the editor's indicator margin (THEMEDARK-052).
+    pub indicator_margin: ThemeColor,
+    /// The outlining expander glyphs (THEMEDARK-053).
+    pub outlining_glyph: ThemeColor,
+    /// An outlining region's line and end tick (THEMEDARK-053, EDITOR-012).
+    pub outlining_line: ThemeColor,
+    /// The dashes of structure guide lines (THEMEDARK-054).
+    pub structure_guide: ThemeColor,
+    /// The border of the box around the caret's line (THEMEDARK-055).
+    pub caret_line_border: ThemeColor,
+    /// The fill of selected text (THEMEDARK-056).
+    pub selection_fill: ThemeColor,
+    /// The caret (THEMEDARK-057; the capture is likely darkened, so a lighter value).
+    pub caret: ThemeColor,
+    /// The fill of a collapsed region's row (THEMEDARK-058).
+    pub collapsed_row_fill: ThemeColor,
+    /// The border of a collapsed region's box (THEMEDARK-058).
+    pub collapsed_box_border: ThemeColor,
+    /// The text in a collapsed region's box (THEMEDARK-058).
+    pub collapsed_box_text: ThemeColor,
+    /// The mark beside lines with unsaved changes (THEMEDARK-059).
+    pub change_mark: ThemeColor,
+    /// The fill of the editor's bottom bar (THEMEDARK-060).
+    pub editor_bottom_bar: ThemeColor,
+    /// The fill of the bottom bar's zoom box (THEMEDARK-060).
+    pub zoom_box_fill: ThemeColor,
+    /// The border of the bottom bar's zoom box (THEMEDARK-060).
+    pub zoom_box_border: ThemeColor,
+    /// The text of the editor's bottom bar (THEMEDARK-060).
+    pub editor_bottom_bar_text: ThemeColor,
+    /// The caret's mark in the vertical scroll bar (THEMEDARK-061).
+    pub scroll_bar_caret_mark: ThemeColor,
 }

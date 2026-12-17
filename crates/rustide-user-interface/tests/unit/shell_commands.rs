@@ -4,7 +4,7 @@ use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandAvailability, MenuItem};
 use rustide_workspace::HostLaunchOptions;
 
-use crate::{CommandDispatcher, SolutionService, main_menus, register_shell_commands};
+use crate::{CommandDispatcher, DocumentWell, SolutionService, main_menus, register_shell_commands};
 
 #[test]
 fn main_menus_when_called_should_list_the_thirteen_menus_in_order() {
@@ -23,7 +23,10 @@ fn register_shell_commands_when_called_should_resolve_every_file_menu_row() {
     let solution = context.update(|app| app.new(|_| SolutionService::new(HostLaunchOptions::from_environment())));
 
     // Act
-    let result = context.update(|app| register_shell_commands(app, &solution));
+    let result = context.update(|app| {
+        let documents = app.new(|_| DocumentWell::new());
+        register_shell_commands(app, &solution, &documents)
+    });
 
     // Assert
     assert_eq!(result, Ok(()));
@@ -41,10 +44,18 @@ fn register_shell_commands_when_called_twice_should_fail() {
     // Arrange
     let context = TestAppContext::single();
     let solution = context.update(|app| app.new(|_| SolutionService::new(HostLaunchOptions::from_environment())));
-    context.update(|app| register_shell_commands(app, &solution)).expect("the first registration succeeds");
+    context
+        .update(|app| {
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents)
+        })
+        .expect("the first registration succeeds");
 
     // Act
-    let result = context.update(|app| register_shell_commands(app, &solution));
+    let result = context.update(|app| {
+        let documents = app.new(|_| DocumentWell::new());
+        register_shell_commands(app, &solution, &documents)
+    });
 
     // Assert
     assert!(result.is_err());

@@ -9,7 +9,13 @@ pub(crate) fn dark_theme() -> Theme {
         name: "Dark",
         colors: dark_colors(),
         metrics: dark_metrics(),
-        fonts: ThemeFonts { user_interface_family: "Segoe UI", user_interface_size: LogicalPixels::new(12.0) },
+        fonts: ThemeFonts {
+            user_interface_family: "Segoe UI",
+            user_interface_size: LogicalPixels::new(12.0),
+            editor_family: "Cascadia Mono",
+            editor_fallback_families: &["Consolas", "DejaVu Sans Mono", "Menlo"],
+            editor_size: LogicalPixels::new(13.0),
+        },
     }
 }
 
@@ -48,10 +54,35 @@ const fn dark_colors() -> ThemeColors {
         dock_plate_border: ThemeColor::rgb(0x33, 0x33, 0x33),
         drop_preview_fill: ThemeColor::rgba(0x71, 0x60, 0xE8, 0x60),
         drop_preview_border: ThemeColor::rgb(0x40, 0x40, 0x40),
+        document_tab: ThemeColor::rgb(0x2A, 0xA0, 0xA4),
+        document_tab_inactive: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
+        document_tab_inactive_text: ThemeColor::rgb(0xB2, 0xB2, 0xB2),
+        document_tab_active_text: ThemeColor::rgb(0x00, 0x00, 0x00),
+        document_well_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
+        editor_text: ThemeColor::rgb(0xD9, 0xD9, 0xD9),
+        line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
+        line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
+        indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),
+        outlining_glyph: ThemeColor::rgb(0xD3, 0xD3, 0xD3),
+        outlining_line: ThemeColor::rgb(0x54, 0x54, 0x54),
+        structure_guide: ThemeColor::rgb(0x67, 0x67, 0x67),
+        caret_line_border: ThemeColor::rgb(0x46, 0x46, 0x46),
+        selection_fill: ThemeColor::rgb(0x26, 0x4F, 0x78),
+        caret: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        collapsed_row_fill: ThemeColor::rgb(0x23, 0x23, 0x23),
+        collapsed_box_border: ThemeColor::rgb(0x74, 0x74, 0x74),
+        collapsed_box_text: ThemeColor::rgb(0x80, 0x80, 0x80),
+        change_mark: ThemeColor::rgb(0xBA, 0x9F, 0x30),
+        editor_bottom_bar: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
+        zoom_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
+        zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
+        editor_bottom_bar_text: ThemeColor::rgb(0xF6, 0xF6, 0xF6),
+        scroll_bar_caret_mark: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
     }
 }
 
 /// Returns the Dark theme's sizes.
+#[expect(clippy::too_many_lines, reason = "the function is one struct literal, a line per size the theme defines")]
 const fn dark_metrics() -> ThemeMetrics {
     ThemeMetrics {
         menu_strip_height: LogicalPixels::new(34.0),
@@ -88,6 +119,31 @@ const fn dark_metrics() -> ThemeMetrics {
         auto_hide_tab_bar: LogicalPixels::new(6.0),
         auto_hide_tab_gap: LogicalPixels::new(12.0),
         auto_hide_label_baseline: LogicalPixels::new(9.0),
+        document_tab_height: LogicalPixels::new(22.0),
+        document_tab_line: LogicalPixels::new(2.0),
+        document_tab_gap: LogicalPixels::new(4.0),
+        document_tab_label_inset: LogicalPixels::new(8.0),
+        document_tab_stripe: LogicalPixels::new(4.0),
+        document_tab_max_label: LogicalPixels::new(157.0),
+        document_tab_button_gap: LogicalPixels::new(2.0),
+        document_tab_end_padding: LogicalPixels::new(5.0),
+        editor_indicator_margin: LogicalPixels::new(17.0),
+        editor_line_number_gap: LogicalPixels::new(37.0),
+        editor_change_mark_width: LogicalPixels::new(6.0),
+        editor_outlining_margin: LogicalPixels::new(16.0),
+        editor_text_inset: LogicalPixels::new(4.0),
+        editor_bottom_bar_height: LogicalPixels::new(19.0),
+        zoom_box_width: LogicalPixels::new(60.0),
+        editor_guide_dash: LogicalPixels::new(4.0),
+        editor_guide_gap: LogicalPixels::new(2.0),
+        editor_caret_width: LogicalPixels::new(1.0),
+        editor_caret_line_border: LogicalPixels::new(2.0),
+        editor_line_height: LogicalPixels::new(17.0),
+        editor_line_number_leading: LogicalPixels::new(27.0),
+        editor_scroll_bar_width: LogicalPixels::new(20.0),
+        editor_scroll_thumb_width: LogicalPixels::new(11.0),
+        editor_horizontal_thumb_height: LogicalPixels::new(9.0),
+        editor_scroll_caret_mark: LogicalPixels::new(2.0),
     }
 }
 

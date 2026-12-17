@@ -40,3 +40,38 @@ fn dark_theme_when_called_should_size_rows_to_fit_their_icons() {
     assert!(metrics.tool_window_title_height > metrics.accent_line_height);
     assert!(metrics.side_pane_width_fraction > 0.0 && metrics.side_pane_width_fraction < 0.5);
 }
+
+#[test]
+fn dark_theme_when_called_should_set_editor_text_apart_from_its_surfaces() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = &theme.colors;
+    assert!(colors.editor_text.brightness() > colors.line_number.brightness());
+    assert!(colors.line_number_current.brightness() > colors.line_number.brightness());
+    assert!(colors.line_number.brightness() > colors.indicator_margin.brightness());
+    assert!(colors.caret.brightness() > colors.selection_fill.brightness());
+    assert!(colors.outlining_glyph.brightness() > colors.outlining_line.brightness());
+    assert!(colors.collapsed_box_border.brightness() > colors.collapsed_row_fill.brightness());
+    assert!(colors.editor_bottom_bar_text.brightness() > colors.zoom_box_fill.brightness());
+    assert!(colors.zoom_box_border.brightness() > colors.editor_bottom_bar.brightness());
+}
+
+#[test]
+fn dark_theme_when_called_should_size_the_editor_margins_and_font_to_fit_a_line() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    let fonts = &theme.fonts;
+    assert!(metrics.editor_indicator_margin > metrics.editor_change_mark_width);
+    assert!(metrics.editor_outlining_margin > metrics.editor_text_inset);
+    assert!(metrics.editor_guide_dash > metrics.editor_guide_gap);
+    assert!(metrics.editor_bottom_bar_height > fonts.user_interface_size);
+    assert!(fonts.editor_size > fonts.user_interface_size);
+    assert!(metrics.editor_line_height > fonts.editor_size);
+    assert!(metrics.editor_scroll_bar_width > metrics.editor_scroll_thumb_width);
+    assert!(!fonts.editor_fallback_families.contains(&fonts.editor_family));
+}

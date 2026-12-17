@@ -36,3 +36,23 @@ pub enum DockingError {
         index: usize,
     },
 }
+
+/// Why a document well change cannot be made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DocumentError {
+    /// No document with this path is open.
+    #[error("no open document has the path {path}")]
+    NotOpen {
+        /// The path.
+        path: String,
+    },
+    /// The command acts on the active document, and no document is open.
+    #[error("no document is open")]
+    NoDocument,
+    /// No registered document editor can open the file.
+    #[error("no editor in Rustide can open {path} yet")]
+    NoEditor {
+        /// The file's path.
+        path: String,
+    },
+}

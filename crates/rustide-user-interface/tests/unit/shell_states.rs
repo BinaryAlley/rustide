@@ -6,7 +6,7 @@ use gpui::{AppContext as _, TestAppContext};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
-use crate::{SolutionService, StateRegistry, StatusMessage, register_shell_commands, register_shell_states};
+use crate::{DocumentWell, SolutionService, StateRegistry, StatusMessage, register_shell_commands, register_shell_states};
 
 #[test]
 fn register_shell_states_when_nothing_is_open_should_show_the_status_menus_and_no_solution() {
@@ -14,7 +14,12 @@ fn register_shell_states_when_nothing_is_open_should_show_the_status_menus_and_n
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let solution = context.update(|app| app.new(|_| SolutionService::new(options)));
-    context.update(|app| register_shell_commands(app, &solution)).expect("the commands are new");
+    context
+        .update(|app| {
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents)
+        })
+        .expect("the commands are new");
 
     // Act
     let registered = context.update(|app| {

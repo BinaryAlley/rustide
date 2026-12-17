@@ -1,12 +1,12 @@
 //! Integration tests for [`SolutionExplorer`], drawn in a headless window with a loaded solution.
 
-use std::{fs, path::PathBuf};
+use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
 
-use gpui::{AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, point, px};
-use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOutcome};
+use gpui::{AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, point, px};
+use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome, CommandParameter, ParameterKind};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_testkit::Override;
-use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, OPEN_FILE, SolutionService, StateRegistry, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
@@ -170,4 +170,52 @@ fn state_when_no_solution_is_open_should_have_no_rows() {
     // Assert
     assert_eq!(state, Some(serde_json::json!({ "rows": [], "selectedNode": null, "contextMenu": null, "isContextMenuOpen": false })));
     assert!(matches!(selected, CommandOutcome::Failed { .. }));
+}
+
+/// Paths that the stand-in for File > Open > File... was asked to open.
+type OpenedPaths = Rc<RefCell<Vec<String>>>;
+
+/// Registers a stand-in for `file.open-file` that records the paths it is given, as the document well would open them.
+fn record_open_file(context: &TestAppContext) -> Result<OpenedPaths, rustide_commands::CommandError> {
+    let opened: OpenedPaths = Rc::default();
+    let recorded = Rc::clone(&opened);
+    let handler: CommandHandler = Rc::new(move |arguments, _| {
+        recorded.borrow_mut().push(arguments.get("path").unwrap_or_default().to_owned());
+        Ok(())
+    });
+    let parameters: &'static [CommandParameter] = &[CommandParameter { name: "path", description: "The file.", kind: ParameterKind::Path, is_required: false }];
+    context.update(|app| CommandDispatcher::register(app, Command::new(OPEN_FILE, "File...").with_parameters(parameters), Some(handler)))?;
+    Ok(opened)
+}
+
+#[test]
+fn open_when_a_file_is_double_clicked_or_entered_should_open_it_and_refuse_other_nodes() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Sample.slnx");
+    fs::write(&path, "<Solution><Folder Name=\"/docs/\"><File Path=\"readme.md\" /></Folder></Solution>").expect("the solution file can be written");
+    let service = loaded_service(&mut context, path);
+    let explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let unknown_editor = context.update(|app| CommandDispatcher::run(CommandId::new("solution-explorer.open"), &CommandArguments::default(), app));
+    let opened = record_open_file(&context).expect("the stand-in is the only open-file command");
+    let (_root, window) = context.add_window_view(|_, _| ExplorerHost(explorer.clone()));
+    window.run_until_parked();
+    window.simulate_click(point(px(28.0), row_middle(1)), Modifiers::none());
+    window.run_until_parked();
+    let docs_folder = window.update(|_, app| CommandDispatcher::run(CommandId::new("solution-explorer.open"), &CommandArguments::default(), app));
+    let readme_row = point(px(80.0), row_middle(2));
+
+    // Act
+    window.simulate_event(MouseDownEvent { button: MouseButton::Left, position: readme_row, modifiers: Modifiers::none(), click_count: 2, first_mouse: false });
+    window.simulate_event(MouseUpEvent { button: MouseButton::Left, position: readme_row, modifiers: Modifiers::none(), click_count: 2 });
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+
+    // Assert
+    assert!(matches!(unknown_editor, CommandOutcome::Failed { .. }), "nothing is selected yet: {unknown_editor:?}");
+    assert!(matches!(&docs_folder, CommandOutcome::Failed { message } if message.contains("not a file")), "{docs_folder:?}");
+    let expected = folder.path().join("readme.md").to_string_lossy().into_owned();
+    assert_eq!(*opened.borrow(), vec![expected.clone(), expected], "a double click and Enter each open the file");
 }

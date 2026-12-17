@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DockSide, DockingService, MainWindow, SolutionService, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, main_menus,
-    register_docking_commands, register_shell_commands, register_tool_window, tool_window as tool_window_registration, toolbar_separator,
+    CommandDispatcher, DockSide, DockingService, DocumentWell, MainWindow, SolutionService, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton,
+    main_menus, register_docking_commands, register_shell_commands, register_tool_window, tool_window as tool_window_registration, toolbar_separator,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -70,7 +70,8 @@ fn render_when_a_tool_window_is_docked_should_draw_its_frame_and_run_its_buttons
     let solution = loaded_service(&mut context, path);
     context
         .update(|app| {
-            register_shell_commands(app, &solution)?;
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents)?;
             CommandDispatcher::register(app, Command::new(CommandId::new("test.plain"), "Plain").not_implemented(), None)?;
             CommandDispatcher::register(app, Command::new(CommandId::new("test.checked"), "Checked").not_implemented(), None)
         })
@@ -86,7 +87,9 @@ fn render_when_a_tool_window_is_docked_should_draw_its_frame_and_run_its_buttons
             register_tool_window(app, &docking, TOOLS, tool_window_registration(entry.clone(), DockSide::Right), show)
         })
         .expect("the ids are new");
-    let (_main_window, window) = context.add_window_view(|window, window_context| MainWindow::new(solution.clone(), docking.clone(), window, window_context));
+    let (_main_window, window) = context.add_window_view(|window, window_context| {
+        MainWindow::new(solution.clone(), docking.clone(), window_context.new(|_| DocumentWell::new()), window, window_context)
+    });
     window.update(|window, app| window.focus(entry.focus_handle(), app));
     window.run_until_parked();
     let margin = metrics.frame_margin.get();
@@ -122,9 +125,11 @@ fn render_when_close_solution_runs_should_forget_the_solution() {
     let path = folder.path().join("Sample.slnx");
     fs::write(&path, "<Solution />").expect("the solution file can be written");
     let solution = loaded_service(&mut context, path);
-    context.update(|app| register_shell_commands(app, &solution)).expect("the ids are new");
+    let documents = context.update(|app| app.new(|_| DocumentWell::new()));
+    context.update(|app| register_shell_commands(app, &solution, &documents)).expect("the ids are new");
     let docking = context.update(|app| app.new(|_| DockingService::new(0.25)));
-    let (_main_window, window) = context.add_window_view(|window, window_context| MainWindow::new(solution.clone(), docking, window, window_context));
+    let (_main_window, window) =
+        context.add_window_view(|window, window_context| MainWindow::new(solution.clone(), docking, documents, window, window_context));
     window.run_until_parked();
 
     // Act

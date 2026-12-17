@@ -9,4 +9,10 @@ pub struct ThemeFonts {
     pub user_interface_family: &'static str,
     /// The size of user interface text.
     pub user_interface_size: LogicalPixels,
+    /// The font family of the text editor.
+    pub editor_family: &'static str,
+    /// The families to try, in order, when the editor family is not installed.
+    pub editor_fallback_families: &'static [&'static str],
+    /// The size of editor text at 100% zoom.
+    pub editor_size: LogicalPixels,
 }

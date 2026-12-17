@@ -5,7 +5,7 @@ use std::{path::PathBuf, rc::Rc};
 use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 
-use crate::{CommandDispatcher, CommandHandler, SolutionService, StatusMessage, TopLevelMenu};
+use crate::{CommandDispatcher, CommandHandler, DocumentWell, SolutionService, StatusMessage, TopLevelMenu, document_commands::register_document_commands};
 
 /// File > Open > Project/Solution...
 pub const OPEN_PROJECT_SOLUTION: CommandId = CommandId::new("file.open-project-solution");
@@ -21,22 +21,20 @@ const OPEN_PARAMETERS: &[CommandParameter] =
     &[CommandParameter { name: "path", description: "The absolute path of the .sln or .slnx file to open.", kind: ParameterKind::Path, is_required: false }];
 
 /// The shell's commands that do nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 15] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 13] = [
     ("file.open-folder", "Folder...", Some("Ctrl+Shift+Alt+O"), Some("folder-open")),
     ("file.open-workspace", "Workspace...", None, Some("folder-open")),
     ("file.open-web-site", "Web Site...", Some("Shift+Alt+O"), Some("web-root-folder")),
-    ("file.open-file", "File...", Some("Ctrl+O"), Some("folder-open")),
     ("file.clone-repository", "Clone Repository...", None, None),
     ("file.start-window", "Start Window", None, None),
     ("file.close", "Close", None, None),
-    ("file.save", "Save", Some("Ctrl+S"), None),
     ("file.save-as", "Save As...", None, None),
-    ("file.save-all", "Save All", Some("Ctrl+Shift+S"), None),
     ("file.page-setup", "Page Setup...", None, None),
     ("file.print", "Print...", Some("Ctrl+P"), None),
     ("file.account-settings", "Account Settings...", None, None),
     ("window.search", "Search", None, Some("search")),
-    ("window.tab-list", "Tab List", None, None),
+    ("window.tab-list", "Tab List", Some("Ctrl+Alt+Down Arrow"), Some("dropdown-arrow")),
+    ("window.tab-well-options", "Tab Well Options", None, Some("gear")),
 ];
 
 /// The View menu's commands that do nothing yet (MENUBAR-024): identifier, label, shortcut text and icon. Each tool
@@ -75,12 +73,13 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 28] = [
 /// View > Solution Explorer: registered by the Solution Explorer with its tool window (MENUBAR-027).
 const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer");
 
-/// Registers the shell's commands, whose handlers act on `solution`.
+/// Registers the shell's commands, whose handlers act on `solution` and on the open `documents`.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
-pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>) -> Result<(), CommandError> {
+pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    register_document_commands(app, documents)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {

@@ -5,9 +5,9 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoEl
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockSide, DockingEvent, DockingService, FLOAT,
-    POSITION_MENU, RESET_WINDOW_LAYOUT, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId,
-    register_docking_commands, register_tool_window, tool_window,
+    AUTO_HIDE, ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockSide, DockingEvent, DockingService,
+    DocumentWell, FLOAT, POSITION_MENU, RESET_WINDOW_LAYOUT, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, StateRegistry, StatusMessage, ToolWindowEntry,
+    ToolWindowId, register_docking_commands, register_tool_window, tool_window,
 };
 
 /// The first test tool window, docked on the right.
@@ -285,7 +285,8 @@ fn render_when_a_title_bar_is_dragged_to_the_left_edge_target_should_dock_the_wi
     // Arrange
     let mut context = TestAppContext::single();
     let docking = docked_tool_windows(&context).expect("the commands are new");
-    let (_area, window) = context.add_window_view(|window, window_context| DockArea::new(docking.clone(), window, window_context));
+    let (_area, window) =
+        context.add_window_view(|window, window_context| DockArea::new(docking.clone(), window_context.new(|_| DocumentWell::new()), window, window_context));
     window.run_until_parked();
     let size = window.update(|window, _| window.viewport_size());
     let width = f32::from(size.width);

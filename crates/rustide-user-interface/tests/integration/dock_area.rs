@@ -1,10 +1,12 @@
 //! Integration tests for [`DockArea`] and the floating tool windows it opens, drawn in headless windows and used with
 //! the mouse.
 
-use gpui::{App, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px};
+use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use rustide_commands::{CommandArguments, CommandOutcome};
 use rustide_theme::Theme;
-use rustide_user_interface::{AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockingService, POSITION_MENU, SHOW_TOOL_WINDOW};
+use rustide_user_interface::{
+    AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockingService, DocumentWell, POSITION_MENU, SHOW_TOOL_WINDOW,
+};
 
 use crate::docking::{EXPLORER, OUTPUT, docked_tool_windows};
 
@@ -26,7 +28,8 @@ struct TestLayout {
 /// Opens a dock area over `docking`, which holds the explorer and the output, and measures where their panes are.
 fn dock_area(context: &mut TestAppContext, docking: Entity<DockingService>) -> (Entity<DockingService>, &mut VisualTestContext, TestLayout) {
     let area_docking = docking.clone();
-    let (_area, window) = context.add_window_view(move |window, window_context| DockArea::new(area_docking, window, window_context));
+    let (_area, window) =
+        context.add_window_view(move |window, window_context| DockArea::new(area_docking, window_context.new(|_| DocumentWell::new()), window, window_context));
     window.run_until_parked();
     let size = window.update(|window, _| window.viewport_size());
     let metrics = Theme::dark().metrics;

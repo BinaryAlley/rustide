@@ -10,8 +10,8 @@ use rustide_automation::{listen_for_automation, start_automation};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, MainWindow, SolutionService, StatusMessage, install_key_bindings, register_docking_commands, register_shell_commands,
-    register_shell_states,
+    ActiveTheme, DockingService, DocumentWell, MainWindow, SolutionService, StatusMessage, install_key_bindings, register_docking_commands,
+    register_shell_commands, register_shell_states,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -30,6 +30,8 @@ pub struct Workbench {
     pub explorer: Entity<SolutionExplorer>,
     /// The tool windows and where they are.
     pub docking: Entity<DockingService>,
+    /// The open documents.
+    pub documents: Entity<DocumentWell>,
 }
 
 impl Workbench {
@@ -43,7 +45,8 @@ impl Workbench {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
         let solution = app.new(|_| SolutionService::new(host_options));
-        register_shell_commands(app, &solution)?;
+        let documents = app.new(|_| DocumentWell::new());
+        register_shell_commands(app, &solution, &documents)?;
         register_shell_states(app, &solution).map_err(|id| anyhow::anyhow!("the state {id} is registered twice"))?;
         let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
         let docking = app.new(|_| DockingService::new(edge_share));
@@ -52,7 +55,7 @@ impl Workbench {
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
-        Ok(Self { solution, explorer, docking })
+        Ok(Self { solution, explorer, docking, documents })
     }
 }
 
@@ -89,10 +92,11 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
     let options = WindowOptions { window_bounds: Some(bounds), ..WindowOptions::default() };
     let solution = workbench.solution.clone();
     let docking = workbench.docking.clone();
+    let documents = workbench.documents.clone();
     let explorer_focus = workbench.explorer.read(app).focus_handle(app);
     app.open_window(options, move |window, window_app| {
         window.focus(&explorer_focus, window_app);
-        window_app.new(|context| MainWindow::new(solution, docking, window, context))
+        window_app.new(|context| MainWindow::new(solution, docking, documents, window, context))
     })
     .detach_and_log_err(app);
 }

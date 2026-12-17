@@ -73,4 +73,54 @@ pub struct ThemeMetrics {
     pub auto_hide_tab_gap: LogicalPixels,
     /// How far an auto-hide tab's label baseline sits from the strip's inner edge (DOCK-039).
     pub auto_hide_label_baseline: LogicalPixels,
+    /// The height of the document tab strip (DOCWELL-002).
+    pub document_tab_height: LogicalPixels,
+    /// The thickness of the line in the tab color under the tab strip (DOCWELL-002).
+    pub document_tab_line: LogicalPixels,
+    /// The gap between neighboring document tabs, and before the first one (DOCWELL-003).
+    pub document_tab_gap: LogicalPixels,
+    /// How far a tab's label starts from the tab's left edge (DOCWELL-005, DOCWELL-006).
+    pub document_tab_label_inset: LogicalPixels,
+    /// The width of an inactive tab's stripe in the tab color (DOCWELL-006).
+    pub document_tab_stripe: LogicalPixels,
+    /// The widest a tab's label gets before its name is shortened in the middle (DOCWELL-008).
+    pub document_tab_max_label: LogicalPixels,
+    /// The gap between a tab's label and its buttons, and between the buttons (DOCWELL-005).
+    pub document_tab_button_gap: LogicalPixels,
+    /// The space after a tab's close button (DOCWELL-005).
+    pub document_tab_end_padding: LogicalPixels,
+    /// The width of the editor's indicator margin.
+    pub editor_indicator_margin: LogicalPixels,
+    /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).
+    pub editor_line_number_gap: LogicalPixels,
+    /// The width of the change mark column.
+    pub editor_change_mark_width: LogicalPixels,
+    /// The width of the outlining margin.
+    pub editor_outlining_margin: LogicalPixels,
+    /// The space between the outlining margin and the text.
+    pub editor_text_inset: LogicalPixels,
+    /// The height of the editor's bottom bar.
+    pub editor_bottom_bar_height: LogicalPixels,
+    /// The width of the bottom bar's zoom box.
+    pub zoom_box_width: LogicalPixels,
+    /// The length of a structure guide dash.
+    pub editor_guide_dash: LogicalPixels,
+    /// The gap between structure guide dashes.
+    pub editor_guide_gap: LogicalPixels,
+    /// The width of the caret.
+    pub editor_caret_width: LogicalPixels,
+    /// The thickness of the border of the box around the caret's line.
+    pub editor_caret_line_border: LogicalPixels,
+    /// The height of an editor line at 100% zoom (EDITOR-026).
+    pub editor_line_height: LogicalPixels,
+    /// The space the line number margin keeps left of the numbers, beyond the digits themselves (EDITOR-004).
+    pub editor_line_number_leading: LogicalPixels,
+    /// The width of the editor's vertical scroll bar, which zoom does not change (EDITOR-036).
+    pub editor_scroll_bar_width: LogicalPixels,
+    /// The width of the vertical scroll bar's thumb (EDITOR-036).
+    pub editor_scroll_thumb_width: LogicalPixels,
+    /// The height of the horizontal scroll bar's thumb in the bottom bar (EDITOR-039).
+    pub editor_horizontal_thumb_height: LogicalPixels,
+    /// The height of the caret's mark in the vertical scroll bar (EDITOR-037).
+    pub editor_scroll_caret_mark: LogicalPixels,
 }

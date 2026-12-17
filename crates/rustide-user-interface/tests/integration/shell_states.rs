@@ -4,7 +4,9 @@ use std::{fs, path::PathBuf};
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandArguments, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, OPEN_PROJECT_SOLUTION, SolutionService, StateRegistry, register_shell_commands, register_shell_states};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentWell, OPEN_PROJECT_SOLUTION, SolutionService, StateRegistry, register_shell_commands, register_shell_states,
+};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
@@ -16,7 +18,8 @@ fn read_when_a_solution_is_opened_by_command_should_show_its_projects_and_then_n
     let service = context.update(|app| app.new(|_| SolutionService::new(options)));
     context
         .update(|app| {
-            register_shell_commands(app, &service).map_err(|error| error.to_string())?;
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &service, &documents).map_err(|error| error.to_string())?;
             register_shell_states(app, &service).map_err(str::to_owned)
         })
         .expect("the commands and states are new");

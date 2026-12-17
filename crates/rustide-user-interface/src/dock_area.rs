@@ -17,8 +17,9 @@ use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockGuide, DockNode, DockSide, DockingEvent, DockingService, FLOAT, FloatingToolWindow, GroupId,
-    MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SplitAxis, ToolWindowId, cross_guides, drop_preview, edge_guides, guide_at, to_color,
+    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockGuide, DockNode, DockSide, DockingEvent, DockingService, DocumentWell, DocumentWellView, FLOAT,
+    FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SplitAxis, ToolWindowId, cross_guides, drop_preview,
+    edge_guides, guide_at, to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
     vertical_label::{LabelTurn, VerticalLabel},
 };
@@ -79,6 +80,8 @@ enum Drag {
 
 /// The docked tool windows around the document well, and everything that moves them.
 pub struct DockArea {
+    /// The document tabs and the active document, drawn where the layout has the document well.
+    document_well: Entity<DocumentWellView>,
     /// The layout and the registered tool windows.
     docking: Entity<DockingService>,
     /// Where the parts were drawn in the last frame.
@@ -103,7 +106,8 @@ impl fmt::Debug for DockArea {
 
 impl DockArea {
     /// Creates the dock area drawing the layout of `docking`.
-    pub fn new(docking: Entity<DockingService>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+    pub fn new(docking: Entity<DockingService>, documents: Entity<DocumentWell>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        let document_well = context.new(|well_context| DocumentWellView::new(documents, window, well_context));
         let subscriptions = vec![
             context.observe(&docking, |this, _, context| {
                 this.sync_floating_windows(context);
@@ -116,6 +120,7 @@ impl DockArea {
         ];
         Self {
             docking,
+            document_well,
             drawn: Rc::default(),
             drag: None,
             position_menu: None,
@@ -316,7 +321,7 @@ impl DockArea {
         }
         let theme = ActiveTheme::of(context);
         match node {
-            DockNode::DocumentWell => Some(div().size_full().border_1().border_t_0().border_color(to_color(theme.colors.pane_border)).into_any_element()),
+            DockNode::DocumentWell => Some(div().size_full().child(self.document_well.clone()).into_any_element()),
             DockNode::Group(group) => {
                 let entity = context.entity().downgrade();
                 let on_press: TitlePress = Rc::new(move |id, event, _, press_app| {

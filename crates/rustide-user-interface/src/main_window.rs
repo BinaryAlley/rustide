@@ -8,8 +8,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DockArea, DockingService, DotGripOrientation, MenuStrip, RunCommandAction, SolutionService, StatusMessage, dot_grip, icon,
-    main_menus, to_color,
+    ActiveTheme, CommandDispatcher, DockArea, DockingService, DocumentWell, DotGripOrientation, MenuStrip, RunCommandAction, SolutionService, StatusMessage,
+    dot_grip, icon, main_menus, to_color,
 };
 
 /// The window title when no solution is open.
@@ -49,9 +49,15 @@ pub struct MainWindow {
 impl MainWindow {
     /// Creates the main window's content, with the tool windows of `docking`. Closing the main window quits
     /// Rustide, floating tool windows included.
-    pub fn new(solution: Entity<SolutionService>, docking: Entity<DockingService>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+    pub fn new(
+        solution: Entity<SolutionService>,
+        docking: Entity<DockingService>,
+        documents: Entity<DocumentWell>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
         let menu_strip = context.new(|_| MenuStrip::new(main_menus()));
-        let dock_area = context.new(|area_context| DockArea::new(docking, window, area_context));
+        let dock_area = context.new(|area_context| DockArea::new(docking, documents, window, area_context));
         window.on_window_should_close(context, |_, close_app| {
             close_app.quit();
             true

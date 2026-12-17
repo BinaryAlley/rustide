@@ -1,16 +1,16 @@
 //! The [`SolutionExplorer`] type.
 
-use std::{collections::HashSet, rc::Rc, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, RowExpansion, SolutionService, StateRegistry,
-    StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state, register_tool_window, to_color,
-    tool_window, toolbar_separator,
+    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, OPEN_FILE, RowExpansion, SolutionService,
+    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state, register_tool_window,
+    to_color, tool_window, toolbar_separator,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionTree};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     context_menu::context_menu,
     explorer_commands::{
-        COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, KEY_CONTEXT, PENDING_CHANGES_FILTER,
+        COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
         PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
     },
     node_icon::node_icon,
@@ -145,6 +145,13 @@ impl SolutionExplorer {
         self.visible.get(index).map(|entry| entry.node_id)
     }
 
+    /// Returns whether the row at `index` shows a file.
+    fn is_file_at(&self, index: usize) -> bool {
+        self.node_at(index)
+            .and_then(|node_id| self.tree.as_ref().and_then(|tree| tree.node(node_id)))
+            .is_some_and(|node| matches!(node.kind(), NodeKind::File(_)))
+    }
+
     /// Returns the key of `node_id`.
     fn key_of(&self, node_id: NodeId) -> Option<NodeKey> {
         self.tree.as_ref().and_then(|tree| tree.node(node_id)).map(|node| node.key().clone())
@@ -155,7 +162,8 @@ impl SolutionExplorer {
     fn handle_tree_event(&mut self, event: TreeViewEvent, context: &mut Context<'_, Self>) {
         let (index, toggles) = match event {
             TreeViewEvent::Selected(index) => (index, false),
-            TreeViewEvent::Toggled(index) | TreeViewEvent::Activated(index) => (index, true),
+            TreeViewEvent::Toggled(index) => (index, true),
+            TreeViewEvent::Activated(index) => (index, !self.is_file_at(index)),
             TreeViewEvent::ContextMenuRequested { index, position } => {
                 self.pending_context_menu = Some((index, position));
                 context.notify();
@@ -166,6 +174,8 @@ impl SolutionExplorer {
         let mut commands = vec![SELECT_NODE];
         if toggles {
             commands.push(if self.expanded.contains(&key) { COLLAPSE_NODE } else { EXPAND_NODE });
+        } else if matches!(event, TreeViewEvent::Activated(_)) {
+            commands.push(OPEN);
         }
         let arguments = CommandArguments::default().with("node", key.as_str());
         context.defer(move |app| {
@@ -289,6 +299,21 @@ impl SolutionExplorer {
         Ok(())
     }
 
+    /// Returns the file of the node whose key is `key`, or of the selected node when `key` is `None`, or why it is not
+    /// a file that can be opened.
+    fn file_path(&self, key: Option<&str>) -> Result<PathBuf, String> {
+        let key = match key {
+            Some(key) => NodeKey::from(key),
+            None => self.selected.clone().ok_or_else(|| "no node is selected".to_owned())?,
+        };
+        let tree = self.tree.as_ref().ok_or_else(|| "no solution is open".to_owned())?;
+        let node = tree.find(&key).and_then(|node_id| tree.node(node_id)).ok_or_else(|| format!("no node has the key {}", key.as_str()))?;
+        match (node.kind(), node.path()) {
+            (NodeKind::File(_), Some(path)) => Ok(path.clone()),
+            _ => Err(format!("{} is not a file", node.text())),
+        }
+    }
+
     /// Copies the selected node's full path to the clipboard.
     fn copy_selected_path(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let path = self.selected.as_ref().and_then(|key| {
@@ -367,6 +392,14 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         }),
         COLLAPSE_ALL_DESCENDANTS => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::collapse_selected_descendants)),
         COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
+        OPEN => Rc::new(move |arguments, app| {
+            let path = explorer.read(app).file_path(arguments.get("node"))?;
+            match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app) {
+                CommandOutcome::Completed => Ok(()),
+                CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+                CommandOutcome::Unknown => Err("no editor is installed to open files".to_owned()),
+            }
+        }),
         SELECT_NODE => {
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context)))
         }
@@ -421,6 +454,12 @@ impl Render for SolutionExplorer {
             .flex_col()
             .size_full()
             .on_mouse_down(gpui::MouseButton::Left, move |_, mouse_window, mouse_app| mouse_window.focus(&focus_handle, mouse_app))
+            .on_key_down(|event: &KeyDownEvent, _, key_app| {
+                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                    let outcome = CommandDispatcher::run(OPEN, &CommandArguments::default(), key_app);
+                    tracing::debug!(?outcome, "Enter in the Solution Explorer");
+                }
+            })
             .child(Self::render_toolbar(context))
             .child(Self::render_search_box(window, context))
             .child(div().flex_1().min_h_0().mt(px(2.0)).child(self.tree_view.clone()))
