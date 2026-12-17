@@ -202,7 +202,8 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
 
 - The native title bar's own look; window buttons; the account picture and account features.
 - The command search behind the Search button.
-- The code editor and the diff view, including the editor's navigation bar, margins and zoom box.
+- The code editor and the diff view, including the editor's navigation bar, margins and zoom box (see
+  [../editor/text-editor.md](../editor/text-editor.md) and [document-well.md](document-well.md)).
 - Git Changes, Notifications and the other tool windows' content; Solution Explorer content is in
   `specs/solution-explorer/`.
 - The behavior of each toolbar button.

@@ -128,6 +128,35 @@ Measured on a capture of the whole main window and one of the open File menu (se
   blue about #5299CF; folder gold #FFDF94 with a muted fill about #978762; neutral strokes #E4E4E4 and #B8B8B8;
   dark inner fills #3C3C3C and #323B42.
 
+### Text editor
+
+Measured on two captures of the code editor at 90% editor zoom (see `specs/editor/text-editor.md` and
+`specs/shell/document-well.md`). Thin lines and small glyphs drawn at 90% may be partly blended with the background,
+so their true colors may be slightly brighter.
+
+- **THEMEDARK-050** — Editor text without coloring: near-white, brightest sample #D9D9D9.
+- **THEMEDARK-051** — Line numbers: #8A8A8A. The caret line's number: #E0E0E0.
+- **THEMEDARK-052** — Indicator margin fill: #333333.
+- **THEMEDARK-053** — Outlining expander glyphs: light gray, brightest #D3D3D3 (expanded) and #C1C1C1 (collapsed).
+  Region lines and end ticks: #545454; where two overlap, #5B5B5B.
+- **THEMEDARK-054** — Structure guide line dashes: #676767.
+- **THEMEDARK-055** — Caret line box border: #464646 (outer row #3D3D3D at 90%); no fill.
+- **THEMEDARK-056** — Selection fill: #264F78 (focus state not known).
+- **THEMEDARK-057** — Caret: light gray, brightest sample #A4A4A4 at 90%; the true color is likely lighter.
+- **THEMEDARK-058** — Collapsed region: row fill #232323; box border #747474 (corners #7F7F7F); box text gray,
+  brightest #808080.
+- **THEMEDARK-059** — Change mark for unsaved changes: yellow #BA9F30 (brightest #CDAE31). The green mark for saved
+  changes is not yet measured.
+- **THEMEDARK-060** — Editor bottom bar fill: #2E2E2E. Zoom box fill #383838, border #424242. Indentation and line
+  ending item borders: #3E3E42. Bottom bar text: brightest #F6F6F6. Separator: #B6BDC5. File health check glyph:
+  green #92E492.
+- **THEMEDARK-061** — Caret mark in the vertical scroll bar: #DCDCDC. Change marks in the scroll bar: the yellow of
+  THEMEDARK-059. Scroll bar track, thumb and arrows as THEMEDARK-017.
+- **THEMEDARK-062** — Navigation bar background: #424242. Drop-down box fill: #383838; text #FAFAFA; arrow #D6D6D6.
+  Split button fill #2E2E2E, glyph #D6D6D6.
+- **THEMEDARK-063** — Buttons at the right end of the document tab strip (tab list, gear, the "<<" item's glyph):
+  #D6D6D6.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -142,7 +171,7 @@ Measured on a capture of the whole main window and one of the open File menu (se
 ## Out of scope
 
 - Light, Blue and Blue (extra contrast) themes, and high-contrast modes (backlog).
-- Editor colors.
+- Syntax highlighting colors.
 
 ## Open questions
 
