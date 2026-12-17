@@ -33,6 +33,12 @@ fi
 cd "$source_folder"
 cargo build --locked --jobs "$jobs" "${cargo_profile[@]}" --package rustide --package rustide-cli
 
+# The newest glibc symbol version the binaries use is the oldest glibc they start on.
+for binary in rustide rustide-cli; do
+    needed=$(objdump -T "$CARGO_TARGET_DIR/$configuration_name/$binary" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -n 1)
+    echo "$binary needs ${needed/_/ } or newer."
+done
+
 if [[ ! -d "$source_folder/assets/icons/exported" ]]; then
     echo 'The icons are not exported yet: run .\build\export-icons.ps1 on Windows first.' >&2
     exit 1

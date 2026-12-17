@@ -2,24 +2,28 @@
 # build/build-linux.ps1 builds this image and runs the build in it; see that script for usage. The build arguments
 # carry the versions pinned in rust-toolchain.toml and build/install-tools.ps1, so both stay the one place they live.
 #
-# The base is openSUSE Tumbleweed, pinned by digest so a rebuild starts from the same files. Tumbleweed is a rolling
-# release whose repositories keep only current packages, so the zypper packages below are whatever is current when the
-# image is built; their versions are not pinned.
-FROM opensuse/tumbleweed@sha256:e85bea602e4e8ac41ba346f62f9a4d691f48e3e1b181ed3bbef5c94aae140b2a
+# The base is AlmaLinux 9, pinned by digest so a rebuild starts from the same files, and supported until 2032. Its
+# glibc 2.34 is the oldest that the binaries need: the linker binds each glibc function to the newest version the build
+# machine has, so building on an old glibc is what lets the binaries start on older distributions as well as current
+# ones (see docs/technical/linux-builds.md). Some development packages come from the CRB repository and ImageMagick
+# from EPEL. The packages below are whatever AlmaLinux 9 has when the image is built; their versions are not pinned.
+FROM almalinux:9@sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
 
 # The layers go from what changes least to what changes most, so a change rebuilds only the layers after it: build
 # packages, Rust, cargo tools, .NET, then the packages needed only to run the desktop app.
 
 # Build tools, the libraries gpui links against on Linux (fontconfig, freetype, Wayland, xkbcommon, xcb, the Vulkan
-# loader) and the .NET runtime's own needs (ICU, Kerberos).
-RUN zypper --non-interactive --gpg-auto-import-keys refresh \
-    && zypper --non-interactive install --no-recommends \
-        curl git gzip jq tar which \
-        gcc gcc-c++ pkgconf pkgconf-pkg-config \
-        fontconfig-devel freetype2-devel wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel \
-        libX11-devel libvulkan1 \
-        libicu-devel krb5 libopenssl3 \
-    && zypper clean --all
+# loader), the .NET runtime's own needs (ICU, Kerberos, OpenSSL), and objdump to report the glibc the binaries need.
+RUN dnf install --assumeyes --setopt=install_weak_deps=False dnf-plugins-core \
+    && dnf config-manager --set-enabled crb \
+    && dnf install --assumeyes --setopt=install_weak_deps=False epel-release \
+    && dnf install --assumeyes --setopt=install_weak_deps=False \
+        git gzip jq tar which binutils \
+        gcc gcc-c++ pkgconf-pkg-config \
+        fontconfig-devel freetype-devel wayland-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel \
+        libX11-devel vulkan-loader \
+        libicu krb5-libs openssl-libs zlib \
+    && dnf clean all
 
 ENV RUSTUP_HOME=/opt/rustup \
     CARGO_HOME=/opt/cargo \
@@ -72,7 +76,6 @@ RUN test -n "$DOTNET_SDK_VERSION" \
 # What running the desktop app without a screen needs, for smoke tests and screenshots: a virtual X server, Mesa's
 # software Vulkan driver (lavapipe), a screen capture tool and image converter, and DejaVu Sans, one of the fonts gpui
 # falls back to when the theme's font is missing (gpui stops the app when it finds none of them).
-RUN zypper --non-interactive --gpg-auto-import-keys refresh \
-    && zypper --non-interactive install --no-recommends \
-        libvulkan_lvp xorg-x11-server-Xvfb xkeyboard-config xwd ImageMagick dejavu-fonts \
-    && zypper clean --all
+RUN dnf install --assumeyes --setopt=install_weak_deps=False \
+        mesa-vulkan-drivers xorg-x11-server-Xvfb xkeyboard-config xwd ImageMagick dejavu-sans-fonts \
+    && dnf clean all
