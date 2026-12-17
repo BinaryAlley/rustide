@@ -9,6 +9,8 @@ pub struct ThemeFonts {
     pub user_interface_family: &'static str,
     /// The size of user interface text.
     pub user_interface_size: LogicalPixels,
+    /// The weight of the active document tab's title, on the scale where 400 is regular and 700 is bold (operator).
+    pub active_document_tab_weight: f32,
     /// The font family of the text editor.
     pub editor_family: &'static str,
     /// The families to try, in order, when the editor family is not installed.

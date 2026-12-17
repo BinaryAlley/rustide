@@ -89,6 +89,22 @@ pub struct ThemeMetrics {
     pub document_tab_button_gap: LogicalPixels,
     /// The space after a tab's close button (DOCWELL-005).
     pub document_tab_end_padding: LogicalPixels,
+    /// The frame background between two rows of document tabs (DOCWELL-035).
+    pub document_tab_row_gap: LogicalPixels,
+    /// The side of the square behind a tab strip button while its list is open (DOCWELL-028).
+    pub tab_strip_pressed_button: LogicalPixels,
+    /// A row of the document tab list (DOCWELL-030).
+    pub document_tab_list_row_height: LogicalPixels,
+    /// The fill inside the tab list's border before the row stripes, and around the rows (DOCWELL-030).
+    pub document_tab_list_inset: LogicalPixels,
+    /// The space between a tab list row's stripe and its file type glyph (DOCWELL-030).
+    pub document_tab_list_glyph_gap: LogicalPixels,
+    /// Where the names of the tab list start, from its left border (DOCWELL-029).
+    pub document_tab_list_name_left: LogicalPixels,
+    /// The room after the longest name of the tab list (DOCWELL-029).
+    pub document_tab_list_trailing_space: LogicalPixels,
+    /// The width of the tab list's shadow (DOCWELL-029).
+    pub document_tab_list_shadow: LogicalPixels,
     /// The width of the editor's indicator margin.
     pub editor_indicator_margin: LogicalPixels,
     /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).

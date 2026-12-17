@@ -2,13 +2,18 @@
 //! CTXMENU-001 to CTXMENU-009).
 
 use gpui::{
-    AnyElement, BoxShadow, Context, ElementId, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, transparent_black,
+    AnyElement, BoxShadow, Context, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, CommandDispatcher, MenuGeometry, MenuRowShape, icon, text_measure::text_width, to_color};
+use crate::{
+    ActiveTheme, CommandDispatcher, MenuGeometry, MenuRowShape, icon,
+    popup_layer::{PopupFocus, popup_backdrop},
+    text_measure::text_width,
+    to_color,
+};
 
 /// The inset of a highlighted row's box from the menu's sides.
 const HIGHLIGHT_INSET: f32 = 3.0;
@@ -39,10 +44,8 @@ pub struct MenuPopup {
     origin: Point<Pixels>,
     /// The row index of the open submenu at each depth.
     open_path: Vec<usize>,
-    /// The menu's own focus.
-    focus_handle: FocusHandle,
-    /// What held the focus before the menu opened.
-    previous_focus: Option<FocusHandle>,
+    /// The menu's own focus, and what held the focus before the menu opened.
+    focus: PopupFocus,
 }
 
 impl EventEmitter<MenuPopupEvent> for MenuPopup {}
@@ -76,17 +79,13 @@ enum RowAction {
 impl MenuPopup {
     /// Creates a menu of `items` whose top left corner is at `origin` in `window`, and gives it the focus.
     pub fn new(items: Vec<MenuItem>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
-        let focus_handle = context.focus_handle();
-        let previous_focus = window.focused(context);
-        window.focus(&focus_handle, context);
-        Self { items, origin, open_path: Vec::new(), focus_handle, previous_focus }
+        let focus = PopupFocus::take(window, context);
+        Self { items, origin, open_path: Vec::new(), focus }
     }
 
     /// Closes the menu, giving the focus back to what held it before.
     fn dismiss(&self, window: &mut Window, context: &mut Context<'_, Self>) {
-        if let Some(previous_focus) = &self.previous_focus {
-            window.focus(previous_focus, context);
-        }
+        self.focus.give_back(window, context);
         context.emit(MenuPopupEvent::Dismissed);
     }
 
@@ -282,24 +281,22 @@ fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
 impl Render for MenuPopup {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        let viewport = window.viewport_size();
-        let backdrop = div()
-            .id("menu-backdrop")
-            .w(viewport.width)
-            .h(viewport.height)
-            .occlude()
-            .on_mouse_down(MouseButton::Left, context.listener(|this, _, mouse_window, mouse_context| this.dismiss(mouse_window, mouse_context)))
-            .on_mouse_down(MouseButton::Right, context.listener(|this, _, mouse_window, mouse_context| this.dismiss(mouse_window, mouse_context)));
+        let entity = context.entity().downgrade();
+        let backdrop = popup_backdrop(window, move |_, mouse_window, app| {
+            if entity.update(app, |this, mouse_context| this.dismiss(mouse_window, mouse_context)).is_err() {
+                tracing::debug!("the menu closed before its backdrop was pressed");
+            }
+        });
         let mut root = div()
             .id("menu-popup")
-            .track_focus(&self.focus_handle)
+            .track_focus(self.focus.handle())
             .on_key_down(context.listener(|this, event: &KeyDownEvent, key_window, key_context| {
                 if event.keystroke.key == "escape" {
                     key_context.stop_propagation();
                     this.dismiss(key_window, key_context);
                 }
             }))
-            .child(deferred(anchored().position(point(px(0.0), px(0.0))).child(backdrop)).with_priority(1));
+            .child(backdrop);
         let mut origin = Some(self.origin);
         let mut depth = 0;
         while let Some(panel_origin) = origin {

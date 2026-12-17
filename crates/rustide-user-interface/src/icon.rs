@@ -1,6 +1,7 @@
 //! Icons.
 
 use gpui::{Img, SharedString, Styled, Window, img, px};
+use rustide_workspace::FileKind;
 
 /// The pixel sizes icons are exported at, smallest first.
 const EXPORTED_SIZES: [u16; 5] = [16, 20, 24, 32, 48];
@@ -19,6 +20,17 @@ pub fn icon_asset_path(name: &str, scale_factor: f32) -> String {
 /// Returns the icon `name`, 16 logical pixels square, at the resolution of `window`'s display.
 pub fn icon(name: &str, window: &Window) -> Img {
     img(SharedString::from(icon_asset_path(name, window.scale_factor()))).size(px(ICON_SIZE)).flex_none()
+}
+
+/// Returns the name of the icon a file of `kind` shows, in lists of files such as the tab list (DOCWELL-030).
+pub const fn file_icon(kind: FileKind) -> &'static str {
+    match kind {
+        FileKind::CSharp => "csharp-file",
+        FileKind::Json => "json-file",
+        FileKind::Yaml => "yaml-file",
+        FileKind::Image => "image-file",
+        FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Markdown | FileKind::Http | FileKind::Other => "file",
+    }
 }
 
 #[cfg(test)]

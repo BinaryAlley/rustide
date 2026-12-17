@@ -1,35 +1,61 @@
 //! The [`DocumentWellView`] type: the document tabs and, under them, the active document.
 
-use std::{fmt, path::Path};
+use std::{
+    cell::Cell,
+    fmt,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, deferred,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    ACTIVATE_DOCUMENT, ActiveTheme, CLOSE_DOCUMENT, CommandDispatcher, DocumentWell, DocumentWellEvent, PIN_TAB, TooltipView, icon,
-    middle_ellipsis::shorten_in_middle, text_measure::text_width, to_color,
+    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentWell, DocumentWellEvent,
+    MOVE_TAB, SET_TAB_LAYOUT, TAB_LIST, TabLayout, TooltipView,
+    document_tab::{DocumentTab, TabBounds, TabPress, TabState, run_with_path},
+    icon,
+    pointer_capture::pointer_capture,
+    tab_drag::{TabDrag, TabDragStep},
+    tab_list_popup::{TabListEvent, TabListPopup},
+    tab_strip_layout::{StripRoom, TabSlot, TabStripLayout},
+    to_color,
 };
 
-/// The button at the right end of the tab strip that lists every open document (DOCWELL-015, DOCWELL-016).
-const TAB_LIST: CommandId = CommandId::new("window.tab-list");
 /// The gear at the right end of the tab strip, which opens the tab well's options (DOCWELL-015, DOCWELL-018).
 const TAB_WELL_OPTIONS: CommandId = CommandId::new("window.tab-well-options");
+
+/// The hint shown the first time the tabs do not fit in one row (DOCWELL-037).
+const OVERFLOW_HINT: &str = "Not every tab fits. Turn the mouse wheel down over the tabs to show them all in several rows, and up to go back to one row.";
 
 /// The document well as drawn: a strip of tabs, one for each open document, and the active document under it.
 pub struct DocumentWellView {
     /// The open documents.
     documents: Entity<DocumentWell>,
+    /// Where each tab was drawn in the last frame.
+    tab_bounds: TabBounds,
+    /// The width of a row of tabs in the last frame, from the first tab's left edge to the strip's right end.
+    row_width: Rc<Cell<Option<f32>>>,
+    /// Where the tab list button was drawn in the last frame.
+    tab_list_button: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The tab pressed or dragged along the strip.
+    drag: Option<TabDrag>,
+    /// The open tab list and its subscription.
+    tab_list: Option<(Entity<TabListPopup>, Subscription)>,
+    /// The hint about the mouse wheel, created the first time it shows.
+    overflow_hint: Option<AnyView>,
     /// The subscriptions that keep the view up to date.
     _subscriptions: Vec<Subscription>,
 }
 
 impl fmt::Debug for DocumentWellView {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("DocumentWellView").finish_non_exhaustive()
+        formatter.debug_struct("DocumentWellView").field("drag", &self.drag).finish_non_exhaustive()
     }
 }
 
@@ -37,7 +63,10 @@ impl DocumentWellView {
     /// Creates the view of `documents`; a document that becomes active takes the focus.
     pub fn new(documents: Entity<DocumentWell>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let subscriptions = vec![
-            context.observe(&documents, |_, _, context| context.notify()),
+            context.observe_in(&documents, window, |this, _, window, context| {
+                this.sync_tab_list(window, context);
+                context.notify();
+            }),
             context.subscribe_in(&documents, window, |this, _, event: &DocumentWellEvent, window, context| {
                 let DocumentWellEvent::Activated(path) = event;
                 if let Some(entry) = this.documents.read(context).find(path) {
@@ -46,115 +75,94 @@ impl DocumentWellView {
                 }
             }),
         ];
-        Self { documents, _subscriptions: subscriptions }
-    }
-
-    /// Returns the tab of the document at `path` (DOCWELL-005 to DOCWELL-011): the active tab is filled with the tab
-    /// color and shows its pin and close buttons; an inactive tab is a stripe in the tab color and a dark fill.
-    fn render_tab(path: &Path, title: &SharedString, state: TabState, theme: &Theme, window: &Window) -> AnyElement {
-        let colors = &theme.colors;
-        let metrics = &theme.metrics;
-        let path_text = path.to_string_lossy().into_owned();
-        let activate_path = path_text.clone();
-        let middle_path = path_text.clone();
-        let tab_selector = format!("document-tab-{title}");
-        let marked = if state.is_dirty { format!("{title}*") } else { title.to_string() };
-        let label = shorten_in_middle(&marked, metrics.document_tab_max_label.get(), |text| f32::from(text_width(window, theme, text)));
-        let strip_height = metrics.document_tab_height.get();
-        let inactive_height = strip_height - metrics.document_tab_line.get() - 1.0;
-        let content = Self::render_tab_content(label, &path_text, title, state.is_active, theme, window);
-        let tab = div()
-            .id(SharedString::from(format!("document-tab-{path_text}")))
-            .debug_selector(|| tab_selector)
-            .flex()
-            .flex_row()
-            .flex_none()
-            .tooltip(TooltipView::builder(path_text))
-            .on_click(move |_, _, app| run_with_path(ACTIVATE_DOCUMENT, &activate_path, app))
-            .on_mouse_up(MouseButton::Middle, move |_, _, app| run_with_path(CLOSE_DOCUMENT, &middle_path, app));
-        let label_inset = metrics.document_tab_label_inset.get();
-        if state.is_active {
-            tab.h(px(strip_height))
-                .bg(to_color(colors.document_tab))
-                .text_color(to_color(colors.document_tab_active_text))
-                .pl(px(label_inset))
-                .child(content)
-                .into_any_element()
-        } else {
-            let stripe = metrics.document_tab_stripe.get();
-            tab.h(px(strip_height))
-                .child(div().w(px(stripe)).h_full().flex_none().bg(to_color(colors.document_tab)))
-                .child(div().w(px(1.0)).flex_none())
-                .child(
-                    div()
-                        .mt(px(1.0))
-                        .h(px(inactive_height))
-                        .bg(to_color(colors.document_tab_inactive))
-                        .text_color(to_color(colors.document_tab_inactive_text))
-                        .pl(px(label_inset - stripe - 1.0))
-                        .child(content),
-                )
-                .into_any_element()
+        Self {
+            documents,
+            tab_bounds: Rc::default(),
+            row_width: Rc::default(),
+            tab_list_button: Rc::default(),
+            drag: None,
+            tab_list: None,
+            overflow_hint: None,
+            _subscriptions: subscriptions,
         }
     }
 
-    /// Returns a tab's label followed by its pin and close buttons, which only the active tab shows (DOCWELL-005,
-    /// DOCWELL-006, DOCWELL-010, DOCWELL-011).
-    fn render_tab_content(label: String, path_text: &str, title: &SharedString, is_active: bool, theme: &Theme, window: &Window) -> Div {
-        let metrics = &theme.metrics;
-        let pin_path = path_text.to_owned();
-        let close_path = path_text.to_owned();
-        let close_selector = format!("document-tab-close-{title}");
-        let pin_selector = format!("document-tab-pin-{title}");
-        let button = |id: &'static str, selector: String, glyph: &'static str, tooltip: &'static str| {
-            div()
-                .id(id)
-                .debug_selector(|| selector)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .when(!is_active, gpui::Styled::invisible)
-                .child(icon(glyph, window))
-                .tooltip(TooltipView::builder(tooltip))
-                .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-        };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .h_full()
-            .pr(px(metrics.document_tab_end_padding.get()))
-            .gap(px(metrics.document_tab_button_gap.get()))
-            .child(div().whitespace_nowrap().pr(px(metrics.document_tab_button_gap.get())).child(label))
-            .child(button("document-tab-pin", pin_selector, "pin", "Pin Tab").on_click(move |_, _, app| run_with_path(PIN_TAB, &pin_path, app)))
-            .child(button("document-tab-close", close_selector, "close", "Close").on_click(move |_, _, app| run_with_path(CLOSE_DOCUMENT, &close_path, app)))
+    /// Opens the tab list's popup when the well says the list is open, and closes it when it says it is closed. A
+    /// list closed without a choice gives the focus back to what held it.
+    fn sync_tab_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let is_open = self.documents.read(context).is_tab_list_open();
+        if is_open && self.tab_list.is_none() {
+            let origin = self.tab_list_button.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left(), bounds.bottom()));
+            let documents = self.documents.clone();
+            let popup = context.new(|popup_context| TabListPopup::new(documents, origin, window, popup_context));
+            let subscription = context.subscribe_in(&popup, window, |_, _, event: &TabListEvent, _, context| {
+                let (command, arguments) = match event {
+                    TabListEvent::Dismissed => (CLOSE_TAB_LIST, CommandArguments::default()),
+                    TabListEvent::Chosen(path) => (CHOOSE_FROM_TAB_LIST, CommandArguments::default().with("path", path.to_string_lossy())),
+                };
+                let outcome = CommandDispatcher::run(command, &arguments, context);
+                tracing::debug!(%command, ?outcome, "tab list used");
+            });
+            self.tab_list = Some((popup, subscription));
+        } else if !is_open && let Some((popup, _)) = self.tab_list.take() {
+            let focus = popup.read(context).focus().clone();
+            if focus.handle().is_focused(window) {
+                focus.give_back(window, context);
+            }
+        }
     }
-}
 
-/// How a document tab is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TabState {
-    /// The document is the active one.
-    is_active: bool,
-    /// The document has unsaved changes.
-    is_dirty: bool,
-    /// The tab is pinned.
-    is_pinned: bool,
-}
+    /// Starts watching a press at `position` on the tab of `path`, which may become a drag along the strip.
+    fn press_tab(&mut self, path: &Path, position: Point<Pixels>, context: &mut Context<'_, Self>) {
+        let well = self.documents.read(context);
+        let order: Vec<PathBuf> = well.documents().iter().map(|entry| entry.path().to_path_buf()).collect();
+        let Some(original_index) = order.iter().position(|other| other == path) else { return };
+        let drawn = self.tab_bounds.borrow();
+        let others: Vec<Bounds<Pixels>> = order.iter().filter(|other| other.as_path() != path).filter_map(|other| drawn.get(other).copied()).collect();
+        let pinned_others = order.iter().filter(|other| other.as_path() != path && well.is_pinned(other)).count();
+        let allowed = if well.is_pinned(path) { 0..=pinned_others } else { pinned_others..=others.len().max(pinned_others) };
+        drop(drawn);
+        self.drag = Some(TabDrag::new(path.to_path_buf(), position, original_index, others, allowed));
+        context.notify();
+    }
 
-/// Runs `command` with `path` as its `path` argument, as a click on a tab does.
-fn run_with_path(command: CommandId, path: &str, app: &mut gpui::App) {
-    let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("path", path), app);
-    tracing::debug!(%command, ?outcome, "document tab used");
-}
+    /// Follows the pointer while a tab is pressed or dragged; a pointer that leaves the strip vertically ends the drag
+    /// along the strip, leaving the tab where it was.
+    fn drag_moved(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) {
+        let strip_height = ActiveTheme::of(context).metrics.document_tab_height.get();
+        let Some(drag) = self.drag.as_mut() else { return };
+        let before = drag.target();
+        if drag.follow(position, strip_height) == TabDragStep::LeftTheStrip {
+            self.drag = None;
+            context.notify();
+        } else if drag.target() != before {
+            context.notify();
+        }
+    }
 
-impl Render for DocumentWellView {
-    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
+    /// Ends a press or a drag: a tab dragged to a new place moves there (DOCWELL-025).
+    fn drag_ended(&mut self, context: &mut Context<'_, Self>) {
+        let Some(drag) = self.drag.take() else { return };
+        context.notify();
+        if let Some(index) = drag.landing() {
+            let arguments = CommandArguments::default().with("path", drag.path().to_string_lossy()).with("index", index.to_string());
+            let outcome = CommandDispatcher::run(MOVE_TAB, &arguments, context);
+            tracing::debug!(?outcome, "document tab dropped");
+        }
+    }
+
+    /// Puts a dragged tab back where it was (Esc during the drag).
+    fn cancel_drag(&mut self, context: &mut Context<'_, Self>) {
+        if self.drag.take().is_some() {
+            context.notify();
+        }
+    }
+
+    /// Returns the tabs in the order the strip shows them: tab order, with a dragged tab at the place it would land.
+    fn measure_tabs(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Vec<DocumentTab> {
         let well = self.documents.read(context);
         let active_path = well.active().map(|entry| entry.path().to_path_buf());
-        let tabs: Vec<AnyElement> = well
+        let mut tabs: Vec<DocumentTab> = well
             .documents()
             .into_iter()
             .map(|entry| {
@@ -163,53 +171,271 @@ impl Render for DocumentWellView {
                     is_dirty: entry.is_dirty(context),
                     is_pinned: well.is_pinned(entry.path()),
                 };
-                Self::render_tab(entry.path(), &entry.title(context), state, &theme, window)
+                DocumentTab::measure(entry, state, theme, window, context)
             })
             .collect();
-        let active_view = well.active().map(|entry| entry.view().clone());
-        let colors = &theme.colors;
+        if let Some(drag) = &self.drag
+            && let Some(target) = drag.target()
+            && let Some(current) = tabs.iter().position(|tab| tab.path() == drag.path().as_path())
+        {
+            let dragged = tabs.remove(current);
+            tabs.insert(target.min(tabs.len()), dragged);
+        }
+        tabs
+    }
+
+    /// Tells the well how the strip laid the tabs out, so automation sees it, and brings a hidden active tab into the
+    /// strip (DOCWELL-036). Nothing is told while a tab is dragged or before the strip's width is known.
+    fn report_layout(&self, tabs: &[DocumentTab], layout: &TabStripLayout, window: &Window, context: &mut Context<'_, Self>) {
+        if self.drag.is_some() || self.row_width.get().is_none() {
+            return;
+        }
+        let paths = |indexes: &[usize]| indexes.iter().filter_map(|index| tabs.get(*index)).map(|tab| tab.path().to_path_buf()).collect::<Vec<_>>();
+        let rows: Vec<Vec<PathBuf>> = layout.rows.iter().map(|row| paths(row)).collect();
+        let hidden = paths(&layout.hidden);
+        let hidden_active = layout.hidden.iter().filter_map(|index| tabs.get(*index)).find(|tab| tab.state().is_active).map(|tab| tab.path().to_path_buf());
+        let well = self.documents.read(context);
+        if well.drawn_rows() == rows.as_slice() && well.hidden() == hidden.as_slice() && hidden_active.is_none() {
+            return;
+        }
+        let documents = self.documents.clone();
+        window.defer(context, move |_, app| {
+            documents.update(app, |deferred_well, well_context| {
+                deferred_well.set_drawn_tabs(rows, hidden, well_context);
+                if let Some(active) = hidden_active {
+                    deferred_well.bring_into_view(&active, well_context);
+                }
+            });
+        });
+    }
+
+    /// Returns what pressing a tab does: it activates the tab's document and starts watching for a drag (DOCWELL-012,
+    /// DOCWELL-025).
+    fn tab_press(context: &Context<'_, Self>) -> TabPress {
+        let view = context.entity().downgrade();
+        Rc::new(move |path, position, _, app| {
+            run_with_path(ACTIVATE_DOCUMENT, &path.to_string_lossy(), app);
+            if view.update(app, |this, view_context| this.press_tab(path, position, view_context)).is_err() {
+                tracing::debug!("the document well closed while a tab was pressed");
+            }
+        })
+    }
+
+    /// Returns the rows of tabs as `layout` places them, the buttons at the right end of the last row (DOCWELL-015,
+    /// DOCWELL-035).
+    fn render_rows(
+        &self,
+        tabs: &[DocumentTab],
+        layout: &TabStripLayout,
+        end_buttons: Option<AnyElement>,
+        window: &Window,
+        context: &Context<'_, Self>,
+    ) -> Vec<AnyElement> {
+        let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
-        let has_documents = active_view.is_some();
-        let end_button = |id: &'static str, command: CommandId, glyph: &'static str, tooltip: &'static str| {
-            div()
-                .id(id)
-                .debug_selector(|| id.to_owned())
-                .flex()
-                .flex_none()
-                .items_center()
-                .child(icon(glyph, window))
-                .tooltip(TooltipView::builder(tooltip))
-                .on_click(move |_, _, app| {
-                    let outcome = CommandDispatcher::run(command, &CommandArguments::default(), app);
-                    tracing::debug!(?outcome, %command, "a button at the end of the tab strip was clicked");
-                })
-        };
-        let end_buttons = div()
+        let strip_height = metrics.document_tab_height.get();
+        let on_press = Self::tab_press(context);
+        let row_count = layout.rows.len().max(1);
+        let mut end_buttons = end_buttons;
+        (0..row_count)
+            .map(|row_index| {
+                let is_last = row_index + 1 == row_count;
+                let height = if is_last { strip_height } else { strip_height - metrics.document_tab_row_gap.get() };
+                let row_tabs: Vec<AnyElement> = layout
+                    .rows
+                    .get(row_index)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|index| tabs.get(*index))
+                    .map(|tab| tab.render(height, &theme, window, &on_press, &self.tab_bounds))
+                    .collect();
+                let row = div().flex().flex_row().flex_none().h(px(strip_height)).pl(px(1.0)).gap(px(metrics.document_tab_gap.get())).children(row_tabs);
+                if is_last { row.child(div().flex_1()).children(end_buttons.take()).into_any_element() } else { row.into_any_element() }
+            })
+            .collect()
+    }
+
+    /// Returns the tab list button, pressed while the list is open (DOCWELL-016, DOCWELL-028), and the gear.
+    fn render_end_buttons(&self, is_tab_list_open: bool, theme: &Theme, window: &Window) -> AnyElement {
+        let metrics = &theme.metrics;
+        let pressed = metrics.tab_strip_pressed_button.get();
+        let recorded = Rc::clone(&self.tab_list_button);
+        let tab_list = div()
+            .id("document-tab-list")
+            .debug_selector(|| "document-tab-list".to_owned())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(pressed))
+            .h(px(pressed))
+            .when(is_tab_list_open, |button| button.bg(to_color(theme.colors.tab_strip_button_pressed_fill)))
+            .child(icon("dropdown-arrow", window))
+            .child(canvas(move |bounds, _, _| recorded.set(Some(bounds)), |_, (), _, _| {}).absolute().top_0().left_0().size_full())
+            .tooltip(TooltipView::builder("Tab List"))
+            .on_click(|_, _, app| run_command(TAB_LIST, &CommandArguments::default(), app));
+        let options = div()
+            .id("document-tab-well-options")
+            .debug_selector(|| "document-tab-well-options".to_owned())
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(icon("gear", window))
+            .tooltip(TooltipView::builder("Tab Well Options"))
+            .on_click(|_, _, app| run_command(TAB_WELL_OPTIONS, &CommandArguments::default(), app));
+        div()
             .flex()
             .flex_row()
             .flex_none()
+            .items_center()
             .pr(px(1.0))
             .gap(px(metrics.document_tab_button_gap.get()))
-            .child(end_button("document-tab-list", TAB_LIST, "dropdown-arrow", "Tab List"))
-            .child(end_button("document-tab-well-options", TAB_WELL_OPTIONS, "gear", "Tab Well Options"));
-        let strip = div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .h(px(metrics.document_tab_height.get()))
-            .pl(px(1.0))
-            .gap(px(metrics.document_tab_gap.get()))
-            .overflow_hidden()
-            .children(tabs)
-            .child(div().flex_1())
-            .when(has_documents, |strip| strip.child(end_buttons));
-        let line = div().flex_none().h(px(metrics.document_tab_line.get())).when(has_documents, |line| line.bg(to_color(colors.document_tab)));
+            .child(tab_list)
+            .child(options)
+            .into_any_element()
+    }
+
+    /// Returns the hint about the mouse wheel, under the right end of the strip, `strip_height` tall (DOCWELL-037).
+    fn render_overflow_hint(&mut self, strip_height: f32, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
+        let hint = self.overflow_hint.get_or_insert_with(|| (TooltipView::builder(OVERFLOW_HINT))(window, context)).clone();
+        deferred(
+            div()
+                .id("document-tab-overflow-hint")
+                .debug_selector(|| "document-tab-overflow-hint".to_owned())
+                .absolute()
+                .top(px(strip_height))
+                .right_0()
+                .child(hint)
+                .on_click(|_, _, app| run_command(DISMISS_TAB_OVERFLOW_HINT, &CommandArguments::default(), app)),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
+    /// Returns the element that follows the pointer while a tab is pressed or dragged.
+    fn render_drag_listener(context: &Context<'_, Self>) -> AnyElement {
+        let moved_view = context.entity().downgrade();
+        let released_view = context.entity().downgrade();
+        pointer_capture(
+            move |event: &MouseMoveEvent, _, app| {
+                if moved_view.update(app, |this, view_context| this.drag_moved(event.position, view_context)).is_err() {
+                    tracing::debug!("the document well closed during a tab drag");
+                }
+            },
+            move |_: &MouseUpEvent, _, app| {
+                if released_view.update(app, Self::drag_ended).is_err() {
+                    tracing::debug!("the document well closed during a tab drag");
+                }
+            },
+        )
+    }
+
+    /// Returns the tab strip: the rows of tabs, the line under them, and what records the strip's width. Turning the
+    /// mouse wheel over it switches between one row and several (DOCWELL-034).
+    fn render_strip(
+        &mut self,
+        rows: Vec<AnyElement>,
+        has_documents: bool,
+        layout: TabLayout,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let theme = ActiveTheme::of(context);
+        let metrics = &theme.metrics;
+        let strip_height = metrics.document_tab_height.get() * f32::from(u16::try_from(rows.len()).unwrap_or(u16::MAX));
+        let line = div().flex_none().h(px(metrics.document_tab_line.get())).when(has_documents, |line| line.bg(to_color(theme.colors.document_tab)));
+        let row_width = Rc::clone(&self.row_width);
+        let view = context.entity().downgrade();
+        let width_recorder = canvas(
+            move |bounds, prepaint_window, app| {
+                let width = f32::from(bounds.size.width) - 1.0;
+                if row_width.get() != Some(width) {
+                    row_width.set(Some(width));
+                    prepaint_window.defer(app, move |_, deferred_app| {
+                        if view.update(deferred_app, |_, view_context| view_context.notify()).is_err() {
+                            tracing::debug!("the document well closed before its width was known");
+                        }
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let hint = self.documents.read(context).is_overflow_hint_shown().then(|| self.render_overflow_hint(strip_height, window, context));
         div()
+            .id("document-tab-strip")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .children(rows)
+            .child(line.absolute().bottom_0().left_0().right_0())
+            .child(width_recorder)
+            .children(hint)
+            .on_scroll(move |event: &ScrollEvent, _, app| {
+                app.stop_propagation();
+                let vertical = match event.delta {
+                    ScrollDelta::Pixels(delta) => f32::from(delta.y),
+                    ScrollDelta::Lines(delta) => delta.y,
+                };
+                let wanted = if vertical < 0.0 { TabLayout::MultipleRows } else { TabLayout::SingleRow };
+                if vertical != 0.0 && wanted != layout {
+                    run_command(SET_TAB_LAYOUT, &CommandArguments::default().with("layout", wanted.name()), app);
+                }
+            })
+            .into_any_element()
+    }
+}
+
+/// Runs `command` with `arguments`, as a click in the tab strip does.
+fn run_command(command: CommandId, arguments: &CommandArguments, app: &mut gpui::App) {
+    let outcome = CommandDispatcher::run(command, arguments, app);
+    tracing::debug!(%command, ?outcome, "a tab strip button was used");
+}
+
+impl Render for DocumentWellView {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = ActiveTheme::of(context);
+        let metrics = &theme.metrics;
+        let tabs = self.measure_tabs(&theme, window, context);
+        let well = self.documents.read(context);
+        let (layout_mode, is_tab_list_open) = (well.tab_layout(), well.is_tab_list_open());
+        let active_view = well.active().map(|entry| entry.view().clone());
+        let slots: Vec<TabSlot> = tabs.iter().map(|tab| TabSlot { width: tab.width(), is_pinned: tab.state().is_pinned }).collect();
+        let gap = metrics.document_tab_gap.get();
+        let end_buttons_width = gap + metrics.tab_strip_pressed_button.get() + metrics.document_tab_button_gap.get() + metrics.icon_size.get() + 1.0;
+        let room = StripRoom { row_width: self.row_width.get().unwrap_or(f32::MAX), end_buttons: end_buttons_width, gap };
+        let layout = TabStripLayout::new(&slots, room, layout_mode);
+        self.report_layout(&tabs, &layout, window, context);
+        self.tab_bounds.borrow_mut().clear();
+        let has_documents = !tabs.is_empty();
+        let end_buttons = has_documents.then(|| self.render_end_buttons(is_tab_list_open, &theme, window));
+        let rows = self.render_rows(&tabs, &layout, end_buttons, window, context);
+        let strip = self.render_strip(rows, has_documents, layout_mode, window, context);
+        let is_dragging = self.drag.is_some();
+        let listener = is_dragging.then(|| Self::render_drag_listener(context));
+        let popup = self.tab_list.as_ref().map(|(popup, _)| popup.clone());
+        div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
-            .bg(to_color(colors.frame_background))
-            .child(div().relative().flex_none().child(strip).child(line.absolute().bottom_0().left_0().right_0()))
-            .child(div().flex_1().min_h_0().border_1().border_t_0().border_color(to_color(colors.document_well_border)).children(active_view))
+            .bg(to_color(theme.colors.frame_background))
+            .child(strip)
+            .child(div().flex_1().min_h_0().border_1().border_t_0().border_color(to_color(theme.colors.document_well_border)).children(active_view))
+            .when(is_dragging, |root| {
+                root.capture_key_down(context.listener(|this, event: &KeyDownEvent, _, key_context| {
+                    if event.keystroke.key == "escape" {
+                        key_context.stop_propagation();
+                        this.cancel_drag(key_context);
+                    }
+                }))
+            })
+            .children(listener)
+            .children(popup)
     }
 }

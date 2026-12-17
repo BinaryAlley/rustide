@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, Window, div};
+use gpui::{App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Task, Window, div};
 use rustide_user_interface::DocumentView;
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ impl Focusable for FakeDocumentView {
 
 impl Render for FakeDocumentView {
     fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
-        div()
+        div().track_focus(&self.focus_handle)
     }
 }
 

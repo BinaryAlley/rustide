@@ -8,7 +8,7 @@ use std::{
 use gpui::{Context, EventEmitter, Subscription};
 use serde_json::{Value, json};
 
-use crate::{DocumentEntry, DocumentError};
+use crate::{DocumentEntry, DocumentError, TabLayout};
 
 /// What the document well tells its view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +28,27 @@ struct OpenDocument {
     _subscription: Subscription,
 }
 
+/// The tabs as the tab strip last drew them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct DrawnTabs {
+    /// The rows, top to bottom, each with the paths of its tabs, left to right; empty while no strip is drawn.
+    rows: Vec<Vec<PathBuf>>,
+    /// The paths of the tabs that do not fit, in tab order.
+    hidden: Vec<PathBuf>,
+}
+
+/// Where the hint that the mouse wheel switches the tab layout is in its life (DOCWELL-037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum OverflowHint {
+    /// The tabs have not overflowed one row yet.
+    #[default]
+    NotShown,
+    /// The tabs overflowed, and the hint shows.
+    Showing,
+    /// The hint was shown and dismissed; it does not show again.
+    Dismissed,
+}
+
 /// The open documents in tab order, and which one is active.
 #[derive(Debug, Default)]
 pub struct DocumentWell {
@@ -35,6 +56,14 @@ pub struct DocumentWell {
     documents: Vec<OpenDocument>,
     /// The paths of the open documents, the most recently active first.
     recent: Vec<PathBuf>,
+    /// How the tab strip lays out the tabs.
+    tab_layout: TabLayout,
+    /// The tabs as the tab strip last drew them.
+    drawn: DrawnTabs,
+    /// Whether the list of every open document is open (DOCWELL-016).
+    is_tab_list_open: bool,
+    /// The hint shown the first time the tabs overflow one row.
+    overflow_hint: OverflowHint,
 }
 
 impl EventEmitter<DocumentWellEvent> for DocumentWell {}
@@ -116,6 +145,12 @@ impl DocumentWell {
         self.documents.remove(index);
         let was_active = self.recent.first().is_some_and(|active| active == path);
         self.recent.retain(|recent| recent != path);
+        self.drawn.hidden.retain(|hidden| hidden != path);
+        for row in &mut self.drawn.rows {
+            row.retain(|drawn| drawn != path);
+        }
+        self.drawn.rows.retain(|row| !row.is_empty());
+        self.is_tab_list_open &= !self.documents.is_empty();
         if was_active && let Some(next) = self.recent.first().cloned() {
             context.emit(DocumentWellEvent::Activated(next));
         }
@@ -133,26 +168,191 @@ impl DocumentWell {
         let index = self.require(path)?;
         let mut document = self.documents.remove(index);
         document.is_pinned = !document.is_pinned;
-        let pinned_count = self.documents.iter().take_while(|other| other.is_pinned).count();
+        let pinned_count = self.pinned_count();
         self.documents.insert(pinned_count, document);
         context.notify();
         Ok(())
     }
 
-    /// Returns the well as automation shows it: the documents in tab order, each with its own state.
+    /// Moves the tab of the document at `path` to `index` in tab order (DOCWELL-025). A tab never crosses the
+    /// boundary between pinned and unpinned tabs: an unpinned tab stops at the first place after the pinned ones, and
+    /// a pinned tab stays among them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NotOpen`] when no document has this path, and [`DocumentError::TabIndexOutOfRange`]
+    /// when `index` is past the last tab.
+    pub fn move_tab(&mut self, path: &Path, index: usize, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        let current = self.require(path)?;
+        let count = self.documents.len();
+        if index >= count {
+            return Err(DocumentError::TabIndexOutOfRange { index, count });
+        }
+        let document = self.documents.remove(current);
+        let pinned_count = self.pinned_count();
+        let target = if document.is_pinned { index.min(pinned_count) } else { index.max(pinned_count) };
+        self.documents.insert(target, document);
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns how the tab strip lays out the tabs.
+    pub const fn tab_layout(&self) -> TabLayout {
+        self.tab_layout
+    }
+
+    /// Lays the tabs out as `layout` says (DOCWELL-034); the hint about the mouse wheel has done its job then.
+    pub fn set_tab_layout(&mut self, layout: TabLayout, context: &mut Context<'_, Self>) {
+        self.tab_layout = layout;
+        self.dismiss_overflow_hint(context);
+        context.notify();
+    }
+
+    /// Returns the paths of the tabs that did not fit in the tab strip when it was last drawn, in tab order.
+    pub fn hidden(&self) -> &[PathBuf] {
+        &self.drawn.hidden
+    }
+
+    /// Returns whether the list of every open document is open.
+    pub const fn is_tab_list_open(&self) -> bool {
+        self.is_tab_list_open
+    }
+
+    /// Opens the list of every open document, or closes it when it is open (DOCWELL-016, DOCWELL-033).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NoDocument`] when no document is open.
+    pub fn toggle_tab_list(&mut self, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        if self.documents.is_empty() {
+            return Err(DocumentError::NoDocument);
+        }
+        self.is_tab_list_open = !self.is_tab_list_open;
+        context.notify();
+        Ok(())
+    }
+
+    /// Closes the list of every open document without changing anything else (DOCWELL-033).
+    pub fn close_tab_list(&mut self, context: &mut Context<'_, Self>) {
+        self.is_tab_list_open = false;
+        context.notify();
+    }
+
+    /// Returns the entries of the tab list: every open document, sorted by name ignoring case (DOCWELL-031).
+    pub fn tab_list_entries(&self, app: &gpui::App) -> Vec<&DocumentEntry> {
+        let mut entries: Vec<(String, &DocumentEntry)> =
+            self.documents.iter().map(|document| (document.entry.title(app).to_lowercase(), &document.entry)).collect();
+        entries.sort_by(|(first_name, first), (second_name, second)| first_name.cmp(second_name).then_with(|| first.path().cmp(second.path())));
+        entries.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    /// Chooses the document at `path` from the tab list: closes the list, activates the document and, when its tab
+    /// is hidden, brings the tab into the strip (DOCWELL-033).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DocumentError::NotOpen`] when no document has this path.
+    pub fn choose_from_tab_list(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        self.require(path)?;
+        self.is_tab_list_open = false;
+        self.bring_into_view(path, context);
+        self.make_active(path.to_path_buf(), context);
+        Ok(())
+    }
+
+    /// Returns whether the hint that the mouse wheel switches the tab layout shows (DOCWELL-037).
+    pub fn is_overflow_hint_shown(&self) -> bool {
+        self.overflow_hint == OverflowHint::Showing
+    }
+
+    /// Hides the hint that the mouse wheel switches the tab layout, for good.
+    pub fn dismiss_overflow_hint(&mut self, context: &mut Context<'_, Self>) {
+        if self.overflow_hint != OverflowHint::Dismissed {
+            self.overflow_hint = OverflowHint::Dismissed;
+            context.notify();
+        }
+    }
+
+    /// Returns the well as automation shows it: the documents in tab order, each with its own state, how the tabs
+    /// are laid out and drawn, and the tab list.
     pub fn to_json(&self, app: &gpui::App) -> Value {
         let active = self.recent.first();
+        let is_active = |entry: &DocumentEntry| active.is_some_and(|path| path == entry.path());
+        let path_texts = |paths: &[PathBuf]| paths.iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
         json!({
             "documents": self.documents.iter().map(|document| json!({
                 "path": document.entry.path().to_string_lossy(),
                 "title": document.entry.title(app).as_ref(),
                 "isDirty": document.entry.is_dirty(app),
                 "isPinned": document.is_pinned,
-                "isActive": active.is_some_and(|path| path == document.entry.path()),
+                "isActive": is_active(&document.entry),
+                "isHidden": self.drawn.hidden.iter().any(|hidden| hidden == document.entry.path()),
                 "state": document.entry.state(app),
             })).collect::<Vec<_>>(),
             "active": active.map(|path| path.to_string_lossy()),
+            "pinned": self.documents.iter().filter(|document| document.is_pinned).map(|document| document.entry.path().to_string_lossy()).collect::<Vec<_>>(),
+            "tabLayout": self.tab_layout.name(),
+            "rows": self.drawn.rows.iter().map(|row| path_texts(row)).collect::<Vec<_>>(),
+            "hidden": path_texts(&self.drawn.hidden),
+            "isOverflowHintShown": self.is_overflow_hint_shown(),
+            "tabList": {
+                "isOpen": self.is_tab_list_open,
+                "entries": self.tab_list_entries(app).into_iter().map(|entry| json!({
+                    "path": entry.path().to_string_lossy(),
+                    "title": entry.title(app).as_ref(),
+                    "isDirty": entry.is_dirty(app),
+                    "isActive": is_active(entry),
+                })).collect::<Vec<_>>(),
+            },
         })
+    }
+
+    /// Records how the tab strip drew the tabs: its `rows` of paths and the `hidden` ones. The first time the tabs
+    /// do not fit in one row, the hint about the mouse wheel shows (DOCWELL-037).
+    pub(crate) fn set_drawn_tabs(&mut self, rows: Vec<Vec<PathBuf>>, hidden: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        let drawn = DrawnTabs { rows, hidden };
+        if drawn == self.drawn {
+            return;
+        }
+        let has_overflowed = !drawn.hidden.is_empty() || drawn.rows.len() > 1;
+        if has_overflowed && self.overflow_hint == OverflowHint::NotShown {
+            self.overflow_hint = OverflowHint::Showing;
+        }
+        self.drawn = drawn;
+        context.notify();
+    }
+
+    /// Brings the hidden tab of the document at `path` into the strip: it takes the place just before the overflow
+    /// point, and the least recently used unpinned tab that is shown moves past that point instead (DOCWELL-033,
+    /// DOCWELL-036). A shown tab, a pinned tab, and a tab with no unpinned tab to displace stay where they are.
+    pub(crate) fn bring_into_view(&mut self, path: &Path, context: &mut Context<'_, Self>) {
+        let is_hidden = self.drawn.hidden.iter().any(|hidden| hidden == path);
+        if !is_hidden || self.is_pinned(path) {
+            return;
+        }
+        let displaced = self
+            .recent
+            .iter()
+            .rev()
+            .find(|recent| recent.as_path() != path && !self.is_pinned(recent) && !self.drawn.hidden.contains(recent) && self.position(recent).is_some())
+            .cloned();
+        let Some(displaced) = displaced else { return };
+        let (mut shown, mut hidden): (Vec<OpenDocument>, Vec<OpenDocument>) =
+            self.documents.drain(..).partition(|document| !self.drawn.hidden.iter().any(|hidden_path| hidden_path == document.entry.path()));
+        let take = |documents: &mut Vec<OpenDocument>, wanted: &Path| {
+            documents.iter().position(|document| document.entry.path() == wanted).map(|index| documents.remove(index))
+        };
+        let brought = take(&mut hidden, path);
+        let moved_out = take(&mut shown, &displaced);
+        self.documents = shown.into_iter().chain(brought).chain(moved_out).chain(hidden).collect();
+        self.drawn.hidden.retain(|hidden_path| hidden_path != path);
+        self.drawn.hidden.insert(0, displaced);
+        context.notify();
+    }
+
+    /// Returns the rows of tabs as the tab strip last drew them, each with the paths of its tabs.
+    pub(crate) fn drawn_rows(&self) -> &[Vec<PathBuf>] {
+        &self.drawn.rows
     }
 
     /// Makes the document at `path` the active one and asks the view to focus it.
@@ -161,6 +361,11 @@ impl DocumentWell {
         self.recent.insert(0, path.clone());
         context.emit(DocumentWellEvent::Activated(path));
         context.notify();
+    }
+
+    /// Returns how many tabs are pinned; they come first.
+    fn pinned_count(&self) -> usize {
+        self.documents.iter().take_while(|document| document.is_pinned).count()
     }
 
     /// Returns the tab index of the document at `path`.

@@ -55,4 +55,12 @@ pub enum DocumentError {
         /// The file's path.
         path: String,
     },
+    /// A tab cannot move to this index: there are not that many tabs.
+    #[error("tab index {index} is past the last tab; {count} documents are open")]
+    TabIndexOutOfRange {
+        /// The rejected index.
+        index: usize,
+        /// How many documents are open.
+        count: usize,
+    },
 }

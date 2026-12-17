@@ -80,6 +80,16 @@ pub struct ThemeColors {
     pub document_tab_active_text: ThemeColor,
     /// The document well's border (THEMEDARK-046).
     pub document_well_border: ThemeColor,
+    /// The fill behind a document tab strip button while its list is open: the pressed look (THEMEDARK-065, DOCWELL-028).
+    pub tab_strip_button_pressed_fill: ThemeColor,
+    /// The fill of the document tab list (THEMEDARK-064, DOCWELL-029).
+    pub document_tab_list_fill: ThemeColor,
+    /// The border of the document tab list (THEMEDARK-064, DOCWELL-029).
+    pub document_tab_list_border: ThemeColor,
+    /// The shadow along the right and bottom sides of the document tab list (THEMEDARK-064, DOCWELL-029).
+    pub document_tab_list_shadow: ThemeColor,
+    /// The names in the document tab list (THEMEDARK-064, DOCWELL-030).
+    pub document_tab_list_text: ThemeColor,
     /// Editor text without coloring (THEMEDARK-050).
     pub editor_text: ThemeColor,
     /// Line numbers (THEMEDARK-051).

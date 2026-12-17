@@ -1,6 +1,8 @@
 //! Unit tests for icon asset paths.
 
-use crate::icon_asset_path;
+use rustide_workspace::FileKind;
+
+use crate::{file_icon, icon_asset_path};
 
 #[test]
 fn icon_asset_path_when_scale_differs_should_pick_the_smallest_size_that_is_large_enough() {
@@ -13,5 +15,30 @@ fn icon_asset_path_when_scale_differs_should_pick_the_smallest_size_that_is_larg
 
         // Assert
         assert_eq!(path, format!("icons/{size}/close.png"), "case: {scale_factor}");
+    }
+}
+
+#[test]
+fn file_icon_when_given_each_file_kind_should_name_an_exported_icon() {
+    // Arrange
+    let cases = [
+        (FileKind::CSharp, "csharp-file"),
+        (FileKind::Json, "json-file"),
+        (FileKind::Yaml, "yaml-file"),
+        (FileKind::Image, "image-file"),
+        (FileKind::Xml, "file"),
+        (FileKind::Razor, "file"),
+        (FileKind::Web, "file"),
+        (FileKind::Markdown, "file"),
+        (FileKind::Http, "file"),
+        (FileKind::Other, "file"),
+    ];
+
+    for (kind, expected) in cases {
+        // Act
+        let name = file_icon(kind);
+
+        // Assert
+        assert_eq!(name, expected, "case: {kind:?}");
     }
 }

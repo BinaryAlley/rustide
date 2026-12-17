@@ -19,13 +19,12 @@ use rustide_theme::Theme;
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockGuide, DockNode, DockSide, DockingEvent, DockingService, DocumentWell, DocumentWellView, FLOAT,
     FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SplitAxis, ToolWindowId, cross_guides, drop_preview,
-    edge_guides, guide_at, to_color,
+    edge_guides, guide_at,
+    pointer_capture::{DRAG_THRESHOLD, pointer_capture},
+    to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
     vertical_label::{LabelTurn, VerticalLabel},
 };
-
-/// How far the pointer moves with the button down before a title bar press becomes a drag.
-const DRAG_THRESHOLD: f32 = 4.0;
 
 /// Where the parts of the dock area were drawn in the last frame, in window coordinates.
 #[derive(Debug, Default)]
@@ -593,28 +592,17 @@ impl Render for DockArea {
 /// Returns an element that follows the pointer anywhere in the window while a drag is in progress.
 fn drag_listener(area: WeakEntity<DockArea>) -> AnyElement {
     let moved_area = area.clone();
-    canvas(
-        |_, _, _| {},
-        move |_, (), window, _| {
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, app| {
-                if phase == gpui::DispatchPhase::Bubble
-                    && moved_area.update(app, |this, context| this.drag_moved(event.position, event.modifiers.control, context)).is_err()
-                {
-                    tracing::debug!("the dock area is gone");
-                }
-            });
-            let released_area = area.clone();
-            window.on_mouse_event(move |_: &MouseUpEvent, phase, released_window, app| {
-                let window_origin = released_window.bounds().origin;
-                if phase == gpui::DispatchPhase::Bubble && released_area.update(app, |this, context| this.drag_ended(window_origin, context)).is_err() {
-                    tracing::debug!("the dock area is gone");
-                }
-            });
+    pointer_capture(
+        move |event: &MouseMoveEvent, _, app| {
+            if moved_area.update(app, |this, context| this.drag_moved(event.position, event.modifiers.control, context)).is_err() {
+                tracing::debug!("the dock area is gone");
+            }
+        },
+        move |_: &MouseUpEvent, released_window, app| {
+            let window_origin = released_window.bounds().origin;
+            if area.update(app, |this, context| this.drag_ended(window_origin, context)).is_err() {
+                tracing::debug!("the dock area is gone");
+            }
         },
     )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-    .into_any_element()
 }

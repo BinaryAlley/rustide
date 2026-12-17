@@ -21,7 +21,7 @@ const OPEN_PARAMETERS: &[CommandParameter] =
     &[CommandParameter { name: "path", description: "The absolute path of the .sln or .slnx file to open.", kind: ParameterKind::Path, is_required: false }];
 
 /// The shell's commands that do nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 13] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
     ("file.open-folder", "Folder...", Some("Ctrl+Shift+Alt+O"), Some("folder-open")),
     ("file.open-workspace", "Workspace...", None, Some("folder-open")),
     ("file.open-web-site", "Web Site...", Some("Shift+Alt+O"), Some("web-root-folder")),
@@ -33,7 +33,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 13] = [
     ("file.print", "Print...", Some("Ctrl+P"), None),
     ("file.account-settings", "Account Settings...", None, None),
     ("window.search", "Search", None, Some("search")),
-    ("window.tab-list", "Tab List", Some("Ctrl+Alt+Down Arrow"), Some("dropdown-arrow")),
     ("window.tab-well-options", "Tab Well Options", None, Some("gear")),
 ];
 

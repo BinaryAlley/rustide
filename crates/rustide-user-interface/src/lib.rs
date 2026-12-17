@@ -14,6 +14,7 @@ mod docking_service;
 mod document_commands;
 mod document_editors;
 mod document_entry;
+mod document_tab;
 mod document_view;
 mod document_well;
 mod document_well_view;
@@ -27,11 +28,17 @@ mod menu_geometry;
 mod menu_popup;
 mod menu_strip;
 mod middle_ellipsis;
+mod pointer_capture;
+mod popup_layer;
 mod shell_commands;
 mod shell_states;
 mod solution_service;
 mod state_registry;
 mod status_message;
+mod tab_drag;
+mod tab_layout;
+mod tab_list_popup;
+mod tab_strip_layout;
 mod text_measure;
 mod theme_conversion;
 mod tool_window_entry;
@@ -57,7 +64,10 @@ pub use docking_commands::{
     SLIDE_IN, register_docking_commands, register_tool_window, tool_window,
 };
 pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow};
-pub use document_commands::{ACTIVATE_DOCUMENT, CLOSE_DOCUMENT, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB, PREVIOUS_DOCUMENT, SAVE, SAVE_ALL};
+pub use document_commands::{
+    ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB,
+    PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SET_TAB_LAYOUT, TAB_LIST,
+};
 pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, open_document, register_document_editor};
 pub use document_entry::DocumentEntry;
 pub use document_view::DocumentView;
@@ -66,7 +76,7 @@ pub use document_well_view::DocumentWellView;
 pub use dot_grip::{DotGripOrientation, dot_grip};
 pub use error::{DockingError, DocumentError};
 pub use floating_tool_window::FloatingToolWindow;
-pub use icon::{icon, icon_asset_path};
+pub use icon::{file_icon, icon, icon_asset_path};
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use main_window::MainWindow;
 pub use menu_geometry::{MenuGeometry, MenuRowShape};
@@ -77,6 +87,7 @@ pub use shell_states::{menu_rows_state, register_shell_states};
 pub use solution_service::SolutionService;
 pub use state_registry::{StateReader, StateRegistry};
 pub use status_message::StatusMessage;
+pub use tab_layout::TabLayout;
 pub use theme_conversion::{to_color, to_pixels};
 pub use tool_window_entry::ToolWindowEntry;
 pub use tool_window_id::ToolWindowId;

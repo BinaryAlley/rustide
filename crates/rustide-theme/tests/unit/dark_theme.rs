@@ -75,3 +75,44 @@ fn dark_theme_when_called_should_size_the_editor_margins_and_font_to_fit_a_line(
     assert!(metrics.editor_scroll_bar_width > metrics.editor_scroll_thumb_width);
     assert!(!fonts.editor_fallback_families.contains(&fonts.editor_family));
 }
+
+#[test]
+fn dark_theme_when_called_should_set_the_active_document_tab_in_bold() {
+    // Arrange
+    let regular_weight = 400.0;
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    assert!(theme.fonts.active_document_tab_weight > regular_weight, "the active tab's title is bold (operator)");
+}
+
+#[test]
+fn dark_theme_when_called_should_set_the_document_tab_list_apart_from_the_frame() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = &theme.colors;
+    assert!(colors.document_tab_list_text.brightness() > colors.document_tab_list_border.brightness(), "THEMEDARK-064");
+    assert!(colors.document_tab_list_border.brightness() > colors.document_tab_list_fill.brightness(), "THEMEDARK-064");
+    assert!(colors.document_tab_list_fill.brightness() > colors.document_tab_list_shadow.brightness(), "THEMEDARK-064");
+    assert!(colors.tab_strip_button_pressed_fill.brightness() > colors.document_tab_list_text.brightness(), "THEMEDARK-065: the pressed fill is near-white");
+}
+
+#[test]
+fn dark_theme_when_called_should_size_the_document_tab_list_and_rows() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert!(metrics.document_tab_list_row_height > metrics.icon_size, "DOCWELL-030: a row holds its file type glyph");
+    let glyph_end =
+        metrics.document_tab_list_inset.get() + metrics.document_tab_stripe.get() + metrics.document_tab_list_glyph_gap.get() + metrics.icon_size.get();
+    assert!(metrics.document_tab_list_name_left.get() > glyph_end, "DOCWELL-030: the names start after the glyph");
+    assert!(metrics.document_tab_height > metrics.tab_strip_pressed_button, "DOCWELL-028: the pressed square fits in the strip");
+    assert!(metrics.document_tab_row_gap < metrics.document_tab_line, "DOCWELL-035");
+    assert!(metrics.document_tab_list_shadow > metrics.document_tab_row_gap);
+}

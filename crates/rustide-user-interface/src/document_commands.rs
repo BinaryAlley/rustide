@@ -6,7 +6,7 @@ use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentError, DocumentWell, StateRegistry, StatusMessage,
+    CommandDispatcher, CommandHandler, DocumentError, DocumentWell, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
 };
 
@@ -26,6 +26,18 @@ pub const NEXT_DOCUMENT: CommandId = CommandId::new("window.next-document");
 pub const PREVIOUS_DOCUMENT: CommandId = CommandId::new("window.previous-document");
 /// Pins a document's tab, or unpins it, the active document's by default.
 pub const PIN_TAB: CommandId = CommandId::new("window.pin-tab");
+/// Moves a document's tab to another place in the tab strip: a drag along the strip (DOCWELL-025).
+pub const MOVE_TAB: CommandId = CommandId::new("window.move-tab");
+/// Opens the list of every open document, or closes it when it is open: the tab list button (DOCWELL-016).
+pub const TAB_LIST: CommandId = CommandId::new("window.tab-list");
+/// Closes the tab list without changing anything: Esc or a click outside it (DOCWELL-033).
+pub const CLOSE_TAB_LIST: CommandId = CommandId::new("window.close-tab-list");
+/// Chooses a document from the tab list: a click on its row (DOCWELL-033).
+pub const CHOOSE_FROM_TAB_LIST: CommandId = CommandId::new("window.choose-from-tab-list");
+/// Lays the document tabs out in one row or in several: the mouse wheel over the tab strip (DOCWELL-034).
+pub const SET_TAB_LAYOUT: CommandId = CommandId::new("window.set-tab-layout");
+/// Hides the hint that the mouse wheel switches the tab layout: a click on the hint (DOCWELL-037).
+pub const DISMISS_TAB_OVERFLOW_HINT: CommandId = CommandId::new("window.dismiss-tab-overflow-hint");
 
 /// The input of File > Open > File...: without a path it asks for one with the platform's dialog.
 const OPEN_FILE_PARAMETERS: &[CommandParameter] =
@@ -46,6 +58,26 @@ const DOCUMENT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     kind: ParameterKind::Path,
     is_required: true,
 }];
+
+/// The input of the command that moves a tab.
+const MOVE_TAB_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "path",
+        description: "The path of an open document, as the state shell.documents lists it.",
+        kind: ParameterKind::Path,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "index",
+        description: "The place to move the tab to, counted from 0 in tab order; a tab stays on its side of the boundary between pinned and unpinned tabs.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// The input of the command that lays the tabs out.
+const TAB_LAYOUT_PARAMETERS: &[CommandParameter] =
+    &[CommandParameter { name: "layout", description: "single-row or multiple-rows.", kind: ParameterKind::Text, is_required: true }];
 
 /// Registers the document commands, whose handlers act on `documents`, and the `shell.documents` state.
 ///
@@ -118,14 +150,56 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
         pin_documents.update(handler_app, |well, context| well.toggle_pinned(&path, context)).map_err(|error| error.to_string())
     });
     CommandDispatcher::register(app, Command::new(PIN_TAB, "Pin Tab").with_icon("pin").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(pin))?;
+    register_tab_strip_commands(app, documents)?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,
         "shell.documents",
-        "The open documents in tab order: each one's path, title, whether it has unsaved changes, is pinned or is active, and its editor's own state.",
+        "The open documents in tab order: each one's path, title, whether it has unsaved changes, is pinned, active or hidden, and its editor's own state; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
         Rc::new(move |reader_app| state_documents.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.documents") })
+}
+
+/// Registers the commands of the tab strip: moving a tab, the tab list, the tab layout and the overflow hint.
+fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    let move_documents = documents.clone();
+    let move_tab: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let path = PathBuf::from(arguments.get("path").unwrap_or_default());
+        let index = arguments.get("index").unwrap_or_default().parse::<usize>().map_err(|_| "index must be a whole number".to_owned())?;
+        move_documents.update(handler_app, |well, context| well.move_tab(&path, index, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(MOVE_TAB, "Move Tab").with_parameters(MOVE_TAB_PARAMETERS), Some(move_tab))?;
+    let list_documents = documents.clone();
+    let tab_list: CommandHandler =
+        Rc::new(move |_, handler_app| list_documents.update(handler_app, DocumentWell::toggle_tab_list).map_err(|error| error.to_string()));
+    CommandDispatcher::register(app, Command::new(TAB_LIST, "Tab List").with_shortcut("Ctrl+Alt+Down Arrow").with_icon("dropdown-arrow"), Some(tab_list))?;
+    let close_documents = documents.clone();
+    let close_list: CommandHandler = Rc::new(move |_, handler_app| {
+        close_documents.update(handler_app, DocumentWell::close_tab_list);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(CLOSE_TAB_LIST, "Close Tab List"), Some(close_list))?;
+    let choose_documents = documents.clone();
+    let choose: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let path = PathBuf::from(arguments.get("path").unwrap_or_default());
+        choose_documents.update(handler_app, |well, context| well.choose_from_tab_list(&path, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(CHOOSE_FROM_TAB_LIST, "Choose from Tab List").with_parameters(DOCUMENT_PARAMETERS), Some(choose))?;
+    let layout_documents = documents.clone();
+    let set_layout: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let name = arguments.get("layout").unwrap_or_default();
+        let layout = TabLayout::from_name(name).ok_or_else(|| format!("{name} is not a tab layout; write single-row or multiple-rows"))?;
+        layout_documents.update(handler_app, |well, context| well.set_tab_layout(layout, context));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SET_TAB_LAYOUT, "Set Tab Layout").with_parameters(TAB_LAYOUT_PARAMETERS), Some(set_layout))?;
+    let hint_documents = documents.clone();
+    let dismiss: CommandHandler = Rc::new(move |_, handler_app| {
+        hint_documents.update(handler_app, DocumentWell::dismiss_overflow_hint);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(DISMISS_TAB_OVERFLOW_HINT, "Dismiss Tab Overflow Hint"), Some(dismiss))
 }
 
 /// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already.

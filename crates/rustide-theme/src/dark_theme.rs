@@ -12,6 +12,7 @@ pub(crate) fn dark_theme() -> Theme {
         fonts: ThemeFonts {
             user_interface_family: "Segoe UI",
             user_interface_size: LogicalPixels::new(12.0),
+            active_document_tab_weight: 700.0,
             editor_family: "Cascadia Mono",
             editor_fallback_families: &["Consolas", "DejaVu Sans Mono", "Menlo"],
             editor_size: LogicalPixels::new(13.0),
@@ -20,6 +21,7 @@ pub(crate) fn dark_theme() -> Theme {
 }
 
 /// Returns the Dark theme's colors.
+#[expect(clippy::too_many_lines, reason = "the function is one struct literal, a line per color the theme defines")]
 const fn dark_colors() -> ThemeColors {
     ThemeColors {
         frame_background: ThemeColor::rgb(0x1F, 0x1F, 0x1F),
@@ -59,6 +61,11 @@ const fn dark_colors() -> ThemeColors {
         document_tab_inactive_text: ThemeColor::rgb(0xB2, 0xB2, 0xB2),
         document_tab_active_text: ThemeColor::rgb(0x00, 0x00, 0x00),
         document_well_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
+        tab_strip_button_pressed_fill: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
+        document_tab_list_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
+        document_tab_list_border: ThemeColor::rgb(0x42, 0x42, 0x42),
+        document_tab_list_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
+        document_tab_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),
         editor_text: ThemeColor::rgb(0xD9, 0xD9, 0xD9),
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
@@ -127,6 +134,14 @@ const fn dark_metrics() -> ThemeMetrics {
         document_tab_max_label: LogicalPixels::new(157.0),
         document_tab_button_gap: LogicalPixels::new(2.0),
         document_tab_end_padding: LogicalPixels::new(5.0),
+        document_tab_row_gap: LogicalPixels::new(1.0),
+        tab_strip_pressed_button: LogicalPixels::new(14.0),
+        document_tab_list_row_height: LogicalPixels::new(22.0),
+        document_tab_list_inset: LogicalPixels::new(2.0),
+        document_tab_list_glyph_gap: LogicalPixels::new(4.0),
+        document_tab_list_name_left: LogicalPixels::new(39.0),
+        document_tab_list_trailing_space: LogicalPixels::new(58.0),
+        document_tab_list_shadow: LogicalPixels::new(3.0),
         editor_indicator_margin: LogicalPixels::new(17.0),
         editor_line_number_gap: LogicalPixels::new(37.0),
         editor_change_mark_width: LogicalPixels::new(6.0),
