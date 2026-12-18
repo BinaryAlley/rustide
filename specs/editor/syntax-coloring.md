@@ -61,6 +61,14 @@ The product's own labels for these kinds in its options were not recorded.
 - **SYNTAX-007** — Text keeps its colors on the caret's line, inside the selection (the selection fill,
   THEMEDARK-056, is drawn behind it; EDITOR-034) and inside the highlight that marks other references to the name at
   the caret (observed: colors measured inside a selection were unchanged).
+- **SYNTAX-008** — The semantic pass colors the whole document, not only the lines in view (operator, 2026-12-18:
+  the product colors a file once, when it is opened). When a document opens, its whole text is classified by meaning;
+  text scrolled into view after the classification arrived is drawn with its semantic colors in the first frame that
+  shows it, with no request made for it. After an edit, the whole text is classified again, since an edit can change
+  the meaning of names elsewhere in the file. Rustide asks for the lines in view first and the rest of the text after
+  them, so the visible text gets its colors as early as before (inferred: Rustide's own order). While the text is still
+  being classified, scrolling makes the lines then in view come next (inferred). Scrolling alone never asks the
+  language host for anything once the current text has been classified (inferred).
 
 ### Keywords
 

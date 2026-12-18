@@ -23,6 +23,10 @@ const CLASSIFICATION_WAIT: Duration = Duration::from_millis(500);
 /// view: longer than any "short while" the semantic pass waits for.
 const SEMANTIC_WAIT: Duration = Duration::from_secs(2);
 
+/// The most rounds of [`SEMANTIC_WAIT`] the tests let pass while the editor keeps asking for more of the text to be
+/// classified by meaning: more than the requests any test's text needs.
+const SEMANTIC_ROUNDS: usize = 64;
+
 /// How long the tests let pass after typing, so that a completion list the typing asks for can open: longer than the
 /// short moment the list may take to appear (COMPLETION-001), shorter than the delay before the description box shows.
 const COMPLETION_WAIT: Duration = Duration::from_millis(200);
@@ -135,6 +139,21 @@ impl EditorFixture {
     pub(crate) fn wait_for_semantic_classifications(&self) {
         self.context.executor().advance_clock(SEMANTIC_WAIT);
         self.context.run_until_parked();
+    }
+
+    /// Lets the text stay still round after round, until a round brings `language_service` no new classify call, so
+    /// that every request the editor makes for the current text has been made and, unless answers are held, answered.
+    /// Stops after [`SEMANTIC_ROUNDS`] rounds.
+    pub(crate) fn wait_for_whole_semantic_classification(&self, language_service: &FakeLanguageService) {
+        let mut call_count = language_service.classify_calls().len();
+        for _ in 0..SEMANTIC_ROUNDS {
+            self.wait_for_semantic_classifications();
+            let new_call_count = language_service.classify_calls().len();
+            if new_call_count == call_count {
+                return;
+            }
+            call_count = new_call_count;
+        }
     }
 
     /// Runs whatever is ready to run, such as taking an answer that just arrived, without letting any time pass.

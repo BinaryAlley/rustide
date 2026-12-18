@@ -60,11 +60,16 @@ impl Global for Languages {}
 /// moved to the current text (AGENTS.md rule 25). A file without a classifier is drawn in the plain text color.
 ///
 /// For the semantic pass, the editor opens a document with the [`LanguageService`] when it opens the file, gives it
-/// every new version of the text in order, and drops it when the file closes. Once the text has been still for a short
-/// while, the editor asks it to classify the lines in view, one request at a time; a request whose answer is no longer
-/// needed, because the text or the view changed, is dropped, which cancels it. An answer's spans color over the syntax
-/// pass's, after being moved to the current text; the lines an edit touches lose their semantic colors until the next
-/// answer. A failed request leaves the colors as they are and is asked again after the next change.
+/// every new version of the text in order, and drops it when the file closes. The editor has the whole text classified,
+/// one request at a time, each for a range of the version last given: once the text has been still for a short while,
+/// it asks for the lines in view, then, as each answer comes, for the rest of the text in pieces of bounded size; each
+/// range starts and ends at the start or the end of a line. An edit starts this over for the new text. While the text
+/// is still being classified, scrolling to text neither classified nor asked about drops the request under way, which
+/// cancels it, and asks for the lines then in view after the same short while; once the whole text is classified,
+/// scrolling asks nothing. An answer's spans color over the syntax pass's, after being moved to the current text; the
+/// lines an edit touches lose their semantic colors until the next answer. A failed request leaves the colors as they
+/// are and stops the classification of that text until the text changes or the view shows text outside the failed
+/// range.
 pub fn register_language(app: &mut App, language: LanguageSupport) {
     app.default_global::<Languages>().0.push(language);
 }

@@ -1,6 +1,6 @@
 //! Integration tests for the text editor, driven through its commands as automation drives it (AGENTS.md rule 62).
 
-use std::{fs, sync::Arc};
+use std::{fs, ops::Range, sync::Arc};
 
 use rustide_commands::CommandOutcome;
 use rustide_language::{LanguageServiceError, fixtures::FakeLanguageService};
@@ -1052,6 +1052,175 @@ fn insert_text_when_lines_below_have_semantic_colors_should_move_them_with_their
         { "character": 16, "length": 5, "classification": "field" },
     ]);
     assert_eq!(classified_line(&fixture, 4), Some(moved), "the line moved down with its semantic colors");
+}
+
+/// Returns a fake language service that gives the names in the first and last lines of a long sample classifications
+/// of their own.
+fn long_sample_language_service() -> Arc<FakeLanguageService> {
+    let classifier = Arc::new(FakeLanguageService::default());
+    classifier.classify_word("First", Classification::new("type.record"));
+    classifier.classify_word("Last", Classification::new("type.record"));
+    classifier
+}
+
+/// Returns the ranges of the text at `version` that classify calls asked for and were not cancelled, merged where
+/// they meet or overlap, in order.
+fn classified_ranges(classifier: &FakeLanguageService, version: u64) -> Vec<Range<ByteOffset>> {
+    let mut ranges: Vec<Range<ByteOffset>> = classifier
+        .classify_calls()
+        .into_iter()
+        .enumerate()
+        .filter(|(call, (_, snapshot, _))| snapshot.version().get() == version && !classifier.is_cancelled(*call))
+        .map(|(_, (_, _, range))| range)
+        .collect();
+    ranges.sort_by_key(|range| range.start);
+    ranges.into_iter().fold(Vec::new(), |mut merged: Vec<Range<ByteOffset>>, range| {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            Some(_) | None => merged.push(range),
+        }
+        merged
+    })
+}
+
+/// Covers SYNTAX-008.
+#[test]
+fn open_file_when_the_file_is_longer_than_the_view_should_classify_the_whole_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = long_sample_language_service();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    let last_line_end = ByteOffset::new(text.len() - "\n".len());
+
+    // Act
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&semantic);
+
+    // Assert
+    let ranges = classified_ranges(&semantic, version_of(&fixture));
+    assert!(
+        ranges.first().is_some_and(|range| range.start == ByteOffset::new(0) && range.end >= last_line_end),
+        "the requests together cover the whole text, out of view too: {ranges:?}"
+    );
+}
+
+/// Covers SYNTAX-008.
+#[test]
+fn open_file_when_the_file_is_longer_than_the_view_should_classify_the_rest_after_the_lines_in_view() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = long_sample_language_service();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    let last_line_start = ByteOffset::new(text.len() - "class Last\n".len());
+
+    // Act
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&semantic);
+
+    // Assert
+    let ranges: Vec<Range<ByteOffset>> = semantic.classify_calls().into_iter().map(|(_, _, range)| range).collect();
+    let reaching_the_last_line = ranges.iter().position(|range| range.end > last_line_start);
+    assert!(reaching_the_last_line.is_some_and(|call| call > 0), "a request after the first reaches the last line: {ranges:?}");
+}
+
+/// Covers SYNTAX-008.
+#[test]
+fn answer_when_the_lines_in_view_are_classified_should_ask_for_the_rest_one_request_at_a_time() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = long_sample_language_service();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Act
+    semantic.answer(0);
+    fixture.wait_for_semantic_classifications();
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    assert_eq!(classify_call_versions(&semantic), [version_of(&fixture); 2], "the rest of the current text is asked for once the lines in view are answered");
+    assert_eq!(semantic.pending_call_count(), 1, "one request at a time");
+}
+
+/// Covers SYNTAX-008.
+#[test]
+fn scroll_line_down_when_the_whole_text_is_classified_should_show_the_semantic_colors_of_the_lines_now_in_view() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = long_sample_language_service();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&semantic);
+    semantic.hold_answers();
+
+    // Act
+    for _ in 0..295 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+    fixture.settle();
+
+    // Assert
+    let state = fixture.state();
+    let first_visible = state.get("firstVisibleLine").and_then(Value::as_u64).expect("the state has the first visible line");
+    let visible_rows = state.get("visibleRowCount").and_then(Value::as_u64).expect("the state has the visible row count");
+    assert!(first_visible <= 302 && 302 < first_visible + visible_rows, "the last line is now in view");
+    let expected = json!([{ "character": 7, "length": 4, "classification": "type.record" }]);
+    assert_eq!(classified_line(&fixture, 302), Some(expected), "the line has its semantic colors with no new answer");
+}
+
+/// Covers SYNTAX-008.
+#[test]
+fn scroll_line_down_when_the_whole_text_is_classified_should_not_ask_again() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = long_sample_language_service();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&semantic);
+    let call_count = semantic.classify_calls().len();
+
+    // Act
+    for _ in 0..295 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let first_visible = fixture.state().get("firstVisibleLine").and_then(Value::as_u64).unwrap_or_default();
+    assert!(first_visible > 1, "the view scrolled to the end of the file");
+    assert_eq!(semantic.classify_calls().len(), call_count, "scrolling alone asks nothing once the current text is classified");
+}
+
+/// Covers SYNTAX-008.
+#[test]
+fn insert_text_when_the_file_is_longer_than_the_view_should_classify_the_whole_new_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = long_sample_language_service();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&semantic);
+    fixture.run("editor.set-selection", &[("anchor", "0")]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_whole_semantic_classification(&semantic);
+
+    // Assert
+    let last_line_end = ByteOffset::new(fixture.text().len() - "\n".len());
+    let ranges = classified_ranges(&semantic, version_of(&fixture));
+    assert!(
+        ranges.first().is_some_and(|range| range.start == ByteOffset::new(0) && range.end >= last_line_end),
+        "the requests for the edited text together cover all of it, out of view too: {ranges:?}"
+    );
 }
 
 #[test]

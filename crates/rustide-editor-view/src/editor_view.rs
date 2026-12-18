@@ -17,14 +17,15 @@ use rustide_editor::{
     CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_language::{LanguageDocument, LanguageService};
-use rustide_syntax::DocumentClassifier;
+use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
+use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
 use rustide_workspace::{TextFile, TextFileError};
 use serde_json::{Value, json};
 
 use crate::{
+    classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
@@ -35,8 +36,9 @@ use crate::{
 /// computation for every key.
 const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
 
-/// How long the text and the view must stay unchanged before the lines in view are classified by meaning, so typing
-/// and scrolling do not send the language service a request for every key or wheel notch.
+/// How long the text and the view must stay unchanged before the semantic pass asks for the lines in view, after an
+/// edit or after scrolling to text it has not classified, so typing and scrolling do not send the language service a
+/// request for every key or wheel notch. The rest of the text follows each answer at once.
 const SEMANTIC_DELAY: Duration = Duration::from_millis(300);
 
 /// The clipboard metadata that marks a whole line copied with nothing selected (EDITOR-071).
@@ -101,14 +103,20 @@ struct DocumentClassification {
     is_stale: bool,
 }
 
-/// The semantic pass of an open document's coloring: its language document and what it was last asked.
+/// The semantic pass of an open document's coloring: its language document, how much of the text it has classified
+/// and what it was last asked (SYNTAX-008).
 struct DocumentSemantics {
     /// The language service's view of the document.
     document: Box<dyn LanguageDocument>,
     /// The version of the text the document was last given.
     given_version: TextVersion,
-    /// The version and range last asked about, or about to be; asked again only when either changes.
-    requested: Option<(TextVersion, Range<ByteOffset>)>,
+    /// The version of the text being classified, or `None` before the first request.
+    classified_version: Option<TextVersion>,
+    /// The parts of the text at `classified_version` whose classification has been applied.
+    classified: ClassifiedRanges,
+    /// The range of that text last asked about and not classified yet: waiting for its delay or its answer, or failed,
+    /// in which case it is not asked again until the text changes or the view shows text outside it.
+    requested: Option<Range<ByteOffset>>,
     /// The request waiting for its delay or its answer; dropping it cancels it.
     task: Option<Task<()>>,
 }
@@ -260,53 +268,90 @@ impl EditorView {
         if let (Some(classifier), Some(model)) = (self.language_service.take(), self.model()) {
             let snapshot = model.snapshot();
             let document = classifier.open_document(&self.path, &snapshot);
-            self.semantics = Some(DocumentSemantics { document, given_version: snapshot.version(), requested: None, task: None });
+            self.semantics = Some(DocumentSemantics {
+                document,
+                given_version: snapshot.version(),
+                classified_version: None,
+                classified: ClassifiedRanges::default(),
+                requested: None,
+                task: None,
+            });
         }
         self.refresh_semantics(context);
         context.notify();
     }
 
-    /// Gives the language document the current text when it changed, and asks for the lines in view to be classified by
-    /// meaning after [`SEMANTIC_DELAY`] when the text or the lines in view changed since they were last asked about,
-    /// dropping the request for the old ones.
+    /// Gives the language document the current text when it changed, and keeps the semantic pass classifying the whole
+    /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
+    /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`].
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
+        self.request_semantics(SEMANTIC_DELAY, context);
+    }
+
+    /// Asks, after `delay`, for the next part of the text to classify by meaning, one request at a time: the
+    /// unclassified lines in view first, then the rest of the text in pieces. A new version of the text starts over,
+    /// dropping the request for the old one. Asks nothing while the request under way covers what the view lacks, nor
+    /// once the whole current text is classified, so scrolling over classified text costs nothing.
+    fn request_semantics(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
         self.update_language_document();
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();
-        let range = self.lines_in_view(model, &snapshot);
+        let in_view = self.lines_in_view(model, &snapshot);
         let Some(semantics) = self.semantics.as_mut() else { return };
-        let target = (version, range.clone());
-        if semantics.requested.as_ref() == Some(&target) {
+        if semantics.classified_version != Some(version) {
+            semantics.classified_version = Some(version);
+            semantics.classified = ClassifiedRanges::default();
+            semantics.requested = None;
+            semantics.task = None;
+        } else if semantics.requested.is_some() && semantics.classified.covers(&in_view, semantics.requested.as_ref()) {
             return;
         }
-        semantics.requested = Some(target);
+        let Some(range) = semantics.classified.next_request(&in_view, &snapshot) else { return };
+        semantics.requested = Some(range.clone());
         let executor = context.background_executor().clone();
         semantics.task = Some(context.spawn(async move |view, task_context| {
-            executor.timer(SEMANTIC_DELAY).await;
-            let Ok(Some(request)) = view.update(task_context, |this, _| this.semantics.as_mut().map(|current| current.document.classify(&snapshot, range)))
-            else {
-                return;
-            };
+            if !delay.is_zero() {
+                executor.timer(delay).await;
+            }
+            let asked = view.update(task_context, |this, _| this.semantics.as_mut().map(|current| current.document.classify(&snapshot, range.clone())));
+            let Ok(Some(request)) = asked else { return };
             let answer = request.await;
-            let applied = view.update(task_context, |this, update_context| {
-                if let Some(current) = this.semantics.as_mut() {
-                    current.task = None;
-                }
-                match answer {
-                    Ok(update) => {
-                        if let Ok(open) = this.model_mut() {
-                            open.apply_semantic_update(update, version);
-                        }
-                        update_context.notify();
-                    }
-                    Err(error) => tracing::debug!(%error, "the text was not classified by meaning"),
-                }
-            });
-            if let Err(error) = applied {
+            if let Err(error) = view.update(task_context, |this, update_context| this.finish_semantic_request(answer, version, range, update_context)) {
                 tracing::debug!(%error, "an editor closed before its text was classified by meaning");
             }
         }));
+    }
+
+    /// Applies `answer`, the classification of `range` of the text at `version`, and asks at once for the next part of
+    /// that text, which has stayed still since. A failure changes no color and leaves `range` asked about.
+    fn finish_semantic_request(
+        &mut self,
+        answer: Result<ClassificationUpdate, LanguageServiceError>,
+        version: TextVersion,
+        range: Range<ByteOffset>,
+        context: &mut Context<'_, Self>,
+    ) {
+        if let Some(semantics) = self.semantics.as_mut() {
+            semantics.task = None;
+        }
+        let update = match answer {
+            Ok(update) => update,
+            Err(error) => {
+                tracing::debug!(%error, "the text was not classified by meaning");
+                return;
+            }
+        };
+        if let Ok(open) = self.model_mut() {
+            open.apply_semantic_update(update, version);
+        }
+        let current = self.semantics.as_mut().filter(|semantics| semantics.classified_version == Some(version));
+        if let Some(semantics) = current {
+            semantics.classified.add(range);
+            semantics.requested = None;
+            self.request_semantics(Duration::ZERO, context);
+        }
+        context.notify();
     }
 
     /// Gives the language document the current text when it changed since it was last given the text.

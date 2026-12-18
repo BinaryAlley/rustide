@@ -172,7 +172,7 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        // The view may have scrolled by the wheel or the scroll bar since the lines in view were last classified.
+        // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);
         let theme = ActiveTheme::of(context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
