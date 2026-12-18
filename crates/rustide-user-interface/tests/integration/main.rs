@@ -18,6 +18,7 @@ mod shell_commands;
 mod shell_outline;
 mod shell_states;
 mod solution_service;
+mod starting_commands;
 mod status_bar_groups;
 mod toolbar_groups;
 mod tree_view;

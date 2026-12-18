@@ -11,6 +11,13 @@ use crate::StatusMessage;
 /// not. Handlers need no window, so commands work headless (AGENTS.md rule 22).
 pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), String>>;
 
+/// What runs when a command that starts an operation is run: it gets the command's arguments and returns the operation's number, or why none could start. The
+/// operation goes on after it returned.
+pub type StartingCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<u64, String>>;
+
+/// What runs when a command of either kind is run.
+type AnyCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<CommandOutcome, String>>;
+
 /// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
 pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
 
@@ -39,7 +46,8 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 ///
 /// A command that is always enabled may have nothing to do all the same, such as Home while Solution Explorer shows the whole solution (SETOOL-020). A feature
 /// gives it a check with [`CommandDispatcher::set_run_check`]. Its controls are drawn as usual. Running it when the check says no ends as for a disabled
-/// command, without a message, and the outcome has the check's reason.
+/// command, without a message, and the outcome has the check's reason. The check of a disabled command is asked too, so that the outcome can say why it is
+/// disabled, such as which operation is running (GITBASE-030).
 ///
 /// And it is the one place that says what a command is called. A command whose label names what it applies to, such as
 /// Save Selected Items (FILECMD-025), gets a computed label with [`CommandDispatcher::set_label`]. Every menu row and
@@ -51,7 +59,7 @@ pub struct CommandDispatcher {
     /// The command listed for each identifier until a feature registers the real one, which hides it.
     placeholders: HashMap<CommandId, Command>,
     /// The handler of each command that has one.
-    handlers: HashMap<CommandId, CommandHandler>,
+    handlers: HashMap<CommandId, AnyCommandHandler>,
     /// The enablement of each command that can only run in some states.
     enablements: HashMap<CommandId, CommandEnablement>,
     /// The check of each command that can be enabled and have nothing to do.
@@ -83,6 +91,27 @@ impl CommandDispatcher {
     ///
     /// Returns [`CommandError::DuplicateId`] when a command with the same identifier is already registered.
     pub fn register(app: &mut App, command: Command, handler: Option<CommandHandler>) -> Result<(), CommandError> {
+        let handler = handler
+            .map(|handler| -> AnyCommandHandler { Rc::new(move |arguments, handler_app| handler(arguments, handler_app).map(|()| CommandOutcome::Completed)) });
+        Self::register_any(app, command, handler)
+    }
+
+    /// Registers `command`, which starts an operation that goes on after the command has returned, such as a build or a fetch, run by `handler`.
+    ///
+    /// Running it returns [`CommandOutcome::Started`] with the operation's number. The feature keeps its operations as state under these numbers, where an
+    /// agent reads how one went, and shows the user how far it is; starting one leaves the status bar alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when a command with the same identifier is already registered.
+    pub fn register_starting(app: &mut App, command: Command, handler: StartingCommandHandler) -> Result<(), CommandError> {
+        let handler: AnyCommandHandler =
+            Rc::new(move |arguments, handler_app| handler(arguments, handler_app).map(|operation| CommandOutcome::Started { operation }));
+        Self::register_any(app, command, Some(handler))
+    }
+
+    /// Registers `command`, run by `handler` when it has one.
+    fn register_any(app: &mut App, command: Command, handler: Option<AnyCommandHandler>) -> Result<(), CommandError> {
         let id = command.id;
         let dispatcher = app.default_global::<Self>();
         dispatcher.registry.register(command)?;
@@ -188,7 +217,7 @@ impl CommandDispatcher {
                     return CommandOutcome::Failed { message };
                 }
                 match command.check_arguments(arguments) {
-                    Ok(()) => handler(arguments, app).map_or_else(|message| CommandOutcome::Failed { message }, |()| CommandOutcome::Completed),
+                    Ok(()) => handler(arguments, app).unwrap_or_else(|message| CommandOutcome::Failed { message }),
                     Err(error) => CommandOutcome::Failed { message: error.to_string() },
                 }
             }
@@ -196,18 +225,16 @@ impl CommandDispatcher {
         };
         match &outcome {
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => StatusMessage::set(app, message.clone()),
-            CommandOutcome::Completed | CommandOutcome::Unknown => {}
+            CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Unknown => {}
         }
         outcome
     }
 
     /// Returns why running `command` does nothing right now, if it does not: it is disabled, or it has nothing to do.
     fn check_can_run(app: &App, command: &Command) -> Result<(), String> {
-        if !Self::is_enabled(app, command.id) {
-            return Err(not_enabled_message(command.label));
-        }
         let check = app.try_global::<Self>().and_then(|dispatcher| dispatcher.run_checks.get(&command.id).map(Rc::clone));
-        check.map_or(Ok(()), |check| check(app))
+        check.map_or(Ok(()), |check| check(app))?;
+        if Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.label)) }
     }
 }
 

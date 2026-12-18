@@ -70,6 +70,7 @@ fn describe_command(command: &Command) -> CommandDescription {
 fn run_outcome(outcome: CommandOutcome, app: &App) -> RunOutcome {
     match outcome {
         CommandOutcome::Completed => RunOutcome::Completed { status_message: StatusMessage::text(app).to_string() },
+        CommandOutcome::Started { operation } => RunOutcome::Started { operation },
         CommandOutcome::NotImplemented { message } => RunOutcome::NotImplemented { message },
         CommandOutcome::Failed { message } => RunOutcome::Failed { message },
         CommandOutcome::Unknown => RunOutcome::UnknownCommand,

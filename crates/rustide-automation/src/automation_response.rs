@@ -39,7 +39,8 @@ pub enum AutomationResponse {
     },
 }
 
-/// What running a command did. Only [`RunOutcome::Completed`] means the command did its work (AGENTS.md rule 30).
+/// What running a command did. Only [`RunOutcome::Completed`] means the command did its work, and [`RunOutcome::Started`] that it began
+/// it (AGENTS.md rule 30).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum RunOutcome {
@@ -49,6 +50,11 @@ pub enum RunOutcome {
         /// The status bar text after the command ran.
         #[serde(rename = "statusMessage")]
         status_message: String,
+    },
+    /// The command started an operation that goes on; the feature's state says under this number how it went.
+    Started {
+        /// The operation's number.
+        operation: u64,
     },
     /// The command does nothing yet.
     NotImplemented {

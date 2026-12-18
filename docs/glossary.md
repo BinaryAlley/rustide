@@ -109,6 +109,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Run check**: whether an enabled command has something to do right now (`CommandRunCheck`); one that has not draws as
   usual, does nothing and shows no message, and only its outcome says why, such as Home in the Solution Explorer while
   the whole solution is shown.
+- **Starting command**: a command that starts an operation, such as a build, which goes on after the command has returned
+  (`CommandDispatcher::register_starting`). Its outcome has the operation's number, under which the feature's state says how
+  it went.
 - **Setting**: something the user chooses and Rustide keeps from one run to the next (`Setting`), registered by the
   feature it belongs to (`SettingsRegistry`). Only chosen values are in the settings file (`SettingsFile`).
 - **Configuration folder**: the folder of the user's account that holds the settings file (`configuration_folder`).

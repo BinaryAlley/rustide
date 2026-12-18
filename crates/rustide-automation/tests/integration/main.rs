@@ -2,3 +2,4 @@
 
 mod fake_automation_client;
 mod remote_clients;
+mod starting_commands;

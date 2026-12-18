@@ -18,6 +18,20 @@ fn from_run_outcome_when_command_completed_should_not_be_an_error() {
     assert_eq!(result.text, r#"{"kind":"completed","statusMessage":"Ready"}"#);
 }
 
+/// Covers GITBASE-082, BUILDBASE-051 and FILEOP-213: the agent reads that the operation started and which one it is, not that it is completed.
+#[test]
+fn from_run_outcome_when_command_started_an_operation_should_say_so_and_not_be_an_error() {
+    // Arrange
+    let outcome = RunOutcome::Started { operation: 7 };
+
+    // Act
+    let result = ToolResult::from_run_outcome(&outcome);
+
+    // Assert
+    assert!(!result.is_error);
+    assert_eq!(result.text, r#"{"kind":"started","operation":7}"#);
+}
+
 #[test]
 fn from_run_outcome_when_command_did_not_do_its_work_should_be_an_error() {
     // Arrange
