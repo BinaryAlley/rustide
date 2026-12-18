@@ -76,7 +76,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   own words); the button, "Search" as a magnifier, "Stop search" while a search runs and "Clear search" afterwards
   (documented; the last one observed); the triangle, "Show search options" (our own words). As in the toolbar, a press
   takes a tooltip away and keeps it away until the pointer has left the box and rested there again, and none shows while
-  the option list is open or while the user types (MAINWIN-042; inferred).
+  the option list is open or while the user types. Typing and closing the list count like a press: the pointer has to
+  leave the box and rest there again before a tooltip shows (MAINWIN-042; inferred).
 
 ### The option list
 
