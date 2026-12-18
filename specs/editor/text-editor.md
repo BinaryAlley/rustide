@@ -909,7 +909,10 @@ These are in the **Edit > Outlining** menu (public documentation).
   are 24 px below the title bar; the list box (1 px #424242 border, the same fill) is 294 px wide and 157 px tall,
   6 px under the question, its rows' text 7 px from its left border; the buttons are 80 × 24 px with 10 px between them, the right
   one ending at the list box's right edge, 20 px above the dialog's bottom; "Save" has a #333333 fill and a 1 px
-  #999999 border, the other two a #3D3D3D fill and no visible border. Text is near-white (#FAFAFA).
+  #999999 border, the other two a #3D3D3D fill and no visible border. Text is near-white (#FAFAFA). *Revised
+  (2026-12-18):* it is one of the questions of [../shell/question-dialog.md](../shell/question-dialog.md), which says
+  how all of them look, take keys and are answered by agents (QUESTION-001). The title bar follows the theme and is not
+  white (operator; QUESTION-016).
 - **EDITOR-082** — Ctrl+Tab and Ctrl+Shift+Tab switch to the next and previous document in the order they were last
   used, with a navigator list while Ctrl is held (public documentation names these "nav" commands; the list's look is
   open, question 17). Ctrl+F6 and Ctrl+Shift+F6 switch to the next and previous document window directly.

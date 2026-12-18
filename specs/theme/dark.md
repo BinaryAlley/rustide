@@ -12,7 +12,8 @@ Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captur
 THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185)
 by an agent session, 2026-12-18, from operator-provided captures and published screenshots; the build system
 (THEMEDARK-200 to THEMEDARK-219) by an agent session, 2026-12-18, from operator-provided captures and published
-screenshots; the options window (THEMEDARK-240 to THEMEDARK-247) by an agent session, 2026-12-18, inferred
+screenshots; the options window (THEMEDARK-240 to THEMEDARK-247) by an agent session, 2026-12-18, inferred; file
+operations (THEMEDARK-280 to THEMEDARK-283) by an agent session, 2026-12-18, inferred
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -491,6 +492,22 @@ each is its own token.
 - **THEMEDARK-247** — MCP glyph in the status bar (MCPOPTIONS-016): the color of the status bar's other glyphs
   (THEMEDARK-047); its dot while a dangerous action is allowed: gold #FFE39E, the warning of THEMEDARK-184.
 
+### File operations in the tree
+
+For [../solution-explorer/file-operations.md](../solution-explorer/file-operations.md) and
+[../shell/changes-outside.md](../shell/changes-outside.md). No capture shows any of it; all values are inferred from the
+controls they name. The question dialog and the New Item dialog have no values of their own (THEMEDARK-185).
+
+- **THEMEDARK-280** — Row of an item that was cut: text #999999, icon at 50% opacity. Its fill and border when selected
+  are those of any row.
+- **THEMEDARK-281** — Row that a dragged item would be dropped on: fill #3D3D3D, 1 px border in the accent color, #7160E8
+  (THEMEDARK-003), so that it differs from the selected row.
+- **THEMEDARK-282** — Row of a listed file that is missing on disk: text #999999; the warning triangle on its icon is gold
+  #FFE39E, the warning of THEMEDARK-184.
+- **THEMEDARK-283** — Field for editing a name in the tree: the text box of THEMEDARK-185 with the focused border and the
+  selected text of THEMEDARK-205. With a name that cannot be used, the border is the warning border of THEMEDARK-244; the
+  box with the reason has the fill and border of a menu (THEMEDARK-020, THEMEDARK-021) and the text #FAFAFA.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -509,6 +526,7 @@ each is its own token.
 | Build system, THEMEDARK-200 to THEMEDARK-203, THEMEDARK-210 and THEMEDARK-211 | as listed | pixel runs for fills and lines, fully covered glyph pixels, operator's captures; most common pixels of published screenshots where marked |
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
 | Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
+| File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | not measured; taken from the controls they name |
 
 ## Edge cases
 

@@ -1,0 +1,243 @@
+# Question dialog
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured, for the save prompt only
+(EDITOR-121); everything else is a decision of this project
+Observer: agent session, 2026-12-18
+Sources: one operator-provided capture of the save prompt (not kept in the repository), as EDITOR-121 describes it; the
+questions that other specs already ask for; AGENTS.md rules 22, 24, 58 and 61 to 63; ADR 0006
+
+## Summary
+
+Rustide asks the user before it loses work, deletes something or does anything else that cannot be taken back. All
+these questions are one dialog: a title, a question, if needed a list of what is affected, and buttons named after what
+they do. The answer that loses nothing is always the one that Enter gives. Features only say what to ask and which
+answers there are; the shell shows the dialog, hands back the answer, and lets automation read and answer it. This spec
+covers that dialog. What is asked, and when, belongs to the features.
+
+Each requirement names its **stage** in brackets after its id, and its source: **capture**, **public documentation**,
+**operator**, **inferred** or **decision** (a choice of this project).
+
+## Stages
+
+| Stage | What it brings |
+|---|---|
+| 1 | the dialog, its state and its command, with the save prompt as its first user |
+| 2 | questions Rustide asks by itself (QUESTION-040 to QUESTION-043), for [changes-outside.md](changes-outside.md) |
+
+## Requirements
+
+### One dialog for every question
+
+- **QUESTION-001** (stage 1) — **Every question is this dialog.** No feature draws a question of its own, and none uses
+  a dialog of the operating system (AGENTS.md rule 58; operator for "native dialogs only for picking files"). The save
+  prompt (EDITOR-121) is one of its questions and keeps its look, texts and behavior.
+- **QUESTION-002** (stage 1) — **What is not a question:** a dialog whose purpose is to enter something, such as a new
+  file's name, a new branch or the options window. Those are dialogs of their features, with the same colors, buttons
+  and keys. Picking files and folders to open or save uses the operating system's dialog. A message that needs no
+  decision goes to the status bar or a message bar; Rustide has no dialog with only an OK button (decision).
+- **QUESTION-003** (stage 1) — **Who uses it:**
+
+  | Feature | Questions | Specs |
+  |---|---|---|
+  | Documents | save before closing, saving over a file changed by another program, write-protected files, which version to keep | EDITOR-121, OUTSIDE-020, OUTSIDE-040, OUTSIDE-043 |
+  | Solution Explorer | delete, remove, replace existing files, save the project file first | FILEOP-050, FILEOP-094, FILEOP-122, FILEOP-172 |
+  | Undo | a global action whose files were edited since | UNDOREDO-050 |
+  | Git | everything in the table of GITBASE-060, and staging a file with conflict markers | GITBASE-050, GITBASE-060, GITCONFLICT-021 |
+  | Build | removing a configuration or platform | [../build/configurations.md](../build/configurations.md) |
+  | Agents | Enable All | MCPOPTIONS-030 |
+
+### What it shows
+
+- **QUESTION-010** (stage 1) — **From top to bottom** (capture for the save prompt's order; the rest is a decision):
+  1. the title bar with the title and a close button;
+  2. the question: one to three sentences in our own words, wrapped at the dialog's width;
+  3. if the question is about several things, or about one that has to be named in full, a list box;
+  4. if needed, a note below the list: one or two sentences, for example what happens to open documents;
+  5. the buttons, at the bottom right.
+- **QUESTION-011** (stage 1) — **The title** names the action without a question mark, for example "Delete Files". The
+  save prompt's title is "Rustide" (capture: the application's name).
+- **QUESTION-012** (stage 1) — **The question says what will happen**, not only "Are you sure?": what is affected, how
+  many there are, and whether it can be brought back and how, such as from the recycle bin (decision).
+- **QUESTION-013** (stage 1) — **The list is always complete.** It holds every item, however many, in a box that
+  scrolls; nothing is shortened to "and 12 more". The question or the note gives the number from 10 on (decision: an
+  answer is only informed if one can look at everything, and one kind of list is simpler than two). An item is one line
+  of text, such as a file name; a second, dimmer text after it, such as its folder or "unsaved edits", tells equal
+  names apart. Items cannot be chosen one by one: an answer holds for all of them.
+- **QUESTION-014** (stage 1) — **The buttons** are two to four. Each carries the action's name, such as "Delete" or
+  "Undo in All Files", never "Yes", "No" or "OK" (decision, as GITBASE-061). The order from left to right is the order
+  the feature gives, with the answer of QUESTION-021 last.
+- **QUESTION-015** (stage 1) — **No check box and no text field.** None of the questions of QUESTION-003 needs one, and
+  there is no "do not ask again" (decision, as GITBASE-062). A feature that needs one later adds it here, for all.
+- **QUESTION-016** (stage 1) — **In the active theme.** Title bar, body, list, buttons and scroll bar use theme tokens,
+  and change with the theme while the dialog is open: THEMEDARK-185, the list's rows THEMEDARK-185's labels, the
+  dimmer text THEMEDARK-243, the scroll bar THEMEDARK-017, the focused control THEMEDARK-245 (operator for following
+  the theme). If the operating system draws the title bar, BUILDBASE-010 applies.
+
+### The safe answer
+
+- **QUESTION-020** (stage 1) — **One answer is the default**: its button has the default look (EDITOR-121) and the
+  keyboard focus when the dialog opens. It is always an answer that loses nothing. In the save prompt that is "Save";
+  where every answer except giving up loses something, it is "Cancel" (capture for Save, decision for the rest, as
+  GITBASE-061).
+- **QUESTION-021** (stage 1) — **One answer is the way out**: it changes nothing and loses nothing. Esc and the title
+  bar's close button give it. It is called "Cancel", unless the question is not about something the user has started, so
+  that there is nothing to cancel; then its button says what stays, such as "Keep My Edits" (decision). Wherever another
+  spec speaks of answering a question with Cancel, it means this answer.
+- **QUESTION-022** (stage 1) — **When something changed meanwhile.** Before an answer is carried out, the feature checks
+  that what the question named is still true. If not, nothing happens, and the question is shown again with the new
+  facts (decision, as GITBASE-063).
+
+### Keyboard and mouse
+
+- **QUESTION-025** (stage 1) — **Enter** presses the focused button, which is the default one until the focus is moved;
+  with the focus in the list it presses the default one. **Space** presses the focused button. **Esc** gives the way
+  out. **Tab** and **Shift+Tab** go around the buttons and the list, if it scrolls; **Left** and **Right** go from
+  button to button. In the list, Up, Down, Page Up, Page Down, Home and End scroll (inferred for Enter, Esc and Tab,
+  decision for the rest).
+- **QUESTION-026** (stage 1) — **A key that was already down** when the dialog opened does not answer it, and neither
+  does its repeat: the key has to be released first. So holding Del or Enter in the tree cannot confirm what the first
+  press asked (decision).
+- **QUESTION-027** (stage 1) — After the answer the keyboard focus is back where it was (inferred).
+
+### Size and place
+
+- **QUESTION-030** (stage 1) — **Width**: 336 px, as the save prompt (capture). It grows up to 560 px when the buttons
+  in one row or the longest list row need it (decision). A list row that is still too long is cut in the middle, with
+  its full text as the tooltip.
+- **QUESTION-031** (stage 1) — **Height** follows the contents. The list box is always 157 px tall, about eight rows
+  (capture), however many items it holds. Without a list there is no gap in its place. On a screen that is too low the
+  list gets smaller first; the buttons are always visible (decision). With one line of question and a list this gives
+  the captured 336 × 292 px.
+- **QUESTION-032** (stage 1) — It opens centered over the window that asked: the main window, or a dialog such as the
+  options window. It cannot be resized, and it can be moved by its title bar (inferred).
+
+### One at a time
+
+- **QUESTION-035** (stage 1) — **Modal.** While a question is open, all other windows of Rustide take no clicks and keys
+  (capture for the save prompt being modal). Everything behind it goes on: drawing, builds, language services, agents
+  (AGENTS.md rule 24).
+- **QUESTION-036** (stage 1) — **Never two.** While a question is open, a command that would ask another one does not
+  run. Its result says which question is open. A person cannot get there, since the dialog is modal; agents can
+  (decision; it is how the save prompt works today). The same holds while the options window is open (OPTIONS-005),
+  except for a question that window itself asks.
+- **QUESTION-037** (stage 1) — **An operation asks before it starts**, and everything it has to ask, as far as that is
+  known, in one question. An operation that is running in the background never stops to ask (decision). The save prompt
+  before another question, as for a checkout with unsaved files, is a question of its own that comes first.
+
+### Questions Rustide asks by itself
+
+Most questions answer something the user just did. Some come from outside, such as a file that another program changed.
+
+- **QUESTION-040** (stage 2) — **They wait** until the main window is active, no other question, dialog or menu is
+  open, no drag is going on, and the user has pressed no key or mouse button for one second. Nobody then answers by
+  accident what they have not read (decision).
+- **QUESTION-041** (stage 2) — **They gather.** Questions of the same kind that wait are one question with one list. If
+  the reason goes away while a question waits, it is not asked (decision).
+- **QUESTION-042** (stage 2) — While one is open, more of the same kind do not change it: they form the next one. After
+  an answer, the next one waits for a second again, so a stream of changes cannot lock the user out (decision).
+- **QUESTION-043** (stage 2) — They are never asked while Rustide runs without a window. The state says what is
+  undecided, and nothing is lost meanwhile (decision).
+
+### What a feature hands over
+
+The contract for features, an extension point (AGENTS.md rule 57). All of it is a decision.
+
+- **QUESTION-050** (stage 1) — **A feature registers each kind of question** once, at start-up: its id, such as
+  `documents.save-changes`; a description; its possible answers, each with an id, the permissions it needs
+  (QUESTION-062) and whether it is the default or the way out; and whether it is for the user only. A kind without
+  exactly one default and exactly one way out, or whose default needs a permission of losing work, is refused at
+  start-up, which a test finds.
+- **QUESTION-051** (stage 1) — **To ask**, a feature names the kind and gives the title, the texts, the items, and the
+  labels of the buttons, which may change with the case, such as "Delete Branch and 3 Commits". It may leave out answers
+  that make no sense in the case. It then gets exactly one answer, later: asking never blocks the UI thread. When
+  Rustide exits or the question becomes pointless, for example because the solution is closed, the feature gets the way
+  out.
+- **QUESTION-052** (stage 1) — The feature keeps no dialog and no state for it. Only the shell knows the open question.
+
+### Automation
+
+- **QUESTION-060** (stage 1) — **State `shell.question`**, a long state (LONGSTATE-001) whose list is `items`, with
+  `itemCount` and `firstItem`. Next to them it holds, all null or empty while no question is open: the question's number
+  `id`, which grows with each one; its `kind`; title, question and note; the answers in order, each with id, label,
+  whether it is the default or the way out, the permissions it needs, and whether an agent may give it now; whether it
+  is for the user only; and who caused it: the user, an agent, or Rustide itself.
+- **QUESTION-061** (stage 1) — **Command `window.answer-question`** with `question`, the number, and `answer`, the
+  answer's id. Both are required, so an answer never reaches another question than the one that was read. It is refused,
+  and nothing changes, when no question is open, the number is not the open one's, or the answer is not one of its
+  answers. The dialog's buttons run the same command (AGENTS.md rule 22).
+- **QUESTION-062** (stage 1) — **Permissions belong to the answers** (ADR 0006, points 2 and 4). For an agent, the way
+  out never needs one. An answer that does something dangerous needs the permission of that, such as Discard Unsaved
+  Work for "Don't Save". Other answers, such as "Save", need none. The check comes first, at the place ADR 0006 names,
+  and a refused answer leaves the question open.
+- **QUESTION-063** (stage 1) — **Commands that ask.** A command that does something dangerous, such as deleting, needs
+  its permission when it is run, so without it no question opens (GITBASE-087). A command that is harmless but can meet
+  a question, such as closing a document, runs, and the question opens; the answers then need what QUESTION-062 says. No
+  command takes an argument that skips its question.
+- **QUESTION-064** (stage 1) — The result of a command that asked says that a question is open, with its number, and
+  that nothing has been done yet (AGENTS.md rule 30).
+- **QUESTION-065** (stage 1) — **A person sees who asks.** When an agent's command caused the question, the dialog has
+  the line "An AI agent started this." under the question (decision). Whoever answers first, the person or the agent,
+  decides. When the agent's connection ends before that, its question gets the way out.
+- **QUESTION-066** (stage 1) — **For the user only.** For a kind marked so, such as Enable All (MCPOPTIONS-052), an
+  agent can read the question but give no answer, not even the way out. The result is the text of MCPOPTIONS-053, or the
+  one the feature registered.
+- **QUESTION-067** (stage 1) — Without a window there is no dialog: the question exists as state and is answered by the
+  command. Everything else is the same (AGENTS.md rule 22).
+
+| Commands | Arguments | For an agent |
+|---|---|---|
+| `window.answer-question` | `question`, `answer` | the answer's permissions; harmless for the way out; not possible for a question for the user only |
+| reading `shell.question` | `start`, `count` | harmless |
+
+## What this replaces
+
+| Before | Now |
+|---|---|
+| EDITOR-121: the save prompt's look and texts | still there; the dialog, its keys and its automation are this spec. Its white title bar was the operating system's and is not copied (operator: dialogs follow the theme) |
+| GITBASE-061: look, buttons, default answer | QUESTION-010 to QUESTION-021. The list is complete (QUESTION-013) instead of 10 items "and 12 more" |
+| GITBASE-062, GITBASE-063 | QUESTION-015, QUESTION-022 |
+| GITBASE-064: all dialogs follow the theme | stays, for all dialogs; QUESTION-016 says it for questions |
+| GITBASE-084: the same questions for agents | QUESTION-060 to QUESTION-067; permissions stay as GITBASE-087 says |
+| MCPOPTIONS-030 and MCPOPTIONS-031: the question of Enable All | stay; its complete list is now the rule for all |
+| UNDOREDO-050 and UNDOREDO-065 | stay; their question is one of these |
+| the command `window.answer-save-prompt` and the state `shell.save-prompt` | `window.answer-question` and `shell.question`, kind `documents.save-changes` with the answers `save`, `dont-save` and `cancel`. There are not two ways (AGENTS.md rule 58) |
+
+## Measurements
+
+The sizes of the title bar, the paddings, the list box and the buttons are those of EDITOR-121 (capture). The texts use
+the UI font.
+
+| Item | Value | How measured |
+|---|---|---|
+| Space between question and list, and between list and note | 6 px | the first EDITOR-121, the second decision |
+| Space between the last text or the list and the buttons | about 18 px | worked out from EDITOR-121's sizes for the list; decision without one |
+| Space between an item and its dimmer text | 12 px | decision |
+
+## Edge cases
+
+- **10,000 items**: the dialog opens as fast as with one; only visible rows are drawn, and agents read the list in
+  parts.
+- **An item's name with line breaks or control characters**: shown on one line, with a replacement character for each.
+- **A very long single word in the question**, such as a path: it is broken where the line ends.
+- **Rustide is closed while a question is open**: not possible with the mouse or keys. When the computer shuts down, the
+  question gets the way out, and the unsaved documents then follow EDITOR-121.
+- **The theme or the display's scale changes while it is open**: it is drawn again and stays in place.
+- **An answer by an agent while a person moves the pointer to a button**: the dialog closes; the click goes nowhere,
+  because the window behind takes clicks again only after the button is released (decision).
+
+## Out of scope
+
+- Dialogs for entering something, such as the New Item dialog or the Configuration Manager.
+- Message bars, tooltips and the status bar.
+- Asking the user at the moment an agent wants something dangerous (see
+  [../options/mcp-page.md](../options/mcp-page.md), Out of scope).
+- Letters underlined in the buttons, until all dialogs have them (BUILDBASE-012).
+
+## Open questions
+
+1. When an agent has caused a question, should the dialog say so? Default: yes (QUESTION-065).
+
+For a session that may use the product, on our own sample solution:
+
+2. Change two files, close the solution, and look at the save prompt: does Tab go to the list, do Left and Right move
+   between the buttons, and does the dialog remember a size? Press Enter and note what happened.

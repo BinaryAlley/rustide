@@ -205,7 +205,8 @@ of which can be undone and some redone. A **global action** is one action that c
   the last save, or at opening if it was never saved since. So undoing back to that point removes the "*" from the tab,
   and undoing or redoing past it puts the "*" back (inferred). When the saved point was among redo steps that a new edit
   threw away, no undo reaches it any more, and the document stays changed until it is saved, even if its text happens to
-  equal the saved text (inferred). Undo never writes to disk by itself, except for a closed file (UNDOREDO-051).
+  equal the saved text (inferred). Text loaded again from disk is a saved point too (OUTSIDE-014). Undo never writes to
+  disk by itself, except for a closed file (UNDOREDO-051).
 - **UNDOREDO-039** — A step that only collapses or expands a region (EDITOR-019) does not count as a change for
   UNDOREDO-038 (inferred).
 - **UNDOREDO-040** — For the navigation history, an undo or redo is an edit at the place where it leaves the caret

@@ -206,8 +206,9 @@ commit details reuse it.
 - **GITBASE-052** (stage 2) — **Afterwards**, open documents show what is on disk: a document without unsaved changes
   takes the new text, keeping its caret and scroll position as far as the text allows; one whose file is gone stays
   open and counts as changed, so that its text can be saved again; one with unsaved changes keeps them, and the user is
-  asked which version to keep (inferred). This holds for changes made by any program, not only by Git. It belongs to
-  the editor and needs its own spec before stage 2 (open question 5).
+  asked which version to keep (inferred). This holds for changes made by any program, not only by Git, and is
+  specified in [../shell/changes-outside.md](../shell/changes-outside.md) (stages 1 and 2 there are needed before stage 2
+  here).
 
 ### Questions before losing work
 
@@ -229,12 +230,13 @@ commit details reuse it.
   | Delete a stash, or all | the stash, or their number | GITSTASH-024 |
   | Check out a commit instead of a branch | that new commits will be on no branch (public documentation) | GITBRANCH-033 |
 
-- **GITBASE-061** (stage 2) — **How it looks.** A question is a modal dialog drawn by Rustide in the look of the save
-  prompt (EDITOR-121), in the active theme (GITBASE-064): a title, one or two sentences of our own, a list of the files
-  or commits concerned, at most 10 and then "and 12 more", and the buttons. The button that does it carries the
-  action's name, such as "Undo Changes" or "Delete", never "Yes". The button that does nothing is "Cancel". Cancel is
-  the default button when work would be lost for good, so Enter does not lose it; Esc and the close button cancel
-  (decision; the product uses Yes and No).
+- **GITBASE-061** (stage 2) — **How it looks.** A question is the dialog of
+  [../shell/question-dialog.md](../shell/question-dialog.md), in the look of the save prompt (EDITOR-121) and the active
+  theme (GITBASE-064): a title, one or two sentences of our own, a list of all files or commits concerned, which scrolls
+  (revised 2026-12-18, QUESTION-013), and the buttons. The button that does it carries the action's name, such as "Undo
+  Changes" or "Delete", never "Yes". The button that does nothing is "Cancel". Cancel is the default button when work
+  would be lost for good, so Enter does not lose it; Esc and the close button cancel (decision; the product uses Yes and
+  No).
 - **GITBASE-062** (stage 2) — There is no "do not ask again" for these questions (decision).
 - **GITBASE-063** (stage 2) — What the question named is checked again when it is answered. If it has changed since,
   for example because a file was edited or the branch moved, nothing happens and the question is shown again with the
@@ -277,8 +279,8 @@ commit details reuse it.
   turns to succeeded only when the state read afterwards is in place (decision).
 - **GITBASE-084** (stage 2) — **An agent gets the same questions as a person** (GITBASE-060). The command's result says
   that a question is open and the operation has not started. The question is read as state, with its text, its list and
-  its buttons, and answered by a command, as the save prompt is (`shell.save-prompt`, `window.answer-save-prompt`). An agent can always answer Cancel; any
-  answer that goes on needs the permission of the action (GITBASE-087). A
+  its buttons, and answered by a command: `shell.question` and `window.answer-question` (QUESTION-060 to QUESTION-067). An
+  agent can always answer Cancel; any answer that goes on needs the permission of the action (GITBASE-087). A
   command never takes an argument that skips the question. Rustide needs one such question for all features, not one
   for Git (AGENTS.md rule 58; UNDOREDO-065 needs it too) (decision).
 - **GITBASE-085** (stage 1) — **Folders an agent may use.** The repository's top folder can lie above the solution's
@@ -376,5 +378,5 @@ Git program. This list is for checking a candidate; a number in brackets is the 
 4. The repository can be larger than the solution's folder. May an agent commit, pull or switch branches there, which
    touches files outside the solution's folder? *Answered (operator, 2026-12-18):* yes, within GITBASE-087, but it
    cannot stage or undo single files outside.
-5. What happens to open files that another program changes is not specified anywhere yet. Every stage from 2 on needs
-   it (GITBASE-052).
+5. *Answered (2026-12-18):* what happens to open files that another program changes is in
+   [../shell/changes-outside.md](../shell/changes-outside.md) (GITBASE-052).

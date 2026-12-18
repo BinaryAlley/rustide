@@ -109,7 +109,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 ### Enable All and Disable All
 
 - **MCPOPTIONS-030** (stage 1) — **Enable All asks once** (operator), with a dialog in the look of Rustide's other
-  questions (GITBASE-061):
+  questions ([../shell/question-dialog.md](../shell/question-dialog.md)):
 
   | Part | Text |
   |---|---|
@@ -127,8 +127,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 
   Cancel is the default button, so Enter does not switch anything on; Esc and the close button cancel (decision).
 - **MCPOPTIONS-031** (stage 1) — The list always shows every permission that Enable All would tick, and scrolls if it
-  has to. It is never shortened to "and 2 more" (decision; this differs from GITBASE-061, because here the list is the
-  risk). Permissions already on are in it too. There is no "do not ask again".
+  has to. It is never shortened to "and 2 more" (decision; the rule for all questions, QUESTION-013, and here the list
+  is the risk). Permissions already on are in it too. There is no "do not ask again".
 - **MCPOPTIONS-032** (stage 1) — **Afterwards**, "Enable All" in the question ticks the boxes on the page and goes back
   to it. The user can untick some before choosing OK. **Disable All** unticks all boxes and does not ask. Each button is
   disabled while it would change nothing (decision).
@@ -224,7 +224,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Commands | For an agent |
   |---|---|
   | `mcp.enable-all-permissions`, `mcp.disable-all-permissions` | not possible, user only |
-  | `mcp.answer-enable-all` | not possible, user only |
+  | `window.answer-question` while the question of Enable All is open (QUESTION-066) | not possible, user only |
   | `mcp.show-options` | not possible, user only |
   | all commands of the options window | not possible, user only (OPTIONS-084) |
   | `help.show-agent-risks` | harmless (opens a page of Rustide's own manual) |
