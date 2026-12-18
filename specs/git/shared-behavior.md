@@ -1,0 +1,368 @@
+# Git: stages and shared behavior
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-18
+Sources: operator-provided captures of the product (not kept in the repository);
+https://learn.microsoft.com/en-us/visualstudio/version-control/git-with-visual-studio,
+https://learn.microsoft.com/en-us/visualstudio/version-control/git-settings and
+https://learn.microsoft.com/en-us/visualstudio/version-control/git-multi-repository-support (pages dated 2026-10-08),
+with their published screenshots; Git's own documentation: https://git-scm.com/docs/git,
+https://git-scm.com/docs/git-status, https://git-scm.com/docs/git-push, https://git-scm.com/docs/git-config and
+https://git-scm.com/docs/gitcredentials
+
+## Summary
+
+Rustide shows the state of the Git repository the open solution lives in, and runs the everyday Git actions on it:
+choosing what goes into a commit, committing, switching branches, exchanging commits with a server, and looking at the
+history. This spec holds what all parts share: the stages the work is split into, which repository is meant, how its
+state stays up to date, how long operations run, stop and fail, credentials, the questions asked before work is lost,
+and what agents can read and do. It ends with what the access to Git has to be able to do.
+
+| Spec | Prefix | What it covers |
+|---|---|---|
+| this file | GITBASE | what all parts share |
+| [git-changes.md](git-changes.md) | GITCHANGES | the Git Changes window: changes, staging, committing |
+| [status-bar.md](status-bar.md) | GITBAR | the repository items in the status bar |
+| [branches.md](branches.md) | GITBRANCH | the branch picker, checkout, new, renamed and deleted branches, merge and rebase |
+| [fetch-pull-push.md](fetch-pull-push.md) | GITREMOTE | fetch, pull, push, sync, and the "..." menu of the Git Changes window |
+| [conflicts.md](conflicts.md) | GITCONFLICT | merges and other operations in progress, and their conflicts |
+| [stashes.md](stashes.md) | GITSTASH | setting changes aside and bringing them back |
+| [git-repository-window.md](git-repository-window.md) | GITHISTORY | the Git Repository window: branches, history, commits |
+| [git-menu.md](git-menu.md) | GITMENU | the Git menu of the menu strip |
+| [connections-to-other-features.md](connections-to-other-features.md) | GITLINK | Solution Explorer, editor margin, comparing files, annotate |
+
+Each requirement names its **stage** in brackets after its id, and its source: **capture**, **public documentation**
+(published screenshots included), **inferred** (a reading of the evidence that a capture or the operator should
+confirm) or **decision** (a choice of this project about something that cannot be seen in the product). Commands,
+states and marks for what is not implemented are decisions throughout. Examples use
+an invented repository `Shop` in `C:\Projects\Shop`, with the branches `main` and `feature/cart-total`, the remote
+`origin` and the file `Customer.cs`.
+
+## Stages
+
+Each stage can be built and shipped on its own, after the ones before it. Until a stage is built, its controls are
+shown and marked as not implemented (GITBASE-070).
+
+| Stage | Name | What the user can do after it | Where |
+|---|---|---|---|
+| 1 | See and commit | see the changed files and the branch, stage, unstage, commit | GITBASE, GITCHANGES, GITBAR, GITMENU, and GITCONFLICT for showing conflicts |
+| 2 | Work on the changes | undo changes, amend, ignore files, list view, filter, open the folder or a terminal | GITCHANGES, GITREMOTE-022 |
+| 3 | Branches | switch, create, rename and delete branches | GITBRANCH, GITBAR |
+| 4 | Server | fetch, pull, push, sync, and finish or abort a merge that stopped | GITREMOTE, GITCONFLICT |
+| 5 | Stash, merge, rebase | set changes aside, merge and rebase branches | GITSTASH, GITBRANCH |
+| 6 | History | the Git Repository window, one commit's details, revert, reset, cherry-pick, tags | GITHISTORY |
+| 7 | Later | several repositories, creating and cloning, settings pages, issue references | the requirements marked stage 7 |
+| L1 | Compare | a file against its committed version, side by side | GITLINK-010 to GITLINK-019 |
+| L2 | Solution Explorer | status glyphs, the pending changes filter, the Git submenu | GITLINK-020 to GITLINK-026 |
+| L3 | Editor margin | marks beside changed lines | GITLINK-030 to GITLINK-034 |
+| L4 | Annotate | who changed each line last | GITLINK-040 to GITLINK-045 |
+
+The four L stages touch other features. Each needs stage 1 only, and they can come in any order, as soon as the other
+feature offers the extension point they need. L1 is the most useful of them and should not wait for stage 6, whose
+commit details reuse it.
+
+## Requirements
+
+### Which repository
+
+- **GITBASE-001** (stage 1) — **The repository of the solution.** When a solution is opened, Rustide looks for a Git
+  repository in the solution file's folder and then in each folder above it, and takes the first one found (inferred;
+  it is also how Git itself finds a repository, public documentation). The repository's name in the UI is the name of
+  its top folder (capture).
+- **GITBASE-002** (stage 1) — A repository whose Git data lies elsewhere, such as a linked worktree or a submodule, is
+  found and works the same way (decision).
+- **GITBASE-003** (stage 1) — Looking for the repository and reading its state never delays opening the solution: the
+  solution loads as before, and the Git parts fill in when the answer arrives (AGENTS.md rule 24; decision).
+- **GITBASE-004** (stage 1) — **No repository, no Git.** There are four states without a usable repository: no solution
+  is open; the solution is in no repository; Git is not installed, or too old; the repository cannot be read. What the
+  Git Changes window shows for each is GITCHANGES-010. The status bar shows none of its repository items (GITBAR-001),
+  and everything else in Rustide works as if the Git feature did not exist (AGENTS.md rule 60).
+- **GITBASE-005** (stage 1) — When a repository appears later, because the user ran `git init` in the folder or
+  installed Git, the state is found again by Refresh (GITBASE-014), by opening the solution again, or when Rustide's
+  window becomes active (decision).
+- **GITBASE-006** (stage 1) — Git refuses to work in a repository that belongs to another user account, unless the user
+  has marked it as safe (public documentation: `safe.directory`). Rustide shows Git's message and never changes that
+  setting by itself (decision).
+- **GITBASE-007** (stage 7) — **Several repositories.** The product can work on several repositories at once, when the
+  solution's projects come from more than one, and shows the changes separated by repository (public documentation).
+  Until stage 7 Rustide works with the one of GITBASE-001 and does not claim more: changed files of projects that lie
+  outside it are not listed. A submodule shows as a single changed item, and Rustide does not look inside it
+  (decision).
+
+### Staying up to date
+
+- **GITBASE-010** (stage 1) — **The state** is everything the Git parts show about the repository: the current branch
+  or commit, the branch it follows on the server and how many commits apart they are, the operation in progress, and
+  the changed files of each section. All parts show the same state: there is one reader for the whole IDE, and each
+  part is told when the state changes (AGENTS.md rule 58; decision).
+- **GITBASE-011** (stage 1) — **What makes it read again:** saving a file in Rustide; a file in the repository's folder
+  being changed, created, renamed or deleted by any program; a change of the repository's own data, so that a commit,
+  stage, checkout or fetch made in a terminal shows by itself; the end of an operation Rustide ran; Rustide's window
+  becoming active again; and Refresh (decision; the product tracks changes "as you work", public documentation).
+- **GITBASE-012** (stage 1) — **Typing changes nothing.** Git sees what is on disk, so a document with unsaved changes
+  shows in the Git parts as it was last saved (inferred).
+- **GITBASE-013** (stage 1) — **Never too often.** At most one read runs at a time. Changes that arrive close together,
+  such as during a build, make one read, about half a second after the last of them and at the latest two seconds after
+  the first. Changes that arrive while a read runs make exactly one more. When a read takes long, the pause before the
+  next automatic one is at least as long as the last read took. Changes only inside ignored folders, such as build
+  output, do not start a read if Rustide can tell cheaply, and never more often than this rule allows (decision).
+- **GITBASE-014** (stage 1) — **Refresh** reads the whole state at once, whatever Rustide believes has changed. The
+  command is `git.refresh`. It has no button in the Git Changes window (capture); the Git Repository window has one
+  (GITHISTORY-020).
+- **GITBASE-015** (stage 1) — **The old state stays while the new one is read.** The list does not empty, flicker or
+  jump: rows that stay keep their place, the selection and the expanded folders, and the list scrolls only if its
+  selected row has gone. A result for a repository or a branch that is no longer current is dropped (AGENTS.md rule 25;
+  decision).
+- **GITBASE-016** (stage 1) — **Reading must not disturb.** An automatic read never holds a lock that would make the
+  user's own Git commands fail (public documentation: Git has an option for status reads in the background, for this
+  reason), never writes to the repository, never contacts a server and never starts a window or a question (decision).
+- **GITBASE-017** (stage 1) — When the operating system cannot report all changes, because there were too many at once,
+  the folder is on a network drive or a limit is reached, Rustide reads the whole state again instead of missing some.
+  When it cannot watch the folder at all, the state follows what GITBASE-011 says without the second and third item,
+  and the log says so (decision).
+
+### Large repositories
+
+- **GITBASE-020** (stage 1) — **100,000 files.** In a repository with 100,000 files, and with 100,000 changed files,
+  typing, scrolling and every click respond as in a small one: reading, comparing with the old state, sorting and
+  building the tree happen away from the UI thread, which only takes over the finished result, and only the visible
+  rows are drawn (AGENTS.md rules 24 and 46; decision).
+- **GITBASE-021** (stage 1) — Targets on the reference repository of 100,000 files, for `perf/budgets.toml` (decision;
+  none was measured on the product):
+
+  | What | Target |
+  |---|---|
+  | Work on the UI thread for a new state, whatever its size | within one frame, 16 ms |
+  | From saving one file to its row in the list, file system caches warm | 1 second, the pause of GITBASE-013 included |
+  | First state after opening the solution | 5 seconds; the solution is usable before |
+  | Memory for a state of 100,000 changed files | 100 MB |
+
+- **GITBASE-022** (stage 1) — While a read has been running for more than one second, the Git Changes window shows the
+  thin progress line of the Solution Explorer search (THEMEDARK-121) along its top (decision; what the product shows is
+  open question 3).
+
+### Operations
+
+- **GITBASE-030** (stage 1) — **One at a time.** An operation is anything that changes the repository or contacts a
+  server: staging, committing, checkout, fetch and so on. One runs at a time. While it runs, the commands that would
+  start another are disabled (public documentation: history commands are disabled while a Git operation is running),
+  and an agent that runs one gets a result that says which operation is running. Staging and unstaging are the
+  exception: they are short, so further ones wait in order and none is lost (decision).
+- **GITBASE-031** (stage 1) — **Operations run in the background.** The window, the editor and all other features go on
+  working (AGENTS.md rule 24). An operation that takes longer than half a second shows the progress line of
+  GITBASE-022, and the status bar's text names it, with what Git reports about its progress, for example "Fetching from
+  origin: 45%" (decision).
+- **GITBASE-032** (stage 1) — **Cancel.** While an operation runs, `git.cancel-operation` stops it. The message bar
+  (GITBASE-034) holds a "Cancel" link from the moment the operation has run for two seconds (decision). Cancelling
+  leaves the repository in a state Git can go on from, and the state is read again afterwards:
+  - fetch, push, and the fetching part of pull: stopped; what had already arrived stays;
+  - commit: stopped while the user's hooks run; no commit is made, and the message stays in its box;
+  - an operation that is writing files of the working folder, such as checkout, cannot be cancelled; its link is not
+    shown.
+- **GITBASE-033** (stage 1) — **Closing the solution or Rustide** while an operation runs waits for it to end, for at
+  most five seconds, and then cancels it if it can be cancelled. If it is writing files, Rustide waits until it ends
+  (decision).
+- **GITBASE-034** (stage 1) — **The message bar.** Results and failures show in a bar between the title bar and the
+  branch box of the Git Changes window, pushing the rest down: a glyph at the left, the text, wrapped as needed, and a
+  close button at the right (public documentation: published screenshot; colors THEMEDARK-184). A failure has a warning
+  glyph, anything else an information glyph. A newer message replaces it. A success message closes by itself when the
+  next operation starts; a failure stays until it is closed or an operation succeeds (inferred).
+- **GITBASE-035** (stage 1) — **Failures.** The bar says in our own words what did not work, for example "Could not
+  push to origin.", followed by the first line of what Git said that names the reason, unchanged (AGENTS.md rule 15).
+  A "Details" link shows everything Git, the user's hooks and the server wrote, unchanged, in a scrollable window of
+  Rustide whose text can be selected and copied. Once Rustide has an Output window, the text goes to a "Git" section
+  there and the link opens it (decision; the product refers to its Output window, public documentation).
+- **GITBASE-036** (stage 1) — Passwords, tokens and the user name part in an address are replaced by "***" in every
+  text Rustide shows, logs or gives to agents, also in texts that come from Git (AGENTS.md rule 56; decision).
+- **GITBASE-037** (stage 1) — When Git reports that another Git program is using the repository (a lock), Rustide tries
+  again for up to two seconds, then shows Git's message. It never deletes a lock file (decision).
+
+### Credentials and identity
+
+- **GITBASE-040** (stage 4) — **Rustide never asks for, sees or stores a password, token or passphrase.** Git asks the
+  credential helper the user has set up, which shows its own window and keeps the secret in its own safe place, or the
+  SSH agent (public documentation). Rustide adds nothing of its own to that chain (decision).
+- **GITBASE-041** (stage 4) — When no helper can answer, Git would ask in a terminal. Rustide runs it so that it fails
+  instead of waiting for an answer nobody can give. The message bar shows Git's message and adds that a credential
+  helper, or an SSH key known to the agent, has to be set up for this server (decision).
+- **GITBASE-042** (stage 4) — A server's SSH host key that is not known yet counts the same: the operation fails with
+  the message of the SSH program. Rustide does not accept keys by itself (decision).
+- **GITBASE-043** (stage 1) — **Name and email.** Git refuses to commit when it does not know who the author is.
+  Rustide then shows a dialog with the two fields "User name" and "Email", a choice between "For all repositories" and
+  "For this repository only", the first being chosen, and the buttons "Save and Commit" and "Cancel". It writes Git's
+  own configuration (public documentation: these are Git's settings at both scopes; the dialog is a decision).
+- **GITBASE-044** (stage 1) — Commit signing, hooks, line ending rules and every other setting in the user's Git
+  configuration work as on the command line. When one of them needs a window of its own, such as a signing key's
+  passphrase, that program shows it (decision).
+
+### Unsaved documents
+
+- **GITBASE-050** (stage 1) — **Before an operation that reads files** (stage, commit all, stash): when open documents
+  that it covers have unsaved changes, Rustide shows the save prompt (EDITOR-121) with those documents. Save saves them
+  and goes on; Don't Save goes on with what is on disk; Cancel stops the operation (inferred, open question 2).
+- **GITBASE-051** (stage 2) — **Before an operation that can replace files** (undo changes, checkout, pull, merge,
+  rebase, reset, applying a stash, abort), the same prompt is shown for every document with unsaved changes in the
+  repository that the operation could change (inferred).
+- **GITBASE-052** (stage 2) — **Afterwards**, open documents show what is on disk: a document without unsaved changes
+  takes the new text, keeping its caret and scroll position as far as the text allows; one whose file is gone stays
+  open and counts as changed, so that its text can be saved again; one with unsaved changes keeps them, and the user is
+  asked which version to keep (inferred). This holds for changes made by any program, not only by Git. It belongs to
+  the editor and needs its own spec before stage 2 (open question 5).
+
+### Questions before losing work
+
+- **GITBASE-060** (stage 2) — **What asks first.** These show a question before anything happens (decision, except
+  where marked):
+
+  | Action | What the question names | Spec |
+  |---|---|---|
+  | Undo changes | the file, or the number of files; how many of them are new and will be deleted | GITCHANGES-062 |
+  | Amend a commit that is already on the server | the branch, and that others may have the old commit | GITCHANGES-074 |
+  | Delete a branch, local or on the server | the branch; the commits that are on no other branch | GITBRANCH-052 |
+  | Delete a tag | the tag | GITHISTORY-064 |
+  | Force push | the branch, the server, and the commits that will disappear from it | GITREMOTE-044 |
+  | Merge, rebase, revert and cherry-pick | both branches, or the commit (public documentation: the product asks before merge and revert) | GITBRANCH-060, GITHISTORY-060 |
+  | Rebase commits that are already on the server | as above, and that others may have them | GITBRANCH-062 |
+  | Reset a branch | the branch, the commit, the number of commits taken off it, and, for "Delete Changes", the number of changed files that will be lost (public documentation: the product asks) | GITHISTORY-061 |
+  | Abort a merge or rebase | that the conflicts already resolved are lost | GITCONFLICT-030 |
+  | Replace a conflicted file that was edited | the file | GITCONFLICT-022 |
+  | Delete a stash, or all | the stash, or their number | GITSTASH-024 |
+  | Check out a commit instead of a branch | that new commits will be on no branch (public documentation) | GITBRANCH-033 |
+
+- **GITBASE-061** (stage 2) — **How it looks.** A question is a modal dialog drawn by Rustide in the look of the save
+  prompt (EDITOR-121), in the active theme (GITBASE-064): a title, one or two sentences of our own, a list of the files
+  or commits concerned, at most 10 and then "and 12 more", and the buttons. The button that does it carries the
+  action's name, such as "Undo Changes" or "Delete", never "Yes". The button that does nothing is "Cancel". Cancel is
+  the default button when work would be lost for good, so Enter does not lose it; Esc and the close button cancel
+  (decision; the product uses Yes and No).
+- **GITBASE-062** (stage 2) — There is no "do not ask again" for these questions (decision).
+- **GITBASE-063** (stage 2) — What the question named is checked again when it is answered. If it has changed since,
+  for example because a file was edited or the branch moved, nothing happens and the question is shown again with the
+  new facts (decision).
+- **GITBASE-064** (stage 1) — **All dialogs follow the active theme.** Every dialog, question, list and control of the
+  Git feature is drawn by Rustide with theme tokens (AGENTS.md rule 23), its title bar included, and changes with the
+  theme. Some published screenshots show the product's questions as white system dialogs; only their labels and
+  behavior are taken from there, not their look (operator, 2026-12-18). The colors are those of THEMEDARK-185. The
+  light tooltips in the captures are the shell's shared tooltip (MAINWIN-042): Git takes its colors from that one
+  token, THEMEDARK-105, and has none of its own, so a dark tooltip would be one change for all of Rustide. The only
+  dialogs of the operating system are the pickers for opening and saving files and folders. Windows of other programs,
+  such as a credential helper, look as those programs draw them.
+
+### Not implemented yet
+
+- **GITBASE-070** (stage 1) — From stage 1 on, the Git Changes window, the status bar items and the Git menu show all
+  their controls in their places. Those whose command belongs to a later stage are marked in the not-implemented red
+  (NOTDONE-001 to NOTDONE-005) and turn normal when that stage arrives. A control that shows information as well as
+  running a command, such as the branch box, draws the information as usual and its arrow in the red (decision).
+- **GITBASE-071** (stage 1) — Controls that need a service Rustide does not have, such as a code hosting account or a
+  coding assistant, are not shown at all (decision).
+
+### Agents
+
+- **GITBASE-080** (stage 1) — Everything in these specs that a person can do has a command, which works headless and
+  through MCP, and everything a person can see can be read as state (AGENTS.md rules 22 and 61 to 63). Each spec lists
+  its commands and states. Commands that act on "the selected" row take the path, branch or commit as an argument too,
+  so that an agent needs no selection.
+- **GITBASE-081** (stage 1) — **State `git.repository`**, read whole: which state of GITBASE-004 holds; the
+  repository's name and top folder; the branch, or the commit when no branch is checked out; the branch it follows on
+  the server, or null; the numbers of outgoing and incoming commits; the operation in progress in the repository, such
+  as a merge (GITCONFLICT-001); the number of files in each section; whether a read is running and the number of the
+  state, which grows with each new one; the running operation with its progress and whether it can be cancelled; and
+  the message bar's text, kind and details. Server addresses are shown as GITBASE-036 says.
+- **GITBASE-082** (stage 1) — **An operation goes on after its command returns.** The command's result says that the
+  operation has started and gives its number. `git.repository` holds the number, kind and result (running, succeeded,
+  failed, cancelled) of the last 20 operations, so an agent can wait for the one it started and read why it failed
+  (decision).
+- **GITBASE-083** (stage 1) — After its operation has ended, an agent that reads the state sees its effect: the result
+  turns to succeeded only when the state read afterwards is in place (decision).
+- **GITBASE-084** (stage 2) — **An agent gets the same questions as a person** (GITBASE-060). The command's result says
+  that a question is open and the operation has not started. The question is read as state, with its text, its list and
+  its buttons, and answered by a command, as the save prompt is (`shell.save-prompt`, `window.answer-save-prompt`). A
+  command never takes an argument that skips the question. Rustide needs one such question for all features, not one
+  for Git (AGENTS.md rule 58; UNDOREDO-065 needs it too) (decision).
+- **GITBASE-085** (stage 1) — **Folders an agent may use.** The repository's top folder can lie above the solution's
+  folder. An agent can read the names and states of all changed files, as a person sees them. A command that names a
+  path outside the solution's folder and the folders passed on the command line is refused (AGENTS.md rule 63), and so
+  is one that names a folder containing such a changed file. Commands on the whole repository, such as Commit All,
+  checkout and pull, are allowed (decision, open question 4).
+- **GITBASE-086** (stage 1) — **Long lists** are long states
+  ([../shell/reading-long-state.md](../shell/reading-long-state.md), LONGSTATE-001): the changed files, branches,
+  stashes and commits.
+
+## What the access to Git has to be able to do
+
+Which program or library talks to Git is not chosen here. ADR 0005 holds the operator's decision about the installed
+Git program. This list is for checking a candidate; a number in brackets is the first stage that needs the line.
+
+1. (1) Find the repository of a folder, and its top folder and Git data folders, also for linked worktrees, submodules
+   and repositories with a separate Git folder.
+2. (1) Say which version of Git is installed, or that none is.
+3. (1) Read in one pass, as one consistent state: the branch or detached commit, a repository without any commit, the
+   followed server branch and the commits ahead and behind, and for every changed file its staged state, its unstaged
+   state, renames with the old name, new files one by one and not only their folder, conflicts with their kind, and
+   submodules.
+4. (1) Do that without taking locks, writing to the repository, contacting a server or asking anything, within the
+   targets of GITBASE-021 for 100,000 files, and stop quickly when the result is no longer needed.
+5. (1) Give paths exactly, whatever characters they hold: spaces, line breaks, non-Latin letters, characters that are
+   not valid text, and paths over 260 characters on Windows.
+6. (1) Respect the ignore rules at every level, attributes, line ending conversion, filters such as large file storage,
+   sparse checkouts and file name case settings, exactly as the user's command line does.
+7. (1) Stage and unstage single files, folders and everything, including new, deleted and renamed files, also before
+   the first commit, and for 100,000 paths in one go.
+8. (1) Commit what is staged, or everything, with a message of any text, with the user's identity, hooks, signing and
+   configuration, and return the new commit's id.
+9. (1) Read and write single configuration values, for all repositories and for this one.
+10. (1) Tell apart success, refusal, failure and cancellation, and hand over everything written by Git, hooks and
+    servers, unchanged.
+11. (1) Tell whether a merge, rebase, cherry-pick or revert is in progress, and at which step.
+12. (2) Amend the last commit, with or without a new message; say whether a commit is on a server branch.
+13. (2) Put files back to their staged or committed content.
+14. (2) Stop tracking a file without deleting it; say which rule ignores a path.
+15. (3) List local and server branches with their commit, followed branch and date, 10,000 of them within a second;
+    check out, create, rename and delete branches, locally and on a server; say which commits are on no other branch.
+16. (4) Fetch, pull (by merge or by rebase), push, push with tags, and push with force only if the server still has
+    what was last seen; for a named remote; with progress as numbers, and cancellable.
+17. (4) Use the user's credential helpers, SSH agent, proxies and certificates, and fail instead of waiting for input
+    in a terminal.
+18. (4) List, add, change and remove remotes.
+19. (4) Read the three versions of a conflicted file, take one side, mark it resolved, continue and abort.
+20. (5) Stash with or without new files, with or without keeping what is staged; list, show, apply, pop and delete
+    stashes; merge and rebase branches.
+21. (6) Read the history in parts, newest first, with parents, author, date, message, branch and tag names, from a
+    repository with a million commits, the first part within half a second; filter it by text, author and file; read
+    the files of a commit; revert, reset, cherry-pick, tag.
+22. (L1) Read a file's content as committed, as staged and at any commit, with the same conversions as a checkout.
+23. (L3) Say which lines of a text differ from the committed version, for unsaved text too.
+24. (L4) Say for each line of a file which commit changed it last, in parts, and cancellable.
+25. (1) Work the same on Windows, Linux and macOS, with an installed Git of the last five years.
+
+## Edge cases
+
+- **A repository without a commit**: the branch name shows, all files are new, and Commit All makes the first commit.
+- **The solution's folder is itself ignored** by the repository above it: the repository counts as not being there
+  (decision).
+- **The solution is closed** while a read runs: the read is dropped and the window shows its empty state.
+- **The repository's folder disappears**, for example with a removed drive: the state of GITBASE-004, "cannot be read".
+- **A repository from an unknown source** can name programs in its own configuration that Git runs, also while reading
+  its state. What Rustide reads by itself (GITBASE-011) must not start one that only
+  the repository's own configuration names, as far as Git allows to turn it off for a single run; a file monitor
+  (`core.fsmonitor`) set there to a program is the known case. Filters that Git needs to compare files correctly still
+  run. What the user starts, such as a commit with its hooks, runs as on the command line (decision).
+
+## Out of scope
+
+- Hosting services: accounts, pull requests, issues, their menus and links (GITBASE-071).
+- Coding assistants: generated messages and reviews.
+- Version control systems other than Git.
+
+## Open questions
+
+1. May an agent answer a question of GITBASE-060 itself, or must a person at the screen do it when one is there?
+   Default: an agent may, as with the save prompt; it has read the question before it answers.
+2. With unsaved changes in an open file, should Stage and Commit ask as GITBASE-050 says, or save without asking?
+   Default: ask. Please also try it in the product: change a file without saving, then press Commit All.
+3. Please capture the Git Changes window while a fetch or a push is running, best against a slow server.
+4. The repository can be larger than the solution's folder. May an agent commit, pull or switch branches there, which
+   touches files outside the solution's folder? Default: yes, but it cannot stage or undo single files outside.
+5. What happens to open files that another program changes is not specified anywhere yet. Every stage from 2 on needs
+   it (GITBASE-052).

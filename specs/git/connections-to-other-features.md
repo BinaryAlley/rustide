@@ -1,0 +1,154 @@
+# Git in other features
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-18
+Sources: operator-provided captures of the product (not kept in the repository), through the specs named below;
+https://learn.microsoft.com/en-us/visualstudio/version-control/git-browse-repository (page dated 2026-10-13: annotate,
+comparing); https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
+2026-10-15: the comparison's shortcuts);
+https://devblogs.microsoft.com/visualstudio/line-staging-interactive-staging/ (2022-02-17: marks in the editor);
+https://learn.microsoft.com/en-us/previous-versions/ms181372(v=vs.80) (an older version, for another version control
+system: what the padlock and the red check mark mean)
+
+## Summary
+
+Git shows up in places that belong to other features: glyphs in the Solution Explorer tree, marks beside changed lines
+in the editor, the comparison of two versions of a file, and the author of each line. This spec says what the Git
+feature provides there and what it needs from the other feature. Each part is a stage of its own, L1 to L4, built when
+the extension point it needs exists ([shared-behavior.md](shared-behavior.md), Stages). The Git menu is in
+[git-menu.md](git-menu.md), and the status bar in [status-bar.md](status-bar.md).
+
+## Requirements
+
+### How it connects
+
+- **GITLINK-001** (L1 to L4) — The Git feature knows the other features only through extension points, and they do not
+  know it: Solution Explorer takes glyphs, filters and menu rows from any provider, the editor margin takes marks from
+  any provider, and a comparison takes two texts with titles from anyone (AGENTS.md rules 57 and 60). Without the Git
+  feature they work as before and show nothing of Git (decision).
+- **GITLINK-002** (L1 to L4) — All of them follow the one state of GITBASE-010. None reads the repository for itself
+  (decision).
+
+### L1: comparing
+
+- **GITLINK-010** (L1) — **Compare with Unmodified** shows a file's last committed version and its present text side by
+  side in a document tab (public documentation). It is run from the Git Changes window (a double click, GITCHANGES-054,
+  or the context menu), the Git submenu of Solution Explorer and that of the editor (GITLINK-025).
+- **GITLINK-011** (L1) — The comparison itself, with its colors, its side-by-side and inline modes, its navigation (F8
+  and Shift+F8 for the next and previous difference, public documentation) and its margins, is a feature of the editor
+  and needs its own spec. It also serves SECTX-023, which compares any two files. This spec only says which texts Git
+  gives it:
+
+  | Opened from | Left | Right |
+  |---|---|---|
+  | a file in Changes | the staged version if there is one, else the committed one (inferred) | the present text, which can be edited |
+  | a file in Staged Changes | the committed version | the staged version, read-only (inferred) |
+  | Solution Explorer or the editor | the committed version | the present text |
+  | a file of a commit (GITHISTORY-050) | the version before the commit | the version of the commit |
+  | a file in conflict (GITCONFLICT-020) | the current or the common version | the incoming or the current one |
+  | a new file | empty | the present text |
+  | a deleted file | the committed version | empty |
+
+- **GITLINK-012** (L1) — The tab's title names the file and what is compared, for example "Customer.cs (last commit)"
+  (inferred). Choosing the same comparison again goes to its tab (inferred).
+- **GITLINK-013** (L1) — The present text is that of the open document, unsaved changes included, and the comparison
+  follows each edit; the comparing runs away from the UI thread (AGENTS.md rule 24; decision).
+- **GITLINK-014** (L1) — A file that is no text, or larger than the editor opens, is compared as a whole only: a line
+  says whether the two versions differ (decision).
+- **GITLINK-016** (L1) — **Compare with Current Branch** (GITBRANCH-011) opens a list of the files that differ between
+  two branches, as the tree of GITCHANGES-045, beside the comparison of the chosen one (public documentation).
+  **Compare Commits** is the same for two commits.
+- **GITLINK-018** (L1) — **Staging parts of a file**: pointing at a difference offers to stage it (public
+  documentation); unstaging and undoing just that difference are offered the same way (inferred). It needs the
+  comparison first and can come after it.
+- **GITLINK-019** (L1) — Automation: `git.compare-with-unmodified` (`path`), `git.compare-branches` and
+  `git.compare-commits` (the two names). What is compared and the differences are state of the comparison feature.
+
+### L2: Solution Explorer
+
+- **GITLINK-020** (L2) — **Status glyphs** fill the slot of SETREE-030, for files and for the folders, projects and the
+  solution above them:
+
+  | Glyph | Meaning | Source |
+  |---|---|---|
+  | blue padlock | known to Git and unchanged | capture for the glyph; meaning from an older version's documentation |
+  | red check mark | modified | the same |
+  | green plus | new | capture for the glyph; meaning inferred |
+  | red disc with a dark bar | ignored by Git | capture for the glyph; meaning inferred, open question 1 |
+
+  A renamed file shows the red check mark, a file in conflict a warning triangle (decision). This answers question 16
+  of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
+- **GITLINK-021** (L2) — **A node above files** shows the red check mark when anything under it is modified, new or
+  deleted, and the padlock otherwise; a project and the solution are judged by everything under them in the tree
+  (inferred, open question 1). A node that is no file or folder, such as Dependencies, has no glyph (inferred).
+- **GITLINK-022** (L2) — The glyphs come and change without moving any row, as the slot is always kept (SETREE-008).
+  Only visible rows ask for their glyph, so a solution of 111,000 rows scrolls as before (AGENTS.md rule 24; decision).
+  While the first state is being read the slots are empty.
+- **GITLINK-023** (L2) — The glyph's tooltip says the state in words, for example "Modified" (inferred). The rows of
+  `solution-explorer.tree` carry the state as `status` (AGENTS.md rule 61; decision).
+- **GITLINK-024** (L2) — **The pending changes filter** (SETOOL-011) shows only the files that have changes, with the
+  nodes above them (public documentation). It follows the state as files change, and the search works inside it
+  (inferred). The Solution Explorer feature offers the filter, and Git gives it the files.
+- **GITLINK-025** (L2) — **The "Git" submenu** of the Solution Explorer context menus (SECTX-018, SECTX-020 and
+  others), and of the editor's context menu (public documentation), holds for a file: Stage or Unstage, Undo Changes,
+  View History, Compare with Unmodified..., Blame (Annotate), Ignore and Untrack item (public documentation for View
+  History and Blame; the rest inferred, open question 2). For the solution, a project and a folder: Stage, Undo Changes
+  and View History for everything under them, and for the solution also Commit or Stash... (inferred). The rows are the
+  commands of GITCHANGES-090 with the node's path, and follow their stages.
+- **GITLINK-026** (L2) — A file renamed, moved or deleted in Solution Explorer is renamed, moved or deleted on disk as
+  ever. It is not staged by itself (GITCHANGES-066) (inferred).
+
+### L3: editor margin
+
+- **GITLINK-030** (L3) — **Marks for lines that differ from the last commit.** For files Git knows, the product shows
+  in the editor's margin and scroll bar which lines were added, changed or deleted since the last commit, and tells
+  saved from unsaved changes (public documentation). The marks of EDITOR-007 (striped, beside lines that were not being
+  edited) and EDITOR-008 (a hollow yellow box beside lines not saved yet) may be these marks (inferred, open question
+  3).
+- **GITLINK-031** (L3) — How these marks and those that compare with the last save (EDITOR-007) share one column is
+  decided in the editor's spec, when the open question there is answered. The Git feature gives the editor, for each
+  open file, the ranges of added, changed and deleted lines, each result with the version of the text it was computed
+  for (AGENTS.md rule 25) (decision).
+- **GITLINK-032** (L3) — The committed text is read once for each file and commit; the differences are worked out in
+  Rustide after each edit, away from the UI thread, so typing never waits (AGENTS.md rule 24; decision).
+- **GITLINK-033** (L3) — A click on a mark opens a small view in the text with the committed lines and a button to
+  stage the change (public documentation). It needs L1 and comes after it.
+- **GITLINK-034** (L3) — Files outside the repository, ignored files and files above the size the editor colors have no
+  marks (decision).
+
+### L4: annotate
+
+- **GITLINK-040** (L4) — **Blame (Annotate)** shows, left of the text, for each line its last commit: author, date and
+  a link to the commit (public documentation). Lines of the same commit that follow each other show it once (inferred).
+- **GITLINK-041** (L4) — It is run from the context menus of the Git Changes window (capture), Solution Explorer and
+  the editor (public documentation), and run again it goes away (inferred). It is disabled for a file without commits
+  and for one that is no text (public documentation).
+- **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (inferred). While the user types, the
+  notes move with their lines (AGENTS.md rule 25; decision).
+- **GITLINK-043** (L4) — A click on a note shows the commit's details (public documentation; GITHISTORY-050), from
+  stage 6 on; its tooltip is the whole message (inferred).
+- **GITLINK-044** (L4) — The notes appear in parts, from the visible lines on, and the work can be cancelled
+  (decision). They need an extension point for a margin with text in the editor.
+- **GITLINK-045** (L4) — Automation: `git.toggle-annotate` (`path`); the notes are a long state, `git.annotations`, for
+  the active document, one item for each line.
+
+## Edge cases
+
+- **The same file open twice**, for example in two tabs: both show the same marks.
+- **A branch is switched** with files open: glyphs, marks and notes are worked out again for the new commit, and the
+  old ones are dropped, not shown for the wrong text (GITBASE-015).
+- **A linked file from outside the repository**: no glyph and no marks.
+
+## Out of scope
+
+- The comparison's own look and commands (GITLINK-011), and the merge editor (GITCONFLICT-040).
+
+## Open questions
+
+1. Please capture Solution Explorer in a test repository with one changed, one new, one ignored and one staged file,
+   with their project expanded, and rest the pointer on each glyph to see its tooltip.
+2. Please capture the open Git submenu in the context menus of a file and of the solution in Solution Explorer, and of
+   the editor.
+3. Please capture the editor with one added, one changed and one deleted line in a file that has commits, before saving
+   and after.
+4. Please capture a file with Blame (Annotate) on, and a comparison opened by a double click in the Git Changes window.

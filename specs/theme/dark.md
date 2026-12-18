@@ -9,7 +9,8 @@ sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to TH
 2026-12-18, from operator-provided captures; search box states, search highlight and search options (THEMEDARK-114 to
 THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution; the
 Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captures; Undo and Redo (THEMEDARK-140 to
-THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures
+THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185)
+by an agent session, 2026-12-18, from operator-provided captures and published screenshots
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -357,6 +358,69 @@ menus.
   THEMEDARK-034 drawn thin, inferred); the Select All pointer blue #5DB9FF and its dots #D5D5D5; the rest in the neutral
   strokes of THEMEDARK-049.
 
+### Git
+
+The Git Changes window, the Git Repository window, the branch picker and the repository items of the status bar
+([../git/shared-behavior.md](../git/shared-behavior.md) lists the specs), from operator-provided captures. Fills and
+lines are single-color pixel runs and exact; text is the brightest sample. Values marked "published" are the most
+common pixels of published screenshots of the Dark theme. Where a requirement names several roles, each is its own
+token.
+
+- **THEMEDARK-160** — Boxes of the Git windows: border #6A6A75 of the message box, of the trees in the Git Changes and
+  Git Repository windows and of the filter boxes for branches; fill #333333 of the message box and the filter boxes;
+  the line inside the message box #6A6A75. The trees have no fill of their own (THEMEDARK-001).
+- **THEMEDARK-161** — Placeholder text in these boxes: #999999. Typed text: #FAFAFA (inferred).
+- **THEMEDARK-162** — Buttons with a label (Commit, New Branch): fill #3F3F46, border and divider #54545C, label and
+  arrow #F1F1F1. Disabled (published): fill #252526, border #3F3F42.
+- **THEMEDARK-163** — Branch box: fill #383838, border and divider #424242, name and arrow #FAFAFA. While its picker is
+  open: fill #3D3D3D.
+- **THEMEDARK-164** — Operation glyphs (Fetch, Pull, Push, Sync, "..."), plus and minus: #E2E2E2, on a highlighted row
+  #E6E6E6. Disabled: #4F4F4F (THEMEDARK-043).
+- **THEMEDARK-165** — Section names: #FAFAFA; their chevrons as THEMEDARK-015. Outgoing and incoming numbers, the link
+  under the branch box and its underline, and the text of an empty section: #D6D6D6.
+- **THEMEDARK-166** — Tree of changes: file names and letters #FAFAFA; folders, the repository row and deleted files
+  with the line through them #D6D6D6.
+- **THEMEDARK-167** — Tree row under the pointer: fill #3D3D3D, no border. Row with its context menu open: fill
+  #383838, no border (the value of THEMEDARK-122).
+- **THEMEDARK-168** — Header button under the pointer: fill #54545C, border #6A6A75, glyph #E9E9E9. Its tooltip is
+  THEMEDARK-105.
+- **THEMEDARK-169** — Amend check box, not ticked: outline #FAFAFA, 1 px, no fill; label #FAFAFA.
+- **THEMEDARK-170** — Line at the top of the Changes section in one capture: #83BEEB. What it means is open
+  (git-changes.md, question 6); no token is needed before that.
+- **THEMEDARK-171** — Repository glyph: lid #E1E1E1, body #B1B1B1, inside #2E2E2E. Commit and stash glyphs in menus:
+  #E4E4E4 and #B8B8B8, inside #3F3F3F.
+- **THEMEDARK-172** — Branch picker: fill #2E2E2E, border #424242, line above the list #3D3D3D; tab labels and branch
+  names #FAFAFA; a tab under the pointer #999999; line under the selected tab #999999; highlighted row fill #3D3D3D,
+  border #707070 (THEMEDARK-048).
+- **THEMEDARK-173** — Branch glyph: #E2E2E2 with darker parts #B8B8B8. Badge of a branch on the server: blue #51B4FF on
+  the tool window background, #5DB9FF on the menu fill. Badge of a branch that follows one on the server: green #7EE07E
+  (published; THEMEDARK-030).
+- **THEMEDARK-174** — Repository items of the status bar: glyphs #E7E7E7, values and triangles #FAFAFA, on
+  THEMEDARK-047.
+- **THEMEDARK-175** — Accent of the glyphs that stand for Git as a whole: red-orange, #EE3818 on the menu fill and
+  #E33111 on the tool window background.
+- **THEMEDARK-176** — Git Repository window: divider between its parts #3D3D3D; bands and the line above the column
+  headings #383838; column headings #D6D6D6; names of the bands #FAFAFA; tree: branches and folders #FAFAFA, the branch
+  name behind the repository #D6D6D6.
+- **THEMEDARK-177** — Link: #83BEEB. Link that cannot be used now: #808080. Line between two links: #D6D6D6.
+- **THEMEDARK-178** — Graph: first line and its rings #5CAAE5; the selected commit and its part of the line #FAFAFA.
+  The colors of further lines are not captured; published screenshots show violet, green and orange.
+- **THEMEDARK-179** — Label of a branch in the history: the color of its line as the fill, text and glyph #1F1F1F.
+- **THEMEDARK-180** — Commit row: message #FAFAFA; author, date and id #D6D6D6; arrow of an outgoing commit #E2E2E2;
+  selected row, focus not known, fill #383838.
+- **THEMEDARK-181** — Toolbar of this window: Refresh and arrows blue #51B4FF, other strokes #E2E2E2 and #B2B2B2,
+  disabled #4E4E4E; toggled buttons THEMEDARK-007; separators THEMEDARK-008.
+- **THEMEDARK-182** — Tab of a tool window among the documents, when active: lines above the tab and along the well
+  #7160E8 (THEMEDARK-003), fill #3D3D3D, label #FAFAFA in bold, pin and close #D6D6D6.
+- **THEMEDARK-183** — Filter History box: fill #383838, border #424242, text, magnifier and arrow #D6D6D6.
+- **THEMEDARK-184** — Message bar (published): fill #433519, text #FAFAFA (inferred), warning triangle #FFE39E,
+  information disc #60AFFF, link THEMEDARK-177.
+- **THEMEDARK-185** — Dialogs drawn by Rustide (published, from one dialog in the Dark theme): border #707070; title
+  bar #2E2E2E; body #242424 (as EDITOR-121); labels #FAFAFA; text box fill #333333, list box fill #383838, their
+  borders #6A6A75 (inferred from THEMEDARK-160); button fill #3D3D3D, label #FAFAFA; disabled button fill #333333,
+  border #3D3D3D, label #5C5C5C; default button as in EDITOR-121. The title bar is in the theme's color too, unlike the
+  light one of some captured system dialogs.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -371,6 +435,7 @@ menus.
 | Solution Explorer search, THEMEDARK-114 to THEMEDARK-122 | as listed | pixel runs for fills and lines, per-channel maximum for text, our own captures |
 | Home glyph, THEMEDARK-123 | as listed | pixel samples of the glyph, our own captures |
 | Undo and Redo, THEMEDARK-140, THEMEDARK-141 and THEMEDARK-144 | as listed | most common color of the fully covered glyph pixels, operator's captures |
+| Git, THEMEDARK-160 to THEMEDARK-185 | as listed | pixel runs for fills and lines, brightest sample for text, most common glyph pixels for icons, operator's captures; most common pixels of published screenshots where marked |
 
 ## Edge cases
 
