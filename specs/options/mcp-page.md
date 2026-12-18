@@ -94,7 +94,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Your Files | Rename and Move Files | "Agents may rename and move files, folders and projects, and take files out of a project. Nothing is deleted, but Rustide cannot undo it, and code that uses the old names may stop working." | `mcp.allow-rename-and-move-files` |
   | Git | Commit | "Agents may make, change and remove commits in your name. This includes merging, rebasing, resetting, pulling from a server, and deleting branches and tags on this computer. A removed commit is hard to get back." | `mcp.allow-commit` |
   | Git | Push | "Agents may send commits, branches and tags to a server, and replace or delete what is there. Other people can see it at once, and you may not be able to take it back." | `mcp.allow-push` |
-  | Programs | Open Solutions | "Agents may open solutions, projects and folders, also ones you have never seen. A solution decides what runs on this computer when it is opened, built or started. Switch this on only if you trust the folders your agents may use." | `mcp.allow-open-solutions` |
+  | Programs | Open Solutions | "Agents may open and close solutions, projects and folders, also ones you have never seen. A solution decides what runs on this computer when it is opened, built or started. Switch this on only if you trust the folders your agents may use." | `mcp.allow-open-solutions` |
   | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-programs` |
   | Rustide | Exit Rustide | "Agents may close Rustide while you are working in it. This also stops what is still running, such as a build." | `mcp.allow-exit-rustide` |
 
@@ -128,7 +128,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Rename and Move Files | "rename and move files and projects" |
   | Commit | "make, change and remove commits in your name" |
   | Push | "send your work to a server, where others see it, and delete what is there" |
-  | Open Solutions | "open solutions, which can run programs on this computer" |
+  | Open Solutions | "open and close solutions, which can run programs on this computer" |
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |
   | Exit Rustide | "close Rustide while you are working" |
   | Below the list | "Nothing is switched on until you choose OK in the Options window." |
