@@ -1,4 +1,5 @@
 using Rustide.Host.Evaluation;
+using Rustide.Host.Languages;
 using Rustide.Host.Protocol;
 
 namespace Rustide.Host;
@@ -16,6 +17,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     private readonly Lock _requestsLock = new();
     private readonly Dictionary<ulong, CancellationTokenSource> _cancellationByRequest = [];
     private readonly List<Task> _requestTasks = [];
+    private readonly LanguageWorkspace _workspace = new();
 
     /// <summary>
     /// Sends the ready notification, handles every line of the input, and returns once the input has ended and every
@@ -35,6 +37,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             remainingTasks = [.. _requestTasks];
         }
         await Task.WhenAll(remainingTasks).ConfigureAwait(false);
+        _workspace.Dispose();
     }
 
     /// <summary>Answers the request: one notification per project, then the response.</summary>
@@ -62,7 +65,27 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         switch (message)
         {
             case EvaluateProjectsRequest request:
-                StartRequest(request);
+                StartRequest(request.RequestId, cancellationToken => AnswerRequestAsync(request, cancellationToken));
+                break;
+            case OpenWorkspaceRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerOpenWorkspaceAsync(request, cancellationToken));
+                break;
+            case ClassifyRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerClassifyAsync(request, cancellationToken));
+                break;
+            case WorkspaceClosedNotification:
+                _workspace.CloseSolution();
+                break;
+            case DocumentOpenedNotification opened:
+                _workspace.OpenDocument(opened.Path, opened.Version, opened.Text);
+                break;
+            case DocumentChangedNotification changed when !_workspace.ChangeDocument(changed.Path, changed.Version, changed.Changes):
+                _diagnostics.WriteLine($"Ignored the changes to {changed.Path}: the document is not open, or the changes do not fit its text.");
+                break;
+            case DocumentChangedNotification:
+                break;
+            case DocumentClosedNotification closed:
+                _workspace.CloseDocument(closed.Path);
                 break;
             case CancelRequestNotification cancellation:
                 CancelRequest(cancellation.RequestId);
@@ -70,37 +93,57 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         }
     }
 
-    private void StartRequest(EvaluateProjectsRequest request)
+    private async Task AnswerOpenWorkspaceAsync(OpenWorkspaceRequest request, CancellationToken cancellationToken)
+    {
+        EvaluationCompletion completion = await _workspace.OpenSolutionAsync(request.SolutionPath, cancellationToken).ConfigureAwait(false);
+        output.Write(new OpenWorkspaceResponse(request.RequestId, completion));
+    }
+
+    private async Task AnswerClassifyAsync(ClassifyRequest request, CancellationToken cancellationToken)
+    {
+        ClassifyOutcome outcome;
+        try
+        {
+            outcome = await _workspace.ClassifyAsync(request.Path, request.Version, request.Start, request.End, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new ClassifyOutcome.Failed(exception.Message);
+        }
+        output.Write(new ClassifyResponse(request.RequestId, outcome));
+    }
+
+    private void StartRequest(ulong requestId, Func<CancellationToken, Task> answer)
     {
         lock (_requestsLock)
         {
-            if (_cancellationByRequest.ContainsKey(request.RequestId))
+            if (_cancellationByRequest.ContainsKey(requestId))
             {
-                _diagnostics.WriteLine($"Ignored request {request.RequestId}: a request with that id is still running.");
+                _diagnostics.WriteLine($"Ignored request {requestId}: a request with that id is still running.");
                 return;
             }
             CancellationTokenSource cancellation = new();
-            _cancellationByRequest.Add(request.RequestId, cancellation);
+            _cancellationByRequest.Add(requestId, cancellation);
             _requestTasks.RemoveAll(task => task.IsCompleted);
-            _requestTasks.Add(Task.Run(() => RunRequestAsync(request, cancellation)));
+            _requestTasks.Add(Task.Run(() => RunRequestAsync(requestId, answer, cancellation)));
         }
     }
 
-    private async Task RunRequestAsync(EvaluateProjectsRequest request, CancellationTokenSource cancellation)
+    private async Task RunRequestAsync(ulong requestId, Func<CancellationToken, Task> answer, CancellationTokenSource cancellation)
     {
         try
         {
-            await AnswerRequestAsync(request, cancellation.Token).ConfigureAwait(false);
+            await answer(cancellation.Token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
-            _diagnostics.WriteLine($"Request {request.RequestId} could not be answered: {exception}");
+            _diagnostics.WriteLine($"Request {requestId} could not be answered: {exception}");
         }
         finally
         {
             lock (_requestsLock)
             {
-                _cancellationByRequest.Remove(request.RequestId);
+                _cancellationByRequest.Remove(requestId);
                 cancellation.Dispose();
             }
         }

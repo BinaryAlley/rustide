@@ -1,13 +1,18 @@
-//! The session: the open solution, its projects as MSBuild evaluates them, and the language host that evaluates them.
+//! The session: the open solution, its projects as MSBuild evaluates them, and the language host that evaluates them and
+//! answers the language services' requests.
 
 mod error;
 mod file_kind;
 mod file_nesting;
+mod host_connection;
 mod host_launch_options;
 mod host_session;
+mod language_host_client;
+mod language_host_event;
 mod node_id;
 mod node_key;
 mod node_kind;
+mod pending_response;
 mod project_kind;
 mod project_tree_builder;
 mod sln_reader;
@@ -27,10 +32,14 @@ pub mod fixtures;
 
 pub use error::{TextFileError, WorkspaceError};
 pub use file_kind::FileKind;
+pub use host_connection::HostConnection;
 pub use host_launch_options::HostLaunchOptions;
+pub use language_host_client::LanguageHostClient;
+pub use language_host_event::LanguageHostEvent;
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};
+pub use pending_response::PendingResponse;
 pub use project_kind::ProjectKind;
 pub use solution_entry::SolutionEntry;
 pub use solution_file::SolutionFile;

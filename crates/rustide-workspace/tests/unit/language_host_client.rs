@@ -1,0 +1,778 @@
+//! Unit tests for [`LanguageHostClient`].
+
+use std::{env, thread};
+
+use rustide_host_protocol::{
+    ClassifyOutcome, ClassifyRequest, ClassifyResponse, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
+    EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION, Utf16Offset,
+    WorkspaceClosedNotification,
+};
+use rustide_text::{TextSnapshot, TextVersion};
+
+use crate::{LanguageHostClient, LanguageHostEvent, WorkspaceError, fixtures::FakeLanguageHost};
+
+#[test]
+fn open_workspace_when_no_host_is_running_should_start_one_on_another_thread() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let has_started_before_any_message = fake_host.try_next_start().is_some();
+
+    // Act
+    let _pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+
+    // Assert
+    let host = fake_host.next_start().expect("the first message starts a host");
+    assert!(!has_started_before_any_message, "the host is started only when a message must be sent");
+    assert_ne!(host.connecting_thread(), thread::current().id());
+}
+
+#[test]
+fn open_workspace_when_host_is_ready_should_send_the_solution_path_with_the_requests_identifier() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let solution_path = env::temp_dir().join("Sample.slnx");
+
+    // Act
+    let pending = client.open_workspace(&solution_path);
+
+    // Assert
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let message = host.receive().expect("the client sends the request");
+    assert_eq!(
+        message,
+        MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
+            request_id: pending.request_id(),
+            solution_path: solution_path.to_string_lossy().into_owned()
+        })
+    );
+}
+
+#[test]
+fn open_workspace_when_host_answers_should_resolve_with_its_response() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the request");
+    let response = OpenWorkspaceResponse { request_id: pending.request_id(), completion: EvaluationCompletion::Completed };
+    host.send(&MessageFromHost::OpenWorkspaceResponse(response.clone())).expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(pending);
+
+    // Assert
+    assert_eq!(result, Some(Ok(MessageFromHost::OpenWorkspaceResponse(response))));
+}
+
+#[test]
+fn request_when_called_should_send_the_message_made_with_the_identifier_it_returns() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let mut given_request_id = None;
+
+    // Act
+    let pending = client.request(|request_id| {
+        given_request_id = Some(request_id);
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+
+    // Assert
+    assert_eq!(given_request_id, Some(pending.request_id()));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let message = host.receive().expect("the client sends the request");
+    assert!(matches!(message, MessageToHost::ClassifyRequest(ClassifyRequest { request_id, .. }) if request_id == pending.request_id()), "sent: {message:?}");
+}
+
+#[test]
+fn request_when_called_twice_should_give_each_request_its_own_identifier() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let first = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+
+    // Act
+    let second = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+
+    // Assert
+    assert_ne!(first.request_id(), second.request_id());
+}
+
+#[test]
+fn request_when_responses_arrive_out_of_order_should_match_each_to_its_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let first = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(1),
+        })
+    });
+    let second = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(1),
+            end: Utf16Offset::new(2),
+        })
+    });
+    let first_response = ClassifyResponse { request_id: first.request_id(), outcome: ClassifyOutcome::Failed { message: "first".to_owned() } };
+    let second_response = ClassifyResponse { request_id: second.request_id(), outcome: ClassifyOutcome::Failed { message: "second".to_owned() } };
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the first request");
+    host.receive().expect("the client sends the second request");
+    host.send(&MessageFromHost::ClassifyResponse(second_response.clone())).expect("the client reads the host's messages");
+    host.send(&MessageFromHost::ClassifyResponse(first_response.clone())).expect("the client reads the host's messages");
+
+    // Act
+    let results = fake_host.wait_for(async { (first.await, second.await) });
+
+    // Assert
+    assert_eq!(results, Some((Ok(MessageFromHost::ClassifyResponse(first_response)), Ok(MessageFromHost::ClassifyResponse(second_response)))));
+}
+
+#[test]
+fn request_when_host_has_not_announced_itself_should_return_without_waiting_for_it() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let document_path = env::temp_dir().join("Shelf.cs");
+    let (returned_sender, returned) = async_channel::bounded(1);
+    let caller_client = client.clone();
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let _host = fake_host.next_start().expect("the first message starts a host");
+
+    // Act
+    thread::spawn(move || {
+        caller_client.open_document(&document_path, &TextSnapshot::new("class A { }", TextVersion::new(1)));
+        caller_client.change_document(
+            &document_path,
+            &TextSnapshot::new("class B { }", TextVersion::new(2)),
+            vec![DocumentChange { start: Utf16Offset::new(6), end: Utf16Offset::new(7), text: "B".to_owned() }],
+        );
+        let pending = caller_client.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id,
+                path: document_path.to_string_lossy().into_owned(),
+                version: 2,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(11),
+            })
+        });
+        caller_client.close_document(&document_path);
+        caller_client.close_workspace();
+        returned_sender.send_blocking(pending.request_id())
+    });
+
+    // Assert
+    let has_returned = fake_host.wait_for(returned.recv()).is_some_and(|received| received.is_ok());
+    assert!(has_returned, "no method waits for a host that has not announced itself");
+}
+
+#[test]
+fn change_document_when_called_after_open_should_write_every_message_in_the_order_given() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let solution_path = env::temp_dir().join("Sample.slnx");
+    let document_path = env::temp_dir().join("Shelf.cs");
+    let path = document_path.to_string_lossy().into_owned();
+    let first_change = DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "é".to_owned() };
+    let second_change = DocumentChange { start: Utf16Offset::new(1), end: Utf16Offset::new(2), text: "𝄞".to_owned() };
+    let opened = client.open_workspace(&solution_path);
+    client.open_document(&document_path, &TextSnapshot::new("a", TextVersion::new(1)));
+
+    // Act
+    client.change_document(&document_path, &TextSnapshot::new("éa", TextVersion::new(2)), vec![first_change.clone()]);
+    client.change_document(&document_path, &TextSnapshot::new("é𝄞", TextVersion::new(3)), vec![second_change.clone()]);
+    client.close_document(&document_path);
+    client.close_workspace();
+
+    // Assert
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive_until(|message| matches!(message, MessageToHost::WorkspaceClosedNotification(_))).expect("the client closes the workspace");
+    assert_eq!(
+        host.received(),
+        [
+            MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
+                request_id: opened.request_id(),
+                solution_path: solution_path.to_string_lossy().into_owned()
+            }),
+            MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: path.clone(), version: 1, text: "a".to_owned() }),
+            MessageToHost::DocumentChangedNotification(DocumentChangedNotification { path: path.clone(), version: 2, changes: vec![first_change] }),
+            MessageToHost::DocumentChangedNotification(DocumentChangedNotification { path: path.clone(), version: 3, changes: vec![second_change] }),
+            MessageToHost::DocumentClosedNotification(DocumentClosedNotification { path }),
+            MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {}),
+        ]
+    );
+}
+
+#[test]
+fn change_document_when_one_version_has_several_changes_should_send_them_together_in_order() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let document_path = env::temp_dir().join("Shelf.cs");
+    let path = document_path.to_string_lossy().into_owned();
+    client.open_document(&document_path, &TextSnapshot::new("ab𝄞cd", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client opens the document");
+    let changes = vec![
+        DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "é".to_owned() },
+        DocumentChange { start: Utf16Offset::new(2), end: Utf16Offset::new(4), text: String::new() },
+        DocumentChange { start: Utf16Offset::new(6), end: Utf16Offset::new(6), text: "!".to_owned() },
+    ];
+
+    // Act
+    client.change_document(&document_path, &TextSnapshot::new("éabcd!", TextVersion::new(2)), changes.clone());
+
+    // Assert
+    let message = host.receive().expect("the client sends the change");
+    assert_eq!(message, MessageToHost::DocumentChangedNotification(DocumentChangedNotification { path: path.clone(), version: 2, changes }));
+    assert_eq!(host.mirrored_document(&path), Some((2, "éabcd!".to_owned())));
+}
+
+#[test]
+fn change_document_when_document_is_not_open_should_send_nothing() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client opens the workspace");
+
+    // Act
+    client.change_document(
+        &env::temp_dir().join("Never opened.cs"),
+        &TextSnapshot::new("x", TextVersion::new(2)),
+        vec![DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "x".to_owned() }],
+    );
+    // The workspace's close is written after anything the change wrote, so it marks the end of what to look at.
+    client.close_workspace();
+
+    // Assert
+    let message = host.receive().expect("the client closes the workspace");
+    assert_eq!(message, MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {}));
+}
+
+#[test]
+fn open_document_when_document_is_already_open_should_replace_its_text() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let document_path = env::temp_dir().join("Shelf.cs");
+    let path = document_path.to_string_lossy().into_owned();
+    client.open_document(&document_path, &TextSnapshot::new("first", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client opens the document");
+
+    // Act
+    client.open_document(&document_path, &TextSnapshot::new("sécond", TextVersion::new(5)));
+
+    // Assert
+    host.receive().expect("the client sends the new text");
+    assert_eq!(host.mirrored_document(&path), Some((5, "sécond".to_owned())));
+}
+
+#[test]
+fn request_when_host_stops_before_answering_should_fail_with_host_failed() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the request");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(pending);
+
+    // Assert
+    assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. }))), "unexpected result: {result:?}");
+}
+
+#[test]
+fn request_when_host_fails_to_start_should_fail_and_send_stopped() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    fake_host.fail_next_starts(1);
+    let client = fake_host.client();
+    let events = client.events();
+    let pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+
+    // Act
+    let result = fake_host.wait_for(pending);
+
+    // Assert
+    assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. } | WorkspaceError::HostStartFailed { .. }))), "unexpected result: {result:?}");
+    assert!(matches!(fake_host.next_stop(&events), Some(LanguageHostEvent::Stopped { is_given_up: false, .. })));
+}
+
+#[test]
+fn events_when_host_announces_this_protocol_version_should_send_started() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let event = fake_host.wait_for(events.recv());
+
+    // Assert
+    assert_eq!(event, Some(Ok(LanguageHostEvent::Started)));
+}
+
+#[test]
+fn events_when_host_exits_should_send_stopped_without_giving_up() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client opens the workspace");
+    host.exit();
+
+    // Act
+    let event = fake_host.next_stop(&events);
+
+    // Assert
+    assert!(matches!(event, Some(LanguageHostEvent::Stopped { is_given_up: false, .. })), "unexpected event: {event:?}");
+}
+
+#[test]
+fn events_when_host_speaks_another_protocol_version_should_send_stopped_and_not_started() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    let other_version = PROTOCOL_VERSION.saturating_add(1);
+    host.send_bytes(format!("{{\"type\":\"hostReadyNotification\",\"body\":{{\"protocolVersion\":{other_version}}}}}\n").as_bytes())
+        .expect("the client reads the host's messages");
+
+    // Act
+    let event = fake_host.wait_for(events.recv());
+
+    // Assert
+    assert!(matches!(event, Some(Ok(LanguageHostEvent::Stopped { .. }))), "unexpected event: {event:?}");
+    let result = fake_host.wait_for(opened);
+    assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. }))), "unexpected result: {result:?}");
+}
+
+#[test]
+fn request_when_host_stopped_should_start_a_new_host_that_first_gets_the_workspace_and_the_latest_texts() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let solution_path = env::temp_dir().join("Sample.slnx");
+    let shelf_path = env::temp_dir().join("Shelf.cs");
+    let crate_path = env::temp_dir().join("Crate.cs");
+    let _opened = client.open_workspace(&solution_path);
+    client.open_document(&shelf_path, &TextSnapshot::new("class Shelf { }", TextVersion::new(1)));
+    client.change_document(
+        &shelf_path,
+        &TextSnapshot::new("class Shélf { }", TextVersion::new(2)),
+        vec![DocumentChange { start: Utf16Offset::new(8), end: Utf16Offset::new(9), text: "é".to_owned() }],
+    );
+    client.open_document(&crate_path, &TextSnapshot::new("class 𝄞 { }", TextVersion::new(7)));
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+    first_host
+        .receive_until(|message| matches!(message, MessageToHost::DocumentOpenedNotification(notification) if notification.version == 7))
+        .expect("the client opens both documents");
+    first_host.exit();
+    fake_host.next_stop(&events).expect("the client notices the stop");
+
+    // Act
+    let _pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: shelf_path.to_string_lossy().into_owned(),
+            version: 2,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(15),
+        })
+    });
+
+    // Assert
+    let mut second_host = fake_host.next_start().expect("the next message starts a new host");
+    second_host.send_ready().expect("the client reads the host's messages");
+    second_host.receive_until(|message| matches!(message, MessageToHost::ClassifyRequest(_))).expect("the client sends the request");
+    let received = second_host.received();
+    assert!(
+        matches!(received.first(), Some(MessageToHost::OpenWorkspaceRequest(request)) if request.solution_path == solution_path.to_string_lossy()),
+        "the workspace comes first: {received:?}"
+    );
+    assert!(matches!(received.last(), Some(MessageToHost::ClassifyRequest(_))), "the request comes after the replay: {received:?}");
+    assert_eq!(second_host.mirrored_document(&shelf_path.to_string_lossy()), Some((2, "class Shélf { }".to_owned())));
+    assert_eq!(second_host.mirrored_document(&crate_path.to_string_lossy()), Some((7, "class 𝄞 { }".to_owned())));
+    assert!(!received.iter().any(|message| matches!(message, MessageToHost::DocumentChangedNotification(_))), "nothing is sent twice: {received:?}");
+}
+
+#[test]
+fn change_document_when_it_starts_a_new_host_should_not_send_the_change_after_the_latest_text() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let document_path = env::temp_dir().join("Shelf.cs");
+    let path = document_path.to_string_lossy().into_owned();
+    client.open_document(&document_path, &TextSnapshot::new("aé", TextVersion::new(1)));
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+    first_host.receive().expect("the client opens the document");
+    first_host.exit();
+    fake_host.next_stop(&events).expect("the client notices the stop");
+
+    // Act
+    client.change_document(
+        &document_path,
+        &TextSnapshot::new("aé!", TextVersion::new(2)),
+        vec![DocumentChange { start: Utf16Offset::new(2), end: Utf16Offset::new(2), text: "!".to_owned() }],
+    );
+    // The document's close is written after anything the change wrote, so it marks the end of what to look at.
+    client.close_document(&document_path);
+
+    // Assert
+    let mut second_host = fake_host.next_start().expect("the change starts a new host");
+    second_host.send_ready().expect("the client reads the host's messages");
+    second_host.receive_until(|message| matches!(message, MessageToHost::DocumentClosedNotification(_))).expect("the client closes the document");
+    assert_eq!(
+        second_host.received(),
+        [
+            MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: path.clone(), version: 2, text: "aé!".to_owned() }),
+            MessageToHost::DocumentClosedNotification(DocumentClosedNotification { path }),
+        ]
+    );
+}
+
+#[test]
+fn close_document_when_host_restarts_later_should_not_send_the_closed_document_again() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let closed_path = env::temp_dir().join("Closed.cs");
+    let kept_path = env::temp_dir().join("Kept.cs");
+    client.open_document(&closed_path, &TextSnapshot::new("closed", TextVersion::new(1)));
+    client.open_document(&kept_path, &TextSnapshot::new("kept", TextVersion::new(1)));
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    client.close_document(&closed_path);
+
+    // Assert
+    first_host.receive_until(|message| matches!(message, MessageToHost::DocumentClosedNotification(_))).expect("the client closes the document");
+    first_host.exit();
+    fake_host.next_stop(&events).expect("the client notices the stop");
+    let _pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+    let mut second_host = fake_host.next_start().expect("the next message starts a new host");
+    second_host.send_ready().expect("the client reads the host's messages");
+    second_host.receive_until(|message| matches!(message, MessageToHost::ClassifyRequest(_))).expect("the client sends the request");
+    assert_eq!(second_host.mirrored_document(&closed_path.to_string_lossy()), None);
+    assert_eq!(second_host.mirrored_document(&kept_path.to_string_lossy()), Some((1, "kept".to_owned())));
+}
+
+#[test]
+fn close_workspace_when_host_restarts_later_should_not_open_the_workspace_again() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let _opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut first_host = fake_host.next_start().expect("the first message starts a host");
+    first_host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    client.close_workspace();
+
+    // Assert
+    first_host.receive_until(|message| matches!(message, MessageToHost::WorkspaceClosedNotification(_))).expect("the client closes the workspace");
+    first_host.exit();
+    fake_host.next_stop(&events).expect("the client notices the stop");
+    let _pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+    let mut second_host = fake_host.next_start().expect("the next message starts a new host");
+    second_host.send_ready().expect("the client reads the host's messages");
+    second_host.receive_until(|message| matches!(message, MessageToHost::ClassifyRequest(_))).expect("the client sends the request");
+    let received = second_host.received();
+    assert!(!received.iter().any(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))), "received: {received:?}");
+}
+
+#[test]
+fn events_when_host_stops_three_times_without_answering_should_say_the_client_gave_up_the_third_time() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let mut stops = Vec::new();
+
+    for _ in 0..3 {
+        let _pending = client.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(0),
+            })
+        });
+        let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
+        host.send_ready().expect("the client reads the host's messages");
+        host.receive().expect("the client sends the request");
+        host.exit();
+
+        // Act
+        stops.push(fake_host.next_stop(&events));
+    }
+
+    // Assert
+    let given_up: Vec<Option<bool>> = stops
+        .iter()
+        .map(|stop| match stop {
+            Some(LanguageHostEvent::Stopped { is_given_up, .. }) => Some(*is_given_up),
+            Some(LanguageHostEvent::Started) | None => None,
+        })
+        .collect();
+    assert_eq!(given_up, [Some(false), Some(false), Some(true)]);
+}
+
+#[test]
+fn request_when_client_gave_up_should_fail_at_once_without_starting_a_host() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    for _ in 0..3 {
+        let _pending = client.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(0),
+            })
+        });
+        let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
+        host.send_ready().expect("the client reads the host's messages");
+        host.receive().expect("the client sends the request");
+        host.exit();
+        fake_host.next_stop(&events).expect("the client notices the stop");
+    }
+
+    // Act
+    let result = fake_host.wait_for(client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    }));
+
+    // Assert
+    assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. }))), "unexpected result: {result:?}");
+    assert!(fake_host.try_next_start().is_none(), "a client that gave up starts no host");
+}
+
+#[test]
+fn events_when_host_answered_since_the_last_stops_should_not_give_up() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    for _ in 0..2 {
+        let _pending = client.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(0),
+            })
+        });
+        let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
+        host.send_ready().expect("the client reads the host's messages");
+        host.receive().expect("the client sends the request");
+        host.exit();
+        fake_host.next_stop(&events).expect("the client notices the stop");
+    }
+    let answered = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+    let mut answering_host = fake_host.next_start().expect("the next message starts a new host");
+    answering_host.send_ready().expect("the client reads the host's messages");
+    answering_host.receive().expect("the client sends the request");
+    answering_host
+        .send(&MessageFromHost::ClassifyResponse(ClassifyResponse { request_id: answered.request_id(), outcome: ClassifyOutcome::Cancelled }))
+        .expect("the client reads the host's messages");
+    fake_host.wait_for(answered).expect("the client resolves the answered request").expect("the host answered the request");
+    answering_host.exit();
+
+    // Act
+    let event = fake_host.next_stop(&events);
+
+    // Assert
+    assert!(matches!(event, Some(LanguageHostEvent::Stopped { is_given_up: false, .. })), "unexpected event: {event:?}");
+}
+
+#[test]
+fn open_workspace_when_client_gave_up_should_start_a_new_host() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let solution_path = env::temp_dir().join("Sample.slnx");
+    for _ in 0..3 {
+        let _pending = client.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(0),
+            })
+        });
+        let mut host = fake_host.next_start().expect("each message after a stop starts a new host");
+        host.send_ready().expect("the client reads the host's messages");
+        host.receive().expect("the client sends the request");
+        host.exit();
+        fake_host.next_stop(&events).expect("the client notices the stop");
+    }
+
+    // Act
+    let pending = client.open_workspace(&solution_path);
+
+    // Assert
+    let mut host = fake_host.next_start().expect("opening the workspace again starts a new host");
+    host.send_ready().expect("the client reads the host's messages");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)));
+    assert!(
+        matches!(&message, Some(MessageToHost::OpenWorkspaceRequest(request)) if request.request_id == pending.request_id() && request.solution_path == solution_path.to_string_lossy()),
+        "received: {message:?}"
+    );
+}
+
+#[test]
+fn drop_when_last_clone_is_dropped_should_stop_the_host() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let remaining_client = client.clone();
+    let opened = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client opens the workspace");
+    drop(client);
+    remaining_client.close_workspace();
+    host.receive().expect("a remaining clone still talks to the host");
+    drop(opened);
+
+    // Act
+    drop(remaining_client);
+
+    // Assert
+    assert!(host.wait_until_closed(), "the host is stopped when the last clone is dropped");
+}
+
+#[test]
+fn events_when_called_on_clones_should_share_the_events() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let clone = LanguageHostClient::clone(&client);
+    let _opened = clone.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let event = fake_host.wait_for(client.events().recv());
+
+    // Assert
+    assert_eq!(event, Some(Ok(LanguageHostEvent::Started)));
+}

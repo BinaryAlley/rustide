@@ -21,7 +21,17 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(EvaluateProjectsResponse))]
 [JsonSerializable(typeof(EvaluateProjectsRequest))]
 [JsonSerializable(typeof(CancelRequestNotification))]
+[JsonSerializable(typeof(OpenWorkspaceRequest))]
+[JsonSerializable(typeof(OpenWorkspaceResponse))]
+[JsonSerializable(typeof(WorkspaceClosedNotification))]
+[JsonSerializable(typeof(DocumentOpenedNotification))]
+[JsonSerializable(typeof(DocumentChangedNotification))]
+[JsonSerializable(typeof(DocumentClosedNotification))]
+[JsonSerializable(typeof(ClassifyRequest))]
+[JsonSerializable(typeof(ClassifyResponse))]
 // Both outcome kinds and completion kinds have a case named Failed; these give each one its own name in this context.
 [JsonSerializable(typeof(ProjectEvaluationOutcome.Failed), TypeInfoPropertyName = "ProjectEvaluationFailed")]
 [JsonSerializable(typeof(EvaluationCompletion.Failed), TypeInfoPropertyName = "EvaluationFailed")]
+[JsonSerializable(typeof(ClassifyOutcome.Failed), TypeInfoPropertyName = "ClassifyFailed")]
+[JsonSerializable(typeof(ClassifyOutcome.Cancelled), TypeInfoPropertyName = "ClassifyCancelled")]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;

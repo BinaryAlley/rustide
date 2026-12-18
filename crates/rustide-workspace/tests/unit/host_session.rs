@@ -12,7 +12,7 @@ fn request() -> EvaluateProjectsRequest {
 }
 
 /// The host's ready line.
-const READY: &str = "{\"type\":\"hostReadyNotification\",\"body\":{\"protocolVersion\":1}}\n";
+const READY: &str = "{\"type\":\"hostReadyNotification\",\"body\":{\"protocolVersion\":2}}\n";
 
 #[test]
 fn run_host_session_when_host_reports_projects_should_forward_them_and_send_the_request() {

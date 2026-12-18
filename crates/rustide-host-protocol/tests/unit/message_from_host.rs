@@ -1,6 +1,9 @@
 //! Unit tests for [`MessageFromHost`].
 
-use crate::{EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, MessageFromHost, RequestId};
+use crate::{
+    ClassifiedRange, ClassifyOutcome, ClassifyResponse, EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, MessageFromHost,
+    OpenWorkspaceResponse, RequestId, Utf16Offset,
+};
 
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
@@ -36,4 +39,54 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
 
     // Assert
     assert_eq!(round_tripped, message);
+}
+
+#[test]
+fn serialize_when_message_answers_a_workspace_or_classify_request_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let cases = [
+        (
+            MessageFromHost::OpenWorkspaceResponse(OpenWorkspaceResponse { request_id: RequestId::new(1), completion: EvaluationCompletion::Completed }),
+            r#"{"type":"openWorkspaceResponse","body":{"requestId":1,"completion":{"kind":"completed"}}}"#,
+        ),
+        (
+            MessageFromHost::ClassifyResponse(ClassifyResponse {
+                request_id: RequestId::new(2),
+                outcome: ClassifyOutcome::Classified {
+                    ranges: vec![ClassifiedRange { start: Utf16Offset::new(0), length: 5, classification: "keyword".to_owned() }],
+                },
+            }),
+            r#"{"type":"classifyResponse","body":{"requestId":2,"outcome":{"kind":"classified","ranges":[{"start":0,"length":5,"classification":"keyword"}]}}}"#,
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+    }
+}
+
+#[test]
+fn deserialize_when_given_each_serialized_answer_should_return_the_same_message() {
+    // Arrange
+    let messages = [
+        MessageFromHost::OpenWorkspaceResponse(OpenWorkspaceResponse {
+            request_id: RequestId::new(1),
+            completion: EvaluationCompletion::Failed { message: "é".to_owned() },
+        }),
+        MessageFromHost::ClassifyResponse(ClassifyResponse { request_id: RequestId::new(2), outcome: ClassifyOutcome::Failed { message: "m".to_owned() } }),
+    ];
+
+    for message in messages {
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Act
+        let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        assert_eq!(round_tripped, message);
+    }
 }

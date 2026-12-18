@@ -43,6 +43,22 @@ internal sealed class HostOutput
             .Select(envelope => Required(envelope.Body.Deserialize(ProtocolJsonContext.Default.EvaluateProjectsResponse))),
     ];
 
+    /// <summary>The classify responses written so far, in order.</summary>
+    public IReadOnlyList<ClassifyResponse> ClassifyResponses =>
+    [
+        .. Lines.Select(ParseEnvelope)
+            .Where(envelope => envelope.Type == "classifyResponse")
+            .Select(envelope => Required(envelope.Body.Deserialize(ProtocolJsonContext.Default.ClassifyResponse))),
+    ];
+
+    /// <summary>The open workspace responses written so far, in order.</summary>
+    public IReadOnlyList<OpenWorkspaceResponse> OpenWorkspaceResponses =>
+    [
+        .. Lines.Select(ParseEnvelope)
+            .Where(envelope => envelope.Type == "openWorkspaceResponse")
+            .Select(envelope => Required(envelope.Body.Deserialize(ProtocolJsonContext.Default.OpenWorkspaceResponse))),
+    ];
+
     /// <summary>Splits a line into its message type and body.</summary>
     public static (string Type, JsonNode Body) ParseEnvelope(string line)
     {

@@ -1,9 +1,8 @@
 //! The [`SolutionLoad`] type.
 
 use std::{
-    io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout},
+    process::Child,
     sync::Arc,
     thread,
 };
@@ -12,7 +11,7 @@ use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{EvaluateProjectsRequest, RequestId};
 
-use crate::{HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_session::run_host_session};
+use crate::{HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_session::run_host_session};
 
 /// A solution being loaded in the background: the solution file is read, then the language host evaluates its
 /// projects. Progress arrives as [`SolutionLoadEvent`] values. Dropping the load stops it and ends the host.
@@ -70,13 +69,13 @@ fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sen
         send(events, SolutionLoadEvent::Finished);
         return;
     }
-    let outcome = start_host(options, host).and_then(|(stdout, stdin)| {
+    let outcome = start_host(options, host).and_then(|connection| {
         let request = EvaluateProjectsRequest {
             request_id: RequestId::new(1),
             solution_folder,
             project_paths: project_paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
         };
-        run_host_session(BufReader::new(stdout), stdin, request, events)
+        run_host_session(connection.reader, connection.writer, request, events)
     });
     if let Some(mut child) = host.lock().take()
         && let Err(error) = child.kill()
@@ -86,26 +85,11 @@ fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sen
     send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
 }
 
-/// Starts the host, keeps its process in `host`, forwards its standard error to the log, and returns its standard
-/// output and input.
-fn start_host(options: &HostLaunchOptions, host: &Mutex<Option<Child>>) -> Result<(ChildStdout, ChildStdin), WorkspaceError> {
-    let mut child = options.command().spawn().map_err(|error| WorkspaceError::HostStartFailed {
-        reason: format!("{} {}: {error}", options.dotnet_path().display(), options.host_assembly_path().display()),
-    })?;
-    let streams = (child.stdout.take(), child.stdin.take(), child.stderr.take());
-    *host.lock() = Some(child);
-    let (Some(stdout), Some(stdin), Some(stderr)) = streams else {
-        return Err(WorkspaceError::HostStartFailed { reason: "the host's standard streams are not available".to_owned() });
-    };
-    let logged = thread::Builder::new().name("language host log".to_owned()).spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            tracing::debug!(target: "language_host", "{line}");
-        }
-    });
-    if let Err(error) = logged {
-        tracing::warn!(%error, "cannot read the language host's log");
-    }
-    Ok((stdout, stdin))
+/// Starts the host and keeps its process in `host`.
+fn start_host(options: &HostLaunchOptions, host: &Mutex<Option<Child>>) -> Result<HostConnection, WorkspaceError> {
+    let mut connection = options.spawn()?;
+    *host.lock() = connection.process.take();
+    Ok(connection)
 }
 
 /// Sends `event`, logging when nobody listens any more.

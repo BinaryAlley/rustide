@@ -26,6 +26,8 @@ internal static class MessageCodec
             HostReadyNotification => ("hostReadyNotification", (JsonTypeInfo)ProtocolJsonContext.Default.HostReadyNotification),
             ProjectEvaluatedNotification => ("projectEvaluatedNotification", ProtocolJsonContext.Default.ProjectEvaluatedNotification),
             EvaluateProjectsResponse => ("evaluateProjectsResponse", ProtocolJsonContext.Default.EvaluateProjectsResponse),
+            OpenWorkspaceResponse => ("openWorkspaceResponse", ProtocolJsonContext.Default.OpenWorkspaceResponse),
+            ClassifyResponse => ("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -55,13 +57,22 @@ internal static class MessageCodec
             {
                 "evaluateProjectsRequest" => body.Deserialize(ProtocolJsonContext.Default.EvaluateProjectsRequest),
                 "cancelRequestNotification" => body.Deserialize(ProtocolJsonContext.Default.CancelRequestNotification),
-                _ => throw new InvalidMessageException(
-                    $"unknown message type `{messageType}`, expected `evaluateProjectsRequest` or `cancelRequestNotification`"),
+                "openWorkspaceRequest" => body.Deserialize(ProtocolJsonContext.Default.OpenWorkspaceRequest),
+                "workspaceClosedNotification" => body.Deserialize(ProtocolJsonContext.Default.WorkspaceClosedNotification),
+                "documentOpenedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentOpenedNotification),
+                "documentChangedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentChangedNotification),
+                "documentClosedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentClosedNotification),
+                "classifyRequest" => body.Deserialize(ProtocolJsonContext.Default.ClassifyRequest),
+                _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
             if (message is EvaluateProjectsRequest { ProjectPaths: var projectPaths } && projectPaths.Any(projectPath => projectPath is null))
             {
                 throw new InvalidMessageException("the field `projectPaths` holds a null");
+            }
+            if (message is DocumentChangedNotification { Changes: var changes } && changes.Any(change => change is null))
+            {
+                throw new InvalidMessageException("the field `changes` holds a null");
             }
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }

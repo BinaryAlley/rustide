@@ -2,9 +2,13 @@
 
 use std::{
     env,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    thread,
 };
+
+use crate::{HostConnection, WorkspaceError};
 
 /// The environment variables a launched language host must not inherit: they would point it at another .NET or
 /// MSBuild than the one the solution's own folder chooses.
@@ -48,6 +52,32 @@ impl HostLaunchOptions {
     /// Returns the host's assembly.
     pub fn host_assembly_path(&self) -> &Path {
         &self.host_assembly_path
+    }
+
+    /// Starts the host, forwarding its standard error to the log, and returns the connection to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorkspaceError::HostStartFailed`] when the host cannot be started.
+    pub fn spawn(&self) -> Result<HostConnection, WorkspaceError> {
+        let mut process = self.command().spawn().map_err(|error| WorkspaceError::HostStartFailed {
+            reason: format!("{} {}: {error}", self.dotnet_path.display(), self.host_assembly_path.display()),
+        })?;
+        let (Some(stdout), Some(stdin), Some(stderr)) = (process.stdout.take(), process.stdin.take(), process.stderr.take()) else {
+            if let Err(error) = process.kill() {
+                tracing::debug!(%error, "the language host had already exited");
+            }
+            return Err(WorkspaceError::HostStartFailed { reason: "the host's standard streams are not available".to_owned() });
+        };
+        let logged = thread::Builder::new().name("language host log".to_owned()).spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                tracing::debug!(target: "language_host", "{line}");
+            }
+        });
+        if let Err(error) = logged {
+            tracing::warn!(%error, "cannot read the language host's log");
+        }
+        Ok(HostConnection { reader: Box::new(BufReader::new(stdout)), writer: Box::new(stdin), process: Some(process) })
     }
 
     /// Returns the command that starts the host, with its standard streams piped, ready to spawn.

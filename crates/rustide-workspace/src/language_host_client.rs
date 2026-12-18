@@ -1,0 +1,455 @@
+//! The [`LanguageHostClient`] type.
+
+use std::{
+    collections::{HashMap, HashSet},
+    io::{BufRead, Write},
+    path::{Path, PathBuf},
+    process::Child,
+    sync::Arc,
+    thread,
+};
+
+use async_channel::{Receiver, Sender};
+use parking_lot::Mutex;
+use rustide_host_protocol::{
+    CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, MessageFromHost,
+    MessageToHost, OpenWorkspaceRequest, PROTOCOL_VERSION, RequestId, WorkspaceClosedNotification, decode_message_from_host, encode_message_line,
+};
+use rustide_text::TextSnapshot;
+
+use crate::{HostConnection, HostLaunchOptions, LanguageHostEvent, PendingResponse, WorkspaceError, pending_response::ResponseSender};
+
+/// How many stops in a row, without a response in between, make the client give up starting the host.
+const STOPS_BEFORE_GIVING_UP: u32 = 3;
+
+/// The long-lived connection to the language host, shared by everything in the frontend that needs a language service.
+/// Clones share one host.
+///
+/// The host is started when the first message must be sent, on a background thread, never on the caller's; no method
+/// blocks. Messages are written in the order they are given. Requests are matched to their responses by
+/// [`RequestId`], so any number can be pending at once; dropping a [`PendingResponse`] before it is ready cancels its
+/// request at the host.
+///
+/// The client mirrors the open workspace and the open documents to the host: it keeps the solution path and each open
+/// document's latest text. When the host stops (it exits, its pipes break, or it breaks the protocol), every pending
+/// request fails with [`WorkspaceError::HostFailed`] and a [`LanguageHostEvent::Stopped`] is sent. The next message
+/// starts a new host, which first gets the workspace and every open document's latest text, so changes made before the
+/// restart are not sent twice. After three stops in a row without a single response from the host in between, the
+/// client gives up: messages are dropped and requests fail at once, until
+/// [`LanguageHostClient::open_workspace`] is called again. When the last clone is dropped, the host is stopped.
+#[derive(Debug, Clone)]
+pub struct LanguageHostClient {
+    /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
+    outgoing: Sender<Outgoing>,
+    /// What the client knows about the host, shared with its threads.
+    state: Arc<Mutex<ClientState>>,
+    /// Where the client's events arrive.
+    events: Receiver<LanguageHostEvent>,
+}
+
+/// What a [`LanguageHostClient`] knows about its host, shared between the client's clones and threads.
+#[derive(Debug)]
+struct ClientState {
+    /// The next request's identifier.
+    next_request_id: u64,
+    /// The requests waiting for their response.
+    pending: HashMap<RequestId, ResponseSender>,
+    /// The documents open in the frontend.
+    documents: HashSet<PathBuf>,
+    /// Whether the current host is running; `false` before the first start and after a stop.
+    is_running: bool,
+    /// The number of the current host's connection, counting starts.
+    connection: u64,
+    /// The host's process, while it runs.
+    process: Option<Child>,
+    /// The stops since the host last answered a request.
+    stops_without_response: u32,
+    /// Whether the client gave up starting the host.
+    is_given_up: bool,
+    /// Where the client's events go.
+    events: Sender<LanguageHostEvent>,
+}
+
+/// A message queued for the writer thread, with what it changes in the mirror of the workspace and the documents.
+#[derive(Debug)]
+enum Outgoing {
+    /// A message that changes nothing in the mirror.
+    Plain(MessageToHost),
+    /// A message that opens the solution at the path, or closes it.
+    Workspace(Option<PathBuf>, MessageToHost),
+    /// A message that gives a document's text, or closes it.
+    Document(PathBuf, Option<TextSnapshot>, MessageToHost),
+}
+
+impl Outgoing {
+    /// Returns the message to write.
+    const fn message(&self) -> &MessageToHost {
+        match self {
+            Self::Plain(message) | Self::Workspace(_, message) | Self::Document(_, _, message) => message,
+        }
+    }
+}
+
+/// The workspace and the documents as the host was told of them, in the order the messages were written.
+#[derive(Debug, Default)]
+struct Mirror {
+    /// The open solution.
+    workspace: Option<PathBuf>,
+    /// The open documents' latest text.
+    documents: HashMap<PathBuf, TextSnapshot>,
+}
+
+impl LanguageHostClient {
+    /// Creates a client that starts the language host as `options` describe.
+    pub fn start(options: HostLaunchOptions) -> Self {
+        Self::with_connection(move || options.spawn())
+    }
+
+    /// Creates a client that gets each new host from `connect`, which is called on the client's background thread.
+    pub fn with_connection(connect: impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + 'static) -> Self {
+        let (outgoing, queue) = async_channel::unbounded();
+        let (event_sender, events) = async_channel::unbounded();
+        let state = Arc::new(Mutex::new(ClientState {
+            next_request_id: 1,
+            pending: HashMap::new(),
+            documents: HashSet::new(),
+            is_running: false,
+            connection: 0,
+            process: None,
+            stops_without_response: 0,
+            is_given_up: false,
+            events: event_sender,
+        }));
+        let writer_state = Arc::clone(&state);
+        let spawned = thread::Builder::new().name("language host writer".to_owned()).spawn(move || write_messages(&queue, &writer_state, &connect));
+        if let Err(error) = spawned {
+            tracing::error!(%error, "cannot start the language host writer thread");
+        }
+        Self { outgoing, state, events }
+    }
+
+    /// Returns the receiver of the client's events. Clones of the receiver share the events: each is received once.
+    pub fn events(&self) -> Receiver<LanguageHostEvent> {
+        self.events.clone()
+    }
+
+    /// Asks the host to load the solution at `solution_path` for its language services, replacing any workspace opened
+    /// before; every new host gets it too. The response is an [`rustide_host_protocol::OpenWorkspaceResponse`].
+    pub fn open_workspace(&self, solution_path: &Path) -> PendingResponse {
+        {
+            let mut state = self.state.lock();
+            state.is_given_up = false;
+            state.stops_without_response = 0;
+        }
+        let path = solution_path.to_owned();
+        let solution_path = solution_path.to_string_lossy().into_owned();
+        self.send_request(|request_id| Outgoing::Workspace(Some(path), MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path })))
+    }
+
+    /// Tells the host the solution was closed, and forgets it.
+    pub fn close_workspace(&self) {
+        self.send(Outgoing::Workspace(None, MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {})));
+    }
+
+    /// Tells the host that the document whose file is at `path` is open with the text `snapshot`, and keeps it to send
+    /// to every new host. Opening an open document again replaces its text.
+    pub fn open_document(&self, path: &Path, snapshot: &TextSnapshot) {
+        self.state.lock().documents.insert(path.to_owned());
+        self.send(Outgoing::Document(path.to_owned(), Some(snapshot.clone()), MessageToHost::DocumentOpenedNotification(opened(path, snapshot))));
+    }
+
+    /// Tells the host that the open document at `path` changed into `snapshot` by `changes`, whose UTF-16 ranges refer to
+    /// the text last given for it, in order and not overlapping. Does nothing for a document that is not open.
+    pub fn change_document(&self, path: &Path, snapshot: &TextSnapshot, changes: Vec<DocumentChange>) {
+        if !self.state.lock().documents.contains(path) {
+            return;
+        }
+        let notification = DocumentChangedNotification { path: path.to_string_lossy().into_owned(), version: snapshot.version().get(), changes };
+        self.send(Outgoing::Document(path.to_owned(), Some(snapshot.clone()), MessageToHost::DocumentChangedNotification(notification)));
+    }
+
+    /// Tells the host that the document at `path` was closed, and forgets it.
+    pub fn close_document(&self, path: &Path) {
+        if self.state.lock().documents.remove(path) {
+            let notification = DocumentClosedNotification { path: path.to_string_lossy().into_owned() };
+            self.send(Outgoing::Document(path.to_owned(), None, MessageToHost::DocumentClosedNotification(notification)));
+        }
+    }
+
+    /// Sends the request `make` builds with a new identifier, and returns its pending response.
+    pub fn request(&self, make: impl FnOnce(RequestId) -> MessageToHost) -> PendingResponse {
+        self.send_request(|request_id| Outgoing::Plain(make(request_id)))
+    }
+
+    /// Sends the request `make` builds with a new identifier, and returns its pending response.
+    fn send_request(&self, make: impl FnOnce(RequestId) -> Outgoing) -> PendingResponse {
+        let (request_id, is_given_up) = {
+            let mut state = self.state.lock();
+            let request_id = RequestId::new(state.next_request_id);
+            state.next_request_id = state.next_request_id.saturating_add(1);
+            (request_id, state.is_given_up)
+        };
+        let outgoing = self.outgoing.downgrade();
+        let state = Arc::downgrade(&self.state);
+        let cancel = Box::new(move || {
+            let was_pending = state.upgrade().is_some_and(|state| state.lock().pending.remove(&request_id).is_some());
+            if was_pending && let Some(outgoing) = outgoing.upgrade() {
+                let cancellation = Outgoing::Plain(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id }));
+                if outgoing.try_send(cancellation).is_err() {
+                    tracing::debug!("a cancellation was dropped because the client is stopping");
+                }
+            }
+        });
+        let (pending, sender) = PendingResponse::new(request_id, cancel);
+        if is_given_up {
+            sender.fail(given_up());
+            return pending;
+        }
+        self.state.lock().pending.insert(request_id, sender);
+        self.send(make(request_id));
+        pending
+    }
+
+    /// Queues `message` for the writer thread.
+    fn send(&self, message: Outgoing) {
+        if self.outgoing.try_send(message).is_err() {
+            tracing::debug!("a message to the language host was dropped because the client is stopping");
+        }
+    }
+}
+
+/// The writer thread: writes each queued message to the host, starting a host first when none runs, until every clone
+/// of the client is dropped; then stops the host. It keeps the mirror in the order of the messages, so a new host gets
+/// the workspace and documents as they are at the message that starts it.
+fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, connect: &dyn Fn() -> Result<HostConnection, WorkspaceError>) {
+    let mut writer: Option<(u64, Box<dyn Write + Send>)> = None;
+    let mut mirror = Mirror::default();
+    while let Ok(outgoing) = queue.recv_blocking() {
+        match &outgoing {
+            Outgoing::Plain(_) => {}
+            Outgoing::Workspace(path, _) => mirror.workspace.clone_from(path),
+            Outgoing::Document(path, Some(snapshot), _) => {
+                mirror.documents.insert(path.clone(), snapshot.clone());
+            }
+            Outgoing::Document(path, None, _) => {
+                mirror.documents.remove(path);
+            }
+        }
+        let message = outgoing.message();
+        if state.lock().is_given_up {
+            fail_request(state, message, given_up);
+            continue;
+        }
+        let running = {
+            let current = state.lock();
+            current.is_running.then_some(current.connection)
+        };
+        if running.is_none() || writer.as_ref().map(|(connection, _)| *connection) != running {
+            writer = None;
+            match start_host(state, connect) {
+                Ok((connection, mut started)) => match replay(&mirror, &mut started, &outgoing) {
+                    Ok(()) => writer = Some((connection, started)),
+                    Err(error) => {
+                        stopped(state, connection, &error.to_string());
+                        fail_request(state, message, || error.clone());
+                        continue;
+                    }
+                },
+                Err(error) => {
+                    fail_request(state, message, || error.clone());
+                    continue;
+                }
+            }
+            // The replay gave the new host the document as this message leaves it.
+            if matches!(outgoing, Outgoing::Document(..)) {
+                continue;
+            }
+        }
+        let Some((connection, stream)) = writer.as_mut() else { continue };
+        if let Err(error) = write_message(stream, message) {
+            let connection = *connection;
+            writer = None;
+            stopped(state, connection, &error);
+            fail_request(state, message, || WorkspaceError::HostFailed { reason: error.clone() });
+        }
+    }
+    let process = state.lock().process.take();
+    if let Some(mut process) = process
+        && let Err(error) = process.kill()
+    {
+        tracing::debug!(%error, "the language host had already exited");
+    }
+}
+
+/// Starts a host with `connect` and its reader thread; returns the connection's number and where to write.
+fn start_host(
+    state: &Arc<Mutex<ClientState>>,
+    connect: &dyn Fn() -> Result<HostConnection, WorkspaceError>,
+) -> Result<(u64, Box<dyn Write + Send>), WorkspaceError> {
+    let connection = match connect() {
+        Ok(connection) => connection,
+        Err(error) => {
+            record_stop(&mut state.lock(), &error.to_string());
+            return Err(error);
+        }
+    };
+    let number = {
+        let mut current = state.lock();
+        current.connection = current.connection.saturating_add(1);
+        current.is_running = true;
+        current.process = connection.process;
+        current.connection
+    };
+    let reader_state = Arc::clone(state);
+    let reader = connection.reader;
+    let spawned = thread::Builder::new().name("language host reader".to_owned()).spawn(move || read_messages(reader, &reader_state, number));
+    if let Err(error) = spawned {
+        let reason = format!("cannot start the language host reader thread: {error}");
+        stopped(state, number, &reason);
+        return Err(WorkspaceError::HostFailed { reason });
+    }
+    Ok((number, connection.writer))
+}
+
+/// Sends the workspace and every open document of `mirror` to a new host on `writer`; the workspace is left to
+/// `trigger` when that is what opens it.
+fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoing) -> Result<(), WorkspaceError> {
+    let mut messages = Vec::new();
+    if let Some(workspace) = &mirror.workspace
+        && !matches!(trigger, Outgoing::Workspace(Some(_), _))
+    {
+        // The replayed request's answer has no listener: the client's own request for it was answered by an earlier host.
+        let request_id = RequestId::new(0);
+        messages.push(MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path: workspace.to_string_lossy().into_owned() }));
+    }
+    messages.extend(mirror.documents.iter().map(|(path, snapshot)| MessageToHost::DocumentOpenedNotification(opened(path, snapshot))));
+    for message in &messages {
+        write_message(writer, message).map_err(|reason| WorkspaceError::HostFailed { reason })?;
+    }
+    Ok(())
+}
+
+/// The reader thread of the connection `connection`: checks the host's ready notification, then hands each response to
+/// its request, until the host stops.
+fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>, connection: u64) {
+    match read_message(&mut reader) {
+        Ok(MessageFromHost::HostReadyNotification(ready)) if ready.protocol_version == PROTOCOL_VERSION => {
+            let events = state.lock().events.clone();
+            if events.try_send(LanguageHostEvent::Started).is_err() {
+                tracing::debug!("nobody listens to the language host's events");
+            }
+        }
+        Ok(MessageFromHost::HostReadyNotification(ready)) => {
+            stopped(state, connection, &format!("the host speaks protocol version {} instead of {PROTOCOL_VERSION}", ready.protocol_version));
+            return;
+        }
+        Ok(_) => {
+            stopped(state, connection, "the host did not start with its ready notification");
+            return;
+        }
+        Err(reason) => {
+            stopped(state, connection, &reason);
+            return;
+        }
+    }
+    loop {
+        let message = match read_message(&mut reader) {
+            Ok(message) => message,
+            Err(reason) => {
+                stopped(state, connection, &reason);
+                return;
+            }
+        };
+        let request_id = match &message {
+            MessageFromHost::EvaluateProjectsResponse(response) => response.request_id,
+            MessageFromHost::OpenWorkspaceResponse(response) => response.request_id,
+            MessageFromHost::ClassifyResponse(response) => response.request_id,
+            MessageFromHost::HostReadyNotification(_) | MessageFromHost::ProjectEvaluatedNotification(_) => continue,
+        };
+        let sender = {
+            let mut current = state.lock();
+            current.stops_without_response = 0;
+            current.pending.remove(&request_id)
+        };
+        if let Some(sender) = sender {
+            sender.succeed(message);
+        }
+    }
+}
+
+/// Reads the next message from the host, or says why there is none.
+fn read_message(reader: &mut Box<dyn BufRead + Send>) -> Result<MessageFromHost, String> {
+    let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(0) => Err("the host exited".to_owned()),
+        Ok(_) => decode_message_from_host(&line).map_err(|error| error.to_string()),
+        Err(error) => Err(format!("cannot read from the host: {error}")),
+    }
+}
+
+/// Writes `message` to the host.
+fn write_message(writer: &mut Box<dyn Write + Send>, message: &MessageToHost) -> Result<(), String> {
+    let line = encode_message_line(message).map_err(|error| error.to_string())?;
+    writer.write_all(line.as_bytes()).and_then(|()| writer.flush()).map_err(|error| format!("cannot write to the host: {error}"))
+}
+
+/// Takes the stop of the connection `connection` into account, unless it was already.
+fn stopped(state: &Mutex<ClientState>, connection: u64, reason: &str) {
+    let mut current = state.lock();
+    if current.connection != connection || !current.is_running {
+        return;
+    }
+    record_stop(&mut current, reason);
+}
+
+/// Marks the host stopped for `reason`: ends its process, fails every pending request and tells the listeners.
+fn record_stop(state: &mut ClientState, reason: &str) {
+    state.is_running = false;
+    if let Some(mut process) = state.process.take()
+        && let Err(error) = process.kill()
+    {
+        tracing::debug!(%error, "the language host had already exited");
+    }
+    state.stops_without_response = state.stops_without_response.saturating_add(1);
+    state.is_given_up = state.stops_without_response >= STOPS_BEFORE_GIVING_UP;
+    tracing::warn!(reason, is_given_up = state.is_given_up, "the language host stopped");
+    // The event goes first, so that whoever sees a request fail can already see why.
+    if state.events.try_send(LanguageHostEvent::Stopped { reason: reason.to_owned(), is_given_up: state.is_given_up }).is_err() {
+        tracing::debug!("nobody listens to the language host's events");
+    }
+    for (_, sender) in state.pending.drain() {
+        sender.fail(WorkspaceError::HostFailed { reason: reason.to_owned() });
+    }
+}
+
+/// Fails `message`'s pending response with `error`, if it is a request.
+fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl FnOnce() -> WorkspaceError) {
+    let request_id = match message {
+        MessageToHost::EvaluateProjectsRequest(request) => request.request_id,
+        MessageToHost::OpenWorkspaceRequest(request) => request.request_id,
+        MessageToHost::ClassifyRequest(request) => request.request_id,
+        MessageToHost::CancelRequestNotification(_)
+        | MessageToHost::DocumentOpenedNotification(_)
+        | MessageToHost::DocumentChangedNotification(_)
+        | MessageToHost::DocumentClosedNotification(_)
+        | MessageToHost::WorkspaceClosedNotification(_) => return,
+    };
+    let sender = state.lock().pending.remove(&request_id);
+    if let Some(sender) = sender {
+        sender.fail(error());
+    }
+}
+
+/// Returns the error of a request made after the client gave up.
+fn given_up() -> WorkspaceError {
+    WorkspaceError::HostFailed { reason: "the language host stopped too often and is no longer started".to_owned() }
+}
+
+/// Returns the notification that opens the document at `path` with the text `snapshot`.
+fn opened(path: &Path, snapshot: &TextSnapshot) -> DocumentOpenedNotification {
+    DocumentOpenedNotification { path: path.to_string_lossy().into_owned(), version: snapshot.version().get(), text: snapshot.to_text() }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/language_host_client.rs"]
+mod tests;

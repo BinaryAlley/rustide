@@ -4786,6 +4786,7 @@ name = "rustide-workspace"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "futures-channel",
  "parking_lot",
  "quick-xml",
  "rustide-host-protocol",
@@ -4793,6 +4794,7 @@ dependencies = [
  "rustide-testkit",
  "rustide-text",
  "rustide-workspace",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

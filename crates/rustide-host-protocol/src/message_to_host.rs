@@ -1,6 +1,9 @@
 //! The [`MessageToHost`] type.
 
-use crate::{CancelRequestNotification, EvaluateProjectsRequest};
+use crate::{
+    CancelRequestNotification, ClassifyRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
+    OpenWorkspaceRequest, WorkspaceClosedNotification,
+};
 
 /// Any message the frontend sends to the host.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -10,6 +13,18 @@ pub enum MessageToHost {
     EvaluateProjectsRequest(EvaluateProjectsRequest),
     /// See [`CancelRequestNotification`].
     CancelRequestNotification(CancelRequestNotification),
+    /// See [`OpenWorkspaceRequest`].
+    OpenWorkspaceRequest(OpenWorkspaceRequest),
+    /// See [`DocumentOpenedNotification`].
+    DocumentOpenedNotification(DocumentOpenedNotification),
+    /// See [`DocumentChangedNotification`].
+    DocumentChangedNotification(DocumentChangedNotification),
+    /// See [`DocumentClosedNotification`].
+    DocumentClosedNotification(DocumentClosedNotification),
+    /// See [`WorkspaceClosedNotification`].
+    WorkspaceClosedNotification(WorkspaceClosedNotification),
+    /// See [`ClassifyRequest`].
+    ClassifyRequest(ClassifyRequest),
 }
 
 #[cfg(test)]

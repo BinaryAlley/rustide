@@ -24,7 +24,10 @@ pub(crate) fn run_host_session(
         MessageFromHost::HostReadyNotification(ready) => {
             return Err(host_failed(&format!("the host speaks protocol version {} instead of {PROTOCOL_VERSION}", ready.protocol_version)));
         }
-        MessageFromHost::ProjectEvaluatedNotification(_) | MessageFromHost::EvaluateProjectsResponse(_) => {
+        MessageFromHost::ProjectEvaluatedNotification(_)
+        | MessageFromHost::EvaluateProjectsResponse(_)
+        | MessageFromHost::OpenWorkspaceResponse(_)
+        | MessageFromHost::ClassifyResponse(_) => {
             return Err(host_failed("the host did not start with its ready notification"));
         }
     }
@@ -47,7 +50,9 @@ pub(crate) fn run_host_session(
             }
             other @ (MessageFromHost::HostReadyNotification(_)
             | MessageFromHost::ProjectEvaluatedNotification(_)
-            | MessageFromHost::EvaluateProjectsResponse(_)) => {
+            | MessageFromHost::EvaluateProjectsResponse(_)
+            | MessageFromHost::OpenWorkspaceResponse(_)
+            | MessageFromHost::ClassifyResponse(_)) => {
                 tracing::warn!(?other, "ignored a host message for another request");
             }
         }

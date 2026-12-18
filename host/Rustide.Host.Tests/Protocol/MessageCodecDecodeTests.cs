@@ -60,10 +60,111 @@ public sealed class MessageCodecDecodeTests
         Assert.Equal(["é𝄞"], request.ProjectPaths);
     }
 
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsOpenWorkspaceRequest_ShouldReturnTheRequest()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"openWorkspaceRequest","body":{"requestId":4,"solutionPath":"C:/Solutions/Sample/Sample.sln"}}""");
+
+        // Assert
+        Assert.Equal(new OpenWorkspaceRequest(4, "C:/Solutions/Sample/Sample.sln"), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsWorkspaceClosedNotification_ShouldReturnTheNotification()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost("""{"type":"workspaceClosedNotification","body":{}}""");
+
+        // Assert
+        Assert.Equal(new WorkspaceClosedNotification(), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsDocumentOpenedNotification_ShouldReturnTheNotification()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"documentOpenedNotification","body":{"path":"C:/Sample/Program.cs","version":1,"text":"class A;\né𝄞"}}""");
+
+        // Assert
+        Assert.Equal(new DocumentOpenedNotification("C:/Sample/Program.cs", 1, "class A;\né𝄞"), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsDocumentChangedNotification_ShouldReturnTheChangesInOrder()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"documentChangedNotification","body":{"path":"C:/Sample/Program.cs","version":2,"changes":[{"start":0,"end":5,"text":"struct"},{"start":7,"end":7,"text":""}]}}""");
+
+        // Assert
+        DocumentChangedNotification notification = Assert.IsType<DocumentChangedNotification>(message);
+        Assert.Equal("C:/Sample/Program.cs", notification.Path);
+        Assert.Equal(2UL, notification.Version);
+        Assert.Equal([new DocumentChange(0, 5, "struct"), new DocumentChange(7, 7, "")], notification.Changes);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenDocumentChangedNotificationHasNoChanges_ShouldReturnAnEmptyList()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"documentChangedNotification","body":{"path":"C:/Sample/Program.cs","version":3,"changes":[]}}""");
+
+        // Assert
+        Assert.Empty(Assert.IsType<DocumentChangedNotification>(message).Changes);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsDocumentClosedNotification_ShouldReturnTheNotification()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost("""{"type":"documentClosedNotification","body":{"path":"C:/Sample/Program.cs"}}""");
+
+        // Assert
+        Assert.Equal(new DocumentClosedNotification("C:/Sample/Program.cs"), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsClassifyRequest_ShouldReturnTheRequest()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"classifyRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"start":10,"end":120}}""");
+
+        // Assert
+        Assert.Equal(new ClassifyRequest(6, "C:/Sample/Program.cs", 3, 10, 120), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenVersionsAndOffsetsAreAtTheirLargest_ShouldReturnThem()
+    {
+        // Act
+        IMessageToHost classify = MessageCodec.DecodeMessageToHost(
+            """{"type":"classifyRequest","body":{"start":4294967295,"end":4294967295,"version":18446744073709551615,"path":"é𝄞","requestId":18446744073709551615}}""");
+        IMessageToHost change = MessageCodec.DecodeMessageToHost(
+            """{"body":{"changes":[{"text":"é𝄞","end":4294967295,"start":4294967295}],"version":18446744073709551615,"path":"p"},"type":"documentChangedNotification"}""");
+
+        // Assert
+        Assert.Equal(new ClassifyRequest(ulong.MaxValue, "é𝄞", ulong.MaxValue, uint.MaxValue, uint.MaxValue), classify);
+        DocumentChangedNotification notification = Assert.IsType<DocumentChangedNotification>(change);
+        Assert.Equal(ulong.MaxValue, notification.Version);
+        Assert.Equal([new DocumentChange(uint.MaxValue, uint.MaxValue, "é𝄞")], notification.Changes);
+    }
+
     [Theory]
     [InlineData("on the envelope", """{"type":"cancelRequestNotification","body":{"requestId":2},"extra":1}""")]
     [InlineData("on a cancellation", """{"type":"cancelRequestNotification","body":{"requestId":9,"extra":1}}""")]
     [InlineData("on a request", """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionFolder":"C:/","projectPaths":[],"extra":1}}""")]
+    [InlineData("on an open workspace request", """{"type":"openWorkspaceRequest","body":{"requestId":3,"solutionPath":"C:/a.sln","extra":1}}""")]
+    [InlineData("on a workspace closed notification", """{"type":"workspaceClosedNotification","body":{"extra":1}}""")]
+    [InlineData("on a document opened notification", """{"type":"documentOpenedNotification","body":{"path":"p","version":1,"text":"","extra":1}}""")]
+    [InlineData("on a document changed notification", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[],"extra":1}}""")]
+    [InlineData("on a document change", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0,"text":"","extra":1}]}}""")]
+    [InlineData("on a document closed notification", """{"type":"documentClosedNotification","body":{"path":"p","extra":1}}""")]
+    [InlineData("on a classify request", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":0,"extra":1}}""")]
     public void DecodeMessageToHost_WhenLineHasAnUnknownField_ShouldThrowNamingTheField(string place, string line)
     {
         // Act
@@ -101,6 +202,31 @@ public sealed class MessageCodecDecodeTests
     [InlineData("truncated", """{"type":"cancelRequestNotification","body":{"requ""")]
     [InlineData("NUL character", "\0")]
     [InlineData("byte-order mark", "\uFEFF{}")]
+    [InlineData("classify response, a message from the host", """{"type":"classifyResponse","body":{"requestId":1,"outcome":{"kind":"cancelled"}}}""")]
+    [InlineData("open workspace response, a message from the host", """{"type":"openWorkspaceResponse","body":{"requestId":1,"completion":{"kind":"completed"}}}""")]
+    [InlineData("workspace closed with a null body", """{"type":"workspaceClosedNotification","body":null}""")]
+    [InlineData("workspace closed with a body that is not an object", """{"type":"workspaceClosedNotification","body":[]}""")]
+    [InlineData("open workspace without its path", """{"type":"openWorkspaceRequest","body":{"requestId":1}}""")]
+    [InlineData("open workspace with a null path", """{"type":"openWorkspaceRequest","body":{"requestId":1,"solutionPath":null}}""")]
+    [InlineData("document opened without its text", """{"type":"documentOpenedNotification","body":{"path":"p","version":1}}""")]
+    [InlineData("document opened with a null text", """{"type":"documentOpenedNotification","body":{"path":"p","version":1,"text":null}}""")]
+    [InlineData("document opened with a negative version", """{"type":"documentOpenedNotification","body":{"path":"p","version":-1,"text":""}}""")]
+    [InlineData("document opened with a version too large", """{"type":"documentOpenedNotification","body":{"path":"p","version":18446744073709551616,"text":""}}""")]
+    [InlineData("document changed with null changes", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":null}}""")]
+    [InlineData("document changed with changes that are not a list", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":{}}}""")]
+    [InlineData("document changed with a null change", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[null]}}""")]
+    [InlineData("document changed with a null change after a valid one", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0,"text":""},null]}}""")]
+    [InlineData("document change without its text", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0}]}}""")]
+    [InlineData("document change with a null text", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0,"text":null}]}}""")]
+    [InlineData("document change with an offset too large", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":4294967296,"end":0,"text":""}]}}""")]
+    [InlineData("document change with a negative offset", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":-1,"text":""}]}}""")]
+    [InlineData("document closed without its path", """{"type":"documentClosedNotification","body":{}}""")]
+    [InlineData("classify without its end", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0}}""")]
+    [InlineData("classify with a null path", """{"type":"classifyRequest","body":{"requestId":1,"path":null,"version":1,"start":0,"end":0}}""")]
+    [InlineData("classify with an offset too large", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":4294967296}}""")]
+    [InlineData("classify with a fractional offset", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0.5,"end":1}}""")]
+    [InlineData("classify with an offset as text", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":"0","end":1}}""")]
+    [InlineData("classify with a field in another letter case", """{"type":"classifyRequest","body":{"requestId":1,"Path":"p","version":1,"start":0,"end":1}}""")]
     [InlineData("two messages on one line", """{"type":"cancelRequestNotification","body":{"requestId":1}}{"type":"cancelRequestNotification","body":{"requestId":1}}""")]
     public void DecodeMessageToHost_WhenLineIsNotAMessageToTheHost_ShouldThrowInvalidMessage(string kind, string line)
     {

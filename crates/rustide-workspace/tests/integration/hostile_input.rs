@@ -1,8 +1,10 @@
-//! Hostile-input tests for [`rustide_workspace::SolutionFile`]: solution files that no well-behaved tool writes.
+//! Hostile-input tests for [`rustide_workspace::SolutionFile`] and [`rustide_workspace::LanguageHostClient`]: solution files and host
+//! output that no well-behaved tool writes.
 
 use std::{fmt::Write, fs, path::Path};
 
-use rustide_workspace::SolutionFile;
+use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
+use rustide_workspace::{LanguageHostEvent, SolutionFile, WorkspaceError, fixtures::FakeLanguageHost};
 
 #[test]
 fn parse_when_slnx_is_hostile_should_return_an_error_or_a_defined_result_without_panicking() {
@@ -82,4 +84,147 @@ fn read_when_bytes_are_not_utf8_should_read_them_lossily() {
     // Assert
     let solution = result.expect("invalid UTF-8 is replaced, not rejected");
     assert_eq!(solution.project_paths().len(), 1);
+}
+
+#[test]
+fn request_when_host_output_breaks_the_protocol_should_fail_with_host_failed_and_send_stopped() {
+    // Arrange
+    let ready = format!("{{\"type\":\"hostReadyNotification\",\"body\":{{\"protocolVersion\":{PROTOCOL_VERSION}}}}}\n");
+    let cases: [(&str, Vec<u8>); 6] = [
+        (
+            "a response before the ready notification",
+            b"{\"type\":\"classifyResponse\",\"body\":{\"requestId\":1,\"outcome\":{\"kind\":\"cancelled\"}}}\n".to_vec(),
+        ),
+        ("a line that is not JSON", format!("{ready}not json\n").into_bytes()),
+        (
+            "a message with an unknown field",
+            format!("{ready}{{\"type\":\"classifyResponse\",\"body\":{{\"requestId\":1,\"outcome\":{{\"kind\":\"cancelled\"}},\"extra\":1}}}}\n").into_bytes(),
+        ),
+        ("a message of an unknown type", format!("{ready}{{\"type\":\"guessedNotification\",\"body\":{{}}}}\n").into_bytes()),
+        ("bytes that are not UTF-8", [ready.as_bytes(), &[0xFF, 0xFE, 0x00, b'\n']].concat()),
+        ("a NUL character", format!("{ready}\0\n").into_bytes()),
+    ];
+
+    for (case, output) in cases {
+        let fake_host = FakeLanguageHost::default();
+        let client = fake_host.client();
+        let events = client.events();
+        let pending = client.request(|request_id| {
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(0),
+            })
+        });
+        let mut host = fake_host.next_start().expect("the first message starts a host");
+        host.send_bytes(&output).expect("the client reads the host's output");
+
+        // Act
+        let result = fake_host.wait_for(pending);
+
+        // Assert
+        assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. }))), "case: {case}, unexpected result: {result:?}");
+        assert!(matches!(fake_host.next_stop(&events), Some(LanguageHostEvent::Stopped { .. })), "case: {case}");
+        drop(host);
+    }
+}
+
+#[test]
+fn request_when_host_exits_in_the_middle_of_a_message_should_fail_with_host_failed_and_send_stopped() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(0),
+        })
+    });
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the request");
+    host.send_bytes(b"{\"type\":\"classifyRes").expect("the client reads the host's output");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(pending);
+
+    // Assert
+    assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. }))), "unexpected result: {result:?}");
+    assert!(matches!(fake_host.next_stop(&events), Some(LanguageHostEvent::Stopped { .. })));
+}
+
+#[test]
+fn request_when_a_cancelled_request_is_answered_late_should_still_match_later_responses() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let cancelled = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(1),
+        })
+    });
+    let cancelled_request_id = cancelled.request_id();
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the request");
+    drop(cancelled);
+    host.receive().expect("the client cancels the request");
+    let later = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 2,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(1),
+        })
+    });
+    host.receive().expect("the client sends the later request");
+    let later_response = ClassifyResponse { request_id: later.request_id(), outcome: ClassifyOutcome::Failed { message: "later".to_owned() } };
+    host.send(&MessageFromHost::ClassifyResponse(ClassifyResponse { request_id: cancelled_request_id, outcome: ClassifyOutcome::Cancelled }))
+        .expect("the client reads the host's messages");
+    host.send(&MessageFromHost::ClassifyResponse(later_response.clone())).expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(later);
+
+    // Assert
+    assert_eq!(result, Some(Ok(MessageFromHost::ClassifyResponse(later_response))));
+}
+
+#[test]
+fn request_when_response_carries_a_one_megabyte_message_should_resolve_with_it() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let pending = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(1),
+        })
+    });
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the request");
+    let response = ClassifyResponse { request_id: pending.request_id(), outcome: ClassifyOutcome::Failed { message: "é".repeat(524_288) } };
+    host.send(&MessageFromHost::ClassifyResponse(response.clone())).expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(pending);
+
+    // Assert
+    assert_eq!(result, Some(Ok(MessageFromHost::ClassifyResponse(response))));
 }

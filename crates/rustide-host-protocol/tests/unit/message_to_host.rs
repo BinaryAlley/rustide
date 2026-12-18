@@ -1,6 +1,9 @@
 //! Unit tests for [`MessageToHost`].
 
-use crate::{CancelRequestNotification, EvaluateProjectsRequest, MessageToHost, RequestId};
+use crate::{
+    CancelRequestNotification, ClassifyRequest, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
+    EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest, RequestId, Utf16Offset, WorkspaceClosedNotification,
+};
 
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
@@ -39,4 +42,93 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
 
     // Assert
     assert_eq!(round_tripped, message);
+}
+
+#[test]
+fn serialize_when_message_is_about_the_workspace_or_a_document_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let cases = [
+        (
+            MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id: RequestId::new(1), solution_path: "C:/S.sln".to_owned() }),
+            r#"{"type":"openWorkspaceRequest","body":{"requestId":1,"solutionPath":"C:/S.sln"}}"#,
+        ),
+        (MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {}), r#"{"type":"workspaceClosedNotification","body":{}}"#),
+        (
+            MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: "C:/a.cs".to_owned(), version: 1, text: "é".to_owned() }),
+            r#"{"type":"documentOpenedNotification","body":{"path":"C:/a.cs","version":1,"text":"é"}}"#,
+        ),
+        (
+            MessageToHost::DocumentChangedNotification(DocumentChangedNotification {
+                path: "C:/a.cs".to_owned(),
+                version: 2,
+                changes: vec![DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(1), text: "x".to_owned() }],
+            }),
+            r#"{"type":"documentChangedNotification","body":{"path":"C:/a.cs","version":2,"changes":[{"start":0,"end":1,"text":"x"}]}}"#,
+        ),
+        (
+            MessageToHost::DocumentClosedNotification(DocumentClosedNotification { path: "C:/a.cs".to_owned() }),
+            r#"{"type":"documentClosedNotification","body":{"path":"C:/a.cs"}}"#,
+        ),
+        (
+            MessageToHost::ClassifyRequest(ClassifyRequest {
+                request_id: RequestId::new(3),
+                path: "C:/a.cs".to_owned(),
+                version: 2,
+                start: Utf16Offset::new(0),
+                end: Utf16Offset::new(1),
+            }),
+            r#"{"type":"classifyRequest","body":{"requestId":3,"path":"C:/a.cs","version":2,"start":0,"end":1}}"#,
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+    }
+}
+
+#[test]
+fn deserialize_when_body_misses_a_field_should_fail() {
+    // Act
+    let result = serde_json::from_str::<MessageToHost>(r#"{"type":"documentOpenedNotification","body":{"path":"C:/a.cs","version":1}}"#);
+
+    // Assert
+    let error = result.expect_err("a message whose body misses a field must be rejected");
+    assert!(error.to_string().contains("text"), "unexpected error: {error}");
+}
+
+#[test]
+fn deserialize_when_given_each_serialized_message_should_return_the_same_message() {
+    // Arrange
+    let messages = [
+        MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id: RequestId::new(1), solution_path: "C:/S.sln".to_owned() }),
+        MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {}),
+        MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: "C:/a.cs".to_owned(), version: 1, text: "a𝄞".to_owned() }),
+        MessageToHost::DocumentChangedNotification(DocumentChangedNotification {
+            path: "C:/a.cs".to_owned(),
+            version: 2,
+            changes: vec![DocumentChange { start: Utf16Offset::new(1), end: Utf16Offset::new(3), text: String::new() }],
+        }),
+        MessageToHost::DocumentClosedNotification(DocumentClosedNotification { path: "C:/a.cs".to_owned() }),
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id: RequestId::new(3),
+            path: "C:/a.cs".to_owned(),
+            version: 2,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(1),
+        }),
+    ];
+
+    for message in messages {
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Act
+        let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        assert_eq!(round_tripped, message);
+    }
 }

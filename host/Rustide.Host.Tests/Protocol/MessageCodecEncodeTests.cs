@@ -107,6 +107,82 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"evaluateProjectsResponse","body":""" + expectedBody + "}\n", line);
     }
 
+    [Theory]
+    [InlineData("completed", """{"requestId":5,"completion":{"kind":"completed"}}""")]
+    [InlineData("cancelled", """{"requestId":5,"completion":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":5,"completion":{"kind":"failed","message":"no SDK"}}""")]
+    public void EncodeLine_WhenMessageIsOpenWorkspaceResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        EvaluationCompletion completion = kind switch
+        {
+            "completed" => new EvaluationCompletion.Completed(),
+            "cancelled" => new EvaluationCompletion.Cancelled(),
+            _ => new EvaluationCompletion.Failed("no SDK"),
+        };
+
+        // Act
+        string line = Encode(new OpenWorkspaceResponse(5, completion));
+
+        // Assert
+        Assert.Equal("""{"type":"openWorkspaceResponse","body":""" + expectedBody + "}\n", line);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenRangesWereClassified_ShouldProduceTheWireFormat()
+    {
+        // Arrange
+        ClassifyResponse response = new(
+            6,
+            new ClassifyOutcome.Classified([new ClassifiedRange(0, 5, "keyword"), new ClassifiedRange(6, 5, "type.class")]));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        Assert.Equal(
+            """{"type":"classifyResponse","body":{"requestId":6,"outcome":{"kind":"classified","ranges":[{"start":0,"length":5,"classification":"keyword"},{"start":6,"length":5,"classification":"type.class"}]}}}"""
+            + "\n",
+            line);
+    }
+
+    [Theory]
+    [InlineData("no ranges", """{"requestId":6,"outcome":{"kind":"classified","ranges":[]}}""")]
+    [InlineData("cancelled", """{"requestId":6,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":6,"outcome":{"kind":"failed","message":"the range ends after the text"}}""")]
+    public void EncodeLine_WhenMessageIsClassifyResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        ClassifyOutcome outcome = kind switch
+        {
+            "no ranges" => new ClassifyOutcome.Classified([]),
+            "cancelled" => new ClassifyOutcome.Cancelled(),
+            _ => new ClassifyOutcome.Failed("the range ends after the text"),
+        };
+
+        // Act
+        string line = Encode(new ClassifyResponse(6, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"classifyResponse","body":""" + expectedBody + "}\n", line);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenRangeValuesAreAtTheirLargest_ShouldWriteThemInFull()
+    {
+        // Arrange
+        ClassifyResponse response = new(ulong.MaxValue, new ClassifyOutcome.Classified([new ClassifiedRange(uint.MaxValue, uint.MaxValue, "regex.character-class")]));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        Assert.Equal(
+            """{"type":"classifyResponse","body":{"requestId":18446744073709551615,"outcome":{"kind":"classified","ranges":[{"start":4294967295,"length":4294967295,"classification":"regex.character-class"}]}}}"""
+            + "\n",
+            line);
+    }
+
     [Fact]
     public void EncodeLine_WhenTextHasLineBreaksAndNonAsciiCharacters_ShouldProduceOneLineOfUtf8()
     {
@@ -153,6 +229,11 @@ public sealed class MessageCodecEncodeTests
             new ProjectEvaluatedNotification(1, "é𝄞", new ProjectEvaluationOutcome.Evaluated(project)),
             new EvaluateProjectsResponse(8, new EvaluationCompletion.Cancelled()),
             new EvaluateProjectsResponse(1, new EvaluationCompletion.Failed("é𝄞")),
+            new OpenWorkspaceResponse(ulong.MaxValue, new EvaluationCompletion.Completed()),
+            new OpenWorkspaceResponse(2, new EvaluationCompletion.Failed("line one\nline two é𝄞")),
+            new ClassifyResponse(3, new ClassifyOutcome.Classified([new ClassifiedRange(0, 1, "string.escape"), new ClassifiedRange(1, 2, "regex.anchor")])),
+            new ClassifyResponse(4, new ClassifyOutcome.Cancelled()),
+            new ClassifyResponse(5, new ClassifyOutcome.Failed("é𝄞 \" <&>")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -177,6 +258,8 @@ public sealed class MessageCodecEncodeTests
             "hostReadyNotification" => body.Deserialize(ProtocolJsonContext.Default.HostReadyNotification),
             "projectEvaluatedNotification" => body.Deserialize(ProtocolJsonContext.Default.ProjectEvaluatedNotification),
             "evaluateProjectsResponse" => body.Deserialize(ProtocolJsonContext.Default.EvaluateProjectsResponse),
+            "openWorkspaceResponse" => body.Deserialize(ProtocolJsonContext.Default.OpenWorkspaceResponse),
+            "classifyResponse" => body.Deserialize(ProtocolJsonContext.Default.ClassifyResponse),
             _ => null,
         };
         Assert.NotNull(message);
