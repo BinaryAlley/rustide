@@ -1,7 +1,8 @@
 # Git Changes window
 
-Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured Observer: agent session,
-2026-12-18 Sources: operator-provided captures of the product (not kept in the repository): the window docked, at rest,
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-18; a second session, 2026-12-19, marked "observed"
+Sources: operator-provided captures of the product (not kept in the repository): the window docked, at rest,
 with 119 changed files and nothing staged; its commit drop-down, section menu, file context menu, file tooltip and the
 tooltip of Stage All, each open once; https://learn.microsoft.com/en-us/visualstudio/version-control/git-make-commit
 and https://learn.microsoft.com/en-us/visualstudio/version-control/git-manage-repository (pages dated 2026-10-08) with
@@ -39,7 +40,10 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   5. the Commit button and the Amend check box (GITCHANGES-034, GITCHANGES-070);
   6. the sections, each with a header that expands and collapses it, in this order: "Related Items"; "Unmerged
      Changes", only while there are conflicts (GITCONFLICT-010); "Staged Changes", only while something is staged;
-     "Changes"; "Stashes" (capture for Related Items, Changes and Stashes; public documentation for the rest).
+     "Changes"; "Stashes" (observed, capture for Related Items). In a repository whose server is no code hosting
+     service, the product shows neither Related Items nor the strip with the "#" button (observed).
+  With something staged, the sections stand one under the other with 18 px between the last row and the next header, and
+  Stashes follows the last one at once (observed).
 - **GITCHANGES-004** (stage 1) — The first five parts stay in place. The expanded sections share the rest of the
   height: Changes fills what is left above Stashes, whose header sits at the bottom of the window while it is collapsed
   (capture). With two trees open they share the room by the number of their rows, and neither gets less than three rows
@@ -50,15 +54,19 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   width and is cut at the right (decision).
 - **GITCHANGES-006** (stage 1) — **A section's header** is a chevron as in the tree of Solution Explorer (SETREE-009),
   the section's name in near-white and, when it holds something, the number of files in parentheses: "Changes (119)"
-  (capture). At the right end are its buttons: "+" (Stage All) and "..." for Changes (capture), "−" (Unstage All) and
-  "..." for Staged Changes (public documentation). The "+" and "−" are there only while the section holds something
-  (public documentation). Clicking the chevron or the name expands or collapses the section (inferred); which are
-  expanded is remembered while the solution is open (decision). Changes and Staged Changes start expanded, Related
-  Items and Stashes collapsed (inferred from the capture).
+  (capture). While the pointer is on it, a 1 px light line runs along its top, over the whole width of the window
+  (observed). It cannot be dragged. At the right end are its buttons: "+" (Stage All) and "..." for Changes (capture),
+  "−" (Unstage All) and "..." for Staged Changes (observed). The "+" and "−" are there only while the section holds
+  something (public documentation; the product kept the "+" of an empty section, observed). Clicking the chevron or the
+  name expands or collapses the section (inferred); which are expanded is remembered while the solution is open
+  (decision). Changes and Staged Changes start expanded, Related Items and Stashes collapsed (inferred from the
+  capture).
 - **GITCHANGES-007** (stage 1) — **A header button under the pointer** gets a lighter fill and a 1 px border, 18 × 18
   px (capture; THEMEDARK-168). All buttons of the window have tooltips with the look and timing of MAINWIN-042: "Stage
-  All" (capture), "Fetch", "Pull", "Push", "Sync (Pull then Push)", "Unstage All", and "More Options" for the "..."
-  buttons (inferred). A shortcut follows in parentheses where there is one.
+  All" (capture), "Fetch", "Pull", "Push", "Sync (Pull then Push)", "Unstage All", "Options" for the "..." of a section,
+  "Additional operations" for the one beside Sync, and "Stage", "Undo Changes" and "Unstage" for the buttons of a row
+  (observed). The branch box and the Commit button have none; Amend says in a sentence that it changes the latest commit
+  of the branch (observed). A shortcut follows in parentheses where there is one.
 - **GITCHANGES-008** (stage 7) — **Related Items** lists the issues the message refers to; expanded and empty it shows
   a line that says the message mentions none (capture). Rustide words it: "The message refers to no issues." It needs a
   code hosting service, so until then the header is drawn in the not-implemented red (NOTDONE-004) and does not expand.
@@ -91,16 +99,16 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   edge, and at the right a part with a drop-down arrow, 15 px wide, behind a 1 px divider (capture; THEMEDARK-163). A
   name that is too long is shortened in the middle with "..." (inferred, as in the list, GITBRANCH-006); its tooltip is
   the whole name. Without a branch it shows the short id of the commit and "(detached)", for example "1a2b3c4d
-  (detached)" (inferred). Clicking it opens the branch picker (stage 3, GITBRANCH-001); until then the arrow is red
-  (GITBASE-070).
+  (detached)" (decision; the product writes "Detached at" and the id, observed). Clicking it opens the branch picker
+  (stage 3, GITBRANCH-001); until then the arrow is red (GITBASE-070).
 - **GITCHANGES-022** (stage 1) — **Outgoing and incoming.** Under the branch box: a glyph of two arrows, one up and one
   down, then the number of outgoing and of incoming commits, such as "120 / 0", then the underlined link "View all
   commits" (capture). Outgoing are the commits the server does not have yet; incoming are those that were fetched but
   are not in the branch yet (public documentation). For a branch that follows none on the server, outgoing counts the
   commits that are on no server branch, and incoming is 0 (inferred from the capture, see GITREMOTE-010). The numbers
-  are the full ones here, while the status bar stops at 99 (capture). The tooltip says "120 outgoing and 0 incoming
-  commits" (inferred). In a repository without remotes the line shows only the link (inferred). While a merge or the
-  like is in progress, the line shows that instead (GITCONFLICT-002).
+  are the full ones here, while the status bar stops at 99 (capture). The tooltip, also of the link, says "120
+  outgoing / 0 incoming commits" (observed). In a repository without remotes the line shows only the link (inferred).
+  While a merge or the like is in progress, the line shows that instead (GITCONFLICT-002).
 - **GITCHANGES-023** (stage 6) — "View all commits" opens the Git Repository window at the current branch (public
   documentation). Until stage 6 the link is drawn in the red.
 
@@ -112,7 +120,9 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   the text, inside the same border, is a strip 24 px tall with the "#" button at its right end (capture,
   GITCHANGES-008).
 - **GITCHANGES-031** (stage 1) — The text typed there stays while the user switches branches, files or windows, until
-  it is committed (inferred). An unfinished message is kept for each repository over a restart (decision).
+  it is committed (inferred). An unfinished message is kept for each repository over a restart, in the folder
+  `commit-messages` inside Rustide's configuration folder (ADR 0004), never in the repository, and deleted with the commit
+  (decision, 2026-12-19).
 - **GITCHANGES-032** (stage 1) — The message is committed as typed, except that spaces at line ends and empty lines at
   the start and end are removed. A line that starts with "#" is part of the message, not a comment (inferred; a
   published screenshot shows a message that starts with "#").
@@ -128,7 +138,9 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   operation is running (public documentation: disabled in published screenshots without changes and with conflicts). An
   empty message does not disable it (capture: enabled with 119 changes and an empty message). Pressed with an empty
   message, or one of spaces only, it commits nothing: the message box gets the focus and the message bar says "Type a
-  message for the commit first." (inferred, open question 2).
+  message for the commit first." (decision). In the product the box gets a pale red border, and a line appears between
+  it and the button, a red disc with an exclamation mark and "Required field.", which moves the rest of the window down
+  by 22 px; it goes when there is text or Amend is ticked (observed).
 - **GITCHANGES-036** (stage 1) — **Commit All includes new files.** The documentation names `git commit -a` as the same
   thing, which leaves out files that Git does not know yet. The section lists files with the letter A and counts them,
   so Rustide commits all that is listed (inferred, open question 1). The setting `git.commit-all-includes-new-files`, on
@@ -140,11 +152,17 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   2. for Commit All, the files are staged and committed as one step: when the commit fails, nothing is staged that was
      not staged before (decision);
   3. the user's hooks run; the button is disabled and, after half a second, the status bar names the operation
-     (GITBASE-031);
+     (GITBASE-031). In the product the line under the branch box says what is running, with a moving line below it, the
+     message is dimmed, and a "Cancel" button takes the place of the buttons beside the branch box (observed);
   4. on success the message box is emptied, the Amend check box is cleared, the sections show the new state, and the
-     message bar says "Commit 1a2b3c4d was created." with the new commit's short id (inferred);
+     message bar says "Commit 1a2b3c4d was created." with the new commit's short id, which is a link to the commit
+     (observed, the link from stage 6 on);
   5. on failure, for example when a hook refuses, the message and the Amend check box stay as they are, and the bar
      shows the reason (GITBASE-035).
+- **GITCHANGES-040** (stage 1) — **What staging leaves out** (decision, 2026-12-19). Files in conflict are staged only when
+  they are named themselves, since that marks them as solved; Stage All and a folder leave them out. The question about
+  unsaved documents (GITBASE-050) is asked before Stage All and Stage only for files listed in the section, before Commit
+  All for every changed document in the repository.
 - **GITCHANGES-038** (stage 1) — When files change on disk between pressing the button and the commit, Commit All
   commits what is on disk when it stages them; Commit Staged commits exactly what was staged (inferred).
 - **GITCHANGES-039** (stage 1) — **The button's menu**, opened with its arrow part, hangs from the button, its left
@@ -160,7 +178,7 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   | 5 | Stash All and Keep Staged (--keep-index) | | as row 4 | 5 |
 
   With something staged, rows 1 to 3 read "Commit Staged", "Commit Staged and Push" and "Commit Staged and Sync"
-  (inferred; the button's own label is public documentation). Rows 2 and 3 commit first and then push or sync; when the
+  (observed). Rows 2 and 3 commit first and then push or sync; when the
   second part fails, the commit stays and the bar says which part failed (inferred). What rows 4 and 5 do is
   GITSTASH-010.
 
@@ -183,10 +201,10 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   | Letter | Meaning | Word in the tooltip | Source |
   |---|---|---|---|
   | M | modified | modified | capture |
-  | A | new: staged as new, or not known to Git yet | new | capture for the letter; that it covers files unknown to Git is inferred from a capture in which nothing is staged |
+  | A | new: staged as new, or not known to Git yet | new (the product: added) | observed |
   | D | deleted | deleted | capture for the letter; the word is inferred |
   | R | renamed or moved | renamed from, and the old path | inferred |
-  | C | in conflict (GITCONFLICT-011) | in conflict | public documentation for the letter |
+  | C | in conflict (GITCONFLICT-011) | conflict, and the kind in brackets | observed |
 
   A file whose type changed, for example into a link, shows as M (decision). A rename that is not staged yet shows as
   two rows, the old name with D and the new one with A, and turns into one row with R when both are staged (inferred
@@ -195,19 +213,20 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   (inferred; it is how Git reports it, public documentation).
 - **GITCHANGES-051** (stage 1) — **Tooltip of a file row** (capture): three lines with the labels "Name:", "Folder:"
   and "Status:", the folder as a full path, the status as a word, for example "modified". It opens 7 px below the row,
-  in the colors of THEMEDARK-105. A folder row's tooltip is its full path (inferred).
+  in the colors of THEMEDARK-105. A folder row's tooltip is its full path (observed).
 - **GITCHANGES-052** (stage 1) — **Row under the pointer:** a lighter fill without a border across the box (capture;
   THEMEDARK-167). A file row then also shows buttons left of the letter: in Changes, Undo Changes (an arrow curving
-  back to the left) and Stage ("+") (capture); in Staged Changes, Unstage ("−") (public documentation). The selected
-  row has the same buttons (inferred). On a folder row the buttons act on all files under it (inferred, open question
-  3).
+  back to the left) and Stage ("+") (capture); in Staged Changes, Unstage ("−") (observed). A file that Git does not
+  know yet has no Undo Changes button (observed). The row with the keyboard focus has the same buttons (observed).
+  Folder rows and the repository row have them too, at the place they have in file rows (observed); there they act on
+  all files under the row (inferred).
 - **GITCHANGES-053** (stage 1) — **Selection and keys** are those of the Solution Explorer tree (SETREE-031 to
-  SETREE-033, THEMEDARK-122) (inferred): one row is selected; the arrows, Home, End, Page Up and Page Down move, and
-  Left and Right collapse and expand. Enter and a double click run the default action (GITCHANGES-054). Delete does
-  nothing, as it could be taken for deleting the file or for undoing its changes (decision). Tab leads from part to
-  part in the order of GITCHANGES-003 (inferred).
+  SETREE-033, THEMEDARK-122) (inferred): one row is selected, in each section one of its own (observed); the arrows,
+  Home, End, Page Up and Page Down move, and Left and Right collapse and expand. Enter and a double click run the
+  default action (GITCHANGES-054). Delete does nothing, as it could be taken for deleting the file or for undoing its
+  changes (decision). Tab leads from part to part in the order of GITCHANGES-003 (inferred).
 - **GITCHANGES-054** (stage 1) — **Default action.** A double click on a file shows a comparison with its unmodified
-  version (public documentation). Until comparing exists (GITLINK-010) it opens the file in the editor, and the menu
+  version, as a preview (observed). Until comparing exists (GITLINK-010) it opens the file in the editor, and the menu
   row that chooses between the two is red (GITCHANGES-080). A deleted file cannot be opened: the message bar then says
   that the file is deleted (decision). A double click on a folder expands or collapses it (inferred).
 - **GITCHANGES-055** (stage 1) — What is expanded and the scroll position stay when the state is read again
@@ -230,7 +249,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 
 - **GITCHANGES-062** (stage 2) — **Undo Changes** puts a file of the Changes section back to its staged content, if it
   has any, or else to its content in the last commit (public documentation for the last commit; inferred for staged
-  content). It asks first (GITBASE-060). It is run by the row's arrow button, the context menu and `git.undo-changes`.
+  content). It asks first (GITBASE-060), and "No" is the default button (observed). It is run by the row's arrow button,
+  the context menu and `git.undo-changes`.
   - A deleted file comes back.
   - A new file is deleted; it goes to the operating system's recycle bin where there is one, and the question says so
     (decision).
@@ -253,15 +273,16 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 - **GITCHANGES-070** (stage 2) — **The Amend check box**, right of the Commit button, makes the commit replace the last
   one: the new commit holds what the last one held plus what is committed now (capture for the box; public
   documentation).
-- **GITCHANGES-071** (stage 2) — Ticking it with an empty message box puts the last commit's message into it. Unticking
-  it takes the message out again, if it was not edited (inferred, open question 2).
+- **GITCHANGES-071** (stage 2) — Ticking it with an empty message box puts the last commit's message into it, and the
+  last commit's short id appears after the label as a link to that commit (observed; the link from stage 6 on).
+  Unticking it takes both away again, the message if it was not edited (observed).
 - **GITCHANGES-072** (stage 2) — While it is ticked, the Commit button is enabled without any change too, so that only
   the message can be corrected (inferred). With nothing staged and changes present the label is "Commit All", and all
   changes go into the commit, as always.
 - **GITCHANGES-073** (stage 2) — The box is disabled in a repository without commits (inferred) and not shown while a
-  merge or the like is in progress (public documentation: published screenshots).
+  merge or the like is in progress (observed).
 - **GITCHANGES-074** (stage 2) — When the last commit is already on the server, amending asks first (GITBASE-060), as
-  the branch can then only be pushed by force (decision).
+  the branch can then only be pushed by force (decision; the product does not ask, observed).
 
 ### Menus
 
@@ -275,13 +296,19 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   | — | | | |
   | 3 | Show Filter | none | shows the filter box (GITCHANGES-082); the row then reads "Hide Filter" |
 
-  Staged Changes has the same menu (inferred). Both sections share the settings, which are kept over a restart (ADR
+  Staged Changes has the same menu (observed). Both sections share the settings, which are kept over a restart (ADR
   0004) (decision). The menu opens under its button and ends near the window's right edge (capture).
-- **GITCHANGES-081** (stage 2) — **List view**: one row for each file, by name, with the folder after the name in
-  dimmer text (inferred, open question 4).
-- **GITCHANGES-082** (stage 2) — **The filter box** appears above the section headers and shows only the files whose
-  name or folder contains the typed text, without regard to case, with the folders that lead to them. The number in the
-  headers then reads "Changes (3 of 119)". Esc empties it, and a second Esc hides it (inferred, open question 4).
+- **GITCHANGES-081** (stage 2) — **List view** (observed): one row for each file in two columns, "Name", with the
+  file's glyph, and "Path" in dimmer text, which is the repository folder's name and the file's folder; the letter stays
+  at the right edge. A row of headings stands above, in each section. At first the rows are sorted by path, which a
+  small arrow after the heading says; a click on a heading sorts that section by it. Both sections change their view
+  together.
+- **GITCHANGES-082** (stage 2) — **The filter box** appears in both sections, between the header and the rows, as wide
+  as the rows, with "Type here to filter the list" in gray and a magnifier at its right end (observed). The one in the
+  section whose menu was used gets the focus (observed). Typing shows only the files of its section whose
+  name or folder contains the text, without regard to case, with the folders that lead to them (observed). The number in
+  the headers then reads "Changes (3 of 119)". Esc empties the box, and a second Esc hides it (decision; in the product
+  the number does not change and Esc does nothing, observed).
 - **GITCHANGES-083** (stage 1) — **A file's context menu** opens with a right click, Shift+F10 or the menu key, and
   selects the row (capture for the right click; inferred for the keys). In Changes (capture):
 
@@ -297,15 +324,19 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   | — | | | |
   | 7 | Ignore and Untrack item | none | 2 |
 
-  In Staged Changes: Open and Unstage, a separator, then rows 4 to 6 (public documentation). Open is disabled for a
-  deleted file, and rows 4 and 6 for one that was never committed (inferred).
-- **GITCHANGES-084** (stage 1) — **A folder's and the repository row's context menu**: Stage and Undo Changes, or
-  Unstage; then Collapse All and Expand All (inferred, open question 3).
+  In Staged Changes: Open and Unstage, a separator, rows 4 to 6, a separator and row 7 (observed). Open is disabled for
+  a deleted file (inferred). For a file that Git does not know yet, row 3 is missing, rows 4 to 6 are disabled, and row
+  7 is replaced by "Delete" with a red cross and the key Delete, "Ignore this local item" and "Ignore this extension"
+  (observed). The two last ones add the file's path, or a pattern for its extension, to `.gitignore` (inferred; stage
+  2).
+- **GITCHANGES-084** (stage 1) — **A folder's and the repository row's context menu** (observed): that of a file without
+  row 7, with Open, Compare with Unmodified... and Blame (Annotate) disabled; in Staged Changes Unstage takes the place
+  of Stage and Undo Changes. Rustide leaves the disabled rows out and adds Collapse All and Expand All (decision).
 
 ### Automation
 
 - **GITCHANGES-090** (stage 1, or the stage in the table) — The window's commands. `path` is a file or folder, absolute
-  or from the repository's top folder; without it they act on the selected row:
+  (GITBASE-093); without it they act on the selected row:
 
   | Command | Arguments | What it does | Stage |
   |---|---|---|---|
@@ -383,6 +414,9 @@ Image pixels at 100% display scaling (inferred), from the capture of the window 
 | Commit menu | 364 × 121 px, five rows and one separator; opens on the button's bottom border | pixel row and column |
 | Section menu | 236 × 82 px, three rows and two separators | pixel row and column |
 | File menu | 244 × 170 px, seven rows and two separators | pixel row and column |
+| Message box without the "#" strip | 434 × 51 px | pixel row and column (observed) |
+| List view | headings 20 px high; names 18 px after the glyph's left edge, Path 150 px after Name | glyph extents (observed) |
+| Filter box | 426 × 21 px, 4 px below the header | pixel rows (observed) |
 
 The three menus have the row height, columns and separators of CTXMENU-001 to CTXMENU-009.
 
@@ -395,8 +429,7 @@ The three menus have the row height, columns and separators of CTXMENU-001 to CT
   commands use a form that gives the exact name back (decision).
 - **An empty new folder** is not a change; Git does not record folders (public documentation).
 - **A file that only changed in its line endings or its permissions**: shown when Git reports it (decision).
-- **A light blue 1 px line** runs along the top of the Changes section in one capture, with the pointer on "+"
-  (THEMEDARK-170). What it means is not known, and Rustide does not draw it (open question 6).
+- **The pointer on a section's header**: the 1 px line of GITCHANGES-006 (THEMEDARK-170).
 
 ## Out of scope
 
@@ -411,12 +444,16 @@ The three menus have the row height, columns and separators of CTXMENU-001 to CT
    describes a command that leaves them out. *Answered (operator, 2026-12-18):* yes, everything listed is
    committed.
 2. Please try in the product, on a test repository: press Commit All with an empty message, and tick Amend with an
-   empty message box. What happens?
+   empty message box. What happens? *Answered (observed, 2026-12-19):* GITCHANGES-035 and GITCHANGES-071.
 3. Please capture the context menu of a folder and of the top row, and a folder row under the pointer.
-4. Please capture the window after Show Filter, and after Switch to List View.
+   *Answered (observed, 2026-12-19):* GITCHANGES-052 and GITCHANGES-084.
+4. Please capture the window after Show Filter, and after Switch to List View. *Answered (observed, 2026-12-19):*
+   GITCHANGES-081 and GITCHANGES-082.
 5. Please capture the window with no solution open, and with a solution that is in no repository. *Answered in part
    (observed, 2026-12-18):* after a solution is closed the window goes on showing its repository with all changes, and
    its commands work. Rustide shows the text of "No solution open" instead. No repository at all is still open.
 6. What is the blue line above the Changes section? Please move the pointer slowly over the border between two sections
-   and see whether the line appears and can be dragged.
-7. Please capture the window with two files staged and two not.
+   and see whether the line appears and can be dragged. *Answered (observed, 2026-12-19):* it marks the header under the
+   pointer; the pointer stays an arrow, so there is nothing to drag (GITCHANGES-006).
+7. Please capture the window with two files staged and two not. *Answered (observed, 2026-12-19):* GITCHANGES-003,
+   GITCHANGES-039 and GITCHANGES-053.

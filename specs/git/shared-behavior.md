@@ -159,9 +159,9 @@ commit details reuse it.
   - commit: stopped while the user's hooks run; no commit is made, and the message stays in its box;
   - an operation that is writing files of the working folder, such as checkout, cannot be cancelled; its link is not
     shown.
-- **GITBASE-033** (stage 1) — **Closing the solution or Rustide** while an operation runs waits for it to end, for at
+- **GITBASE-033** (stage 1) — **Closing the solution** while an operation runs waits for it to end, for at
   most five seconds, and then cancels it if it can be cancelled. If it is writing files, Rustide waits until it ends
-  (decision).
+  (decision). For closing Rustide itself, GITBASE-095 holds.
 - **GITBASE-034** (stage 1) — **The message bar.** Results and failures show in a bar between the title bar and the
   branch box of the Git Changes window, pushing the rest down: a glyph at the left, the text, wrapped as needed, and a
   close button at the right (public documentation: published screenshot; colors THEMEDARK-184). A failure has a warning
@@ -269,7 +269,9 @@ All of this is a decision of 2026-12-18.
 
 - **GITBASE-090** (stage 1) — **File names that are not valid text** are shown with a replacement character for what
   cannot be read. In states, and as arguments of commands, such a name has the quoted form Git itself prints, in double
-  quotes with the bytes as octal numbers, so that it can always be named exactly.
+  quotes with the bytes as octal numbers, so that it can always be named exactly. An agent cannot name such a file,
+  because the check of the folders it may use needs a path; it stages it with its folder or with Stage All (decision,
+  2026-12-19).
 - **GITBASE-091** (stage 1) — **What is taken out of addresses and messages** (GITBASE-036): everything between `://` and
   `@`, and everything from a `?` or `#` on. The user name of the short form `git@server:path` is no secret and stays.
 - **GITBASE-092** (stage 1) — **A copied file**, which Git reports only when it is set up to look for copies, has the
@@ -324,7 +326,8 @@ All of this is a decision of 2026-12-18.
   question opens. The permission is checked before anything else, so the result is the same whatever the repository's
   state. Agents can read everything, stage and unstage, and write the
   commit message, so that the person only has to press Commit. Under the permission **Commit**: `git.commit-all`,
-  `git.commit-staged`, and in later stages amend, merge, rebase, continuing, skipping or aborting one, revert, cherry-pick,
+  `git.commit-staged`, `git.cancel-operation`, because what it cancels is a commit that a person may have started
+  (decision, 2026-12-19), and in later stages amend, merge, rebase, continuing, skipping or aborting one, revert, cherry-pick,
   reset, pull and deleting a branch or tag. Under **Discard Unsaved Work**: undoing changes, replacing a conflicted file
   that was edited, checking out over changed files, and dropping stashes. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
   both, such as Commit All and Push, needs both. People are not affected.
