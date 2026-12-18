@@ -42,7 +42,8 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
   files", "Branch: feature/cart-total" with the whole name and, in a second line, the branch it follows or "Not on a
   server yet", and "Repository: C:\Projects\Shop". They open above the bar, with the look and timing of MAINWIN-042.
 - **GITBAR-007** (stage 1) — An item under the pointer gets a lighter fill over the bar's full height (inferred, open
-  question 1).
+  question 1; THEMEDARK-301), if a click on it does something or will once it is built. An item without a command and
+  the text at the left do not change (decision).
 - **GITBAR-010** (stage 1) — **Clicking changed files** shows the Git Changes window (inferred).
 - **GITBAR-011** (stage 3) — **Clicking the branch**, or Ctrl+Alt+F3, opens the branch picker above the item (public
   documentation). It is the list of the Git Changes window ([branches.md](branches.md), GITBRANCH-001), with its lower
@@ -92,8 +93,9 @@ Image pixels at 100% display scaling (inferred), from the capture.
 
 ## Edge cases
 
-- **A narrow window**: items are left out from the left, outgoing and incoming first, the branch last, before they
-  would touch the status text (decision).
+- **A narrow window**: first the status text is shortened, down to nothing. Then whole items are left out, one after the
+  other: outgoing and incoming, changed files, the repository, and the branch last. They come back when there is room
+  (decision, revised 2026-12-19).
 - **No remote**: outgoing and incoming is not shown (decision; the product shows the ring of a commit and the number of
   commits of the branch there, observed).
 - **A merge in progress**: the branch item reads "feature/cart-total (merging)" (inferred).

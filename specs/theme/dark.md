@@ -470,6 +470,8 @@ requirement names several roles, each is its own token.
   (inferred).
 - **THEMEDARK-219** — Build progress in the status bar (THEMEDARK-047): filled part #FAFAFA, the rest #5C5C5C; animated
   glyph and cross #E5E5E5, the status glyphs' color (inferred; the accent color is hard to see on this fill).
+- **THEMEDARK-301** — Status bar items: under the pointer the fill #545454 over the bar's full height; the build's progress
+  bar is 6 px tall; a warning dot is a disc of 6 px at the upper right corner of its glyph (decision).
 - **THEMEDARK-300** — The product's status bar while a build runs: fill #403582, its build glyph #FFFFFF, its text as
   THEMEDARK-047 (observed). Rustide keeps the fill of THEMEDARK-047 unless the operator decides otherwise (BUILD-053).
 

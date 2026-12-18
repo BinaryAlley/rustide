@@ -216,7 +216,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-054** (stage 1) — After the text come a 100 px wide progress bar, filled by the share of projects that have
   ended and never moving back, and a small cross that runs `build.cancel`. Both are shown only while a build runs
   (decision; colors THEMEDARK-219). Clicking the text shows the Output window, or after a failed build the Error List
-  (decision).
+  (decision). In a narrow window both stay longer than the items of other features, and the cross longest, so that a
+  build can always be cancelled there (decision, 2026-12-19).
 
 ### Project dependencies and build order
 
