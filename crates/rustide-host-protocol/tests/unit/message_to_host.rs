@@ -1,9 +1,11 @@
 //! Unit tests for [`MessageToHost`].
 
+use std::num::NonZeroU32;
+
 use crate::{
-    CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest, CompletionRequest, CompletionTrigger, DocumentChange,
-    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest,
-    RequestId, Utf16Offset, WorkspaceClosedNotification,
+    BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
+    CompletionRequest, CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
+    EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest, RequestId, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -210,5 +212,37 @@ fn deserialize_when_given_each_serialized_completion_request_should_return_the_s
 
         // Assert
         assert_eq!(round_tripped, message);
+    }
+}
+
+#[test]
+fn serialize_when_message_is_about_a_build_should_name_its_type() {
+    // Arrange
+    let request_id = RequestId::new(3);
+    let cases = [
+        (
+            MessageToHost::BuildSolutionRequest(BuildSolutionRequest {
+                request_id,
+                solution_path: "C:/Shop.slnx".to_owned(),
+                configuration: None,
+                platform: None,
+                maximum_parallel_project_count: NonZeroU32::MIN,
+                maximum_pending_batch_count: NonZeroU32::MIN,
+            }),
+            "buildSolutionRequest",
+        ),
+        (
+            MessageToHost::BuildOutputTakenNotification(BuildOutputTakenNotification { request_id, batch_count: NonZeroU32::MIN }),
+            "buildOutputTakenNotification",
+        ),
+    ];
+
+    for (message, message_type) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert!(json.starts_with(&format!(r#"{{"type":"{message_type}","body":{{"requestId":3,"#)), "unexpected message: {json}");
+        assert_eq!(serde_json::from_str::<MessageToHost>(&json).expect("serialized output always deserializes"), message);
     }
 }

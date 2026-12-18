@@ -367,7 +367,13 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::CompletionResponse(response) => response.request_id,
             MessageFromHost::CompletionDescriptionResponse(response) => response.request_id,
             MessageFromHost::CompletionCommitResponse(response) => response.request_id,
-            MessageFromHost::HostReadyNotification(_) | MessageFromHost::ProjectEvaluatedNotification(_) => continue,
+            MessageFromHost::BuildSolutionResponse(response) => response.request_id,
+            MessageFromHost::HostReadyNotification(_)
+            | MessageFromHost::ProjectEvaluatedNotification(_)
+            | MessageFromHost::BuildStartedNotification(_)
+            | MessageFromHost::ProjectBuildStartedNotification(_)
+            | MessageFromHost::BuildOutputNotification(_)
+            | MessageFromHost::ProjectBuildFinishedNotification(_) => continue,
         };
         let sender = {
             let mut current = state.lock();
@@ -434,11 +440,13 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::CompletionRequest(request) => request.request_id,
         MessageToHost::CompletionDescriptionRequest(request) => request.request_id,
         MessageToHost::CompletionCommitRequest(request) => request.request_id,
+        MessageToHost::BuildSolutionRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)
         | MessageToHost::DocumentClosedNotification(_)
-        | MessageToHost::WorkspaceClosedNotification(_) => return,
+        | MessageToHost::WorkspaceClosedNotification(_)
+        | MessageToHost::BuildOutputTakenNotification(_) => return,
     };
     let sender = state.lock().pending.remove(&request_id);
     if let Some(sender) = sender {

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- MSBuild loads this assembly into its worker processes, which run on the .NET runtime of the solution's SDK. This is the
+         runtime of the oldest one we support. -->
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Compiled against the oldest MSBuild we support, and never shipped: the worker process has its own. -->
+    <PackageReference Include="Microsoft.Build.Framework" Version="18.0.2" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Rustide.Host" />
+    <InternalsVisibleTo Include="Rustide.Host.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -5,7 +5,8 @@ namespace Rustide.Host.Evaluation;
 
 /// <summary>
 /// Makes the MSBuild of a .NET SDK on the machine loadable in this process. It must run before any code that uses
-/// MSBuild's types is compiled, so those types live only in <see cref="ProjectEvaluator"/>.
+/// MSBuild's types is compiled, so those types live only in <see cref="ProjectEvaluator"/> and in the classes of
+/// <c>Building/</c> that <c>SolutionBuild</c> reaches after it.
 /// </summary>
 internal static class MSBuildRegistration
 {

@@ -33,6 +33,11 @@ internal static class MessageCodec
             CompletionResponse => ("completionResponse", ProtocolJsonContext.Default.CompletionResponse),
             CompletionDescriptionResponse => ("completionDescriptionResponse", ProtocolJsonContext.Default.CompletionDescriptionResponse),
             CompletionCommitResponse => ("completionCommitResponse", ProtocolJsonContext.Default.CompletionCommitResponse),
+            BuildStartedNotification => ("buildStartedNotification", ProtocolJsonContext.Default.BuildStartedNotification),
+            ProjectBuildStartedNotification => ("projectBuildStartedNotification", ProtocolJsonContext.Default.ProjectBuildStartedNotification),
+            BuildOutputNotification => ("buildOutputNotification", ProtocolJsonContext.Default.BuildOutputNotification),
+            ProjectBuildFinishedNotification => ("projectBuildFinishedNotification", ProtocolJsonContext.Default.ProjectBuildFinishedNotification),
+            BuildSolutionResponse => ("buildSolutionResponse", ProtocolJsonContext.Default.BuildSolutionResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -71,6 +76,8 @@ internal static class MessageCodec
                 "completionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionRequest),
                 "completionDescriptionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionDescriptionRequest),
                 "completionCommitRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionCommitRequest),
+                "buildSolutionRequest" => body.Deserialize(ProtocolJsonContext.Default.BuildSolutionRequest),
+                "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
@@ -89,6 +96,10 @@ internal static class MessageCodec
             if (message is CompletionCommitRequest { CommitCharacter: { } committing } && !IsOneCharacter(committing))
             {
                 throw new InvalidMessageException("the field `commitCharacter` is not one character");
+            }
+            if (message is BuildSolutionRequest { MaximumParallelProjectCount: 0 } or BuildSolutionRequest { MaximumPendingBatchCount: 0 } or BuildOutputTakenNotification { BatchCount: 0 })
+            {
+                throw new InvalidMessageException("a number that must be at least 1 is 0");
             }
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }

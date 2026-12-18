@@ -147,3 +147,23 @@ this list (see `docs/technical/templates/RustConventions.md`).
   through (`SearchHistory`). Each is a place (`SearchPlace`); it is separate from the navigation history.
 - **Expansion**: which nodes of a tree are expanded (`Expansion`); the full tree and the results of a search each have
   their own.
+
+## Building
+
+- **Build mode**: the language host started to build one solution (`BuildSession`), in a process of its own for each build.
+- **Build plan**: what a build covers (`BuildPlan`): the solution's projects that take part, those they need from outside it,
+  each with its own configuration and platform, and the projects **left out** of the solution configuration.
+- **Need**: a project needs another when it has to be built after it, because it references it or because the solution file
+  says so. Projects that need each other form a **circle**, which fails.
+- **Project number**: a project's number in one build (`ProjectNumber`), counted from 1 in the order in which projects start
+  or are skipped.
+- **Build output**: something a build says (`BuildOutput`): a **plain line**, or one with a **diagnostic** (`BuildDiagnostic`),
+  which is an error, a warning or a message as data.
+- **Batch**: the build outputs sent in one message. It is **pending** until the frontend has **taken** it, and the host sends
+  only a limited number ahead.
+- **Omitted output**: plain lines the host left out because they came faster than the frontend took them; only their number
+  arrives.
+- **Up to date**: the result of a project for which nothing ran that writes a file. A **skipped** project was not looked at.
+- **Worker process**: a process of MSBuild that builds projects for the host. The host itself builds none. In each one, the
+  **worker logger** chooses what the host gets to know (`WorkerLogger`).
+- **Quiet task**: a task of MSBuild that says nothing about whether a project was up to date (`QuietTasks`).

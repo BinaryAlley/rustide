@@ -21,10 +21,6 @@ internal static class ProjectEvaluator
         "Compile", "None", "Content", "EmbeddedResource", "Page", "Resource", "ApplicationDefinition", "AdditionalFiles", "Folder",
     }.ToFrozenDictionary(itemType => itemType, StringComparer.OrdinalIgnoreCase);
 
-    // Windows and macOS file systems ignore letter case by default; Linux file systems do not.
-    private static readonly StringComparer PathComparer =
-        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-
     // A project still evaluates when an import is missing or broken, as far as MSBuild allows, but not when its SDK is
     // missing: without the SDK, the project would look empty instead of broken.
     private const ProjectLoadSettings LoadSettings = ProjectLoadSettings.IgnoreMissingImports | ProjectLoadSettings.IgnoreInvalidImports
@@ -107,7 +103,7 @@ internal static class ProjectEvaluator
     private static List<ProjectItem> ReadShownItems(Project project)
     {
         List<ProjectItem> items = [];
-        HashSet<string> seenPaths = new(PathComparer);
+        HashSet<string> seenPaths = new(ProjectPath.Comparer);
         foreach (MSBuildProjectItem item in project.AllEvaluatedItems)
         {
             if (!ShownItemTypes.TryGetValue(item.ItemType, out string? itemType)

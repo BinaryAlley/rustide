@@ -1,0 +1,20 @@
+namespace Rustide.Host.Protocol;
+
+/// <summary>
+/// Asks a host that was started with the argument <c>build</c> to build a solution with MSBuild. The host answers with one
+/// <see cref="BuildStartedNotification"/>, then with the start, the output and the end of each project in the order they
+/// happen, and last with one <see cref="BuildSolutionResponse"/>.
+/// </summary>
+/// <param name="RequestId">Identifies this request.</param>
+/// <param name="SolutionPath">The absolute path of the solution file. The .NET SDK is chosen from its folder.</param>
+/// <param name="Configuration">The solution configuration, or <see langword="null"/> for the solution's default.</param>
+/// <param name="Platform">The solution platform, or <see langword="null"/> for the solution's default.</param>
+/// <param name="MaximumParallelProjectCount">How many projects may be built at the same time, at least one.</param>
+/// <param name="MaximumPendingBatchCount">How many batches of output may be on their way without the frontend having taken them, at least one.</param>
+internal sealed record BuildSolutionRequest(
+    ulong RequestId,
+    string SolutionPath,
+    string? Configuration,
+    string? Platform,
+    uint MaximumParallelProjectCount,
+    uint MaximumPendingBatchCount) : IMessageToHost;

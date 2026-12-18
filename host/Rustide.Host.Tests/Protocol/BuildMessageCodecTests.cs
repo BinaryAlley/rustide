@@ -1,0 +1,149 @@
+using System.Text;
+using Rustide.Host.Protocol;
+
+namespace Rustide.Host.Tests.Protocol;
+
+/// <summary>
+/// Tests for <see cref="MessageCodec"/> with the messages of a build. The JSON is that of the wire-format tests of the Rust
+/// crate <c>rustide-host-protocol</c>, which defines the protocol.
+/// </summary>
+public sealed class BuildMessageCodecTests
+{
+    private static readonly BuildProject Core = new(1, "C:/Shop/Shop.Core/Shop.Core.csproj", "Debug", "AnyCPU");
+
+    private static readonly BuildProject Web = new(2, "C:/Web.csproj", null, null);
+
+    [Theory]
+    [InlineData("null", "null", null, null)]
+    [InlineData("\"Release\"", "\"Any CPU\"", "Release", "Any CPU")]
+    public void DecodeMessageToHost_WhenLineIsBuildSolutionRequest_ShouldReturnTheRequest(string configurationJson, string platformJson, string? configuration, string? platform)
+    {
+        // Arrange
+        string line = $$$"""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":{{{configurationJson}}},"platform":{{{platformJson}}},"maximumParallelProjectCount":4294967295,"maximumPendingBatchCount":1}}""";
+
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        Assert.Equal(new BuildSolutionRequest(3, "C:/Shop/Shop.slnx", configuration, platform, uint.MaxValue, 1), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsBuildOutputTakenNotification_ShouldReturnTheNotification()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost("""{"type":"buildOutputTakenNotification","body":{"requestId":3,"batchCount":1}}""");
+
+        // Assert
+        Assert.Equal(new BuildOutputTakenNotification(3, 1), message);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":null,"configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":0,"maximumPendingBatchCount":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":0}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":-1,"maximumPendingBatchCount":1}}""")]
+    [InlineData("""{"type":"buildSolutionRequest","body":{"requestId":3,"solutionPath":"a","configuration":null,"platform":null,"maximumParallelProjectCount":1,"maximumPendingBatchCount":1,"extra":1}}""")]
+    [InlineData("""{"type":"buildOutputTakenNotification","body":{"requestId":3,"batchCount":0}}""")]
+    [InlineData("""{"type":"buildOutputTakenNotification","body":{"requestId":3,"batchCount":4294967296}}""")]
+    public void DecodeMessageToHost_WhenABuildMessageDoesNotFit_ShouldThrowInvalidMessage(string line)
+    {
+        // Act
+        void Decode() => MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        Assert.Throws<InvalidMessageException>(Decode);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenABuildOrAProjectStarted_ShouldProduceTheWireFormat()
+    {
+        // Act
+        string build = Encode(new BuildStartedNotification(3, "Debug", "Any CPU", 12, "2026-12-18T14:03:27+01:00"));
+        string project = Encode(new ProjectBuildStartedNotification(3, Core));
+
+        // Assert
+        Assert.Equal("""{"type":"buildStartedNotification","body":{"requestId":3,"configuration":"Debug","platform":"Any CPU","projectCount":12,"startedAt":"2026-12-18T14:03:27+01:00"}}""" + "\n", build);
+        Assert.Equal("""{"type":"projectBuildStartedNotification","body":{"requestId":3,"project":{"number":1,"path":"C:/Shop/Shop.Core/Shop.Core.csproj","configuration":"Debug","platform":"AnyCPU"}}}""" + "\n", project);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenAProjectFinished_ShouldProduceTheWireFormatOfEachOutcome()
+    {
+        // Arrange
+        (ProjectBuildOutcome Outcome, string Json)[] cases =
+        [
+            (new ProjectBuildOutcome.Succeeded(), """{"kind":"succeeded"}"""),
+            (new ProjectBuildOutcome.Failed(), """{"kind":"failed"}"""),
+            (new ProjectBuildOutcome.UpToDate(), """{"kind":"upToDate"}"""),
+            (new ProjectBuildOutcome.Skipped(new SkipReason.DependencyFailed("C:/Core.csproj")), """{"kind":"skipped","reason":{"kind":"dependencyFailed","projectPath":"C:/Core.csproj"}}"""),
+            (new ProjectBuildOutcome.Skipped(new SkipReason.NotInConfiguration()), """{"kind":"skipped","reason":{"kind":"notInConfiguration"}}"""),
+        ];
+
+        foreach ((ProjectBuildOutcome outcome, string json) in cases)
+        {
+            // Act
+            string line = Encode(new ProjectBuildFinishedNotification(3, Web, outcome, 1_250, IsCompiled: true));
+
+            // Assert
+            Assert.Equal(
+                """{"type":"projectBuildFinishedNotification","body":{"requestId":3,"project":{"number":2,"path":"C:/Web.csproj","configuration":null,"platform":null},"outcome":"""
+                + json + ""","durationMilliseconds":1250,"isCompiled":true}}""" + "\n",
+                line);
+        }
+    }
+
+    [Fact]
+    public void EncodeLine_WhenMessageIsBuildOutputNotification_ShouldProduceTheWireFormat()
+    {
+        // Arrange
+        BuildDiagnostic diagnostic = new("error", "CS0103", "é𝄞", "Csc", "C:/Code.cs", 3, 23, 3, 30, "net11.0", "https://example.com/");
+        BuildOutputNotification notification = new(3, 7, [new BuildOutput(null, "restored", null), new BuildOutput(1, "C:/Code.cs(3,23): error CS0103: é𝄞", diagnostic)]);
+
+        // Act
+        string line = Encode(notification);
+
+        // Assert
+        Assert.Equal(
+            """{"type":"buildOutputNotification","body":{"requestId":3,"omittedOutputCount":7,"outputs":[{"projectNumber":null,"text":"restored","diagnostic":null},"""
+            + """{"projectNumber":1,"text":"C:/Code.cs(3,23): error CS0103: é𝄞","diagnostic":{"severity":"error","code":"CS0103","text":"é𝄞","tool":"Csc","file":"C:/Code.cs","line":3,"column":23,"endLine":3,"endColumn":30,"""
+            + "\"targetFramework\":\"net11.0\",\"helpAddress\":\"https://example.com/\"}}]}}\n",
+            line);
+    }
+
+    /// <summary>A tool can print anything: the line stays one line of valid UTF-8 JSON.</summary>
+    [Fact]
+    public void EncodeLine_WhenAnOutputHoldsControlCharactersAndHalfACharacter_ShouldStayOneValidLine()
+    {
+        // Arrange
+        string text = "\0\a\e[31m\r\n\u2028" + '\uD834' + "end";
+
+        // Act
+        string line = Encode(new BuildOutputNotification(3, 0, [new BuildOutput(null, text, null)]));
+
+        // Assert
+        Assert.Equal(line.Length - 1, line.IndexOf('\n', StringComparison.Ordinal));
+        using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(line);
+        string? decoded = document.RootElement.GetProperty("body").GetProperty("outputs")[0].GetProperty("text").GetString();
+        Assert.Equal("\0\a\e[31m\r\n\u2028\uFFFDend", decoded);
+    }
+
+    [Theory]
+    [InlineData("succeeded")]
+    [InlineData("failed")]
+    [InlineData("cancelled")]
+    public void EncodeLine_WhenMessageIsBuildSolutionResponse_ShouldProduceTheWireFormat(string outcome)
+    {
+        // Act
+        string line = Encode(new BuildSolutionResponse(3, outcome, 1, 2, 3, 4, 5, 6, 12_400));
+
+        // Assert
+        Assert.Equal(
+            """{"type":"buildSolutionResponse","body":{"requestId":3,"outcome":""" + $"\"{outcome}\""
+            + ""","succeededCount":1,"failedCount":2,"upToDateCount":3,"skippedCount":4,"errorCount":5,"warningCount":6,"durationMilliseconds":12400}}""" + "\n",
+            line);
+    }
+
+    private static string Encode(IMessageFromHost message) => new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(MessageCodec.EncodeLine(message));
+}

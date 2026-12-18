@@ -1,8 +1,9 @@
 //! The [`MessageFromHost`] type.
 
 use crate::{
-    ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse, CompletionResponse, EvaluateProjectsResponse, HostReadyNotification,
-    OpenWorkspaceResponse, ProjectEvaluatedNotification,
+    BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
+    CompletionResponse, EvaluateProjectsResponse, HostReadyNotification, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
+    ProjectBuildStartedNotification, ProjectEvaluatedNotification,
 };
 
 /// Any message the host sends to the frontend.
@@ -25,6 +26,16 @@ pub enum MessageFromHost {
     CompletionDescriptionResponse(CompletionDescriptionResponse),
     /// See [`CompletionCommitResponse`].
     CompletionCommitResponse(CompletionCommitResponse),
+    /// See [`BuildStartedNotification`].
+    BuildStartedNotification(BuildStartedNotification),
+    /// See [`ProjectBuildStartedNotification`].
+    ProjectBuildStartedNotification(ProjectBuildStartedNotification),
+    /// See [`BuildOutputNotification`].
+    BuildOutputNotification(BuildOutputNotification),
+    /// See [`ProjectBuildFinishedNotification`].
+    ProjectBuildFinishedNotification(ProjectBuildFinishedNotification),
+    /// See [`BuildSolutionResponse`].
+    BuildSolutionResponse(BuildSolutionResponse),
 }
 
 #[cfg(test)]

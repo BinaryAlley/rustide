@@ -99,6 +99,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case CancelRequestNotification cancellation:
                 CancelRequest(cancellation.RequestId);
                 break;
+            case BuildSolutionRequest or BuildOutputTakenNotification:
+                _diagnostics.WriteLine($"Ignored a {message.GetType().Name}: only a host started with the argument `build` builds.");
+                break;
         }
     }
 

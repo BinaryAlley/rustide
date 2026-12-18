@@ -4,6 +4,11 @@
 //! host writes [`MessageFromHost`] values to its standard output, and diagnostics to its standard error. The first
 //! message the host sends is a [`HostReadyNotification`], which names the [`PROTOCOL_VERSION`] it speaks.
 
+mod build_output_notification;
+mod build_output_taken_notification;
+mod build_solution_request;
+mod build_solution_response;
+mod build_started_notification;
 mod cancel_request_notification;
 mod classify_request;
 mod classify_response;
@@ -28,13 +33,21 @@ mod message_to_host;
 mod open_workspace_request;
 mod open_workspace_response;
 mod package_reference;
+mod project_build_finished_notification;
+mod project_build_started_notification;
 mod project_evaluated_notification;
 mod project_item;
+mod project_number;
 mod protocol_version;
 mod request_id;
 mod utf16_offset;
 mod workspace_closed_notification;
 
+pub use build_output_notification::{BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildSeverity};
+pub use build_output_taken_notification::BuildOutputTakenNotification;
+pub use build_solution_request::BuildSolutionRequest;
+pub use build_solution_response::{BuildOutcome, BuildSolutionResponse};
+pub use build_started_notification::BuildStartedNotification;
 pub use cancel_request_notification::CancelRequestNotification;
 pub use classify_request::ClassifyRequest;
 pub use classify_response::{ClassifiedRange, ClassifyOutcome, ClassifyResponse};
@@ -59,8 +72,11 @@ pub use message_to_host::MessageToHost;
 pub use open_workspace_request::OpenWorkspaceRequest;
 pub use open_workspace_response::OpenWorkspaceResponse;
 pub use package_reference::PackageReference;
+pub use project_build_finished_notification::{ProjectBuildFinishedNotification, ProjectBuildOutcome, SkipReason};
+pub use project_build_started_notification::{BuildProject, ProjectBuildStartedNotification};
 pub use project_evaluated_notification::{ProjectEvaluatedNotification, ProjectEvaluationOutcome};
 pub use project_item::ProjectItem;
+pub use project_number::ProjectNumber;
 pub use protocol_version::PROTOCOL_VERSION;
 pub use request_id::RequestId;
 pub use utf16_offset::Utf16Offset;

@@ -21,6 +21,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../Rustide.Host.WorkerLogging/Rustide.Host.WorkerLogging.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="Rustide.Host.Tests" />
   </ItemGroup>
 

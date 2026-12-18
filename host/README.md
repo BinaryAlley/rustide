@@ -8,10 +8,29 @@ MSBuild is not shipped with the host. On the first request, the host locates the
 
 Roslyn internals used: none
 
+## Building a solution
+
+Started with the argument `build`, the same program builds one solution instead and does nothing else, so that a build that hangs or crashes never touches the language services. The frontend starts a new process for each build:
+
+1. The host announces itself and waits for one `buildSolutionRequest`. It ignores any other request, with a line on standard error.
+2. It reads the solution file and evaluates its projects, and those they reference outside the solution, to learn what each one needs (`BuildPlan`). The solution decides which projects take part, and in which configuration and platform.
+3. It restores the packages of all projects together. A project that cannot be read, or that needs itself through others, is left out, because it would end the restore for all.
+4. It builds each project with its default targets as soon as the ones it needs are built (`BuildOrder`), up to the number the request allows at the same time. When one fails, those that need it are skipped and the others go on.
+5. It sends the response, which is the last message, and exits with code 0 when its input is closed. If the input is closed during the build, it ends the build first.
+
+All work runs in MSBuild's worker processes, never in the host itself, so no task can write into the protocol, read from it, or hold a file open in the host. The worker processes and the shared compiler process belong to this build only. The operating system keeps everything the host starts together (`StartedPrograms`), and whatever is left when the build ends is ended by force. After a cancellation, MSBuild has five seconds to end by itself; when that is not enough, a line on standard error says so.
+
+MSBuild sends every event of a worker process to the host by itself, which is slow. A logger of ours inside each worker process (`WorkerLogger`) therefore lets only through what the frontend gets to see, and joins plain lines.
+
+Output goes to the frontend in batches (`BuildMessageSender`), of which only as many are on their way as the request allows until the frontend says that it took some. Meanwhile output waits in the host; when there is no more room, plain lines are left out and counted, but never an error, a warning, a message or a result.
+
+A project is up to date when only tasks ran that write nothing, or nothing new (`QuietTasks`). Besides MSBuild's documented interface, the build relies on three things that its and the .NET SDK's targets define: the property `CurrentSolutionConfigurationContents`, which names the configuration of referenced projects; the items `RestoreGraphProjectInputItems` of `NuGet.targets`; and the property `SharedCompilationId` of the compiler's targets.
+
 ## Layout
 
-- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds everything that touches MSBuild, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
-- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, and end-to-end evaluation of projects written into a temporary folder.
+- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild, `Building/` holds the build mode, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
+- `Rustide.Host.WorkerLogging/` is the only code of ours that MSBuild loads into its worker processes, so it targets the oldest .NET version and the oldest MSBuild whose SDKs we support. It includes `QuietTasks`, the list of tasks that do not count as work. A new task of the .NET SDK that runs in a build with nothing to do has to be added there, or every project counts as built.
+- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, and builds of such projects with the real program.
 
 ## Building and testing
 
@@ -33,4 +52,11 @@ To try it by hand, write a request to its standard input:
 ```powershell
 '{"type":"evaluateProjectsRequest","body":{"requestId":1,"solutionFolder":"C:/MySolution","projectPaths":["C:/MySolution/App/App.csproj"]}}' |
     dotnet bin/windows-x64/release/host/Rustide.Host.dll
+```
+
+A build needs its input open until it has ended:
+
+```powershell
+& { '{"type":"buildSolutionRequest","body":{"requestId":1,"solutionPath":"C:/MySolution/MySolution.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":8,"maximumPendingBatchCount":1000}}'; Start-Sleep 60 } |
+    dotnet bin/windows-x64/release/host/Rustide.Host.dll build
 ```

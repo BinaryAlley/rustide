@@ -1,9 +1,11 @@
 //! Unit tests for [`MessageFromHost`].
 
 use crate::{
-    ClassifiedRange, ClassifyOutcome, ClassifyResponse, CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome,
-    CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionResponse, DescriptionPart, DocumentChange,
-    EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, MessageFromHost, OpenWorkspaceResponse, RequestId, Utf16Offset,
+    BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
+    CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
+    CompletionOutcome, CompletionResponse, DescriptionPart, DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion,
+    HostReadyNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification,
+    ProjectNumber, RequestId, Utf16Offset,
 };
 
 #[test]
@@ -174,5 +176,65 @@ fn deserialize_when_given_each_serialized_completion_answer_should_return_the_sa
 
         // Assert
         assert_eq!(round_tripped, message);
+    }
+}
+
+#[test]
+fn serialize_when_message_is_about_a_build_should_name_its_type() {
+    // Arrange
+    let project = BuildProject { number: ProjectNumber::new(1), path: "a".to_owned(), configuration: None, platform: None };
+    let request_id = RequestId::new(3);
+    let cases = [
+        (
+            MessageFromHost::BuildStartedNotification(BuildStartedNotification {
+                request_id,
+                configuration: "Debug".to_owned(),
+                platform: "x64".to_owned(),
+                project_count: 1,
+                started_at: String::new(),
+            }),
+            "buildStartedNotification",
+        ),
+        (
+            MessageFromHost::ProjectBuildStartedNotification(ProjectBuildStartedNotification { request_id, project: project.clone() }),
+            "projectBuildStartedNotification",
+        ),
+        (
+            MessageFromHost::BuildOutputNotification(BuildOutputNotification { request_id, omitted_output_count: 0, outputs: Vec::new() }),
+            "buildOutputNotification",
+        ),
+        (
+            MessageFromHost::ProjectBuildFinishedNotification(ProjectBuildFinishedNotification {
+                request_id,
+                project,
+                outcome: ProjectBuildOutcome::UpToDate,
+                duration_milliseconds: 0,
+                is_compiled: false,
+            }),
+            "projectBuildFinishedNotification",
+        ),
+        (
+            MessageFromHost::BuildSolutionResponse(BuildSolutionResponse {
+                request_id,
+                outcome: BuildOutcome::Succeeded,
+                succeeded_count: 0,
+                failed_count: 0,
+                up_to_date_count: 1,
+                skipped_count: 0,
+                error_count: 0,
+                warning_count: 0,
+                duration_milliseconds: 0,
+            }),
+            "buildSolutionResponse",
+        ),
+    ];
+
+    for (build_answer, message_type) in cases {
+        // Act
+        let json = serde_json::to_string(&build_answer).expect("a message always serializes");
+
+        // Assert
+        assert!(json.starts_with(&format!(r#"{{"type":"{message_type}","body":{{"requestId":3,"#)), "unexpected message: {json}");
+        assert_eq!(serde_json::from_str::<MessageFromHost>(&json).expect("serialized output always deserializes"), build_answer);
     }
 }

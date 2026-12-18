@@ -214,7 +214,9 @@ impl FakeHostProcess {
                 | MessageToHost::ClassifyRequest(_)
                 | MessageToHost::CompletionRequest(_)
                 | MessageToHost::CompletionDescriptionRequest(_)
-                | MessageToHost::CompletionCommitRequest(_) => {}
+                | MessageToHost::CompletionCommitRequest(_)
+                | MessageToHost::BuildSolutionRequest(_)
+                | MessageToHost::BuildOutputTakenNotification(_) => {}
             }
         }
         documents.remove(path).flatten()

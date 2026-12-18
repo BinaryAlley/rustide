@@ -35,6 +35,13 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(CompletionDescriptionResponse))]
 [JsonSerializable(typeof(CompletionCommitRequest))]
 [JsonSerializable(typeof(CompletionCommitResponse))]
+[JsonSerializable(typeof(BuildSolutionRequest))]
+[JsonSerializable(typeof(BuildOutputTakenNotification))]
+[JsonSerializable(typeof(BuildStartedNotification))]
+[JsonSerializable(typeof(ProjectBuildStartedNotification))]
+[JsonSerializable(typeof(BuildOutputNotification))]
+[JsonSerializable(typeof(ProjectBuildFinishedNotification))]
+[JsonSerializable(typeof(BuildSolutionResponse))]
 // Both outcome kinds and completion kinds have a case named Failed; these give each one its own name in this context.
 [JsonSerializable(typeof(ProjectEvaluationOutcome.Failed), TypeInfoPropertyName = "ProjectEvaluationFailed")]
 [JsonSerializable(typeof(EvaluationCompletion.Failed), TypeInfoPropertyName = "EvaluationFailed")]
@@ -47,5 +54,6 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(CompletionDescriptionOutcome.Cancelled), TypeInfoPropertyName = "CompletionDescriptionCancelled")]
 [JsonSerializable(typeof(CompletionCommitOutcome.Failed), TypeInfoPropertyName = "CompletionCommitFailed")]
 [JsonSerializable(typeof(CompletionCommitOutcome.Cancelled), TypeInfoPropertyName = "CompletionCommitCancelled")]
+[JsonSerializable(typeof(ProjectBuildOutcome.Failed), TypeInfoPropertyName = "ProjectBuildFailed")]
 [JsonSerializable(typeof(CompletionTrigger.Invoked), TypeInfoPropertyName = "CompletionTriggerInvoked")]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;

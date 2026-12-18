@@ -66,6 +66,48 @@ fn decode_message_from_host_when_completion_answer_is_malformed_should_return_in
 }
 
 #[test]
+fn decode_message_from_host_when_a_build_message_is_malformed_should_return_invalid_message() {
+    // Arrange
+    let output_with = |project_number: &str, text: &str, diagnostic: &str| {
+        format!(
+            r#"{{"type":"buildOutputNotification","body":{{"requestId":1,"omittedOutputCount":0,"outputs":[{{"projectNumber":{project_number},"text":{text},"diagnostic":{diagnostic}}}]}}}}"#
+        )
+    };
+    let diagnostic_at = |line: &str| {
+        format!(
+            r#"{{"severity":"error","code":null,"text":"a","tool":null,"file":null,"line":{line},"column":null,"endLine":null,"endColumn":null,"targetFramework":null,"helpAddress":null}}"#
+        )
+    };
+    let response_with = |outcome: &str, count: &str| {
+        format!(
+            r#"{{"type":"buildSolutionResponse","body":{{"requestId":1,"outcome":{outcome},"succeededCount":{count},"failedCount":0,"upToDateCount":0,"skippedCount":0,"errorCount":0,"warningCount":0,"durationMilliseconds":0}}}}"#
+        )
+    };
+    let cases = [
+        ("a negative project number", output_with("-1", r#""a""#, "null")),
+        ("a project number past 32 bits", output_with("4294967296", r#""a""#, "null")),
+        ("an output without its text", output_with("1", "null", "null")),
+        ("a text that is half a character", output_with("1", r#""\uD834""#, "null")),
+        ("a diagnostic that is text", output_with("1", r#""a""#, r#""error CS0103""#)),
+        ("a negative line", output_with("1", r#""a""#, &diagnostic_at("-1"))),
+        ("a line that is not whole", output_with("1", r#""a""#, &diagnostic_at("1.5"))),
+        ("an outcome that is a number", response_with("1", "0")),
+        ("an outcome the protocol does not define", response_with(r#""crashed""#, "0")),
+        ("a negative count", response_with(r#""failed""#, "-1")),
+        ("outputs that are not a list", r#"{"type":"buildOutputNotification","body":{"requestId":1,"omittedOutputCount":0,"outputs":{}}}"#.to_owned()),
+        ("a truncated batch", r#"{"type":"buildOutputNotification","body":{"requestId":1,"omittedOutputCount":0,"outputs":[{"projectNumber":1,"te"#.to_owned()),
+    ];
+
+    for (case, line) in cases {
+        // Act
+        let result = decode_message_from_host(&line);
+
+        // Assert
+        assert!(matches!(result, Err(ProtocolError::InvalidMessage { .. })), "case: {case}, unexpected result: {:?}", result.as_ref().map(|_| ()));
+    }
+}
+
+#[test]
 fn decode_message_from_host_when_completion_list_is_huge_should_decode_every_entry() {
     // Arrange
     let entry_count = 20_000_usize;

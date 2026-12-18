@@ -17,7 +17,7 @@ public sealed class HostSessionTests
         await new HostSession(new StringReader(""), output.Writer, TextWriter.Null).RunAsync();
 
         // Assert
-        Assert.Equal(["""{"type":"hostReadyNotification","body":{"protocolVersion":3}}"""], output.Lines);
+        Assert.Equal(["""{"type":"hostReadyNotification","body":{"protocolVersion":4}}"""], output.Lines);
     }
 
     [Fact]

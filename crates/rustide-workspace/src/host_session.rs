@@ -30,7 +30,12 @@ pub(crate) fn run_host_session(
         | MessageFromHost::ClassifyResponse(_)
         | MessageFromHost::CompletionResponse(_)
         | MessageFromHost::CompletionDescriptionResponse(_)
-        | MessageFromHost::CompletionCommitResponse(_) => {
+        | MessageFromHost::CompletionCommitResponse(_)
+        | MessageFromHost::BuildStartedNotification(_)
+        | MessageFromHost::ProjectBuildStartedNotification(_)
+        | MessageFromHost::BuildOutputNotification(_)
+        | MessageFromHost::ProjectBuildFinishedNotification(_)
+        | MessageFromHost::BuildSolutionResponse(_) => {
             return Err(host_failed("the host did not start with its ready notification"));
         }
     }
@@ -58,7 +63,12 @@ pub(crate) fn run_host_session(
             | MessageFromHost::ClassifyResponse(_)
             | MessageFromHost::CompletionResponse(_)
             | MessageFromHost::CompletionDescriptionResponse(_)
-            | MessageFromHost::CompletionCommitResponse(_)) => {
+            | MessageFromHost::CompletionCommitResponse(_)
+            | MessageFromHost::BuildStartedNotification(_)
+            | MessageFromHost::ProjectBuildStartedNotification(_)
+            | MessageFromHost::BuildOutputNotification(_)
+            | MessageFromHost::ProjectBuildFinishedNotification(_)
+            | MessageFromHost::BuildSolutionResponse(_)) => {
                 tracing::warn!(?other, "ignored a host message for another request");
             }
         }
