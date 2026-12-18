@@ -103,7 +103,7 @@ Rustide recreates the look and behavior of a proprietary product. That is legal 
 
 ## Dependencies
 
-31. A new dependency's license MUST be one of: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, or OFL-1.1 for fonts. Anything else needs the operator's approval first; leave it out until then. `cargo deny check` enforces this.
+31. A new dependency's license MUST be one of: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, BSL-1.0 (the Boost Software License), ISC, Zlib, Unicode-3.0, MPL-2.0, CC0-1.0, or OFL-1.1 for fonts. Anything else needs the operator's approval first; leave it out until then. `cargo deny check` enforces this.
 32. Say in your report why a new dependency is needed and what it replaces or avoids.
 33. You MUST check that a crate, package or API you use exists, with that signature, in the version we pin. Read its docs for that exact version or its source in the local registry. Never write code against an API you have not verified.
 34. Bumping gpui's revision, or any dependency's major version, is its own change.
