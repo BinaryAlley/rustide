@@ -10,7 +10,9 @@ sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to TH
 THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution; the
 Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captures; Undo and Redo (THEMEDARK-140 to
 THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185)
-by an agent session, 2026-12-18, from operator-provided captures and published screenshots
+by an agent session, 2026-12-18, from operator-provided captures and published screenshots; the build system
+(THEMEDARK-200 to THEMEDARK-219) by an agent session, 2026-12-18, from operator-provided captures and published
+screenshots
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -421,6 +423,50 @@ token.
   border #3D3D3D, label #5C5C5C; default button as in EDITOR-121. The title bar is in the theme's color too, unlike the
   light one of some captured system dialogs.
 
+### Build system
+
+The toolbar's build and start controls, the Output window, the Error List and the build dialogs
+([../build/shared-behavior.md](../build/shared-behavior.md) lists the specs). Values without a mark are from
+operator-provided captures: fills and lines are single-color pixel runs and exact, glyph colors are fully covered
+pixels. "Published" values are the most common pixels of published screenshots of the Dark theme. "Inferred" values are
+taken from the named control, because the product's own was seen only in a light theme or not at all. The captured
+Configuration Manager dialogs were white; no value comes from them (operator, 2026-12-18; BUILDBASE-010). Where a
+requirement names several roles, each is its own token.
+
+- **THEMEDARK-200** — Toolbar drop-down box (THEMEDARK-042) under the pointer: fill #3D3D3D; border #424242, text
+  #FAFAFA and arrow #D6D6D6 as at rest.
+- **THEMEDARK-201** — Toolbar drop-down box with its list open: fill #3D3D3D, 1 px border #707070 on all four sides. Its
+  list: fill, border and shadow as for menus (THEMEDARK-020, THEMEDARK-021, THEMEDARK-025), text #FAFAFA; highlighted row
+  as THEMEDARK-048 (inferred).
+- **THEMEDARK-202** — Start glyphs, for drawing our own (AGENTS.md rule 16): triangles #7EE07E at rest (THEMEDARK-044),
+  #8FE48F under the pointer, #87E287 on the menu fill; inside of the outlined one #283228, under the pointer #454E45.
+  Gear #E2E2E2 with an inside #323232, on the menu fill #E4E4E4 and #3F3F3F. Disabled Hot Reload flame #363636 with an
+  inside #2B2B2B.
+- **THEMEDARK-203** — Linked browsers glyphs: ring and arrow #51B4FF (THEMEDARK-033), on the menu fill #5DB9FF; dashboard
+  globe #5DB9FF with an inside #323B42, chain #E4E4E4 and #D0D0D0. Check mark of a disabled menu row: #808080.
+- **THEMEDARK-204** — Grid in a dialog: fill #242424, the body of THEMEDARK-185; border #6A6A75; lines between rows and
+  columns #3D3D3D; heading row fill #2E2E2E, text #D6D6D6; cell text #FAFAFA; selected row as THEMEDARK-016, without the
+  focus THEMEDARK-122 (inferred from THEMEDARK-185, the menus and the tree).
+- **THEMEDARK-205** — Drop-down box in a dialog: as the toolbar's, THEMEDARK-042, THEMEDARK-200 and THEMEDARK-201. Focused
+  text box or drop-down box: border #999999 (inferred from THEMEDARK-114). Selected text: THEMEDARK-116.
+- **THEMEDARK-206** — Check box in a dialog: outline #FAFAFA, 1 px, no fill, the value of THEMEDARK-169; check mark
+  #FAFAFA; disabled: outline and mark #5C5C5C, the disabled label of THEMEDARK-185 (inferred).
+- **THEMEDARK-210** — Output window text area: fill #252526, text #F1F1F1 (published). Selected text as in the editor,
+  THEMEDARK-056 (inferred).
+- **THEMEDARK-211** — Output toolbar glyphs (published): lines and letters #E0E0E0, arrows #55AAFF, cross #F44B56
+  (THEMEDARK-034); disabled #4E4E4E and #424242.
+- **THEMEDARK-212** — Output line whose place was opened last: fill #3D3D3D, border #707070 (inferred from THEMEDARK-048).
+- **THEMEDARK-215** — Error List: rows on the tool window background (THEMEDARK-001), text #FAFAFA; headings #D6D6D6 on the
+  same background, the lines between and below them #3D3D3D (inferred from THEMEDARK-176 and THEMEDARK-008).
+- **THEMEDARK-216** — Severity glyphs: error disc red #F44B56, warning triangle gold #FFDE91, message disc blue #51B4FF,
+  each with its sign in #1F1F1F (inferred from THEMEDARK-034, THEMEDARK-029 and THEMEDARK-033). Filter glyph: funnel
+  #E2E2E2, cross #F44B56 (inferred).
+- **THEMEDARK-217** — Selected Error List entry: THEMEDARK-016, without the focus THEMEDARK-122 (inferred).
+- **THEMEDARK-218** — Code that opens its documentation: the link of THEMEDARK-177, underlined under the pointer
+  (inferred).
+- **THEMEDARK-219** — Build progress in the status bar (THEMEDARK-047): filled part #FAFAFA, the rest #5C5C5C; animated
+  glyph and cross #E5E5E5, the status glyphs' color (inferred; the accent color is hard to see on this fill).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -436,6 +482,8 @@ token.
 | Home glyph, THEMEDARK-123 | as listed | pixel samples of the glyph, our own captures |
 | Undo and Redo, THEMEDARK-140, THEMEDARK-141 and THEMEDARK-144 | as listed | most common color of the fully covered glyph pixels, operator's captures |
 | Git, THEMEDARK-160 to THEMEDARK-185 | as listed | pixel runs for fills and lines, brightest sample for text, most common glyph pixels for icons, operator's captures; most common pixels of published screenshots where marked |
+| Build system, THEMEDARK-200 to THEMEDARK-203, THEMEDARK-210 and THEMEDARK-211 | as listed | pixel runs for fills and lines, fully covered glyph pixels, operator's captures; most common pixels of published screenshots where marked |
+| Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
 
 ## Edge cases
 

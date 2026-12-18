@@ -1,0 +1,276 @@
+# Error List
+
+Observed in: not captured; written from public documentation of Visual Studio 2022
+Observer: agent session, 2026-12-18
+Sources: https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window (page dated 2026-10-14);
+https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-studio-2015/ide/reference/error-list-window (an
+older version: the title and the counts while a filter applies);
+https://learn.microsoft.com/en-us/visualstudio/ide/find-and-fix-code-errors (2026-10-08), with published screenshots of
+the window in an older, light theme, one of them with the complete toolbar, and one of its context menu;
+https://learn.microsoft.com/en-us/visualstudio/ide/projects-and-solutions-options-dialog-box (2026-10-13);
+https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (2026-10-15);
+https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-diagnostic-format-for-tasks (2026-10-20)
+
+## Summary
+
+The Error List shows the errors, warnings and messages of the solution as a table, one entry for each. A user opens it
+after a failed build to see what is wrong, sorts and narrows it, and goes from each entry to its line. For now the
+entries come from builds; errors found while typing will join them in the same list (stage A). Stages, the meaning of
+the sources and the rules for all build specs are in [shared-behavior.md](shared-behavior.md).
+
+The published screenshots show an older, light theme. They were used for the layout only; colors are derived from the
+Dark theme (THEMEDARK-215 to THEMEDARK-218).
+
+## Requirements
+
+### Layout
+
+- **ERRORLIST-001** (stage 1) — A tool window titled "Error List" (public documentation). From top to bottom: the title
+  bar, a toolbar, the column headings, and the entries, which fill the rest (public documentation).
+- **ERRORLIST-002** (stage 1) — **Toolbar**, left to right (public documentation: published screenshot):
+
+  | # | Control | Stage |
+  |---|---|---|
+  | 1 | Scope: a drop-down box, 150 px wide, showing "Entire Solution" | 3 |
+  | — | separator | |
+  | 2 | "2 Errors" with the error glyph, a button that can be on or off | 1 |
+  | 3 | "5 Warnings" with the warning glyph, the same | 1 |
+  | 4 | "0 Messages" with the message glyph, the same | 1 |
+  | — | separator | |
+  | 5 | Clear All Filters: a funnel with a red cross | 3 |
+  | — | separator | |
+  | 6 | Source: a drop-down box, 150 px wide, showing "Build Only" | A |
+  | 7 | Search box "Search Error List", 200 px wide, at the right end | 2 |
+
+  In a narrow window the search box shrinks first, down to 80 px, then controls are cut off at the right, the search box
+  last (decision).
+- **ERRORLIST-003** (stage 1) — **Columns** at first, left to right (public documentation; the glyph column without a
+  heading is from the published screenshot):
+
+  | Heading | Content | Width at first |
+  |---|---|---|
+  | (none) | the glyph of the severity | 24 px |
+  | Code | the code, such as CS0103, as a link | 70 px |
+  | Description | the message's text | what is left |
+  | Project | the project's name | 140 px |
+  | File | the file's name without its folder | 140 px |
+  | Line | the line, counted from 1 | 50 px |
+
+  Widths are decisions. Severity is one of Error, Warning and Message (public documentation).
+- **ERRORLIST-004** (stage 1) — **Rows** are all 20 px tall and show one line of text (decision; the published
+  screenshot shows long descriptions on two lines, but rows of one height keep tens of thousands of entries quick). Text
+  that does not fit ends with "...". Line breaks in a description show as a space. There are no lines between rows; a
+  thin line separates the headings (THEMEDARK-215).
+- **ERRORLIST-005** (stage 1) — **Empty texts**, centered at the top of the list in the dimmer gray of THEMEDARK-019
+  (decision): "Build the solution to see its errors and warnings here." before the first build, "No errors, warnings or
+  messages." after a build without any, and "No entry matches the filters." when filters hide all entries. Without a
+  solution the list is blank.
+
+### Severity buttons
+
+- **ERRORLIST-010** (stage 1) — The three buttons show and hide entries of their severity. All are on at first (public
+  documentation for the choice; inferred for the start). A button that is on has the checked look (THEMEDARK-007); one
+  that is off keeps showing its number.
+- **ERRORLIST-011** (stage 1) — **Counts.** The button holds the number of entries of its severity and the word, "1
+  Error" and "2 Errors" (public documentation: published screenshots). While a scope, a column filter or a search hides
+  some of them, it reads "2 of 7 Errors" (public documentation). Switching the buttons does not change the counts
+  (inferred). Numbers of 10,000 and more have separators, "12,345 Warnings" (decision).
+- **ERRORLIST-012** (stage 1) — The choice is remembered for the IDE, as the settings `error-list.show-errors`,
+  `error-list.show-warnings` and `error-list.show-messages` (ADR 0004). When a build fails while errors are switched
+  off, they stay off; the count shows them (decision).
+
+### Order, columns, filters and search
+
+- **ERRORLIST-015** (stage 1) — **Order at first**: errors, then warnings, then messages; inside each by project, file
+  and line (decision). Entries that arrive during a build take their place in this order.
+- **ERRORLIST-016** (stage 2) — Clicking a heading sorts by that column, clicking it again turns the order around; with
+  Shift held, the column is added as a further one (public documentation). A small arrow in the heading shows the
+  direction (inferred). Lines sort as numbers, text ignoring case, and what is equal keeps the order of ERRORLIST-015
+  (decision). The glyph column sorts by severity.
+- **ERRORLIST-017** (stage 2) — Dragging the line between two headings changes a column's width (inferred).
+- **ERRORLIST-018** (stage 3) — **Choosing columns**: right-clicking a heading offers "Show Columns", a submenu with a
+  check mark for each column shown (public documentation). Further ones are (public documentation): Project Rank, the
+  place of the project in the solution; Path, the file's full path; Column; Category; Source; Tool, the program or task
+  the entry comes from. Dragging a heading moves its column (public documentation). Columns, widths and order are
+  remembered for the IDE (inferred).
+- **ERRORLIST-019** (stage 3) — **Scope** (public documentation): "Entire Solution", "Open Documents", "Current
+  Project", the project of the active document or of the item selected in Solution Explorer, whichever was used last,
+  and "Current Document". With any but the first, the title reads, for example, "Error List - Current Project
+  (Shop.Core)" (public documentation: published screenshot), and the list follows when the document or the selection
+  changes.
+- **ERRORLIST-020** (stage 3) — **Column filters** (inferred; the published screenshot shows only the mark in the
+  headings and the button that clears them): with the pointer over a heading of Code, Project, File, Category or Tool, a
+  small funnel appears at its right; it opens a list of the values with check boxes. A filtered column keeps its funnel.
+  Clear All Filters resets scope, column filters, search and severity buttons, and is disabled when there is nothing to
+  reset.
+- **ERRORLIST-021** (stage 3) — **Grouping** (decision, open question 3): the headings' context menu offers "Group By"
+  with None, Severity, Project, File and Code. A group has a row with its name and its number of entries, and can be
+  collapsed as a tree node (SETREE-009).
+- **ERRORLIST-022** (stage 2) — **Search**: the box finds text in every visible column, ignoring case, while the user
+  types (public documentation for the columns; "ignoring case" and "while typing" inferred). The order stays (public
+  documentation). Esc with the focus in the window, or the box's cross, clears it (public documentation). The box looks
+  and works like Solution Explorer's (SESEARCH) as far as it applies, and found letters are highlighted the same way
+  (THEMEDARK-118) (decision).
+- **ERRORLIST-023** (stage 1) — Filters and search never delete entries and never change what a build reports
+  (decision).
+
+### Using an entry
+
+- **ERRORLIST-025** (stage 1) — **Select**: a click, Up, Down, Page Up, Page Down, Home and End; Ctrl and Shift select
+  several, Ctrl+A all that are shown (inferred). The look is that of a selected row in Solution Explorer, with and
+  without the focus (THEMEDARK-217).
+- **ERRORLIST-026** (stage 1) — **Open**: a double-click (public documentation) or Enter (inferred) opens the file with
+  the line in view and the caret at the column, and the editor gets the focus. If the message names a range it is not
+  selected (decision). An entry without a file does nothing more than stay selected; one whose file no longer exists
+  says so in the status bar (decision). Where the navigation history comes in is BUILDBASE-005.
+- **ERRORLIST-027** (stage 2) — **Next and previous**: F8 and Shift+F8 (OUTPUT-055), and Ctrl+Shift+F12 for the next one
+  (public documentation), go to the next or previous shown entry that has a place, select it, scroll it into view and
+  open it. From the last one they stop, and the status bar says so (decision).
+- **ERRORLIST-028** (stage 1) — **Tooltip**: resting the pointer on a description or file that is cut off shows the
+  whole text, or the full path, wrapped at 600 px (inferred). The text is passed through unchanged.
+- **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the whole description on
+  as many lines as it needs, with the further lines of the message and the places it names (public documentation:
+  published screenshot for the triangle; the content is inferred). Only entries whose text has more to show have the
+  triangle.
+- **ERRORLIST-030** (stage 2) — **Code link**: clicking a code, or F1 with an entry selected, opens its documentation
+  page in the operating system's browser, when the entry came with an address or the code is one of the .NET compilers',
+  SDK's or package manager's (public documentation for both ways). Other codes are plain text (decision). Nothing is
+  sent anywhere but the address with the code in it; searching the web for the description is left out (decision).
+  Only addresses that start with `https://` or `http://` are opened; any other is shown as plain text, since a package
+  can choose it (decision).
+
+### Entries from builds
+
+- **ERRORLIST-031** (stage 1) — **Replacing old entries.** A new build does not empty the list at once: a project's old
+  entries stay until the project is done and are then replaced by the new ones; those of a project that was compiled
+  successfully without warnings disappear. If the project was up to date, or its code was not compiled again, its old
+  warnings stay, since they still hold (decision, open question 2). Entries without a project are removed when a build
+  starts. Clean removes the entries of the projects it cleans.
+- **ERRORLIST-032** (stage 1) — **While a build runs**, new entries appear as they arrive, at most four times a second
+  (decision). The selected entry stays selected and the list does not scroll by itself: what is on screen keeps its
+  place, unless the view is at the very top (decision).
+- **ERRORLIST-033** (stage 1) — **After an edit**, an entry keeps pointing at its code: its place follows the edits made
+  in the document since the file was read by the build, and the Line column shows the line it is at now (AGENTS.md rule
+  25; inferred for the column). When its text was deleted, it points to where that was. Editing never removes an entry
+  of a build; only the next build does (decision).
+- **ERRORLIST-034** (stage 1) — The same error reported several times, with equal severity, code, text, file and place,
+  is one entry, such as a project that is built for several target frameworks or a file that is compiled twice
+  (decision). Two projects reporting it are two entries. The Output window shows every line.
+- **ERRORLIST-035** (stage 1) — Warnings that the project treats as errors are errors here, as MSBuild reports them.
+  Entries come only from what the host delivers as data (shared-behavior.md, item 6), never from reading output text
+  (decision).
+- **ERRORLIST-036** (stage 1) — Closing the solution empties the list (inferred). Entries are not kept across a restart
+  (decision).
+
+### Many entries
+
+- **ERRORLIST-040** (stage 1) — With tens of thousands of entries, scrolling, selecting and typing in the editor stay as
+  quick as with ten (BUILDBASE-030, BUILDBASE-031). While a new order, filter or search is worked out, the old list
+  stays and can be used; a newer request drops the one under way (decision).
+- **ERRORLIST-041** (stage 1) — At most 100,000 entries are kept, errors before warnings before messages. The counts go
+  on, and a line above the headings says in our own words that not all entries are shown and how many there are
+  (AGENTS.md rule 30; decision).
+
+### Copying
+
+- **ERRORLIST-045** (stage 2) — **Copy** (Ctrl+C) copies the selected entries as text, one line each, with the visible
+  columns separated by tabs, so that a spreadsheet puts them into columns (public documentation). The first line holds
+  the headings when several entries are copied (inferred). **Copy Row** (Ctrl+Shift+C) does the same for the entry under
+  the pointer or the focus, with all its fields, the full path included (public documentation for the command; "all its
+  fields" inferred).
+- **ERRORLIST-046** (stage 1) — **Context menu** of an entry (public documentation: published screenshot and text; rows
+  of a later stage in the red, stages in brackets): Show Columns ▸ (3), Show Error Help "F1" (2), a separator, Copy
+  "Ctrl+C" (2), Copy Row "Ctrl+Shift+C" (2), a separator, Next Error "Ctrl+Shift+F12" (2), Previous Error (2).
+  Suppressing an error in the code or in a file is not listed until live analysis brings it (decision).
+
+### Live analysis: the place kept free
+
+- **ERRORLIST-050** (stage A) — Errors found while typing will be entries of this same list, from a second source next
+  to the build (public documentation: the product has both). What is fixed now, so that they fit in:
+  - every entry names its source, "Build" for all entries of this spec;
+  - features add entries through one extension point of the core, each source replacing only its own (AGENTS.md rules 57
+    and 58);
+  - the Source box offers "Build + Live Analysis", "Build Only" and "Live Analysis Only"; until stage A only "Build
+    Only" can be chosen, and the other two rows are in the red.
+
+  When the same error comes from both, what is shown, and when entries of the build give way to newer ones, is for that
+  spec to say.
+
+### Automation
+
+- **ERRORLIST-060** (stage 1) — **State `error-list.entries`**, a long state (LONGSTATE-001) whose list is the entries
+  shown, in the order shown: each with an id, severity, code, description, project, full path of the file, line, column,
+  end line and end column, tool, source, address of its documentation, and whether it is selected. Other fields: the
+  number of entries shown, the position of the first one returned, the counts for each severity (shown and in total),
+  the severity buttons, scope, order, filters, grouping and search, the number of the build the list is of, and whether
+  entries were left out (ERRORLIST-041).
+- **ERRORLIST-061** (stage 1) — Commands: `error-list.open-entry` and `error-list.select-entry` with an `entry` id;
+  `error-list.toggle-errors`, `error-list.toggle-warnings`, `error-list.toggle-messages`. From stage 2:
+  `error-list.sort`, `error-list.search`, `error-list.clear-search`, `error-list.next-entry`,
+  `error-list.previous-entry`, `error-list.copy-row`, `error-list.show-help`. An id stays valid until the entry is
+  replaced; an unknown one is refused with a message (AGENTS.md rule 22). From stage 3: `error-list.set-scope`,
+  `error-list.set-column-filter`, `error-list.clear-all-filters`, `error-list.group-by`, `error-list.toggle-column`,
+  `error-list.move-column`, `error-list.toggle-details`. From stage A: `error-list.select-source`.
+- **ERRORLIST-062** (stage 1) — The toolbar's controls are listed with command, tooltip, whether each is enabled and
+  `isImplemented` (NOTDONE-006). Tooltips: "Scope of the list", "Show or hide errors", "Show or hide warnings", "Show or
+  hide messages", "Clear All Filters", "Source of the entries" (decision, our words).
+- **ERRORLIST-063** (stage 1) — **Permissions for agents**: reading the list and all its commands are harmless, opening
+  an entry included, except `error-list.show-help`. That one starts the browser, so it needs Run Programs (ADR 0006,
+  BUILDBASE-055). An agent can read the address in the entry's state instead.
+
+## Icons
+
+Rustide draws its own (AGENTS.md rule 16). Colors: THEMEDARK-216.
+
+| Glyph | What the published screenshots show (for metaphor and color only) | Rustide's drawing |
+|---|---|---|
+| Error | A red disc with a white cross. | Our own disc and cross, for example with a thinner cross and an outlined disc. |
+| Warning | A yellow triangle with a dark exclamation mark. | Our own triangle with rounded corners. |
+| Message | A blue disc with a white "i". | Our own disc and letter. |
+| Clear All Filters | A dark funnel with a small red cross. | Our own funnel and cross, the funnel light gray. |
+| Error List (View menu, tab) | A clipboard with a red disc at its lower right (MENUBAR-024). | Our own clipboard and disc. |
+
+## Measurements
+
+From the published screenshot of the complete toolbar, which appears to be at 100% display scaling (its capitals are as
+tall as those in our captures; inferred). Colors were not taken from it.
+
+| Item | Value | How measured |
+|---|---|---|
+| Toolbar | 26 px tall, controls 20 px | pixel column |
+| Scope box | 150 px wide, 8 px from the left border | pixel row |
+| Error button | 70 px wide for "0 Errors": 4 px, a 16 px glyph, 4 px, the text, 6 px | pixel row |
+| Source box and search box | 150 px and 200 px wide | pixel row |
+| Heading row | 20 px tall | pixel column |
+| Row with two lines of text | 34 px, so 15 px for a line and 4 px of padding; the single-line rows of two other published screenshots are 19 px, Rustide's are 20 px | pixel column |
+
+## Edge cases
+
+- **A message without a file or project**: those columns are empty, and it sorts before the others.
+- **A file outside the solution**, such as a file of the SDK: it opens like any other, for a person (BUILDBASE-053 for
+  agents).
+- **A file that was never saved or is open with unsaved changes**: builds save first (BUILD-020), so places belong to
+  the saved text and follow the edits from there.
+- **A line past the end of the file**, because another program changed it: the last line.
+- **The list is closed during a build**: entries are collected all the same.
+
+## Out of scope
+
+- Finding errors while typing, squiggles in the editor, fixing and suppressing errors (stage A).
+- Assistant features that explain or fix errors.
+- The Task List.
+
+## Open questions
+
+The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
+product is still open.
+
+1. Please capture the whole Error List in the Dark theme after a failed build with at least two errors and two warnings,
+   one entry selected, and again with the pointer resting on a long description (ERRORLIST-002 to ERRORLIST-004,
+   ERRORLIST-028).
+2. When a new build starts, does the list empty at once, or do old entries stay until their project has been built?
+   Default: they stay (ERRORLIST-031). A short video of a second build answers it.
+3. Please capture the context menus of an entry and of a heading, with "Show Columns" and, if there is one, the grouping
+   submenu open (ERRORLIST-018, ERRORLIST-021, ERRORLIST-046).
+4. Should long descriptions wrap onto several lines, as in the published screenshot, or stay on one line? Default: one
+   line, with the whole text in the tooltip (ERRORLIST-004).

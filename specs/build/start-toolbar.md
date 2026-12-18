@@ -1,0 +1,177 @@
+# Start controls on the toolbar
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-18
+Sources: operator-provided captures of the product (not kept in the repository): the toolbar's start controls at rest,
+each with the pointer over it and its tooltip, and the lists of the startup item, Start and the linked browsers button
+open; https://learn.microsoft.com/en-us/visualstudio/ide/how-to-set-multiple-startup-projects (page dated 2026-10-20,
+with a published screenshot of the startup item's list); https://learn.microsoft.com/en-us/visualstudio/debugger/hot-reload
+(2026-10-08); https://learn.microsoft.com/en-us/aspnet/core/client-side/using-browserlink (2026-12-02);
+https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (2026-10-15)
+
+## Summary
+
+Right after the configuration and platform boxes, the main toolbar holds the controls that start the program: which
+project or profile to start, **Start** with the debugger, **Start Without Debugging**, applying code changes to the
+running program, and refreshing linked browsers. Starting belongs to the debugger and is not part of the build system;
+this spec fixes how the controls look, what their lists hold and what each one is for, so that they can stand in their
+places, marked as not implemented, until that work is done. Stages, the meaning of the sources and the rules for all
+build specs are in [shared-behavior.md](shared-behavior.md).
+
+Positions are main window coordinates as in MAINWIN-003, recovered from the configuration box, whose place is known.
+
+## Requirements
+
+### The controls
+
+- **STARTBAR-001** (stage 2) — After the platform box come, left to right (capture):
+
+  | Control | Look | Tooltip | Command | Works in |
+  |---|---|---|---|---|
+  | Startup item | split button with a gear glyph and the name of the chosen item | Startup Item | `debug.select-startup-item` | R |
+  | Start | split button with a filled green triangle and the label "Start" | Start | `debug.start` | R |
+  | Start Without Debugging | ordinary button with an outlined green triangle | Start Without Debugging (Ctrl+F5) | `debug.start-without-debugging` | R |
+  | Hot Reload | split button with a flame glyph | Hot Reload (Alt+F10) | `debug.hot-reload` | R |
+  | Linked browsers | split button with a blue circular arrow | two lines, STARTBAR-005 | `debug.refresh-linked-browsers` | R |
+
+  A separator follows (capture). They appear together with the configuration boxes in stage 2.
+- **STARTBAR-002** (stage 2) — **Not implemented yet**: until stage R all five are drawn as NOTDONE-003 and NOTDONE-004
+  say, with the red wash over the glyphs and red labels and arrows. The lists of Start and the linked browsers button
+  open and show their rows in the red (NOTDONE-001). The startup item reads "Startup Item" and opens no list, since what
+  can be started is not known yet; Hot Reload opens none, since its list was not captured (decision). Hot Reload is
+  disabled, the others are enabled (decision). Running a command reports that it is not implemented (AGENTS.md rule 30).
+- **STARTBAR-003** (stage 2) — **A split button with a label** looks and behaves as MAINWIN-040 and MAINWIN-041 say:
+  hover fill and a 1 px border around both parts, a divider before the arrow's part, and, with its list open, the menu's
+  fill without the divider (capture for the startup item, Start and the linked browsers). The label is in the toolbar's
+  text color (THEMEDARK-043) and is part of the glyph's part.
+- **STARTBAR-004** (stage 2) — **Tooltips** are in the table; the label of Start has no shortcut in the capture,
+  although F5 starts it (public documentation). Rustide shows "Start (F5)", as its other toolbar tooltips do (decision).
+- **STARTBAR-005** (stage 2) — **Tooltip of two lines** (capture): the linked browsers button shows its name and state
+  on the first line, for example "Linked Browsers - Disabled", and on the second line, in our own words, what to do:
+  turn the feature on, then open or refresh the project in a browser. The box is 40 px tall, otherwise as MAINWIN-042.
+- **STARTBAR-006** (stage R) — **When they are enabled**: startup item, Start and Start Without Debugging with a
+  solution open and no program running (inferred). Hot Reload only while a program runs (capture: disabled at rest,
+  glyph and arrow in dark gray; public documentation: it applies changes to the running program).
+
+### Startup item
+
+- **STARTBAR-010** (stage R) — The button shows what Start starts: a project, or a **launch profile**, which starts
+  several projects together (public documentation).
+- **STARTBAR-011** (stage R) — **Its list** (capture) is a menu (CTXMENU-001 to CTXMENU-008): first the launch profiles,
+  the chosen one with a check mark in the icon column, then a separator, then the projects that can be started, in
+  alphabetical order. Libraries are not in it; programs, web projects and test projects are (capture; that the kind of
+  project decides is inferred). The published screenshot shows a project's folder in parentheses after its name when the
+  name alone is not clear (public documentation; the reason is inferred). Without profiles the list starts with the
+  projects, and the check mark is at the chosen one (inferred).
+- **STARTBAR-012** (stage R) — **Long lists**: the captured list has 42 rows and is 935 px tall. When it does not fit
+  the screen, it scrolls as a long menu does (NAVHIST-035), and only its visible rows are drawn (decision).
+- **STARTBAR-013** (stage R) — Clicking the main part of the button opens the list too, since choosing is all it does
+  (inferred). The choice is remembered for the solution, stored as BUILDCONFIG-022 says (inferred). Choosing a project
+  is the same as Set as Startup Project in its context menu (inferred).
+
+### Start
+
+- **STARTBAR-020** (stage R) — Start builds what is out of date and then starts the startup item with the debugger; F5
+  does the same. Start Without Debugging, Ctrl+F5, does it without the debugger (public documentation).
+- **STARTBAR-021** (stage 2) — **Start's list** (capture) is a menu with these rows:
+
+  | Row | Label | Icon | In Rustide |
+  |---|---|---|---|
+  | 1 | Start | filled green triangle | yes |
+  | — | separator | | |
+  | 2 | Web Browser (the browser's name) ▸ | none | yes; the name is that of the chosen browser |
+  | 3 | Script Debugging (Disabled) ▸ | none | yes; the word says whether it is on |
+  | 4 | a tunnel service's row with its state ▸ | none | no: it needs an outside service (BUILDBASE-040) |
+  | 5 | Configure Startup Projects... | gear | yes, the command of the solution's context menu (SECTX-010) |
+
+  The rows were captured with web projects in the solution; rows 2 and 3 are shown only when the solution has a web
+  project (inferred). Until stage R row 2 reads "Web Browser ▸" and row 3 "Script Debugging ▸", in the red (decision).
+
+### Hot Reload and linked browsers
+
+- **STARTBAR-030** (stage R) — **Hot Reload** (Alt+F10) applies the code changes made since the program started to the
+  running program, without restarting it (public documentation). Its list was not captured (open question 1).
+- **STARTBAR-031** (stage 2) — **The linked browsers button's list** (capture) is a menu with these rows. The feature
+  connects the running web project with the browsers that show it, to refresh them all at once (public documentation).
+  "Linked Browsers" is our name for it (AGENTS.md rule 19):
+
+  | Row | Label | Shortcut | Icon | Captured state |
+  |---|---|---|---|---|
+  | 1 | Refresh Linked Browsers | Ctrl+Alt+Enter | blue circular arrow, as on the button | disabled |
+  | — | separator | | | |
+  | 2 | Linked Browsers Dashboard | | a blue globe with a light gray chain in front | enabled |
+  | 3 | Enable Linked Browsers | | none | enabled |
+  | 4 | Enable CSS Hot Reload | | check mark | disabled, checked |
+
+- **STARTBAR-032** (stage R) — Rows 1 and 4 are enabled while the feature is on (inferred from the capture, where it is
+  off). Row 3 switches it (public documentation); whether it then changes its label or gets a check mark was not seen.
+
+### Automation
+
+- **STARTBAR-040** (stage 2) — The toolbar's state lists the five controls with label, command, tooltip, whether each is
+  enabled and `isImplemented`, and the rows of an open list (FILECMD-041, NOTDONE-006). Opening and closing each list
+  has commands, as for New Project's list (FILECMD-040). The startup items are a long state (LONGSTATE-001),
+  `debug.startup-items`, from stage R. The lists' other rows run `debug.select-web-browser`,
+  `debug.toggle-script-debugging`, `debug.open-linked-browsers-dashboard`, `debug.toggle-linked-browsers` and
+  `debug.toggle-css-hot-reload`.
+- **STARTBAR-041** (stage 2) — **Permissions for agents**: Start, Start Without Debugging, Hot Reload, refreshing linked
+  browsers and opening their dashboard need Run Programs. Opening the lists, choosing the startup item or the browser
+  and switching the options are harmless, since they start nothing (ADR 0006, BUILDBASE-055). The permission is named
+  from the moment the command is registered, before it is implemented.
+
+## Icons
+
+Rustide draws its own (AGENTS.md rule 16). Colors: THEMEDARK-202 and THEMEDARK-203. All are 16 px.
+
+| Glyph | What the product shows (for metaphor and color only) | Rustide's drawing |
+|---|---|---|
+| Startup item | A light gray gear outline with eight teeth and a round hole. | The gear of the context menus (SECTX, "gear"). |
+| Start | A filled green triangle pointing right. | Our own triangle, for example with slightly rounded corners. |
+| Start Without Debugging | The same as an outline, with a faint green inside. | Our own outline triangle. |
+| Hot Reload | A flame with a smaller drop in front; seen only disabled, in dark gray. | Our own flame, in its own proportions. Its enabled colors are not known (open question 1). |
+| Linked browsers, refresh | A blue, nearly closed ring with an arrow head at its upper left. | Our own ring and arrow head. |
+| Dashboard | A blue globe with a light gray chain link at its lower right. | Our own globe and link. |
+
+## Measurements
+
+Sizes are image pixels at 100% display scaling (inferred, as MAINWIN).
+
+| Item | Value | How measured |
+|---|---|---|
+| Startup item button | x 459–558 (100 × 24 px) with a label of 61 px; starts 3 px after the platform box | pixel row and column, pointer over it |
+| Its parts | glyph 14 × 14 px, 5 px from the button's left edge; label 5 px after it; divider 11 px before the right edge | pixel row |
+| Start button | x 559–621 (63 × 24 px); triangle 10 × 13 px, 7 px from the left edge; divider 11 px before the right edge | pixel row and column, pointer over it |
+| Start Without Debugging | 22 × 24 px | pixel row, pointer over it |
+| Start Without Debugging glyph | x 628–637 (10 × 13 px) | pixel extents |
+| Linked browsers button | x 679–713 (35 × 24 px), divider as MAINWIN-040 | pixel row, pointer over it |
+| Separator after the group | x 717 | pixel row |
+| Startup item list | 377 × 935 px for 42 rows and one separator; rows 22 px, text 35 px from the left border | pixel row and column |
+| Start's list | 254 × 121 px, five rows, one separator | pixel row and column |
+| Linked browsers list | 298 × 99 px, four rows, one separator | pixel row and column |
+| Two-line tooltip | 426 × 40 px, 4 px below the button row | pixel row and column |
+
+Each list's left border is 1 px right of its button's left edge, and its top border is on the button's bottom row
+(MAINWIN-041).
+
+## Edge cases
+
+- **A project or profile name that is very long**: the label is cut off with "..." at 200 px (decision).
+- **No project that can be started**: the startup item reads "No Startup Item" and Start is disabled (decision).
+- **No solution open**: all controls are disabled, and the startup item has no label (inferred).
+
+## Out of scope
+
+- Everything that happens after a program has started: stage R, the debugger.
+- The dialog behind Configure Startup Projects... and creating launch profiles.
+- The two buttons after the separator, which are not about starting: a folder with a magnifier, and a window with a
+  house. They belong to finding and to web projects.
+
+## Open questions
+
+The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
+product is still open.
+
+1. Please capture the Hot Reload button's list, and the toolbar while a program runs (STARTBAR-006, STARTBAR-030).
+2. Should the row for the tunnel service be shown in red instead of left out? Default: left out (STARTBAR-021).
+3. Are the names "Linked Browsers" and "Hot Reload" right for Rustide? Default: both, the second because it is used by
+   many tools as a general name.

@@ -1,0 +1,234 @@
+# Configurations and platforms
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured; its dialogs were white
+Observer: agent session, 2026-12-18
+Sources: operator-provided captures of the product (not kept in the repository): the toolbar's two boxes with their
+tooltips and open lists, the Configuration Manager at rest and with each of its lists open, and the dialogs for new and
+edited solution configurations and platforms;
+https://learn.microsoft.com/en-us/visualstudio/ide/understanding-build-configurations and
+https://learn.microsoft.com/en-us/visualstudio/ide/how-to-create-and-edit-configurations (pages dated 2026-10-20);
+https://learn.microsoft.com/en-us/visualstudio/ide/walkthrough-building-an-application (2026-10-20), with its published
+screenshot of the dialog for a new project platform;
+https://learn.microsoft.com/en-us/visualstudio/extensibility/internals/solution-dot-slnx-file and
+https://learn.microsoft.com/en-us/visualstudio/extensibility/internals/solution-dot-sln-file (2026-11-23)
+
+## Summary
+
+A **solution configuration**, such as Debug or Release, and a **solution platform**, such as Any CPU or x64, together
+say how the solution is built: which projects take part, and in which of its own configurations and platforms each one
+is built. One pair is active, shown in two boxes on the main toolbar, where the user switches it before building. The
+**Configuration Manager** shows and changes what each pair means for each project. Stages, the meaning of the sources
+and the rules for all build specs are in [shared-behavior.md](shared-behavior.md); **the captured dialogs are white, and
+Rustide draws them in its theme** (BUILDBASE-010).
+
+Positions are main window coordinates as in MAINWIN-003, recovered from the boxes' known places.
+
+## Requirements
+
+### Toolbar boxes
+
+- **BUILDCONFIG-001** (stage 2) — After Undo and Redo and a separator, the toolbar holds two drop-down boxes: the
+  solution configuration, 65 px wide, and the solution platform, 110 px wide, 6 px after it (capture, MAINWIN-013,
+  MAINWIN-014). Each shows the active value. A name too long for the box is cut off with "..." (inferred).
+- **BUILDCONFIG-002** (stage 2) — **Tooltips**: "Solution Configurations" and "Solution Platforms" (capture; look and
+  place MAINWIN-042).
+- **BUILDCONFIG-003** (stage 2) — **Under the pointer** the box's fill gets lighter, and its border, text and arrow stay
+  as they are (capture; THEMEDARK-200). While its list is open, the box has the same fill and a lighter border on all
+  four sides (capture; THEMEDARK-201).
+- **BUILDCONFIG-004** (stage 2) — **The lists** (capture). A click anywhere on a box opens its list directly under it,
+  left borders in line. The list is not the menu control: its rows are 19 px tall, with no padding above the first and
+  below the last, no icon column and no separators, and the text starts 8 px from the list's left border. Both lists are
+  149 px wide, as wide as their longest row needs. Fill, border and shadow are the menus' (THEMEDARK-201).
+
+  | Configuration list | Platform list |
+  |---|---|
+  | Debug | Any CPU |
+  | Release | x64 |
+  | Configuration Manager... | x86 |
+  | | Configuration Manager... |
+
+  The names are the solution's, in the solution's order; the last row is always there. No mark shows the active value
+  (capture).
+- **BUILDCONFIG-005** (stage 2) — Choosing a name makes it active and closes the list; "Configuration Manager..." opens
+  the dialog of BUILDCONFIG-030 (public documentation) and is drawn in the red until stage 4. Esc or a click elsewhere
+  closes the list without a change (inferred). The row under the pointer is highlighted as in menus (inferred).
+- **BUILDCONFIG-006** (stage 2) — **Keyboard** (inferred): while a list is open, Up and Down move the highlight, Enter
+  chooses, and typing letters goes to the next name that starts with them. Opening a list takes the focus, and closing
+  it gives the focus back to where it was.
+- **BUILDCONFIG-007** (stage 2) — With no solution open both boxes are empty and disabled, in the colors of
+  THEMEDARK-042 (inferred). While a build runs they are disabled and keep their text, in the disabled gray (BUILD-031).
+
+### The active pair
+
+- **BUILDCONFIG-020** (stage 1) — **The default** when a solution is opened for the first time: the configuration named
+  "Debug" if there is one, otherwise the solution's first, and the platform "Any CPU" if there is one, otherwise its
+  first (inferred from "the default build configuration is Debug", public documentation). A solution file that names no
+  configurations has Debug and Release, and one that names no platforms has Any CPU (public documentation).
+- **BUILDCONFIG-021** (stage 2) — **Changing the pair** applies to the whole IDE, not only to the next build: the
+  projects are evaluated again in the background, Solution Explorer shows the files they have in the new pair, and code
+  coloring follows its symbols, so that the inactive branches of `#if DEBUG` change (public documentation: the active
+  configuration gives the IDE its context; the list is inferred). The boxes show the new value at once, and until the
+  evaluation has ended everything else keeps its old state (decision). Choosing another pair meanwhile drops the one
+  under way (AGENTS.md rule 26).
+- **BUILDCONFIG-022** (stage 2) — **Remembered for each solution** and each user: opening the solution again brings back
+  the active pair (inferred). It is kept in Rustide's own folder in the user's configuration folder, next to the
+  settings file (ADR 0004), not in the solution's folder, so nothing new appears in the user's repository (decision). If
+  the remembered name no longer exists, BUILDCONFIG-020 applies.
+- **BUILDCONFIG-023** (stage 2) — **What a pair means for a project** comes from the solution file: the project's
+  configuration, its platform and whether it is built. A project for which the file says nothing is built in the
+  configuration and platform of the same names (public documentation for the newer file format). When the project has no
+  such configuration or platform: the one whose configuration name matches, whatever its platform, otherwise the first
+  one the project lists (public documentation for new configurations; inferred for this case). Names are compared
+  ignoring case (public documentation).
+
+### Configuration Manager
+
+- **BUILDCONFIG-030** (stage 4) — **Opened** from both lists, from Build > Configuration Manager... and from the
+  solution's context menu (capture, public documentation). It is a modal dialog titled "Configuration Manager"
+  (capture). From top to bottom (capture):
+  - "Active solution configuration:" at the left and "Active solution platform:" at the right, each with a drop-down box
+    under it;
+  - "Project contexts (check the project configurations to build or deploy):";
+  - a grid with the columns "Project", "Configuration", "Platform", "Build" and "Deploy";
+  - a "Close" button at the bottom right, which is the default button.
+
+  Sizes are in Measurements. The dialog can be made larger, and the grid takes the room (inferred).
+- **BUILDCONFIG-031** (stage 4) — **The grid** has one row for each project that can be built, in alphabetical order
+  (capture). Each row holds the project's name, cut off with "..." when too long (capture), a drop-down box with the
+  project's configuration, one with its platform, a check box "Build" and a check box "Deploy". It scrolls with a scroll
+  bar at its right, and only visible rows are drawn (capture for the scroll bar; decision). Dragging the line between
+  two headings changes a column's width, and clicking a heading sorts by it (inferred).
+- **BUILDCONFIG-032** (stage 4) — **Deploy**: in the capture all these check boxes are empty and disabled. Rustide
+  cannot deploy, so they always are, and the heading is drawn in the not-implemented red (decision).
+- **BUILDCONFIG-033** (stage 4) — **The two boxes on top** list the solution's names, then "<New...>" and "<Edit...>"
+  (capture). Choosing a name makes it the active one, also in the toolbar, and the grid shows what it means (public
+  documentation). "<New...>" opens BUILDCONFIG-040 or BUILDCONFIG-042, "<Edit...>" opens BUILDCONFIG-044, and after
+  either the box shows a name again, never these words (inferred).
+- **BUILDCONFIG-034** (stage 4) — **A project's two boxes** list the project's own names in the project's order, then
+  "<New...>" and "<Edit...>" (capture for the configuration; the platform inferred; public documentation). In the
+  capture the project's order differs from the solution's. Choosing a name changes what the pair shown on top means for
+  this project (public documentation). Nothing checks that a project's platform fits the solution's (public
+  documentation).
+- **BUILDCONFIG-035** (stage 4) — The "Build" check box says whether the project takes part when the solution is built
+  in this pair (public documentation). Space switches it in the selected row (inferred).
+- **BUILDCONFIG-036** (stage 4) — Every change applies at once; there is no OK and no Cancel (capture: only Close).
+  Close, Esc and Enter close the dialog (inferred).
+
+### New and edited names
+
+- **BUILDCONFIG-040** (stage 4) — **Dialog "New Solution Configuration"** (capture): "Name:" with an empty, focused text
+  box; "Copy settings from:" with a drop-down box that holds "<Empty>", which is chosen, and the solution's
+  configurations; a check box "Create new project configurations", checked; "OK", the default button, and "Cancel".
+- **BUILDCONFIG-041** (stage 4) — **OK** adds the configuration, makes it active and closes the dialog (public
+  documentation). With a configuration to copy from, every project gets the mapping it has there (public documentation).
+  With "<Empty>", each project gets its configuration of the same name if it has one, otherwise as BUILDCONFIG-023 says
+  (public documentation). With the check box set, each project also gets a configuration of that name, with the settings
+  of the one copied from (public documentation for the new configuration; its settings inferred).
+- **BUILDCONFIG-042** (stage 4) — **Dialog "New Solution Platform"** (capture): "Type or select the new platform:" with
+  a drop-down box the user can also type into, filled with a known platform the solution does not have, its text
+  selected (capture: "ARM32"); "Copy settings from:" with "<Empty>" and the solution's platforms, where "Any CPU" is
+  chosen; a check box "Create new project platforms", checked; "OK" and "Cancel". The list offers "ARM32", "ARM64",
+  "x64", "x86" and "Any CPU", without those the solution has (inferred).
+- **BUILDCONFIG-043** (stage 4) — **For a project** the dialogs are "New Project Configuration" and "New Project
+  Platform", with "Name:" and "New platform:" (public documentation, published screenshot for the platform). Their check
+  boxes read "Create new solution configurations" and "Create new solution platforms" (public documentation); with them
+  set, the solution gets the name too. Otherwise they work like the solution's.
+- **BUILDCONFIG-044** (stage 4) — **Dialogs "Edit Solution Configurations" and "Edit Solution Platforms"** (capture):
+  "Name:" or "Platforms:" above a list of the names, the first one selected; the buttons "Remove" and "Rename" at its
+  right; a check box under the list, not checked, that says whether removing a name also removes it from the projects
+  that no longer use it (the text is ours; capture for its meaning); and "Close", the default button. "Edit Project
+  Configurations" and "Edit Project Platforms" look the same without the check box (public documentation for the first
+  title, the rest inferred).
+- **BUILDCONFIG-045** (stage 4) — **Rename** turns the selected row into a text box with the whole name selected. Enter
+  or leaving the box applies it, Esc puts the old name back (inferred). Everything that used the old name uses the new
+  one, the active pair included (inferred). F2 does the same as the button (inferred).
+- **BUILDCONFIG-046** (stage 4) — **Remove** asks first, in a themed question with the name in it and the buttons
+  "Remove" and "Cancel", Cancel being the default, since project settings can be lost (decision). The last remaining
+  name cannot be removed: its button is disabled (inferred). Removing the active one makes the first remaining one
+  active (inferred).
+- **BUILDCONFIG-047** (stage 4) — **Which names are allowed**: not empty, not one that exists already (ignoring case),
+  and without `\ / : * ? " < > | ;` or a line break, since names become folder names and parts of the solution file
+  (decision). While a name is not allowed, OK is disabled and a line under the box says why, in our own words. An empty
+  box disables OK without a message (decision).
+
+### Where changes go
+
+- **BUILDCONFIG-050** (stage 4) — Configurations, platforms and mappings of the solution are written to the solution
+  file, those of a project to its project file (public documentation). Everything else in these files stays as it is,
+  with its order, comments and line endings (decision).
+- **BUILDCONFIG-052** (stage 4) — Changes count as unsaved changes of these files. They are written with Save All, with
+  Save Selected Items (FILECMD-022), and before every build (BUILD-020); closing the solution asks as for documents
+  (EDITOR-121) (decision).
+- **BUILDCONFIG-053** (stage 4) — A file that another program changed meanwhile is read again before writing, and only
+  the changed parts are replaced. If that is not possible nothing is written, and the status bar names the file
+  (decision).
+
+### Automation
+
+- **BUILDCONFIG-060** (stage 2) — **State `build.configurations`**, read whole: the solution's configurations and
+  platforms in order, the active pair, and whether the projects are still being evaluated for it. Commands:
+  `build.set-configuration` and `build.set-platform`, each with a `name`. An unknown name is refused with a message that
+  lists the known ones; so is a change during a build (AGENTS.md rules 22 and 61).
+- **BUILDCONFIG-061** (stage 4) — **State `build.configuration-manager`**, a long state (LONGSTATE-001) whose list is
+  the grid's rows; its other fields are the two boxes and an open dialog on top of it (BUILDBASE-013). These
+  commands work without the dialog being open (AGENTS.md rule 22): `build.set-project-context` sets a project's
+  configuration, platform and Build check for the active pair; `build.create-configuration`,
+  `build.rename-configuration`, `build.remove-configuration` and the same three for `platform` change the names of the
+  solution, or of a project when its path is given.
+- **BUILDCONFIG-062** (stage 2) — **Permissions for agents**: choosing the active configuration and platform, changing
+  the mapping, creating and renaming are harmless. Removing a name asks first and loses settings, so it needs Delete
+  Files; without it an agent gets no question, and with it the question of BUILDCONFIG-046, which it can answer. It can
+  always answer Cancel (ADR 0006, BUILDBASE-055).
+
+## Icons
+
+None of their own: the arrows of drop-down boxes and the check mark are those of the existing controls.
+
+## Measurements
+
+Sizes are image pixels at 100% display scaling (inferred, as MAINWIN). Sizes of the dialogs are a guide for the layout;
+the drawing is Rustide's.
+
+| Item | Value | How measured |
+|---|---|---|
+| Configuration box | x 275–339 (65 × 22 px) | pixel row and column; matches MAINWIN |
+| Platform box | x 346–455 (110 × 22 px) | pixel row and column; matches MAINWIN |
+| Box arrow | 6 × 3 px, its right end 4 px from the box's right border | pixel row |
+| List | 149 px wide; 59 px tall with three rows, 78 px with four, including the 1 px border; row pitch 19 px | pixel row and column |
+| List text | 8 px from the list's left border | glyph extents |
+| List shadow | 4 px right and bottom | pixel row and column |
+| Tooltips | 140 × 25 px and 112 × 25 px | pixel row and column |
+| Configuration Manager | 700 × 441 px with a 30 px title bar | pixel row and column |
+| Its drop-down boxes | 334 and 333 × 23 px, 12 px from the dialog's edges, 9 px between them | pixel row and column |
+| Grid | 676 × 281 px; heading row 24 px with the line under it, row pitch 25 px | pixel row and column |
+| Grid columns | Project 197, Configuration 132, Platform 131, Build 98, Deploy 99 px, then a 17 px scroll bar | pixel row |
+| Check box | 13 × 13 px, centered in its column | pixel row and column |
+| Close button | 86 × 24 px, 13 px from the right edge, 15 px from the bottom | pixel row and column |
+| New Solution Configuration | 422 × 225 px; boxes 396 × 23 px, 13 px from the edges; buttons 86 × 24 px, 9 px apart | pixel row and column |
+| New Solution Platform | 335 × 221 px; boxes 308 × 23 px, 13 px from the edges | pixel row and column |
+| Edit Solution Configurations | 415 × 345 px; list 278 × 203 px with 19 px rows; buttons 103 × 24 px, 12 px between Remove and Rename | pixel row and column |
+
+## Edge cases
+
+- **Two projects with the same name** in different folders: the grid shows the folder in parentheses after the name
+  (decision).
+- **A project that failed to load**: its row shows the mapping from the solution file, with its boxes disabled
+  (decision).
+- **A solution file that cannot be written**, for example read-only: changes stay unsaved, as FILECMD-035 says.
+- **Hundreds of names**: the lists never grow past the screen; they scroll (inferred).
+
+## Out of scope
+
+- What a configuration contains, such as symbols and optimization: project property pages.
+- Deploying.
+- Showing configurations in the Solution Explorer.
+
+## Open questions
+
+The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
+product is still open.
+
+1. Please capture the configuration list with the pointer on a row (BUILDCONFIG-005).
+2. Please capture the list of platforms offered in "New Solution Platform", and the same dialogs opened from a project's
+   row (BUILDCONFIG-042, BUILDCONFIG-043).
+3. Does removing a configuration ask first in the product? Default: Rustide asks (BUILDCONFIG-046).

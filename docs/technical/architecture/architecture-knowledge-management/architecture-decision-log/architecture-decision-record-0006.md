@@ -33,19 +33,20 @@ all of Rustide, and that only the user turns it on, by hand.
 8. **No command slips through.** A test holds the list of all commands, each marked as harmless or with its permissions.
    A new command fails that test until someone has decided which it is.
 9. **Where the user turns them on.** The options window gets an MCP page with a section Dangerous Actions: one check box
-   for each permission with its description, and Enable All for convenience. The choices are settings (ADR 0004). Until
+   for each permission with its description, and Enable All for convenience, which asks once and lists the risks; single check boxes do not
+   ask. The choices are settings (ADR 0004). Until
    that window exists, all permissions are fixed in the code as off.
 
 The first permissions. More come with the features that need them:
 
 | Permission | Covers |
 |---|---|
-| Discard Unsaved Work | Don't Save in the save prompt, undoing uncommitted changes, dropping a stash |
+| Discard Unsaved Work | Don't Save in the save prompt, undoing uncommitted changes, dropping a stash, clearing text that cannot be brought back, such as the build output |
 | Exit Rustide | closing the program the user works in |
-| Delete Files | deleting files and folders, removing projects |
+| Delete Files | deleting files and folders, replacing a file that exists with another, removing projects, removing build configurations |
 | Commit | making, changing or removing commits: commit, amend, merge, rebase, revert, cherry-pick, pull, reset, deleting a branch |
 | Push | sending anything to a server: push, sync, force push, pushed tags, deleting a branch on a server |
-| Run Programs | building, running, testing and debugging, restoring or installing packages, opening a terminal |
+| Run Programs | building, running, testing and debugging, restoring or installing packages, opening a terminal, opening a web address that a package or project chose |
 
 Editing open documents and saving them are harmless in this sense: both can be taken back with Undo.
 
