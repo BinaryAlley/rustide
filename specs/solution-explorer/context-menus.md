@@ -50,7 +50,8 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Analyze and Code Cleanup and after Publish... (operator, 2026-12-18). It starts a coding agent of Microsoft that needs
   a subscription (public documentation:
   https://learn.microsoft.com/en-us/dotnet/core/porting/github-copilot-app-modernization/overview, updated 2026-12-10);
-  agents work with Rustide through MCP.
+  agents work with Rustide through MCP. **Configure Application Insights...**, which the capture shows after it in a web
+  project's menu, is left out too: it sets up a monitoring service of Microsoft's cloud (operator, 2026-12-18).
 - **SECTX-010** — The solution node's menu:
 
   ```
@@ -178,8 +179,6 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   directly after **Clean**.
 - **SECTX-014** — A web project's menu is the class library's menu (SECTX-012) with these differences:
   - **View ▸** directly after **Clean**;
-  - **Configure Application Insights...** (icon: a violet light bulb) directly after **Publish...**, at the end of the
-    first group;
   - a group of its own holding **Overview**, between the tests group and the Collapse All Descendants group;
   - **Manage Client-Side Libraries...** (icon: a globe with a small box) directly after **Manage NuGet Packages...**.
 
@@ -355,7 +354,7 @@ them. From the menus above, those are:
 - Source control: Git ▸.
 - Document editor: Open, Open With..., Compare With..., Edit Project File, View ▸, View in Browser, Browse With....
 - Properties window and project property pages: Properties.
-- Other tools: Publish..., Configure Application Insights..., Overview, Manage User Secrets, Task Runner Explorer,
+- Other tools: Publish..., Overview, Manage User Secrets, Task Runner Explorer,
   Configure External Tools..., Add COM Reference..., Add Shared Project Reference....
 - Solution filters: Save As Solution Filter.
 

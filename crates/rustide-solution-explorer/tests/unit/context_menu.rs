@@ -65,13 +65,13 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
 }
 
 #[test]
-fn context_menu_when_a_row_belongs_to_a_coding_assistant_should_leave_it_out() {
+fn context_menu_when_a_row_belongs_to_a_service_of_one_vendor_should_leave_it_out() {
     for kind in kinds_with_menus() {
         // Act
         let names = row_names(&context_menu(kind, true));
 
         // Assert
-        assert!(!names.iter().any(|name| name == "modernize"), "SECTX-009, case: {kind:?}");
+        assert!(!names.iter().any(|name| name == "modernize" || name == "configure-application-insights"), "SECTX-009, case: {kind:?}");
     }
 }
 
@@ -117,7 +117,7 @@ fn context_menu_when_project_is_a_web_or_test_project_should_add_their_rows() {
     // Assert
     assert_eq!(test.len(), library.len() + 1, "SECTX-013");
     assert_eq!(test.iter().position(|name| name == "View"), test.iter().position(|name| name == "clean").map(|index| index + 1));
-    for added in ["View", "configure-application-insights", "overview", "manage-client-side-libraries"] {
+    for added in ["View", "overview", "manage-client-side-libraries"] {
         assert!(web.iter().any(|name| name == added) && !library.iter().any(|name| name == added), "SECTX-014: {added}");
     }
 }

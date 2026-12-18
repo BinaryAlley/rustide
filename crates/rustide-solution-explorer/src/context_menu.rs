@@ -128,9 +128,6 @@ fn project_menu(kind: ProjectKind) -> Vec<Row> {
         first_group.push(Submenu("View"));
     }
     first_group.extend([Submenu("Analyze and Code Cleanup"), Run("pack"), Run("publish")]);
-    if is_web {
-        first_group.push(Run("configure-application-insights"));
-    }
     let mut rows = [first_group, vec![Line, Run("run-tests"), Run("debug-tests"), Run("show-in-test-explorer"), Line]].concat();
     if is_web {
         rows.extend([Run("overview"), Line]);

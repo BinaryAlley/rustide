@@ -292,7 +292,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.add-project-reference", "changes a project file"),
     ("solution-explorer.add-shared-project-reference", "changes a project file"),
     ("solution-explorer.browse-with", "it can start a program"),
-    ("solution-explorer.configure-application-insights", "what it does is not specified"),
     ("solution-explorer.configure-external-tools", "it decides which programs run later"),
     ("solution-explorer.configure-startup-projects", "it decides which programs run later"),
     ("solution-explorer.cut", "moves files together with Paste"),
