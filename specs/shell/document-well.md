@@ -78,6 +78,10 @@ documents' names in them are the operator's and are not repeated here.
     so the extension and the modified marker stay visible (for example "CustomerOrd...Service.cs*") (capture). It keeps
     as many characters as fit, so tabs with shortened names differ by a few pixels.
   - A tab that would need less than the minimum has empty space after its label (decision).
+  - A value in the settings file that is not allowed counts as absent, so the default holds (ADR 0004). A maximum below
+    the minimum counts as the minimum.
+  - On a tab too narrow for both, the label gives way first, down to nothing, then the pin button; the close button stays
+    (decision, 2026-12-19).
   - In several rows (DOCWELL-035) the limits are the same for every tab, and tabs are not stretched to fill a row
     (capture). With one row, the limits decide how many tabs fit before the others are hidden (DOCWELL-017).
   - If the settings file has a minimum above the maximum, the maximum counts for both (decision). Both settings take
@@ -104,7 +108,9 @@ documents' names in them are the operator's and are not repeated here.
   | Regular expression | `regular-expression` | by rules of the user; how they are written is not specified, so this choice is in the not-implemented red and cannot be chosen |
   | off | `none` | no tab has a color (DOCWELL-040) |
 
-  The user can set the color of a single tab in the product (public documentation); out of scope.
+  The user can set the color of a single tab in the product (public documentation); out of scope. A file that belongs to
+  several projects has the color of the first of them by name. A project file belongs to its own project (decision,
+  2026-12-19).
 - **DOCWELL-039** — **Colors by kind of file.** The kind is the last extension, regardless of case: `Customer.razor.cs`
   is a C# file. One pair is measured: all tabs of `.cs` files are teal #2AA0A4, whatever project they belong to, and so
   are comparisons of such files (capture). How the product gives colors to other extensions is not documented. The rest
@@ -229,7 +235,8 @@ documents' names in them are the operator's and are not repeated here.
   brought into the strip: it takes the place just before the strip's overflow point, and the least recently used
   unpinned tab that no longer fits becomes hidden instead (inferred from public documentation describing the same
   displacement when several rows collapse to one, DOCWELL-036). Esc, a click outside the list, or a second click on
-  the button closes the list without changing anything (inferred).
+  the button closes the list without changing anything (inferred). With a row of their own (DOCWELL-027), a hidden pinned
+  tab comes into that row and the least recently used pinned tab is hidden instead (decision, 2026-12-19).
 
 ### Several rows of tabs
 

@@ -230,7 +230,7 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 
   With each choice the key still switches for the rest of the session, in all documents. With "Automatic" and "Tab-only"
   the switch is forgotten when Rustide closes. With "Last used" it is kept as `completion-list.last-mode`, a setting on
-  no page (decision). Choosing another default takes effect at once, as if Rustide had just started (decision).
+  no page with the values `completion` and `suggestion`, written only while "Last used" is chosen (decision). Choosing another default takes effect at once, as if Rustide had just started (decision).
 - **COMPLETION-081** — In suggestion mode the list has an extra row at its top showing the typed text in bold, its text
   aligned with the item names, separated from the items by a 2 px line (THEMEDARK-093); the best match is softly
   selected (observed).

@@ -445,7 +445,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   The documentation only says that the first choice adjusts the bar to the available space. Rustide takes that to mean
   (decision): the bar stays in the bottom bar as long as at least 120 px are left for it, triangles included, and moves
   into the row above when there is less, as in a narrow window. Only the width decides, never the text, so the bar does
-  not jump while the user types or scrolls. The row above takes its height from the text area, and the first visible
+  not jump while the user types or scrolls: the caret position counts with a fixed width, enough for a line and a column
+  of seven digits each (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
   line stays the first.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
