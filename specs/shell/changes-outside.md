@@ -51,7 +51,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 - **OUTSIDE-001** (stage 1) — **One watcher for all of Rustide.** Documents, the tree, the projects and Git learn of
   changes on disk from one service (AGENTS.md rule 58). It watches the solution's folder, the repository's folder
   (GITBASE-011), the folders of the solution's projects and solution items, and those of open documents that lie
-  elsewhere (decision).
+  elsewhere (decision). A folder that lies inside another one it watches is not watched a second time, because Windows
+  refuses to rename a folder that has a watched one somewhere below it (measured, 2026-12-18; OUTSIDE-007).
 - **OUTSIDE-002** (stage 1) — **Checked again** when a document is activated, before it is saved, and, for all open
   documents, when the main window becomes active: Rustide compares the file's time and size with those of the base and
   reads it only if they differ. So a change is found also where the system reports none, as on some network drives
@@ -66,6 +67,12 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   because the other program holds it is tried again for two seconds, then at the next change or activation (decision).
 - **OUTSIDE-006** (stage 1) — Rustide never keeps another program from writing, renaming or deleting a file because it
   has the file open or is reading it (decision).
+- **OUTSIDE-007** (stage 1) — **Everything inside the solution's folder can be renamed, moved and deleted by any program
+  while the solution is open**, files and folders alike, also a folder that holds projects or open documents, and Rustide
+  follows (operator, 2026-12-18). So nothing of Rustide stays in the way: no watched folder below another one, no file
+  kept open, and no process that keeps running with its working directory in there, such as the language host (decision).
+  Only the folders above the solution's, and above the repository's when that is larger, cannot be renamed on Windows
+  while they are watched. Whether the product allows that is open question 11.
 
 ### A document without unsaved edits
 
@@ -350,3 +357,6 @@ For a session that may use the product, on our own sample solution, with a copy 
 10. An AI agent changes a project or solution file of the open solution. Should Rustide read it again by itself, although a
    solution can run commands? *Answered (operator, 2026-12-18):* no, it asks the person first, unless the permission
    Open Solutions is on; then it reads it again at once (ADR 0006).
+11. With the sample solution open, rename the folder above the solution's folder in Explorer, then the solution's folder
+    itself, then a project's folder inside it. Which of them does Windows refuse, and what does the product show then?
+    Also create, rename and delete a file and a folder in a project: how soon does the tree follow?
