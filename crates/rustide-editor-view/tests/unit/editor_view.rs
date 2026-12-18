@@ -53,7 +53,7 @@ fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, Tem
                 structure_provider: Some(Arc::new(BraceStructureProvider)),
                 line_comment: None,
                 classifier: None,
-                semantic_classifier: None,
+                language_service: None,
             },
         );
         register_language(
@@ -63,7 +63,7 @@ fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, Tem
                 structure_provider: None,
                 line_comment: Some("//"),
                 classifier: None,
-                semantic_classifier: None,
+                language_service: None,
             },
         );
         EditorView::open(path.clone(), app)

@@ -1,4 +1,4 @@
-//! Unit tests for [`CSharpSemanticClassifier`].
+//! Unit tests for [`CSharpLanguageService`].
 
 use std::{
     env,
@@ -9,11 +9,12 @@ use rustide_host_protocol::{
     CancelRequestNotification, ClassifiedRange, ClassifyOutcome, ClassifyRequest, ClassifyResponse, DocumentChange, DocumentChangedNotification,
     DocumentClosedNotification, DocumentOpenedNotification, MessageFromHost, MessageToHost, Utf16Offset,
 };
-use rustide_syntax::{Classification, ClassifiedSpan, SemanticClassifier, SemanticError};
+use rustide_language::{LanguageService, LanguageServiceError};
+use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
 use rustide_workspace::fixtures::FakeLanguageHost;
 
-use crate::CSharpSemanticClassifier;
+use crate::CSharpLanguageService;
 
 #[test]
 fn open_document_when_called_should_send_the_text_and_its_version_to_the_host() {
@@ -23,7 +24,7 @@ fn open_document_when_called_should_send_the_text_and_its_version_to_the_host() 
 
     for (case, text) in cases {
         let fake_host = FakeLanguageHost::default();
-        let classifier = CSharpSemanticClassifier::new(fake_host.client());
+        let classifier = CSharpLanguageService::new(fake_host.client());
         let snapshot = TextSnapshot::new(text, TextVersion::new(3));
 
         // Act
@@ -50,7 +51,7 @@ fn open_document_when_called_should_send_the_text_and_its_version_to_the_host() 
 fn update_when_change_follows_multi_byte_characters_should_send_its_utf16_range_in_the_previous_text() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("// é𝄞\nclass A { }", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -78,7 +79,7 @@ fn update_when_change_follows_multi_byte_characters_should_send_its_utf16_range_
 fn update_when_change_inserts_at_offset_zero_should_send_an_empty_range_at_the_start() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("class A { }", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -106,7 +107,7 @@ fn update_when_change_inserts_at_offset_zero_should_send_an_empty_range_at_the_s
 fn update_when_document_was_empty_should_send_the_inserted_text() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Empty.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -129,7 +130,7 @@ fn update_when_document_was_empty_should_send_the_inserted_text() {
 fn update_when_change_deletes_up_to_the_end_should_send_a_range_that_ends_at_the_previous_texts_end() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("a𝄞b", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -159,7 +160,7 @@ fn update_when_change_deletes_up_to_the_end_should_send_a_range_that_ends_at_the
 fn update_when_one_version_holds_several_edits_should_bring_the_host_to_the_new_text() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut buffer = TextBuffer::new("é class A { int 𝄞; }");
     let mut document = classifier.open_document(&path, &buffer.snapshot());
@@ -189,7 +190,7 @@ fn update_when_one_version_holds_several_edits_should_bring_the_host_to_the_new_
 fn update_when_change_is_unknown_should_bring_the_host_to_the_new_text() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("class A { }", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -209,7 +210,7 @@ fn update_when_change_is_unknown_should_bring_the_host_to_the_new_text() {
 fn update_when_called_for_successive_versions_should_send_each_relative_to_the_one_before() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("ab", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -236,7 +237,7 @@ fn update_when_called_for_successive_versions_should_send_each_relative_to_the_o
 fn drop_when_document_is_dropped_should_tell_the_host_it_was_closed() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let document = classifier.open_document(&path, &TextSnapshot::new("class A { }", TextVersion::new(1)));
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
@@ -255,7 +256,7 @@ fn drop_when_document_is_dropped_should_tell_the_host_it_was_closed() {
 fn classify_when_called_should_ask_the_host_about_the_utf16_range_of_that_version() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("// é𝄞\nclass Shelf { }", TextVersion::new(4));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -281,7 +282,7 @@ fn classify_when_called_should_ask_the_host_about_the_utf16_range_of_that_versio
 fn classify_when_called_after_an_update_should_ask_about_the_updated_version() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let mut document = classifier.open_document(&path, &TextSnapshot::new("class A { }", TextVersion::new(1)));
     let updated = TextSnapshot::new("class AB { }", TextVersion::new(2));
@@ -307,7 +308,7 @@ fn classify_when_called_after_an_update_should_ask_about_the_updated_version() {
 fn classify_when_host_classifies_should_return_byte_ranges_of_that_version_with_their_classifications() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("// é𝄞\nclass Shelf { }", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -348,7 +349,7 @@ fn classify_when_host_classifies_should_return_byte_ranges_of_that_version_with_
 fn classify_when_a_classification_name_is_unknown_should_drop_its_range() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -379,7 +380,7 @@ fn classify_when_a_classification_name_is_unknown_should_drop_its_range() {
 fn classify_when_range_ends_at_the_text_end_should_cover_the_last_character() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("var 𝄞", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -407,7 +408,7 @@ fn classify_when_range_ends_at_the_text_end_should_cover_the_last_character() {
 fn classify_when_document_is_empty_should_ask_about_an_empty_range_and_return_no_spans() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Empty.cs");
     let snapshot = TextSnapshot::new("", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -437,7 +438,7 @@ fn classify_when_document_is_empty_should_ask_about_an_empty_range_and_return_no
 fn classify_when_host_cancels_should_return_outdated() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -455,14 +456,14 @@ fn classify_when_host_cancels_should_return_outdated() {
     let result = fake_host.wait_for(classification);
 
     // Assert
-    assert_eq!(result, Some(Err(SemanticError::Outdated)));
+    assert_eq!(result, Some(Err(LanguageServiceError::Outdated)));
 }
 
 #[test]
 fn classify_when_host_fails_should_return_failed_with_its_message() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -483,14 +484,14 @@ fn classify_when_host_fails_should_return_failed_with_its_message() {
     let result = fake_host.wait_for(classification);
 
     // Assert
-    assert_eq!(result, Some(Err(SemanticError::Failed { message: "no compilation for é".to_owned() })));
+    assert_eq!(result, Some(Err(LanguageServiceError::Failed { message: "no compilation for é".to_owned() })));
 }
 
 #[test]
 fn classify_when_host_stops_before_answering_should_return_unavailable() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);
@@ -505,14 +506,14 @@ fn classify_when_host_stops_before_answering_should_return_unavailable() {
     let result = fake_host.wait_for(classification);
 
     // Assert
-    assert!(matches!(result, Some(Err(SemanticError::Unavailable { .. }))), "unexpected result: {result:?}");
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
 }
 
 #[test]
 fn classify_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
     // Arrange
     let fake_host = FakeLanguageHost::default();
-    let classifier = CSharpSemanticClassifier::new(fake_host.client());
+    let classifier = CSharpLanguageService::new(fake_host.client());
     let path = env::temp_dir().join("Shelf.cs");
     let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
     let mut document = classifier.open_document(&path, &snapshot);

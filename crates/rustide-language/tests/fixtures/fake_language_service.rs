@@ -1,4 +1,4 @@
-//! The [`FakeSemanticClassifier`] type.
+//! The [`FakeLanguageService`] type.
 
 use std::{
     ops::Range,
@@ -8,26 +8,27 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
-use crate::{Classification, ClassificationUpdate, ClassifiedSpan, SemanticClassifier, SemanticDocument, SemanticError, fixtures::FakeSemanticDocument};
+use crate::{LanguageDocument, LanguageService, LanguageServiceError, fixtures::FakeLanguageDocument};
 
-/// A [`SemanticClassifier`] that records every document it opened, every version and change each document was given,
+/// A [`LanguageService`] that records every document it opened, every version and change each document was given,
 /// every classify call and whether each was cancelled, and whether each document was closed.
 ///
 /// Documents and classify calls are numbered from 0 in the order they came, across every document of the classifier.
 ///
 /// By default it answers every classify call at once, giving every occurrence of the words the test chooses, inside the
-/// asked range, the classification chosen for it. After [`FakeSemanticClassifier::hold_answers`], a call waits until the
-/// test answers it, with [`FakeSemanticClassifier::answer`] or [`FakeSemanticClassifier::answer_with`], or forever. The
+/// asked range, the classification chosen for it. After [`FakeLanguageService::hold_answers`], a call waits until the
+/// test answers it, with [`FakeLanguageService::answer`] or [`FakeLanguageService::answer_with`], or forever. The
 /// chosen words should not overlap one another in the texts a test uses.
 #[derive(Debug, Default)]
-pub struct FakeSemanticClassifier {
+pub struct FakeLanguageService {
     /// What the documents answer with and what they were given, shared with each of them.
-    shared: Arc<Mutex<FakeSemanticClassifierShared>>,
+    shared: Arc<Mutex<FakeLanguageServiceShared>>,
 }
 
-impl FakeSemanticClassifier {
+impl FakeLanguageService {
     /// Makes the answers, from the next one on, give every occurrence of `word` the classification `classification`.
     pub fn classify_word(&self, word: &str, classification: Classification) {
         self.shared.lock().words.push((word.to_owned(), classification));
@@ -82,7 +83,7 @@ impl FakeSemanticClassifier {
     }
 
     /// Answers the classify call numbered `call` with `answer`. A call whose future was dropped never gives it.
-    pub fn answer_with(&self, call: usize, answer: Result<ClassificationUpdate, SemanticError>) {
+    pub fn answer_with(&self, call: usize, answer: Result<ClassificationUpdate, LanguageServiceError>) {
         let waker = {
             let mut shared = self.shared.lock();
             let Some(found) = shared.calls.get_mut(call) else { return };
@@ -95,18 +96,18 @@ impl FakeSemanticClassifier {
     }
 }
 
-impl SemanticClassifier for FakeSemanticClassifier {
-    fn open_document(&self, path: &Path, snapshot: &TextSnapshot) -> Box<dyn SemanticDocument> {
+impl LanguageService for FakeLanguageService {
+    fn open_document(&self, path: &Path, snapshot: &TextSnapshot) -> Box<dyn LanguageDocument> {
         let mut shared = self.shared.lock();
         let document = shared.documents.len();
         shared.documents.push(FakeOpenedDocument { path: path.to_path_buf(), opened: snapshot.clone(), updates: Vec::new(), is_closed: false });
-        Box::new(FakeSemanticDocument::new(Arc::clone(&self.shared), document))
+        Box::new(FakeLanguageDocument::new(Arc::clone(&self.shared), document))
     }
 }
 
-/// What a [`FakeSemanticClassifier`] shares with its documents.
+/// What a [`FakeLanguageService`] shares with its documents.
 #[derive(Debug, Default)]
-pub(crate) struct FakeSemanticClassifierShared {
+pub(crate) struct FakeLanguageServiceShared {
     /// The words to classify, with the classification of each.
     pub(crate) words: Vec<(String, Classification)>,
     /// Whether classify calls wait for the test to answer them.
@@ -117,7 +118,7 @@ pub(crate) struct FakeSemanticClassifierShared {
     pub(crate) calls: Vec<FakeClassifyCall>,
 }
 
-impl FakeSemanticClassifierShared {
+impl FakeLanguageServiceShared {
     /// Returns the update that gives every occurrence of the chosen words inside `range` of `snapshot` its
     /// classification.
     pub(crate) fn words_in(&self, snapshot: &TextSnapshot, range: Range<ByteOffset>) -> ClassificationUpdate {
@@ -139,7 +140,7 @@ impl FakeSemanticClassifierShared {
     }
 }
 
-/// A document a [`FakeSemanticClassifier`] opened, and what it was given since.
+/// A document a [`FakeLanguageService`] opened, and what it was given since.
 #[derive(Debug)]
 pub(crate) struct FakeOpenedDocument {
     /// The path the document was opened with.
@@ -152,7 +153,7 @@ pub(crate) struct FakeOpenedDocument {
     pub(crate) is_closed: bool,
 }
 
-/// A classify call a [`FakeSemanticClassifier`]'s document received, and how far it got.
+/// A classify call a [`FakeLanguageService`]'s document received, and how far it got.
 #[derive(Debug)]
 pub(crate) struct FakeClassifyCall {
     /// The number of the document the call was made on.
@@ -162,7 +163,7 @@ pub(crate) struct FakeClassifyCall {
     /// The range the call asked for.
     pub(crate) range: Range<ByteOffset>,
     /// The answer, once there is one and until the future gives it.
-    pub(crate) answer: Option<Result<ClassificationUpdate, SemanticError>>,
+    pub(crate) answer: Option<Result<ClassificationUpdate, LanguageServiceError>>,
     /// Wakes the task that waits for the answer, once it has polled the future.
     pub(crate) waker: Option<Waker>,
     /// Whether the future gave its answer.

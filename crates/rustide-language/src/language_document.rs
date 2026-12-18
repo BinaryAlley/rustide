@@ -1,20 +1,21 @@
-//! The [`SemanticDocument`] type.
+//! The [`LanguageDocument`] type.
 
 use std::{future::Future, ops::Range, pin::Pin};
 
+use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
-use crate::{ClassificationUpdate, SemanticError};
+use crate::LanguageServiceError;
 
-/// The answer to [`SemanticDocument::classify`], which arrives later. Dropping it before it is ready cancels the
+/// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
 /// request.
-pub type SemanticClassification = Pin<Box<dyn Future<Output = Result<ClassificationUpdate, SemanticError>> + Send>>;
+pub type SemanticClassification = Pin<Box<dyn Future<Output = Result<ClassificationUpdate, LanguageServiceError>> + Send>>;
 
-/// One open document, as a [`crate::SemanticClassifier`] follows it. Dropping it tells the language service that the
+/// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
-pub trait SemanticDocument: Send {
+pub trait LanguageDocument: Send {
     /// Tells that the document's text is now `snapshot`, made by `change` from the version given before (to
-    /// [`crate::SemanticClassifier::open_document`] or to the last call), or by edits that are not known when `change`
+    /// [`crate::LanguageService::open_document`] or to the last call), or by edits that are not known when `change`
     /// is `None`. Versions are given in order, each once.
     fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>);
 

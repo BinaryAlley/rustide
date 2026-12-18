@@ -33,18 +33,12 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             structure_provider: Some(Arc::new(BraceStructureProvider)),
             line_comment: None,
             classifier: None,
-            semantic_classifier: None,
+            language_service: None,
         },
     );
     register_language(
         app,
-        LanguageSupport {
-            can_handle: has_slash_line_comments,
-            structure_provider: None,
-            line_comment: Some("//"),
-            classifier: None,
-            semantic_classifier: None,
-        },
+        LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//"), classifier: None, language_service: None },
     );
     register_document_editor(
         app,

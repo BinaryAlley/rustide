@@ -4660,6 +4660,7 @@ dependencies = [
  "gpui",
  "rustide-editor-view",
  "rustide-host-protocol",
+ "rustide-language",
  "rustide-syntax",
  "rustide-text",
  "rustide-theme",
@@ -4688,6 +4689,7 @@ dependencies = [
  "parking_lot",
  "rustide-commands",
  "rustide-editor",
+ "rustide-language",
  "rustide-syntax",
  "rustide-text",
  "rustide-theme",
@@ -4705,6 +4707,17 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustide-language"
+version = "0.0.0"
+dependencies = [
+ "parking_lot",
+ "rustide-language",
+ "rustide-syntax",
+ "rustide-text",
  "thiserror 2.0.21",
 ]
 

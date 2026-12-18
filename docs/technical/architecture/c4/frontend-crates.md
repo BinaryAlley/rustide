@@ -12,10 +12,12 @@ flowchart TB
     end
     subgraph features["Features"]
         solution_explorer["rustide-solution-explorer<br/><i>Solution Explorer tool window</i>"]
+        csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
     subgraph layer_four["L4"]
         user_interface["rustide-user-interface<br/><i>gpui shell, docking, tool windows, editor view</i>"]
         automation["rustide-automation<br/><i>commands and state, headless</i>"]
+        editor_view["rustide-editor-view<br/><i>text editor view, language registrations</i>"]
     end
     subgraph layer_three["L3"]
         workspace["rustide-workspace<br/><i>the session: solution, documents, host and debugger clients</i>"]
@@ -26,7 +28,8 @@ flowchart TB
         theme["rustide-theme<br/><i>theme tokens</i>"]
     end
     subgraph layer_one["L1"]
-        syntax["rustide-syntax<br/><i>tree-sitter</i>"]
+        syntax["rustide-syntax<br/><i>tree-sitter, coloring by syntax</i>"]
+        language["rustide-language<br/><i>language service contracts</i>"]
         host_protocol["rustide-host-protocol<br/><i>language host messages</i>"]
         debug_adapter["rustide-debug-adapter<br/><i>Debug Adapter Protocol client</i>"]
         platform["rustide-platform<br/><i>operating system calls</i>"]
@@ -40,6 +43,14 @@ flowchart TB
     solution_explorer --> user_interface
     solution_explorer --> workspace
     solution_explorer --> commands
+    rustide --> editor_view
+    rustide --> csharp
+    csharp --> editor_view
+    csharp --> language
+    csharp --> workspace
+    editor_view --> user_interface
+    editor_view --> editor
+    editor_view --> language
     rustide --> automation
     rustide_cli --> rustide
     rustide_cli --> automation
@@ -55,6 +66,7 @@ flowchart TB
     editor --> syntax
     editor --> text
     syntax --> text
+    language --> syntax
 ```
 
 A feature crate never depends on another feature crate (rule 60); it plugs into the shell through the extension

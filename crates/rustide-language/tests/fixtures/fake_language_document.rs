@@ -1,4 +1,4 @@
-//! The [`FakeSemanticDocument`] type.
+//! The [`FakeLanguageDocument`] type.
 
 use std::{
     future::Future,
@@ -9,31 +9,32 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    ClassificationUpdate, SemanticClassification, SemanticDocument, SemanticError,
-    fixtures::fake_semantic_classifier::{FakeClassifyCall, FakeSemanticClassifierShared},
+    LanguageDocument, LanguageServiceError, SemanticClassification,
+    fixtures::fake_language_service::{FakeClassifyCall, FakeLanguageServiceShared},
 };
 
-/// The [`SemanticDocument`] a [`crate::fixtures::FakeSemanticClassifier`] opens: it records what it is given, answers
+/// The [`LanguageDocument`] a [`crate::fixtures::FakeLanguageService`] opens: it records what it is given, answers
 /// as its classifier was told to, and marks itself closed when dropped.
 #[derive(Debug)]
-pub struct FakeSemanticDocument {
+pub struct FakeLanguageDocument {
     /// The answers and the records, shared with the classifier that opened it.
-    shared: Arc<Mutex<FakeSemanticClassifierShared>>,
+    shared: Arc<Mutex<FakeLanguageServiceShared>>,
     /// The number of this document among those its classifier opened.
     document: usize,
 }
 
-impl FakeSemanticDocument {
+impl FakeLanguageDocument {
     /// Creates the document numbered `document`, which answers and records through `shared`.
-    pub(crate) const fn new(shared: Arc<Mutex<FakeSemanticClassifierShared>>, document: usize) -> Self {
+    pub(crate) const fn new(shared: Arc<Mutex<FakeLanguageServiceShared>>, document: usize) -> Self {
         Self { shared, document }
     }
 }
 
-impl Drop for FakeSemanticDocument {
+impl Drop for FakeLanguageDocument {
     fn drop(&mut self) {
         if let Some(found) = self.shared.lock().documents.get_mut(self.document) {
             found.is_closed = true;
@@ -41,7 +42,7 @@ impl Drop for FakeSemanticDocument {
     }
 }
 
-impl SemanticDocument for FakeSemanticDocument {
+impl LanguageDocument for FakeLanguageDocument {
     fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
         if let Some(found) = self.shared.lock().documents.get_mut(self.document) {
             found.updates.push((snapshot.clone(), change));
@@ -65,11 +66,11 @@ impl SemanticDocument for FakeSemanticDocument {
     }
 }
 
-/// The future of one classify call of a [`FakeSemanticDocument`]: ready once the call has an answer, and recording
+/// The future of one classify call of a [`FakeLanguageDocument`]: ready once the call has an answer, and recording
 /// whether it gave it or was dropped.
 struct FakeSemanticAnswer {
     /// The records, where the call's answer arrives.
-    shared: Arc<Mutex<FakeSemanticClassifierShared>>,
+    shared: Arc<Mutex<FakeLanguageServiceShared>>,
     /// The number of the call.
     call: usize,
 }
@@ -83,12 +84,12 @@ impl Drop for FakeSemanticAnswer {
 }
 
 impl Future for FakeSemanticAnswer {
-    type Output = Result<ClassificationUpdate, SemanticError>;
+    type Output = Result<ClassificationUpdate, LanguageServiceError>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
         let mut shared = self.shared.lock();
         let Some(found) = shared.calls.get_mut(self.call) else {
-            return Poll::Ready(Err(SemanticError::Outdated));
+            return Poll::Ready(Err(LanguageServiceError::Outdated));
         };
         if let Some(answer) = found.answer.take() {
             found.is_delivered = true;

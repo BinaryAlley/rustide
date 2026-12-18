@@ -1,0 +1,29 @@
+[package]
+name = "rustide-language"
+description = "The extension points of a language's services that understand the code, such as coloring by meaning, through which the editor follows each open document."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[features]
+# Exposes the `fixtures` module, with the fake language service, to other crates' tests.
+fixtures = ["dep:parking_lot"]
+
+[dependencies]
+parking_lot = { workspace = true, optional = true }
+rustide-syntax.workspace = true
+rustide-text.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rustide-language = { workspace = true, features = ["fixtures"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

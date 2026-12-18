@@ -1,8 +1,8 @@
-//! The [`SemanticError`] type.
+//! The [`LanguageServiceError`] type.
 
-/// Why a [`crate::SemanticDocument`] gave no classification.
+/// Why a [`crate::LanguageDocument`] gave no classification.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SemanticError {
+pub enum LanguageServiceError {
     /// The answer would be for another version of the text, or the request was cancelled; asking again for the current
     /// version may succeed.
     #[error("the classification is no longer needed or no longer matches the text")]
@@ -22,5 +22,5 @@ pub enum SemanticError {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/semantic_error.rs"]
+#[path = "../tests/unit/language_service_error.rs"]
 mod tests;

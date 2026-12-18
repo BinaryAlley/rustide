@@ -17,7 +17,8 @@ use rustide_editor::{
     CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_syntax::{DocumentClassifier, SemanticClassifier, SemanticDocument};
+use rustide_language::{LanguageDocument, LanguageService};
+use rustide_syntax::DocumentClassifier;
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
 use rustide_workspace::{TextFile, TextFileError};
@@ -26,7 +27,7 @@ use serde_json::{Value, json};
 use crate::{
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
-    language_support::{classifier_for, line_comment_for, semantic_classifier_for, structure_provider_for},
+    language_support::{classifier_for, language_service_for, line_comment_for, structure_provider_for},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -69,9 +70,9 @@ pub struct EditorView {
     structure_task: Option<Task<()>>,
     /// Classifies the text for coloring; `None` for files no classifier serves.
     classification: Option<DocumentClassification>,
-    /// The language's semantic classifier, until the file is open; `None` for files none serves.
-    semantic_classifier: Option<Arc<dyn SemanticClassifier>>,
-    /// Classifies the text by meaning once the file is open; `None` for files no semantic classifier serves.
+    /// The language's language service, until the file is open; `None` for files none serves.
+    language_service: Option<Arc<dyn LanguageService>>,
+    /// Classifies the text by meaning once the file is open; `None` for files no language service serves.
     semantics: Option<DocumentSemantics>,
     /// Loads the file.
     load_task: Option<Task<()>>,
@@ -97,10 +98,10 @@ struct DocumentClassification {
     is_stale: bool,
 }
 
-/// The semantic pass of an open document's coloring: its semantic document and what it was last asked.
+/// The semantic pass of an open document's coloring: its language document and what it was last asked.
 struct DocumentSemantics {
     /// The language service's view of the document.
-    document: Box<dyn SemanticDocument>,
+    document: Box<dyn LanguageDocument>,
     /// The version of the text the document was last given.
     given_version: TextVersion,
     /// The version and range last asked about, or about to be; asked again only when either changes.
@@ -152,7 +153,7 @@ impl EditorView {
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
-        let semantic_classifier = semantic_classifier_for(app, &path);
+        let language_service = language_service_for(app, &path);
         let classification = classifier_for(app, &path).map(|classifier| DocumentClassification {
             document: Arc::new(Mutex::new(classifier.start_document())),
             classified_version: None,
@@ -183,7 +184,7 @@ impl EditorView {
                 line_comment,
                 structure_task: None,
                 classification,
-                semantic_classifier,
+                language_service,
                 semantics: None,
                 load_task: None,
                 zoom_menu: None,
@@ -252,7 +253,7 @@ impl EditorView {
         };
         self.schedule_structure(Duration::ZERO, context);
         self.schedule_classification(context);
-        if let (Some(classifier), Some(model)) = (self.semantic_classifier.take(), self.model()) {
+        if let (Some(classifier), Some(model)) = (self.language_service.take(), self.model()) {
             let snapshot = model.snapshot();
             let document = classifier.open_document(&self.path, &snapshot);
             self.semantics = Some(DocumentSemantics { document, given_version: snapshot.version(), requested: None, task: None });
@@ -261,7 +262,7 @@ impl EditorView {
         context.notify();
     }
 
-    /// Gives the semantic document the current text when it changed, and asks for the lines in view to be classified by
+    /// Gives the language document the current text when it changed, and asks for the lines in view to be classified by
     /// meaning after [`SEMANTIC_DELAY`] when the text or the lines in view changed since they were last asked about,
     /// dropping the request for the old ones.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {

@@ -1,4 +1,4 @@
-//! The [`CSharpSemanticClassifier`] type.
+//! The [`CSharpLanguageService`] type.
 
 use std::{
     ops::Range,
@@ -6,7 +6,8 @@ use std::{
 };
 
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, DocumentChange, MessageFromHost, MessageToHost, Utf16Offset};
-use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan, SemanticClassification, SemanticClassifier, SemanticDocument, SemanticError};
+use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError, SemanticClassification};
+use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 use rustide_workspace::LanguageHostClient;
 
@@ -16,28 +17,28 @@ use rustide_workspace::LanguageHostClient;
 /// Each open document is mirrored to the host through `host`, versions and all; classification answers come back in
 /// the host's UTF-16 offsets and are turned into byte offsets of the version asked about.
 #[derive(Debug, Clone)]
-pub struct CSharpSemanticClassifier {
+pub struct CSharpLanguageService {
     /// The language host.
     host: LanguageHostClient,
 }
 
-impl CSharpSemanticClassifier {
+impl CSharpLanguageService {
     /// Creates the semantic pass, sending its requests to `host`.
     pub const fn new(host: LanguageHostClient) -> Self {
         Self { host }
     }
 }
 
-impl SemanticClassifier for CSharpSemanticClassifier {
-    fn open_document(&self, path: &Path, snapshot: &TextSnapshot) -> Box<dyn SemanticDocument> {
+impl LanguageService for CSharpLanguageService {
+    fn open_document(&self, path: &Path, snapshot: &TextSnapshot) -> Box<dyn LanguageDocument> {
         self.host.open_document(path, snapshot);
-        Box::new(CSharpSemanticDocument { host: self.host.clone(), path: path.to_owned(), previous: snapshot.clone() })
+        Box::new(CSharpLanguageDocument { host: self.host.clone(), path: path.to_owned(), previous: snapshot.clone() })
     }
 }
 
 /// One C# document mirrored to the language host.
 #[derive(Debug)]
-struct CSharpSemanticDocument {
+struct CSharpLanguageDocument {
     /// The language host.
     host: LanguageHostClient,
     /// The document's file.
@@ -46,7 +47,7 @@ struct CSharpSemanticDocument {
     previous: TextSnapshot,
 }
 
-impl SemanticDocument for CSharpSemanticDocument {
+impl LanguageDocument for CSharpLanguageDocument {
     fn update(&mut self, snapshot: &TextSnapshot, change: Option<TextChange>) {
         match change.and_then(|change| self.document_change(snapshot, change)) {
             Some(document_change) => self.host.change_document(&self.path, snapshot, vec![document_change]),
@@ -66,17 +67,17 @@ impl SemanticDocument for CSharpSemanticDocument {
             match pending.await {
                 Ok(MessageFromHost::ClassifyResponse(response)) => match response.outcome {
                     ClassifyOutcome::Classified { ranges } => Ok(update_of(&snapshot, range, &ranges)),
-                    ClassifyOutcome::Cancelled => Err(SemanticError::Outdated),
-                    ClassifyOutcome::Failed { message } => Err(SemanticError::Failed { message }),
+                    ClassifyOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                    ClassifyOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
                 },
-                Ok(other) => Err(SemanticError::Unavailable { reason: format!("the host answered with {other:?}") }),
-                Err(error) => Err(SemanticError::Unavailable { reason: error.to_string() }),
+                Ok(other) => Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {other:?}") }),
+                Err(error) => Err(LanguageServiceError::Unavailable { reason: error.to_string() }),
             }
         })
     }
 }
 
-impl CSharpSemanticDocument {
+impl CSharpLanguageDocument {
     /// Returns `change`, which made `snapshot` from the previous text, in the host's UTF-16 terms; `None` when it does not
     /// fit the texts.
     fn document_change(&self, snapshot: &TextSnapshot, change: TextChange) -> Option<DocumentChange> {
@@ -89,7 +90,7 @@ impl CSharpSemanticDocument {
     }
 }
 
-impl Drop for CSharpSemanticDocument {
+impl Drop for CSharpLanguageDocument {
     fn drop(&mut self) {
         self.host.close_document(&self.path);
     }
@@ -118,5 +119,5 @@ fn update_of(snapshot: &TextSnapshot, range: Range<ByteOffset>, ranges: &[rustid
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/csharp_semantic_classifier.rs"]
+#[path = "../tests/unit/csharp_language_service.rs"]
 mod tests;

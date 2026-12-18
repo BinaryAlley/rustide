@@ -5,10 +5,8 @@ use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
-use rustide_syntax::{
-    Classifier, SemanticClassifier,
-    fixtures::{FakeClassifier, FakeSemanticClassifier},
-};
+use rustide_language::{LanguageService, fixtures::FakeLanguageService};
+use rustide_syntax::{Classifier, fixtures::FakeClassifier};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, register_shell_commands};
 use rustide_workspace::HostLaunchOptions;
@@ -101,15 +99,15 @@ impl EditorFixture {
                     structure_provider: None,
                     line_comment: None,
                     classifier: Some(registered),
-                    semantic_classifier: None,
+                    language_service: None,
                 },
             );
         });
     }
 
-    /// Registers `classifier` as the semantic classifier of C# files (`.cs`), after the text editor's own registrations.
-    pub(crate) fn classify_csharp_semantically_with(&self, classifier: &Arc<FakeSemanticClassifier>) {
-        let registered: Arc<dyn SemanticClassifier> = Arc::<FakeSemanticClassifier>::clone(classifier);
+    /// Registers `classifier` as the language service of C# files (`.cs`), after the text editor's own registrations.
+    pub(crate) fn classify_csharp_semantically_with(&self, classifier: &Arc<FakeLanguageService>) {
+        let registered: Arc<dyn LanguageService> = Arc::<FakeLanguageService>::clone(classifier);
         self.context.update(|app| {
             register_language(
                 app,
@@ -118,7 +116,7 @@ impl EditorFixture {
                     structure_provider: None,
                     line_comment: None,
                     classifier: None,
-                    semantic_classifier: Some(registered),
+                    language_service: Some(registered),
                 },
             );
         });
