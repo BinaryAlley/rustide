@@ -3,3 +3,6 @@
 mod background_process;
 mod caret_blink;
 mod configuration_folder;
+mod folder_watch;
+mod process_tree;
+mod watched_folders;

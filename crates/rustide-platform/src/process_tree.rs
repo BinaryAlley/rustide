@@ -1,0 +1,87 @@
+//! The [`ProcessTree`] type.
+
+use std::{
+    io,
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus},
+};
+
+use parking_lot::Mutex;
+
+#[cfg(windows)]
+use crate::process_tree::job_object::JobObject as ProgramGroup;
+#[cfg(unix)]
+use crate::process_tree::process_group::ProcessGroup as ProgramGroup;
+
+#[cfg(windows)]
+mod job_object;
+#[cfg(unix)]
+mod process_group;
+
+/// A program that Rustide runs in the background, together with everything it starts in turn, such as Git with the hooks it runs.
+///
+/// Dropping the tree ends nothing: the programs run on until they are done.
+#[derive(Debug)]
+pub struct ProcessTree {
+    /// The program itself. While the lock is held, its process identifier cannot be given to another program.
+    program: Mutex<Child>,
+    /// The program and everything it started, as the operating system keeps them together.
+    group: ProgramGroup,
+}
+
+impl ProcessTree {
+    /// Starts `command` as a tree of its own, without a console window, and returns it with the streams that `command` asks to have piped.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the program cannot be started.
+    pub fn spawn(command: &mut Command) -> io::Result<(Self, ProcessStreams)> {
+        let (mut program, group) = ProgramGroup::spawn(command)?;
+        let streams = ProcessStreams { stdin: program.stdin.take(), stdout: program.stdout.take(), stderr: program.stderr.take() };
+        Ok((Self { program: Mutex::new(program), group }, streams))
+    }
+
+    /// Waits until the program has ended and returns how. What it started may still be running then. This can be called more than once, and while another
+    /// thread calls [`Self::end`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when it cannot tell how the program ended.
+    pub fn wait(&self) -> io::Result<ExitStatus> {
+        let known_status = self.program.lock().try_wait()?;
+        if let Some(status) = known_status {
+            return Ok(status);
+        }
+        // The lock is not held meanwhile, so that the tree can be ended.
+        self.group.wait_for_program()?;
+        self.program.lock().wait()
+    }
+
+    /// Ends the program and everything it started, without waiting until they are gone. Nothing happens when the program has already ended: what it left behind
+    /// runs on.
+    ///
+    /// On Windows all of them end at once. On Linux and macOS they get the signal SIGTERM, so that a program such as Git can remove its lock files first; one
+    /// that ignores the signal, or that has left the tree by starting a process group of its own, runs on.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the programs cannot be ended.
+    pub fn end(&self) -> io::Result<()> {
+        let mut program = self.program.lock();
+        if program.try_wait()?.is_some() {
+            return Ok(());
+        }
+        // The program may have ended by itself just now, which some systems answer with an error.
+        self.group.end().or_else(|error| if program.try_wait()?.is_some() { Ok(()) } else { Err(error) })
+    }
+}
+
+/// Rustide's ends of a program's standard streams. Each is there when the command asked to have it piped.
+#[derive(Debug)]
+pub struct ProcessStreams {
+    /// Writes to the program's input.
+    pub stdin: Option<ChildStdin>,
+    /// Reads the program's output.
+    pub stdout: Option<ChildStdout>,
+    /// Reads the program's error output.
+    pub stderr: Option<ChildStderr>,
+}

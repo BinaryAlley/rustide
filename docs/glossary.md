@@ -121,6 +121,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Setting**: something the user chooses and Rustide keeps from one run to the next (`Setting`), registered by the
   feature it belongs to (`SettingsRegistry`). Only chosen values are in the settings file (`SettingsFile`).
 - **Configuration folder**: the folder of the user's account that holds the settings file (`configuration_folder`).
+- **Folder watch**: what reports changes on disk to all of Rustide, whichever program makes them (`FolderWatch`). The
+  folders it watches are **followed**, each as deep as its **depth** says (`FolderDepth`): alone or with its subfolders.
+- **Lost changes**: changes on disk that could not be reported one by one, because there were too many at once
+  (`FolderWatchEvent::ChangesLost`); everything in the followed folders is then looked at again.
+- **Process tree**: a program that Rustide runs in the background, with everything that program starts in turn
+  (`ProcessTree`). Cancelling an operation ends the whole tree.
 - **Command label**: what a command is called right now (`CommandLabel`); menus and tooltips ask for it when they are
   drawn, because some commands are named after what they apply to, such as "Save Customer.cs".
 - **Tool window in use**: the tool window the user works in, the one that last took the keyboard focus, or none while

@@ -38,6 +38,7 @@ futures-channel = "0.3"
 # gpui is pinned to one git revision (AGENTS.md rule 4): the commit of its v0.3.0 release tag. Upgrade both crates together, in a change of their own (rule 34).
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9", features = ["font-kit", "wayland", "x11"] }
+notify = "9"
 parking_lot = "0.12"
 proptest = "1"
 quick-xml = "0.41"
@@ -58,6 +59,7 @@ rustide-text = { path = "crates/rustide-text" }
 rustide-theme = { path = "crates/rustide-theme" }
 rustide-user-interface = { path = "crates/rustide-user-interface" }
 rustide-workspace = { path = "crates/rustide-workspace" }
+rustix = { version = "1.1", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 streaming-iterator = "0.1"
