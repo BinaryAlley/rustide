@@ -1,4 +1,4 @@
-# ADR 0006: Dangerous actions are off for agents until the user turns them on
+# ADR 0006: MCP and dangerous actions are off until the user turns them on
 
 - **Status:** accepted
 - **Date:** 2026-12-18
@@ -7,10 +7,14 @@
 
 AGENTS.md rule 61 lets an agent do everything a person can do in Rustide. Some of it cannot be taken back, or reaches
 beyond the open files. The operator decided on 2026-12-18 that every dangerous action is off by default for agents, in
-all of Rustide, and that only the user turns it on, by hand.
+all of Rustide, and that only the user turns it on, by hand. MCP itself has a main switch
+that is off by default as well.
 
 ## Decision
 
+0. **MCP is off until the user switches it on.** Until then Rustide opens no port, publishes no endpoint and answers no
+   agent, with a window, attached or headless; this limits ADR 0002. While it is on, an icon in the status bar always
+   shows it. Switching it on allows no dangerous action, and switching it off turns all of them off again.
 1. **What is dangerous.** An action is dangerous when at least one of these holds, and when in doubt it is:
    - it cannot be undone in Rustide;
    - it can cause harm: to the user's files, accounts, computer or money, or to other people, such as by sending

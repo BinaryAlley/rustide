@@ -12,7 +12,7 @@ Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captur
 THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185)
 by an agent session, 2026-12-18, from operator-provided captures and published screenshots; the build system
 (THEMEDARK-200 to THEMEDARK-219) by an agent session, 2026-12-18, from operator-provided captures and published
-screenshots; the options window (THEMEDARK-240 to THEMEDARK-246) by an agent session, 2026-12-18, inferred
+screenshots; the options window (THEMEDARK-240 to THEMEDARK-247) by an agent session, 2026-12-18, inferred
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -488,6 +488,8 @@ each is its own token.
 - **THEMEDARK-245** — Outline of the focused control: #999999, 1 px, the value of THEMEDARK-205; around a check box it
   encloses box and label.
 - **THEMEDARK-246** — Letters on a page that match the search: the fill of THEMEDARK-118, #006CBE, letters #FAFAFA.
+- **THEMEDARK-247** — MCP glyph in the status bar (MCPOPTIONS-016): the color of the status bar's other glyphs
+  (THEMEDARK-047); its dot while a dangerous action is allowed: gold #FFE39E, the warning of THEMEDARK-184.
 
 ## Measurements
 
@@ -506,7 +508,7 @@ each is its own token.
 | Git, THEMEDARK-160 to THEMEDARK-185 | as listed | pixel runs for fills and lines, brightest sample for text, most common glyph pixels for icons, operator's captures; most common pixels of published screenshots where marked |
 | Build system, THEMEDARK-200 to THEMEDARK-203, THEMEDARK-210 and THEMEDARK-211 | as listed | pixel runs for fills and lines, fully covered glyph pixels, operator's captures; most common pixels of published screenshots where marked |
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
-| Options window, THEMEDARK-240 to THEMEDARK-246 | as listed | not measured; taken from the controls they name |
+| Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
 
 ## Edge cases
 

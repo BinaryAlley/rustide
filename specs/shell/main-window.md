@@ -205,7 +205,8 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   (repository glyph). Groups are about 24 to 30 px apart. These items appear only when the solution is in a source
   control repository (inferred).
 - **MAINWIN-036** — The rightmost status bar item is a notifications bell, 6 px from the right edge, with a small
-  pink count badge on it when there are unread notifications.
+  pink count badge on it when there are unread notifications. While MCP is on, Rustide's own MCP glyph stands left of
+  it (MCPOPTIONS-016 in [../options/mcp-page.md](../options/mcp-page.md); operator, 2026-12-18).
 
 ## Measurements
 

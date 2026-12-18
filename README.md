@@ -14,7 +14,7 @@ Three things matter most, in equal measure, and none of them outranks the others
 - **Architecture.** Each kind of problem has one well-designed solution, reused everywhere it applies, instead of being solved again in every feature.
 - **Extensibility and modularity.** Like Visual Studio, Rustide is a small core with everything else plugged in through extension points, and its own features use those same extension points.
 
-Rustide is also an MCP server for AI agents: an agent can do everything a human can do in the IDE, and see everything a human can see.
+Rustide is also an MCP server for AI agents, once you switch it on: an agent can then do what a human can do in the IDE, and see everything a human can see. Dangerous actions stay off until you allow them one by one.
 
 ## Approach
 

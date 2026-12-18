@@ -373,8 +373,8 @@ measured sizes otherwise (decision).
 2. Five sections have product names in their names. May Rustide call them "Linux Debugging", "Cloud Sign-In", "Code
    Hosting", "Coding Suggestions" and "Database Server Tools"? Default: yes, and they are listed like all others. The
    names then go into `docs/feature-names.md`.
-3. May AI agents change ordinary settings, such as those of the editor, by themselves? Default: yes, since they can be
-   set back, but never settings that protect the user, and never the MCP section.
+3. May AI agents change ordinary settings, such as those of the editor, by themselves? *Answered (operator,
+   2026-12-18):* yes, since they can be set back, but never settings that protect the user, and never the MCP section.
 4. Please open the options, go to another page, close them with OK, and open them again: which page is shown? And after
    a restart? Default: the last page, until Rustide is closed.
 5. Please type a word into the search box of the options, such as "tab", and capture the window. Default: the tree shows
