@@ -2,7 +2,7 @@
 
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::ClassificationMap;
+use crate::{ClassificationMap, Selection};
 
 /// The characters after which typing an opening character also inserts its closer (EDITOR-124), besides white space and
 /// the end of a line.
@@ -65,6 +65,13 @@ pub(crate) fn inserts_closer(pair: BracketPair, snapshot: &TextSnapshot, caret: 
     let allows_closer = snapshot.character_after(caret).is_none_or(|next| next.is_whitespace() || CLOSING_CHARACTERS.contains(&next));
     let follows_word = pair.is_quote() && snapshot.character_before(caret).is_some_and(char::is_alphanumeric);
     allows_closer && !follows_word && !is_inside_unpaired_text(snapshot, caret, classifications)
+}
+
+/// Returns whether typing an opening character over `selection`, a non-empty selection, puts the pair around it rather
+/// than replacing it: whatever surrounds the selection, unless `classifications` put its start inside a comment, a
+/// string or inactive code (EDITOR-124).
+pub(crate) fn wraps_selection(snapshot: &TextSnapshot, selection: Selection, classifications: &ClassificationMap) -> bool {
+    !is_inside_unpaired_text(snapshot, selection.start(), classifications)
 }
 
 /// Returns whether `caret` is inside a comment, a string, a character literal or inactive code, as the syntax

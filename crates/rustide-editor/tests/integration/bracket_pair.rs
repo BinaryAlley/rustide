@@ -223,22 +223,133 @@ fn insert_text_when_a_bracket_or_a_quote_follows_a_space_or_a_bracket_follows_a_
 
 /// Covers EDITOR-124.
 #[test]
-fn insert_text_when_text_is_selected_should_replace_it_with_only_the_opening_character() {
+fn insert_text_when_text_is_selected_should_wrap_it_in_the_pair_and_keep_it_selected() {
     // Arrange
-    let mut editor = EditorModel::new("word", LineEnding::LineFeed, EditorSettings::default());
+    let cases = [('(', "(word)"), ('[', "[word]"), ('{', "{word}"), ('"', "\"word\""), ('\'', "'word'")];
+
+    for (opening, expected) in cases {
+        let mut editor = EditorModel::new("word", LineEnding::LineFeed, EditorSettings::default());
+        editor.set_bracket_pairs(CSHARP_PAIRS);
+        editor.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(4)));
+
+        // Act
+        editor.insert_text(&opening.to_string()).expect("the edit applies");
+
+        // Assert
+        assert_eq!(
+            (editor.snapshot().to_text(), editor.selection()),
+            (expected.to_owned(), Selection::new(ByteOffset::new(1), ByteOffset::new(5))),
+            "opening: {opening}"
+        );
+    }
+}
+
+/// Covers EDITOR-124.
+#[test]
+fn insert_text_when_the_selection_starts_or_ends_where_no_closer_would_be_inserted_should_still_wrap_it() {
+    // Arrange
+    let cases = [
+        ("a parenthesis with a letter after the selection", "xwordy", (1, 5), "(", "x(word)y", 2..6),
+        ("an apostrophe right after a letter", "xwordy", (1, 5), "'", "x'word'y", 2..6),
+        ("a double quote right after a digit", "1word", (1, 5), "\"", "1\"word\"", 2..6),
+        ("a brace over a selection of several lines", "ab\ncd", (1, 4), "{", "a{b\nc}d", 2..5),
+        ("a bracket over a selection made backwards", "word", (4, 0), "[", "[word]", 1..5),
+    ];
+
+    for (case, text, (anchor, head), typed, expected, wrapped) in cases {
+        let mut editor = EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default());
+        editor.set_bracket_pairs(CSHARP_PAIRS);
+        editor.set_selection(Selection::new(ByteOffset::new(anchor), ByteOffset::new(head)));
+
+        // Act
+        editor.insert_text(typed).expect("the edit applies");
+
+        // Assert
+        assert_eq!(
+            (editor.snapshot().to_text(), editor.selection().range()),
+            (expected.to_owned(), ByteOffset::new(wrapped.start)..ByteOffset::new(wrapped.end)),
+            "case: {case}"
+        );
+    }
+}
+
+/// Covers EDITOR-124.
+#[test]
+fn insert_text_when_several_selections_are_made_should_wrap_each_and_keep_each_selected() {
+    // Arrange
+    let mut editor = EditorModel::new("x y", LineEnding::LineFeed, EditorSettings::default());
     editor.set_bracket_pairs(CSHARP_PAIRS);
-    editor.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(4)));
+    editor.set_selections(&Selections::from_selections(
+        [Selection::new(ByteOffset::new(0), ByteOffset::new(1)), Selection::new(ByteOffset::new(2), ByteOffset::new(3))],
+        1,
+    ));
 
     // Act
     editor.insert_text("(").expect("the edit applies");
 
     // Assert
-    assert_eq!((editor.snapshot().to_text(), editor.selection()), ("(".to_owned(), Selection::caret(ByteOffset::new(1))));
+    assert_eq!(editor.snapshot().to_text(), "(x) (y)");
+    assert_eq!(
+        editor.selections().all().collect::<Vec<Selection>>(),
+        [Selection::new(ByteOffset::new(1), ByteOffset::new(2)), Selection::new(ByteOffset::new(5), ByteOffset::new(6))]
+    );
+}
+
+/// Covers EDITOR-124.
+#[test]
+fn insert_text_when_the_selection_is_in_a_comment_a_string_or_inactive_code_should_replace_it_with_the_typed_character() {
+    // Arrange
+    let cases = [
+        ("a comment, typing a parenthesis", Classification::COMMENT, "// x, y", 3..4, "(", "// (, y"),
+        ("a string, typing a quote", Classification::STRING, "\"x, y\"", 1..2, "\"", "\"\", y\""),
+        ("inactive code, typing a bracket", Classification::INACTIVE, "x, y, z", 3..4, "[", "x, [, z"),
+    ];
+
+    for (case, classification, text, selected, typed, expected) in cases {
+        let mut editor = EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default());
+        editor.set_bracket_pairs(CSHARP_PAIRS);
+        let update = ClassificationUpdate {
+            range: ByteOffset::new(0)..editor.snapshot().length(),
+            spans: vec![ClassifiedSpan { range: ByteOffset::new(0)..editor.snapshot().length(), classification }],
+        };
+        editor.apply_classification_update(update, editor.version());
+        editor.set_selection(Selection::new(ByteOffset::new(selected.start), ByteOffset::new(selected.end)));
+
+        // Act
+        editor.insert_text(typed).expect("the edit applies");
+
+        // Assert
+        assert_eq!(
+            (editor.snapshot().to_text(), editor.selection()),
+            (expected.to_owned(), Selection::caret(ByteOffset::new(selected.start + 1))),
+            "case: {case}"
+        );
+    }
 }
 
 /// Covers EDITOR-124 and EDITOR-128.
 #[test]
-fn insert_text_when_there_are_several_carets_should_insert_a_pair_at_each_as_one_undo_step() {
+fn undo_when_a_selection_was_wrapped_should_take_back_both_characters_in_one_step_and_restore_the_selection() {
+    // Arrange
+    let mut editor = EditorModel::new("word", LineEnding::LineFeed, EditorSettings::default());
+    editor.set_bracket_pairs(CSHARP_PAIRS);
+    editor.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(4)));
+    editor.insert_text("(").expect("the edit applies");
+    let wrapped = editor.snapshot().to_text();
+
+    // Act
+    let undone = editor.undo();
+
+    // Assert
+    assert_eq!(wrapped, "(word)");
+    assert_eq!(undone, Ok(true));
+    assert_eq!((editor.snapshot().to_text(), editor.selection()), ("word".to_owned(), Selection::new(ByteOffset::new(0), ByteOffset::new(4))));
+    assert!(!editor.can_undo());
+}
+
+/// Covers EDITOR-124 and EDITOR-128.
+#[test]
+fn insert_text_when_there_are_several_carets_should_insert_a_pair_at_each_and_undo_the_closers_first() {
     // Arrange
     let mut editor = EditorModel::new("x\ny", LineEnding::LineFeed, EditorSettings::default());
     editor.set_bracket_pairs(CSHARP_PAIRS);
@@ -251,26 +362,71 @@ fn insert_text_when_there_are_several_carets_should_insert_a_pair_at_each_as_one
     assert_eq!(editor.snapshot().to_text(), "x()\ny()");
     assert_eq!(editor.selections().all().collect::<Vec<Selection>>(), [Selection::caret(ByteOffset::new(2)), Selection::caret(ByteOffset::new(6))]);
     assert_eq!(editor.undo(), Ok(true));
-    assert_eq!(editor.snapshot().to_text(), "x\ny");
+    assert_eq!(editor.snapshot().to_text(), "x(\ny(", "the first undo takes back the closer at every caret");
+    assert_eq!(editor.undo(), Ok(true));
+    assert_eq!(editor.snapshot().to_text(), "x\ny", "the second undo takes back the opening character at every caret");
 }
 
 /// Covers EDITOR-128.
 #[test]
-fn undo_when_a_pair_was_inserted_should_take_back_the_opening_character_and_its_closer_together() {
+fn undo_when_a_pair_was_inserted_should_take_back_the_closer_then_the_opening_character() {
     // Arrange
     let mut editor = EditorModel::new("", LineEnding::LineFeed, EditorSettings::default());
     editor.set_bracket_pairs(CSHARP_PAIRS);
     editor.insert_text("(").expect("the edit applies");
 
     // Act
-    let undone = editor.undo();
+    let first = editor.undo();
+    let after_first = (editor.snapshot().to_text(), editor.selection());
+    let second = editor.undo();
 
     // Assert
-    assert_eq!(undone, Ok(true));
-    assert_eq!(editor.snapshot().to_text(), "");
+    assert_eq!((first, after_first), (Ok(true), ("(".to_owned(), Selection::caret(ByteOffset::new(1)))), "the first undo takes back only the closer");
+    assert_eq!((second, editor.snapshot().to_text()), (Ok(true), String::new()), "the second undo takes back the opening character");
     assert!(!editor.can_undo());
-    assert_eq!(editor.redo(), Ok(true));
-    assert_eq!(editor.snapshot().to_text(), "()");
+}
+
+/// Covers EDITOR-128.
+#[test]
+fn redo_when_a_pair_insertion_was_undone_should_replay_the_opening_character_then_the_closer() {
+    // Arrange
+    let mut editor = EditorModel::new("", LineEnding::LineFeed, EditorSettings::default());
+    editor.set_bracket_pairs(CSHARP_PAIRS);
+    editor.insert_text("(").expect("the edit applies");
+    editor.undo().expect("the undo applies");
+    editor.undo().expect("the undo applies");
+
+    // Act
+    let first = editor.redo();
+    let after_first = editor.snapshot().to_text();
+    let second = editor.redo();
+
+    // Assert
+    assert_eq!((first, after_first), (Ok(true), "(".to_owned()));
+    assert_eq!((second, editor.snapshot().to_text()), (Ok(true), "()".to_owned()));
+    assert!(!editor.can_redo());
+}
+
+/// Covers EDITOR-128 and EDITOR-069.
+#[test]
+fn undo_when_a_paired_opening_character_follows_typed_text_should_not_take_back_that_text_with_it() {
+    // Arrange
+    let mut editor = EditorModel::new("", LineEnding::LineFeed, EditorSettings::default());
+    editor.set_bracket_pairs(CSHARP_PAIRS);
+    for typed in ["w", "o", "r", "d", "("] {
+        editor.insert_text(typed).expect("the edit applies");
+    }
+
+    // Act
+    let texts: Vec<String> = (0..3)
+        .map(|_| {
+            editor.undo().expect("the undo applies");
+            editor.snapshot().to_text()
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(texts, ["word(", "word", ""], "the closer, the opening character and the word are three steps");
 }
 
 /// Covers EDITOR-125.
@@ -455,7 +611,9 @@ fn insert_text_when_stepping_over_a_closer_should_change_no_text_and_add_nothing
     // Assert
     assert_eq!(editor.version(), version);
     assert_eq!(editor.undo(), Ok(true));
-    assert_eq!(editor.snapshot().to_text(), "", "the one undo step left is the pair's insertion");
+    assert_eq!(editor.snapshot().to_text(), "(", "the first undo step left is the closer's insertion");
+    assert_eq!(editor.undo(), Ok(true));
+    assert_eq!(editor.snapshot().to_text(), "", "the second undo step left is the opening character's insertion");
     assert!(!editor.can_undo());
 }
 
@@ -582,9 +740,9 @@ fn insert_newline_when_the_caret_is_between_an_inserted_brace_pair_should_open_t
     assert_eq!(editor.selections().primary_virtual_space().head, 4);
 }
 
-/// Covers EDITOR-127.
+/// Covers EDITOR-127 and EDITOR-128.
 #[test]
-fn insert_newline_when_the_block_is_opened_between_braces_should_undo_as_one_step() {
+fn undo_when_a_block_was_opened_between_braces_should_take_back_the_empty_line_then_the_line_break() {
     // Arrange
     let mut editor = EditorModel::new("    void Run()\n    {}", LineEnding::LineFeed, EditorSettings::default());
     editor.set_bracket_pairs(CSHARP_PAIRS);
@@ -594,13 +752,66 @@ fn insert_newline_when_the_block_is_opened_between_braces_should_undo_as_one_ste
     editor.insert_newline().expect("the edit applies");
 
     // Act
-    let undone = editor.undo();
+    let first = editor.undo();
+    let after_first = editor.snapshot().to_text();
+    let second = editor.undo();
 
     // Assert
-    assert_eq!(undone, Ok(true));
-    assert_eq!(editor.snapshot().to_text(), "    void Run()\n    {}");
-    assert_eq!(editor.selection(), Selection::caret(ByteOffset::new(20)));
+    assert_eq!((first, after_first), (Ok(true), "    void Run()\n    {\n    }".to_owned()), "the closing brace is directly under the opening one");
+    assert_eq!(second, Ok(true));
+    assert_eq!((editor.snapshot().to_text(), editor.selection()), ("    void Run()\n    {}".to_owned(), Selection::caret(ByteOffset::new(20))));
     assert!(!editor.can_undo());
+}
+
+/// Covers EDITOR-127 and EDITOR-128.
+#[test]
+fn undo_when_a_brace_was_typed_and_enter_pressed_between_the_pair_should_take_four_steps_back_to_the_typed_line() {
+    // Arrange
+    let mut editor = EditorModel::new("if (ready) ", LineEnding::LineFeed, EditorSettings::default());
+    editor.set_bracket_pairs(CSHARP_PAIRS);
+    let provider: Arc<dyn IndentationProvider> = Arc::new(BraceIndentationProvider::default());
+    editor.set_indentation_provider(Some(provider));
+    editor.set_selection(Selection::caret(ByteOffset::new(11)));
+    editor.insert_text("{").expect("the edit applies");
+    editor.insert_newline().expect("the edit applies");
+
+    // Act
+    let texts: Vec<String> = (0..4)
+        .map(|_| {
+            editor.undo().expect("the undo applies");
+            editor.snapshot().to_text()
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(texts, ["if (ready) {\n}", "if (ready) {}", "if (ready) {", "if (ready) "], "the empty line, the line break, the closer, the opening brace");
+    assert!(!editor.can_undo());
+}
+
+/// Covers EDITOR-127 and EDITOR-128.
+#[test]
+fn redo_when_a_typed_and_opened_block_was_undone_should_replay_the_four_steps_in_order() {
+    // Arrange
+    let mut editor = EditorModel::new("if (ready) ", LineEnding::LineFeed, EditorSettings::default());
+    editor.set_bracket_pairs(CSHARP_PAIRS);
+    let provider: Arc<dyn IndentationProvider> = Arc::new(BraceIndentationProvider::default());
+    editor.set_indentation_provider(Some(provider));
+    editor.set_selection(Selection::caret(ByteOffset::new(11)));
+    editor.insert_text("{").expect("the edit applies");
+    editor.insert_newline().expect("the edit applies");
+    while editor.undo().expect("the undo applies") {}
+
+    // Act
+    let texts: Vec<String> = (0..4)
+        .map(|_| {
+            editor.redo().expect("the redo applies");
+            editor.snapshot().to_text()
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(texts, ["if (ready) {", "if (ready) {}", "if (ready) {\n}", "if (ready) {\n\n}"]);
+    assert!(!editor.can_redo());
 }
 
 /// Covers EDITOR-127 and EDITOR-131.

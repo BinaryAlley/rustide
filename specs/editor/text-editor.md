@@ -592,8 +592,12 @@ several (inferred), and through automation as well as from the keyboard, since t
   inactive code when both the character before it and the character after it belong to it, or when the character
   before it belongs to a comment or inactive code and the line ends at the caret; right after a string's closing
   quote it is outside (inferred). Until the language's syntax pass has classified the text, the caret counts as
-  outside (inferred). With a non-empty selection, typing an opening character replaces the
-  selection as EDITOR-064 says and inserts no closer (inferred; question 35).
+  outside (inferred). *Revised (operator, 2026-12-18, answering question 35):* with a non-empty selection, typing an
+  opening character puts the pair around the selected text instead of replacing it: the opening character before the
+  selection, its closer after it, wherever the selection starts and ends and whatever follows it. The wrapped text
+  stays selected, now between the two characters (inferred). Inside a comment, string, character literal or inactive
+  code nothing is paired, and the typed character replaces the selection as EDITOR-064 says (inferred). With several
+  selections, each is wrapped (inferred).
 - **EDITOR-125** — **Stepping over the closer**: while the caret is between an opening character and the closer that
   EDITOR-124 inserted, typing that closer moves the caret past it instead of inserting another (operator). The pair is
   remembered from its insertion until the caret leaves the text between the two characters (by a click, a movement or
@@ -607,11 +611,30 @@ several (inferred), and through automation as well as from the keyboard, since t
 - **EDITOR-127** — **Enter between braces**: Enter with the caret right between `{` and `}` (nothing between them on
   the line, whether or not EDITOR-124 inserted the `}`) breaks the line twice: the `}` moves to a line of its own,
   indented like the line holding the `{`, and the caret goes to the empty line between them, at the indentation that
-  line needs (EDITOR-129, EDITOR-130) (operator). The whole of it is one edit and one undo step (inferred). It applies
-  only in a language whose pairs include `{` `}`; elsewhere Enter between braces is a plain Enter (inferred).
-- **EDITOR-128** — **Undo**: the closer EDITOR-124 inserts belongs to the same undo step as the typed opening character
-  (inferred; the product's own undo of the closer alone is not observed, question 36). Stepping over a closer changes
-  no text and adds nothing to undo (inferred).
+  line needs (EDITOR-129, EDITOR-130) (operator). It applies only in a language whose pairs include `{` `}`; elsewhere
+  Enter between braces is a plain Enter (inferred). *Revised (operator, 2026-12-18):* in a language whose style puts an
+  opening brace on a line of its own, which C# does (operator: "in C# it is more popular to have the opening and
+  closing braces in the same column"), a `{` that follows other text on its line also moves to a line of its own,
+  indented like the line it was on, and the white space before it is removed from that line. So typing
+  `if (true) {` and Enter, in a method body at column 8, leaves `if (true)` at column 8, `{` at column 8 on the next
+  line, an empty line with the caret at column 12, and `}` at column 8. A `{` that already starts its line (after
+  white space) stays where it is. The undo steps are EDITOR-128's.
+- **EDITOR-128** — **Undo**: *Revised (operator, 2026-12-18, answering question 36):* the closer EDITOR-124 inserts is
+  an undo step of its own, after the opening character's: the first Ctrl+Z after typing `(` and getting `()` removes
+  only the `)`, the second removes the `(`. The paired opening character is itself a step of its own, so it never
+  joins the typing before it (EDITOR-069). Enter between braces (EDITOR-127) is two undo steps: the first Ctrl+Z puts
+  the `{` back at the end of the line it was typed on, with the `}` on the next line, directly underneath, indented
+  like the `{` line and with no empty line between them; the second Ctrl+Z puts the `}` back right after the `{`
+  (operator). So typing `if (true) {` and Enter takes four Ctrl+Z to return to `if (true) `: the brace layout, the line
+  break, the `}`, then the `{` (operator). The steps are the same in a language without the own-line style, except
+  that its first step has no `{` to move back (inferred). Redo replays the same steps in order (inferred). Wrapping a
+  selection (EDITOR-124) is one undo step (inferred). Stepping over a closer changes no text and adds nothing to undo
+  (inferred). With several carets, each undo step takes back that step at every caret, so the first Ctrl+Z removes
+  every inserted closer (inferred). After each undo step the caret stands where it stood when that step was made, as
+  EDITOR-069 says (inferred). In the own-line style, Enter between braces when the `{` already starts its line is still
+  two undo steps: the line break, then the empty line between the braces (inferred). The two characters a wrapped
+  selection gets are not an inserted pair: EDITOR-125 and EDITOR-126 do not apply to them (inferred). A selection made
+  backwards keeps its direction after wrapping (inferred).
 
 ### Indentation of empty lines
 
@@ -648,7 +671,8 @@ there, wherever it got there from: a click, Up and Down, or Enter. No white spac
   indentation is the line's first non-blank position and its end (inferred). Left moves the caret to the end of the
   previous line; Right moves it to the start of the next line (inferred, as on any line's end). Backspace drops the
   indentation and puts the caret at the line's real end, changing nothing; a second Backspace deletes the line break
-  as usual (inferred; question 37). Delete joins the next line onto this one, as at any line's end, and the caret
+  as usual (confirmed by the operator, 2026-12-18: Backspace on an indented empty line moves the caret to the start of
+  the line). Delete joins the next line onto this one, as at any line's end, and the caret
   stays at the line's real end, before the joined text (inferred). Enter
   (EDITOR-066) breaks the line and puts the caret on the new line at the indentation it needs (operator). The caret
   position in the bottom bar (EDITOR-046) shows the column the caret stands in (inferred, as EDITOR-116 says).
@@ -1184,7 +1208,10 @@ captured item. Single-pixel samples as above.
     rectangle grew from, or the one drawn in red, on the line where the movement ended (EDITOR-102, EDITOR-117)? Which
     line's number is drawn bright, and which caret's position does the bottom bar show?
 35. With text selected, does typing `(`, `[`, `{` or a quote replace the selection, or put the pair around it? The
-    product has an option for surrounding the selection; is it on by default? (EDITOR-124.)
+    product has an option for surrounding the selection; is it on by default? (EDITOR-124.) *Answered (operator,
+    2026-12-18):* it wraps the selection.
 36. After typing `(` and getting `()`, does one Ctrl+Z take back only the inserted `)`, or both characters? (EDITOR-128.)
+    *Answered (operator, 2026-12-18):* only the `)`; see EDITOR-128 for the four steps after Enter between braces.
 37. With the caret standing at the indentation of an empty line (EDITOR-130), what does Backspace do: move the caret to
-    the line's start, back by one indent level, or delete the line break at once? (EDITOR-132.)
+    the line's start, back by one indent level, or delete the line break at once? (EDITOR-132.) *Answered (operator,
+    2026-12-18):* it moves the caret to the start of the line.

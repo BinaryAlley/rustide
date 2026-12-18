@@ -12,9 +12,9 @@ use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
-    BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, Movement, Outlining, SavePoint,
-    Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
-    bracket_pair::{InsertedPair, inserts_closer},
+    BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, Movement, OpeningBraceStyle,
+    Outlining, SavePoint, Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
+    bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
     indentation_provider::{block_indentation, line_indentation},
@@ -57,6 +57,8 @@ pub struct EditorModel {
     bracket_pairs: &'static [BracketPair],
     /// The pairs typing inserted that a caret is still between (EDITOR-125, EDITOR-126).
     inserted_pairs: Vec<InsertedPair>,
+    /// Where Enter between braces puts the `{` (EDITOR-127).
+    opening_brace_style: OpeningBraceStyle,
 }
 
 impl EditorModel {
@@ -80,6 +82,7 @@ impl EditorModel {
             indentation_provider: None,
             bracket_pairs: &[],
             inserted_pairs: Vec::new(),
+            opening_brace_style: OpeningBraceStyle::default(),
         }
     }
 
@@ -133,6 +136,11 @@ impl EditorModel {
     pub fn set_bracket_pairs(&mut self, pairs: &'static [BracketPair]) {
         self.bracket_pairs = pairs;
         self.inserted_pairs.clear();
+    }
+
+    /// Sets where Enter between braces puts the `{` (EDITOR-127); a new model keeps it at the end of its line.
+    pub const fn set_opening_brace_style(&mut self, style: OpeningBraceStyle) {
+        self.opening_brace_style = style;
     }
 
     /// Returns the collapsible regions and the rows shown.
@@ -393,8 +401,9 @@ impl EditorModel {
 
     /// Breaks the line at each caret (EDITOR-066). The text after the caret moves to the new line without the white
     /// space before it, after the indentation the new line needs; a new line left empty gets no white space, and its
-    /// caret stands at that indentation (EDITOR-130). Between `{` and `}`, when the language pairs them, the `}` moves to
-    /// a line of its own below the caret's (EDITOR-127). It is all one undo step.
+    /// caret stands at that indentation (EDITOR-130). That is one undo step. Between `{` and `}`, when the language pairs
+    /// them, a second undo step follows: an empty line opens between the braces, and in the own-line style a `{` that
+    /// follows other text moves to a line of its own (EDITOR-127, EDITOR-128).
     ///
     /// # Errors
     ///
@@ -413,11 +422,10 @@ impl EditorModel {
                     pairs_braces && selection.is_empty() && snapshot.character_before(start) == Some('{') && snapshot.character_after(end) == Some('}');
                 opens_block.push(is_between_braces);
                 let blank: usize = snapshot.chars_after(end).take_while(|character| *character == ' ' || *character == '\t').map(char::len_utf8).sum();
-                let text = if is_between_braces { line_ending.repeat(2) } else { line_ending.to_owned() };
                 let caret = line_ending.len();
                 CaretEdit {
                     range: start..ByteOffset::new(end.get().saturating_add(blank)),
-                    text,
+                    text: line_ending.to_owned(),
                     anchor: caret,
                     head: caret,
                     virtual_space: VirtualSpace::default(),
@@ -425,7 +433,11 @@ impl EditorModel {
             })
             .collect();
         self.apply_caret_edits(edits, EditKind::Other)?;
-        self.indent_new_lines(&opens_block)
+        self.indent_new_lines()?;
+        if opens_block.contains(&true) {
+            self.open_blocks(&opens_block)?;
+        }
+        Ok(())
     }
 
     /// Deletes each selection, or the character before each caret; right between the two characters of a pair typing
@@ -1130,17 +1142,16 @@ impl EditorModel {
         }
     }
 
-    /// Ends Enter's action once [`Self::insert_newline`] broke the lines: writes the indentation of each new line that
-    /// holds the text moved there and of each `}` line `opens_block` marks, by caret, and puts each caret on an empty
-    /// new line at its indentation, as one undo step with the breaks (EDITOR-066, EDITOR-127, EDITOR-130).
-    fn indent_new_lines(&mut self, opens_block: &[bool]) -> Result<(), EditorError> {
+    /// Ends Enter's line break once [`Self::insert_newline`] broke the lines: writes the indentation of each new line
+    /// that holds the text moved there, and puts each caret on an empty new line at its indentation, as one undo step
+    /// with the breaks (EDITOR-066, EDITOR-130).
+    fn indent_new_lines(&mut self) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let mut insertions: Vec<TextEdit> = Vec::new();
         let mut carets: Vec<Caret> = Vec::with_capacity(self.selections.count());
-        for (index, caret) in self.selections.carets().iter().enumerate() {
+        for caret in self.selections.carets() {
             let head = caret.selection.head;
             let line = snapshot.line_of(head);
-            let next_line = LineIndex::new(line.get().saturating_add(1));
             if snapshot.line_end(line).is_some_and(|end| end > head) {
                 let indentation = self.indentation_text(self.needed_indentation(&snapshot, line));
                 if !indentation.is_empty() {
@@ -1149,14 +1160,6 @@ impl EditorModel {
                 carets.push(Caret { virtual_space: VirtualSpace::default(), padding: Padding::Spaces, ..*caret });
             } else {
                 carets.push(self.caret_at_indentation(&snapshot, *caret));
-            }
-            if opens_block.get(index).copied().unwrap_or(false)
-                && let Some(closing_start) = snapshot.line_start(next_line)
-            {
-                let closing_indentation = self.indentation_text(self.needed_indentation(&snapshot, next_line));
-                if !closing_indentation.is_empty() {
-                    insertions.push(TextEdit::insert(closing_start, closing_indentation));
-                }
             }
         }
         let placed: Vec<Caret> = carets
@@ -1170,6 +1173,78 @@ impl EditorModel {
             .collect();
         let after = Selections::from_carets(placed, self.selections.primary_index());
         self.apply_edits(insertions, EditKind::Continuation, |_| after)
+    }
+
+    /// Ends Enter between braces once [`Self::insert_newline`] moved each `}` that `opens_block` marks, by caret, to the
+    /// line below its `{`: opens an empty line between the braces and, in the own-line style, moves a `{` that follows
+    /// other text to a line of its own, indented like the line it was on, without the white space before it. Each
+    /// marked caret goes to its empty line, at the indentation the line needs. It is an undo step of its own, after the
+    /// line break's (EDITOR-127, EDITOR-128).
+    fn open_blocks(&mut self, opens_block: &[bool]) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let line_ending = self.line_ending.as_str();
+        let mut edits: Vec<TextEdit> = Vec::new();
+        let mut empty_lines: Vec<Option<ByteOffset>> = Vec::with_capacity(self.selections.count());
+        for (index, caret) in self.selections.carets().iter().enumerate() {
+            let closing_line = snapshot.line_of(caret.selection.head);
+            let brace_line = closing_line.get().checked_sub(1).map(LineIndex::new);
+            let (true, Some(closing_start), Some(brace_line)) =
+                (opens_block.get(index).copied().unwrap_or(false), snapshot.line_start(closing_line), brace_line)
+            else {
+                empty_lines.push(None);
+                continue;
+            };
+            if self.opening_brace_style == OpeningBraceStyle::OwnLine
+                && let Some(edit) = self.brace_to_own_line(&snapshot, brace_line)
+            {
+                edits.push(edit);
+            }
+            edits.push(TextEdit::insert(closing_start, line_ending.to_owned()));
+            empty_lines.push(Some(closing_start));
+        }
+        edits.sort_by_key(|edit| edit.range.start);
+        let moved = |offset: ByteOffset| moved_before_insertions(offset, &edits);
+        let placed: Vec<Caret> = self
+            .selections
+            .carets()
+            .iter()
+            .zip(&empty_lines)
+            .map(|(caret, empty_line)| {
+                empty_line.map_or_else(
+                    || Caret { selection: Selection::new(moved(caret.selection.anchor), moved(caret.selection.head)), ..*caret },
+                    |start| Caret {
+                        selection: Selection::caret(moved(start)),
+                        goal_column: None,
+                        virtual_space: VirtualSpace::default(),
+                        padding: Padding::Spaces,
+                    },
+                )
+            })
+            .collect();
+        let primary = self.selections.primary_index();
+        self.apply_edits(edits, EditKind::Other, |_| Selections::from_carets(placed, primary))?;
+        let laid_out = self.buffer.snapshot();
+        let indented: Vec<Caret> = self
+            .selections
+            .carets()
+            .iter()
+            .zip(&empty_lines)
+            .map(|(caret, empty_line)| if empty_line.is_some() { self.caret_at_indentation(&laid_out, *caret) } else { *caret })
+            .collect();
+        self.apply_edits(Vec::new(), EditKind::Continuation, |_| Selections::from_carets(indented, primary))
+    }
+
+    /// Returns the edit that moves the `{` ending `line` to a line of its own, indented like `line`, removing the white
+    /// space before it; `None` when `line` does not end with `{` or nothing but white space precedes it (EDITOR-127).
+    fn brace_to_own_line(&self, snapshot: &TextSnapshot, line: LineIndex) -> Option<TextEdit> {
+        let line_end = snapshot.line_end(line)?;
+        let brace = ByteOffset::new(line_end.get().checked_sub('{'.len_utf8())?);
+        if snapshot.character_after(brace) != Some('{') || first_non_space(snapshot, line) >= brace {
+            return None;
+        }
+        let blank: usize = snapshot.chars_before(brace).take_while(|character| *character == ' ' || *character == '\t').map(char::len_utf8).sum();
+        let indentation = self.indentation_text(line_indentation(snapshot, line, &self.settings));
+        Some(TextEdit::new(ByteOffset::new(brace.get().saturating_sub(blank))..brace, format!("{}{indentation}", self.line_ending.as_str())))
     }
 
     /// Returns `caret` moved by `movement` in `snapshot`, its selection moved or extended by `mode`.
@@ -1475,37 +1550,78 @@ impl EditorModel {
     }
 
     /// Types `character` at each caret as [`Self::type_at_carets`] does, with the language's pairs: an opening character
-    /// gets its closer, and the closer of a pair typing inserted is stepped over (EDITOR-124, EDITOR-125). The pairs
-    /// inserted are remembered.
+    /// gets its closer at an empty selection and is put with its closer around a non-empty one, and the closer of a pair
+    /// typing inserted is stepped over (EDITOR-124, EDITOR-125). An opening character that gets its closer is an undo
+    /// step of its own, followed by the closer's; a wrapped selection is one (EDITOR-128). The pairs inserted are
+    /// remembered.
     fn type_with_pairs(&mut self, character: char) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let length = character.len_utf8();
-        let mut opened: Vec<(usize, BracketPair)> = Vec::new();
+        let typed = character.to_string();
+        let pair = self.bracket_pairs.iter().copied().find(|pair| pair.open == character);
+        let (mut opened, mut wrapped): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
         let mut edits: Vec<CaretEdit> = Vec::with_capacity(self.selections.count());
         for (index, caret) in self.selections.carets().iter().enumerate() {
-            let (head, is_empty) = (caret.selection.head, caret.selection.is_empty());
-            if is_empty && self.inserted_pairs.iter().any(|inserted| inserted.close == head && inserted.pair.close == character) {
-                edits.push(CaretEdit { range: head..head, text: String::new(), anchor: length, head: length, virtual_space: VirtualSpace::default() });
+            let selection = caret.selection;
+            if selection.is_empty() && self.inserted_pairs.iter().any(|inserted| inserted.close == selection.head && inserted.pair.close == character) {
+                edits.push(CaretEdit {
+                    range: selection.head..selection.head,
+                    text: String::new(),
+                    anchor: length,
+                    head: length,
+                    virtual_space: VirtualSpace::default(),
+                });
                 continue;
             }
-            let pair = self.bracket_pairs.iter().copied().find(|pair| pair.open == character);
-            match pair.filter(|pair| is_empty && inserts_closer(*pair, &snapshot, head, &self.classifications)) {
-                Some(pair) => {
-                    opened.push((index, pair));
-                    edits.push(self.typing_edit(&snapshot, caret, &format!("{character}{}", pair.close), length));
+            match pair {
+                Some(_) if !selection.is_empty() && wraps_selection(&snapshot, selection, &self.classifications) => {
+                    wrapped.push(index);
+                    edits.push(CaretEdit::opening(selection, typed.clone()));
                 }
-                None => edits.push(self.typing_edit(&snapshot, caret, &character.to_string(), length)),
+                Some(pair) if selection.is_empty() && inserts_closer(pair, &snapshot, selection.head, &self.classifications) => {
+                    opened.push(index);
+                    edits.push(self.typing_edit(&snapshot, caret, &typed, length));
+                }
+                Some(_) | None => edits.push(self.typing_edit(&snapshot, caret, &typed, length)),
             }
         }
-        self.apply_caret_edits(edits, EditKind::Typing)?;
+        let kind = if opened.is_empty() && wrapped.is_empty() { EditKind::Typing } else { EditKind::Other };
+        self.apply_caret_edits(edits, kind)?;
+        let Some(pair) = pair else { return Ok(()) };
+        self.insert_closers(&wrapped, pair.close, |selection| selection.end(), EditKind::Continuation)?;
+        self.insert_closers(&opened, pair.close, |selection| selection.head, EditKind::Other)?;
         let carets: Vec<Selection> = self.selections.all().collect();
-        for (index, pair) in opened {
+        for index in opened {
             if let Some(selection) = carets.get(index) {
                 let close = selection.head;
                 self.inserted_pairs.push(InsertedPair { open: ByteOffset::new(close.get().saturating_sub(length)), close, pair });
             }
         }
         Ok(())
+    }
+
+    /// Inserts `close` where `place` puts it in the selection of each caret `carets` lists, by index in text order, as
+    /// one undoable step of `kind`. Every selection stays on the same text; a selection end where a closer goes stays
+    /// before it.
+    fn insert_closers(&mut self, carets: &[usize], close: char, place: fn(Selection) -> ByteOffset, kind: EditKind) -> Result<(), EditorError> {
+        if carets.is_empty() {
+            return Ok(());
+        }
+        let text = close.to_string();
+        let mut listed = carets.iter().copied().peekable();
+        let mut edits: Vec<TextEdit> = Vec::with_capacity(carets.len());
+        let mut moved: Vec<Caret> = Vec::with_capacity(self.selections.count());
+        let mut shift = 0_usize;
+        for (index, caret) in self.selections.carets().iter().enumerate() {
+            let shifted = |offset: ByteOffset| ByteOffset::new(offset.get().saturating_add(shift));
+            moved.push(Caret { selection: Selection::new(shifted(caret.selection.anchor), shifted(caret.selection.head)), ..*caret });
+            if listed.next_if_eq(&index).is_some() {
+                edits.push(TextEdit::insert(place(caret.selection), text.clone()));
+                shift = shift.saturating_add(text.len());
+            }
+        }
+        let after = Selections::from_carets(moved, self.selections.primary_index());
+        self.apply_edits(edits, kind, |_| after)
     }
 
     /// Returns the edit that types `text` at `caret`, leaving the caret `head` bytes into it. A caret standing past its
@@ -1744,6 +1860,13 @@ impl CaretEdit {
         Self { range: offset..offset, text: String::new(), anchor: 0, head: 0, virtual_space: VirtualSpace { anchor: columns, head: columns } }
     }
 
+    /// Inserts `text` before `selection`, keeping the selection, in its direction, on the text it held.
+    fn opening(selection: Selection, text: String) -> Self {
+        let into = |offset: ByteOffset| text.len().saturating_add(offset.get().saturating_sub(selection.start().get()));
+        let (anchor, head) = (into(selection.anchor), into(selection.head));
+        Self { range: selection.start()..selection.start(), text, anchor, head, virtual_space: VirtualSpace::default() }
+    }
+
     /// Replaces `selection` with `text`, selecting the new text in the selection's direction.
     fn keeping_direction(selection: Selection, text: String) -> Self {
         let length = text.len();
@@ -1885,6 +2008,20 @@ fn moved_through(offset: ByteOffset, edits: &[TextEdit]) -> Option<ByteOffset> {
         position = position.saturating_add(edit.text.len()).saturating_sub(edit.range.end.get().saturating_sub(edit.range.start.get()));
     }
     Some(ByteOffset::new(position))
+}
+
+/// Returns where `offset` is after `edits`, ordered ranges of the text before them: text inserted right at `offset`
+/// goes after it, and an offset inside replaced text goes to the start of the replacement.
+fn moved_before_insertions(offset: ByteOffset, edits: &[TextEdit]) -> ByteOffset {
+    let mut position = offset.get();
+    for edit in edits.iter().take_while(|edit| edit.range.start < offset) {
+        let (start, end) = (edit.range.start.get(), edit.range.end.get());
+        if offset.get() < end {
+            return ByteOffset::new(position.saturating_sub(offset.get().saturating_sub(start)));
+        }
+        position = position.saturating_add(edit.text.len()).saturating_sub(end.saturating_sub(start));
+    }
+    ByteOffset::new(position)
 }
 
 /// Returns whether `outer` holds `inner` and is larger.

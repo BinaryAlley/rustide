@@ -3,7 +3,7 @@
 use std::{fmt, path::Path, sync::Arc};
 
 use gpui::{App, Global};
-use rustide_editor::{BracketPair, IndentationProvider, StructureProvider};
+use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle, StructureProvider};
 use rustide_language::LanguageService;
 use rustide_syntax::Classifier;
 
@@ -39,6 +39,9 @@ pub struct LanguageSupport {
     /// The brackets and quotes whose closers typing inserts in a file (EDITOR-124); `None` leaves them to another
     /// registration, and a file without them gets no automatic closing.
     pub bracket_pairs: Option<&'static [BracketPair]>,
+    /// Where Enter between braces puts the `{` in a file (EDITOR-127); `None` leaves it to another registration, and a
+    /// file without one keeps the `{` at the end of its line.
+    pub opening_brace_style: Option<OpeningBraceStyle>,
 }
 
 impl fmt::Debug for LanguageSupport {
@@ -48,6 +51,7 @@ impl fmt::Debug for LanguageSupport {
             .field("line_comment", &self.line_comment)
             .field("indentation_provider", &self.indentation_provider)
             .field("bracket_pairs", &self.bracket_pairs)
+            .field("opening_brace_style", &self.opening_brace_style)
             .finish_non_exhaustive()
     }
 }
@@ -93,7 +97,9 @@ impl Global for Languages {}
 /// with an empty selection inserts its closer too, unless text that is not white space or a closing character follows
 /// the caret, a quote follows a letter or digit, or the syntax classifications put the caret inside a comment, a string
 /// or inactive code. The closer inserted is stepped over when typed, Backspace between the two characters deletes both,
-/// and, with a `{` `}` pair, Enter between those braces opens a block (EDITOR-124 to EDITOR-128).
+/// and, with a `{` `}` pair, Enter between those braces opens a block (EDITOR-124 to EDITOR-128). Typing an opening
+/// character over a selection puts the pair around it. The [`OpeningBraceStyle`], taken when the file opens, decides
+/// whether Enter between braces also moves a `{` that follows other text to a line of its own.
 pub fn register_language(app: &mut App, language: LanguageSupport) {
     app.default_global::<Languages>().0.push(language);
 }
@@ -126,6 +132,12 @@ pub(crate) fn indentation_provider_for(app: &App, path: &Path) -> Option<Arc<dyn
 pub(crate) fn bracket_pairs_for(app: &App, path: &Path) -> Option<&'static [BracketPair]> {
     let languages = app.try_global::<Languages>()?;
     languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.bracket_pairs)
+}
+
+/// Returns the opening brace style for the file at `path`: the last registered one that serves it.
+pub(crate) fn opening_brace_style_for(app: &App, path: &Path) -> Option<OpeningBraceStyle> {
+    let languages = app.try_global::<Languages>()?;
+    languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.opening_brace_style)
 }
 
 /// Returns the line comment marker for the file at `path`: the last registered one that serves it.

@@ -5,8 +5,8 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit, TextError, TextVersion};
 
 use crate::{
-    BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection,
-    SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel,
+    BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
+    OpeningBraceStyle, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel, editor_model::moved_before_insertions,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -2225,4 +2225,60 @@ fn insert_text_when_typing_inside_a_pair_should_keep_it_until_the_closer_is_type
 
     // Assert
     assert_eq!((text_of(&editor), editor.selection()), ("(ab)".to_owned(), caret(4)));
+}
+
+#[test]
+fn moved_before_insertions_when_offsets_meet_insertions_and_replacements_should_keep_before_insertions_and_go_to_replacement_starts() {
+    // Arrange
+    let edits = [TextEdit::insert(ByteOffset::new(2), "ab".to_owned()), TextEdit::new(ByteOffset::new(4)..ByteOffset::new(7), "x".to_owned())];
+    let cases = [
+        ("before every edit", 1, 1),
+        ("right where text is inserted", 2, 2),
+        ("between the edits", 3, 5),
+        ("at the start of the replaced text", 4, 6),
+        ("inside the replaced text", 5, 6),
+        ("at the end of the replaced text", 7, 7),
+        ("after every edit", 9, 9),
+    ];
+
+    for (case, offset, expected) in cases {
+        // Act
+        let moved = moved_before_insertions(ByteOffset::new(offset), &edits);
+
+        // Assert
+        assert_eq!(moved, ByteOffset::new(expected), "case: {case}");
+    }
+}
+
+#[test]
+fn insert_text_when_one_caret_is_empty_and_another_selects_text_should_pair_at_the_caret_and_wrap_the_selection() {
+    // Arrange
+    let mut editor = with_carets("word a", &[(0, 4), (6, 6)]);
+    editor.set_bracket_pairs(&[BracketPair { open: '(', close: ')' }]);
+
+    // Act
+    editor.insert_text("(").expect("the edit applies");
+
+    // Assert
+    assert_eq!((text_of(&editor), carets_of(&editor)), ("(word) a()".to_owned(), vec![(1, 5), (9, 9)]));
+    editor.undo().expect("the undo applies");
+    assert_eq!(text_of(&editor), "(word) a(", "the first undo takes back only the closer the empty caret got");
+    editor.undo().expect("the undo applies");
+    assert_eq!(text_of(&editor), "word a", "the second undo takes back the opening character and the wrapping");
+}
+
+#[test]
+fn insert_newline_when_only_one_of_two_carets_is_between_braces_should_lay_out_its_block_and_leave_the_other_caret_after_its_break() {
+    // Arrange
+    let mut editor = with_carets("ab\nx {}", &[(1, 1), (6, 6)]);
+    editor.set_bracket_pairs(&[BracketPair { open: '{', close: '}' }]);
+    editor.set_opening_brace_style(OpeningBraceStyle::OwnLine);
+
+    // Act
+    editor.insert_newline().expect("the edit applies");
+
+    // Assert
+    assert_eq!((text_of(&editor), carets_of(&editor)), ("a\nb\nx\n{\n\n}".to_owned(), vec![(2, 2), (8, 8)]));
+    editor.undo().expect("the undo applies");
+    assert_eq!(text_of(&editor), "a\nb\nx {\n}", "the first undo takes back only the block's layout");
 }

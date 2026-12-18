@@ -1,9 +1,9 @@
-//! Integration tests for [`rustide_editor_view::LanguageSupport`]'s indentation provider and bracket pairs, driven
-//! through the editor's commands as automation drives them (AGENTS.md rule 62).
+//! Integration tests for [`rustide_editor_view::LanguageSupport`]'s indentation provider, bracket pairs and opening brace
+//! style, driven through the editor's commands as automation drives them (AGENTS.md rule 62).
 
 use std::{path::Path, sync::Arc};
 
-use rustide_editor::{BraceIndentationProvider, BracketPair, IndentationProvider};
+use rustide_editor::{BraceIndentationProvider, BracketPair, IndentationProvider, OpeningBraceStyle};
 use rustide_syntax::{Classification, fixtures::FakeClassifier};
 use serde_json::{Value, json};
 
@@ -175,6 +175,25 @@ fn insert_text_when_the_language_registers_pairs_should_insert_the_closer_and_st
     assert_eq!((fixture.text(), fixture.selection()), ("Fill();\n".to_owned(), (6, 6)), "EDITOR-125");
 }
 
+/// Covers EDITOR-124 and EDITOR-128.
+#[test]
+fn insert_text_when_text_is_selected_should_wrap_it_in_the_pair_keep_it_selected_and_undo_in_one_step() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+    fixture.open("Shelf.cs", "Fill(count);\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "5"), ("head", "10")]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "\"")]);
+    let wrapped = (fixture.text(), fixture.selection());
+    fixture.run("edit.undo", &[]);
+
+    // Assert
+    assert_eq!(wrapped, ("Fill(\"count\");\n".to_owned(), (6, 11)), "EDITOR-124");
+    assert_eq!((fixture.text(), fixture.selection()), ("Fill(count);\n".to_owned(), (5, 10)), "EDITOR-128: one undo step");
+}
+
 /// Covers EDITOR-126.
 #[test]
 fn delete_backward_when_the_caret_is_inside_an_empty_inserted_pair_should_delete_both_characters() {
@@ -254,4 +273,99 @@ fn insert_text_and_new_line_when_only_the_built_in_brace_registration_serves_the
     // Assert
     assert_eq!(typed, "class Shelf\n{\n", "EDITOR-124: the built-in registration registers no pairs");
     assert_eq!(fixture.text(), "class Shelf\n{\n}\n", "EDITOR-127: without a `{{ }}` pair, Enter between braces is a plain Enter");
+}
+
+/// A C# file of our own whose method body holds `if (true) {}` at column 8.
+const BRACES_AFTER_STATEMENT_SAMPLE: &str = "class Shelf\n{\n    void Fill()\n    {\n        if (true) {}\n    }\n}\n";
+
+/// Where the caret stands between the braces of [`BRACES_AFTER_STATEMENT_SAMPLE`].
+const BETWEEN_BRACES_AFTER_STATEMENT: usize = 55;
+
+/// [`BRACES_AFTER_STATEMENT_SAMPLE`] after Enter between its braces in the own-line style (EDITOR-127).
+const OPENED_OWN_LINE_SAMPLE: &str = "class Shelf\n{\n    void Fill()\n    {\n        if (true)\n        {\n\n        }\n    }\n}\n";
+
+/// Where the empty line of [`OPENED_OWN_LINE_SAMPLE`] starts.
+const OPENED_OWN_LINE_EMPTY_LINE_START: u64 = 64;
+
+/// Covers EDITOR-127.
+#[test]
+fn new_line_when_the_language_registers_the_own_line_style_should_put_both_braces_on_lines_of_their_own() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing_in_brace_style(is_csharp_file, None, Some(CSHARP_PAIRS), Some(OpeningBraceStyle::OwnLine));
+    fixture.open("Shelf.cs", BRACES_AFTER_STATEMENT_SAMPLE).expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", &BETWEEN_BRACES_AFTER_STATEMENT.to_string())]);
+
+    // Act
+    fixture.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!(fixture.text(), OPENED_OWN_LINE_SAMPLE);
+    assert_eq!((fixture.selection(), columns_past_line_end(&fixture)), ((OPENED_OWN_LINE_EMPTY_LINE_START, OPENED_OWN_LINE_EMPTY_LINE_START), vec![12]));
+}
+
+/// Covers EDITOR-124, EDITOR-127 and EDITOR-128.
+#[test]
+fn undo_when_a_statement_and_its_brace_were_typed_and_the_block_opened_in_the_own_line_style_should_take_four_steps_back_to_the_typed_line() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing_in_brace_style(is_csharp_file, None, Some(CSHARP_PAIRS), Some(OpeningBraceStyle::OwnLine));
+    fixture.open("Shelf.cs", EMPTY_BODY_LINE_SAMPLE).expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", &EMPTY_BODY_LINE_START.to_string())]);
+    for character in "if (true) {".chars() {
+        fixture.run("editor.insert-text", &[("text", &character.to_string())]);
+    }
+    fixture.run("editor.new-line", &[]);
+    let opened = fixture.text();
+
+    // Act
+    let texts: Vec<String> = (0..4)
+        .map(|_| {
+            fixture.run("edit.undo", &[]);
+            fixture.text()
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(opened, "class Shelf\n{\n    void Fill()\n    {\n        if (true)\n        {\n\n        }\n    }\n}\n");
+    let expected = [
+        "class Shelf\n{\n    void Fill()\n    {\n        if (true) {\n        }\n    }\n}\n",
+        "class Shelf\n{\n    void Fill()\n    {\n        if (true) {}\n    }\n}\n",
+        "class Shelf\n{\n    void Fill()\n    {\n        if (true) {\n    }\n}\n",
+        "class Shelf\n{\n    void Fill()\n    {\n        if (true) \n    }\n}\n",
+    ];
+    assert_eq!(texts, expected, "the brace layout, the line break, the closer, then the opening brace");
+}
+
+/// Covers EDITOR-127.
+#[test]
+fn new_line_when_the_language_registers_no_brace_style_should_leave_the_brace_after_the_statement() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+    fixture.open("Shelf.cs", "if (ready) {}\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "12")]);
+
+    // Act
+    fixture.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!((fixture.text(), fixture.selection()), ("if (ready) {\n\n}\n".to_owned(), (13, 13)));
+}
+
+/// Covers EDITOR-127.
+#[test]
+fn new_line_when_a_later_registration_gives_no_brace_style_should_keep_the_earlier_registrations_style() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing_in_brace_style(is_csharp_file, None, Some(CSHARP_PAIRS), Some(OpeningBraceStyle::OwnLine));
+    fixture.register_editing(is_csharp_file, None, None);
+    fixture.open("Shelf.cs", "x {}\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "3")]);
+
+    // Act
+    fixture.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!(fixture.text(), "x\n{\n\n}\n");
 }

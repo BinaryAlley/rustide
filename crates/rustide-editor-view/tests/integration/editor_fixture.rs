@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
-use rustide_editor::{BracketPair, IndentationProvider};
+use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
@@ -120,6 +120,7 @@ impl EditorFixture {
                     language_service: None,
                     indentation_provider: None,
                     bracket_pairs: None,
+                    opening_brace_style: None,
                 },
             );
         });
@@ -133,6 +134,18 @@ impl EditorFixture {
         indentation_provider: Option<Arc<dyn IndentationProvider>>,
         bracket_pairs: Option<&'static [BracketPair]>,
     ) {
+        self.register_editing_in_brace_style(can_handle, indentation_provider, bracket_pairs, None);
+    }
+
+    /// Registers `indentation_provider`, `bracket_pairs` and `opening_brace_style` for the files `can_handle` accepts,
+    /// after the text editor's own registrations, as a language that edits those files would.
+    pub(crate) fn register_editing_in_brace_style(
+        &self,
+        can_handle: fn(&Path) -> bool,
+        indentation_provider: Option<Arc<dyn IndentationProvider>>,
+        bracket_pairs: Option<&'static [BracketPair]>,
+        opening_brace_style: Option<OpeningBraceStyle>,
+    ) {
         self.context.update(|app| {
             register_language(
                 app,
@@ -144,6 +157,7 @@ impl EditorFixture {
                     language_service: None,
                     indentation_provider,
                     bracket_pairs,
+                    opening_brace_style,
                 },
             );
         });
@@ -163,6 +177,7 @@ impl EditorFixture {
                     language_service: Some(registered),
                     indentation_provider: None,
                     bracket_pairs: None,
+                    opening_brace_style: None,
                 },
             );
         });

@@ -46,9 +46,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Structure provider**: what finds a text's regions.
 - **Bracket pair**: an opening character whose closer typing inserts with it, such as `(` and `)` or a quote and
   itself (`BracketPair`); an **inserted pair** is one typing inserted, whose closer is stepped over when typed.
+  **Wrapping** a selection puts a pair's two characters around it.
+- **Opening brace style**: where a language puts the `{` that opens a block (`OpeningBraceStyle`): at the **end of
+  line**, after the text it follows, or on its **own line**, in the column of its `}`.
 - **Language support**: what a language gives the text editor (`LanguageSupport`): its structure provider, its
-  line comment marker, its classifier, its indentation provider and its bracket pairs; a language service registers
-  it for its files.
+  line comment marker, its classifier, its indentation provider, its bracket pairs and its opening brace style; a
+  language service registers it for its files.
 - **Classification**: what a piece of text is, for coloring, named with dotted names such as `keyword.control` that
   fall back to their parents (`Classification`). A **classified span** is a range of text with its classification;
   the theme gives each classification its **classification style**.

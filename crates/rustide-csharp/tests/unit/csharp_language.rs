@@ -162,3 +162,34 @@ fn register_csharp_when_called_should_indent_an_empty_line_of_a_switch_section_o
     model.set_selection(Selection::caret(empty_line_start));
     assert_eq!(model.selections().primary_virtual_space().head, 16);
 }
+
+/// A method of our own whose body holds `if (true) {}` at column 8, with the caret's place between the braces at byte 55.
+const BRACES_AFTER_STATEMENT_SAMPLE: &str = "class Shelf\n{\n    void Fill()\n    {\n        if (true) {}\n    }\n}\n";
+
+/// Covers EDITOR-127.
+#[test]
+fn register_csharp_when_called_should_put_an_opening_brace_after_a_statement_on_a_line_of_its_own_in_csharp_files() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+    });
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Shelf.cs");
+    fs::write(&path, BRACES_AFTER_STATEMENT_SAMPLE).expect("the file can be written");
+
+    // Act
+    let registered = context.update(register_csharp);
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    let view = context.update(|app| EditorView::open(path, app));
+    context.executor().advance_clock(CLASSIFICATION_WAIT);
+    context.run_until_parked();
+    let mut model = context.read(|app| view.read(app).model().cloned()).expect("the file is open");
+    model.set_selection(Selection::caret(ByteOffset::new(55)));
+    model.insert_newline().expect("the edit applies");
+    assert_eq!(model.snapshot().to_text(), "class Shelf\n{\n    void Fill()\n    {\n        if (true)\n        {\n\n        }\n    }\n}\n");
+    assert_eq!(model.selections().primary_virtual_space().head, 12);
+}

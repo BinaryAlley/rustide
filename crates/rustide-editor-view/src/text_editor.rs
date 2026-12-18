@@ -40,6 +40,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             language_service: None,
             indentation_provider: Some(Arc::new(BraceIndentationProvider::default())),
             bracket_pairs: None,
+            opening_brace_style: None,
         },
     );
     register_language(
@@ -52,6 +53,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             language_service: None,
             indentation_provider: None,
             bracket_pairs: None,
+            opening_brace_style: None,
         },
     );
     register_document_editor(
