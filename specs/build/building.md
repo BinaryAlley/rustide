@@ -105,7 +105,9 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   configuration is still built when the user asks for it by itself (inferred).
 - **BUILD-016** (stage 1) — **Order.** A project starts only after the projects it depends on, through references or
   through dependencies written in the solution file, have ended (public documentation). Independent projects build at
-  the same time, at most as many as the computer has processors and never more than 32 (public documentation).
+  the same time, at most as many as the setting `build.maximum-parallel-projects` says: a whole number from 1 to 32, by
+  default the number of the computer's processors, at most 32 (public documentation; OPTPROJ-004). A change counts from
+  the next build on. A value outside these limits is not used, and the default holds (decision, 2026-12-19).
 - **BUILD-017** (stage 1) — **After a failure** the build goes on with every project that does not need the failed one
   (public documentation: stopping at the first failure is an option that is off by default). A project that needs a
   failed one is not built and counts as skipped, and the output names the project that failed (decision, open
