@@ -4,7 +4,8 @@ Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as c
 Observer: agent session, 2026-12-17; code coloring values (THEMEDARK-066 to THEMEDARK-091) by an agent session,
 2026-12-18, in Visual Studio 2022 Community (version not recorded), Windows, Dark theme, on our own sample files;
 completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 2026-12-18, same product, on our own
-sample project
+sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to THEMEDARK-107) by an agent session,
+2026-12-18, from operator-provided captures
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -114,7 +115,8 @@ Measured on a capture of the whole main window and one of the open File menu (se
 - **THEMEDARK-043** — Disabled toolbar glyph: dark gray, about #4B4B4B to #4F4F4F. Toolbar drop-down arrows and the
   toolbar options glyph: #D6D6D6. Toolbar label text (for example "Start"): #D6D6D6.
 - **THEMEDARK-044** — Run glyphs (start, start without debugging): green #7EE07E, the same as THEMEDARK-030.
-  Navigation glyphs: blue, about #4DA8ED.
+  Navigation glyphs: blue, about #4DA8ED. *Refined (2026-12-18):* closer captures give #51B4FF for the navigation
+  glyphs at rest; see THEMEDARK-106.
 - **THEMEDARK-045** — Separator between the menu strip and the Search button: #3D3D3D. Search button glyph, label and
   arrow: #D6D6D6. Solution name badge: fill #424242, text #FAFAFA.
 
@@ -254,6 +256,29 @@ the colors of THEMEDARK-017.
   wrench, keyword lines, snippet and constant outlines, corner marks, padlock) with a dark gray fill #323232; namespace
   braces about #C8C8C8 to #D3D3D3; the expander's plus green #7EE07E, the value of THEMEDARK-030.
 
+### Toolbar button states and navigation glyphs
+
+The states of the main toolbar's buttons ([../shell/main-window.md](../shell/main-window.md), MAINWIN-040 to
+MAINWIN-043) and the navigation glyphs ([../shell/navigation-history.md](../shell/navigation-history.md)), measured on
+three operator-provided captures of the toolbar's left end, 2026-12-18, at the scale of the whole-window capture.
+Fills and lines are single-color pixel runs and exact; text is the darkest sample on the light tooltip.
+
+- **THEMEDARK-103** — Toolbar button under the pointer: fill #3D3D3D, 1 px border #707070 (the values of the
+  highlighted menu row, THEMEDARK-048). Divider between a split button's two parts: #666666.
+- **THEMEDARK-104** — Toolbar button with its drop-down list open: fill #2E2E2E (the menu fill, THEMEDARK-020), 1 px
+  border #707070 on its top, left and right sides. The list below it uses the menu colors (THEMEDARK-020 to
+  THEMEDARK-025).
+- **THEMEDARK-105** — Tooltip: fill #F1F2F7 (the value seen behind the navigation bar's tooltip, EDITOR-115), 1 px
+  border #767676, text dark gray, darkest sample #575757.
+- **THEMEDARK-106** — Navigation glyphs (Navigate Backward and Navigate Forward): ring and arrow blue #51B4FF, the
+  value of THEMEDARK-033, on the toolbar at rest. The inside of the ring is the same blue at about 10% opacity
+  (measured #242E35 over #1F1F1F, #414A50 over #3D3D3D, #323B42 over #2E2E2E). On the hover fill the ring and arrow
+  measure #69BEFF, and on the open drop-down fill #5DB9FF; Rustide MAY draw the glyph with one blue in every state
+  (inferred: the difference is slight).
+- **THEMEDARK-107** — Disabled navigation glyph: ring and arrow #3E3E3E, inside of the ring #222222, on #1F1F1F. This
+  is darker than the other disabled toolbar glyphs (THEMEDARK-043, #4B4B4B to #4F4F4F); one disabled glyph color for
+  the whole toolbar is a choice for the implementer to raise with the operator.
+
 ### Not-implemented marking
 
 Rustide's own colors for marking controls whose behavior is not implemented yet
@@ -273,6 +298,7 @@ Rustide's own colors for marking controls whose behavior is not implemented yet
 | Code coloring, THEMEDARK-066 to THEMEDARK-091 | as listed | most common color inside each token's glyphs at 200% zoom, our own captures; spot checks at 400% |
 | Selection fill behind colored code | #264F78, as THEMEDARK-056 | same method, our own capture of a selection over colored code |
 | Completion list, THEMEDARK-092 to THEMEDARK-102 | as listed | pixel runs for fills and lines, per-channel maximum for text, most common pixels for icons, our own captures at 100% |
+| Toolbar states and navigation glyphs, THEMEDARK-103 to THEMEDARK-107 | as listed | pixel runs for fills and lines, fully covered glyph pixels for the blue, darkest sample for tooltip text, operator's captures |
 
 ## Edge cases
 
@@ -286,7 +312,8 @@ Rustide's own colors for marking controls whose behavior is not implemented yet
 ## Open questions
 
 1. Please capture the hover and pressed states of a toolbar button, a menu item, a tree row and a tab, so their colors
-   can be measured.
+   can be measured. *Partly answered (2026-12-18):* a toolbar button under the pointer and with its drop-down open,
+   THEMEDARK-103 and THEMEDARK-104; a toolbar button held down with the mouse is still not captured.
 2. Please capture a selected tree row with focus in Solution Explorer and with focus elsewhere.
 3. Please capture the focused search box, and the search box with text in it.
 4. Please give the UI font name and size (Tools > Options shows the environment font; the OS shows the system font),

@@ -1,7 +1,8 @@
 # Main window
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; toolbar button states (MAINWIN-039 to MAINWIN-043) by an agent session,
+2026-12-18, from three captures of the toolbar's left end
 Sources: operator-provided captures of the product (not kept in the repository)
 
 ## Summary
@@ -85,6 +86,36 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
   edge. A drop-down with nothing to show is drawn with a darker fill and border (THEMEDARK-042).
 - **MAINWIN-015** — At the right end of the toolbar row the capture shows a third-party assistant badge (logo and
   name) and a person glyph. These are third-party marks; Rustide omits them.
+- **MAINWIN-039** — The toolbar's first group, Navigate Backward and Navigate Forward, its glyphs, tooltips, history
+  list and behavior are specified in [navigation-history.md](navigation-history.md) (NAVHIST-001 to NAVHIST-016). Its
+  first button starts 3 px after the grip's last column of dots (capture, 2026-12-18).
+
+The requirements below were measured on the Navigate Backward button (captures, 2026-12-18: at rest, with the pointer
+over it and its tooltip open, and with its drop-down list open). They hold for every toolbar button of the same kind
+(inferred), so the toolbar draws all its buttons the same way.
+
+- **MAINWIN-040** — **Split button.** A button whose glyph runs a command and whose small arrow opens a list is a split
+  button: a glyph part 22 px wide, then a drop-down part 10 px wide holding the 6 px arrow (capture). At rest neither
+  part has a fill or border (capture). While the pointer is over either part, the whole button, both parts, gets the
+  hover fill and a 1 px border, 24 px tall, the full height of the toolbar row, with a 1 px divider line between the
+  two parts, running from just under the top border to just above the bottom border (capture with the pointer over
+  the glyph part; the same look over the arrow part is inferred). Colors: THEMEDARK-103.
+- **MAINWIN-041** — **Drop-down open.** While a toolbar button's list is open, the button, both parts as one box with
+  no divider, has the menu fill and a 1 px border on its top, left and right sides; the list hangs from it, the list's
+  top border running along the button's bottom edge, and the list's left border 1 px right of the button's left edge
+  (capture). The list is the menu control (CTXMENU-001 to CTXMENU-008). Colors: THEMEDARK-104.
+- **MAINWIN-042** — **Tooltip.** After the pointer rests on an enabled or disabled toolbar button for a moment, a
+  tooltip appears under it: one line of text, the command's label and, when it has one, its shortcut in parentheses,
+  for example "Navigate Backward (Ctrl+-)" (capture; the pattern matches SETOOL-005). The tooltip is a light box with a
+  1 px gray border and dark text, 25 px tall including the border at 100% display scaling, with 7 px between its inner
+  edges and the text on the left and right, and its top 4 px below the toolbar row (capture; colors THEMEDARK-105). Its
+  left edge is near the pointer (capture: 5 px right of the button's left edge; that it follows the pointer is
+  inferred). It disappears when the pointer leaves the button or presses it (inferred). The pause is the operating
+  system's hover time where it has one, otherwise about half a second; tooltips for disabled buttons are inferred.
+- **MAINWIN-043** — **Ordinary button under the pointer.** An enabled button without a drop-down part takes the hover
+  fill and 1 px border of MAINWIN-040 over its 22 × 24 px, without a divider (inferred from the split button). A
+  disabled button does not change under the pointer (inferred; capture: the disabled Navigate Forward next to the
+  hovered Navigate Backward is unchanged).
 
 ### Dock area
 
@@ -180,6 +211,9 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
 | Toolbar separator | 1 px, y 36–55 | pixel column |
 | Toolbar button pitch | 22 px (save at x 146, save all at x 168) | glyph positions |
 | Checked button | 22 × 24 px including a 1 px border | pixel row and column |
+| Split button under the pointer (Navigate Backward) | x 20–54 (35 × 24 px) including a 1 px border; divider at x 43; glyph part 22 px and drop-down part 10 px inside the border | pixel row and column, 2026-12-18 capture |
+| Split button with its list open | same box, no divider; the list's top border on the button's bottom row (y 57), its left border at x 21 | pixel row and column, 2026-12-18 capture |
+| Toolbar tooltip | 158 × 25 px for "Navigate Backward (Ctrl+-)", including a 1 px border; top at y 62, 4 px below the toolbar row; text ink 7 px from the inner left and right edges, capitals 9 px tall, their tops 7 px below the inner top edge | pixel row and column, 2026-12-18 capture |
 | Configuration drop-down | x 275–339, y 35–56 (65 × 22 px) | pixel row and column |
 | Platform drop-down | x 346–455 (110 px wide), 6 px after the configuration box | pixel row |
 | Disabled empty drop-down | x 785–864 (80 px) | pixel row |
@@ -215,7 +249,8 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
   [../editor/text-editor.md](../editor/text-editor.md) and [document-well.md](document-well.md)).
 - Git Changes, Notifications and the other tool windows' content; Solution Explorer content is in
   `specs/solution-explorer/`.
-- The behavior of each toolbar button.
+- The behavior of each toolbar button (Navigate Backward and Navigate Forward are in
+  [navigation-history.md](navigation-history.md)).
 - Tab coloring settings, tab pinning and tab overflow.
 
 Not visible in the captures: the main window at sizes other than maximized; the menu row with a native title bar;
