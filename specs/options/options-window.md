@@ -314,7 +314,8 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   a list without a heading; it is the page where a user looks for it (decision). When the page gets its spec, it goes to
   the end of that list.
 - **OPTIONS-079** (stage 3) — **Other choices that Rustide remembers** get a place when the page named here is
-  specified. Until then they are not in the window (decision):
+  specified. Until then they are not in the window (decision). The setting itself is built together with its feature and
+  kept in the settings file, also while its page is missing (operator, 2026-12-18; AGENTS.md rule 57):
 
   | Choice | Spec | Page |
   |---|---|---|
@@ -322,7 +323,7 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   | Tabs in several rows | DOCWELL-034 | Environment > Tabs and Windows (decision) |
   | Force push allowed | GITREMOTE-043 | Source Control > Git Global Settings (public documentation) |
   | Commit All includes new files; ask before staging or committing unsaved files; check the server for new commits | the Git specs | Source Control > Git Global Settings (decision) |
-  | Show the Output window when a build starts; show the Error List when a build fails. Both are on and cannot be changed yet | BUILD-050, BUILD-051 | Projects and Solutions > General (capture) |
+  | Show the Output window when a build starts; show the Error List when a build fails. Both are on by default | BUILD-050, BUILD-051 | Projects and Solutions > General (capture) |
   | Light or dark tooltips | GITBASE-064 | Environment > General (decision) |
 
   Choices made with a button of their own window, such as the severities of the Error List (ERRORLIST-012) and word wrap

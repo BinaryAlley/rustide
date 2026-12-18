@@ -261,10 +261,11 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 
 ### Options
 
-- **OUTSIDE-090** (stage 4) — **The page Environment > Documents** of the product has these options about outside
+- **OUTSIDE-090** (each option in the stage that builds what it controls) — **The page Environment > Documents** of the product has these options about outside
   changes (capture, with the values seen): "Detect when file is changed outside the environment" (on), below it "Reload
   modified files unless there are unsaved changes" (on), and "Allow editing of read-only files; warn when attempting to
-  save" (on). Until that page has a spec, Rustide behaves as with all three on, and they cannot be changed (decision).
+  save" (on). All three are on by default. Each is a setting that is built
+  together with the behavior it controls, also while the page is missing (operator, 2026-12-18; AGENTS.md rule 57).
 
 ### Automation
 
