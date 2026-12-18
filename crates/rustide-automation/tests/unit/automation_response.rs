@@ -17,8 +17,14 @@ fn serialize_when_called_should_write_the_documented_wire_format() {
         ),
         (AutomationResponse::Error { message: "refused".to_owned() }, r#"{"type":"error","body":{"message":"refused"}}"#),
         (
-            AutomationResponse::States { states: vec![StateDescription { id: "shell.status-bar".to_owned(), description: "d".to_owned() }] },
-            r#"{"type":"states","body":{"states":[{"id":"shell.status-bar","description":"d"}]}}"#,
+            AutomationResponse::States { states: vec![StateDescription { id: "shell.status-bar".to_owned(), description: "d".to_owned(), is_long: false }] },
+            r#"{"type":"states","body":{"states":[{"id":"shell.status-bar","description":"d","isLong":false}]}}"#,
+        ),
+        (
+            AutomationResponse::States {
+                states: vec![StateDescription { id: "solution-explorer.tree".to_owned(), description: "d".to_owned(), is_long: true }],
+            },
+            r#"{"type":"states","body":{"states":[{"id":"solution-explorer.tree","description":"d","isLong":true}]}}"#,
         ),
         (
             AutomationResponse::State { state: "s".to_owned(), value: serde_json::json!({"text": "Ready"}) },
@@ -56,7 +62,14 @@ fn serialize_when_called_should_write_the_documented_wire_format() {
 #[test]
 fn deserialize_when_message_is_hostile_should_fail() {
     // Arrange
-    let cases = [r#"{"type":"commandRun","body":{"outcome":{"kind":"done"}}}"#, r#"{"type":"error","body":{"message":"m","code":1}}"#, "[]", "null"];
+    let cases = [
+        r#"{"type":"commandRun","body":{"outcome":{"kind":"done"}}}"#,
+        r#"{"type":"error","body":{"message":"m","code":1}}"#,
+        r#"{"type":"states","body":{"states":[{"id":"a","description":"d","isLong":true,"rowCount":3}]}}"#,
+        r#"{"type":"states","body":{"states":[{"id":"a","description":"d","isLong":"yes"}]}}"#,
+        "[]",
+        "null",
+    ];
 
     for text in cases {
         // Act

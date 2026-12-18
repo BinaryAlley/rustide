@@ -2,7 +2,7 @@
 
 use std::{mem, ops::Range, sync::Arc};
 
-use rustide_user_interface::{RowExpansion, TreeRow};
+use rustide_user_interface::{RowExpansion, StatePart, TreeRow};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
@@ -173,9 +173,9 @@ impl ExplorerTree {
         self.rows.rows_from(range.start).take(range.len()).filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node))).collect()
     }
 
-    /// Returns every visible row as state, and whether each is a match with its highlighted parts (SESEARCH-082).
-    pub(crate) fn rows_state(&self) -> Vec<Value> {
-        self.rows.rows_from(0).filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node))).collect()
+    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082).
+    pub(crate) fn rows_state(&self, part: StatePart) -> Vec<Value> {
+        self.rows.rows_from(part.start()).take(part.count()).filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node))).collect()
     }
 
     /// Returns the row `row`, which shows `node`, as the tree control draws it.

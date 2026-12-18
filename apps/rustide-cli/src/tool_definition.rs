@@ -1,9 +1,16 @@
 //! The [`ToolDefinition`] type.
 
 use rustide_automation::{CommandDescription, ParameterType, StateDescription};
+use rustide_user_interface::StatePart;
 use serde_json::{Map, Value, json};
 
 use crate::tool_name::ToolName;
+
+/// The argument of a long state's tool that gives the position of the first item to return (LONGSTATE-010).
+pub(crate) const START_ARGUMENT: &str = "start";
+
+/// The argument of a long state's tool that gives the most items to return (LONGSTATE-010).
+pub(crate) const COUNT_ARGUMENT: &str = "count";
 
 /// One tool as `tools/list` shows it, generated from a registered command or state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,11 +55,21 @@ impl ToolDefinition {
 
     /// Creates the tool that reads `state`, or returns `None` when the state's identifier cannot be a tool name.
     ///
-    /// The tool takes no arguments.
+    /// The tool takes no arguments, except that of a long state, which takes the part of its list to return (LONGSTATE-040).
     pub(crate) fn from_state(state: &StateDescription) -> Option<Self> {
         let name = ToolName::for_state(&state.id)?.to_name();
-        let description = format!("Returns the state \"{}\" as JSON: {}", state.id, state.description);
-        let input_schema = json!({ "type": "object", "properties": {}, "additionalProperties": false });
+        let part_sentence = if state.is_long {
+            format!(
+                " Its list can be long: an answer holds {} items of it when count is left out, and never more than {}.",
+                StatePart::DEFAULT_COUNT,
+                StatePart::MAXIMUM_COUNT
+            )
+        } else {
+            String::new()
+        };
+        let description = format!("Returns the state \"{}\" as JSON: {}{part_sentence}", state.id, state.description);
+        let properties = if state.is_long { part_properties() } else { json!({}) };
+        let input_schema = json!({ "type": "object", "properties": properties, "additionalProperties": false });
         Some(Self { name, description, input_schema })
     }
 
@@ -60,6 +77,15 @@ impl ToolDefinition {
     pub(crate) fn to_json(&self) -> Value {
         json!({ "name": self.name, "description": self.description, "inputSchema": self.input_schema })
     }
+}
+
+/// Returns the JSON Schema of the arguments that ask for a part of a long state.
+fn part_properties() -> Value {
+    let argument = |description: String| json!({ "type": ["integer", "string"], "minimum": 0, "description": description });
+    json!({
+        START_ARGUMENT: argument("The position of the first item to return, counted from 0; 0 when left out.".to_owned()),
+        COUNT_ARGUMENT: argument(format!("The most items to return, up to {}; {} when left out.", StatePart::MAXIMUM_COUNT, StatePart::DEFAULT_COUNT)),
+    })
 }
 
 #[cfg(test)]

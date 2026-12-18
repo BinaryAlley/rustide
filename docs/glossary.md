@@ -81,6 +81,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   report to the view that owns it.
 - **Row source**: what a tree control asks for the rows it is about to draw (`TreeView::set_row_source`), so that rows
   out of view are never built.
+- **State**: what a feature shows, registered under a stable identifier so that agents and tests can read it
+  (`StateRegistry`). A **long state** has a list that can grow with the solution, such as the rows of Solution
+  Explorer, which is read in parts; every other state is read whole.
+- **Part**: the items of a long state's list that one read asks for (`StatePart`): where they start and how many there
+  are at most.
 - **Command**: a user action with a stable identifier; menus, keys and automation all run commands.
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.
 - **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and

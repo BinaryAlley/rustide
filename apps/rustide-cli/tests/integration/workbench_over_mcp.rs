@@ -1,6 +1,7 @@
 //! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
 //! the completion list, answers the save prompt, navigates backward through the navigation history, saves a changed
-//! file, and searches in the Solution Explorer, through MCP alone, against a real workbench.
+//! file, searches in the Solution Explorer, and reads a tree of more than 1,000 rows in parts, through MCP alone, against
+//! a real workbench.
 
 use std::{fs, path::PathBuf, sync::Arc, thread};
 
@@ -16,7 +17,7 @@ use rustide_language::{
 use rustide_testkit::Override;
 use rustide_user_interface::SolutionService;
 use rustide_workspace::{
-    HostLaunchOptions,
+    HostLaunchOptions, SolutionFile,
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
 };
 use serde_json::{Value, json};
@@ -517,4 +518,155 @@ fn serve_mcp_when_an_agent_changes_a_file_should_let_it_read_that_save_is_enable
     let (documents, _) = tool_result(reading.get(1));
     assert_eq!(documents.pointer("/documents/0/isDirty"), Some(&json!(false)), "documents: {documents}");
     assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("changed first line\n"));
+}
+
+/// A running Rustide with a solution of more than 1,000 files open in it, for an agent that reads the Solution Explorer in parts.
+struct LongSolution {
+    /// The application.
+    context: TestAppContext,
+    /// The connection to the running Rustide.
+    client: ChannelAutomationClient,
+    /// The open solution.
+    solution_file: SolutionFile,
+    /// The fixture that keeps the solution's folder.
+    _solution_fixture: SolutionFileFixture,
+}
+
+impl LongSolution {
+    /// The number of files in the folder `docs`.
+    const FILE_COUNT: usize = 1_250;
+
+    /// Starts Rustide and opens a solution with the folder `docs`, which holds many files and is expanded, and the folder `tools` after it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why Rustide could not be started.
+    fn open() -> Result<Self, String> {
+        let context = TestAppContext::single();
+        let mut solution_fixture = SolutionFileFixture::default();
+        let folders = vec![("docs".to_owned(), Self::files()), ("tools".to_owned(), vec!["notes.txt".to_owned()])];
+        let overrides = SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() };
+        let solution_file = solution_fixture.create_with(overrides);
+        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let workbench = context.update(|app| Workbench::create(app, options)).map_err(|error| error.to_string())?;
+        let (client, answering) = context.update(start_automation);
+        answering.detach();
+        let long_solution = Self { context, client, solution_file, _solution_fixture: solution_fixture };
+        let path = long_solution.solution_file.path().display().to_string();
+        let opened = long_solution.call("command_file_open-project-solution", &json!({ "path": path }));
+        wait_until_loaded(&long_solution.context, &workbench);
+        let docs = row_key(&long_solution.call("state_solution-explorer_tree", &json!({})).0, "docs").unwrap_or_default();
+        let expanded = long_solution.call("command_solution-explorer_expand-node", &json!({ "node": docs }));
+        if opened.1 || expanded.1 { Err(format!("open: {opened:?}, expand: {expanded:?}")) } else { Ok(long_solution) }
+    }
+
+    /// Returns the names of the files in `docs`, in the order the tree shows them.
+    fn files() -> Vec<String> {
+        (0..Self::FILE_COUNT).map(|index| format!("item{index:04}.md")).collect()
+    }
+
+    /// Sends `message` as an agent that connects for it, and returns the response.
+    fn send(&self, message: Value) -> Option<Value> {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let allowed = vec![self.solution_file.folder().to_path_buf()];
+        let responses = mcp_session(&self.context, &self.client, allowed, &[initialize, initialized, message]);
+        self.context.run_until_parked();
+        responses.into_iter().nth(1)
+    }
+
+    /// Calls the tool `name` with `arguments`, and returns the parsed text of its result and whether that is an error.
+    fn call(&self, name: &str, arguments: &Value) -> (Value, bool) {
+        tool_result(self.send(tool_call(2, name, arguments)).as_ref())
+    }
+
+    /// Reads the Solution Explorer part by part, with the arguments that `arguments` makes from the position of the next row, until it has as many rows as
+    /// the answers say there are. Returns the texts of the rows and the number of rows of each part.
+    fn read_tree(&self, arguments: impl Fn(usize) -> Value) -> (Vec<String>, Vec<usize>) {
+        let mut texts: Vec<String> = Vec::new();
+        let mut part_lengths = Vec::new();
+        loop {
+            let (part, is_error) = self.call("state_solution-explorer_tree", &arguments(texts.len()));
+            assert!(!is_error, "from row {}: {part}", texts.len());
+            assert_eq!(part.get("firstRow"), Some(&json!(texts.len())));
+            let rows = searched_rows(&part);
+            part_lengths.push(rows.len());
+            texts.extend(rows.iter().map(|(text, _, _)| text.clone()));
+            if rows.is_empty() || part.get("rowCount").and_then(Value::as_u64) <= u64::try_from(texts.len()).ok() {
+                return (texts, part_lengths);
+            }
+        }
+    }
+}
+
+/// Covers LONGSTATE-002, LONGSTATE-010 to LONGSTATE-012, LONGSTATE-020, LONGSTATE-023 and LONGSTATE-041 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_reads_a_long_tree_in_parts_should_give_it_every_row_once_in_order() {
+    // Arrange
+    let long_solution = LongSolution::open().expect("the solution can be opened");
+
+    // Act
+    let full = long_solution.read_tree(|start| json!({ "start": start, "count": 5_000 }));
+    let searching = long_solution.call("command_solution-explorer_search-for", &json!({ "text": "item" }));
+    let results = long_solution.read_tree(|start| if start == 0 { json!({}) } else { json!({ "start": start.to_string() }) });
+
+    // Assert
+    let solution_row = full.0.first().cloned().unwrap_or_default();
+    let matches = [vec![solution_row, "docs".to_owned()], LongSolution::files()].concat();
+    assert!(!searching.1, "search: {searching:?}");
+    assert!(full.0 == [matches.clone(), vec!["tools".to_owned()]].concat(), "the full tree: {:?}", full.0);
+    assert_eq!(full.1, [1_000, 253]);
+    assert!(results.0 == matches, "the results: {:?}", results.0);
+    assert_eq!(results.1, [200, 200, 200, 200, 200, 200, 52]);
+}
+
+/// Covers LONGSTATE-022 through MCP: an agent goes from the selected row to the rows around it.
+#[test]
+fn serve_mcp_when_an_agent_selected_a_row_far_down_should_let_it_read_the_rows_around_it() {
+    // Arrange
+    let long_solution = LongSolution::open().expect("the solution can be opened");
+    let (last_part, _) = long_solution.call("state_solution-explorer_tree", &json!({ "start": 1_000 }));
+    let key = row_key(&last_part, "item1100.md").unwrap_or_default();
+    let selecting = long_solution.call("command_solution-explorer_select-node", &json!({ "node": key }));
+
+    // Act
+    let (without_rows, _) = long_solution.call("state_solution-explorer_tree", &json!({ "count": 0 }));
+    let selected_row = without_rows.get("selectedRow").and_then(Value::as_u64).unwrap_or_default();
+    let (around, _) = long_solution.call("state_solution-explorer_tree", &json!({ "start": selected_row.saturating_sub(1), "count": 3 }));
+
+    // Assert
+    assert!(!selecting.1, "select: {selecting:?}");
+    assert_eq!(without_rows.get("rows"), Some(&json!([])));
+    let texts: Vec<String> = searched_rows(&around).into_iter().map(|(text, _, _)| text).collect();
+    assert_eq!(texts, ["item1099.md", "item1100.md", "item1101.md"], "around row {selected_row}");
+    assert_eq!(around.pointer("/rows/1/isSelected"), Some(&json!(true)), "around: {around}");
+}
+
+/// Covers LONGSTATE-003, LONGSTATE-014 and LONGSTATE-040 through MCP: only the tool of the long state takes a part.
+#[test]
+fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_it_can_ask_for_one() {
+    // Arrange
+    let long_solution = LongSolution::open().expect("the solution can be opened");
+
+    // Act
+    let listed = long_solution.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+
+    // Assert
+    let tools = listed.as_ref().and_then(|response| response.pointer("/result/tools")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let state_tools: Vec<(&str, usize)> = tools
+        .iter()
+        .filter_map(|tool| {
+            let name = tool.get("name")?.as_str().filter(|name| name.starts_with("state_"))?;
+            Some((name, tool.pointer("/inputSchema/properties")?.as_object()?.len()))
+        })
+        .collect();
+    assert!(state_tools.len() > 1, "state tools: {state_tools:?}");
+    for (name, argument_count) in state_tools {
+        let is_tree = name == "state_solution-explorer_tree";
+        let answer = long_solution.send(tool_call(2, name, &json!({ "start": 0 }))).unwrap_or_default();
+        assert_eq!(argument_count, if is_tree { 2 } else { 0 }, "{name}");
+        assert_eq!(tool_result(Some(&answer)).1, !is_tree, "{name}: {answer}");
+        assert!(is_tree || answer.to_string().contains("start"), "the refusal names the argument: {name}: {answer}");
+        assert!(!long_solution.call(name, &json!({})).1, "{name} is read without arguments");
+    }
 }

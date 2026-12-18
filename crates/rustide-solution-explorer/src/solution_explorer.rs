@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems,
-    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeView,
-    TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
+    SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
+    ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -84,11 +84,11 @@ impl SolutionExplorer {
             CommandDispatcher::register(app, command, handler)?;
         }
         let state_explorer = explorer.clone();
-        let state_reader = Rc::new(move |reader_app: &App| state_explorer.read(reader_app).state(reader_app));
-        if let Err(id) = StateRegistry::register(
+        let state_reader = Rc::new(move |reader_app: &App, part: StatePart| state_explorer.read(reader_app).state(part, reader_app));
+        if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, its search box, its visible rows, the selected node and that node's context menu.",
+            "The Solution Explorer: its toolbar buttons, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, and that node's context menu.",
             state_reader,
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -257,15 +257,19 @@ impl SolutionExplorer {
         Ok(())
     }
 
-    /// Returns the explorer's state: its toolbar buttons, its search, its visible rows, the selected node and that node's context menu.
-    fn state(&self, app: &App) -> Value {
+    /// Returns the explorer's state: its toolbar buttons, its search, the visible rows of `part`, the selected node and that node's context menu. The work for
+    /// it depends on the number of those rows only (LONGSTATE-030).
+    fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
         json!({
             "toolbar": toolbar_state(&toolbar_items(), app),
             "search": self.search_state(app),
-            "rows": tree.map_or_default(ExplorerTree::rows_state),
+            "rows": tree.map_or_default(|shown| shown.rows_state(part)),
+            "firstRow": part.start(),
+            "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
             "selectedNode": selected.map(|(node, _)| node.key().as_str()),
+            "selectedRow": tree.and_then(ExplorerTree::selected_row),
             "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&context_menu(node.kind(), is_expanded), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
         })

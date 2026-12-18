@@ -4,7 +4,7 @@ use std::{collections::HashMap, fmt};
 
 use rustide_workspace::{NodeId, SolutionNode};
 
-use crate::{expansion::Expansion, shown_tree::ShownTree};
+use crate::{expansion::Expansion, open_children::OpenChildren, shown_tree::ShownTree};
 
 /// A visible node and its depth.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,7 +18,8 @@ pub(crate) struct VisibleNode {
 /// Which nodes of a tree are visible, at which row.
 ///
 /// There is no list of the rows, which would have to be built again whenever a node is expanded. Each expanded node knows how many rows there are below it
-/// instead. Finding a row, finding a node's row and expanding a node take a walk between the root and the node, however many rows there are.
+/// instead. Finding a row, finding a node's row and expanding a node take a walk between the root and the node, whose steps grow only with the logarithm of the
+/// number of children on the way, however many rows there are and wherever the row is.
 #[derive(Clone)]
 pub(crate) struct VisibleRows {
     /// The tree.
@@ -32,49 +33,14 @@ pub(crate) struct VisibleRows {
 struct OpenNode {
     /// Whether the node is expanded itself.
     is_expanded: bool,
-    /// Its children with rows below them, by their position among all its children.
-    open_children: Vec<OpenChild>,
-    /// The number of rows below all of `open_children`.
-    rows_below_children: usize,
-}
-
-/// An expanded child of a node.
-#[derive(Debug, Clone, Copy)]
-struct OpenChild {
-    /// Its position among the node's children.
-    position: usize,
-    /// The number of rows below it.
-    row_count: usize,
+    /// Its children with rows below them.
+    open_children: OpenChildren,
 }
 
 impl OpenNode {
     /// Returns the number of rows below the node, which has `child_count` children.
     const fn rows_below(&self, child_count: usize) -> usize {
-        if self.is_expanded { child_count.saturating_add(self.rows_below_children) } else { 0 }
-    }
-
-    /// Records that the child at `position` has `row_count` rows below it now.
-    fn set_child_rows(&mut self, position: usize, row_count: usize) {
-        let found = self.open_children.binary_search_by_key(&position, |child| child.position);
-        let previous = found.ok().and_then(|index| self.open_children.get(index)).map_or(0, |child| child.row_count);
-        self.rows_below_children = self.rows_below_children.saturating_sub(previous).saturating_add(row_count);
-        match (found, row_count) {
-            (Ok(index), 0) => {
-                self.open_children.remove(index);
-            }
-            (Ok(index), _) => {
-                if let Some(child) = self.open_children.get_mut(index) {
-                    child.row_count = row_count;
-                }
-            }
-            (Err(_), 0) => {}
-            (Err(index), _) => self.open_children.insert(index, OpenChild { position, row_count }),
-        }
-    }
-
-    /// Returns the number of rows below the children before the one at `position`.
-    fn rows_below_children_before(&self, position: usize) -> usize {
-        self.open_children.iter().take_while(|child| child.position < position).map(|child| child.row_count).sum()
+        if self.is_expanded { child_count.saturating_add(self.open_children.row_count()) } else { 0 }
     }
 }
 
@@ -97,12 +63,10 @@ impl VisibleRows {
             open_node.is_expanded = true;
             let row_count = open_node.rows_below(tree.children(node_id).len());
             let Some((parent, position)) = place_in_parent(&tree, node_id) else { continue };
-            let open_parent = open_nodes.entry(parent).or_default();
-            open_parent.open_children.push(OpenChild { position, row_count });
-            open_parent.rows_below_children = open_parent.rows_below_children.saturating_add(row_count);
+            open_nodes.entry(parent).or_default().open_children.add_before(position, row_count);
         }
         for open_node in open_nodes.values_mut() {
-            open_node.open_children.reverse();
+            open_node.open_children.finish();
         }
         Self { tree, open_nodes }
     }
@@ -146,7 +110,7 @@ impl VisibleRows {
         while let Some((parent, position)) = place_in_parent(&self.tree, child) {
             let row_count = self.rows_below(child);
             let open_parent = self.open_nodes.entry(parent).or_default();
-            open_parent.set_child_rows(position, row_count);
+            open_parent.open_children.set_row_count(position, row_count);
             if !open_parent.is_expanded {
                 break;
             }
@@ -172,7 +136,7 @@ impl VisibleRows {
         let mut child = node_id;
         while let Some((parent, position)) = place_in_parent(&self.tree, child) {
             let open_parent = self.open_nodes.get(&parent).filter(|open_parent| open_parent.is_expanded)?;
-            row = row.saturating_add(position).saturating_add(1).saturating_add(open_parent.rows_below_children_before(position));
+            row = row.saturating_add(position).saturating_add(1).saturating_add(open_parent.open_children.rows_before(position));
             child = parent;
         }
         (Some(child) == self.tree.root()).then_some(row)
@@ -202,19 +166,7 @@ impl<'rows> RowsFrom<'rows> {
         let mut remaining = index;
         while remaining > 0 {
             let open_node = rows.open_nodes.get(&node_id).filter(|open_node| open_node.is_expanded)?;
-            // The rows after the node's own, then those before the child that is or holds the wanted row.
-            remaining = remaining.saturating_sub(1);
-            let mut rows_below_earlier = 0_usize;
-            let mut position = None;
-            for child in &open_node.open_children {
-                let child_row = child.position.saturating_add(rows_below_earlier);
-                if remaining <= child_row.saturating_add(child.row_count) {
-                    position = (remaining >= child_row).then_some((child.position, remaining.saturating_sub(child_row)));
-                    break;
-                }
-                rows_below_earlier = rows_below_earlier.saturating_add(child.row_count);
-            }
-            let (position, rest) = position.unwrap_or_else(|| (remaining.saturating_sub(rows_below_earlier), 0));
+            let (position, rest) = open_node.open_children.place_of(remaining.saturating_sub(1));
             let children = rows.tree.children(node_id);
             node_id = *children.get(position)?;
             self.path.push((children, position));

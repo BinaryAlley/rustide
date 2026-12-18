@@ -13,7 +13,7 @@ use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_testkit::Override;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, OPEN_FILE, SelectedItems,
-    SolutionService, StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
+    SolutionService, StatePart, StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -620,9 +620,10 @@ fn run_ui_thread(context: &TestAppContext) -> bool {
     is_background_waiting()
 }
 
-/// Returns the Solution Explorer's state.
+/// Returns the Solution Explorer's state, with as many rows as one answer may hold.
 fn tree_state(context: &TestAppContext) -> serde_json::Value {
-    context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default()
+    let part = StatePart::new(None, Some(StatePart::MAXIMUM_COUNT));
+    context.read(|app| StateRegistry::read_part(app, "solution-explorer.tree", part)).unwrap_or_default()
 }
 
 /// Returns the value of `field` for the row whose text is `text` in the Solution Explorer's state `state`, or `None` when there

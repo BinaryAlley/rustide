@@ -2,7 +2,7 @@
 
 use gpui::App;
 use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandOutcome, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, StatePart, StateRegistry, StatusMessage};
 
 use crate::{AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription};
 
@@ -21,13 +21,25 @@ pub fn answer_request(request: AutomationRequest, app: &mut App) -> AutomationRe
         AutomationRequest::ListStates => AutomationResponse::States {
             states: StateRegistry::states(app)
                 .into_iter()
-                .map(|(id, description)| StateDescription { id: id.to_owned(), description: description.to_owned() })
+                .map(|(id, description)| StateDescription { id: id.to_owned(), description: description.to_owned(), is_long: StateRegistry::is_long(app, id) })
                 .collect(),
         },
-        AutomationRequest::ReadState { state } => match StateRegistry::read(app, &state) {
-            Some(value) => AutomationResponse::State { state, value },
-            None => AutomationResponse::Error { message: format!("no state is registered as {state}") },
-        },
+        AutomationRequest::ReadState { state, start, count } => read_state(state, start, count, app),
+    }
+}
+
+/// Returns the state `state`, or the part of it that `start` and `count` ask for. A state that is not long refuses both (LONGSTATE-014).
+fn read_state(state: String, start: Option<usize>, count: Option<usize>, app: &App) -> AutomationResponse {
+    if let Some(value) = StateRegistry::read_part(app, &state, StatePart::new(start, count)) {
+        return AutomationResponse::State { state, value };
+    }
+    let argument = start.map(|_| "start").or_else(|| count.map(|_| "count"));
+    if let Some(argument) = argument.filter(|_| StateRegistry::states(app).iter().any(|(id, _)| *id == state)) {
+        return AutomationResponse::Error { message: format!("the state {state} is always read whole and takes no {argument}") };
+    }
+    match StateRegistry::read(app, &state) {
+        Some(value) => AutomationResponse::State { state, value },
+        None => AutomationResponse::Error { message: format!("no state is registered as {state}") },
     }
 }
 

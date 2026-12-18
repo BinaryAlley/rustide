@@ -22,10 +22,16 @@ pub enum AutomationRequest {
     },
     /// Lists every registered state.
     ListStates,
-    /// Reads one state.
+    /// Reads one state, or a part of the list of a long one.
     ReadState {
         /// The state's identifier, such as `solution-explorer.tree`.
         state: String,
+        /// The position of the first item to return, counted from 0. Only a long state takes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<usize>,
+        /// The most items to return. Only a long state takes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count: Option<usize>,
     },
 }
 

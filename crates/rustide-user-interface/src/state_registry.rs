@@ -3,16 +3,45 @@
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 use gpui::{App, Global};
+use serde_json::Value;
+
+use crate::StatePart;
 
 /// Reads the current value of a state, as JSON.
-pub type StateReader = Rc<dyn Fn(&App) -> serde_json::Value>;
+pub type StateReader = Rc<dyn Fn(&App) -> Value>;
+
+/// Reads the current value of a long state, as JSON, with the given part of its list.
+///
+/// The value holds the items of that part, as many as there are, and next to them the number of items of the whole list, the start of the part as it was asked
+/// for, and every other field in full (LONGSTATE-020). The work for it must not grow with the length of the list or the position of the part (LONGSTATE-030).
+pub type LongStateReader = Rc<dyn Fn(&App, StatePart) -> Value>;
 
 /// Every piece of state that features show to the user, readable by identifier, so that agents and tests can see
 /// what a human sees (AGENTS.md rule 61). Built-in features and extensions register theirs the same way.
+///
+/// A state with a list that can grow with the solution is registered as long: its list is read in parts, so that no read keeps the user interface thread busy
+/// or makes an answer that is too large to send.
 #[derive(Default)]
 pub struct StateRegistry {
-    /// The description and reader of each state, by identifier.
-    states: BTreeMap<&'static str, (&'static str, StateReader)>,
+    /// The states, by identifier.
+    states: BTreeMap<&'static str, RegisteredState>,
+}
+
+/// A registered state.
+struct RegisteredState {
+    /// What the state shows, in a sentence.
+    description: &'static str,
+    /// What reads it.
+    reader: RegisteredReader,
+}
+
+/// What reads a registered state.
+#[derive(Clone)]
+enum RegisteredReader {
+    /// The state is always read whole.
+    Whole(StateReader),
+    /// The state is long and read in parts.
+    Long(LongStateReader),
 }
 
 impl fmt::Debug for StateRegistry {
@@ -30,23 +59,57 @@ impl StateRegistry {
     ///
     /// Returns the identifier when a state with it is already registered.
     pub fn register(app: &mut App, id: &'static str, description: &'static str, reader: StateReader) -> Result<(), &'static str> {
-        let registry = app.default_global::<Self>();
-        if registry.states.contains_key(id) {
-            return Err(id);
-        }
-        registry.states.insert(id, (description, reader));
-        Ok(())
+        Self::insert(app, id, RegisteredState { description, reader: RegisteredReader::Whole(reader) })
+    }
+
+    /// Registers the long state `id`, described by `description`, whose parts are read by `reader` (LONGSTATE-001).
+    ///
+    /// # Errors
+    ///
+    /// Returns the identifier when a state with it is already registered.
+    pub fn register_long(app: &mut App, id: &'static str, description: &'static str, reader: LongStateReader) -> Result<(), &'static str> {
+        Self::insert(app, id, RegisteredState { description, reader: RegisteredReader::Long(reader) })
     }
 
     /// Returns the identifier and description of every registered state, sorted by identifier.
     pub fn states(app: &App) -> Vec<(&'static str, &'static str)> {
-        app.try_global::<Self>().map_or_else(Vec::new, |registry| registry.states.iter().map(|(id, (description, _))| (*id, *description)).collect())
+        app.try_global::<Self>().map_or_else(Vec::new, |registry| registry.states.iter().map(|(id, state)| (*id, state.description)).collect())
     }
 
-    /// Returns the current value of the state `id`, or `None` when no such state is registered.
-    pub fn read(app: &App, id: &str) -> Option<serde_json::Value> {
-        let reader = app.try_global::<Self>().and_then(|registry| registry.states.get(id).map(|(_, reader)| Rc::clone(reader)))?;
-        Some(reader(app))
+    /// Returns whether the state `id` is registered as long.
+    pub fn is_long(app: &App, id: &str) -> bool {
+        matches!(Self::reader(app, id), Some(RegisteredReader::Long(_)))
+    }
+
+    /// Returns the current value of the state `id`, with the default part of its list when it is long, or `None` when no such state is registered.
+    pub fn read(app: &App, id: &str) -> Option<Value> {
+        Some(match Self::reader(app, id)? {
+            RegisteredReader::Whole(reader) => reader(app),
+            RegisteredReader::Long(reader) => reader(app, StatePart::default()),
+        })
+    }
+
+    /// Returns the current value of the long state `id` with the part `part` of its list, or `None` when no long state is registered as `id`.
+    pub fn read_part(app: &App, id: &str, part: StatePart) -> Option<Value> {
+        match Self::reader(app, id)? {
+            RegisteredReader::Whole(_) => None,
+            RegisteredReader::Long(reader) => Some(reader(app, part)),
+        }
+    }
+
+    /// Adds `state` as `id`, or returns the identifier when it is taken.
+    fn insert(app: &mut App, id: &'static str, state: RegisteredState) -> Result<(), &'static str> {
+        let registry = app.default_global::<Self>();
+        if registry.states.contains_key(id) {
+            return Err(id);
+        }
+        registry.states.insert(id, state);
+        Ok(())
+    }
+
+    /// Returns what reads the state `id`, if it is registered.
+    fn reader(app: &App, id: &str) -> Option<RegisteredReader> {
+        app.try_global::<Self>().and_then(|registry| registry.states.get(id)).map(|state| state.reader.clone())
     }
 }
 

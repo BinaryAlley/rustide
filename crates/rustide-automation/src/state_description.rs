@@ -10,4 +10,6 @@ pub struct StateDescription {
     pub id: String,
     /// What the state shows, in a sentence.
     pub description: String,
+    /// Whether the state has a list that is read in parts, with the `start` and `count` of [`crate::AutomationRequest::ReadState`].
+    pub is_long: bool,
 }

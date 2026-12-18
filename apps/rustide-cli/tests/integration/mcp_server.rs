@@ -30,7 +30,7 @@ fn serve_mcp_when_an_agent_initializes_lists_and_calls_tools_should_drive_a_comm
     };
     client.push_response(Ok(AutomationResponse::Commands { commands: vec![open_command.clone()] }));
     client.push_response(Ok(AutomationResponse::States {
-        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned() }],
+        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned(), is_long: false }],
     }));
     client.push_response(Ok(AutomationResponse::Commands { commands: vec![open_command] }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Loading App.sln".to_owned() } }));
@@ -71,7 +71,7 @@ fn serve_mcp_when_an_agent_initializes_lists_and_calls_tools_should_drive_a_comm
             AutomationRequest::ListStates,
             AutomationRequest::ListCommands,
             AutomationRequest::RunCommand { command: "file.open-project-solution".to_owned(), arguments: BTreeMap::from([("path".to_owned(), solution_path)]) },
-            AutomationRequest::ReadState { state: "workspace.solution".to_owned() },
+            AutomationRequest::ReadState { state: "workspace.solution".to_owned(), start: None, count: None },
         ]
     );
 }

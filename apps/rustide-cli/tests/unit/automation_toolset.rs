@@ -25,7 +25,7 @@ fn list_when_commands_and_states_are_registered_should_return_one_tool_each_comm
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
-        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned() }],
+        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned(), is_long: false }],
     }));
     let toolset = AutomationToolset::new(&client, &[]);
 
@@ -52,7 +52,7 @@ fn list_when_an_identifier_cannot_be_a_tool_name_should_leave_it_out() {
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
-        states: vec![StateDescription { id: "workspace_solution".to_owned(), description: "The open solution.".to_owned() }],
+        states: vec![StateDescription { id: "workspace_solution".to_owned(), description: "The open solution.".to_owned(), is_long: false }],
     }));
     let toolset = AutomationToolset::new(&client, &[]);
 
@@ -337,7 +337,7 @@ fn call_when_path_is_inside_the_solution_folder_should_read_the_solution_and_run
 
     // Assert
     assert_eq!(result.to_json()["isError"], false);
-    assert_eq!(client.requests().get(1), Some(&AutomationRequest::ReadState { state: "workspace.solution".to_owned() }));
+    assert_eq!(client.requests().get(1), Some(&AutomationRequest::ReadState { state: "workspace.solution".to_owned(), start: None, count: None }));
     assert_eq!(client.requests().len(), 3);
 }
 
@@ -443,7 +443,7 @@ fn call_when_state_is_read_should_return_its_value_as_json() {
 
     // Assert
     assert_eq!(result.to_json(), json!({ "content": [{ "type": "text", "text": r#"{"name":"App"}"# }], "isError": false }));
-    assert_eq!(client.requests(), [AutomationRequest::ReadState { state: "workspace.solution".to_owned() }]);
+    assert_eq!(client.requests(), [AutomationRequest::ReadState { state: "workspace.solution".to_owned(), start: None, count: None }]);
 }
 
 #[test]
@@ -481,5 +481,170 @@ fn call_when_state_tool_is_given_arguments_should_return_invalid_params_without_
 
     // Assert
     assert!(matches!(result, Err(JsonRpcError::InvalidParams { .. })), "unexpected result: {result:?}");
+    assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}
+
+/// Covers LONGSTATE-010 and LONGSTATE-041: numbers and text mean the same, and what is left out is not sent.
+#[test]
+fn call_when_a_part_of_a_state_is_read_should_send_the_start_and_count_it_was_given() {
+    // Arrange
+    let largest = usize::MAX;
+    let cases = [
+        (json!({ "start": 400, "count": 50 }), Some(400), Some(50)),
+        (json!({ "start": "400", "count": "50" }), Some(400), Some(50)),
+        (json!({ "start": 400, "count": "50" }), Some(400), Some(50)),
+        (json!({ "start": 0 }), Some(0), None),
+        (json!({ "count": "0" }), None, Some(0)),
+        (json!({ "start": largest, "count": largest }), Some(largest), Some(largest)),
+        (json!({ "start": largest.to_string(), "count": largest.to_string() }), Some(largest), Some(largest)),
+    ];
+
+    for (arguments, start, count) in cases {
+        let client = FakeAutomationClient::default();
+        client.push_response(Ok(AutomationResponse::State { state: "solution-explorer.tree".to_owned(), value: json!({ "rowCount": 3 }) }));
+        let toolset = AutomationToolset::new(&client, &[]);
+
+        // Act
+        let result = toolset.call("state_solution-explorer_tree", arguments.as_object().expect("the arguments are an object"));
+
+        // Assert
+        let result = result.unwrap_or_else(|error| panic!("{arguments} was refused: {error}"));
+        assert_eq!(result.to_json(), json!({ "content": [{ "type": "text", "text": r#"{"rowCount":3}"# }], "isError": false }), "{arguments}");
+        assert_eq!(client.requests(), [AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start, count }], "{arguments}");
+    }
+}
+
+/// Covers LONGSTATE-014.
+#[test]
+fn call_when_start_or_count_is_not_a_whole_number_should_refuse_it_by_name_without_sending_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    let toolset = AutomationToolset::new(&client, &[]);
+    let values = [
+        json!(-1),
+        json!(1.5),
+        json!("-1"),
+        json!("1.5"),
+        json!(""),
+        json!(" "),
+        json!("abc"),
+        json!("5 rows"),
+        json!(null),
+        json!(true),
+        json!([5]),
+        json!({ "value": 5 }),
+    ];
+
+    for (argument, other) in [("start", "count"), ("count", "start")] {
+        for value in &values {
+            let arguments = Map::from_iter([(argument.to_owned(), value.clone()), (other.to_owned(), json!(5))]);
+
+            // Act
+            let result = toolset.call("state_solution-explorer_tree", &arguments);
+
+            // Assert
+            let names_it = |reason: &str| reason.contains(argument);
+            assert!(matches!(&result, Err(JsonRpcError::InvalidParams { reason }) if names_it(reason)), "{argument}: {value}: {result:?}");
+        }
+    }
+    assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}
+
+/// Covers LONGSTATE-014: any other argument is refused, next to valid ones too.
+#[test]
+fn call_when_a_state_is_read_with_another_argument_should_refuse_it_by_name_without_sending_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    let toolset = AutomationToolset::new(&client, &[]);
+    let cases = [json!({ "offset": 5 }), json!({ "offset": "5" }), json!({ "start": 1, "count": 2, "offset": "5" })];
+
+    for tool in ["state_solution-explorer_tree", "state_workspace_solution"] {
+        for arguments in &cases {
+            // Act
+            let result = toolset.call(tool, arguments.as_object().expect("the arguments are an object"));
+
+            // Assert
+            assert!(matches!(&result, Err(JsonRpcError::InvalidParams { reason }) if reason.contains("offset")), "{tool}: {arguments}: {result:?}");
+        }
+    }
+    assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
+}
+
+/// Covers LONGSTATE-014: the running Rustide knows which states are long, and the agent reads why it refused.
+#[test]
+fn call_when_rustide_refuses_the_part_should_return_its_message_as_an_error_result() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    client.push_response(Ok(AutomationResponse::Error { message: "this state takes no start".to_owned() }));
+    let toolset = AutomationToolset::new(&client, &[]);
+    let arguments = Map::from_iter([("start".to_owned(), json!(5))]);
+
+    // Act
+    let result = toolset.call("state_workspace_solution", &arguments).expect("a refusal by Rustide is a tool result");
+
+    // Assert
+    assert_eq!(result.to_json(), json!({ "content": [{ "type": "text", "text": "this state takes no start" }], "isError": true }));
+    assert_eq!(client.requests().len(), 1);
+}
+
+/// Covers LONGSTATE-041: the forms a number can have.
+#[test]
+fn call_when_start_is_a_whole_number_in_another_form_should_send_the_number() {
+    // Arrange
+    let cases = [
+        (r#"{ "start": 5.0 }"#, 5),
+        (r#"{ "start": 0.0 }"#, 0),
+        (r#"{ "start": 1e3 }"#, 1_000),
+        (r#"{ "start": "0" }"#, 0),
+        (r#"{ "start": "007" }"#, 7),
+        (r#"{ "start": "00000000000000000000000000000000000000400" }"#, 400),
+    ];
+
+    for (arguments, start) in cases {
+        let client = FakeAutomationClient::default();
+        client.push_response(Ok(AutomationResponse::State { state: "solution-explorer.tree".to_owned(), value: json!({}) }));
+        let toolset = AutomationToolset::new(&client, &[]);
+        let arguments: Map<String, Value> = serde_json::from_str(arguments).expect("the arguments are an object");
+
+        // Act
+        let result = toolset.call("state_solution-explorer_tree", &arguments);
+
+        // Assert
+        assert!(result.is_ok(), "{arguments:?}: {result:?}");
+        assert_eq!(client.requests(), [AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: Some(start), count: None }]);
+    }
+}
+
+/// Covers LONGSTATE-014 and LONGSTATE-041: signs, spaces, other digits and numbers that are too large.
+#[test]
+fn call_when_count_has_another_form_or_is_too_large_should_refuse_it_by_name_without_sending_anything() {
+    // Arrange
+    let client = FakeAutomationClient::default();
+    let toolset = AutomationToolset::new(&client, &[]);
+    let cases = [
+        r#"{ "count": "+5" }"#,
+        r#"{ "count": " 5" }"#,
+        r#"{ "count": "5 " }"#,
+        r#"{ "count": "5.0" }"#,
+        r#"{ "count": "1e3" }"#,
+        r#"{ "count": "0x10" }"#,
+        r#"{ "count": "1_000" }"#,
+        r#"{ "count": "٥" }"#,
+        r#"{ "count": -5.0 }"#,
+        r#"{ "count": 5e-1 }"#,
+        r#"{ "count": 1e300 }"#,
+        r#"{ "count": 18446744073709551616 }"#,
+        r#"{ "count": "18446744073709551616" }"#,
+    ];
+
+    for arguments in cases {
+        let arguments: Map<String, Value> = serde_json::from_str(arguments).expect("the arguments are an object");
+
+        // Act
+        let result = toolset.call("state_solution-explorer_tree", &arguments);
+
+        // Assert
+        assert!(matches!(&result, Err(JsonRpcError::InvalidParams { reason }) if reason.contains("count")), "{arguments:?}: {result:?}");
+    }
     assert_eq!(client.requests(), Vec::<AutomationRequest>::new());
 }

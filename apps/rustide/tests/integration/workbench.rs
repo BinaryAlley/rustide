@@ -133,8 +133,8 @@ fn answer_request_when_a_solution_is_opened_by_path_should_show_it_in_the_states
     // Act
     let response = context.update(|app| answer_request(request, app));
     wait_until_loaded(&context, &workbench);
-    let solution = context.update(|app| answer_request(AutomationRequest::ReadState { state: "workspace.solution".to_owned() }, app));
-    let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned() }, app));
+    let solution = context.update(|app| answer_request(AutomationRequest::ReadState { state: "workspace.solution".to_owned(), start: None, count: None }, app));
+    let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: None, count: None }, app));
 
     // Assert
     assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "response: {response:?}");
@@ -203,8 +203,10 @@ fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_
     };
     let opened = context.update(|app| answer_request(open, app));
     wait_until_loaded(&context, &workbench);
-    let before =
-        state_value(context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned() }, app))).unwrap_or_default();
+    let before = state_value(
+        context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: None, count: None }, app)),
+    )
+    .unwrap_or_default();
     let solution_key = before
         .get("rows")
         .and_then(serde_json::Value::as_array)
@@ -219,7 +221,7 @@ fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_
     let selected = context.update(|app| answer_request(select, app));
 
     // Act
-    let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned() }, app));
+    let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: None, count: None }, app));
 
     // Assert
     assert!(matches!(opened, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "opened: {opened:?}");
@@ -245,7 +247,8 @@ fn run_command(context: &TestAppContext, command: &str, pairs: &[(&str, &str)]) 
 
 /// Returns the value of the state `state`, as automation reads it, or `null` when it is not registered.
 fn read_state(context: &TestAppContext, state: &str) -> serde_json::Value {
-    state_value(context.update(|app| answer_request(AutomationRequest::ReadState { state: state.to_owned() }, app))).unwrap_or_default()
+    state_value(context.update(|app| answer_request(AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None }, app)))
+        .unwrap_or_default()
 }
 
 /// Returns the key of the Solution Explorer row whose text is `text` in the tree state `tree`.

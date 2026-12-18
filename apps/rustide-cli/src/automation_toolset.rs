@@ -9,7 +9,13 @@ use std::{
 use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse, CommandDescription, ParameterType, StateDescription};
 use serde_json::{Map, Value};
 
-use crate::{error::JsonRpcError, path_policy::PathPolicy, tool_definition::ToolDefinition, tool_name::ToolName, tool_result::ToolResult};
+use crate::{
+    error::JsonRpcError,
+    path_policy::PathPolicy,
+    tool_definition::{COUNT_ARGUMENT, START_ARGUMENT, ToolDefinition},
+    tool_name::ToolName,
+    tool_result::ToolResult,
+};
 
 /// The state whose value tells which solution is open, and so which folder agents may access besides the allowed
 /// folders.
@@ -68,14 +74,13 @@ impl<'client> AutomationToolset<'client> {
     /// input schema.
     pub(crate) fn call(&self, name: &str, arguments: &Map<String, Value>) -> Result<ToolResult, JsonRpcError> {
         let tool = ToolName::parse(name).ok_or_else(|| JsonRpcError::InvalidParams { reason: format!("unknown tool {name}") })?;
-        let arguments = string_arguments(arguments)?;
         match tool {
-            ToolName::Command { command_id } => self.run_command(name, command_id, arguments),
+            ToolName::Command { command_id } => self.run_command(name, command_id, string_arguments(arguments)?),
             ToolName::State { state_id } => {
-                if let Some(argument) = arguments.keys().next() {
-                    return Err(JsonRpcError::InvalidParams { reason: format!("the state tool {name} takes no arguments, but was given {argument}") });
+                if let Some(unknown) = arguments.keys().find(|argument| ![START_ARGUMENT, COUNT_ARGUMENT].contains(&argument.as_str())) {
+                    return Err(JsonRpcError::InvalidParams { reason: format!("the state tool {name} has no argument {unknown}") });
                 }
-                Ok(self.read_state(state_id))
+                Ok(self.read_state(state_id, whole_number(arguments, START_ARGUMENT)?, whole_number(arguments, COUNT_ARGUMENT)?))
             }
         }
     }
@@ -102,9 +107,9 @@ impl<'client> AutomationToolset<'client> {
         }
     }
 
-    /// Reads the state `state_id`.
-    fn read_state(&self, state_id: String) -> ToolResult {
-        match self.client.send(AutomationRequest::ReadState { state: state_id }) {
+    /// Reads the state `state_id`, or the part of it that `start` and `count` ask for. The running Rustide refuses them when the state is not long.
+    fn read_state(&self, state_id: String, start: Option<usize>, count: Option<usize>) -> ToolResult {
+        match self.client.send(AutomationRequest::ReadState { state: state_id, start, count }) {
             Ok(AutomationResponse::State { value, .. }) => ToolResult::success(value.to_string()),
             Ok(response) => ToolResult::failure(unexpected_response_reason(&response)),
             Err(error) => ToolResult::failure(error.to_string()),
@@ -142,7 +147,7 @@ impl<'client> AutomationToolset<'client> {
     /// Returns the folder of the open solution, or `None` when no solution is open or the running Rustide does not
     /// say which one is.
     fn solution_folder(&self) -> Option<PathBuf> {
-        match self.client.send(AutomationRequest::ReadState { state: SOLUTION_STATE_ID.to_owned() }) {
+        match self.client.send(AutomationRequest::ReadState { state: SOLUTION_STATE_ID.to_owned(), start: None, count: None }) {
             Ok(AutomationResponse::State { value: Value::Null, .. }) => None,
             Ok(AutomationResponse::State { value, .. }) => {
                 let folder = value.get("folder").and_then(Value::as_str).map(PathBuf::from);
@@ -202,6 +207,26 @@ fn string_arguments(arguments: &Map<String, Value>) -> Result<BTreeMap<String, S
             }
         })
         .collect()
+}
+
+/// Returns the argument `name` of `arguments` as a number, or `None` when it was left out. It can be given as a JSON number without a fraction, such as `5` or
+/// `5.0`, or as text that holds only digits (LONGSTATE-041).
+///
+/// # Errors
+///
+/// Returns [`JsonRpcError::InvalidParams`] naming the argument when it is anything else or too large (LONGSTATE-014).
+fn whole_number(arguments: &Map<String, Value>, name: &str) -> Result<Option<usize>, JsonRpcError> {
+    let Some(value) = arguments.get(name) else { return Ok(None) };
+    let digits = match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) if number.is_f64() => number.as_f64().map(|float| float.to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
+    };
+    let digits = digits
+        .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+        .ok_or_else(|| JsonRpcError::InvalidParams { reason: format!("the argument {name} must be a whole number of 0 or more") })?;
+    digits.parse().map(Some).map_err(|_| JsonRpcError::InvalidParams { reason: format!("the argument {name} must not be larger than {}", usize::MAX) })
 }
 
 /// Checks that `arguments` names only parameters of `command` and gives every required one.

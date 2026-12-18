@@ -19,6 +19,7 @@ tracing.workspace = true
 [dev-dependencies]
 async-channel.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
 rustide-testkit.workspace = true
 rustide-theme.workspace = true
 rustide-workspace = { workspace = true, features = ["fixtures"] }

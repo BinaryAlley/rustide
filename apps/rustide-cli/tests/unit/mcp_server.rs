@@ -271,7 +271,7 @@ fn answer_line_when_tools_list_succeeds_should_list_every_generated_tool() {
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
-        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned() }],
+        states: vec![StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned(), is_long: false }],
     }));
     let server = McpServer::new(&client, &[]);
 

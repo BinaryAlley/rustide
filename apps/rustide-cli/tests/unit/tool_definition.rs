@@ -1,7 +1,7 @@
 //! Unit tests for [`ToolDefinition`].
 
 use rustide_automation::{CommandDescription, ParameterDescription, ParameterType, StateDescription};
-use serde_json::json;
+use serde_json::{Map, json};
 
 use crate::tool_definition::ToolDefinition;
 
@@ -104,7 +104,7 @@ fn from_command_when_id_cannot_be_a_tool_name_should_return_none() {
 #[test]
 fn from_state_when_called_should_take_no_arguments_and_describe_the_state() {
     // Arrange
-    let state = StateDescription { id: "solution-explorer.tree".to_owned(), description: "The rows of the Solution Explorer tree.".to_owned() };
+    let state = StateDescription { id: "solution-explorer.tree".to_owned(), description: "The rows of the Solution Explorer tree.".to_owned(), is_long: false };
 
     // Act
     let tool = ToolDefinition::from_state(&state).expect("the identifier is valid");
@@ -115,10 +115,37 @@ fn from_state_when_called_should_take_no_arguments_and_describe_the_state() {
     assert_eq!(tool.input_schema, json!({ "type": "object", "properties": {}, "additionalProperties": false }));
 }
 
+/// Covers LONGSTATE-040 and LONGSTATE-041.
+#[test]
+fn from_state_when_the_state_is_long_should_take_an_optional_start_and_count_and_say_how_many_items_it_returns() {
+    // Arrange
+    let state = StateDescription { id: "solution-explorer.tree".to_owned(), description: "The rows of the tree.".to_owned(), is_long: true };
+
+    // Act
+    let tool = ToolDefinition::from_state(&state).expect("the identifier is valid");
+
+    // Assert
+    let schema = &tool.input_schema;
+    assert_eq!((&schema["type"], &schema["additionalProperties"]), (&json!("object"), &json!(false)), "schema: {schema}");
+    assert_eq!(schema["properties"].as_object().map(Map::len), Some(2), "only start and count: {schema}");
+    for argument in ["start", "count"] {
+        let property = &schema["properties"][argument];
+        assert_eq!(property["type"], json!(["integer", "string"]), "{argument}: a JSON number or text, schema: {schema}");
+        assert_eq!(property["minimum"], json!(0), "{argument}: {schema}");
+        assert!(property["description"].as_str().is_some_and(|description| !description.is_empty()), "{argument}: {schema}");
+    }
+    assert_eq!(schema.get("required"), None, "both can be left out: {schema}");
+    assert_eq!(tool.name, "state_solution-explorer_tree");
+    let description = tool.description.replace(',', "");
+    for part in ["The rows of the tree.", "200", "1000"] {
+        assert!(description.contains(part), "{part} is missing: {description}");
+    }
+}
+
 #[test]
 fn from_state_when_id_cannot_be_a_tool_name_should_return_none() {
     // Arrange
-    let state = StateDescription { id: "tree view".to_owned(), description: "A tree.".to_owned() };
+    let state = StateDescription { id: "tree view".to_owned(), description: "A tree.".to_owned(), is_long: false };
 
     // Act
     let tool = ToolDefinition::from_state(&state);
@@ -130,7 +157,7 @@ fn from_state_when_id_cannot_be_a_tool_name_should_return_none() {
 #[test]
 fn to_json_when_called_should_hold_name_description_and_input_schema() {
     // Arrange
-    let state = StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned() };
+    let state = StateDescription { id: "workspace.solution".to_owned(), description: "The open solution.".to_owned(), is_long: false };
     let tool = ToolDefinition::from_state(&state).expect("the identifier is valid");
 
     // Act

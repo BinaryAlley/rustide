@@ -7,12 +7,12 @@ use std::{
     thread,
 };
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 use rustide_automation::{
     AutomationClient as _, AutomationEndpoint, AutomationError, AutomationRequest, AutomationResponse, TcpAutomationClient, listen_for_automation,
     start_automation,
 };
-use rustide_user_interface::StateRegistry;
+use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::json;
 
 /// Runs `work` on another thread while `context` answers automation requests, and returns what `work` returned.
@@ -39,7 +39,7 @@ fn send_when_clients_ask_from_other_threads_should_get_answers_from_the_user_int
 
     // Act
     let answers = on_another_thread(&context, move || {
-        let in_process = client.send(AutomationRequest::ReadState { state: "test.state".to_owned() });
+        let in_process = client.send(AutomationRequest::ReadState { state: "test.state".to_owned(), start: None, count: None });
         let tcp_client = TcpAutomationClient::connect(&tcp_endpoint)?;
         let over_tcp = tcp_client.send(AutomationRequest::ListStates);
         Ok::<_, AutomationError>((in_process, over_tcp))
@@ -151,4 +151,37 @@ fn listen_for_automation_when_rustide_has_stopped_should_answer_with_an_error() 
 
     // Assert
     assert!(matches!(answer, Ok(AutomationResponse::Error { .. })), "answer: {answer:?}");
+}
+
+/// Covers LONGSTATE-010 to LONGSTATE-012: a list that is longer than the longest answer another process accepts, 16 MiB, can be read in parts.
+#[test]
+fn send_when_a_long_state_is_too_large_for_one_answer_should_return_the_part_asked_for() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (item_count, item) = (20_000_usize, "x".repeat(1_000));
+    let reader = Rc::new(move |_: &App, part: StatePart| {
+        let items = vec![item.as_str(); part.count().min(item_count.saturating_sub(part.start()))];
+        json!({ "items": items, "itemCount": item_count, "firstItem": part.start() })
+    });
+    context.update(|app| StateRegistry::register_long(app, "test.long", "A long state.", reader)).expect("the id is new");
+    let (client, task) = context.update(start_automation);
+    task.detach();
+    let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
+    let parts = [(None, None), (Some(19_500), Some(1_000)), (Some(10_000), Some(20_000))];
+
+    // Act
+    let answers = on_another_thread(&context, move || {
+        let tcp_client = TcpAutomationClient::connect(&endpoint)?;
+        Ok::<_, AutomationError>(parts.map(|(start, count)| tcp_client.send(AutomationRequest::ReadState { state: "test.long".to_owned(), start, count })))
+    });
+
+    // Assert
+    let answers = answers.and_then(Result::ok).expect("the client connects");
+    let shown = answers.map(|answer| match answer {
+        Ok(AutomationResponse::State { value, .. }) => {
+            (value.get("items").and_then(|items| items.as_array()).map(Vec::len), value.get("firstItem").and_then(serde_json::Value::as_u64))
+        }
+        _ => (None, None),
+    });
+    assert_eq!(shown, [(Some(200), Some(0)), (Some(500), Some(19_500)), (Some(1_000), Some(10_000))]);
 }

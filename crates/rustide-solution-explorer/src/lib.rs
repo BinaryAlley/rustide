@@ -6,6 +6,7 @@ mod explorer_commands;
 mod explorer_search;
 mod explorer_tree;
 mod node_icon;
+mod open_children;
 mod search_box;
 mod selection_saving;
 mod shown_tree;

@@ -25,6 +25,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 rustide.workspace = true
 rustide-automation.workspace = true
+rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -37,7 +38,6 @@ gpui = { workspace = true, features = ["test-support"] }
 rustide-editor-view.workspace = true
 rustide-language = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
-rustide-user-interface.workspace = true
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 rustide-automation = { workspace = true, features = ["fixtures"] }
 rustide-cli = { path = ".", features = ["fixtures"] }

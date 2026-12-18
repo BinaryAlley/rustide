@@ -14,7 +14,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_user_interface::{
-    CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, SolutionService, StateRegistry,
+    CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry,
     StatusMessage, ToolWindowSaving, install_key_bindings, register_docking_commands, register_document_editor, register_shell_commands,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SampleSolutionLoad};
@@ -256,14 +256,38 @@ impl SearchShell {
         self.state().get("search").cloned().unwrap_or_default()
     }
 
-    /// Returns the rows of the tree as [`outline`] shows them.
+    /// Returns the part of the Solution Explorer's state that begins at row `start` and holds up to `count` rows; the usual start or count when left out.
+    pub(crate) fn part(&self, start: Option<usize>, count: Option<usize>) -> Value {
+        self.context.read(|app| StateRegistry::read_part(app, "solution-explorer.tree", StatePart::new(start, count))).unwrap_or_default()
+    }
+
+    /// Returns every row of the tree, read in parts of up to `count` rows until there are as many as the state says.
+    pub(crate) fn rows_in_parts_of(&self, count: usize) -> Vec<Value> {
+        let mut rows = Vec::new();
+        loop {
+            let state = self.part(Some(rows.len()), Some(count));
+            let part = rows_of(&state);
+            let is_last = part.is_empty() || state.get("rowCount").and_then(Value::as_u64) <= u64::try_from(rows.len() + part.len()).ok();
+            rows.extend(part);
+            if is_last {
+                return rows;
+            }
+        }
+    }
+
+    /// Returns every row of the tree, however many there are.
+    fn all_rows(&self) -> Vec<Value> {
+        self.rows_in_parts_of(StatePart::MAXIMUM_COUNT)
+    }
+
+    /// Returns all rows of the tree as [`outline`] shows them.
     pub(crate) fn rows(&self) -> Vec<String> {
-        outline(&self.state())
+        self.all_rows().iter().map(outline_row).collect()
     }
 
     /// Returns the first row whose text is `text`, as the state shows it.
     pub(crate) fn row(&self, text: &str) -> Option<Value> {
-        rows_of(&self.state()).into_iter().find(|row| row.get("text") == Some(&json!(text)))
+        self.all_rows().into_iter().find(|row| row.get("text") == Some(&json!(text)))
     }
 
     /// Returns the key of the first row whose text is `text`, or an empty text when there is none.
@@ -278,7 +302,11 @@ impl SearchShell {
 
     /// Returns the text of the row that is selected, or `None` when no row is.
     pub(crate) fn selected(&self) -> Option<String> {
-        selected_text(&self.state())
+        let mut state = self.state();
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("rows".to_owned(), Value::Array(self.all_rows()));
+        }
+        selected_text(&state)
     }
 
     /// Returns the file names of the documents opened so far, in order.
