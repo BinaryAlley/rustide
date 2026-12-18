@@ -252,6 +252,8 @@ The File menu names the active document in some items; this spec writes it as Cu
   - Paste is also disabled when the clipboard holds no text (inferred; the capture shows it disabled, and what was on
     the clipboard is not known). Cut and Copy are enabled with nothing selected, since they take the whole line
     (EDITOR-071; capture: enabled, the selection is not visible). In a text field they need a selection (inferred).
+    Delete needs no selection, since it then takes the character after the caret; in a text field it is disabled while
+    the field is empty (inferred).
   - The rows of MENUBAR-031 are enabled while the active document is one the text editor shows (inferred).
   - With no document open and no text field focused, all rows with a command are disabled (inferred).
 
