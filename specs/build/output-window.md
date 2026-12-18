@@ -121,6 +121,8 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   is in view, the caret at the column, and the editor has the focus (public documentation: messages can be selected to
   go to their line; that it takes a double-click is stated for the published MSBuild message format). Enter on such a
   line does the same (inferred). On any other line a double-click selects the word, as in the editor (inferred).
+- **OUTPUT-054** (stage 1) — The command `output.go-to-message` with a `line` belongs to stage 1, as it is what the
+  double-click runs. Its toolbar button, which acts on the line of the caret, follows in stage 2 (decision).
 - **OUTPUT-051** (stage 1) — **Which lines have a place** is known from the data that came with them
   (shared-behavior.md, item 6), not from reading the text. A message of several lines has its place on each of them
   (decision).

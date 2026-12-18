@@ -145,14 +145,17 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   entries stay until the project is done and are then replaced by the new ones; those of a project that was compiled
   successfully without warnings disappear. If the project was up to date, or its code was not compiled again, its old
   warnings stay, since they still hold (decision, open question 2). Entries without a project are removed when a build
-  starts. Clean removes the entries of the projects it cleans.
+  starts. Clean removes the entries of the projects it cleans. Old errors go in any case when a project is done; those of
+  a skipped project stay as they are, because it was not looked at (decision, 2026-12-18).
 - **ERRORLIST-032** (stage 1) — **While a build runs**, new entries appear as they arrive, at most four times a second
   (decision). The selected entry stays selected and the list does not scroll by itself: what is on screen keeps its
   place, unless the view is at the very top (decision).
 - **ERRORLIST-033** (stage 1) — **After an edit**, an entry keeps pointing at its code: its place follows the edits made
   in the document since the file was read by the build, and the Line column shows the line it is at now (AGENTS.md rule
   25; inferred for the column). When its text was deleted, it points to where that was. Editing never removes an entry
-  of a build; only the next build does (decision).
+  of a build; only the next build does (decision). When a document is closed without saving, its edits are gone, so the
+  entries point to where the build had them. Columns count UTF-16 units, as the build reports them (decision,
+  2026-12-18).
 - **ERRORLIST-034** (stage 1) — The same error reported several times, with equal severity, code, text, file and place,
   is one entry, such as a project that is built for several target frameworks or a file that is compiled twice
   (decision). Two projects reporting it are two entries. The Output window shows every line.

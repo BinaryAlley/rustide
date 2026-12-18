@@ -116,7 +116,9 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   and the solution and project files (public documentation: the default). It works like Save All (FILECMD-030), except
   that a document that was never saved is left alone and asks for no name, since no project contains it (decision).
 - **BUILD-021** (stage 1) — When a file cannot be saved, the build does not start. The status bar names the file and the
-  reason (FILECMD-035), and nothing that is shown of the last build is removed (decision).
+  reason (FILECMD-035), and nothing that is shown of the last build is removed (decision). The number the command has
+  returned is not lost: `build.status` shows it as not started, with the reason. Cancelling while the files are being
+  saved ends it as cancelled, and files that are saved by then stay saved (decision, 2026-12-18).
 - **BUILD-022** (stage 1) — The user can go on editing and saving while a build runs. Whether the build still sees what
   is saved meanwhile depends on how far it is (inferred).
 - **BUILD-023** (stage 1) — **Packages are restored first** when they are missing or out of date, as part of the build

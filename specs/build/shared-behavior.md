@@ -199,6 +199,18 @@ A and R belong to other features. They are named here so that their place is kep
 
   Building and cleaning delete and replace only what builds produce, so they do not need Delete Files as well.
 
+### Details settled while writing the tests
+
+All of this is a decision of 2026-12-18.
+
+- **BUILDBASE-056** (stage 1) — **Messages** in the Error List are those that MSBuild reports with high importance and a
+  code. Everything else is output text only.
+- **BUILDBASE-057** (stage 1) — When the building process ends unexpectedly, projects that were being built count as
+  failed, and those that had not started as skipped.
+- **BUILDBASE-058** (stage 1) — A project that others need but that is not in the solution is built with them, and counts
+  like any other. A project is up to date when nothing of it ran that writes a file; targets that only print or check do
+  not change that.
+
 ## What the host has to deliver
 
 What has to arrive at the frontend, not how it is produced. The number in brackets is the first stage that needs it.
