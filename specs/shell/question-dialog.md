@@ -78,21 +78,26 @@ Each requirement names its **stage** in brackets after its id, and its source: *
 - **QUESTION-020** (stage 1) — **One answer is the default**: its button has the default look (EDITOR-121) and the
   keyboard focus when the dialog opens. It is always an answer that loses nothing. In the save prompt that is "Save";
   where every answer except giving up loses something, it is "Cancel" (capture for Save, decision for the rest, as
-  GITBASE-061).
+  GITBASE-061). An answer that needs the permission Discard Unsaved Work or Delete Files loses something (ADR 0006).
 - **QUESTION-021** (stage 1) — **One answer is the way out**: it changes nothing and loses nothing. Esc and the title
   bar's close button give it. It is called "Cancel", unless the question is not about something the user has started, so
   that there is nothing to cancel; then its button says what stays, such as "Keep My Edits" (decision). Wherever another
   spec speaks of answering a question with Cancel, it means this answer.
 - **QUESTION-022** (stage 1) — **When something changed meanwhile.** Before an answer is carried out, the feature checks
   that what the question named is still true. If not, nothing happens, and the question is shown again with the new
-  facts (decision, as GITBASE-063).
+  facts (decision, as GITBASE-063). If nothing is left to ask, because the documents have been saved meanwhile, what the
+  user started goes on without a question (decision, 2026-12-19).
+- **QUESTION-023** (stage 1) — **After saving, the save prompt looks again.** When a document has unsaved changes once the
+  files are written, be it one that was just saved or another one, nothing is closed and Rustide does not exit; the
+  question is shown again with what is unsaved now. So nothing typed while files were being written is lost (decision,
+  2026-12-19).
 
 ### Keyboard and mouse
 
 - **QUESTION-025** (stage 1) — **Enter** presses the focused button, which is the default one until the focus is moved;
   with the focus in the list it presses the default one. **Space** presses the focused button. **Esc** gives the way
   out. **Tab** and **Shift+Tab** go around the buttons and the list, if it scrolls; **Left** and **Right** go from
-  button to button, and from the last to the first. In the list, Up, Down, Page Up, Page Down, Home and End scroll
+  button to button, and at either end on to the other end. In the list, Up, Down, Page Up, Page Down, Home and End scroll
   (observed for the save prompt: Enter, also with the focus in the list, where the default button looks like it; Tab;
   Left and Right with the wrap; decision for the rest). The product's Tab goes to the list even if it does not scroll,
   and Down on a button goes there too; Rustide does not need that.
@@ -104,12 +109,14 @@ Each requirement names its **stage** in brackets after its id, and its source: *
 ### Size and place
 
 - **QUESTION-030** (stage 1) — **Width**: 336 px, as the save prompt (capture). It grows up to 560 px when the buttons
-  in one row or the longest list row need it (decision). A list row that is still too long is cut in the middle, with
+  in one row or the longest list row need it (decision). Only the row with the most characters is measured, so that many
+  rows open as fast as one. A list row that is still too long is cut in the middle, with
   its full text as the tooltip.
 - **QUESTION-031** (stage 1) — **Height** follows the contents. The list box is always 157 px tall, about eight rows
   (capture), however many items it holds. Without a list there is no gap in its place. On a screen that is too low the
   list gets smaller first; the buttons are always visible (decision). With one line of question and a list this gives
-  the captured 336 × 292 px.
+  the captured 336 × 292 px. The list box has the colors measured for the save prompt (EDITOR-121), not the general ones
+  of THEMEDARK-185 (decision, 2026-12-19).
 - **QUESTION-032** (stage 1) — It opens centered over the window that asked: the main window, or a dialog such as the
   options window. It cannot be resized, and it can be moved by its title bar (inferred).
 
@@ -159,7 +166,7 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
 ### Automation
 
 - **QUESTION-060** (stage 1) — **State `shell.question`**, a long state (LONGSTATE-001) whose list is `items`, with
-  `itemCount` and `firstItem`. Next to them it holds, all null or empty while no question is open: the question's number
+  `itemCount` and `firstItem`. An item has its text, its detail and, if it stands for a file, its path. Next to them it holds, all null or empty while no question is open: the question's number
   `id`, which grows with each one; its `kind`; title, question and note; the answers in order, each with id, label,
   whether it is the default or the way out, the permissions it needs, and whether an agent may give it now; whether it
   is for the user only; and who caused it: the user, an agent, or Rustide itself.
@@ -179,7 +186,14 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   a question, such as closing a document, runs, and the question opens; the answers then need what QUESTION-062 says. No
   command takes an argument that skips its question.
 - **QUESTION-064** (stage 1) — The result of a command that asked says that a question is open, with its number, and
-  that nothing has been done yet (AGENTS.md rule 30).
+  that nothing has been done yet (AGENTS.md rule 30). A command that first has to find out something in the background
+  says that it has started; its question shows in the state with who caused it (decision, 2026-12-19).
+- **QUESTION-068** (stage 1) — **Names cannot disguise themselves.** In the title, the question, the items and the note,
+  control characters and those that change the direction of writing are shown as the replacement character U+FFFD. Line
+  breaks stay in the question and the note only (decision, 2026-12-19).
+- **QUESTION-069** (stage 2) — A question caused by an agent waits for a quiet moment like those of QUESTION-040, so it
+  does not open under the user's typing. Until then the rule of QUESTION-025 about keys held down protects the answer,
+  and the default never loses anything (decision, 2026-12-19).
 - **QUESTION-065** (stage 1) — **A person sees who asks.** When an agent's command caused the question, the dialog has
   the line "An AI agent started this." under the question (decision). Whoever answers first, the person or the agent,
   decides. When the agent's connection ends before that, its question gets the way out.
