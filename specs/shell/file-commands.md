@@ -52,16 +52,18 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   - Save Selected Items: one blue floppy disk, outlined, with a faint blue tint inside;
   - Save All: the same disk, smaller, with the edge of a second, slightly darker disk showing behind it at the top
     right.
-- **FILECMD-004** — **Tooltips** (operator's reading; short labels, AGENTS.md rule 15; look and timing MAINWIN-042):
+- **FILECMD-004** — **Tooltips** (operator; short labels, AGENTS.md rule 15; look and timing MAINWIN-042):
 
   | Button | Tooltip |
   |---|---|
   | New Project | "New Project (Ctrl+Shift+N)" |
   | Open File | "Open File (Ctrl+O)" |
-  | Save Selected Items | "Save Selected Items (Ctrl+S)" |
+  | Save Selected Items | the File menu row's label and the shortcut, for example "Save Customer.cs (Ctrl+S)" |
   | Save All | "Save All (Ctrl+Shift+S)" |
 
-  The tooltips do not change with the active document or the selection (inferred; open question 1).
+  The tooltip of Save Selected Items names what the command would save, following FILECMD-025, so it changes with the
+  active document, the focus and the selection (operator, 2026-12-18). When the command applies to several items or to
+  nothing, it is "Save Selected Items (Ctrl+S)" (inferred). The other three tooltips never change (inferred).
 - **FILECMD-005** — **Same commands as the File menu.** Each button runs the same command as its File menu row, so both
   do the same, share the shortcut, and are enabled and disabled together (inferred): Open File is File > Open >
   File..., Save Selected Items is the "Save Customer.cs" row, and Save All is the "Save All" row (MENUBAR-020,
@@ -97,10 +99,11 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
 - **FILECMD-022** — **In Solution Explorer.** The command saves every selected item that has unsaved changes and leaves
   everything else alone (public documentation: each selected item that has changes is saved). For each kind of item:
   - a file: its open document, if that has unsaved changes, even when another document is the active one;
-  - a project: the project file's own unsaved changes, not the changed documents in the project (inferred; open
-    question 2);
-  - the solution: the solution file's own unsaved changes, not the projects or documents in it (inferred; open
-    question 2);
+  - a project: the project file's own unsaved changes and every changed document that belongs to the project
+    (operator, 2026-12-18);
+  - the solution: the solution file's own unsaved changes, and the changed files and documents of every project and
+    solution folder in it (operator, 2026-12-18). A changed document that does not belong to the solution is not
+    saved (inferred);
   - any other item, such as a folder, a solution folder or a dependency: nothing (inferred).
 
   Solution Explorer selects one item at a time until its own spec covers selecting several (tree.md, open question
@@ -114,8 +117,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   | No document open, no item with unsaved changes selected | disabled | capture |
   | Active document changed | enabled | capture |
   | Active document unchanged | enabled | inferred from two captures in which the button is enabled while Undo is disabled, so nothing had been edited; the documentation says that Save needs unsaved changes, and the captures win |
-  | Solution Explorer focused, at least one selected item has unsaved changes | enabled | public documentation |
-  | Solution Explorer focused, no selected item has unsaved changes | disabled | public documentation |
+  | Solution Explorer focused, the command would save at least one file (FILECMD-022) | enabled | public documentation; for what a project or solution contains, operator |
+  | Solution Explorer focused, it would save nothing | disabled | public documentation |
 
   That no document was open in the first row's capture is read from the empty space where the tab strip would be; a
   solution was open, since the configuration box shows a value. What was selected in Solution Explorer is not visible.
@@ -215,7 +218,6 @@ Sizes are image pixels at 100% display scaling (inferred). Colors are in `dark.m
 
 ## Open questions
 
-1. Open a file so that its text is in front, then rest the mouse on the single floppy disk button. Does the tooltip say
-   "Save Selected Items (Ctrl+S)", or does it name the file, such as "Save Customer.cs (Ctrl+S)"?
-2. Change a file, do not save it, then click its project in Solution Explorer and press Ctrl+S. Should the changed file
-   be saved too, or only the project file itself? The same question for clicking the solution.
+1. *Answered (operator, 2026-12-18):* the tooltip names the file, such as "Save Customer.cs (Ctrl+S)" (FILECMD-004).
+2. *Answered (operator, 2026-12-18):* with the project or the solution selected, the changed files in it are saved too
+   (FILECMD-022).
