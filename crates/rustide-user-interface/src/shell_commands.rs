@@ -43,9 +43,10 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
     ("window.tab-well-options", "Tab Well Options", None, Some("gear")),
 ];
 
-/// The View menu's commands that do nothing yet (MENUBAR-024): identifier, label, shortcut text and icon. Each tool
-/// window's own row is registered with the tool window.
-const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 26] = [
+/// The View menu's commands that do nothing without the feature that brings them (MENUBAR-024): identifier, label, shortcut
+/// text and icon. Each is a placeholder, which the command that a feature registers, such as with its tool window, replaces.
+const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 27] = [
+    (VIEW_SOLUTION_EXPLORER.as_str(), "Solution Explorer", Some("Ctrl+W, S"), Some("solution")),
     ("view.open", "Open", None, None),
     ("view.open-with", "Open With...", None, None),
     ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
@@ -126,20 +127,20 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     CommandDispatcher::register(app, Command::new(CLOSE_SOLUTION, "Close Solution"), Some(close))?;
     CommandDispatcher::register(app, Command::new(EXIT, "Exit").with_shortcut("Alt+F4"), Some(exit))?;
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED.into_iter().chain(VIEW_NOT_IMPLEMENTED) {
-        let mut command = Command::new(CommandId::new(id), label).not_implemented();
+        let mut command = Command::new(CommandId::new(id), label);
         if let Some(shortcut) = shortcut {
             command = command.with_shortcut(shortcut);
         }
         if let Some(icon) = icon {
             command = command.with_icon(icon);
         }
-        CommandDispatcher::register(app, command, None)?;
+        CommandDispatcher::register_placeholder(app, command)?;
     }
     StatusMessage::set(app, StatusMessage::READY);
     Ok(())
 }
 
-/// Returns the menu strip's menus. Only the File menu has been observed so far; the others are listed with no rows.
+/// Returns the menu strip's menus with the shell's own rows. A menu with no rows here is filled by features ([`crate::MenuGroup`]).
 pub fn main_menus() -> Vec<TopLevelMenu> {
     let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
     let submenu = |label: &'static str, items: Vec<MenuItem>| MenuItem::Submenu { label, items };
@@ -191,9 +192,9 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
     menus
 }
 
-/// Returns the main window's toolbar row as it is now, left to right (MAINWIN-013): its first two groups so far, Navigate
-/// Backward with its history list and Navigate Forward (NAVHIST-001, NAVHIST-006), then the file commands (FILECMD-001 to
-/// FILECMD-004).
+/// Returns the shell's own groups of the main window's toolbar row as they are now, left to right (MAINWIN-013), without the
+/// groups that features add ([`crate::ToolbarGroup`]): Navigate Backward with its history list and Navigate Forward
+/// (NAVHIST-001, NAVHIST-006), then the file commands (FILECMD-001 to FILECMD-004).
 pub fn main_toolbar(app: &App) -> Vec<ToolbarItem> {
     let is_history_list_open = NavigationService::global(app).is_some_and(|navigation| navigation.read(app).is_list_open());
     vec![

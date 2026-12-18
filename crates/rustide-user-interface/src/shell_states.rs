@@ -7,7 +7,10 @@ use rustide_commands::MenuItem;
 use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, SolutionService, StateRegistry, StatusMessage, main_menus, main_toolbar, toolbar_state};
+use crate::{
+    CommandDispatcher, SolutionService, StateRegistry, menu_group::menus_with_groups, status_bar_group::status_bar_state, toolbar_group::toolbar_with_groups,
+    toolbar_state,
+};
 
 /// Registers the shell's states, reading the open solution from `solution`.
 ///
@@ -18,8 +21,8 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.status-bar",
-        "The text of the status bar at the bottom of the main window.",
-        Rc::new(|reader_app| json!({ "text": StatusMessage::text(reader_app).as_ref() })),
+        "The text of the status bar at the bottom of the main window, and, while there are any, its items from left to right: the side each stands at, its text and, when a click on it runs a command, that command and whether it is implemented and enabled.",
+        Rc::new(status_bar_state),
     )?;
     StateRegistry::register(
         app,
@@ -27,7 +30,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
         "The menus of the menu strip, with whether each is implemented and the label, shortcut and state of every row.",
         Rc::new(|reader_app| {
             Value::Array(
-                main_menus()
+                menus_with_groups(reader_app)
                     .iter()
                     .map(|menu| {
                         json!({
@@ -44,7 +47,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
         app,
         "shell.toolbar",
         "The main window's toolbar row: its buttons and separators in order, each button with its command, its tooltip and whether its command is implemented and enabled; a button whose drop-down part opens a menu also with that part's command, whether the menu is open and its rows.",
-        Rc::new(|reader_app| toolbar_state(&main_toolbar(reader_app), reader_app)),
+        Rc::new(|reader_app| toolbar_state(&toolbar_with_groups(reader_app), reader_app)),
     )?;
     let solution = solution.clone();
     StateRegistry::register(

@@ -146,6 +146,8 @@ const fn dark_metrics() -> ThemeMetrics {
         side_pane_width_fraction: 0.23,
         auto_hide_strip: LogicalPixels::new(31.0),
         status_bar_height: LogicalPixels::new(24.0),
+        status_bar_item_padding: LogicalPixels::new(12.0),
+        status_bar_item_icon_gap: LogicalPixels::new(8.0),
         tool_window_title_height: LogicalPixels::new(18.0),
         accent_line_height: LogicalPixels::new(2.0),
         tool_window_toolbar_height: LogicalPixels::new(31.0),

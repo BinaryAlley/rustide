@@ -2,8 +2,8 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use gpui::TestAppContext;
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
+use gpui::{App, TestAppContext};
+use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, MenuItem};
 
 use crate::{
     CommandDispatcher, CommandHandler, StatusMessage,
@@ -456,4 +456,108 @@ fn set_label_when_the_command_has_a_computed_label_already_should_replace_it() {
 
     // Assert
     assert_eq!(context.read(|app| CommandDispatcher::label(app, id)).as_ref(), "Second");
+}
+
+/// Covers NOTDONE-005 and AGENTS.md rule 30: a placeholder stands for a command that no feature brings yet, so it is never implemented.
+#[test]
+fn register_placeholder_when_no_feature_registers_the_id_should_list_the_command_as_not_implemented() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.git-changes");
+
+    // Act
+    let result = context.update(|app| CommandDispatcher::register_placeholder(app, Command::new(id, "Git Changes...").with_shortcut("Ctrl+0, Ctrl+G")));
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    let listed = context.read(|app| CommandDispatcher::command(app, id)).expect("the placeholder is registered");
+    assert_eq!((listed.label, listed.shortcut), ("Git Changes...", Some("Ctrl+0, Ctrl+G")));
+    assert_eq!(listed.availability, CommandAvailability::NotImplemented, "agents are told so too");
+    assert!(!context.read(|app| CommandDispatcher::is_implemented(app, id)));
+    assert_eq!(context.read(CommandDispatcher::commands).len(), 1);
+    assert_eq!(context.read(|app| CommandDispatcher::label(app, id)).as_ref(), "Git Changes...");
+    let outcome = context.update(|app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+    assert_eq!(outcome, CommandOutcome::NotImplemented { message: "Git Changes is not available in Rustide yet.".to_owned() });
+}
+
+/// One registration of the command `test.contested`, for the tests of placeholders.
+type Registration = fn(&mut App) -> Result<(), CommandError>;
+
+/// A case of two registrations: its name, the registrations in order, and the label, the shortcut and whether it is implemented of the command they leave.
+type ReplacementCase = (&'static str, [Registration; 2], &'static str, Option<&'static str>, bool);
+
+/// Registers the placeholder of `test.contested`.
+fn placeholder(app: &mut App) -> Result<(), CommandError> {
+    CommandDispatcher::register_placeholder(app, Command::new(CommandId::new("test.contested"), "Placeholder").with_shortcut("Ctrl+1").with_icon("wrench"))
+}
+
+/// Registers `test.contested` as a feature does that implements it.
+fn feature(app: &mut App) -> Result<(), CommandError> {
+    let command = Command::new(CommandId::new("test.contested"), "Feature").with_shortcut("Ctrl+2").with_parameters(NODE_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(Rc::new(|_, _| Ok(()))))
+}
+
+/// Registers `test.contested` as a feature does that lists it but does not implement it yet.
+fn planned_feature(app: &mut App) -> Result<(), CommandError> {
+    CommandDispatcher::register(app, Command::new(CommandId::new("test.contested"), "Planned").not_implemented(), None)
+}
+
+#[test]
+fn register_when_a_placeholder_has_the_id_should_take_its_place_whichever_comes_first() {
+    // Arrange
+    let id = CommandId::new("test.contested");
+    let cases: [ReplacementCase; 4] = [
+        ("the placeholder first", [placeholder, feature], "Feature", Some("Ctrl+2"), true),
+        ("the feature first", [feature, placeholder], "Feature", Some("Ctrl+2"), true),
+        ("the placeholder first, then a feature that does not implement it yet", [placeholder, planned_feature], "Planned", None, false),
+        ("a feature that does not implement it yet first", [planned_feature, placeholder], "Planned", None, false),
+    ];
+
+    for (case, registrations, label, shortcut, is_implemented) in cases {
+        let context = TestAppContext::single();
+
+        // Act
+        let results = registrations.map(|registration| context.update(registration));
+
+        // Assert
+        assert_eq!(results, [Ok(()), Ok(())], "case: {case}");
+        let commands = context.read(CommandDispatcher::commands);
+        let [listed] = commands.as_slice() else { panic!("case: {case}: the command is listed once: {commands:?}") };
+        assert_eq!((listed.label, listed.shortcut, listed.icon), (label, shortcut, None), "case: {case}: nothing of the placeholder is left");
+        assert_eq!(context.read(|app| CommandDispatcher::command(app, id)).as_ref(), Some(listed), "case: {case}");
+        assert_eq!(context.read(|app| CommandDispatcher::label(app, id)).as_ref(), label, "case: {case}");
+        assert_eq!(context.read(|app| CommandDispatcher::is_implemented(app, id)), is_implemented, "case: {case}");
+        let arguments = CommandArguments::default().with("node", "good");
+        let outcome = context.update(|app| CommandDispatcher::run(id, &arguments, app));
+        assert_eq!(outcome == CommandOutcome::Completed, is_implemented, "case: {case}: {outcome:?}");
+    }
+}
+
+/// A placeholder gives way to one feature, not to two: a second registration is a mistake, with or without a placeholder around it.
+#[test]
+fn register_when_two_features_or_two_placeholders_have_the_id_should_fail_in_any_order() {
+    // Arrange
+    let id = CommandId::new("test.contested");
+    let cases: [(&str, [Registration; 3], usize); 6] = [
+        ("placeholder, feature, feature", [placeholder, feature, planned_feature], 2),
+        ("feature, placeholder, feature", [feature, placeholder, planned_feature], 2),
+        ("feature, feature, placeholder", [feature, planned_feature, placeholder], 1),
+        ("placeholder, placeholder, feature", [placeholder, placeholder, feature], 1),
+        ("placeholder, feature, placeholder", [placeholder, feature, placeholder], 2),
+        ("feature, placeholder, placeholder", [feature, placeholder, placeholder], 2),
+    ];
+
+    for (case, registrations, failing) in cases {
+        let context = TestAppContext::single();
+
+        // Act
+        let results = registrations.map(|registration| context.update(registration));
+
+        // Assert
+        let mut expected = [Ok(()), Ok(()), Ok(())];
+        expected[failing] = Err(CommandError::DuplicateId { id });
+        assert_eq!(results, expected, "case: {case}");
+        assert_eq!(context.read(|app| CommandDispatcher::command(app, id)).map(|command| command.label), Some("Feature"), "case: {case}: the first one stays");
+        assert!(context.read(|app| CommandDispatcher::is_implemented(app, id)), "case: {case}");
+    }
 }

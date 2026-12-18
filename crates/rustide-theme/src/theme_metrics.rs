@@ -25,6 +25,10 @@ pub struct ThemeMetrics {
     pub auto_hide_strip: LogicalPixels,
     /// The status bar.
     pub status_bar_height: LogicalPixels,
+    /// The space on each side of a status bar item, half the gap between two items (GITBAR-002).
+    pub status_bar_item_padding: LogicalPixels,
+    /// The space between the icon and the text of a status bar item (GITBAR-002).
+    pub status_bar_item_icon_gap: LogicalPixels,
     /// A tool window's title bar, including the accent line.
     pub tool_window_title_height: LogicalPixels,
     /// The accent line at the top of the active tool window's title bar.

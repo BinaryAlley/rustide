@@ -1,21 +1,25 @@
 //! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
 //! the completion list, answers the save prompt, navigates backward through the navigation history, saves a changed
-//! file, searches in the Solution Explorer, and reads a tree of more than 1,000 rows in parts, through MCP alone, against
-//! a real workbench.
+//! file, searches in the Solution Explorer, reads a tree of more than 1,000 rows in parts, and uses what a feature contributed
+//! to the menus, the main toolbar and the status bar, through MCP alone, against a real workbench.
 
-use std::{fs, path::PathBuf, sync::Arc, thread};
+use std::{fs, path::PathBuf, rc::Rc, sync::Arc, thread};
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_cli::serve_mcp;
+use rustide_commands::{Command, CommandId, MenuItem};
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::{
     CompletionItemKind, LanguageService,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::SolutionService;
+use rustide_user_interface::{
+    CommandDispatcher, GroupPlace, MenuGroup, RegistrationError, SolutionService, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, ToolbarButton,
+    ToolbarGroup, ToolbarItem, register_menu_group, register_status_bar_group, register_toolbar_group,
+};
 use rustide_workspace::{
     HostLaunchOptions, SolutionFile,
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
@@ -721,4 +725,67 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
         assert!(is_tree || answer.to_string().contains("start"), "the refusal names the argument: {name}: {answer}");
         assert!(!long_solution.call(name, &json!({})).1, "{name} is read without arguments");
     }
+}
+
+/// The command of the feature that [`register_greeting`] registers.
+const GREET: &str = "greeting.greet";
+
+/// Registers a feature with one command, a row for it in a menu that is only a title, a toolbar button and a status bar item.
+fn register_greeting(app: &mut App) -> Result<(), RegistrationError> {
+    let id = CommandId::new(GREET);
+    let greet = Command::new(id, "Greet").with_shortcut("Ctrl+Alt+Shift+G");
+    CommandDispatcher::register(
+        app,
+        greet,
+        Some(Rc::new(|_, handler_app| {
+            StatusMessage::set(handler_app, "Hello");
+            Ok(())
+        })),
+    )?;
+    let place = GroupPlace::new(5_000);
+    register_menu_group(app, MenuGroup { id: "greeting.greet", menu: &["Analyze"], place, items: vec![MenuItem::Command(id)] })?;
+    let button = move || ToolbarItem::Button(ToolbarButton::new(id, "collapse-all", "Greet").with_row_height());
+    register_toolbar_group(app, ToolbarGroup { id: "greeting.greet", place, items: Rc::new(move |_| vec![button()]) })?;
+    let items = Rc::new(move |_: &App| vec![StatusBarItem::new("greeter").with_command(id)]);
+    register_status_bar_group(app, StatusBarGroup { id: "greeting.greet", side: StatusBarSide::Right, place, items })
+}
+
+/// Covers AGENTS.md rules 57, 61 and 62: what a feature contributes reaches an agent with no work of its own.
+#[test]
+fn serve_mcp_when_a_feature_contributes_to_the_shell_should_let_an_agent_read_and_run_its_contributions() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    context.update(register_greeting).expect("the feature is new");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let messages = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        tool_call(3, "command_greeting_greet", &json!({})),
+        tool_call(4, "state_shell_menus", &json!({})),
+        tool_call(5, "state_shell_toolbar", &json!({})),
+        tool_call(6, "state_shell_status-bar", &json!({})),
+    ];
+
+    // Act
+    let responses = mcp_session(&context, &client, Vec::new(), &messages);
+
+    // Assert
+    let tools = responses.get(1).and_then(|response| response.pointer("/result/tools")).map_or_else(String::new, Value::to_string);
+    assert!(tools.contains("\"command_greeting_greet\""), "the command is a tool: {tools}");
+    assert!(!tool_result(responses.get(2)).1, "greet: {:?}", responses.get(2));
+    let (menus, _) = tool_result(responses.get(3));
+    let analyze = menus.as_array().and_then(|all| all.iter().find(|menu| menu.get("label") == Some(&json!("Analyze")))).cloned().unwrap_or_default();
+    let row = json!({ "kind": "command", "command": GREET, "label": "Greet", "shortcut": "Ctrl+Alt+Shift+G", "isEnabled": true, "isImplemented": true });
+    assert_eq!(analyze, json!({ "label": "Analyze", "isImplemented": true, "rows": [row] }), "menus: {menus}");
+    let (toolbar, _) = tool_result(responses.get(4));
+    let button = json!({ "kind": "button", "command": GREET, "tooltip": "Greet", "isImplemented": true, "isEnabled": true });
+    assert_eq!(entry_of(&toolbar, GREET), button, "toolbar: {toolbar}");
+    let (status_bar, _) = tool_result(responses.get(5));
+    let item = json!({ "side": "right", "text": "greeter", "command": GREET, "isImplemented": true, "isEnabled": true });
+    assert_eq!(status_bar.get("text"), Some(&json!("Hello")), "status bar: {status_bar}");
+    assert_eq!(entry_of(status_bar.get("items").unwrap_or(&Value::Null), GREET), item, "status bar: {status_bar}");
 }

@@ -3,7 +3,7 @@
 use std::mem;
 
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection,
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind,
     WindowOptions, div, px, size,
 };
@@ -13,9 +13,10 @@ use rustide_theme::Theme;
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CommandDispatcher, DockArea, DockingService,
     DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST,
-    NavigationService, RunCommandAction, SolutionService, StatusMessage, ToolbarItem, dot_grip, icon, main_menus, main_toolbar,
-    new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService, shell_commands::EXIT, to_color,
-    tool_window_in_use::ToolWindowInUse, toolbar_list::ToolbarList, toolbar_separator,
+    NavigationService, RunCommandAction, SolutionService, StatusBarSide, StatusMessage, ToolbarItem, dot_grip, icon, menu_group::menus_with_groups,
+    new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService, shell_commands::EXIT,
+    status_bar_group::status_bar_items, to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList,
+    toolbar_separator,
 };
 
 /// The window title when no solution is open.
@@ -31,7 +32,7 @@ const SEARCH_GAP: f32 = 15.0;
 const BADGE_GAP: f32 = 22.0;
 
 /// Runs `command` without arguments, as a click or a key does.
-fn run_command(command: CommandId, app: &mut gpui::App) {
+fn run_command(command: CommandId, app: &mut App) {
     let outcome = CommandDispatcher::run(command, &CommandArguments::default(), app);
     tracing::debug!(%command, ?outcome, "command run from the main window");
 }
@@ -82,7 +83,8 @@ impl MainWindow {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
-        let menu_strip = context.new(|_| MenuStrip::new(main_menus()));
+        let menus = menus_with_groups(context);
+        let menu_strip = context.new(|_| MenuStrip::new(menus));
         let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
         let closing_documents = documents.clone();
         window.on_window_should_close(context, move |_, close_app| {
@@ -166,7 +168,7 @@ impl MainWindow {
     fn render_toolbar_row(&self, theme: &Theme, context: &Context<'_, Self>) -> impl IntoElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let items = main_toolbar(context).into_iter().map(|item| -> AnyElement {
+        let items = toolbar_with_groups(context).into_iter().map(|item| -> AnyElement {
             match item {
                 ToolbarItem::Button(button) => match button.drop_down_command() {
                     Some(NAVIGATION_HISTORY_LIST) => button.recording_bounds(self.history_list.button()).into_any_element(),
@@ -302,16 +304,6 @@ impl Render for MainWindow {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         let toolbar_row = self.render_toolbar_row(&theme, context);
-        let status_bar = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .h(px(metrics.status_bar_height.get()))
-            .flex_none()
-            .pl(px(28.0))
-            .bg(to_color(colors.status_bar_fill))
-            .text_color(to_color(colors.status_bar_text))
-            .child(div().whitespace_nowrap().overflow_hidden().child(StatusMessage::text(context)));
         div()
             .id("main-window")
             .track_focus(&self.focus_handle)
@@ -329,8 +321,27 @@ impl Render for MainWindow {
             .child(toolbar_row)
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
-            .child(status_bar)
+            .child(render_status_bar(&theme, context))
             .children(self.history_list.popup())
             .children(self.new_project_list.popup())
     }
+}
+
+/// Returns the status bar: its message, which is cut off where there is no room for it, with the items that features added after it and at the right end
+/// (MAINWIN-033, MAINWIN-035).
+fn render_status_bar(theme: &Theme, app: &App) -> impl IntoElement {
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(metrics.status_bar_height.get()))
+        .flex_none()
+        .pl(px(28.0))
+        .bg(to_color(colors.status_bar_fill))
+        .text_color(to_color(colors.status_bar_text))
+        .child(div().min_w_0().whitespace_nowrap().overflow_hidden().child(StatusMessage::text(app)))
+        .children(status_bar_items(app, StatusBarSide::Left))
+        .child(div().flex_1())
+        .children(status_bar_items(app, StatusBarSide::Right))
 }

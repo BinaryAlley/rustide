@@ -1,0 +1,67 @@
+//! The [`ToolbarGroup`] type.
+
+use std::{fmt, rc::Rc};
+
+use gpui::App;
+
+use crate::{
+    GroupPlace, RegistrationError, ToolbarItem,
+    contributed_groups::{ContributedGroup, ContributedGroups, merge_groups},
+    main_toolbar,
+};
+
+/// Returns the buttons of a group as they are now, left to right.
+pub type ToolbarItemsReader = Rc<dyn Fn(&App) -> Vec<ToolbarItem>>;
+
+/// Buttons that a feature adds to the main toolbar, followed by a separator.
+#[derive(Clone)]
+pub struct ToolbarGroup {
+    /// The group's identifier, unique among toolbar groups, such as `build.start`.
+    pub id: &'static str,
+    /// Where the group stands among the groups of the main toolbar.
+    pub place: GroupPlace,
+    /// Returns the buttons as they are now, left to right; none while the group has nothing to show.
+    ///
+    /// It is asked each time the toolbar is drawn or read, so it answers from what is in memory. The toolbar is drawn again when an entity it read notifies
+    /// its observers; changing a global or a cell does not do that. The buttons come without a [`ToolbarItem::Separator`]: the shell draws the separators, and
+    /// drops one that stands among them. Make them with [`crate::ToolbarButton::with_row_height`], as the shell's buttons are.
+    ///
+    /// The drop-down part of a split button runs its command, but a list can hang only from the shell's own buttons so far.
+    pub items: ToolbarItemsReader,
+}
+
+impl fmt::Debug for ToolbarGroup {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ToolbarGroup").field("id", &self.id).field("place", &self.place).finish_non_exhaustive()
+    }
+}
+
+impl ContributedGroup for ToolbarGroup {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn place(&self) -> GroupPlace {
+        self.place
+    }
+}
+
+/// Adds `group` to the main toolbar. See [`RegistrationError`] for when a feature does this.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateGroup`] when a toolbar group with the same identifier is already registered; the toolbar stays as it was then.
+pub fn register_toolbar_group(app: &mut App, group: ToolbarGroup) -> Result<(), RegistrationError> {
+    ContributedGroups::register(app, group)
+}
+
+/// Returns the main toolbar as it is now, left to right, with the shell's own groups and those that features added; each group ends with a separator.
+pub(crate) fn toolbar_with_groups(app: &App) -> Vec<ToolbarItem> {
+    let contributed = ContributedGroups::<ToolbarGroup>::all(app).iter().map(|group| (group.place, (group.items)(app)));
+    let groups = merge_groups(main_toolbar(app), contributed, |item| matches!(item, ToolbarItem::Separator));
+    groups.into_iter().flat_map(|group| group.into_iter().chain([ToolbarItem::Separator])).collect()
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/toolbar_group.rs"]
+mod tests;

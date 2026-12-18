@@ -87,6 +87,15 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Part**: the items of a long state's list that one read asks for (`StatePart`): where they start and how many there
   are at most.
 - **Command**: a user action with a stable identifier; menus, keys and automation all run commands.
+- **Placeholder**: a command that the shell lists as not implemented until a feature registers the real one, which takes
+  its place (`CommandDispatcher::register_placeholder`).
+- **Group**: the rows of a menu, the buttons of the main toolbar or the items of the status bar that one feature adds
+  together (`MenuGroup`, `ToolbarGroup`, `StatusBarGroup`). The shell's own rows and buttons form groups too, split by
+  separators.
+- **Group place**: the number that orders the groups of one menu, of the main toolbar or of one end of the status bar
+  (`GroupPlace`); the shell's own groups stand at 100, 200, 300 and so on.
+- **Status bar item**: a text in the status bar, beside its message, with an optional icon and an optional command that a
+  click on it runs (`StatusBarItem`).
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.
 - **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and
   Navigate Forward walk through (`NavigationHistory`, kept by `NavigationService`); it has no size limit.

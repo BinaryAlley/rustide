@@ -130,7 +130,7 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
     });
     CommandDispatcher::register(app, Command::new(FLOAT, "Float").with_parameters(FLOAT_PARAMETERS), Some(float))?;
     CommandDispatcher::register(app, Command::new(DOCK, "Dock").with_parameters(TOOL_WINDOW_PARAMETERS), Some(on_window(DockingService::dock_back)))?;
-    CommandDispatcher::register(app, Command::new(DOCK_AS_TABBED_DOCUMENT, "Dock as Tabbed Document").not_implemented(), None)?;
+    CommandDispatcher::register_placeholder(app, Command::new(DOCK_AS_TABBED_DOCUMENT, "Dock as Tabbed Document"))?;
     CommandDispatcher::register(
         app,
         Command::new(AUTO_HIDE, "Auto Hide").with_icon("pin").with_parameters(TOOL_WINDOW_PARAMETERS),

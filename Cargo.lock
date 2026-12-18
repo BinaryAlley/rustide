@@ -4638,6 +4638,7 @@ dependencies = [
  "rustide",
  "rustide-automation",
  "rustide-cli",
+ "rustide-commands",
  "rustide-editor-view",
  "rustide-language",
  "rustide-platform",

@@ -430,3 +430,16 @@ fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_mea
         assert_eq!(color_token(&theme.colors), expected, "case: {case}");
     }
 }
+
+/// Covers GITBAR-002 for the space around and in a status bar item.
+#[test]
+fn dark_theme_when_called_should_space_status_bar_items_as_measured() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert_eq!(metrics.status_bar_item_icon_gap, LogicalPixels::new(8.0));
+    let gap_between_items = 2.0 * metrics.status_bar_item_padding.get();
+    assert!((24.0..=30.0).contains(&gap_between_items), "GITBAR-002: the gap between two items: {gap_between_items}");
+}

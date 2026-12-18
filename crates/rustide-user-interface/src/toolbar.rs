@@ -17,7 +17,7 @@ use crate::{ActiveTheme, CommandDispatcher, TooltipMemory, icon, menu_rows_state
 const DROP_DOWN_WIDTH: f32 = 8.0;
 
 /// The opacity of a disabled button's icon when it has no disabled icon of its own, as for a dimmed menu row's icon.
-const DISABLED_ICON_OPACITY: f32 = 0.35;
+pub(crate) const DISABLED_ICON_OPACITY: f32 = 0.35;
 
 /// Where a toolbar button records the bounds it was drawn at, so that the list its drop-down part opens can hang from it
 /// (MAINWIN-041) and its tooltip opens below it (MAINWIN-042).

@@ -1,5 +1,7 @@
 //! The errors of this crate.
 
+use rustide_commands::CommandError;
+
 /// Why a docking layout change cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DockingError {
@@ -74,5 +76,100 @@ pub enum DocumentError {
     UnknownSaveAnswer {
         /// The rejected answer.
         answer: String,
+    },
+}
+
+/// Why a feature could not register what it adds to the shell, and the contract of the function in which it does that.
+///
+/// Every feature has one such function, `register_<feature>(app, services...) -> Result<(), RegistrationError>`, named after the feature. It gets the services
+/// the feature needs and registers everything the feature brings: commands, states, tool windows, document editors, and groups of menu rows, toolbar buttons
+/// and status bar items. Adding the feature to an application is one call; without that call, nothing of the feature is left and the rest keeps working.
+///
+/// When the function is called, a feature may rely on this:
+///
+/// - The shell's commands and states, the docking commands, the theme and the services it is given are there.
+/// - A command that the shell lists as a placeholder ([`crate::CommandDispatcher::register_placeholder`]) gives way to the feature's command of the same id, in
+///   every menu that lists it.
+/// - It is called once, and the shortcuts are bound and the main window opens after every feature is registered.
+///
+/// It must not rely on this:
+///
+/// - That another feature is registered, or registers before or after it. A menu row may name a command, and a menu group a submenu, that another feature
+///   brings.
+/// - That there is a window, or ever will be one: headless, none opens.
+/// - That a solution or a document is open.
+///
+/// After an error, what was registered before it stays registered. Two registrations under one id are a mistake in the program, so the application does not
+/// start.
+///
+/// # Examples
+///
+/// ```
+/// use std::rc::Rc;
+///
+/// use gpui::App;
+/// use rustide_commands::{Command, CommandId, MenuItem};
+/// use rustide_user_interface::{
+///     CommandDispatcher, GroupPlace, MenuGroup, RegistrationError, StatusBarGroup, StatusBarItem,
+///     StatusBarSide, StatusMessage, register_menu_group, register_status_bar_group,
+/// };
+///
+/// /// Analyze > Greet.
+/// const GREET: CommandId = CommandId::new("greeting.greet");
+///
+/// /// Registers the greeting feature.
+/// pub fn register_greeting(app: &mut App) -> Result<(), RegistrationError> {
+///     let greet = Command::new(GREET, "Greet").with_shortcut("Ctrl+Alt+Shift+G");
+///     CommandDispatcher::register(
+///         app,
+///         greet,
+///         Some(Rc::new(|_, handler_app| {
+///             StatusMessage::set(handler_app, "Hello");
+///             Ok(())
+///         })),
+///     )?;
+///     let place = GroupPlace::new(100);
+///     register_menu_group(
+///         app,
+///         MenuGroup {
+///             id: "greeting.greet",
+///             menu: &["Analyze"],
+///             place,
+///             items: vec![MenuItem::Command(GREET)],
+///         },
+///     )?;
+///     let items = Rc::new(|_: &App| vec![StatusBarItem::new("Greeter").with_command(GREET)]);
+///     register_status_bar_group(
+///         app,
+///         StatusBarGroup { id: "greeting.greet", side: StatusBarSide::Right, place, items },
+///     )
+/// }
+///
+/// let context = gpui::TestAppContext::single();
+/// assert_eq!(context.update(register_greeting), Ok(()));
+/// assert!(context.read(|app| CommandDispatcher::is_implemented(app, GREET)));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RegistrationError {
+    /// A command could not be registered.
+    #[error(transparent)]
+    Command(#[from] CommandError),
+    /// A state with this identifier is already registered.
+    #[error("a state with the id {id} is already registered")]
+    DuplicateState {
+        /// The identifier.
+        id: &'static str,
+    },
+    /// A group of the same kind with this identifier is already registered.
+    #[error("a group with the id {id} is already registered")]
+    DuplicateGroup {
+        /// The identifier.
+        id: &'static str,
+    },
+    /// The menu strip has no menu with this title.
+    #[error("the menu strip has no menu titled `{menu}`")]
+    UnknownMenu {
+        /// The title; empty when the path names no menu at all.
+        menu: &'static str,
     },
 }

@@ -48,6 +48,8 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 pub struct CommandDispatcher {
     /// Every registered command.
     registry: CommandRegistry,
+    /// The command listed for each identifier until a feature registers the real one, which hides it.
+    placeholders: HashMap<CommandId, Command>,
     /// The handler of each command that has one.
     handlers: HashMap<CommandId, CommandHandler>,
     /// The enablement of each command that can only run in some states.
@@ -63,6 +65,7 @@ impl fmt::Debug for CommandDispatcher {
         formatter
             .debug_struct("CommandDispatcher")
             .field("registry", &self.registry)
+            .field("placeholder_count", &self.placeholders.len())
             .field("handler_count", &self.handlers.len())
             .field("enablement_count", &self.enablements.len())
             .field("run_check_count", &self.run_checks.len())
@@ -86,6 +89,24 @@ impl CommandDispatcher {
         if let Some(handler) = handler {
             dispatcher.handlers.insert(id, handler);
         }
+        Ok(())
+    }
+
+    /// Lists `command` as not implemented until a feature registers a command with the same identifier, which takes its place entirely: its label, its shortcut
+    /// and everything else. It makes no difference which of the two is registered first.
+    ///
+    /// The shell registers a placeholder for each command that it lists in its own menus and toolbars but that a feature brings, so that the command keeps its
+    /// row, drawn as not implemented, while there is no such feature (AGENTS.md rules 30 and 60).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when a placeholder with the same identifier is already registered.
+    pub fn register_placeholder(app: &mut App, command: Command) -> Result<(), CommandError> {
+        let placeholders = &mut app.default_global::<Self>().placeholders;
+        if placeholders.contains_key(&command.id) {
+            return Err(CommandError::DuplicateId { id: command.id });
+        }
+        placeholders.insert(command.id, command.not_implemented());
         Ok(())
     }
 
@@ -123,12 +144,14 @@ impl CommandDispatcher {
 
     /// Returns the command `id`, or `None` when it is not registered.
     pub fn command(app: &App, id: CommandId) -> Option<Command> {
-        app.try_global::<Self>().and_then(|dispatcher| dispatcher.registry.get(id).cloned())
+        app.try_global::<Self>().and_then(|dispatcher| dispatcher.registry.get(id).or_else(|| dispatcher.placeholders.get(&id)).cloned())
     }
 
-    /// Returns every registered command, sorted by identifier.
+    /// Returns every registered command, and the placeholders of those that no feature registered, sorted by identifier.
     pub fn commands(app: &App) -> Vec<Command> {
-        let mut commands: Vec<Command> = app.try_global::<Self>().map_or_else(Vec::new, |dispatcher| dispatcher.registry.commands().cloned().collect());
+        let Some(dispatcher) = app.try_global::<Self>() else { return Vec::new() };
+        let placeholders = dispatcher.placeholders.values().filter(|placeholder| dispatcher.registry.get(placeholder.id).is_none());
+        let mut commands: Vec<Command> = dispatcher.registry.commands().chain(placeholders).cloned().collect();
         commands.sort_by_key(|command| command.id);
         commands
     }
