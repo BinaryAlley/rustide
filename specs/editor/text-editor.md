@@ -886,7 +886,10 @@ These are in the **Edit > Outlining** menu (public documentation).
   in a new editor tab and activates it, or activates its tab if it is already open (activation of an open file is
   inferred).
 - **EDITOR-080** — **Save** (Ctrl+S) saves the active document; its tab loses the "*" marker (DOCWELL-009).
-  **Save All** (Ctrl+Shift+S) saves every changed document.
+  **Save All** (Ctrl+Shift+S) saves every changed document. *Revised (2026-12-18):* Ctrl+S is the command Save
+  Selected Items. While Solution Explorer has the focus it saves the items selected there instead of the active
+  document. [../shell/file-commands.md](../shell/file-commands.md) (FILECMD-020 to FILECMD-037) says what both commands
+  save and when they are enabled.
 - **EDITOR-081** — **Close** (Ctrl+F4) closes the active document. (Ctrl+W does the same in the General profile, but
   not in the Visual C# profile, public documentation; Rustide binds Ctrl+F4 (inferred) and the operator decides about
   Ctrl+W.) Closing a document with unsaved changes asks whether to save (inferred; the prompt is open, question 16).

@@ -112,7 +112,10 @@ The File menu names the active document in some items; this spec writes it as Cu
   | 17 | Exit | Alt+F4 | none |
 
 - **MENUBAR-021** — Items 8, 9 and 16 name the active document. With no document active, these items name nothing
-  and are disabled (inferred).
+  and are disabled (inferred). *Revised (2026-12-18):* item 8's label and when it is enabled are FILECMD-023 and
+  FILECMD-025 in [file-commands.md](file-commands.md): it can also name an item selected in Solution Explorer, and reads
+  "Save Selected Items" for several items or none. It is enabled for an unchanged active document too. Item 10, Save
+  All, is enabled as FILECMD-031 says.
 - **MENUBAR-022** — The Open submenu contains, in this order:
 
   | Row | Label | Shortcut | Icon |

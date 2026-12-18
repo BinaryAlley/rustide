@@ -5,6 +5,7 @@ Observer: agent session, 2026-12-17; code coloring values (THEMEDARK-066 to THEM
 2026-12-18, in Visual Studio 2022 Community (version not recorded), Windows, Dark theme, on our own sample files;
 completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 2026-12-18, same product, on our own
 sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to THEMEDARK-107) by an agent session,
+2026-12-18, from operator-provided captures; file command glyphs (THEMEDARK-110 to THEMEDARK-113) by the same session,
 2026-12-18, from operator-provided captures
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
@@ -289,6 +290,22 @@ Rustide's own colors for marking controls whose behavior is not implemented yet
 - **THEMEDARK-109** — Not-implemented icon wash: #F25C5C at 55% opacity, laid over the 16 × 16 icon square of a
   not-implemented toolbar button or menu row, and over a drop-down arrow beside it.
 
+### File command glyphs
+
+The glyphs of the toolbar's second group ([../shell/file-commands.md](../shell/file-commands.md)), on the toolbar
+(#1F1F1F) at rest, for drawing our own icons (AGENTS.md rule 16). Their drop-down arrow is THEMEDARK-009.
+
+- **THEMEDARK-110** — New Project glyph: front window outline #E2E2E2 with a dark fill #323232; back window outline
+  #B2B2B2 with a fill #2E2E2E; star burst gold #FFDE91, the value of THEMEDARK-029.
+- **THEMEDARK-111** — Open File glyph: folder outline gold #FFDE91 and front fill #8F7E58, the values of THEMEDARK-029;
+  the folder's inside #35322B; arrow blue #51B4FF, the value of THEMEDARK-033.
+- **THEMEDARK-112** — Save Selected Items and Save All glyphs: disk outline and shutter blue #51B4FF, the value of
+  THEMEDARK-033; label outline a darker blue #4692CC; the disk's inside #242E35, the same tint as in the navigation
+  glyphs (THEMEDARK-106); in Save All, the second disk's edge #4590C7.
+- **THEMEDARK-113** — Disabled Save Selected Items glyph: outline and shutter #3E3E3E, label outline #373737, inside
+  #222222. The outline and inside are the values of the disabled navigation glyphs (THEMEDARK-107), so blue toolbar
+  glyphs share one disabled look; light gray ones, such as Undo, are the lighter gray of THEMEDARK-043.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -299,6 +316,7 @@ Rustide's own colors for marking controls whose behavior is not implemented yet
 | Selection fill behind colored code | #264F78, as THEMEDARK-056 | same method, our own capture of a selection over colored code |
 | Completion list, THEMEDARK-092 to THEMEDARK-102 | as listed | pixel runs for fills and lines, per-channel maximum for text, most common pixels for icons, our own captures at 100% |
 | Toolbar states and navigation glyphs, THEMEDARK-103 to THEMEDARK-107 | as listed | pixel runs for fills and lines, fully covered glyph pixels for the blue, darkest sample for tooltip text, operator's captures |
+| File command glyphs, THEMEDARK-110 to THEMEDARK-113 | as listed | fully covered glyph pixels, operator's captures |
 
 ## Edge cases
 

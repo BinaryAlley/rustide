@@ -81,6 +81,7 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
   drop-down); then further groups of editor-related buttons (comment and uncomment, previous and next location,
   two toggles, bookmarks), and at the very end a toolbar options glyph (a short line over a small downward triangle).
   For milestone work, Rustide's toolbar MAY show fewer buttons; those it shows follow this order and style.
+  *Revised (operator, 2026-12-18):* the button called "new item" here is New Project; see MAINWIN-044.
 - **MAINWIN-014** — The toolbar's drop-down boxes (configuration, platform) are 22 px tall, filled, with a 1 px
   border, the current value in near-white text 3 px from the left edge and a small downward arrow 4 px from the right
   edge. A drop-down with nothing to show is drawn with a darker fill and border (THEMEDARK-042).
@@ -116,6 +117,10 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   fill and 1 px border of MAINWIN-040 over its 22 × 24 px, without a divider (inferred from the split button). A
   disabled button does not change under the pointer (inferred; capture: the disabled Navigate Forward next to the
   hovered Navigate Backward is unchanged).
+- **MAINWIN-044** — The toolbar's second group, New Project, Open File, Save Selected Items and Save All, is specified
+  in [file-commands.md](file-commands.md) (FILECMD-001 to FILECMD-041). Its New Project button, captured with its list
+  open (2026-12-18), has the same size and open look as Navigate Backward, which confirms MAINWIN-041 for a second
+  button.
 
 ### Dock area
 
@@ -250,7 +255,8 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
 - Git Changes, Notifications and the other tool windows' content; Solution Explorer content is in
   `specs/solution-explorer/`.
 - The behavior of each toolbar button (Navigate Backward and Navigate Forward are in
-  [navigation-history.md](navigation-history.md)).
+  [navigation-history.md](navigation-history.md); New Project, Open File and the save buttons are in
+  [file-commands.md](file-commands.md)).
 - Tab coloring settings, tab pinning and tab overflow.
 
 Not visible in the captures: the main window at sizes other than maximized; the menu row with a native title bar;

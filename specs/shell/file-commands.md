@@ -1,0 +1,221 @@
+# File commands on the toolbar
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observer: agent session, 2026-12-18
+Sources: two operator-provided captures of the toolbar (not kept in the repository): the group at rest, and the same
+with the New Project drop-down list open; the operator's reading of the four tooltips; for the enabled states, four
+earlier operator-provided captures that show the same buttons;
+https://learn.microsoft.com/en-us/visualstudio/ide/create-new-project (page dated 2026-10-08: the New Project button,
+File > New > Project);
+https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
+2026-10-15: the four shortcuts and the name "Save selected items" for Ctrl+S);
+https://learn.microsoft.com/en-us/visualstudio/extensibility/internals/saving-a-standard-document (page dated
+2026-04-24: what Save and Save All apply to);
+https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-studio-2008/fwxk5dad(v=vs.90) (an older
+version: an item never saved asks for a location);
+https://learn.microsoft.com/en-us/answers/questions/852928/ (a question and answer page about a related Microsoft
+product: the label "Save Selected Items" stands for several selected items);
+https://devblogs.microsoft.com/visualstudio/suffer-from-ctrls-fatigue-we-have-a-feature-for-you/ (2022-03-21: a file
+that cannot be written stays changed)
+
+## Summary
+
+The main toolbar's second group holds the everyday file commands: **New Project**, **Open File**, **Save Selected
+Items** and **Save All**. A user reaches for them to start a project, open a file that may not belong to the solution,
+and write changes to disk. Save Selected Items is the toolbar's plain "Save": while the user works in a document it
+saves that document, and while the user works in Solution Explorer it saves what is selected there. This spec covers
+the four buttons, when each is enabled, and what the two save commands save. The dialog that New Project opens is not
+specified yet.
+
+Each requirement names its source: **capture**, **public documentation**, **operator**, or **inferred** (a reading of
+the evidence that a capture or the operator should confirm).
+
+What every toolbar button has in common (size, look under the pointer, open drop-down, tooltip) is in
+[main-window.md](main-window.md) (MAINWIN-012, MAINWIN-040 to MAINWIN-043). Colors are in
+[../theme/dark.md](../theme/dark.md) (THEMEDARK-110 to THEMEDARK-113). Positions below are main window coordinates, as
+in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in for any file.
+
+## Requirements
+
+### Buttons
+
+- **FILECMD-001** — The toolbar's second group, between two separators, holds four buttons in this order: **New
+  Project** with a drop-down part, **Open File**, **Save Selected Items** and **Save All** (capture, operator). The
+  buttons touch each other, with no space between them. The group starts 4 px after the separator before it, and the
+  next separator comes 3 px after Save All (capture).
+- **FILECMD-002** — New Project is a split button (MAINWIN-040), 35 px wide like Navigate Backward (capture). The other
+  three are ordinary 22 px buttons without a drop-down part (capture).
+- **FILECMD-003** — **Glyphs** (capture; colors THEMEDARK-110 to THEMEDARK-112; Rustide's own drawings, see Icons):
+  - New Project: two overlapping upright window outlines, the front one lower and brighter, with a small gold star
+    burst over the upper left corner;
+  - Open File: an open gold folder with a small blue arrow that rises from it and bends to the right;
+  - Save Selected Items: one blue floppy disk, outlined, with a faint blue tint inside;
+  - Save All: the same disk, smaller, with the edge of a second, slightly darker disk showing behind it at the top
+    right.
+- **FILECMD-004** — **Tooltips** (operator's reading; short labels, AGENTS.md rule 15; look and timing MAINWIN-042):
+
+  | Button | Tooltip |
+  |---|---|
+  | New Project | "New Project (Ctrl+Shift+N)" |
+  | Open File | "Open File (Ctrl+O)" |
+  | Save Selected Items | "Save Selected Items (Ctrl+S)" |
+  | Save All | "Save All (Ctrl+Shift+S)" |
+
+  The tooltips do not change with the active document or the selection (inferred; open question 1).
+- **FILECMD-005** — **Same commands as the File menu.** Each button runs the same command as its File menu row, so both
+  do the same, share the shortcut, and are enabled and disabled together (inferred): Open File is File > Open >
+  File..., Save Selected Items is the "Save Customer.cs" row, and Save All is the "Save All" row (MENUBAR-020,
+  MENUBAR-022). New Project is under File > New (public documentation). The four shortcuts are global: they work
+  wherever the keyboard focus is in the main window (public documentation). Clicking a toolbar button does not move
+  the focus, so it cannot change what Save Selected Items saves (inferred).
+
+### New Project
+
+- **FILECMD-010** — Clicking the glyph part of New Project, or pressing Ctrl+Shift+N, opens the dialog for creating a
+  project (public documentation). Until that dialog has a spec, the command is not implemented: the button is drawn in
+  the not-implemented red, its drop-down arrow included (NOTDONE-003), and running the command reports that it is not
+  implemented (AGENTS.md rule 30).
+- **FILECMD-011** — Clicking the drop-down part opens a list in the style of MAINWIN-041 (capture). The list holds one
+  row: the New Project glyph, "New Project..." and the shortcut "Ctrl+Shift+N" (capture, with a solution open and no
+  document). It runs the same command as the glyph part (inferred). While the command is not implemented, the list
+  still opens, and its row is drawn in the red (NOTDONE-001).
+- **FILECMD-012** — New Project is always enabled, with or without a solution or a document (capture with a solution
+  open; without one, inferred).
+
+### Open File
+
+- **FILECMD-015** — Open File shows the operating system's file picker and opens the chosen file, as EDITOR-079 says. It
+  is always enabled (capture with a solution open; without one, inferred).
+
+### Save Selected Items
+
+- **FILECMD-020** — **What it applies to.** The documentation describes both the active document and the selected items
+  as what Save works on. Rustide reads it so (inferred): while the keyboard focus is in Solution Explorer, the command
+  applies to the items selected there; otherwise, in the editor or any other tool window, it applies to the active
+  document.
+- **FILECMD-021** — **In a document.** The command saves the active document, as EDITOR-080 says.
+- **FILECMD-022** — **In Solution Explorer.** The command saves every selected item that has unsaved changes and leaves
+  everything else alone (public documentation: each selected item that has changes is saved). For each kind of item:
+  - a file: its open document, if that has unsaved changes, even when another document is the active one;
+  - a project: the project file's own unsaved changes, not the changed documents in the project (inferred; open
+    question 2);
+  - the solution: the solution file's own unsaved changes, not the projects or documents in it (inferred; open
+    question 2);
+  - any other item, such as a folder, a solution folder or a dependency: nothing (inferred).
+
+  Solution Explorer selects one item at a time until its own spec covers selecting several (tree.md, open question
+  4); what is said here about several items applies from then on. An item selected in several places, such as a linked
+  file, is saved once (inferred). Saving does not open, close or
+  activate a document, and does not change the selection (inferred).
+- **FILECMD-023** — **When it is enabled:**
+
+  | Situation | Save Selected Items | Source |
+  |---|---|---|
+  | No document open, no item with unsaved changes selected | disabled | capture |
+  | Active document changed | enabled | capture |
+  | Active document unchanged | enabled | inferred from two captures in which the button is enabled while Undo is disabled, so nothing had been edited; the documentation says that Save needs unsaved changes, and the captures win |
+  | Solution Explorer focused, at least one selected item has unsaved changes | enabled | public documentation |
+  | Solution Explorer focused, no selected item has unsaved changes | disabled | public documentation |
+
+  That no document was open in the first row's capture is read from the empty space where the tab strip would be; a
+  solution was open, since the configuration box shows a value. What was selected in Solution Explorer is not visible.
+  Changed documents in the background do not matter to this command (inferred).
+- **FILECMD-024** — Running the command on an unchanged active document writes nothing and shows no message (public
+  documentation: only changed items are saved). Disabled, its button and menu row are drawn disabled and Ctrl+S does
+  nothing, with no message, as NAVHIST-033 says for navigation (inferred).
+- **FILECMD-025** — **The File menu row's label** follows what the command applies to:
+  - the active document, or a single item selected in Solution Explorer: "Save " and its name, for example "Save
+    Customer.cs" (capture for a document, MENUBAR-020; inferred for a selected item);
+  - several selected items: "Save Selected Items" (inferred from the related product's question and answer page);
+  - nothing: "Save Selected Items", disabled (inferred).
+
+### Save All
+
+- **FILECMD-030** — Save All saves every open document with unsaved changes, active or in the background, whatever is
+  selected or focused (public documentation; EDITOR-080). It also saves the unsaved changes of the project files and
+  the solution file (inferred). Unchanged files are not written (inferred).
+- **FILECMD-031** — Save All is enabled whenever a solution or a document is open, also when nothing has unsaved changes
+  (inferred from the capture: enabled with a solution open and no document open; whether the solution itself had
+  unsaved changes cannot be seen). With neither open it is disabled (inferred). With nothing to save, running it writes
+  nothing and shows no message (inferred).
+
+### Both save commands
+
+- **FILECMD-035** — A file that cannot be written keeps its changes and its "*" (public documentation, said of saving
+  automatically), and the user is told which file was not saved and why (inferred). The other files of the same command
+  are still saved (inferred).
+- **FILECMD-036** — A document that was never saved asks for a file name first (public documentation). If the user
+  cancels that, the document stays open and changed, and the command goes on with the remaining files (inferred).
+- **FILECMD-037** — Saving runs in the background, so typing never waits for the disk (AGENTS.md rule 24; not an
+  observation). The buttons' states follow edits, saves, focus and selection as they change (inferred).
+
+### Automation
+
+- **FILECMD-040** — All four commands, and opening and closing the New Project list, also work headless and through MCP
+  (AGENTS.md rules 22, 61 and 62; not an observation). Open File also takes a path, so that an agent needs no picker.
+  A save command run while disabled gets a result saying it did not run (AGENTS.md rule 30, as NAVHIST-033). Saving
+  finishes after the command returns (FILECMD-037), so its outcome is read as state: the open documents' state tells
+  which still have unsaved changes, and the status bar's state carries the message about a file that could not be
+  written (FILECMD-035).
+- **FILECMD-041** — The toolbar's state lists the four buttons with their command, tooltip, whether each is enabled and
+  `isImplemented` (NOTDONE-006), and the New Project list's rows. The File menu's state carries the Save row's current
+  label (FILECMD-025) (AGENTS.md rule 61; not an observation).
+
+## Icons
+
+Rustide draws its own glyphs (AGENTS.md rule 16). The metaphor and colors may match; the drawing must be our own and
+SHOULD differ in its details. All are 16 px glyphs, exported at every supported scale.
+
+| Glyph | What the product shows (for metaphor and color only) | Rustide's drawing |
+|---|---|---|
+| New Project | Two overlapping window outlines in two grays, and a gold eight-ray star burst at the upper left. | Our own overlapping windows and star, for example with a title line in the front window and a four-point star. |
+| Open File | An open gold folder with a muted tan front, and a blue arrow bending right above it. | Our own open folder and arrow, with its own proportions. |
+| Save Selected Items | A blue outlined floppy disk with a cut upper right corner, a shutter at the top and a label at the bottom. | Our own floppy disk, for example with a different shutter and label. |
+| Save All | A smaller floppy disk, with the top and right edge of a second one behind it. | Our own Save disk, doubled. |
+| Disabled Save Selected Items and Save All | The same drawing in dark grays (THEMEDARK-113; capture for the single disk, inferred for Save All). | As the toolbar's other disabled glyphs are made. |
+
+The File menu rows "Save Customer.cs" and "Save All" show floppy disks too (MENUBAR-020) and use the same drawings. The
+menu's "File..." row shows a plain open folder without the arrow (MENUBAR-022).
+
+## Measurements
+
+Sizes are image pixels at 100% display scaling (inferred). Colors are in `dark.md`.
+
+| Item | Value | How measured |
+|---|---|---|
+| Separator before the group | 1 px at x 80, y 36–55 | pixel column |
+| New Project button | x 85–119 (35 px), y 34–57 | border of the open button |
+| New Project glyph | x 89–104, y 38–53 (16 × 16 px) | pixel extents |
+| New Project drop-down arrow | 6 × 3 px, x 111–116, y 45–47 | pixel extents |
+| Open File button | x 120–141 (22 px) | from the button pitch |
+| Open File glyph | x 124–137, y 38–51 (14 × 14 px) | pixel extents |
+| Save Selected Items button | x 142–163 (22 px) | from the button pitch |
+| Save Selected Items glyph | x 146–159, y 39–52 (14 × 14 px) | pixel extents |
+| Save All button | x 164–185 (22 px) | from the button pitch |
+| Save All glyph | x 168–181, y 39–52 (14 × 14 px); the front disk is 12 × 12 px at its lower left | pixel extents |
+| Separator after the group | 1 px at x 189, y 36–55 | pixel column |
+| New Project list | x 86–320 (235 px), y 57–84 (28 px), including the 1 px border; one 22 px row | pixel row and column |
+| New Project list row | icon 7 px, label 35 px from the left border; shortcut 38 px after the label; right border 20 px after the shortcut, as in the menus (MENUBAR-010, MENUBAR-011) | glyph extents |
+
+## Edge cases
+
+- **No solution and no document open**: New Project and Open File are enabled; both save buttons are disabled
+  (inferred).
+- **Only background documents changed**: Save Selected Items follows FILECMD-023 and does not save them; Save All does.
+- **Solution Explorer focused with nothing selected**: the command applies to nothing and is disabled (inferred).
+- **A changed file is selected in Solution Explorer while another changed document is active**: with the focus in
+  Solution Explorer, Ctrl+S saves the selected file only (FILECMD-020, inferred).
+
+## Out of scope
+
+- The New Project dialog and the contents of the File > New submenu.
+- Save As, saving automatically, and formatting on save.
+- The save prompt on closing (EDITOR-121).
+- The toolbar's other groups.
+
+## Open questions
+
+1. Open a file so that its text is in front, then rest the mouse on the single floppy disk button. Does the tooltip say
+   "Save Selected Items (Ctrl+S)", or does it name the file, such as "Save Customer.cs (Ctrl+S)"?
+2. Change a file, do not save it, then click its project in Solution Explorer and press Ctrl+S. Should the changed file
+   be saved too, or only the project file itself? The same question for clicking the solution.
