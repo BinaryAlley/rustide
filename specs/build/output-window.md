@@ -129,7 +129,9 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   (shared-behavior.md, item 6), not from reading the text. A message of several lines has its place on each of them
   (decision).
 - **OUTPUT-052** (stage 1) — The place is mapped through the edits made since the build, as ERRORLIST-033 says. A file
-  that no longer exists is not opened, and the status bar says so (decision).
+  that no longer exists is treated as when it is opened in any other way: its document opens and says in its place why
+  the file could not be read. Whether a file is there is never asked on the way, since that could make Rustide wait for a
+  disk or a network (AGENTS.md rule 24; decision, revised 2026-12-18).
 - **OUTPUT-053** (stage 1) — The message whose place was opened last is marked by a box over its full row
   (THEMEDARK-212), until another is opened or the output is emptied (inferred).
 - **OUTPUT-054** (stage 2) — **Find Message in Code** opens the place of the message at the caret (public

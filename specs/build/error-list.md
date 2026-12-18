@@ -122,7 +122,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-026** (stage 1) — **Open**: a double-click (public documentation) or Enter (inferred) opens the file with
   the line in view and the caret at the column, and the editor gets the focus. If the message names a range it is not
   selected (decision). An entry without a file does nothing more than stay selected; one whose file no longer exists
-  says so in the status bar (decision). Where the navigation history comes in is BUILDBASE-005.
+  opens its document, which says why the file could not be read, as OUTPUT-052 does (decision, revised 2026-12-18). Where the navigation history comes in is BUILDBASE-005.
 - **ERRORLIST-027** (stage 2) — **Next and previous**: F8 and Shift+F8 (OUTPUT-055), and Ctrl+Shift+F12 for the next one
   (public documentation), go to the next or previous shown entry that has a place, select it, scroll it into view and
   open it. From the last one they stop, and the status bar says so (decision).
