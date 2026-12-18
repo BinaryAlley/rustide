@@ -51,8 +51,9 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
   shows one, this changes (open question 1).
 - **GITBAR-013** (stage 7) — **Clicking the repository**, or Ctrl+Alt+F4, opens the repository picker, the list of the
   repositories known to Rustide, to switch to one of them (public documentation).
-- **GITBAR-014** (stage 1) — Until its stage arrives, an item's triangle is drawn in the not-implemented red and its
-  value as usual, since the value is right (GITBASE-070).
+- **GITBAR-014** (stage 1) — Until the stage of its command arrives, an item's value and triangle are drawn in the
+  not-implemented red, like every control whose command does nothing yet (NOTDONE-004, GITBASE-070; AGENTS.md rule 30).
+  The value itself is right.
 - **GITBAR-015** (stage 1) — While an operation runs, the text at the left of the bar names it (GITBASE-031), and goes
   back to what it was when the operation ends (decision).
 - **GITBAR-016** (stage 1) — The items follow the state of GITBASE-010. While the first state is being read they are
