@@ -2,9 +2,10 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-18
-Sources: three operator-provided captures of the product (not kept in the repository): the Tools menu, the options
-dialog with its first page, and the same dialog in another size with all sections collapsed. Public documentation, as of
-December 2026: https://learn.microsoft.com/en-us/visualstudio/ide/general-environment-options-dialog-box,
+Sources: six operator-provided captures of the product (not kept in the repository): the Tools menu, the options dialog
+with its first page, the same dialog with all sections collapsed, and, in a third size, with Text Editor, Projects and
+Solutions, and Source Control expanded. Public documentation, as of December 2026:
+https://learn.microsoft.com/en-us/visualstudio/ide/general-environment-options-dialog-box,
 https://learn.microsoft.com/en-us/visualstudio/ide/how-to-change-fonts-and-colors-in-visual-studio,
 https://learn.microsoft.com/en-us/visualstudio/ide/personalizing-the-visual-studio-ide and
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio; for saving and
@@ -69,29 +70,36 @@ choice of this project).
   the bottom right "OK" and "Cancel". OK is the default button. The captured "?" button is left out, as in
   BUILDBASE-012. Sizes are under Measurements.
 - **OPTIONS-012** (stage 1) — **Size and place.** The window opens centered over the main window (public documentation
-  for dialogs). It can be resized at its edges and corners (public documentation; capture: two sizes, and a grip in the
-  lower right corner). It has no minimize or maximize button (capture). At first it is 900 × 600 px, and never smaller
-  than 640 × 420 px or larger than the screen's free area (decision).
-- **OPTIONS-013** (stage 1) — **When resized**, the tree keeps its width and grows in height (capture for the height),
-  the page area takes the rest, and the buttons stay in the corner (inferred).
+  for dialogs). It can be resized at its edges and corners (public documentation; capture: several sizes, and a grip in
+  the lower right corner). It has no minimize or maximize button (capture). At first it is 900 × 600 px, and never
+  smaller than 640 × 420 px or larger than the screen's free area (decision).
+- **OPTIONS-013** (stage 1) — **When resized**, the tree keeps its width and grows in height (capture: the same width in
+  all sizes), the page area takes the rest, and the buttons stay in the corner (capture).
 - **OPTIONS-014** (stages 1 and 2) — **The size is remembered** (public documentation for resizable dialogs), the place
   is not: until Rustide exits in stage 1, over a restart from stage 2 on. It is window layout, so it does not go into
   the settings file (ADR 0004; decision).
-- **OPTIONS-015** (stage 1) — **A page taller than its area** scrolls; tree, search box and buttons stay in place
-  (decision). Long texts wrap at the width of the area. Nothing is cut off at the smallest size.
+- **OPTIONS-015** (stage 1) — **A page taller than its area** has a scroll bar at its right, as tall as the search box
+  and the tree together; tree, search box and buttons stay in place (capture). It is there only when needed (capture).
+  Long texts wrap at the width of the area. Nothing is cut off at the smallest size (decision).
 
 ### The tree
 
-- **OPTIONS-020** (stage 1) — **Sections and pages.** The tree lists sections; inside them are pages and, where needed,
-  groups of pages. An entry with something inside shows a chevron. Rows are 18 px tall, without icons (capture). The
-  selected row is marked over the tree's whole width (capture).
+- **OPTIONS-020** (stage 1) — **Sections, groups and pages.** The tree lists sections; inside them are pages and groups
+  of pages, which can hold groups again: the captures show groups inside sections, and the public documentation names up
+  to three further levels (Text Editor > C# > Code Style > Formatting > Indentation). An entry with something inside
+  shows a chevron. Pages and groups of one level start at the same place, the group's chevron standing before its name
+  (capture). Rows are 18 px tall, without icons (capture).
+- **OPTIONS-025** (stage 1) — **The selected row** is filled over the tree's whole width, up to the scroll bar
+  (capture). It looks different with and without the keyboard focus in the tree (capture; the colors are ours,
+  THEMEDARK-241).
 - **OPTIONS-021** (stage 1) — **MCP comes first**, before Environment, and is expanded when the window opens for the
   first time (operator for the place). All other sections start collapsed (decision). Which ones are expanded is
   remembered like the page (OPTIONS-003).
 - **OPTIONS-022** (stage 1) — **Selecting** a page shows it at the right. Selecting a section shows its first page,
-  while the section stays the selected row (capture: "Environment" is selected, and the page has the settings the public
-  documentation gives for its page General). A click on the chevron, or a double click on the row, expands and collapses
-  without changing the page (inferred).
+  while the section stays the selected row (capture: Environment, Projects and Solutions, and Text Editor show their
+  page General, as the public documentation describes these pages, and Source Control shows Plug-in Selection, its first
+  page). A group does the same with its first page (inferred). A click on the chevron, or a double click on the row,
+  expands and collapses without changing the page (inferred).
 - **OPTIONS-023** (stage 1) — Going to another page keeps what was changed on the one before (public documentation: OK
   and Cancel apply to all pages).
 - **OPTIONS-024** (stage 1) — When the rows do not fit, the tree has the scroll bar of other trees (capture for the
@@ -101,16 +109,16 @@ choice of this project).
 
 - **OPTIONS-030** (stage 1) — **All sections of the product are planned**, one by one, each with a spec of its own
   (operator). Until then they stand in the tree in the captured order, below MCP. Their names and order are from the
-  captures, and so are the pages of Environment; no other section was captured expanded.
+  captures. Four sections were captured expanded; ▸ marks a group, whose own pages were not captured.
 
   | # | Section (capture) | Name in Rustide | Pages |
   |---|---|---|---|
   | 0 | none; first by the operator's decision | MCP | General, Dangerous Actions ([mcp-page.md](mcp-page.md)) |
   | 1 | Environment | same | capture, in this order: General, Accounts, AutoRecover, Documents, Extensions, Find and Replace, Fonts and Colors, Import and Export Settings, International Settings, Keyboard, Preview Features, Product Updates, Security, Tabs and Windows, Task List, Terminal |
-  | 2 | Projects and Solutions | same | public documentation: General, Build and Run |
-  | 3 | Source Control | same | public documentation: Git Global Settings; Git Repository Settings with General and Remotes |
+  | 2 | Projects and Solutions | same | capture, in this order: General, ASP.NET Core, [serverless functions of a cloud service], Build And Run, Locations, Modernization, SDK-Style Projects, Service Dependencies ▸, VB Defaults, Web Package Management ▸, Web Projects |
+  | 3 | Source Control | same | capture, in this order: Plug-in Selection, Git Global Settings, Git Repository Settings ▸; public documentation for the group: General, Remotes |
   | 4 | Work Items | same | none known |
-  | 5 | Text Editor | same | public documentation: General, Advanced, Code Cleanup; All Languages with General and Tabs; C# with Advanced, Code Style and a page for the completion list; in Code Style: General, Formatting and Naming; in Formatting: Indentation, New Lines, Spacing, Wrapping. Other languages have their own, as Rustide supports them |
+  | 5 | Text Editor | same | capture, in this order: General, Advanced, Code Cleanup, File Extension, Inlay Hints, [notes above the code], All Languages ▸, ASP.NET Web Forms ▸, C# ▸, CSS ▸, Dockerfile ▸, F# ▸, HTML ▸, JavaScript/TypeScript ▸, JSON ▸, LESS ▸, Plain Text ▸, Razor (ASP.NET Core) ▸, Rest ▸, SCSS ▸, [the editor of a database server product] ▸, [that product's SQL dialect] ▸, Visual Basic ▸, XAML ▸, XML ▸, YAML ▸; public documentation for the groups: OPTIONS-034 |
   | 6 | Debugging | same | public documentation: General, Symbols, .NET/C++ Hot Reload |
   | 7 | [debugging .NET programs in the Linux system inside Windows] | Linux Debugging | none known |
   | 8 | [signing in to a cloud service] | Cloud Sign-In | none known |
@@ -130,24 +138,39 @@ choice of this project).
   | 22 | Windows Forms Designer | same | public documentation: General |
   | 23 | XAML Designer | same | none known |
 
-  A name in square brackets stands for one with a product name that Rustide must not use (AGENTS.md rule 19); the third
-  column is what Rustide shows (decision, open question 2). Two further captured sections come from installed extensions
-  and are left out. The sections after Debugging are in the order of their names, extensions included (capture); Rustide
-  keeps the captured places for its own names (decision).
+  A name in square brackets stands for one with a product name that Rustide must not use (AGENTS.md rule 19). For
+  sections, the third column is what Rustide shows. For pages it is: "Cloud Functions" for the serverless functions,
+  "Reference Hints" for the notes above the code, "Database Server Tools" for the database editor, as for section 16,
+  and "SQL" for the dialect (decision, open questions 2 and 6). Names of languages, file types and frameworks stay as
+  they are, because they say what the page is about (decision).
 
-  Sources for the pages: projects-and-solutions-options-dialog-box, configure-build-run-options,
-  options-text-editor-general, options-text-editor-advanced, options-text-editor-all-languages,
+  What installed extensions added is left out: two sections, and two languages in Text Editor. The sections after
+  Debugging are in the order of their names, extensions included, and so are the languages after All Languages
+  (capture). Rustide keeps the captured places for its own names (decision).
+
+  Sources for the pages that were not captured: options-text-editor-all-languages,
   options-text-editor-all-languages-tabs, options-text-editor-csharp-advanced, options-text-editor-csharp-intellisense,
-  reference/options-text-editor-csharp-formatting and configure-windows-forms-designer-options under
-  https://learn.microsoft.com/en-us/visualstudio/ide/; version-control/git-settings,
+  reference/options-text-editor-csharp-formatting, create-portable-custom-editor-options and
+  configure-windows-forms-designer-options under https://learn.microsoft.com/en-us/visualstudio/ide/;
+  version-control/git-settings,
   debugger/general-debugging-options-dialog-box, debugger/hot-reload, containers/container-tools-configure and
-  test/test-explorer-faq under https://learn.microsoft.com/en-us/visualstudio/; and
+  test/test-explorer-faq under https://learn.microsoft.com/en-us/visualstudio/;
+  https://learn.microsoft.com/en-us/aspnet/core/test/http-files; and
   https://learn.microsoft.com/en-us/nuget/consume-packages/nuget-visual-studio-options. They name the pages, not their
   order in the tree, and may leave some out.
+
+- **OPTIONS-034** (stage 1) — **Pages inside the groups of Text Editor** that the public documentation names, order not
+  seen: All Languages has General and Tabs; C# has Tabs, Advanced, a page for the completion list and the group Code
+  Style with General, Naming and the group Formatting, which has Indentation, New Lines, Spacing and Wrapping; Rest, for
+  files with HTTP requests, has Advanced. The tree lists these. A group of the table without a known page is listed
+  without a chevron until its pages are known (OPTIONS-031).
+- **OPTIONS-035** (stage 1) — **Languages.** An entry of a language belongs to the feature that brings the language. A
+  language that Rustide gets and the table does not have, such as Rust or C++, is sorted in by name after All Languages
+  (capture for the order; decision).
 - **OPTIONS-031** (stage 1) — **Marked in red.** A page on which nothing works yet has its name in the not-implemented
   red (THEMEDARK-108), and so has a section or group in which no page works; the chevron takes the red too (operator;
-  AGENTS.md rule 30, as NOTDONE-002). The pages of the table are in the tree in the same way. A section without a known
-  page has no chevron.
+  AGENTS.md rule 30, as NOTDONE-002). The pages of the table are in the tree in the same way. A section or group
+  without a known page has no chevron.
 - **OPTIONS-032** (stage 1) — **Selecting a red entry** shows its name as a heading and one sentence: "These settings
   are not available in Rustide yet." There are no controls, not even disabled ones (decision). A red section shows this
   for itself, not for its first page.
@@ -158,18 +181,21 @@ choice of this project).
 ### Page contents
 
 - **OPTIONS-040** (stage 1) — **All pages are drawn the same way** by the window, from what the feature hands over
-  (OPTIONS-070). A page is a column of groups; a group has a heading in a thin frame around its settings, or neither
-  (capture: the group "Visual Experience" and settings without a group below it). Controls and texts are the window's,
-  so no feature draws its own (AGENTS.md rule 58; decision).
-- **OPTIONS-041** (stages 1 and 2) — **The kinds of controls.** The captures show the first five:
+  (OPTIONS-070). A page is a column of settings and groups. A group is a thin frame around its settings, with a heading
+  in its top line or without one, and can hold further groups (capture: "Sticky scroll" inside "Settings"). Settings
+  outside any group stand above, between or below the frames (capture). Where the product sets a heading with a line
+  beside it instead of a frame (capture, Source Control), Rustide uses the frame, so that all pages look alike
+  (decision). Controls and texts are the window's, so no feature draws its own (AGENTS.md rule 58; decision).
+- **OPTIONS-041** (stages 1 and 2) — **The kinds of controls.** The captures show the first six:
 
   | Kind | Stage | Look and behavior |
   |---|---|---|
   | Check box | 1 | box at the left, label at its right (capture). A click on the box or the label switches it, and so does Space while it has the focus (inferred). It never opens a window (public documentation) |
   | Dependent setting | 1 | indented below the one it depends on, and disabled, label included, while that one does not allow it; its value still shows (capture) |
+  | Check box as a heading | 1 | a check box in the top line of a frame, in the heading's place; the settings in the frame depend on it (capture: "Track changes" with its tracking mode; that they are disabled while it is off is inferred) |
   | Text | 1 | one or more lines of information that cannot be changed (capture) |
-  | Choice from a list | 2 | label at the left, a drop-down box at the right (capture), wide enough for its longest entry (public documentation) |
-  | Number | 2 | label at the left, a narrow box at the right with the digits right-aligned (capture) |
+  | Choice from a list | 2 | label at the left, a drop-down box at the right, or label above and the box below it (capture); wide enough for its longest entry (public documentation), also where the captured one is as wide as the page (decision) |
+  | Number | 2 | label at the left, a narrow box at the right (capture); the digits right-aligned (capture on one page; on another they are left-aligned, and Rustide has one kind, decision) |
   | Text box | 2 | label at the left or above, a box for one line; for a folder or file with a "Browse..." button that opens the operating system's picker (public documentation) |
   | Button | 1 | changes settings of its page or opens a question; what it changes waits for OK like any other change (decision) |
   | Link | 1 | opens something to read, such as a part of the manual (public documentation) |
@@ -212,10 +238,11 @@ choice of this project).
 
 ### Search
 
-- **OPTIONS-060** (stages 1 and 2) — **The search box** reads "Search Options (Ctrl+E)" while it is empty and has a
-  magnifier at its right end (capture). Ctrl+E focuses it and selects its text (capture for the key, the rest inferred).
-  It does so only in this window; the chords that begin with Ctrl+E in the main window are not affected. In stage 1 the
-  box is shown with its placeholder in the red and takes no input (NOTDONE-004).
+- **OPTIONS-060** (stages 1 and 2) — **The search box** reads "Search Options (Ctrl+E)" while it is empty and does not
+  have the focus, and has a magnifier at its right end (capture). With the focus the text is gone and the box has
+  another border (capture; SESEARCH-007). Ctrl+E focuses it and selects its text (capture for the key, the rest
+  inferred). It does so only in this window; the chords that begin with Ctrl+E in the main window are not affected. In
+  stage 1 the box is shown with its placeholder in the red and takes no input (NOTDONE-004).
 - **OPTIONS-061** (stage 2) — **What it finds.** Typing narrows the tree to the pages that match and the sections they
   are in, all expanded (public documentation for searching both the tree and the pages; that the tree is narrowed is
   inferred). A page matches when every typed word is found, regardless of case, in its name, the names above it, the
@@ -238,6 +265,9 @@ choice of this project).
   as everywhere in the window except in the search box, in an open list and on another focused button or link
   (decision).
 - **OPTIONS-067** (stage 1) — The focused control has a visible outline (THEMEDARK-245; decision).
+- **OPTIONS-068** (stage 2) — **Letters.** Labels can have an underlined letter (capture: on the pages of Projects and
+  Solutions and of Source Control, not on those of Environment and Text Editor). Alt with the letter moves the focus to
+  the control and switches a check box (inferred, as BUILDBASE-012). The underlines show while Alt is held (decision).
 
 ### What a feature hands over
 
@@ -258,7 +288,8 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   id, it fills the entry in, which keeps its place. Two pages with contents under one id are an error at start-up, which
   a test finds.
 - **OPTIONS-072** (stage 1) — **Order.** Entries stand in the order of their places. A section that names no place, such
-  as one of an extension, is sorted in by name after Debugging (capture, OPTIONS-030).
+  as one of an extension, is sorted in by name after Debugging, and a language after All Languages (capture,
+  OPTIONS-030).
 - **OPTIONS-073** (stage 1) — **Removing a feature** removes its settings from the window. An entry that OPTIONS-030
   announces stays and is red again.
 - **OPTIONS-074** (stage 2) — Choices that take time to find, such as the installed fonts, may arrive later: the control
@@ -272,19 +303,22 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
 
 ### Settings that exist today
 
-- **OPTIONS-078** (stage 1) — **Projects and Solutions > General** has the group "Solution Explorer" with the check box
-  "Search within external items", the setting of SESEARCH-017. It is the one setting that works already; changing it
-  here and in the search box's list is the same (decision; the captures show it only in that list).
+- **OPTIONS-078** (stage 1) — **Projects and Solutions > General** has the check box "Search within external items", the
+  setting of SESEARCH-017, outside any group. It is the one setting that works already; changing it here and in the
+  search box's list is the same. The captured page does not have it, only other check boxes about Solution Explorer, in
+  a list without a heading; it is the page where a user looks for it (decision). When the page gets its spec, it goes to
+  the end of that list.
 - **OPTIONS-079** (stage 3) — **Other choices that Rustide remembers** get a place when the page named here is
   specified. Until then they are not in the window (decision):
 
-  | Choice | Spec | Proposed page |
+  | Choice | Spec | Page |
   |---|---|---|
-  | Completion mode or suggestion mode | COMPLETION-080 | Text Editor > C#, the page for the completion list |
-  | Tabs in several rows | DOCWELL-034 | Environment > Tabs and Windows |
-  | Force push allowed | GITREMOTE-043 | Source Control > Git Global Settings |
-  | Commit All includes new files; ask before staging or committing unsaved files; check the server for new commits | the Git specs | Source Control > Git Global Settings |
-  | Light or dark tooltips | GITBASE-064 | Environment > General |
+  | Completion mode or suggestion mode | COMPLETION-080 | Text Editor > C#, the page for the completion list (decision) |
+  | Tabs in several rows | DOCWELL-034 | Environment > Tabs and Windows (decision) |
+  | Force push allowed | GITREMOTE-043 | Source Control > Git Global Settings (public documentation) |
+  | Commit All includes new files; ask before staging or committing unsaved files; check the server for new commits | the Git specs | Source Control > Git Global Settings (decision) |
+  | Show the Output window when a build starts; show the Error List when a build fails. Both are on and cannot be changed yet | BUILD-050, BUILD-051 | Projects and Solutions > General (capture) |
+  | Light or dark tooltips | GITBASE-064 | Environment > General (decision) |
 
   Choices made with a button of their own window, such as the severities of the Error List (ERRORLIST-012) and word wrap
   in Output (OUTPUT-033), are not repeated here.
@@ -333,21 +367,24 @@ From the captures, in image pixels at what is likely 100% display scaling. Color
 
 | Item | Value | How measured |
 |---|---|---|
-| Captured window, without its border | 1069 × 537 px, of which the title bar is 30 px | pixel row and column |
+| Captured window, without its border | 1069 × 537 and 1057 × 731 px, of which the title bar is 30 px | pixel row and column |
 | Search box | 242 × 21 px, 7 px from the left edge, 8 px below the title bar | pixel row and column |
-| Tree | 242 px wide; 5 px below the search box; 413 and 481 px tall in the two captures | pixel row and column |
+| Tree | 242 px wide in all captures; 5 px below the search box; 413, 481 and 607 px tall | pixel row and column |
 | Space below the tree | 21 px to the top of the buttons | pixel column |
-| Tree row | 18 px; names of sections 26 px and names of pages 45 px from the tree's left edge | row pitch, glyph extents |
-| Scroll bar of the tree | 17 px wide, inside the border | pixel row |
-| Page area | 20 px right of the tree, 15 px from the window's right edge | frame lines |
-| Group frame | 1 px line; the heading stands in its top line, 8 px from the left | pixel row and column |
-| Check box | 13 × 13 px, label 6 px after it, rows 19 px apart; dependent ones 20 px further in | pixel column and row |
-| Drop-down box | 21 px tall; 140 and 210 px wide for different contents | pixel row and column |
-| Number box | 30 × 21 px, 25 px apart | pixel row and column |
+| Tree row | 18 px; names of sections 26 px, names of pages and groups in them 45 px from the tree's left edge; each level 19 px | row pitch, glyph extents |
+| Selected row | 18 px tall; starts 2 px inside the tree's left edge and ends at the scroll bar, or without one at the right edge | pixel row and column |
+| Scroll bar of the tree | 17 px wide, inside the border; not there when all rows fit | pixel row |
+| Page area | 18 to 20 px right of the tree, 15 px from the window's right edge | frame lines |
+| Scroll bar of a page | 17 px wide, 14 px from the window's right edge | pixel row and column |
+| Group frame | 1 px line; the heading stands in its top line, 8 px from the left; a frame inside another is 6 px further in on both sides | pixel row and column |
+| Check box | 13 × 13 px, label 6 px after it; rows 18, 19 and 21 px apart on three pages; dependent ones 10 and 20 px further in on two pages | pixel column and row |
+| Drop-down box | 21 to 23 px tall; 92 to 210 px wide for different contents, and 636 px on the page with the label above | pixel row and column |
+| Number box | 30 × 21 px, 25 px apart; 56 px wide on another page | pixel row and column |
 | Buttons | 86 × 24 px, 9 px apart, 12 px from the right and 15 px from the bottom edge | pixel row and column |
 
-Rustide uses 12 px of space to all edges of the window, as the public layout guidelines say for dialogs, and the
-measured sizes otherwise (decision).
+Rustide uses 12 px of space to all edges of the window, as the public layout guidelines say for dialogs, and one set of
+sizes for all pages: check box rows 19 px apart, dependent settings 20 px further in, drop-down boxes 21 px tall, and
+the measured sizes otherwise (decision).
 
 ## Edge cases
 
@@ -368,8 +405,11 @@ measured sizes otherwise (decision).
 
 ## Open questions
 
-1. Please capture the options with each section expanded, beginning with Text Editor, Projects and Solutions and Source
-   Control. Default until then: the tree lists the pages that the public documentation names.
+1. *Partly answered (capture, 2026-12-18):* Text Editor, Projects and Solutions, and Source Control are in OPTIONS-030.
+   Still missing, in this order: the group C# in Text Editor with Code Style and Formatting expanded; All Languages, and
+   one other language; Git Repository Settings; Debugging; NuGet Package Manager; Test; the groups Service Dependencies
+   and Web Package Management; and the remaining sections. Default until then: the tree lists the pages that the public
+   documentation names.
 2. Five sections have product names in their names. May Rustide call them "Linux Debugging", "Cloud Sign-In", "Code
    Hosting", "Coding Suggestions" and "Database Server Tools"? Default: yes, and they are listed like all others. The
    names then go into `docs/feature-names.md`.
@@ -379,3 +419,6 @@ measured sizes otherwise (decision).
    a restart? Default: the last page, until Rustide is closed.
 5. Please type a word into the search box of the options, such as "tab", and capture the window. Default: the tree shows
    only the pages that match.
+6. Four entries inside the captured sections have product names in their names. May Rustide call them "Cloud Functions"
+   (Projects and Solutions), "Reference Hints", "Database Server Tools" and "SQL" (Text Editor)? Default: yes. The names
+   then go into `docs/feature-names.md`.
