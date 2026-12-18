@@ -13,7 +13,9 @@ mod editor_navigation;
 mod editor_painter;
 mod editor_pointer;
 mod editor_render;
+mod editor_undo;
 mod editor_view;
+mod focused_commands;
 mod language_support;
 mod text_editor;
 

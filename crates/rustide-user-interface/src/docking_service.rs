@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, tool_window_in_use::ToolWindowInUse,
+    ToolWindowSaving, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the edge it docks to when first shown.
@@ -304,6 +304,7 @@ impl DockingService {
     /// Asks for the focus to move to the tool window `id`; the user works in it from now on, with or without a window.
     fn request_focus(id: ToolWindowId, context: &mut Context<'_, Self>) {
         ToolWindowInUse::enter(context, id);
+        TextFieldInUse::leave(context);
         context.emit(DockingEvent::FocusRequested(id));
     }
 

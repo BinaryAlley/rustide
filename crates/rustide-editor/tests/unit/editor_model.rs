@@ -1,5 +1,7 @@
 //! Unit tests for [`EditorModel`].
 
+use std::fmt::Debug;
+
 use proptest::prelude::*;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit, TextError, TextVersion};
@@ -1138,6 +1140,42 @@ proptest! {
         prop_assert_eq!(text_of(&editor), edited);
         let snapshot = editor.snapshot();
         prop_assert!(editor.outlining().regions().iter().all(|region| region.is_valid_in(&snapshot)));
+    }
+
+    /// Covers UNDOREDO-035 and UNDOREDO-036.
+    #[test]
+    fn undo_steps_and_redo_steps_when_taken_at_once_should_leave_what_one_by_one_leaves(
+        text in "[a-c {}\n]{0,30}",
+        actions in session_actions(),
+        undone_thousandths in 0_usize..=1000,
+        redone_thousandths in 0_usize..=1000,
+    ) {
+        // Arrange
+        let mut at_once = edited(&text, &actions).expect("every action applies");
+        let mut one_by_one = edited(&text, &actions).expect("every action applies");
+        let undone = at_once.undo_step_count() * undone_thousandths / 1000;
+
+        // Act
+        let did_undo = at_once.undo_steps(undone).expect("undo applies");
+        for _ in 0..undone {
+            one_by_one.undo().expect("undo applies");
+        }
+        let after_undo = (whole_state_of(&at_once), whole_state_of(&one_by_one));
+        let redone = at_once.redo_step_count() * redone_thousandths / 1000;
+        let did_redo = at_once.redo_steps(redone).expect("redo applies");
+        for _ in 0..redone {
+            one_by_one.redo().expect("redo applies");
+        }
+        let after_redo = (whole_state_of(&at_once), whole_state_of(&one_by_one));
+        for editor in [&mut at_once, &mut one_by_one] {
+            editor.insert_text("z").expect("the edit applies");
+        }
+
+        // Assert
+        prop_assert_eq!((did_undo, did_redo), (undone > 0, redone > 0));
+        prop_assert_eq!(after_undo.0, after_undo.1);
+        prop_assert_eq!(after_redo.0, after_redo.1);
+        prop_assert_eq!(whole_state_of(&at_once), whole_state_of(&one_by_one), "a new edit after it does the same too");
     }
 }
 
@@ -2281,4 +2319,185 @@ fn insert_newline_when_only_one_of_two_carets_is_between_braces_should_lay_out_i
     assert_eq!((text_of(&editor), carets_of(&editor)), ("a\nb\nx\n{\n\n}".to_owned(), vec![(2, 2), (8, 8)]));
     editor.undo().expect("the undo applies");
     assert_eq!(text_of(&editor), "a\nb\nx {\n}", "the first undo takes back only the block's layout");
+}
+
+/// Returns the names of every step `editor` can undo and redo, each list starting with the step that comes first.
+fn step_names_of(editor: &EditorModel) -> (Vec<&'static str>, Vec<&'static str>) {
+    (editor.undo_step_names(0..editor.undo_step_count()), editor.redo_step_names(0..editor.redo_step_count()))
+}
+
+/// Returns everything undoing and redoing changes: the text, the selections, how many columns past their line's end they stand, the steps that are left and
+/// whether the document counts as changed.
+fn whole_state_of(editor: &EditorModel) -> impl PartialEq + Debug + use<> {
+    (text_of(editor), editor.selections().clone(), virtual_heads_of(editor), step_names_of(editor), editor.is_modified())
+}
+
+/// A step of an editing session with several carets.
+#[derive(Debug, Clone)]
+enum SessionAction {
+    /// Edits the text.
+    Edit(Action),
+    /// Puts a caret at each of these fractions of the text, in thousandths, the last one primary.
+    PlaceCarets(Vec<usize>),
+    /// Undoes one step.
+    Undo,
+    /// Redoes one step.
+    Redo,
+    /// Saves the document.
+    Save,
+}
+
+/// Returns the actions of an editing session, most of them edits.
+fn session_actions() -> impl Strategy<Value = Vec<SessionAction>> {
+    let edit = prop_oneof![
+        prop::char::range('a', 'f').prop_map(Action::Type),
+        Just(Action::Type('(')),
+        Just(Action::Type('}')),
+        Just(Action::Newline),
+        Just(Action::Backspace),
+        Just(Action::DeleteWord),
+        Just(Action::Indent),
+        Just(Action::Outdent),
+        Just(Action::Cut),
+    ];
+    let action = prop_oneof![
+        8 => edit.prop_map(SessionAction::Edit),
+        3 => prop::collection::vec(0_usize..=1000, 1..4).prop_map(SessionAction::PlaceCarets),
+        2 => Just(SessionAction::Undo),
+        1 => Just(SessionAction::Redo),
+        1 => Just(SessionAction::Save),
+    ];
+    prop::collection::vec(action, 0..40)
+}
+
+/// Returns a model of `text`, which closes parentheses, after `actions`.
+fn edited(text: &str, actions: &[SessionAction]) -> Result<EditorModel, crate::EditorError> {
+    let mut editor = outlined(text);
+    editor.set_bracket_pairs(&[BracketPair { open: '(', close: ')' }]);
+    for action in actions {
+        match action {
+            SessionAction::Edit(edit) => apply(&mut editor, edit)?,
+            SessionAction::PlaceCarets(thousandths) => {
+                let length = editor.snapshot().length().get();
+                let carets = thousandths.iter().map(|fraction| caret(length * fraction / 1000));
+                editor.set_selections(&Selections::from_selections(carets, thousandths.len().saturating_sub(1)));
+            }
+            SessionAction::Undo => {
+                editor.undo()?;
+            }
+            SessionAction::Redo => {
+                editor.redo()?;
+            }
+            SessionAction::Save => editor.mark_saved(),
+        }
+    }
+    Ok(editor)
+}
+
+/// Covers UNDOREDO-020 and UNDOREDO-035: the undone steps become the steps to redo, the last one undone first.
+#[test]
+fn undo_steps_and_redo_steps_when_several_are_taken_should_move_them_to_the_other_list() {
+    // Arrange
+    let mut editor = model("text");
+    editor.insert_text("a").expect("the edit applies");
+    editor.insert_newline().expect("the edit applies");
+    editor.delete_backward().expect("the edit applies");
+    let at_first = step_names_of(&editor);
+
+    // Act
+    let undone = editor.undo_steps(2);
+    let after_undo = (text_of(&editor), step_names_of(&editor));
+    let redone = editor.redo_steps(2);
+
+    // Assert
+    assert_eq!(at_first, (vec!["Delete", "New Line", "Typing"], vec![]));
+    assert_eq!(undone, Ok(true));
+    assert_eq!(after_undo, ("atext".to_owned(), (vec!["Typing"], vec!["New Line", "Delete"])));
+    assert_eq!(redone, Ok(true));
+    assert_eq!((text_of(&editor), step_names_of(&editor)), ("atext".to_owned(), at_first));
+}
+
+/// Covers UNDOREDO-062: more steps than there are is refused, not cut down to what is there.
+#[test]
+fn undo_steps_and_redo_steps_when_there_are_not_that_many_should_change_nothing() {
+    // Arrange
+    let mut editor = model("text");
+    for text in ["a", "\n", "b"] {
+        editor.insert_text(text).expect("the edit applies");
+    }
+    editor.undo().expect("the undo applies");
+    let before = whole_state_of(&editor);
+    let (undo_count, redo_count) = (editor.undo_step_count(), editor.redo_step_count());
+
+    for (case, count) in [("none", 0), ("one too many", 1), ("far too many", usize::MAX)] {
+        // Act
+        let undone = editor.undo_steps(if count == 1 { undo_count + 1 } else { count });
+        let redone = editor.redo_steps(if count == 1 { redo_count + 1 } else { count });
+
+        // Assert
+        assert_eq!((undone, redone), (Ok(false), Ok(false)), "case: {case}");
+        assert_eq!(whole_state_of(&editor), before, "case: {case}");
+    }
+}
+
+/// Covers UNDOREDO-026: a list that shows a few rows asks for those alone.
+#[test]
+fn step_names_when_a_range_is_given_should_return_the_names_at_those_positions() {
+    // Arrange
+    let mut editor = model("");
+    editor.insert_text("a").expect("the edit applies");
+    editor.insert_newline().expect("the edit applies");
+    editor.indent().expect("the edit applies");
+    editor.delete_backward().expect("the edit applies");
+    let cases = [(0..1, vec!["Delete"]), (1..3, vec!["Indent", "New Line"]), (3..9, vec!["Typing"]), (4..9, vec![]), (2..2, vec![])];
+
+    for (range, expected) in cases {
+        // Act
+        let names = editor.undo_step_names(range.clone());
+
+        // Assert
+        assert_eq!(names, expected, "case: {range:?}");
+    }
+}
+
+/// Covers UNDOREDO-038: when a new edit throws the saved point away, the document stays changed although its text is the saved one again.
+#[test]
+fn undo_steps_when_the_saved_point_was_thrown_away_should_stay_modified_until_saved() {
+    // Arrange
+    let mut editor = model("");
+    editor.insert_text("a").expect("the edit applies");
+    editor.mark_saved();
+    editor.undo().expect("the undo applies");
+    editor.insert_text("a").expect("the edit applies");
+    let same_text = (text_of(&editor), editor.is_modified());
+
+    // Act
+    editor.undo_steps(1).expect("the undo applies");
+    let at_start = editor.is_modified();
+    editor.redo_steps(1).expect("the redo applies");
+    let redone = editor.is_modified();
+    editor.mark_saved();
+
+    // Assert
+    assert_eq!(same_text, ("a".to_owned(), true));
+    assert_eq!((at_start, redone, editor.is_modified()), (true, true, false));
+}
+
+/// Covers UNDOREDO-017: nothing is dropped from a long history.
+#[test]
+fn undo_steps_when_there_are_thousands_of_steps_should_reach_the_first_one() {
+    // Arrange
+    let mut editor = model("start");
+    for _ in 0..20_000 {
+        editor.set_selection(caret(0));
+        editor.insert_text("a").expect("the edit applies");
+    }
+    let count = editor.undo_step_count();
+
+    // Act
+    let undone = editor.undo_steps(count);
+
+    // Assert
+    assert_eq!((count, undone), (20_000, Ok(true)));
+    assert_eq!((text_of(&editor).as_str(), editor.undo_step_count(), editor.redo_step_count()), ("start", 0, 20_000));
 }

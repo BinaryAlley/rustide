@@ -94,6 +94,7 @@ impl Render for MenuStrip {
             let (fill, border, text) = (to_color(colors.highlight_fill), to_color(colors.highlight_border), to_color(highlighted_text));
             let mut item = div()
                 .id(ElementId::Name(format!("menu-strip-{}", menu.label).into()))
+                .debug_selector(|| format!("menu-strip-{}", menu.label))
                 .h(px(metrics.menu_item_highlight_height.get()))
                 .w(px(width))
                 .flex()

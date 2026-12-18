@@ -1,7 +1,8 @@
 //! Unit tests for [`ClassificationMap`].
 
-use std::borrow::Cow;
+use std::{borrow::Cow, slice};
 
+use proptest::{collection, prelude::*};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
@@ -351,4 +352,55 @@ fn apply_edits_when_several_edits_are_made_at_once_should_move_each_span_with_it
     // Assert
     assert_eq!(after.to_text(), "// x\nint a;\nint long b;\nint;");
     assert_eq!(lines_of(&map, &after), [vec![], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
+}
+
+/// Returns the classification's name at each byte of `snapshot`, however its spans are cut.
+fn classified_bytes(map: &ClassificationMap, snapshot: &TextSnapshot) -> Vec<Vec<Option<&'static str>>> {
+    lines_of(map, snapshot)
+        .into_iter()
+        .enumerate()
+        .map(|(line, spans)| {
+            let length = snapshot.line_text(LineIndex::new(line)).map_or(0, |text| text.len());
+            (0..length).map(|byte| spans.iter().find(|(start, end, _)| (*start..*end).contains(&byte)).map(|(_, _, name)| *name)).collect()
+        })
+        .collect()
+}
+
+proptest! {
+    /// Covers UNDOREDO-035: many edits made at once color the text as they do one after the other.
+    #[test]
+    fn apply_edits_when_many_edits_are_made_at_once_should_leave_what_one_by_one_leaves(
+        text in "[ab \n]{0,60}",
+        edits in collection::vec((0_usize..=60, 0_usize..=60, "[xy\n]{0,4}"), 0..8),
+    ) {
+        // Arrange
+        let mut buffer = TextBuffer::new(&text);
+        let before = buffer.snapshot();
+        let words = text.split_inclusive(|character: char| character != 'a').scan(0, |start, word| {
+            let range = ByteOffset::new(*start)..ByteOffset::new(*start + word.trim_end_matches(|character: char| character != 'a').len());
+            *start += word.len();
+            Some(ClassifiedSpan { range, classification: VARIABLE })
+        });
+        let spans = words.filter(|span| span.range.start < span.range.end).collect();
+        let mut at_once = ClassificationMap::default();
+        at_once.apply_update(&ClassificationUpdate { range: ByteOffset::new(0)..before.length(), spans }, &before);
+        let mut one_by_one = at_once.clone();
+        let mut ends: Vec<ByteOffset> = edits.iter().flat_map(|(start, end, _)| [*start, *end]).map(|end| ByteOffset::new(end.min(text.len()))).collect();
+        ends.sort_unstable();
+        let edits: Vec<TextEdit> =
+            ends.as_chunks::<2>().0.iter().zip(&edits).map(|([start, end], (_, _, new_text))| TextEdit::new(*start..*end, new_text.clone())).collect();
+        let mut single_buffer = TextBuffer::new(&text);
+
+        // Act
+        let after = buffer.apply(&edits).expect("the edits are valid");
+        at_once.apply_edits(&edits, &before, &after);
+        for edit in edits.iter().rev() {
+            let single_before = single_buffer.snapshot();
+            let single_after = single_buffer.apply(slice::from_ref(edit)).expect("the edit is valid");
+            one_by_one.apply_edits(slice::from_ref(edit), &single_before, &single_after);
+        }
+
+        // Assert
+        prop_assert_eq!(classified_bytes(&at_once, &after), classified_bytes(&one_by_one, &single_buffer.snapshot()));
+    }
 }

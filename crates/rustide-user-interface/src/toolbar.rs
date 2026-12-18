@@ -19,6 +19,9 @@ const DROP_DOWN_WIDTH: f32 = 8.0;
 /// The opacity of a disabled button's icon when it has no disabled icon of its own, as for a dimmed menu row's icon.
 pub(crate) const DISABLED_ICON_OPACITY: f32 = 0.35;
 
+/// The opacity of a disabled button's drop-down arrow, which turns the arrow's #D6D6D6 on the toolbar into #5C5C5C (THEMEDARK-141).
+const DISABLED_ARROW_OPACITY: f32 = 1.0 / 3.0;
+
 /// Where a toolbar button records the bounds it was drawn at, so that the list its drop-down part opens can hang from it
 /// (MAINWIN-041) and its tooltip opens below it (MAINWIN-042).
 pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
@@ -201,7 +204,7 @@ impl ToolbarButton {
             div().relative().flex().w_full().items_center().justify_center().overflow_hidden().child(icon("dropdown-arrow", window).opacity(if is_enabled {
                 1.0
             } else {
-                DISABLED_ICON_OPACITY
+                DISABLED_ARROW_OPACITY
             }));
         let mut part = div()
             .id(ElementId::Name(format!("{command}-drop-down").into()))

@@ -4,12 +4,12 @@ use std::{fmt, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, Styled as _, StyledText, UniformListScrollHandle, Window, div,
-    point, px, transparent_black, uniform_list,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, Styled as _, StyledText, UniformListScrollHandle, Window, div, px,
+    transparent_black, uniform_list,
 };
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, RowExpansion, TreeRow, icon, to_color};
+use crate::{ActiveTheme, RowExpansion, TreeRow, icon, list_scroll_bar::ListScrollBar, to_color};
 
 /// The space left of the chevron slot of a row at depth 0.
 const ROW_LEFT: f32 = 2.0;
@@ -22,15 +22,6 @@ const STATUS_SLOT: f32 = 6.0;
 
 /// The space between the icon and the text.
 const ICON_TEXT_GAP: f32 = 6.0;
-
-/// The width of the vertical scroll bar.
-const SCROLL_BAR_WIDTH: f32 = 17.0;
-
-/// The width of the scroll bar's thumb.
-const THUMB_WIDTH: f32 = 9.0;
-
-/// The shortest the thumb gets.
-const MINIMUM_THUMB: f32 = 20.0;
 
 /// What a tree view tells its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,8 +85,8 @@ pub struct TreeView {
     focus_handle: Option<FocusHandle>,
     /// The list's scroll position.
     scroll: UniformListScrollHandle,
-    /// While the thumb is dragged: the pointer's y position and the scroll offset when the drag started.
-    thumb_drag: Option<(Pixels, Pixels)>,
+    /// The list's scroll bar.
+    scroll_bar: ListScrollBar,
 }
 
 impl EventEmitter<TreeViewEvent> for TreeView {}
@@ -115,7 +106,7 @@ impl TreeView {
             context_row: None,
             focus_handle: None,
             scroll: UniformListScrollHandle::new(),
-            thumb_drag: None,
+            scroll_bar: ListScrollBar::default(),
         }
     }
 
@@ -228,58 +219,6 @@ impl TreeView {
         }
         element.into_any_element()
     }
-
-    /// Returns the scroll bar, or `None` when every row fits.
-    fn render_scroll_bar(&self, theme: &Theme, context: &Context<'_, Self>) -> Option<AnyElement> {
-        let state = self.scroll.0.borrow();
-        let handle = &state.base_handle;
-        let maximum = f32::from(handle.max_offset().y);
-        let viewport = f32::from(handle.bounds().size.height);
-        if maximum <= 0.0 || viewport <= 0.0 {
-            return None;
-        }
-        let offset = -f32::from(handle.offset().y);
-        let thumb_length = (viewport * viewport / (viewport + maximum)).max(MINIMUM_THUMB).min(viewport);
-        let thumb_top = (offset / maximum).clamp(0.0, 1.0) * (viewport - thumb_length);
-        let thumb = div()
-            .id("thumb")
-            .absolute()
-            .top(px(thumb_top))
-            .left(px((SCROLL_BAR_WIDTH - THUMB_WIDTH) / 2.0))
-            .w(px(THUMB_WIDTH))
-            .h(px(thumb_length))
-            .bg(to_color(theme.colors.scroll_bar_thumb))
-            .on_mouse_down(
-                MouseButton::Left,
-                context.listener(|this, event: &MouseDownEvent, _, context| {
-                    context.stop_propagation();
-                    this.thumb_drag = Some((event.position.y, this.scroll.0.borrow().base_handle.offset().y));
-                }),
-            );
-        Some(div().absolute().top_0().right_0().w(px(SCROLL_BAR_WIDTH)).h_full().bg(to_color(theme.colors.scroll_bar_track)).child(thumb).into_any_element())
-    }
-
-    /// Moves the list while the thumb is dragged.
-    fn drag_thumb(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) {
-        let Some((start_y, start_offset)) = self.thumb_drag else { return };
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.thumb_drag = None;
-            return;
-        }
-        let state = self.scroll.0.borrow();
-        let handle = &state.base_handle;
-        let maximum = f32::from(handle.max_offset().y);
-        let viewport = f32::from(handle.bounds().size.height);
-        let thumb_length = (viewport * viewport / (viewport + maximum)).max(MINIMUM_THUMB).min(viewport);
-        let travel = viewport - thumb_length;
-        if travel <= 0.0 {
-            return;
-        }
-        let moved = f32::from(event.position.y - start_y) * maximum / travel;
-        let offset = (f32::from(start_offset) - moved).clamp(-maximum, 0.0);
-        handle.set_offset(point(handle.offset().x, px(offset)));
-        context.notify();
-    }
 }
 
 impl Render for TreeView {
@@ -290,14 +229,15 @@ impl Render for TreeView {
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
         let marks = RowMarks { selected: self.selected, context_row: self.context_row, is_focused };
         let list_theme = theme.clone();
-        let scroll_bar = self.render_scroll_bar(&theme, context);
+        let scroll_bar = ListScrollBar::is_needed(&self.scroll)
+            .then(|| self.scroll_bar.render(&self.scroll, "tree-scroll-bar", |view: &mut Self| &mut view.scroll_bar, &theme, context));
         let list = uniform_list("tree-rows", self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
             range.zip(&rows).map(|(index, row)| Self::render_row(&entity, index, row, marks, &list_theme, list_window)).collect()
         })
         .track_scroll(&self.scroll)
         .size_full();
-        let list_area = div().size_full().pr(px(if scroll_bar.is_some() { SCROLL_BAR_WIDTH } else { 0.0 })).child(list);
+        let list_area = div().size_full().pr(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 })).child(list);
         div()
             .id("tree-view")
             .relative()
@@ -306,8 +246,6 @@ impl Render for TreeView {
             .text_color(to_color(theme.colors.text_primary))
             .child(list_area)
             .children(scroll_bar)
-            .on_mouse_move(context.listener(|this, event: &MouseMoveEvent, _, context| this.drag_thumb(event, context)))
-            .on_mouse_up(MouseButton::Left, context.listener(|this, _, _, _| this.thumb_drag = None))
     }
 }
 

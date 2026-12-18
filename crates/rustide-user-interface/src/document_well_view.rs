@@ -24,6 +24,7 @@ use crate::{
     tab_drag::{TabDrag, TabDragStep},
     tab_list_popup::{TabListEvent, TabListPopup},
     tab_strip_layout::{StripRoom, TabSlot, TabStripLayout},
+    text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_in_use::ToolWindowInUse,
 };
@@ -68,7 +69,10 @@ impl DocumentWellView {
     pub fn new(documents: Entity<DocumentWell>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
         let subscriptions = vec![
-            context.on_focus_in(&focus_handle, window, |_, _, context| ToolWindowInUse::leave(context)),
+            context.on_focus_in(&focus_handle, window, |_, window, context| {
+                ToolWindowInUse::leave(context);
+                TextFieldInUse::follow_focus(window, context);
+            }),
             context.observe_in(&documents, window, |this, _, window, context| {
                 this.sync_tab_list(window, context);
                 context.notify();

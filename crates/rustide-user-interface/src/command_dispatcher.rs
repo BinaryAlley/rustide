@@ -42,7 +42,9 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 /// [`CommandDispatcher::set_enablement`]. Every control that runs the command asks [`CommandDispatcher::is_enabled`] when
 /// it is drawn and draws itself disabled while the answer is no: menu rows are dimmed and toolbar buttons show their
 /// disabled glyph and ignore the pointer. Running a disabled command, from a key or a mouse button, does nothing and
-/// shows no message; only the outcome, which automation returns, says that it did not run (AGENTS.md rule 30).
+/// shows no message; only the outcome, which automation returns, says that it did not run (AGENTS.md rule 30). The
+/// enablement answers for such a control, which gives no arguments. A run with arguments says itself what to act on, such
+/// as the document an agent names by its path (UNDOREDO-061), so its handler decides whether that can be done.
 ///
 /// A command that is always enabled may have nothing to do all the same, such as Home while Solution Explorer shows the whole solution (SETOOL-020). A feature
 /// gives it a check with [`CommandDispatcher::set_run_check`]. Its controls are drawn as usual. Running it when the check says no ends as for a disabled
@@ -218,8 +220,9 @@ impl CommandDispatcher {
     }
 
     /// Runs the command `id` with `arguments`. A command that is not implemented, has no handler, or cannot run shows
-    /// a status bar message saying so, and the outcome says the same. A command that is disabled right now, or whose
-    /// check says that it has nothing to do, does nothing and shows no message; only its outcome says it did not run.
+    /// a status bar message saying so, and the outcome says the same. A command that is disabled right now and gets no
+    /// arguments, or whose check says that it has nothing to do, does nothing and shows no message; only its outcome says
+    /// it did not run. A run with arguments names what to act on, so whether that can be done is the handler's to say.
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
         let Some(command) = Self::command(app, id) else {
             tracing::warn!(%id, "a command that is not registered was run");
@@ -228,7 +231,7 @@ impl CommandDispatcher {
         let handler = app.try_global::<Self>().and_then(|dispatcher| dispatcher.handlers.get(&id).map(Rc::clone));
         let outcome = match handler.filter(|_| command.availability == CommandAvailability::Available) {
             Some(handler) => {
-                if let Err(message) = Self::check_can_run(app, &command) {
+                if let Err(message) = Self::check_can_run(app, &command, arguments) {
                     return CommandOutcome::Failed { message };
                 }
                 match command.check_arguments(arguments) {
@@ -245,11 +248,12 @@ impl CommandDispatcher {
         outcome
     }
 
-    /// Returns why running `command` does nothing right now, if it does not: it is disabled, or it has nothing to do.
-    fn check_can_run(app: &App, command: &Command) -> Result<(), String> {
+    /// Returns why running `command` with `arguments` does nothing right now, if it does not: it has nothing to do, or it is disabled and no argument names
+    /// something else to act on.
+    fn check_can_run(app: &App, command: &Command, arguments: &CommandArguments) -> Result<(), String> {
         let check = app.try_global::<Self>().and_then(|dispatcher| dispatcher.run_checks.get(&command.id).map(Rc::clone));
         check.map_or(Ok(()), |check| check(app))?;
-        if Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.label)) }
+        if !arguments.is_empty() || Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.label)) }
     }
 }
 

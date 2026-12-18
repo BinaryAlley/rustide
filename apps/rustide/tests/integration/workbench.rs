@@ -81,9 +81,11 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "shell.documents",
             "shell.menus",
             "shell.navigation-history",
+            "shell.redo-steps",
             "shell.save-prompt",
             "shell.status-bar",
             "shell.toolbar",
+            "shell.undo-steps",
             "solution-explorer.tree",
             "workspace.solution"
         ]

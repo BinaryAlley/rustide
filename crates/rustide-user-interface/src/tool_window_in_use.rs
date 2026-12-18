@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, fmt};
 
 use gpui::{App, Entity, Global, Subscription, Window};
 
-use crate::{DockingService, ToolWindowId};
+use crate::{DockingService, ToolWindowId, text_field_in_use::TextFieldInUse};
 
 /// The tool window the user works in, or none while they work in the active document.
 ///
@@ -38,11 +38,12 @@ impl ToolWindowInUse {
         Self::set(app, None);
     }
 
-    /// Records that the user no longer works in the tool window `id`, which was closed or hidden. Nothing changes when
+    /// Records that the user no longer works in the tool window `id`, or in a text field in it: it was closed or hidden. Nothing changes when
     /// they work elsewhere.
     pub(crate) fn leave_tool_window(app: &mut App, id: ToolWindowId) {
         if Self::current(app) == Some(id) {
             Self::leave(app);
+            TextFieldInUse::leave(app);
         }
     }
 
@@ -76,7 +77,13 @@ impl ToolWindowFocusWatch {
                 continue;
             }
             let Some(handle) = docking.read(app).tool_window(id).map(|registered| registered.entry.focus_handle().clone()) else { continue };
-            self.subscriptions.insert(id, window.on_focus_in(&handle, app, move |_, focus_app| ToolWindowInUse::enter(focus_app, id)));
+            self.subscriptions.insert(
+                id,
+                window.on_focus_in(&handle, app, move |focus_window, focus_app| {
+                    ToolWindowInUse::enter(focus_app, id);
+                    TextFieldInUse::follow_focus(focus_window, focus_app);
+                }),
+            );
         }
     }
 }

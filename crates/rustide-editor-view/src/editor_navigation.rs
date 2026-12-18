@@ -2,8 +2,8 @@
 //! and edits, and going back to a place.
 
 use gpui::Context;
-use rustide_editor::Selection;
-use rustide_text::TextPosition;
+use rustide_editor::{EditorModel, Selection};
+use rustide_text::{ByteOffset, TextPosition};
 use rustide_user_interface::NavigationService;
 
 use crate::EditorView;
@@ -41,18 +41,23 @@ impl EditorView {
             tracing::debug!(path = %self.file_path().display(), "a place in a document that is not open yet was not reached");
             return;
         };
-        let snapshot = model.snapshot();
-        let offset = snapshot.offset_of(position);
-        for _ in 0..=model.outlining().regions().len() {
-            let Some(hidden) = model.outlining().collapsed_range_containing(offset, &snapshot) else { break };
-            if !model.toggle_outlining_at_line(snapshot.line_of(hidden.start)) {
-                break;
-            }
-        }
+        let offset = model.snapshot().offset_of(position);
+        expand_regions_hiding(model, offset);
         model.set_selection(Selection::caret(offset));
         self.reveal_caret();
         self.follow_navigation(false, context);
         self.restart_caret_blink(context);
         context.notify();
+    }
+}
+
+/// Expands the collapsed regions of `model` that hide `offset`.
+pub(crate) fn expand_regions_hiding(model: &mut EditorModel, offset: ByteOffset) {
+    let snapshot = model.snapshot();
+    for _ in 0..=model.outlining().regions().len() {
+        let Some(hidden) = model.outlining().collapsed_range_containing(offset, &snapshot) else { break };
+        if !model.toggle_outlining_at_line(snapshot.line_of(hidden.start)) {
+            break;
+        }
     }
 }

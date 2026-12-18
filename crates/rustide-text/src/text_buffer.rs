@@ -56,12 +56,15 @@ impl TextBuffer {
             rope.try_insert(start, &edit.text).map_err(out_of_bounds)?;
         }
         let version = self.version().next();
+        let mut growth = 0_isize;
         let changes = edits
             .iter()
-            .map(|edit| Change {
-                start: edit.range.start.get(),
-                removed: edit.range.end.get().saturating_sub(edit.range.start.get()),
-                inserted: edit.text.len(),
+            .map(|edit| {
+                let start = edit.range.start.get();
+                let removed = edit.range.end.get().saturating_sub(start);
+                let change = Change { start, removed, inserted: edit.text.len(), new_start: start.saturating_add_signed(growth) };
+                growth = growth.saturating_add(to_signed(edit.text.len())).saturating_sub(to_signed(removed));
+                change
             })
             .collect();
         self.history.push(VersionChanges { version, changes });
@@ -88,9 +91,8 @@ impl TextBuffer {
         for version in self.history.iter().rev().take_while(|changes| changes.version > from) {
             let (Some(first), Some(last)) = (version.changes.first(), version.changes.last()) else { continue };
             has_changes = true;
-            let growth: isize = version.changes.iter().map(Change::growth).sum();
-            let last_growth_before = growth.saturating_sub(last.growth());
-            let last_new_end = last.start.saturating_add_signed(last_growth_before).saturating_add(last.inserted);
+            let last_new_end = last.new_start.saturating_add(last.inserted);
+            let growth = to_signed(last_new_end).saturating_sub(to_signed(last.end()));
             unchanged_prefix = unchanged_prefix.min(first.start);
             unchanged_suffix = unchanged_suffix.min(new_length.saturating_sub(last_new_end));
             new_length = new_length.saturating_add_signed(growth.saturating_neg());
@@ -115,7 +117,8 @@ impl TextBuffer {
         if from > self.version() {
             return Err(TextError::UnknownVersion { version: from, current: self.version() });
         }
-        let mapped = self.history.iter().filter(|changes| changes.version > from).fold(offset.get(), |position, changes| changes.map(position, bias));
+        let later = self.history.partition_point(|changes| changes.version <= from);
+        let mapped = self.history.iter().skip(later).fold(offset.get(), |position, changes| changes.map(position, bias));
         Ok(ByteOffset::new(mapped))
     }
 }
@@ -130,25 +133,18 @@ struct VersionChanges {
 }
 
 impl VersionChanges {
-    /// Returns where `position` in the text before these changes is after them.
+    /// Returns where `position` in the text before these changes is after them, in time logarithmic in their number.
     fn map(&self, position: usize, bias: Bias) -> usize {
-        let mut removed_before = 0_usize;
-        let mut inserted_before = 0_usize;
-        for change in &self.changes {
-            let change_end = change.start.saturating_add(change.removed);
-            if position < change.start || (position == change.start && change.removed == 0 && bias == Bias::Left) {
-                break;
-            }
-            if position >= change_end && !(position == change.start && change.removed == 0) {
-                removed_before = removed_before.saturating_add(change.removed);
-                inserted_before = inserted_before.saturating_add(change.inserted);
-                continue;
-            }
-            let shifted_start = change.start.saturating_sub(removed_before).saturating_add(inserted_before);
-            let is_after = bias == Bias::Right;
-            return if is_after { shifted_start.saturating_add(change.inserted) } else { shifted_start };
+        let is_insertion_here = |change: &Change| change.start == position && change.removed == 0;
+        let passed = self.changes.partition_point(|change| change.end() <= position && !is_insertion_here(change));
+        if let Some(change) = self.changes.get(passed).filter(|change| change.start <= position) {
+            return match bias {
+                Bias::Left => change.new_start,
+                Bias::Right => change.new_start.saturating_add(change.inserted),
+            };
         }
-        position.saturating_sub(removed_before).saturating_add(inserted_before)
+        let last_passed = passed.checked_sub(1).and_then(|index| self.changes.get(index));
+        last_passed.map_or(position, |change| change.new_start.saturating_add(change.inserted).saturating_add(position.saturating_sub(change.end())))
     }
 }
 
@@ -161,13 +157,20 @@ struct Change {
     removed: usize,
     /// How many bytes replaced them.
     inserted: usize,
+    /// Where what replaced them starts in the text after the version's changes.
+    new_start: usize,
 }
 
 impl Change {
-    /// Returns how many bytes longer the text became, negative when it became shorter.
-    fn growth(&self) -> isize {
-        isize::try_from(self.inserted).unwrap_or(isize::MAX).saturating_sub(isize::try_from(self.removed).unwrap_or(isize::MAX))
+    /// Returns where the replaced range ends.
+    const fn end(&self) -> usize {
+        self.start.saturating_add(self.removed)
     }
+}
+
+/// Returns `length` as a signed length, saturating.
+fn to_signed(length: usize) -> isize {
+    isize::try_from(length).unwrap_or(isize::MAX)
 }
 
 #[cfg(test)]

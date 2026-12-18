@@ -160,13 +160,17 @@ pub(crate) fn completion_commands() -> Vec<(Command, CompletionAction)> {
         .collect()
 }
 
-/// Registers every completion command with its handler.
+/// Registers every completion command with its handler. Those that work without an open list are enabled while the text editor shows the active document
+/// (MENUBAR-030).
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_completion_commands(app: &mut App) -> Result<(), CommandError> {
     for (command, action) in completion_commands() {
+        if command.shortcut_context == Some(KEY_CONTEXT) {
+            CommandDispatcher::set_enablement(app, command.id, Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok()));
+        }
         CommandDispatcher::register(app, command, Some(handler_for(action)))?;
     }
     Ok(())

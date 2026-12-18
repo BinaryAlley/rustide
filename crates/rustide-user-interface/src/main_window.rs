@@ -11,12 +11,12 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CommandDispatcher, DockArea, DockingService,
-    DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST,
-    NavigationService, RunCommandAction, SolutionService, StatusBarSide, StatusMessage, ToolbarItem, dot_grip, icon, menu_group::menus_with_groups,
-    new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService, shell_commands::EXIT,
-    status_bar_group::status_bar_items, to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList,
-    toolbar_separator,
+    ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
+    DockArea, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST,
+    NEW_PROJECT_LIST, NavigationService, REDO_LIST, RunCommandAction, SolutionService, StatusBarSide, StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection,
+    dot_grip, icon, menu_group::menus_with_groups, new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService,
+    shell_commands::EXIT, status_bar_group::status_bar_items, text_field_in_use::TextFieldInUse, to_color, tool_window_in_use::ToolWindowInUse,
+    toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup, undo_service::UndoService,
 };
 
 /// The window title when no solution is open.
@@ -66,6 +66,10 @@ pub struct MainWindow {
     history_list: ToolbarList,
     /// The list under New Project (FILECMD-011).
     new_project_list: ToolbarList,
+    /// The list under Undo (UNDOREDO-020).
+    undo_list: ToolbarList<UndoListPopup>,
+    /// The list under Redo (UNDOREDO-020).
+    redo_list: ToolbarList<UndoListPopup>,
     /// The main window's own focus, for when no tool window holds it.
     focus_handle: FocusHandle,
     /// The subscriptions that keep the window up to date.
@@ -107,7 +111,10 @@ impl MainWindow {
                 this.sync_new_project_list(window, context);
                 context.notify();
             }),
-            context.on_focus(&focus_handle, window, |_, _, context| ToolWindowInUse::leave(context)),
+            context.on_focus(&focus_handle, window, |_, window, context| {
+                ToolWindowInUse::leave(context);
+                TextFieldInUse::follow_focus(window, context);
+            }),
         ];
         if let Some(navigation) = NavigationService::global(context) {
             subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
@@ -118,6 +125,12 @@ impl MainWindow {
         if let Some(saving) = SaveService::global(context) {
             subscriptions.push(context.observe(&saving, |_, _, context| context.notify()));
         }
+        if let Some(undo) = UndoService::global(context) {
+            subscriptions.push(context.observe_in(&undo, window, |this, undo, window, context| {
+                this.sync_undo_lists(&undo, window, context);
+                context.notify();
+            }));
+        }
         window.set_window_title(PRODUCT_NAME);
         Self {
             menu_strip,
@@ -127,6 +140,8 @@ impl MainWindow {
             save_prompt_window: SavePromptWindow::Closed,
             history_list: ToolbarList::default(),
             new_project_list: ToolbarList::default(),
+            undo_list: ToolbarList::default(),
+            redo_list: ToolbarList::default(),
             focus_handle,
             _subscriptions: subscriptions,
         }
@@ -162,6 +177,17 @@ impl MainWindow {
         });
     }
 
+    /// Opens the list under Undo or Redo when `undo` says it is open, and closes it when it says it is closed (UNDOREDO-020, UNDOREDO-028).
+    fn sync_undo_lists(&mut self, undo: &Entity<UndoService>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let lists = [(UndoDirection::Undo, CLOSE_UNDO_LIST, &mut self.undo_list), (UndoDirection::Redo, CLOSE_REDO_LIST, &mut self.redo_list)];
+        for (direction, close_command, list) in lists {
+            let is_open = undo.read(context).is_list_open(direction);
+            list.sync(is_open, close_command, window, context, |origin, popup_window, popup_context| {
+                UndoListPopup::new(undo.clone(), direction, origin, popup_window, popup_context)
+            });
+        }
+    }
+
     /// Returns the toolbar row: the grip, then the main toolbar's buttons, those with a list recording where the list hangs
     /// from (MAINWIN-012, MAINWIN-039 to MAINWIN-044). A press on the row leaves the focus where it is, so a button acts on
     /// what the user is working in (FILECMD-005).
@@ -173,6 +199,8 @@ impl MainWindow {
                 ToolbarItem::Button(button) => match button.drop_down_command() {
                     Some(NAVIGATION_HISTORY_LIST) => button.recording_bounds(self.history_list.button()).into_any_element(),
                     Some(NEW_PROJECT_LIST) => button.recording_bounds(self.new_project_list.button()).into_any_element(),
+                    Some(UNDO_LIST) => button.recording_bounds(self.undo_list.button()).into_any_element(),
+                    Some(REDO_LIST) => button.recording_bounds(self.redo_list.button()).into_any_element(),
                     Some(_) | None => button.into_any_element(),
                 },
                 ToolbarItem::Separator => toolbar_separator(context).mr(px(metrics.toolbar_group_gap.get())).into_any_element(),
@@ -324,6 +352,8 @@ impl Render for MainWindow {
             .child(render_status_bar(&theme, context))
             .children(self.history_list.popup())
             .children(self.new_project_list.popup())
+            .children(self.undo_list.popup())
+            .children(self.redo_list.popup())
     }
 }
 

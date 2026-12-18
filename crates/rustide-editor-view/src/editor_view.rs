@@ -21,7 +21,7 @@ use rustide_editor::{
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
+use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, UndoDirection, to_color};
 use rustide_workspace::{TextFile, TextFileError};
 use serde_json::{Value, json};
 
@@ -566,7 +566,15 @@ impl EditorView {
             }
         }
         let is_caret_or_edit = matches!(action, EditorAction::Caret(_) | EditorAction::Edit(_));
-        self.follow_navigation(is_caret_or_edit && !self.is_following_pointer, context);
+        self.follow_action(version, is_caret_or_edit, anchor, context);
+        Ok(())
+    }
+
+    /// Brings everything that follows the text and the caret up to date after an action that found the text at `version`: the navigation history, which hears
+    /// of a moved caret when `has_moved_caret` holds, the colors, the structure and the semantic pass, once each, and the scroll position, which keeps the line
+    /// of `anchor` where it was, or else shows the caret.
+    pub(crate) fn follow_action(&mut self, version: TextVersion, has_moved_caret: bool, anchor: Option<(LineIndex, f32)>, context: &mut Context<'_, Self>) {
+        self.follow_navigation(has_moved_caret && !self.is_following_pointer, context);
         if self.model().is_some_and(|current| current.version() != version) {
             self.marked = None;
             self.schedule_structure(STRUCTURE_DELAY, context);
@@ -579,7 +587,6 @@ impl EditorView {
         self.refresh_semantics(context);
         self.restart_caret_blink(context);
         context.notify();
-        Ok(())
     }
 
     /// Returns, for an outlining action, the line that must stay where it is on screen and how many rows below the
@@ -979,8 +986,6 @@ fn edit_lines(model: &mut EditorModel, action: EditAction, line_comment: Option<
         | EditAction::Outdent
         | EditAction::CutLines
         | EditAction::DeleteLines
-        | EditAction::Undo
-        | EditAction::Redo
         | EditAction::Cut
         | EditAction::Copy
         | EditAction::Paste
@@ -1035,8 +1040,6 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
             model.paste(&copied)
         }
         EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
-        EditAction::Undo => return model.undo().map_err(|error| error.to_string())?.then_some(()).ok_or_else(|| "There is nothing to undo.".to_owned()),
-        EditAction::Redo => return model.redo().map_err(|error| error.to_string())?.then_some(()).ok_or_else(|| "There is nothing to redo.".to_owned()),
         EditAction::MoveLinesUp
         | EditAction::MoveLinesDown
         | EditAction::Duplicate
@@ -1157,6 +1160,29 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn line_text(&self, line: LineIndex) -> Option<String> {
         self.model()?.snapshot().line_text(line).map(Cow::into_owned)
+    }
+
+    fn step_count(&self, direction: UndoDirection) -> usize {
+        self.model().map_or(0, |model| match direction {
+            UndoDirection::Undo => model.undo_step_count(),
+            UndoDirection::Redo => model.redo_step_count(),
+        })
+    }
+
+    fn step_names(&self, direction: UndoDirection, range: Range<usize>) -> Vec<SharedString> {
+        let names = self.model().map_or_else(Vec::new, |model| match direction {
+            UndoDirection::Undo => model.undo_step_names(range),
+            UndoDirection::Redo => model.redo_step_names(range),
+        });
+        names.into_iter().map(SharedString::new_static).collect()
+    }
+
+    fn step_version(&self) -> u64 {
+        self.model().map_or(0, |model| model.version().get())
+    }
+
+    fn take_steps(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.undo_or_redo(direction, count, context)
     }
 }
 

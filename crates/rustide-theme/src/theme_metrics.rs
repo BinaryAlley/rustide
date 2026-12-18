@@ -242,6 +242,12 @@ pub struct ThemeMetrics {
     pub dialog_button_gap: LogicalPixels,
     /// The space between a dialog's buttons and its bottom edge (EDITOR-121).
     pub dialog_button_bottom: LogicalPixels,
+    /// The width of the lists under Undo and Redo, borders included (UNDOREDO-025).
+    pub undo_list_width: LogicalPixels,
+    /// Where the text of their rows starts, from the list's left border (UNDOREDO-025).
+    pub undo_list_text_left: LogicalPixels,
+    /// The height of their count line, without the line above it (UNDOREDO-025).
+    pub undo_list_count_line_height: LogicalPixels,
     /// The width of the drop-down part of a toolbar split button, inside the button's border (MAINWIN-040).
     pub toolbar_drop_down_width: LogicalPixels,
     /// The space between the main toolbar's grip and its first button (MAINWIN-039).

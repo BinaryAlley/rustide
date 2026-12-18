@@ -480,7 +480,7 @@ impl EditorView {
     }
 
     /// Closes the list, dropping the requests for a list and a description, which cancels them.
-    fn close_completion(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn close_completion(&mut self, context: &mut Context<'_, Self>) {
         let commit_task = self.completion.commit_task.take();
         let was_open = self.completion.is_open();
         self.completion = EditorCompletion { commit_task, ..EditorCompletion::default() };

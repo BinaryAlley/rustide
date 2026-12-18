@@ -4,7 +4,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{App, TestAppContext};
 use rustide_commands::{
-    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, MenuItem, PermissionNeed,
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandParameter, MenuItem,
+    ParameterKind, PermissionNeed,
 };
 
 use crate::{
@@ -106,8 +107,7 @@ fn register_when_id_is_taken_should_fail() {
 }
 
 /// The parameters of the test command that needs a node.
-const NODE_PARAMETERS: &[rustide_commands::CommandParameter] =
-    &[rustide_commands::CommandParameter { name: "node", description: "The node.", kind: rustide_commands::ParameterKind::Text, is_required: true }];
+const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter { name: "node", description: "The node.", kind: ParameterKind::Text, is_required: true }];
 
 #[test]
 fn run_when_command_completes_or_fails_should_return_that_outcome() {
@@ -410,6 +410,38 @@ fn run_when_the_run_check_says_no_should_fail_silently_with_its_reason_and_stay_
     assert!(is_enabled, "its controls are drawn as usual");
     assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY);
     assert_eq!((completed, calls.get()), (CommandOutcome::Completed, 1));
+}
+
+/// The input of a command that can be told which document to act on.
+const PATH_PARAMETERS: &[CommandParameter] = &[CommandParameter { name: "path", description: "The document.", kind: ParameterKind::Path, is_required: false }];
+
+/// Covers UNDOREDO-061 and MENUBAR-030: an enablement answers for a button, a row or a key, which give no arguments. A run that
+/// names what to act on is the handler's to accept or refuse.
+#[test]
+fn run_when_a_disabled_command_is_given_arguments_should_let_its_handler_decide() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.disabled");
+    let handler: CommandHandler = Rc::new(|arguments, _| match arguments.get("path") {
+        Some("/good.txt") => Ok(()),
+        Some(_) | None => Err("refused by the handler".to_owned()),
+    });
+    context.update(|app| {
+        CommandDispatcher::register(app, Command::new(id, "Undo").with_parameters(PATH_PARAMETERS), Some(handler)).expect("the id is new");
+        CommandDispatcher::set_enablement(app, id, Rc::new(|_| false));
+    });
+    let run = |arguments: CommandArguments| context.update(|app| CommandDispatcher::run(id, &arguments, app));
+
+    // Act
+    let accepted = run(CommandArguments::default().with("path", "/good.txt"));
+    let refused = run(CommandArguments::default().with("path", "/other.txt"));
+    let unnamed = run(CommandArguments::default());
+
+    // Assert
+    assert_eq!(accepted, CommandOutcome::Completed);
+    assert_eq!(refused, CommandOutcome::Failed { message: "refused by the handler".to_owned() });
+    assert_eq!(unnamed, CommandOutcome::Failed { message: "Undo is disabled right now.".to_owned() });
+    assert!(!context.read(|app| CommandDispatcher::is_enabled(app, id)), "controls still draw it disabled");
 }
 
 /// Covers FILECMD-025: a command's label is the one it was registered with, unless a label computed when it is drawn was

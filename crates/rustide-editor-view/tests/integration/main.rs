@@ -5,3 +5,4 @@ mod editor_fixture;
 mod hostile_input;
 mod language_support;
 mod text_editor;
+mod undo_redo;

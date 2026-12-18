@@ -66,6 +66,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.
 - **Zoom**: how large the editor draws its text and margins, in percent of the normal size (`ZoomLevel`).
+- **Step**: one thing Undo takes back and Redo makes again, with a name such as "Typing" (`UndoEntry`). Characters typed
+  in one go are one step.
+- **Undo history**: the steps of one document or text field, those that can be undone and those that can be redone
+  (`UndoHistory`); it has no size limit.
+- **Net edits**: the edits that change a text as several steps after each other do, all at once (`compose_edits`).
 - **Save point**: where in the undo history a save started; the document is unmodified while the history is there.
 - **Margins**: from left to right, the **indicator margin**, the **line numbers**, the **selection margin** with the
   change marks, and the **outlining margin**.
@@ -131,6 +136,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
   drawn, because some commands are named after what they apply to, such as "Save Customer.cs".
 - **Tool window in use**: the tool window the user works in, the one that last took the keyboard focus, or none while
   they work in a document (`ToolWindowInUse`).
+- **Text field in use**: the text field the user works in, or none while they work elsewhere (`TextFieldInUse`). Opening a
+  menu or a list does not end it.
+- **Edit target**: what an editing command changes when no document is named: the text field in use or the active
+  document (`EditTarget`).
+- **Undo list**, **Redo list**: the lists of steps under the toolbar's Undo and Redo (`UndoListPopup`). The selected steps
+  always reach from the first row down, and the **count line** under the rows says how many a click takes.
+- **Undo direction**: whether steps are undone or redone (`UndoDirection`).
 - **Selected items**: what is selected in the tool window in use, as far as Save Selected Items names it
   (`SelectedItems`). A tool window whose items stand for files says which ones (`ToolWindowSaving`).
 

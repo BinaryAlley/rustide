@@ -1,0 +1,229 @@
+//! The [`UndoService`] type: what Undo and Redo can do right now, and which of their lists is open (specs/shell/undo-redo.md).
+
+use std::{cmp::Ordering, ops::Range, path::Path};
+
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use serde_json::{Value, json};
+
+use crate::{DocumentWell, EditTarget, StatePart, TextField, UndoDirection, open_document, text_field_in_use::TextFieldInUse};
+
+/// The main window's undo service, which the toolbar and the main window find.
+struct MainUndo(Entity<UndoService>);
+
+impl Global for MainUndo {}
+
+/// The steps Undo and Redo can take now, and the list of them that is open under one of their toolbar buttons.
+///
+/// It keeps no steps itself: every document and text field has a history of its own, and this reads the one in use (UNDOREDO-010). Its observers are told when
+/// Undo or Redo becomes enabled or disabled and when a list changes, not on every edit, so that the main window draws its toolbar again exactly then.
+#[derive(Debug)]
+pub(crate) struct UndoService {
+    /// The open list, if one is.
+    open_list: Option<OpenList>,
+    /// Whether there was something to undo, and to redo, when the observers were last told.
+    shown: (bool, bool),
+    /// The text field in use, whose changes are followed.
+    followed: Option<(Entity<TextField>, Subscription)>,
+    /// Follow the documents and which text field is in use.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl UndoService {
+    /// Returns the main window's undo service, or `None` before the shell's commands are registered.
+    pub(crate) fn global(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainUndo>().map(|main| main.0.clone())
+    }
+
+    /// Creates the service over `documents`, and makes it the main window's.
+    pub(crate) fn create(app: &mut App, documents: &Entity<DocumentWell>) -> Entity<Self> {
+        let service = app.new(|context: &mut Context<'_, Self>| {
+            let subscriptions =
+                vec![context.observe(documents, |this, _, context| this.refresh(context)), context.observe_global::<TextFieldInUse>(Self::refresh)];
+            Self { open_list: None, shown: (false, false), followed: None, _subscriptions: subscriptions }
+        });
+        app.set_global(MainUndo(service.clone()));
+        service
+    }
+
+    /// Returns how many steps can be taken in `direction` in the history in use (UNDOREDO-013).
+    pub(crate) fn step_count(direction: UndoDirection, app: &App) -> usize {
+        EditTarget::with_history(app).map_or(0, |target| target.step_count(direction, app))
+    }
+
+    /// Returns the names of the steps at the positions `range` of the list for `direction`, in the order of its rows (UNDOREDO-020).
+    pub(crate) fn step_names(direction: UndoDirection, range: Range<usize>, app: &App) -> Vec<SharedString> {
+        EditTarget::with_history(app).map_or_else(Vec::new, |target| target.step_names(direction, range, app))
+    }
+
+    /// Takes `count` steps at once in `direction`: in the open document at `path`, or in the history in use without one (UNDOREDO-061).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was taken: no such document is open, or it has fewer steps than that (UNDOREDO-062).
+    pub(crate) fn take_steps(direction: UndoDirection, count: usize, path: Option<&str>, app: &mut App) -> Result<(), String> {
+        let target = match path {
+            Some(path) => Some(open_document(app, Path::new(path)).map(Box::new).map(EditTarget::Document).ok_or_else(|| format!("{path} is not open."))?),
+            None => EditTarget::with_history(app),
+        };
+        let Some(target) = target else { return Err(nothing_to_take(direction)) };
+        let available = target.step_count(direction, app);
+        let verb = direction.word().to_lowercase();
+        match (available, count.cmp(&available)) {
+            (0, _) => Err(nothing_to_take(direction)),
+            (_, Ordering::Less | Ordering::Equal) => target.take_steps(direction, count, app),
+            (1, Ordering::Greater) => Err(format!("There is only 1 step to {verb}.")),
+            (_, Ordering::Greater) => Err(format!("There are only {available} steps to {verb}.")),
+        }
+    }
+
+    /// Returns whether the list for `direction` is open.
+    pub(crate) fn is_list_open(&self, direction: UndoDirection) -> bool {
+        self.selected_count(direction) > 0
+    }
+
+    /// Returns how many rows are selected in the list for `direction`: 0 while it is closed, and at least 1 while it is open.
+    pub(crate) fn selected_count(&self, direction: UndoDirection) -> usize {
+        self.open_list.as_ref().filter(|list| list.direction == direction).map_or(0, |list| list.selected_count)
+    }
+
+    /// Returns the count line of the list for `direction`, or `None` while it is closed (UNDOREDO-024).
+    pub(crate) fn count_line(&self, direction: UndoDirection) -> Option<String> {
+        match self.selected_count(direction) {
+            0 => None,
+            1 => Some(format!("{} 1 Action", direction.word())),
+            count => Some(format!("{} {count} Actions", direction.word())),
+        }
+    }
+
+    /// Opens the list for `direction` with its first row selected, closing the other one (UNDOREDO-020, UNDOREDO-022). A list that is open stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the list does not open: it would be empty.
+    pub(crate) fn open_list(&mut self, direction: UndoDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.is_list_open(direction) {
+            let history = HistoryState::now(context).filter(|history| history.step_count(direction) > 0).ok_or_else(|| nothing_to_take(direction))?;
+            self.open_list = Some(OpenList { direction, selected_count: 1, history });
+            context.notify();
+        }
+        Ok(())
+    }
+
+    /// Closes the list for `direction`, if it is open, without doing anything else (UNDOREDO-028).
+    pub(crate) fn close_list(&mut self, direction: UndoDirection, context: &mut Context<'_, Self>) {
+        if self.is_list_open(direction) {
+            self.open_list = None;
+            context.notify();
+        }
+    }
+
+    /// Selects the first `count` rows of the open list: at least one, and at most all of them (UNDOREDO-022, UNDOREDO-027).
+    pub(crate) fn select(&mut self, count: usize, context: &mut Context<'_, Self>) {
+        let Some(list) = &mut self.open_list else { return };
+        let selected_count = count.min(list.history.step_count(list.direction)).max(1);
+        if selected_count != list.selected_count {
+            list.selected_count = selected_count;
+            context.notify();
+        }
+    }
+
+    /// Returns the steps for `direction` as automation shows them: those of `part`, and what the list shows (UNDOREDO-063).
+    pub(crate) fn to_json(&self, direction: UndoDirection, part: StatePart, app: &App) -> Value {
+        let target = EditTarget::with_history(app);
+        let step_count = target.as_ref().map_or(0, |owner| owner.step_count(direction, app));
+        let range = part.start()..part.start().saturating_add(part.count()).min(step_count);
+        let names = target.as_ref().filter(|_| !range.is_empty()).map_or_else(Vec::new, |owner| owner.step_names(direction, range.clone(), app));
+        json!({
+            "history": target.map(|owner| owner.to_json()),
+            "stepCount": step_count,
+            "firstStep": part.start(),
+            "steps": names.iter().map(|name| json!({ "name": name.as_ref() })).collect::<Vec<Value>>(),
+            "isListOpen": self.is_list_open(direction),
+            "selectedCount": self.selected_count(direction),
+            "countLine": self.count_line(direction),
+        })
+    }
+
+    /// Follows the history in use: closes an open list whose steps are no longer those the user saw (UNDOREDO-028), and tells the observers when that happens
+    /// or there comes to be something, or nothing, to undo or redo.
+    fn refresh(&mut self, context: &mut Context<'_, Self>) {
+        self.follow_text_field(context);
+        let history = HistoryState::now(context);
+        let is_list_outdated = self.open_list.as_ref().is_some_and(|list| !history.as_ref().is_some_and(|now| now.is_same(&list.history)));
+        if is_list_outdated {
+            self.open_list = None;
+        }
+        let shown = history.map_or((false, false), |now| (now.undo_count > 0, now.redo_count > 0));
+        if is_list_outdated || shown != self.shown {
+            self.shown = shown;
+            context.notify();
+        }
+    }
+
+    /// Watches the text field in use for changes; the document well tells of the documents' changes.
+    fn follow_text_field(&mut self, context: &mut Context<'_, Self>) {
+        let field = TextFieldInUse::current(context);
+        if self.followed.as_ref().map(|(followed, _)| followed) != field.as_ref() {
+            self.followed = field.map(|entered| {
+                let subscription = context.observe(&entered, |this, _, context| this.refresh(context));
+                (entered, subscription)
+            });
+        }
+    }
+}
+
+/// A list of steps that is open.
+#[derive(Debug)]
+struct OpenList {
+    /// Which of the two lists it is.
+    direction: UndoDirection,
+    /// How many rows are selected, from the first one down (UNDOREDO-022).
+    selected_count: usize,
+    /// The history it shows, as it was when the list opened.
+    history: HistoryState,
+}
+
+/// A history as it was at one moment.
+#[derive(Debug)]
+struct HistoryState {
+    /// What the history belongs to.
+    target: EditTarget,
+    /// How many steps could be undone.
+    undo_count: usize,
+    /// How many steps could be redone.
+    redo_count: usize,
+    /// The number that differs when the steps do while there are as many as before.
+    version: u64,
+}
+
+impl HistoryState {
+    /// Returns the history in use as it is now, or `None` when there is none.
+    fn now(app: &App) -> Option<Self> {
+        let target = EditTarget::with_history(app)?;
+        let (undo_count, redo_count) = (target.step_count(UndoDirection::Undo, app), target.step_count(UndoDirection::Redo, app));
+        let version = target.step_version(app);
+        Some(Self { target, undo_count, redo_count, version })
+    }
+
+    /// Returns how many steps could be taken in `direction`.
+    const fn step_count(&self, direction: UndoDirection) -> usize {
+        match direction {
+            UndoDirection::Undo => self.undo_count,
+            UndoDirection::Redo => self.redo_count,
+        }
+    }
+
+    /// Returns whether `other` is the same history with the same steps.
+    fn is_same(&self, other: &Self) -> bool {
+        self.target.is_same(&other.target) && (self.undo_count, self.redo_count, self.version) == (other.undo_count, other.redo_count, other.version)
+    }
+}
+
+/// Returns why no step can be taken in `direction`: there is none.
+fn nothing_to_take(direction: UndoDirection) -> String {
+    format!("There is nothing to {}.", direction.word().to_lowercase())
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/undo_service.rs"]
+mod tests;

@@ -1,0 +1,166 @@
+//! [`EditShell`]: the workbench with a window and files of its own, for the tests of the Edit menu and of Undo and Redo.
+
+use std::{error::Error, fs, path::PathBuf};
+
+use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext, Window};
+use rustide::{Workbench, main_window_bounds, open_main_window};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry};
+use rustide_workspace::HostLaunchOptions;
+use serde_json::{Value, json};
+
+/// Focuses the Solution Explorer's search box.
+const SEARCH: &str = "solution-explorer.search";
+
+/// A place in the main window that can hold the keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// The active document.
+    Document,
+    /// The Solution Explorer's tree.
+    Tree,
+    /// The Solution Explorer's search box.
+    SearchBox,
+    /// Nothing holds it.
+    Nowhere,
+}
+
+/// The workbench with an empty solution open, its main window, and a folder of files to open in it.
+pub(crate) struct EditShell {
+    /// The application.
+    pub(crate) context: TestAppContext,
+    /// The main window.
+    pub(crate) window: VisualTestContext,
+    /// The folder the files are in; removed when the shell is dropped.
+    folder: tempfile::TempDir,
+    /// What the window shows.
+    _workbench: Workbench,
+}
+
+impl EditShell {
+    /// Creates the workbench, opens an empty solution and the main window, and waits until both are there.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the workbench, the solution's file or the window could not be made.
+    pub(crate) fn new() -> Result<Self, Box<dyn Error>> {
+        let context = TestAppContext::single();
+        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let workbench = context.update(|app| Workbench::create(app, options))?;
+        let folder = tempfile::tempdir()?;
+        let solution = folder.path().join("Sample.slnx");
+        fs::write(&solution, "<Solution />")?;
+        let (signal, loaded) = async_channel::bounded::<()>(1);
+        let _subscription = context.update(|app| {
+            app.observe(&workbench.solution, move |service, observer_app| {
+                let current: &SolutionService = service.read(observer_app);
+                if current.tree().is_some() && !current.is_loading() {
+                    signal.close();
+                }
+            })
+        });
+        let arguments = CommandArguments::default().with("path", solution.to_string_lossy());
+        context.update(|app| CommandDispatcher::run(CommandId::new("file.open-project-solution"), &arguments, app));
+        context.executor().allow_parking();
+        let _closed = context.foreground_executor().block_test(loaded.recv());
+        context.update(|app| {
+            let bounds = main_window_bounds(app, false);
+            open_main_window(app, &workbench, bounds);
+        });
+        context.run_until_parked();
+        let window_handle = context.windows().into_iter().next().ok_or("the main window did not open")?;
+        let mut window = VisualTestContext::from_window(window_handle, &context);
+        window.update(|opened, _| opened.activate_window());
+        window.run_until_parked();
+        Ok(Self { context, window, folder, _workbench: workbench })
+    }
+
+    /// Writes `text` to the file `name`, opens it in the text editor, which then has the focus, and returns its path.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file could not be written.
+    pub(crate) fn open(&self, name: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        let path = self.folder.path().join(name);
+        fs::write(&path, text)?;
+        let path = path.to_string_lossy().into_owned();
+        self.run("file.open-file", &[("path", &path)]);
+        Ok(path)
+    }
+
+    /// Runs the command `id` with the arguments `pairs` of names and values, as automation does, and lets what it started settle.
+    pub(crate) fn run(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Moves the keyboard focus to `place`.
+    pub(crate) fn focus(&mut self, place: Place) {
+        match place {
+            Place::Document => {
+                let path = self.state("shell.documents").get("active").and_then(Value::as_str).unwrap_or_default().to_owned();
+                self.run("window.activate-document", &[("path", &path)]);
+            }
+            Place::Tree => drop(self.run("view.solution-explorer", &[])),
+            Place::SearchBox => drop(self.run(SEARCH, &[])),
+            Place::Nowhere => self.window.update(Window::blur),
+        }
+        self.window.run_until_parked();
+    }
+
+    /// Presses `keys` and lets what they started settle.
+    pub(crate) fn press(&mut self, keys: &str) {
+        self.window.simulate_keystrokes(keys);
+        self.window.run_until_parked();
+    }
+
+    /// Clicks the middle of the element with the debug selector `selector`, and returns whether it is drawn.
+    pub(crate) fn click(&mut self, selector: &'static str) -> bool {
+        let Some(bounds) = self.window.debug_bounds(selector) else { return false };
+        self.window.simulate_click(bounds.center(), Modifiers::none());
+        self.window.run_until_parked();
+        true
+    }
+
+    /// Puts `text` on the clipboard.
+    pub(crate) fn copy_to_clipboard(&self, text: &str) {
+        self.context.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    }
+
+    /// Returns the text on the clipboard, or `None` when it holds none.
+    pub(crate) fn clipboard(&self) -> Option<String> {
+        self.context.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// Returns the value of the state `state`, or `null` when it is not registered.
+    pub(crate) fn state(&self, state: &str) -> Value {
+        self.context.read(|app| StateRegistry::read(app, state)).unwrap_or_default()
+    }
+
+    /// Returns the state of the active document's editor.
+    pub(crate) fn editor(&self) -> Value {
+        let documents = self.state("shell.documents");
+        let active = documents.get("active").cloned().unwrap_or_default();
+        let all = documents.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
+        all.iter().find(|document| document.get("path") == Some(&active)).and_then(|document| document.get("state")).cloned().unwrap_or_default()
+    }
+
+    /// Returns the text of the active document.
+    pub(crate) fn text(&self) -> String {
+        self.editor().get("text").and_then(Value::as_str).unwrap_or_default().to_owned()
+    }
+
+    /// Returns the text in the Solution Explorer's search box.
+    pub(crate) fn search_text(&self) -> String {
+        self.state("solution-explorer.tree").pointer("/search/text").and_then(Value::as_str).unwrap_or_default().to_owned()
+    }
+
+    /// Returns the rows of the Edit menu, as the `shell.menus` state lists them.
+    pub(crate) fn edit_menu(&self) -> Vec<Value> {
+        let menus = self.state("shell.menus").as_array().cloned().unwrap_or_default();
+        let edit = menus.into_iter().find(|menu| menu.get("label") == Some(&json!("Edit"))).unwrap_or_default();
+        edit.get("rows").and_then(Value::as_array).cloned().unwrap_or_default()
+    }
+}

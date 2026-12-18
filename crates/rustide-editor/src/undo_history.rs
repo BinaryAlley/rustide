@@ -1,5 +1,7 @@
 //! The [`UndoHistory`] type.
 
+use std::ops::Range;
+
 use rustide_text::TextEdit;
 
 use crate::{SavePoint, Selections};
@@ -12,6 +14,8 @@ pub(crate) struct UndoHistory {
     undo: Vec<UndoEntry>,
     /// The actions that can be redone, most recently undone last.
     redo: Vec<UndoEntry>,
+    /// The name the next entry gets.
+    next_name: &'static str,
     /// The number the next entry gets.
     next_id: u64,
     /// Whether the next typing may join the newest entry; caret movement ends a run of typing.
@@ -21,6 +25,11 @@ pub(crate) struct UndoHistory {
 }
 
 impl UndoHistory {
+    /// Sets what the action whose steps are recorded next is called in the lists of steps.
+    pub(crate) const fn name_next(&mut self, name: &'static str) {
+        self.next_name = name;
+    }
+
     /// Records `step`, made by an action of `kind`; typing that follows typing joins its entry, and so does the rest of
     /// an action (`EditKind::Continuation`).
     pub(crate) fn record(&mut self, step: UndoStep, kind: EditKind) {
@@ -39,7 +48,7 @@ impl UndoHistory {
         }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
-        self.undo.push(UndoEntry { id, kind, before: step.before.clone(), after: step.after.clone(), steps: vec![step] });
+        self.undo.push(UndoEntry { id, name: self.next_name, kind, before: step.before.clone(), after: step.after.clone(), steps: vec![step] });
         self.can_merge = kind == EditKind::Typing;
     }
 
@@ -94,6 +103,50 @@ impl UndoHistory {
     pub(crate) const fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
+
+    /// Returns the number of actions that can be undone.
+    pub(crate) const fn undo_count(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Returns the number of actions that can be redone.
+    pub(crate) const fn redo_count(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// Returns the names of the actions that can be undone at the positions `range`, counted from the newest.
+    pub(crate) fn undo_names(&self, range: Range<usize>) -> Vec<&'static str> {
+        newest_in(&self.undo, range).map(|entry| entry.name).collect()
+    }
+
+    /// Returns the names of the actions that can be redone at the positions `range`, counted from the one undone last.
+    pub(crate) fn redo_names(&self, range: Range<usize>) -> Vec<&'static str> {
+        newest_in(&self.redo, range).map(|entry| entry.name).collect()
+    }
+
+    /// Returns the changes that undo the newest `count` actions, in the order to make them.
+    pub(crate) fn undoing(&self, count: usize) -> impl Iterator<Item = &[TextEdit]> {
+        newest_in(&self.undo, 0..count).flat_map(|entry| entry.steps.iter().rev()).map(|step| step.inverse.as_slice())
+    }
+
+    /// Returns the changes that redo the `count` actions undone last, in the order to make them.
+    pub(crate) fn redoing(&self, count: usize) -> impl Iterator<Item = &[TextEdit]> {
+        newest_in(&self.redo, 0..count).flat_map(|entry| entry.steps.iter()).map(|step| step.edits.as_slice())
+    }
+
+    /// Takes the newest `count` actions to undo, as [`Self::take_undo`] does one, and returns the last one taken.
+    pub(crate) fn take_undos(&mut self, count: usize) -> Option<UndoEntry> {
+        let kept = self.undo.len().saturating_sub(count.checked_sub(1)?);
+        self.redo.extend(self.undo.drain(kept..).rev());
+        self.take_undo()
+    }
+
+    /// Takes the `count` actions undone last, as [`Self::take_redo`] does one, and returns the last one taken.
+    pub(crate) fn take_redos(&mut self, count: usize) -> Option<UndoEntry> {
+        let kept = self.redo.len().saturating_sub(count.checked_sub(1)?);
+        self.undo.extend(self.redo.drain(kept..).rev());
+        self.take_redo()
+    }
 }
 
 /// One user action.
@@ -101,6 +154,8 @@ impl UndoHistory {
 pub(crate) struct UndoEntry {
     /// The entry's number.
     id: u64,
+    /// What the action is called.
+    name: &'static str,
     /// What made it.
     kind: EditKind,
     /// The selections before the action.
@@ -134,6 +189,39 @@ pub(crate) enum EditKind {
     /// The second change of the action whose change was recorded just before, such as the indentation Enter writes
     /// once the line is broken: it always joins that action's entry.
     Continuation,
+}
+
+/// How a change enters the history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EditRecord {
+    /// What made the change.
+    pub(crate) kind: EditKind,
+    /// What its step is called in the lists of steps (UNDOREDO-030).
+    pub(crate) name: &'static str,
+}
+
+impl EditRecord {
+    /// Characters typed, which join the run of typing before them.
+    pub(crate) const TYPING: Self = Self { kind: EditKind::Typing, name: "Typing" };
+
+    /// Returns the record of a step of its own called `name`.
+    pub(crate) const fn step(name: &'static str) -> Self {
+        Self { kind: EditKind::Other, name }
+    }
+
+    /// Returns the record of the rest of the step just recorded, called `name`.
+    pub(crate) const fn rest_of(name: &'static str) -> Self {
+        Self { kind: EditKind::Continuation, name }
+    }
+}
+
+/// Returns the entries of `entries`, which holds the newest last, at the positions `range`, counted from the newest;
+/// positions past the last are left out.
+fn newest_in(entries: &[UndoEntry], range: Range<usize>) -> impl Iterator<Item = &UndoEntry> {
+    let end = range.end.min(entries.len());
+    let start = range.start.min(end);
+    let positions = entries.len().saturating_sub(end)..entries.len().saturating_sub(start);
+    entries.get(positions).unwrap_or_default().iter().rev()
 }
 
 #[cfg(test)]

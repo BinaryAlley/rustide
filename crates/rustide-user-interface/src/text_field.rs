@@ -2,21 +2,24 @@
 
 use std::{
     cell::{Cell, RefCell},
-    fmt,
+    fmt, mem,
     ops::Range,
     rc::Rc,
 };
 
 use gpui::{
     App, Bounds, ClipboardItem, ContentMask, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString,
-    Styled as _, TextAlign, UTF16Selection, Window, canvas, div, fill, point, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ShapedLine,
+    SharedString, Styled as _, TextAlign, UTF16Selection, Window, canvas, div, fill, point, size,
 };
 
-use crate::CaretBlink;
+use crate::{CaretBlink, UndoDirection, text_field_in_use::TextFieldInUse};
 
 /// The key context of a text field: the keys it handles itself reach no shortcut of the views around it.
 const KEY_CONTEXT: &str = "TextField";
+
+/// What a step made by typing is called (UNDOREDO-030).
+const TYPING: &str = "Typing";
 
 /// What a text field tells its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,14 +47,17 @@ pub struct TextFieldStyle {
 /// The line as last drawn, and where, for placing the caret under the pointer and for the input method.
 type DrawnLine = Rc<RefCell<Option<(ShapedLine, Bounds<Pixels>)>>>;
 
-/// A change the user made to the text, kept so that it can be taken back.
-struct TextEdit {
+/// A change the user made to the text, kept so that it can be taken back and made again: a step of the field's history
+/// (UNDOREDO-012).
+struct FieldStep {
+    /// What the change is called in the lists of steps (UNDOREDO-030).
+    name: &'static str,
     /// Where the change starts, as a byte offset in the text before and after it.
     start: usize,
     /// The text it took away.
     removed: String,
-    /// How many bytes it put there instead.
-    inserted_bytes: usize,
+    /// The text it put there instead.
+    inserted: String,
     /// Where the selection started before it.
     anchor: usize,
     /// Where the caret was before it.
@@ -59,8 +65,8 @@ struct TextEdit {
 }
 
 /// A one-line box the user types text into. Typing goes through the platform's text input, so input methods work;
-/// the field handles the caret keys, Backspace, Delete, Ctrl+A, the clipboard keys and Ctrl+Z itself, and reports changes
-/// to the text, Enter and Esc to its owner as [`TextFieldEvent`]s. The caret blinks while the field has the focus, and
+/// the field handles the caret keys, Backspace, Delete, Ctrl+A, the clipboard keys and the keys of Undo and Redo itself, and
+/// reports changes to the text, Enter and Esc to its owner as [`TextFieldEvent`]s. The caret blinks while the field has the focus, and
 /// text longer than the field scrolls sideways to keep it in view. Clicking the field when it does not have the focus
 /// selects all its text, so typing replaces it.
 pub struct TextField {
@@ -79,7 +85,11 @@ pub struct TextField {
     /// How the caret and the selection are drawn.
     style: TextFieldStyle,
     /// The changes the user made since the owner last set the text, oldest first.
-    edits: Vec<TextEdit>,
+    done: Vec<FieldStep>,
+    /// The changes taken back since the last one was made, the one taken back last at the end.
+    undone: Vec<FieldStep>,
+    /// Whether the field had the focus when it was last drawn.
+    was_focused: bool,
     /// The line as last drawn.
     drawn: DrawnLine,
     /// How far the text is scrolled to the left.
@@ -115,7 +125,9 @@ impl TextField {
             marked: None,
             blink: CaretBlink::default(),
             style,
-            edits: Vec::new(),
+            done: Vec::new(),
+            undone: Vec::new(),
+            was_focused: false,
             drawn: Rc::default(),
             scroll_left: Rc::default(),
             previous_focus: None,
@@ -133,11 +145,12 @@ impl TextField {
     }
 
     /// Replaces the text with `text`, with the caret at its end, as the owner does to show a new value. The user's earlier
-    /// changes can no longer be taken back.
+    /// changes can no longer be taken back or made again.
     pub fn set_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
         self.text = one_line(text);
         self.marked = None;
-        self.edits.clear();
+        self.done.clear();
+        self.undone.clear();
         self.select(self.text.len(), self.text.len(), context);
     }
 
@@ -148,16 +161,74 @@ impl TextField {
 
     /// Types `text` over the selection, as a key press does.
     pub fn type_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
-        self.replace(self.selection(), text, context);
+        self.replace(self.selection(), text, TYPING, context);
     }
 
-    /// Handles a key: the caret keys, Backspace, Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Enter and Esc. Enter and
+    /// Copies the selected text to the clipboard, which stays as it is when nothing is selected.
+    pub fn copy_selection(&self, app: &App) {
+        if let Some(selected) = self.text.get(self.selection()).filter(|selected| !selected.is_empty()) {
+            app.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
+        }
+    }
+
+    /// Copies the selected text to the clipboard and deletes it.
+    pub fn cut_selection(&mut self, context: &mut Context<'_, Self>) {
+        self.copy_selection(context);
+        self.replace(self.selection(), "", "Cut", context);
+    }
+
+    /// Replaces the selection with the text on the clipboard, if there is any.
+    pub fn paste_clipboard(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(text) = context.read_from_clipboard().and_then(|item| item.text()) {
+            self.replace(self.selection(), &text, "Paste", context);
+        }
+    }
+
+    /// Deletes the selection, or the character after the caret.
+    pub fn delete_forward(&mut self, context: &mut Context<'_, Self>) {
+        self.delete_to(next_boundary(&self.text, self.head), context);
+    }
+
+    /// Returns the number of the user's changes that can be taken back, or made again.
+    pub const fn step_count(&self, direction: UndoDirection) -> usize {
+        self.steps(direction).len()
+    }
+
+    /// Returns the names of the changes at the positions `range`, the one taken back or made again next at 0; positions past the last one are left out.
+    pub fn step_names(&self, direction: UndoDirection, range: Range<usize>) -> Vec<SharedString> {
+        self.steps(direction).iter().rev().skip(range.start).take(range.len()).map(|step| step.name.into()).collect()
+    }
+
+    /// Takes back the user's last `count` changes, or makes the last `count` ones taken back again, as many as there are, and restores the selection that
+    /// goes with the text (UNDOREDO-012). The owner is told once.
+    pub fn take_steps(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) {
+        let (taken, other) = match direction {
+            UndoDirection::Undo => (&mut self.done, &mut self.undone),
+            UndoDirection::Redo => (&mut self.undone, &mut self.done),
+        };
+        let mut selection = None;
+        for step in taken.drain(taken.len().saturating_sub(count)..).rev() {
+            selection = Some(step.take(direction, &mut self.text));
+            other.push(step);
+        }
+        let Some((anchor, head)) = selection else { return };
+        self.marked = None;
+        self.select(anchor, head, context);
+        context.emit(TextFieldEvent::Changed);
+    }
+
+    /// Handles a key: the caret keys, Backspace, Delete, Ctrl+A, the clipboard keys, the keys of Undo and Redo (UNDOREDO-009), Enter and Esc. Enter and
     /// Esc give the focus back to what held it before the field was clicked. Other keys go on to the views around the
     /// field.
     pub fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
         let is_extending = modifiers.shift;
         let is_shortcut = modifiers.secondary(context) && !modifiers.alt && !modifiers.shift;
+        if let Some(direction) = undo_direction_of(&event.keystroke, context) {
+            self.take_steps(direction, 1, context);
+            context.stop_propagation();
+            return;
+        }
         match event.keystroke.key.as_str() {
             "enter" => {
                 self.give_back_focus(window, context);
@@ -167,20 +238,16 @@ impl TextField {
                 self.give_back_focus(window, context);
                 context.emit(TextFieldEvent::Cancelled);
             }
-            "backspace" => self.delete(previous_boundary(&self.text, self.head), context),
-            "delete" => self.delete(next_boundary(&self.text, self.head), context),
+            "backspace" => self.delete_to(previous_boundary(&self.text, self.head), context),
+            "delete" => self.delete_forward(context),
             "left" => self.move_caret(self.caret_left(is_extending), is_extending, context),
             "right" => self.move_caret(self.caret_right(is_extending), is_extending, context),
             "home" => self.move_caret(0, is_extending, context),
             "end" => self.move_caret(self.text.len(), is_extending, context),
             "a" if is_shortcut => self.select_all(context),
             "c" if is_shortcut => self.copy_selection(context),
-            "x" if is_shortcut => {
-                self.copy_selection(context);
-                self.replace(self.selection(), "", context);
-            }
+            "x" if is_shortcut => self.cut_selection(context),
             "v" if is_shortcut => self.paste_clipboard(context),
-            "z" if is_shortcut => self.undo(context),
             _ => return,
         }
         context.stop_propagation();
@@ -225,56 +292,61 @@ impl TextField {
         self.select(anchor, offset, context);
     }
 
-    /// Copies the selected text to the clipboard, which stays as it is when nothing is selected.
-    fn copy_selection(&self, app: &App) {
-        if let Some(selected) = self.text.get(self.selection()).filter(|selected| !selected.is_empty()) {
-            app.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
+    /// Returns the changes that can be taken back, or made again, the next one last.
+    const fn steps(&self, direction: UndoDirection) -> &Vec<FieldStep> {
+        match direction {
+            UndoDirection::Undo => &self.done,
+            UndoDirection::Redo => &self.undone,
         }
     }
 
-    /// Replaces the selection with the text on the clipboard, if there is any.
-    fn paste_clipboard(&mut self, context: &mut Context<'_, Self>) {
-        if let Some(text) = context.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace(self.selection(), &text, context);
-        }
-    }
-
-    /// Takes back the user's last change, with the selection there was before it.
-    fn undo(&mut self, context: &mut Context<'_, Self>) {
-        let Some(edit) = self.edits.pop() else { return };
-        self.text.replace_range(edit.start..edit.start.saturating_add(edit.inserted_bytes), &edit.removed);
-        self.marked = None;
-        self.select(edit.anchor, edit.head, context);
-        context.emit(TextFieldEvent::Changed);
-    }
-
-    /// Keeps the replacement of the bytes `replaced` by `inserted_bytes` other ones, so that it can be taken back. What an
-    /// input method composes is one change, however often it is composed anew.
-    fn record_edit(&mut self, replaced: Range<usize>, inserted_bytes: usize) {
+    /// Keeps the replacement of the bytes `replaced` by `inserted`, called `name`, so that it can be taken back; the changes
+    /// taken back before it are gone. What an input method composes is one change, however often it is composed anew, and none
+    /// when the text ends up as it was.
+    fn record_step(&mut self, name: &'static str, replaced: Range<usize>, inserted: &str) {
+        self.undone.clear();
         if self.marked.as_ref() == Some(&replaced)
-            && let Some(composed) = self.edits.last_mut().filter(|edit| edit.start == replaced.start && edit.inserted_bytes == replaced.len())
+            && let Some(composed) = self.done.last_mut().filter(|step| step.start == replaced.start && step.inserted.len() == replaced.len())
         {
-            composed.inserted_bytes = inserted_bytes;
+            inserted.clone_into(&mut composed.inserted);
+            if composed.inserted == composed.removed {
+                self.done.pop();
+            }
             return;
         }
         let removed = self.text.get(replaced.clone()).unwrap_or_default().to_owned();
-        self.edits.push(TextEdit { start: replaced.start, removed, inserted_bytes, anchor: self.anchor, head: self.head });
+        self.done.push(FieldStep { name, start: replaced.start, removed, inserted: inserted.to_owned(), anchor: self.anchor, head: self.head });
+    }
+
+    /// Tells the shell when the field gets or loses the focus, which decides whether the editing commands act on it.
+    fn report_focus(&mut self, is_focused: bool, window: &Window, context: &mut Context<'_, Self>) {
+        if mem::replace(&mut self.was_focused, is_focused) == is_focused {
+            return;
+        }
+        let field = context.weak_entity();
+        window.defer(context, move |focus_window, app| {
+            if is_focused {
+                TextFieldInUse::enter(app, field);
+            } else {
+                TextFieldInUse::follow_focus(focus_window, app);
+            }
+        });
     }
 
     /// Deletes the selection, or, when it is empty, the text from the caret to `other`.
-    fn delete(&mut self, other: usize, context: &mut Context<'_, Self>) {
+    fn delete_to(&mut self, other: usize, context: &mut Context<'_, Self>) {
         let range = if self.anchor == self.head { self.head.min(other)..self.head.max(other) } else { self.selection() };
-        self.replace(range, "", context);
+        self.replace(range, "", "Delete", context);
     }
 
-    /// Replaces the bytes `range` of the text with `text`, leaving the caret after it, and reports it when that changes the
-    /// text.
-    fn replace(&mut self, range: Range<usize>, text: &str, context: &mut Context<'_, Self>) {
+    /// Replaces the bytes `range` of the text with `text`, leaving the caret after it. When that changes the text it is a step called `name`, and the owner
+    /// is told.
+    fn replace(&mut self, range: Range<usize>, text: &str, name: &'static str, context: &mut Context<'_, Self>) {
         let typed = one_line(text);
         let start = floor_boundary(&self.text, range.start);
         let end = floor_boundary(&self.text, range.end).max(start);
         if self.text.get(start..end) != Some(typed.as_str()) {
-            self.record_edit(start..end, typed.len());
+            self.record_step(name, start..end, &typed);
             self.text.replace_range(start..end, &typed);
             context.emit(TextFieldEvent::Changed);
         }
@@ -313,6 +385,37 @@ impl TextField {
             counted = counted.saturating_add(character.len_utf16());
         }
         self.text.len()
+    }
+}
+
+impl FieldStep {
+    /// Takes the step back in `text`, or makes it again, and returns where the selection then starts and where its caret is.
+    fn take(&self, direction: UndoDirection, text: &mut String) -> (usize, usize) {
+        let (present, replacement) = match direction {
+            UndoDirection::Undo => (&self.inserted, &self.removed),
+            UndoDirection::Redo => (&self.removed, &self.inserted),
+        };
+        text.replace_range(self.start..self.start.saturating_add(present.len()), replacement);
+        match direction {
+            UndoDirection::Undo => (self.anchor, self.head),
+            UndoDirection::Redo => {
+                let caret = self.start.saturating_add(replacement.len());
+                (caret, caret)
+            }
+        }
+    }
+}
+
+/// Returns whether `keystroke` is a shortcut of Undo or Redo, and which (UNDOREDO-009).
+fn undo_direction_of(keystroke: &Keystroke, app: &App) -> Option<UndoDirection> {
+    let modifiers = keystroke.modifiers;
+    let is_control = modifiers.secondary(app) && !modifiers.alt;
+    match keystroke.key.as_str() {
+        "z" if is_control && !modifiers.shift => Some(UndoDirection::Undo),
+        "z" if is_control => Some(UndoDirection::Redo),
+        "y" if is_control && !modifiers.shift => Some(UndoDirection::Redo),
+        "backspace" if modifiers.alt && !modifiers.secondary(app) => Some(if modifiers.shift { UndoDirection::Redo } else { UndoDirection::Undo }),
+        _ => None,
     }
 }
 
@@ -364,7 +467,7 @@ impl EntityInputHandler for TextField {
 
     fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, context: &mut Context<'_, Self>) {
         let replaced = range.map(|units| self.offset_of_utf16(units.start)..self.offset_of_utf16(units.end)).or_else(|| self.marked.clone());
-        self.replace(replaced.unwrap_or_else(|| self.selection()), text, context);
+        self.replace(replaced.unwrap_or_else(|| self.selection()), text, TYPING, context);
     }
 
     fn replace_and_mark_text_in_range(
@@ -377,7 +480,7 @@ impl EntityInputHandler for TextField {
     ) {
         let replaced = range.map(|units| self.offset_of_utf16(units.start)..self.offset_of_utf16(units.end)).or_else(|| self.marked.clone());
         let start = replaced.as_ref().map_or_else(|| self.selection().start, |replaced_range| replaced_range.start);
-        self.replace(replaced.unwrap_or_else(|| self.selection()), new_text, context);
+        self.replace(replaced.unwrap_or_else(|| self.selection()), new_text, TYPING, context);
         let end = self.head;
         self.marked = (!new_text.is_empty()).then_some(start..end);
         if let Some(selected) = new_selected_range {
@@ -437,6 +540,7 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let is_focused = self.focus_handle.is_focused(window);
         self.blink.follow_focus(is_focused, |field: &mut Self| &mut field.blink, context);
+        self.report_focus(is_focused, window, context);
         let paint = FieldPaint {
             text: SharedString::from(self.text.clone()),
             selection: self.selection(),

@@ -1,0 +1,32 @@
+//! Undo and Redo in the text editor (specs/shell/undo-redo.md).
+
+use gpui::Context;
+use rustide_user_interface::UndoDirection;
+
+use crate::{EditorView, editor_navigation::expand_regions_hiding};
+
+impl EditorView {
+    /// Undoes, or redoes, the next `count` steps as one change of the text (UNDOREDO-035 to UNDOREDO-041): the completion list closes, the carets are where the
+    /// last of the steps puts them, a region that hides the main one is expanded, and the colors, the analysis, the navigation history and the scroll position
+    /// follow once, for the final text.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the file is not open, there are not that many steps, or the edits were rejected.
+    pub(crate) fn undo_or_redo(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.close_completion(context);
+        let model = self.model_mut()?;
+        let version = model.version();
+        let is_taken = match direction {
+            UndoDirection::Undo => model.undo_steps(count),
+            UndoDirection::Redo => model.redo_steps(count),
+        };
+        if !is_taken.map_err(|error| error.to_string())? {
+            return Err(format!("There are no {count} steps to {}.", direction.word().to_lowercase()));
+        }
+        let caret = model.selection().head;
+        expand_regions_hiding(model, caret);
+        self.follow_action(version, true, None, context);
+        Ok(())
+    }
+}

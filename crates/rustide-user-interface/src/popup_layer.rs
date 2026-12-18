@@ -2,12 +2,12 @@
 //! backdrop that closes it when the user presses outside it, and the panel it is drawn on.
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Styled as _,
-    Window, anchored, deferred, div, point, px,
+    AnyElement, App, BoxShadow, Context, Div, EventEmitter, FocusHandle, Global, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, Styled as _, WeakFocusHandle, Window, anchored, deferred, div, point, px,
 };
 use rustide_theme::Theme;
 
-use crate::to_color;
+use crate::{MenuPopupEvent, to_color};
 
 /// The focus a popup holds while it is open, and what held the focus before it opened.
 #[derive(Debug, Clone)]
@@ -23,8 +23,16 @@ impl PopupFocus {
     pub(crate) fn take<V: 'static>(window: &mut Window, context: &mut Context<'_, V>) -> Self {
         let focus_handle = context.focus_handle();
         let previous_focus = window.focused(context);
+        let popups = context.default_global::<PopupFocusHandles>();
+        popups.0.retain(|handle| handle.upgrade().is_some());
+        popups.0.push(focus_handle.downgrade());
         window.focus(&focus_handle, context);
         Self { focus_handle, previous_focus }
+    }
+
+    /// Returns whether `handle` is the focus of a popup that is open: the user still works where the focus was before.
+    pub(crate) fn is_popup(handle: &FocusHandle, app: &App) -> bool {
+        app.try_global::<PopupFocusHandles>().is_some_and(|popups| popups.0.iter().any(|popup| popup == handle))
     }
 
     /// Returns the popup's own focus handle, for its root element to track.
@@ -38,6 +46,18 @@ impl PopupFocus {
             window.focus(previous_focus, app);
         }
     }
+}
+
+/// The focus handles of the popups opened so far that still exist.
+#[derive(Debug, Default)]
+struct PopupFocusHandles(Vec<WeakFocusHandle>);
+
+impl Global for PopupFocusHandles {}
+
+/// A list or menu that opens over the window and holds the focus while it is open.
+pub(crate) trait Popup: Render + EventEmitter<MenuPopupEvent> {
+    /// Returns the focus the popup holds, and what held it before.
+    fn focus(&self) -> &PopupFocus;
 }
 
 /// Returns a backdrop over the whole window, drawn under a popup that is deferred with a higher priority than 1, that calls `on_press` when either mouse button

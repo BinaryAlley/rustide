@@ -189,7 +189,8 @@ fn register_shell_states_when_menus_are_read_should_mark_each_menu_by_whether_a_
             .cloned()
     };
     assert_eq!(menu_mark("File"), Some(json!(true)), "Exit and Project/Solution... work: {menus}");
-    assert_eq!(menu_mark("Edit"), Some(json!(false)), "a menu with no rows offers nothing that works: {menus}");
+    assert_eq!(menu_mark("Edit"), Some(json!(true)), "Undo and Redo work: {menus}");
+    assert_eq!(menu_mark("Git"), Some(json!(false)), "a menu with no rows offers nothing that works: {menus}");
     let every_menu_is_marked = menus.as_array().is_some_and(|all_menus| all_menus.iter().all(|menu| menu.get("isImplemented").is_some_and(Value::is_boolean)));
     assert!(every_menu_is_marked, "menus: {menus}");
 }

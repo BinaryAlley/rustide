@@ -555,7 +555,7 @@ fn serve_mcp_when_an_agent_opens_two_files_should_let_it_navigate_backward_and_r
 }
 
 /// Returns the entry that runs `command` in `entries`, a list of toolbar buttons or menu rows.
-fn entry_of(entries: &Value, command: &str) -> Value {
+pub(crate) fn entry_of(entries: &Value, command: &str) -> Value {
     entries.as_array().and_then(|all| all.iter().find(|entry| entry.get("command") == Some(&json!(command)))).cloned().unwrap_or_default()
 }
 
@@ -739,7 +739,7 @@ fn serve_mcp_when_an_agent_selected_a_row_far_down_should_let_it_read_the_rows_a
     assert_eq!(around.pointer("/rows/1/isSelected"), Some(&json!(true)), "around: {around}");
 }
 
-/// Covers LONGSTATE-003, LONGSTATE-014 and LONGSTATE-040 through MCP: only the tool of the long state takes a part.
+/// Covers LONGSTATE-003, LONGSTATE-014, LONGSTATE-040 and UNDOREDO-063 through MCP: only the tools of long states take a part.
 #[test]
 fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_it_can_ask_for_one() {
     // Arrange
@@ -757,13 +757,19 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
             Some((name, tool.pointer("/inputSchema/properties")?.as_object()?.len()))
         })
         .collect();
-    assert!(state_tools.len() > 1, "state tools: {state_tools:?}");
+    let offered = |name: &str| state_tools.iter().find(|(tool, _)| *tool == name).map(|(_, argument_count)| *argument_count);
+    for name in ["state_solution-explorer_tree", "state_shell_undo-steps", "state_shell_redo-steps"] {
+        assert_eq!(offered(name), Some(2), "{name} is a long state: {state_tools:?}");
+    }
+    for name in ["state_shell_menus", "state_shell_status-bar", "state_shell_toolbar", "state_workspace_solution"] {
+        assert_eq!(offered(name), Some(0), "{name} is not a long state: {state_tools:?}");
+    }
     for (name, argument_count) in state_tools {
-        let is_tree = name == "state_solution-explorer_tree";
+        let takes_part = argument_count > 0;
         let answer = long_solution.send(tool_call(2, name, &json!({ "start": 0 }))).unwrap_or_default();
-        assert_eq!(argument_count, if is_tree { 2 } else { 0 }, "{name}");
-        assert_eq!(tool_result(Some(&answer)).1, !is_tree, "{name}: {answer}");
-        assert!(is_tree || answer.to_string().contains("start"), "the refusal names the argument: {name}: {answer}");
+        assert!(argument_count == 0 || argument_count == 2, "{name} offers {argument_count} arguments");
+        assert_eq!(tool_result(Some(&answer)).1, !takes_part, "{name}: {answer}");
+        assert!(takes_part || answer.to_string().contains("start"), "the refusal names the argument: {name}: {answer}");
         assert!(!long_solution.call(name, &json!({})).1, "{name} is read without arguments");
     }
 }

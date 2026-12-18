@@ -1,10 +1,12 @@
 //! The [`DocumentView`] trait.
 
-use std::path::Path;
+use std::{ops::Range, path::Path};
 
 use gpui::{App, Context, Focusable, Render, SharedString, Task};
 use rustide_text::{LineIndex, TextPosition};
 use serde_json::Value;
+
+use crate::UndoDirection;
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -13,6 +15,11 @@ use serde_json::Value;
 /// [`DocumentView::go_to_position`]. An editor that shows no text keeps their defaults: its places are at its start
 /// and their rows show the line number. An editor that shows text also reports its caret movements and edits to
 /// [`crate::NavigationService`].
+///
+/// Undo and Redo, their keys, their lists and their states (specs/shell/undo-redo.md) reach a document's history of steps through
+/// [`DocumentView::step_count`], [`DocumentView::step_names`] and [`DocumentView::take_steps`]. A document without a history keeps
+/// their defaults: it has nothing to undo. A document with one notifies its view when the history changes, and the buttons and
+/// rows follow. The first two are called each time a list is drawn, so they must not cost more when the history is longer.
 pub trait DocumentView: Render + Focusable {
     /// Returns the name shown on the document's tab.
     fn title(&self) -> SharedString;
@@ -42,5 +49,32 @@ pub trait DocumentView: Render + Focusable {
     /// Returns the text of `line` without its line break, or `None` when the document has no such line or no text.
     fn line_text(&self, _line: LineIndex) -> Option<String> {
         None
+    }
+
+    /// Returns how many steps can be undone, or redone.
+    fn step_count(&self, _direction: UndoDirection) -> usize {
+        0
+    }
+
+    /// Returns what the steps at the positions `range` are called, the step undone or redone next at 0 (UNDOREDO-020); positions past the last step are left
+    /// out.
+    fn step_names(&self, _direction: UndoDirection, _range: Range<usize>) -> Vec<SharedString> {
+        Vec::new()
+    }
+
+    /// Returns a number that differs each time the steps do, also when there are as many of them as before, as when typing goes on in the newest one. A list
+    /// of steps that is open closes when it changes (UNDOREDO-028).
+    fn step_version(&self) -> u64 {
+        0
+    }
+
+    /// Undoes, or redoes, `count` steps at once, which leaves what taking them one by one leaves (UNDOREDO-035). The shell asks for no more steps than there
+    /// are.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the steps could not be taken.
+    fn take_steps(&mut self, direction: UndoDirection, _count: usize, _context: &mut Context<'_, Self>) -> Result<(), String> {
+        Err(format!("This document has nothing to {}.", direction.word().to_lowercase()))
     }
 }

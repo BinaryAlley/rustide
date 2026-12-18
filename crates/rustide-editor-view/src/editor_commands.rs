@@ -5,9 +5,9 @@ use std::{path::Path, rc::Rc};
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, active_document, open_document};
+use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, active_document, open_document};
 
-use crate::EditorView;
+use crate::{EditorView, focused_commands::FocusedAction};
 
 /// The key context of the editor: its commands' shortcuts work only while an editor holds the focus.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
@@ -120,10 +120,6 @@ pub(crate) enum EditAction {
     CutLines,
     /// Deletes the caret's lines.
     DeleteLines,
-    /// Undoes (EDITOR-069).
-    Undo,
-    /// Redoes.
-    Redo,
     /// Cuts (EDITOR-070, EDITOR-071).
     Cut,
     /// Copies.
@@ -246,7 +242,7 @@ const LINE_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// Every editor command: identifier, label, shortcut text and action.
-pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 95] = [
+pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 93] = [
     ("editor.caret-left", "Move Left", Some("Left Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Left))),
     ("editor.caret-right", "Move Right", Some("Right Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Right))),
     ("editor.caret-up", "Move Up", Some("Up Arrow"), EditorAction::Caret(CaretAction::Move(CaretTarget::Up))),
@@ -286,8 +282,6 @@ pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 95]
     ("editor.outdent", "Outdent", Some("Shift+Tab"), EditorAction::Edit(EditAction::Outdent)),
     ("edit.line-cut", "Line Cut", Some("Ctrl+L"), EditorAction::Edit(EditAction::CutLines)),
     ("edit.line-delete", "Line Delete", Some("Ctrl+Shift+L"), EditorAction::Edit(EditAction::DeleteLines)),
-    ("edit.undo", "Undo", Some("Ctrl+Z"), EditorAction::Edit(EditAction::Undo)),
-    ("edit.redo", "Redo", Some("Ctrl+Y"), EditorAction::Edit(EditAction::Redo)),
     ("edit.cut", "Cut", Some("Ctrl+X"), EditorAction::Edit(EditAction::Cut)),
     ("edit.copy", "Copy", Some("Ctrl+C"), EditorAction::Edit(EditAction::Copy)),
     ("edit.paste", "Paste", Some("Ctrl+V"), EditorAction::Edit(EditAction::Paste)),
@@ -346,7 +340,7 @@ pub(crate) const EDITOR_COMMANDS: [(&str, &str, Option<&str>, EditorAction); 95]
     ("edit.expand-selection-to-containing-block", "Expand Selection to Containing Block", Some("Shift+Alt+]"), EditorAction::Caret(CaretAction::ExpandToBlock)),
     ("edit.move-selected-lines-up", "Move Selected Lines Up", Some("Alt+Up Arrow"), EditorAction::Edit(EditAction::MoveLinesUp)),
     ("edit.move-selected-lines-down", "Move Selected Lines Down", Some("Alt+Down Arrow"), EditorAction::Edit(EditAction::MoveLinesDown)),
-    ("edit.duplicate", "Duplicate", Some("Ctrl+D"), EditorAction::Edit(EditAction::Duplicate)),
+    ("edit.duplicate", "Duplicate", Some("Ctrl+E, V"), EditorAction::Edit(EditAction::Duplicate)),
     ("edit.line-open-above", "Line Open Above", Some("Ctrl+Enter"), EditorAction::Edit(EditAction::OpenLineAbove)),
     ("edit.line-open-below", "Line Open Below", Some("Ctrl+Shift+Enter"), EditorAction::Edit(EditAction::OpenLineBelow)),
     ("edit.make-uppercase", "Make Uppercase", Some("Ctrl+Shift+U"), EditorAction::Edit(EditAction::Uppercase)),
@@ -381,6 +375,9 @@ pub(crate) const ZOOM_PRESET_COMMANDS: [CommandId; 7] = [
 /// Collapse to Definitions needs to know which regions are definitions, which only a language service can tell.
 const COLLAPSE_TO_DEFINITIONS: CommandId = CommandId::new("edit.collapse-to-definitions");
 
+/// What also runs Duplicate, whose menu row shows the other shortcut (MENUBAR-029).
+const DUPLICATE_MORE_SHORTCUTS: &[&str] = &["Ctrl+D"];
+
 /// Returns every editor command.
 pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
     let mut commands: Vec<(Command, Option<EditorAction>)> = EDITOR_COMMANDS
@@ -397,6 +394,12 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
             if let Some(shortcut) = shortcut {
                 command = command.with_shortcut(shortcut);
             }
+            if let Some(focused) = FocusedAction::of(*action) {
+                command = command.with_icon(focused.icon());
+            }
+            if *action == EditorAction::Edit(EditAction::Duplicate) {
+                command = command.with_more_shortcuts(DUPLICATE_MORE_SHORTCUTS);
+            }
             (command, Some(*action))
         })
         .collect();
@@ -411,22 +414,36 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
     commands
 }
 
-/// Registers every editor command with its handler.
+/// Registers every editor command with its handler, and when it is enabled (MENUBAR-030).
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_editor_commands(app: &mut App) -> Result<(), CommandError> {
     for (command, action) in editor_commands() {
+        if let Some(action) = action {
+            let enablement: CommandEnablement = match FocusedAction::of(action) {
+                Some(focused) => Rc::new(move |enabled_app| focused.is_enabled(enabled_app)),
+                None => Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok()),
+            };
+            CommandDispatcher::set_enablement(app, command.id, enablement);
+        }
         CommandDispatcher::register(app, command, action.map(handler_for))?;
     }
     Ok(())
 }
 
-/// Returns the handler that runs `action` on the target editor.
+/// Returns the handler that runs `action` on the target editor, or on the text field in use when no document is named.
 fn handler_for(action: EditorAction) -> CommandHandler {
     Rc::new(move |arguments, app| {
-        let editor = target_editor(arguments.get("path"), app)?;
+        let path = arguments.get("path");
+        let editor = match FocusedAction::of(action).filter(|_| path.is_none()) {
+            Some(focused) => match focused.run_or_editor(app)? {
+                Some(editor) => editor,
+                None => return Ok(()),
+            },
+            None => target_editor(path, app)?,
+        };
         editor.update(app, |view, context| view.run_action(action, arguments, context))
     })
 }
@@ -438,6 +455,11 @@ pub(crate) fn target_editor(path: Option<&str>, app: &App) -> Result<Entity<Edit
         Some(path) => open_document(app, Path::new(path)).ok_or_else(|| format!("{path} is not open."))?,
         None => active_document(app).ok_or_else(|| "No document is open.".to_owned())?,
     };
+    editor_of(&entry)
+}
+
+/// Returns the text editor that shows the document `entry`, or why there is none: another editor shows it.
+pub(crate) fn editor_of(entry: &DocumentEntry) -> Result<Entity<EditorView>, String> {
     entry.view().clone().downcast::<EditorView>().map_err(|_| format!("{} is not open in the text editor.", entry.path().display()))
 }
 

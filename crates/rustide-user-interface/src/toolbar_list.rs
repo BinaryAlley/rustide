@@ -5,27 +5,33 @@ use std::rc::Rc;
 use gpui::{AppContext as _, Context, Entity, Pixels, Point, Subscription, Window, point, px};
 use rustide_commands::{CommandArguments, CommandId};
 
-use crate::{CommandDispatcher, MenuPopup, MenuPopupEvent, ToolbarButtonBounds};
+use crate::{CommandDispatcher, MenuPopup, MenuPopupEvent, ToolbarButtonBounds, popup_layer::Popup};
 
-/// The list the drop-down part of a toolbar button opens, hanging from the button while it is open (MAINWIN-041).
-/// Commands open and close it: whether it is open is state kept outside the window, and its owner calls
-/// [`ToolbarList::sync`] when that changes.
-#[derive(Debug, Default)]
-pub(crate) struct ToolbarList {
+/// The list the drop-down part of a toolbar button opens, hanging from the button while it is open (MAINWIN-041): a menu, or
+/// another kind of popup. Commands open and close it: whether it is open is state kept outside the window, and its owner
+/// calls [`ToolbarList::sync`] when that changes.
+#[derive(Debug)]
+pub(crate) struct ToolbarList<P: Popup = MenuPopup> {
     /// The open list and the subscription to its events.
-    popup: Option<(Entity<MenuPopup>, Subscription)>,
+    popup: Option<(Entity<P>, Subscription)>,
     /// Where the button was drawn in the last frame.
     button: ToolbarButtonBounds,
 }
 
-impl ToolbarList {
+impl<P: Popup> Default for ToolbarList<P> {
+    fn default() -> Self {
+        Self { popup: None, button: ToolbarButtonBounds::default() }
+    }
+}
+
+impl<P: Popup> ToolbarList<P> {
     /// Returns where the button records the bounds it is drawn at.
     pub(crate) fn button(&self) -> ToolbarButtonBounds {
         Rc::clone(&self.button)
     }
 
     /// Returns the open list, for its owner to draw.
-    pub(crate) fn popup(&self) -> Option<Entity<MenuPopup>> {
+    pub(crate) fn popup(&self) -> Option<Entity<P>> {
         self.popup.as_ref().map(|(popup, _)| popup.clone())
     }
 
@@ -39,7 +45,7 @@ impl ToolbarList {
         close_command: CommandId,
         window: &mut Window,
         context: &mut Context<'_, V>,
-        create: impl FnOnce(Point<Pixels>, &mut Window, &mut Context<'_, MenuPopup>) -> MenuPopup,
+        create: impl FnOnce(Point<Pixels>, &mut Window, &mut Context<'_, P>) -> P,
     ) {
         if is_open && self.popup.is_none() {
             let origin = self.button.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));

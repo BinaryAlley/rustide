@@ -80,14 +80,18 @@ impl Outlining {
 
     /// Moves the regions and collapsed headers from version `from` to the buffer's current version, dropping regions
     /// the edits broke and expanding collapsed regions an edit reached into. Each offset names the character after it,
-    /// so text inserted at an offset goes before it.
+    /// so text inserted at an offset goes before it. `edited` holds the ranges the edits left in the current text, in
+    /// order.
     pub(crate) fn map_forward(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {
         let snapshot = buffer.snapshot();
         let map = |offset: ByteOffset| buffer.map_offset(offset, from, Bias::Right).unwrap_or(offset);
         let mut regions: Vec<StructureRegion> = self.regions.iter().filter_map(|region| region.mapped(|offset| Some(map(offset)))).collect();
         // A region no edit reached keeps its delimiters and its lines, so only the regions an edit touched are checked,
         // which keeps typing fast in a file with many regions.
-        let is_touched = |region: &StructureRegion| edited.iter().any(|range| range.start <= region.close && region.header <= range.end);
+        let is_touched = |region: &StructureRegion| {
+            let first = edited.partition_point(|range| range.end < region.header);
+            edited.get(first).is_some_and(|range| range.start <= region.close)
+        };
         regions.retain(|region| !is_touched(region) || region.is_valid_in(&snapshot));
         regions.dedup();
         let collapsed: Vec<ByteOffset> = self.collapsed.iter().map(|header| map(*header)).collect();

@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits};
 
 use crate::{
     BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, Movement, OpeningBraceStyle,
@@ -20,7 +20,7 @@ use crate::{
     indentation_provider::{block_indentation, line_indentation},
     selections::{Caret, Padding},
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
-    undo_history::{EditKind, UndoHistory, UndoStep},
+    undo_history::{EditRecord, UndoHistory, UndoStep},
 };
 
 /// A document being edited, without drawing: its text, its carets and selections, undo, outlining and zoom. Every
@@ -394,9 +394,9 @@ impl EditorModel {
         {
             return self.type_with_pairs(character);
         }
-        let kind = if typed.is_some() { EditKind::Typing } else { EditKind::Other };
+        let record = if typed.is_some() { EditRecord::TYPING } else { EditRecord::step("Typing") };
         let text = self.with_line_ending(text);
-        self.type_at_carets(kind, |_| text.clone())
+        self.type_at_carets(record, |_| text.clone())
     }
 
     /// Breaks the line at each caret (EDITOR-066). The text after the caret moves to the new line without the white
@@ -432,7 +432,7 @@ impl EditorModel {
                 }
             })
             .collect();
-        self.apply_caret_edits(edits, EditKind::Other)?;
+        self.apply_caret_edits(edits, EditRecord::step("New Line"))?;
         self.indent_new_lines()?;
         if opens_block.contains(&true) {
             self.open_blocks(&opens_block)?;
@@ -471,7 +471,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_backward(&mut self) -> Result<(), EditorError> {
-        self.delete_at_carets(|snapshot, head| word_left(snapshot, head)..head)
+        self.delete_word_at_carets(|snapshot, head| word_left(snapshot, head)..head)
     }
 
     /// Deletes each selection, or on to the start of the next word, as Ctrl+Delete does.
@@ -480,7 +480,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_word_forward(&mut self) -> Result<(), EditorError> {
-        self.delete_at_carets(|snapshot, head| head..word_right(snapshot, head))
+        self.delete_word_at_carets(|snapshot, head| head..word_right(snapshot, head))
     }
 
     /// Deletes the lines the selections touch, or the carets' lines, with their line breaks, as Ctrl+Shift+L does.
@@ -489,10 +489,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_lines(&mut self) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let edits: Vec<CaretEdit> =
-            self.line_blocks(&snapshot).into_iter().map(|lines| CaretEdit::replace(lines_range(&snapshot, &lines), String::new())).collect();
-        self.apply_caret_edits(edits, EditKind::Other)
+        self.delete_line_blocks("Line Delete")
     }
 
     /// Cuts the lines the selections touch, or the carets' lines, as Ctrl+L does: returns them as whole lines.
@@ -503,7 +500,7 @@ impl EditorModel {
     pub fn cut_lines(&mut self) -> Result<CopiedText, EditorError> {
         let snapshot = self.buffer.snapshot();
         let text: String = self.line_blocks(&snapshot).into_iter().map(|lines| self.whole_lines_text(&snapshot, &lines)).collect();
-        self.delete_lines()?;
+        self.delete_line_blocks("Line Cut")?;
         Ok(CopiedText { text, is_whole_line: true })
     }
 
@@ -540,7 +537,7 @@ impl EditorModel {
                     if is_at_indentation { self.typing_edit(&snapshot, caret, &unit, unit.len()) } else { CaretEdit::replace(caret.selection.range(), unit) }
                 })
                 .collect();
-            return self.apply_caret_edits(edits, EditKind::Other);
+            return self.apply_caret_edits(edits, EditRecord::step("Indent"));
         }
         let unit = self.indent_unit();
         let edits: Vec<TextEdit> = self
@@ -549,7 +546,7 @@ impl EditorModel {
             .filter(|line| snapshot.line_length(*line).is_some_and(|length| length.get() > 0))
             .filter_map(|line| snapshot.line_start(line).map(|start| TextEdit::insert(start, unit.clone())))
             .collect();
-        self.apply_line_edits(edits)
+        self.apply_line_edits(edits, "Indent")
     }
 
     /// Removes one level of indentation from the selected lines, or from the carets' lines, as Shift+Tab does.
@@ -570,37 +567,81 @@ impl EditorModel {
                 (removed > 0).then(|| TextEdit::delete(start..ByteOffset::new(start.get().saturating_add(removed))))
             })
             .collect();
-        self.apply_line_edits(edits)
+        self.apply_line_edits(edits, "Outdent")
     }
 
-    /// Undoes the newest action. Returns whether there was one.
+    /// Returns the number of steps that can be undone.
+    pub const fn undo_step_count(&self) -> usize {
+        self.history.undo_count()
+    }
+
+    /// Returns the number of steps that can be redone.
+    pub const fn redo_step_count(&self) -> usize {
+        self.history.redo_count()
+    }
+
+    /// Returns the names of the steps that can be undone at the positions `range`, the newest step at 0; positions past
+    /// the last step are left out (UNDOREDO-030).
+    pub fn undo_step_names(&self, range: Range<usize>) -> Vec<&'static str> {
+        self.history.undo_names(range)
+    }
+
+    /// Returns the names of the steps that can be redone at the positions `range`, the step [`Self::redo`] would make
+    /// again at 0; positions past the last step are left out (UNDOREDO-030).
+    pub fn redo_step_names(&self, range: Range<usize>) -> Vec<&'static str> {
+        self.history.redo_names(range)
+    }
+
+    /// Undoes the newest step. Returns whether there was one.
     ///
     /// # Errors
     ///
-    /// Returns [`EditorError::EditRejected`] when the buffer rejects the undoing edits.
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the undoing edits; nothing changes then.
     pub fn undo(&mut self) -> Result<bool, EditorError> {
-        let Some(entry) = self.history.take_undo() else { return Ok(false) };
-        self.inserted_pairs.clear();
-        for step in entry.steps.iter().rev() {
-            self.apply_to_buffer(&step.inverse)?;
-        }
-        self.replace_selections(entry.before);
-        Ok(true)
+        self.undo_steps(1)
     }
 
-    /// Redoes the most recently undone action. Returns whether there was one.
+    /// Redoes the step undone last. Returns whether there was one.
     ///
     /// # Errors
     ///
-    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edits.
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edits; nothing changes then.
     pub fn redo(&mut self) -> Result<bool, EditorError> {
-        let Some(entry) = self.history.take_redo() else { return Ok(false) };
-        self.inserted_pairs.clear();
-        for step in &entry.steps {
-            self.apply_to_buffer(&step.edits)?;
+        self.redo_steps(1)
+    }
+
+    /// Undoes the newest `count` steps, leaving what undoing them one by one leaves (UNDOREDO-035). They change the text
+    /// together, as one new version, so what follows the text follows it once. Returns whether there were that many;
+    /// otherwise, and for a count of 0, nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the undoing edits; nothing changes then.
+    pub fn undo_steps(&mut self, count: usize) -> Result<bool, EditorError> {
+        if count > self.history.undo_count() {
+            return Ok(false);
         }
-        self.replace_selections(entry.after);
-        Ok(true)
+        let edits = compose_edits(self.history.undoing(count))?;
+        self.apply_to_buffer(&edits)?;
+        let last = self.history.take_undos(count);
+        Ok(self.restore_selections(last.map(|entry| entry.before)))
+    }
+
+    /// Redoes the `count` steps undone last, leaving what redoing them one by one leaves (UNDOREDO-035), as
+    /// [`Self::undo_steps`] undoes them. Returns whether there were that many; otherwise, and for a count of 0, nothing
+    /// changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the buffer rejects the edits; nothing changes then.
+    pub fn redo_steps(&mut self, count: usize) -> Result<bool, EditorError> {
+        if count > self.history.redo_count() {
+            return Ok(false);
+        }
+        let edits = compose_edits(self.history.redoing(count))?;
+        self.apply_to_buffer(&edits)?;
+        let last = self.history.take_redos(count);
+        Ok(self.restore_selections(last.map(|entry| entry.after)))
     }
 
     /// Returns the selected texts, one per line in text order when there are several selections, or the carets' whole
@@ -629,9 +670,9 @@ impl EditorModel {
     pub fn cut(&mut self) -> Result<CopiedText, EditorError> {
         let copied = self.copy();
         if copied.is_whole_line {
-            self.delete_lines()?;
+            self.delete_line_blocks("Cut")?;
         } else {
-            self.edit_carets(EditKind::Other, |_, _, selection| CaretEdit::replace(selection.range(), String::new()))?;
+            self.edit_carets(EditRecord::step("Cut"), |_, _, selection| CaretEdit::replace(selection.range(), String::new()))?;
         }
         Ok(copied)
     }
@@ -644,16 +685,17 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn paste(&mut self, copied: &CopiedText) -> Result<(), EditorError> {
+        let record = EditRecord::step("Paste");
         let text = self.with_line_ending(&copied.text);
         let lines: Vec<&str> = text.split(self.line_ending.as_str()).collect();
         let carets = self.selections.count();
         if carets > 1 && !copied.is_whole_line && lines.len() == carets {
-            return self.type_at_carets(EditKind::Other, |index| lines.get(index).map_or_else(String::new, |line| (*line).to_owned()));
+            return self.type_at_carets(record, |index| lines.get(index).map_or_else(String::new, |line| (*line).to_owned()));
         }
         if !copied.is_whole_line || self.selections.all().any(|selection| !selection.is_empty()) {
-            return self.type_at_carets(EditKind::Other, |_| text.clone());
+            return self.type_at_carets(record, |_| text.clone());
         }
-        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+        self.edit_carets(record, |_, snapshot, selection| {
             let line_start = snapshot.line_start(snapshot.line_of(selection.head)).unwrap_or_default();
             let caret = text.len().saturating_add(selection.head.get().saturating_sub(line_start.get()));
             CaretEdit { range: line_start..line_start, text: text.clone(), anchor: caret, head: caret, virtual_space: VirtualSpace::default() }
@@ -676,7 +718,7 @@ impl EditorModel {
                 Some(LineSwap { upper: above, lower: block, moves_lower: true })
             })
             .collect();
-        self.swap_lines(&snapshot, &swaps)
+        self.swap_lines(&snapshot, &swaps, "Move Selected Lines Up")
     }
 
     /// Moves the lines each selection touches, or each caret's line, one line down past the line below, as Alt+Down
@@ -695,7 +737,7 @@ impl EditorModel {
                 Some(LineSwap { upper: block, lower: below, moves_lower: false })
             })
             .collect();
-        self.swap_lines(&snapshot, &swaps)
+        self.swap_lines(&snapshot, &swaps, "Move Selected Lines Down")
     }
 
     /// Swaps each caret's line with the line below, the caret moving with its line, as Shift+Alt+T does. Returns whether
@@ -709,7 +751,7 @@ impl EditorModel {
         let lines: BTreeSet<LineIndex> = self.selections.all().map(|selection| snapshot.line_of(selection.head)).collect();
         let swaps: Vec<LineSwap> =
             lines.into_iter().filter_map(|line| Some(LineSwap { upper: line..=line, lower: self.unit_below(&snapshot, line)?, moves_lower: false })).collect();
-        self.swap_lines(&snapshot, &swaps)
+        self.swap_lines(&snapshot, &swaps, "Line Transpose")
     }
 
     /// Duplicates each caret's line below it, or each selection right after it, leaving the clipboard alone; the caret
@@ -719,7 +761,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn duplicate(&mut self) -> Result<(), EditorError> {
-        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+        self.edit_carets(EditRecord::step("Duplicate"), |model, snapshot, selection| {
             if !selection.is_empty() {
                 let copied = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
                 let length = copied.len();
@@ -746,7 +788,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn open_line_above(&mut self) -> Result<(), EditorError> {
-        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+        self.edit_carets(EditRecord::step("Line Open Above"), |model, snapshot, selection| {
             let line = snapshot.line_of(selection.head);
             let start = snapshot.line_start(line).unwrap_or_default();
             let indentation = indentation_of(snapshot, line);
@@ -768,7 +810,7 @@ impl EditorModel {
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn open_line_below(&mut self) -> Result<(), EditorError> {
-        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
+        self.edit_carets(EditRecord::step("Line Open Below"), |model, snapshot, selection| {
             let line = snapshot.line_of(selection.head);
             let end = snapshot.line_end(line).unwrap_or_default();
             let text = format!("{}{}", model.line_ending.as_str(), indentation_of(snapshot, line));
@@ -787,7 +829,11 @@ impl EditorModel {
         if self.selections.all().all(|selection| selection.is_empty()) {
             return Ok(false);
         }
-        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+        let name = match case {
+            LetterCase::Upper => "Make Uppercase",
+            LetterCase::Lower => "Make Lowercase",
+        };
+        self.edit_carets(EditRecord::step(name), |_, snapshot, selection| {
             let text = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
             let changed = match case {
                 LetterCase::Upper => text.to_uppercase(),
@@ -814,10 +860,10 @@ impl EditorModel {
             .filter(|(_, text)| !text.trim().is_empty())
             .collect();
         let is_commented = |text: &str| text.trim_start().starts_with(marker);
-        let should_comment = match action {
-            CommentAction::Comment => true,
-            CommentAction::Uncomment => false,
-            CommentAction::Toggle => lines.iter().any(|(_, text)| !is_commented(text)),
+        let (should_comment, name) = match action {
+            CommentAction::Comment => (true, "Comment Selection"),
+            CommentAction::Uncomment => (false, "Uncomment Selection"),
+            CommentAction::Toggle => (lines.iter().any(|(_, text)| !is_commented(text)), "Toggle Line Comment"),
         };
         let tab_size = self.settings.tab_size;
         let column = lines.iter().map(|(line, _)| visual_column(&snapshot, first_non_space(&snapshot, *line), tab_size)).min().unwrap_or(0);
@@ -832,7 +878,7 @@ impl EditorModel {
             })
             .collect();
         let changed = !edits.is_empty();
-        self.apply_line_edits(edits)?;
+        self.apply_line_edits(edits, name)?;
         Ok(changed)
     }
 
@@ -859,7 +905,7 @@ impl EditorModel {
         if edits.is_empty() {
             return Ok(false);
         }
-        self.apply_caret_edits(edits, EditKind::Other)?;
+        self.apply_caret_edits(edits, EditRecord::step("Word Transpose"))?;
         Ok(true)
     }
 
@@ -899,7 +945,7 @@ impl EditorModel {
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_horizontal_white_space(&mut self) -> Result<(), EditorError> {
         let is_blank = |character: &char| *character == ' ' || *character == '\t';
-        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+        self.edit_carets(EditRecord::step("Delete Horizontal White Space"), |_, snapshot, selection| {
             if !selection.is_empty() {
                 let text = snapshot.text_in(selection.range()).map_or_else(|_| String::new(), Cow::into_owned);
                 return CaretEdit::keeping_direction(selection, text.chars().filter(|character| !is_blank(character)).collect());
@@ -1040,7 +1086,7 @@ impl EditorModel {
             removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
             inserted_before = inserted_before.saturating_add(edit.text.len());
         }
-        self.apply_edits(edits, EditKind::Other, |buffer| {
+        self.apply_edits(edits, EditRecord::step("Completion"), |buffer| {
             let snapshot = buffer.snapshot();
             let is_position = |offset: ByteOffset| snapshot.text_in(offset..offset).is_ok();
             let head = caret.filter(|offset| is_position(*offset)).unwrap_or(after_last_edit);
@@ -1095,6 +1141,15 @@ impl EditorModel {
         self.expansions.clear();
         self.history.break_merging();
         self.forget_pairs_left();
+    }
+
+    /// Selects what steps that were undone or redone leave selected, and forgets the pairs typing inserted. Returns whether
+    /// there were such steps.
+    fn restore_selections(&mut self, selections: Option<Selections>) -> bool {
+        let Some(selections) = selections else { return false };
+        self.inserted_pairs.clear();
+        self.replace_selections(selections);
+        true
     }
 
     /// Puts a single caret placed on a line that is empty, or holds white space shorter than the indentation it needs,
@@ -1172,7 +1227,7 @@ impl EditorModel {
             })
             .collect();
         let after = Selections::from_carets(placed, self.selections.primary_index());
-        self.apply_edits(insertions, EditKind::Continuation, |_| after)
+        self.apply_edits(insertions, EditRecord::rest_of("New Line"), |_| after)
     }
 
     /// Ends Enter between braces once [`Self::insert_newline`] moved each `}` that `opens_block` marks, by caret, to the
@@ -1222,7 +1277,7 @@ impl EditorModel {
             })
             .collect();
         let primary = self.selections.primary_index();
-        self.apply_edits(edits, EditKind::Other, |_| Selections::from_carets(placed, primary))?;
+        self.apply_edits(edits, EditRecord::step("Brace Layout"), |_| Selections::from_carets(placed, primary))?;
         let laid_out = self.buffer.snapshot();
         let indented: Vec<Caret> = self
             .selections
@@ -1231,7 +1286,7 @@ impl EditorModel {
             .zip(&empty_lines)
             .map(|(caret, empty_line)| if empty_line.is_some() { self.caret_at_indentation(&laid_out, *caret) } else { *caret })
             .collect();
-        self.apply_edits(Vec::new(), EditKind::Continuation, |_| Selections::from_carets(indented, primary))
+        self.apply_edits(Vec::new(), EditRecord::rest_of("Brace Layout"), |_| Selections::from_carets(indented, primary))
     }
 
     /// Returns the edit that moves the `{` ending `line` to a line of its own, indented like `line`, removing the white
@@ -1385,6 +1440,14 @@ impl EditorModel {
         blocks
     }
 
+    /// Deletes the lines of [`Self::line_blocks`] with their line breaks, as one undoable step called `name`.
+    fn delete_line_blocks(&mut self, name: &'static str) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let edits: Vec<CaretEdit> =
+            self.line_blocks(&snapshot).into_iter().map(|lines| CaretEdit::replace(lines_range(&snapshot, &lines), String::new())).collect();
+        self.apply_caret_edits(edits, EditRecord::step(name))
+    }
+
     /// Returns every line the selections touch, or the carets' lines, in text order.
     fn selected_line_set(&self, snapshot: &TextSnapshot) -> BTreeSet<LineIndex> {
         self.line_blocks(snapshot).into_iter().flat_map(|lines| (lines.start().get()..=lines.end().get()).map(LineIndex::new)).collect()
@@ -1424,8 +1487,8 @@ impl EditorModel {
         Some(collapsed.map_or(below..=below, |region| below..=region.close_line(snapshot)))
     }
 
-    /// Swaps the line ranges of `swaps`, moving each selection along with its text.
-    fn swap_lines(&mut self, snapshot: &TextSnapshot, swaps: &[LineSwap]) -> Result<bool, EditorError> {
+    /// Swaps the line ranges of `swaps` as one undoable step called `name`, moving each selection along with its text.
+    fn swap_lines(&mut self, snapshot: &TextSnapshot, swaps: &[LineSwap], name: &'static str) -> Result<bool, EditorError> {
         if swaps.is_empty() {
             return Ok(false);
         }
@@ -1456,7 +1519,7 @@ impl EditorModel {
         }
         let selections: Vec<Selection> = self.selections.all().collect();
         let (primary, version) = (self.selections.primary_index(), self.buffer.version());
-        self.apply_edits(edits, EditKind::Other, |buffer| {
+        self.apply_edits(edits, EditRecord::step(name), |buffer| {
             let place = |offset: ByteOffset| {
                 placements
                     .iter()
@@ -1513,27 +1576,28 @@ impl EditorModel {
                 }
             })
             .collect();
-        self.apply_caret_edits(edits, EditKind::Other)
+        self.apply_caret_edits(edits, EditRecord::step("Delete"))
     }
 
-    /// Deletes each selection, or the range `range_of` gives for each empty one, leaving the carets at their starts.
-    fn delete_at_carets(&mut self, range_of: impl Fn(&TextSnapshot, ByteOffset) -> Range<ByteOffset>) -> Result<(), EditorError> {
-        self.edit_carets(EditKind::Other, |_, snapshot, selection| {
+    /// Deletes each selection, or the part of a word `range_of` gives for each empty one, leaving the carets at their
+    /// starts.
+    fn delete_word_at_carets(&mut self, range_of: impl Fn(&TextSnapshot, ByteOffset) -> Range<ByteOffset>) -> Result<(), EditorError> {
+        self.edit_carets(EditRecord::step("Delete Word"), |_, snapshot, selection| {
             let range = if selection.is_empty() { range_of(snapshot, selection.head) } else { selection.range() };
             CaretEdit::replace(range, String::new())
         })
     }
 
-    /// Makes the edit `edit_of` gives for each selection, all as one undoable step of `kind`.
-    fn edit_carets(&mut self, kind: EditKind, edit_of: impl Fn(&Self, &TextSnapshot, Selection) -> CaretEdit) -> Result<(), EditorError> {
+    /// Makes the edit `edit_of` gives for each selection, all as one undoable step recorded as `record` says.
+    fn edit_carets(&mut self, record: EditRecord, edit_of: impl Fn(&Self, &TextSnapshot, Selection) -> CaretEdit) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let edits: Vec<CaretEdit> = self.selections.all().map(|selection| edit_of(self, &snapshot, selection)).collect();
-        self.apply_caret_edits(edits, kind)
+        self.apply_caret_edits(edits, record)
     }
 
     /// Replaces each selection with the text `text_of` gives for its index, as typing does: a caret standing past its
     /// line's end first fills the line up to it (EDITOR-116, EDITOR-131).
-    fn type_at_carets(&mut self, kind: EditKind, text_of: impl Fn(usize) -> String) -> Result<(), EditorError> {
+    fn type_at_carets(&mut self, record: EditRecord, text_of: impl Fn(usize) -> String) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let edits: Vec<CaretEdit> = self
             .selections
@@ -1546,7 +1610,7 @@ impl EditorModel {
                 self.typing_edit(&snapshot, caret, &text, length)
             })
             .collect();
-        self.apply_caret_edits(edits, kind)
+        self.apply_caret_edits(edits, record)
     }
 
     /// Types `character` at each caret as [`Self::type_at_carets`] does, with the language's pairs: an opening character
@@ -1585,11 +1649,15 @@ impl EditorModel {
                 Some(_) | None => edits.push(self.typing_edit(&snapshot, caret, &typed, length)),
             }
         }
-        let kind = if opened.is_empty() && wrapped.is_empty() { EditKind::Typing } else { EditKind::Other };
-        self.apply_caret_edits(edits, kind)?;
+        let record = match (opened.is_empty(), wrapped.is_empty()) {
+            (true, true) => EditRecord::TYPING,
+            (true, false) => EditRecord::step("Surround Selection"),
+            (false, _) => EditRecord::step("Typing"),
+        };
+        self.apply_caret_edits(edits, record)?;
         let Some(pair) = pair else { return Ok(()) };
-        self.insert_closers(&wrapped, pair.close, |selection| selection.end(), EditKind::Continuation)?;
-        self.insert_closers(&opened, pair.close, |selection| selection.head, EditKind::Other)?;
+        self.insert_closers(&wrapped, pair.close, |selection| selection.end(), EditRecord::rest_of(record.name))?;
+        self.insert_closers(&opened, pair.close, |selection| selection.head, EditRecord::step("Closing Character"))?;
         let carets: Vec<Selection> = self.selections.all().collect();
         for index in opened {
             if let Some(selection) = carets.get(index) {
@@ -1601,9 +1669,9 @@ impl EditorModel {
     }
 
     /// Inserts `close` where `place` puts it in the selection of each caret `carets` lists, by index in text order, as
-    /// one undoable step of `kind`. Every selection stays on the same text; a selection end where a closer goes stays
+    /// one undoable step recorded as `record` says. Every selection stays on the same text; a selection end where a closer goes stays
     /// before it.
-    fn insert_closers(&mut self, carets: &[usize], close: char, place: fn(Selection) -> ByteOffset, kind: EditKind) -> Result<(), EditorError> {
+    fn insert_closers(&mut self, carets: &[usize], close: char, place: fn(Selection) -> ByteOffset, record: EditRecord) -> Result<(), EditorError> {
         if carets.is_empty() {
             return Ok(());
         }
@@ -1621,7 +1689,7 @@ impl EditorModel {
             }
         }
         let after = Selections::from_carets(moved, self.selections.primary_index());
-        self.apply_edits(edits, kind, |_| after)
+        self.apply_edits(edits, record, |_| after)
     }
 
     /// Returns the edit that types `text` at `caret`, leaving the caret `head` bytes into it. A caret standing past its
@@ -1641,9 +1709,9 @@ impl EditorModel {
         CaretEdit { range, text: format!("{fill}{text}"), anchor: head, head, virtual_space: VirtualSpace::default() }
     }
 
-    /// Applies `edits`, one per caret in text order, as one undoable step of `kind`; each caret ends where its edit
-    /// says. Edits that would overlap are cut back to start where the previous one ends.
-    fn apply_caret_edits(&mut self, mut edits: Vec<CaretEdit>, kind: EditKind) -> Result<(), EditorError> {
+    /// Applies `edits`, one per caret in text order, as one undoable step recorded as `record` says; each
+    /// caret ends where its edit says. Edits that would overlap are cut back to start where the previous one ends.
+    fn apply_caret_edits(&mut self, mut edits: Vec<CaretEdit>, record: EditRecord) -> Result<(), EditorError> {
         edits.sort_by_key(|edit| edit.range.start);
         let mut previous_end = ByteOffset::default();
         for edit in &mut edits {
@@ -1669,11 +1737,11 @@ impl EditorModel {
             self.replace_selections(after);
             return Ok(());
         }
-        self.apply_edits(text_edits, kind, |_| after)
+        self.apply_edits(text_edits, record, |_| after)
     }
 
-    /// Applies edits at line starts, keeping every selection on the same text: an end at a line start stays at it.
-    fn apply_line_edits(&mut self, edits: Vec<TextEdit>) -> Result<(), EditorError> {
+    /// Applies edits at line starts as one undoable step called `name`, keeping every selection on the same text: an end at a line start stays at it.
+    fn apply_line_edits(&mut self, edits: Vec<TextEdit>, name: &'static str) -> Result<(), EditorError> {
         if edits.is_empty() {
             return Ok(());
         }
@@ -1689,7 +1757,7 @@ impl EditorModel {
                 (*selection, bias(selection.anchor), bias(selection.head))
             })
             .collect();
-        self.apply_edits(edits, EditKind::Other, |buffer| {
+        self.apply_edits(edits, EditRecord::step(name), |buffer| {
             let map = |offset: ByteOffset, bias: Bias| buffer.map_offset(offset, version, bias).unwrap_or(offset);
             Selections::from_selections(
                 biased.iter().map(|(selection, anchor, head)| Selection::new(map(selection.anchor, *anchor), map(selection.head, *head))),
@@ -1698,17 +1766,25 @@ impl EditorModel {
         })
     }
 
-    /// Applies `edits` as one undoable step of `kind`, then selects what `selections_after` gives for the new text.
-    fn apply_edits(&mut self, edits: Vec<TextEdit>, kind: EditKind, selections_after: impl FnOnce(&TextBuffer) -> Selections) -> Result<(), EditorError> {
+    /// Applies `edits` as one undoable step recorded as `record` says, then selects what `selections_after` gives for the new text.
+    fn apply_edits(&mut self, edits: Vec<TextEdit>, record: EditRecord, selections_after: impl FnOnce(&TextBuffer) -> Selections) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let mut inverse = Vec::with_capacity(edits.len());
+        let mut changes_text = edits.is_empty();
         let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
         for edit in &edits {
             let removed = snapshot.text_in(edit.range.clone())?.into_owned();
+            changes_text |= removed != edit.text;
             let start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
             inverse.push(TextEdit::new(ByteOffset::new(start)..ByteOffset::new(start.saturating_add(edit.text.len())), removed.clone()));
             removed_before = removed_before.saturating_add(removed.len());
             inserted_before = inserted_before.saturating_add(edit.text.len());
+        }
+        if !changes_text {
+            // The text is what it was, so there is no step to undo (UNDOREDO-016).
+            let after = selections_after(&self.buffer);
+            self.replace_selections(after);
+            return Ok(());
         }
         self.apply_to_buffer(&edits)?;
         let before = self.selections.without_goals();
@@ -1724,7 +1800,8 @@ impl EditorModel {
             (None, _) | (_, None) => false,
         });
         self.forget_pairs_left();
-        self.history.record(UndoStep { edits, inverse, before, after: after.without_goals() }, kind);
+        self.history.name_next(record.name);
+        self.history.record(UndoStep { edits, inverse, before, after: after.without_goals() }, record.kind);
         Ok(())
     }
 
@@ -1748,6 +1825,9 @@ impl EditorModel {
 
     /// Applies `edits` to the buffer and moves the outlining along.
     fn apply_to_buffer(&mut self, edits: &[TextEdit]) -> Result<(), EditorError> {
+        if edits.is_empty() {
+            return Ok(());
+        }
         let version = self.buffer.version();
         let before = self.buffer.snapshot();
         let after = self.buffer.apply(edits)?;

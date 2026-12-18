@@ -12,7 +12,9 @@ pub struct Command {
     /// The keyboard shortcut menus show next to the label, such as `Ctrl+Shift+O`. It is also the key binding that
     /// runs the command (see [`crate::shortcut_keystrokes`]).
     pub shortcut: Option<&'static str>,
-    /// Where the shortcut works: `None` everywhere, or the key context of the view that must hold the focus, such as
+    /// More keyboard shortcuts that run the command, where [`Command::shortcut`] works; no menu shows them.
+    pub more_shortcuts: &'static [&'static str],
+    /// Where the shortcuts work: `None` everywhere, or the key context of the view that must hold the focus, such as
     /// `SolutionExplorer`.
     pub shortcut_context: Option<&'static str>,
     /// The inputs the command takes when an agent or a test runs it. A user gives them by where they click.
@@ -32,6 +34,7 @@ impl Command {
             id,
             label,
             shortcut: None,
+            more_shortcuts: &[],
             shortcut_context: None,
             parameters: &[],
             icon: None,
@@ -47,7 +50,14 @@ impl Command {
         self
     }
 
-    /// Returns the command whose shortcut works only while a view with the key context `context` holds the focus.
+    /// Returns the command with `shortcuts` running it too, besides the one menus show.
+    #[must_use]
+    pub const fn with_more_shortcuts(mut self, shortcuts: &'static [&'static str]) -> Self {
+        self.more_shortcuts = shortcuts;
+        self
+    }
+
+    /// Returns the command whose shortcuts work only while a view with the key context `context` holds the focus.
     #[must_use]
     pub const fn with_shortcut_context(mut self, context: &'static str) -> Self {
         self.shortcut_context = Some(context);

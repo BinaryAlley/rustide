@@ -90,3 +90,17 @@ fn with_agent_access_when_called_should_keep_what_the_command_says() {
         assert_eq!(command.agent_access, access);
     }
 }
+
+/// Covers UNDOREDO-009 and MENUBAR-029: a command can have more shortcuts than the one its menu row shows.
+#[test]
+fn with_more_shortcuts_when_called_should_keep_the_shortcut_menus_show() {
+    // Arrange
+    let plain = Command::new(CommandId::new("edit.undo"), "Undo").with_shortcut("Ctrl+Z");
+
+    // Act
+    let command = plain.clone().with_more_shortcuts(&["Alt+Backspace"]);
+
+    // Assert
+    assert_eq!((plain.shortcut, plain.more_shortcuts), (Some("Ctrl+Z"), [].as_slice()));
+    assert_eq!((command.shortcut, command.more_shortcuts), (Some("Ctrl+Z"), ["Alt+Backspace"].as_slice()));
+}

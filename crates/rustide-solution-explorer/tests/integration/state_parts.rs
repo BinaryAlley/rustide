@@ -44,16 +44,22 @@ fn marked_row(state: &Value) -> Option<usize> {
     rows_of(state).iter().position(|row| row.get("isSelected") == Some(&json!(true)))
 }
 
-/// Covers LONGSTATE-001 and LONGSTATE-002.
+/// Covers LONGSTATE-001, LONGSTATE-002 and UNDOREDO-063.
 #[test]
-fn create_when_called_should_register_the_tree_as_the_only_long_state() {
+fn create_when_called_should_register_the_tree_as_a_long_state() {
+    // Arrange
+    let cases =
+        [("solution-explorer.tree", true), ("shell.undo-steps", true), ("shell.redo-steps", true), ("shell.docking", false), ("shell.documents", false)];
+
     // Act
     let shell = SearchShell::new().expect("the shell can be set up");
 
     // Assert
-    let ids = shell.context.read(StateRegistry::states).into_iter().map(|(id, _)| id);
-    let long: Vec<&str> = ids.filter(|id| shell.context.read(|app| StateRegistry::is_long(app, id))).collect();
-    assert_eq!(long, ["solution-explorer.tree"]);
+    let registered: Vec<&str> = shell.context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
+    for (id, is_long) in cases {
+        assert!(registered.contains(&id), "{id} is registered: {registered:?}");
+        assert_eq!(shell.context.read(|app| StateRegistry::is_long(app, id)), is_long, "{id}");
+    }
 }
 
 /// Covers LONGSTATE-011 and LONGSTATE-012.

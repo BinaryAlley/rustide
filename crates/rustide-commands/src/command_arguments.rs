@@ -22,6 +22,11 @@ impl CommandArguments {
         self.values.get(name).map(String::as_str)
     }
 
+    /// Returns whether no argument is given.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
     /// Returns the names of the given arguments, in order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.values.keys().map(String::as_str)

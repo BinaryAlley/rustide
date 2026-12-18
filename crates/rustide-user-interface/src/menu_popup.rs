@@ -13,7 +13,7 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, icon,
-    popup_layer::{PopupFocus, popup_backdrop, popup_panel},
+    popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color,
 };
@@ -36,6 +36,9 @@ const ICON_SIZE: f32 = 16.0;
 /// The left edge, top edge, width and height of the triangle the submenu arrow icon draws inside its 16 px square.
 /// Icons cannot be tinted, so a not-implemented row lays the icon wash over just this box to turn the arrow red.
 const ARROW_GLYPH_BOX: (f32, f32, f32, f32) = (6.0, 5.0, 3.0, 6.0);
+
+/// The opacity of a disabled row's icon, which turns the light gray of neutral icons on the menu fill into #5B5B5B (THEMEDARK-141).
+const DISABLED_ICON_OPACITY: f32 = 0.25;
 
 /// How many of a list's longest labels, by character count, are measured to size it. Measuring every label of a long
 /// list would cost a text layout per row each time it opens (NAVHIST-035).
@@ -88,6 +91,12 @@ enum MenuContent {
 
 impl EventEmitter<MenuPopupEvent> for MenuPopup {}
 
+impl Popup for MenuPopup {
+    fn focus(&self) -> &PopupFocus {
+        &self.focus
+    }
+}
+
 /// One row of a menu, resolved for drawing.
 #[derive(Debug, Clone)]
 struct ResolvedRow {
@@ -138,11 +147,6 @@ impl MenuPopup {
             scroll.scroll_to_item(checked, ScrollStrategy::Nearest);
         }
         Self { content: MenuContent::Choices { choices: choices.into(), longest_label }, origin, open_path: Vec::new(), focus, scroll }
-    }
-
-    /// Returns the focus the menu holds, and what held it before.
-    pub(crate) const fn focus(&self) -> &PopupFocus {
-        &self.focus
     }
 
     /// Closes the menu, giving the focus back to what held it before.
@@ -291,6 +295,7 @@ impl MenuPopup {
         };
         let mut element = div()
             .id(ElementId::NamedInteger(format!("menu-{depth}-row").into(), u64::try_from(index).unwrap_or(u64::MAX)))
+            .debug_selector(move || format!("menu-{depth}-row-{index}"))
             .absolute()
             .top(px(top - 1.0))
             .left(px(inner_left))
@@ -299,18 +304,7 @@ impl MenuPopup {
             .border_1()
             .border_color(transparent_black())
             .text_color(to_color(text_color));
-        if let Some(name) = row.icon {
-            element =
-                element.child(render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT - inner_left - 1.0 - 1.0)).top(px(2.0)));
-        }
-        let text_top = px(2.0);
-        element = element.child(div().absolute().left(px(geometry.label_left - inner_left - 2.0)).top(text_top).whitespace_nowrap().child(row.label.clone()));
-        if let Some(shortcut) = row.shortcut.clone() {
-            element = element.child(div().absolute().left(px(geometry.shortcut_left - inner_left - 2.0)).top(text_top).whitespace_nowrap().child(shortcut));
-        }
-        if row.action == RowAction::OpenSubmenu {
-            element = element.child(render_submenu_arrow(row.is_implemented, theme, window).right(px(ARROW_RIGHT - HIGHLIGHT_INSET - 8.0)).top(px(2.0)));
-        }
+        element = element.children(render_row_content(row, inner_left, geometry, theme, window));
         if !is_enabled {
             return element.into_any_element();
         }
@@ -354,6 +348,18 @@ struct RowPlacement {
     is_open: bool,
 }
 
+/// Returns what `row` shows, for its highlight box, which starts at `inner_left`: its icon, its label, its shortcut and the arrow of a submenu.
+fn render_row_content(row: &ResolvedRow, inner_left: f32, geometry: &MenuGeometry, theme: &Theme, window: &Window) -> Vec<Div> {
+    let text_at = |left: f32, text: SharedString| div().absolute().left(px(left - inner_left - 2.0)).top(px(2.0)).whitespace_nowrap().child(text);
+    let is_enabled = row.action != RowAction::Disabled;
+    let icon =
+        row.icon.map(|name| render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT - inner_left - 1.0 - 1.0)).top(px(2.0)));
+    let shortcut = row.shortcut.clone().map(|shortcut| text_at(geometry.shortcut_left, shortcut));
+    let arrow = (row.action == RowAction::OpenSubmenu)
+        .then(|| render_submenu_arrow(row.is_implemented, theme, window).right(px(ARROW_RIGHT - HIGHLIGHT_INSET - 8.0)).top(px(2.0)));
+    icon.into_iter().chain([text_at(geometry.label_left, row.label.clone())]).chain(shortcut).chain(arrow).collect()
+}
+
 /// Returns the box of the menu panel at `depth`, `width` by `height` with its border included.
 fn render_panel_frame(depth: usize, width: f32, height: f32, theme: &Theme) -> Stateful<Div> {
     popup_panel(theme).id(ElementId::Name(format!("menu-{depth}").into())).debug_selector(move || format!("menu-{depth}")).relative().w(px(width)).h(px(height))
@@ -377,7 +383,7 @@ fn render_separator(top: f32, geometry: &MenuGeometry, theme: &Theme) -> AnyElem
 fn render_row_icon(name: &str, is_enabled: bool, is_implemented: bool, theme: &Theme, window: &Window) -> Div {
     let mut icon_element = icon(name, window);
     if !is_enabled {
-        icon_element = icon_element.opacity(0.35);
+        icon_element = icon_element.opacity(DISABLED_ICON_OPACITY);
     }
     let mut square = div().absolute().size(px(ICON_SIZE)).child(icon_element);
     if !is_implemented {

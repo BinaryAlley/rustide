@@ -3,16 +3,18 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, Entity, PathPromptOptions, SharedString};
-use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT, NEW_PROJECT_LIST,
     NavigationService, OPEN_FILE, OPEN_SOLUTIONS, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem, TopLevelMenu,
     agent_permissions::add_agent_permissions,
     document_commands::register_document_commands,
+    edit_menu::{edit_menu, register_edit_menu_commands},
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
     save_prompt_commands::exit_or_prompt,
+    undo_commands::{register_undo_commands, undo_toolbar_group},
 };
 
 /// File > Open > Project/Solution...
@@ -95,29 +97,11 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_document_commands(app, documents, solution)?;
     register_navigation_commands(app, documents)?;
     add_agent_permissions(app)?;
+    register_undo_commands(app, documents)?;
+    register_edit_menu_commands(app)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
-        if let Some(path) = arguments.get("path") {
-            open_solution.update(handler_app, |service, context| service.open(PathBuf::from(path), context));
-            return Ok(());
-        }
-        let receiver = handler_app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
-        let chosen_solution = open_solution.clone();
-        handler_app
-            .spawn(async move |task_app| {
-                let path = match receiver.await {
-                    Ok(Ok(Some(mut paths))) => paths.pop(),
-                    Ok(Ok(None)) | Err(_) => None,
-                    Ok(Err(error)) => {
-                        tracing::warn!(%error, "the open dialog failed");
-                        None
-                    }
-                };
-                if let Some(path) = path {
-                    chosen_solution.update(task_app, |service, context| service.open(path, context));
-                }
-            })
-            .detach();
+        open_or_prompt(&open_solution, arguments, handler_app);
         Ok(())
     });
     let close_solution = solution.clone();
@@ -150,6 +134,30 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     }
     StatusMessage::set(app, StatusMessage::READY);
     Ok(())
+}
+
+/// Opens the solution that `arguments` name, or else asks for one with the platform's open dialog and opens the one chosen.
+fn open_or_prompt(solution: &Entity<SolutionService>, arguments: &CommandArguments, app: &mut App) {
+    if let Some(path) = arguments.get("path") {
+        solution.update(app, |service, context| service.open(PathBuf::from(path), context));
+        return;
+    }
+    let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
+    let chosen_solution = solution.clone();
+    app.spawn(async move |task_app| {
+        let path = match receiver.await {
+            Ok(Ok(Some(mut paths))) => paths.pop(),
+            Ok(Ok(None)) | Err(_) => None,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the open dialog failed");
+                None
+            }
+        };
+        if let Some(path) = path {
+            chosen_solution.update(task_app, |service, context| service.open(path, context));
+        }
+    })
+    .detach();
 }
 
 /// Returns what agents need for the shell's placeholder `id` (ADR 0006).
@@ -204,7 +212,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
     ];
     let mut menus = vec![
         TopLevelMenu { label: "File", items: file },
-        TopLevelMenu { label: "Edit", items: Vec::new() },
+        TopLevelMenu { label: "Edit", items: edit_menu() },
         TopLevelMenu { label: "View", items: view_menu() },
     ];
     for label in ["Git", "Project", "Build", "Debug", "Test", "Analyze", "Tools", "Extensions", "Window", "Help"] {
@@ -215,10 +223,11 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
 
 /// Returns the shell's own groups of the main window's toolbar row as they are now, left to right (MAINWIN-013), without the
 /// groups that features add ([`crate::ToolbarGroup`]): Navigate Backward with its history list and Navigate Forward
-/// (NAVHIST-001, NAVHIST-006), then the file commands (FILECMD-001 to FILECMD-004).
+/// (NAVHIST-001, NAVHIST-006), then the file commands (FILECMD-001 to FILECMD-004), then Undo
+/// and Redo (MAINWIN-045).
 pub fn main_toolbar(app: &App) -> Vec<ToolbarItem> {
     let is_history_list_open = NavigationService::global(app).is_some_and(|navigation| navigation.read(app).is_list_open());
-    vec![
+    let mut items = vec![
         ToolbarItem::Button(
             ToolbarButton::new(NAVIGATE_BACKWARD, "navigate-backward", "Navigate Backward (Ctrl+-)")
                 .with_disabled_icon("navigate-backward-disabled")
@@ -242,12 +251,14 @@ pub fn main_toolbar(app: &App) -> Vec<ToolbarItem> {
         ToolbarItem::Button(ToolbarButton::new(SAVE, "save", command_tooltip(SAVE, app)).with_disabled_icon("save-disabled").with_row_height()),
         ToolbarItem::Button(ToolbarButton::new(SAVE_ALL, "save-all", command_tooltip(SAVE_ALL, app)).with_disabled_icon("save-all-disabled").with_row_height()),
         ToolbarItem::Separator,
-    ]
+    ];
+    items.extend(undo_toolbar_group(app));
+    items
 }
 
 /// Returns the tooltip of a toolbar button named like its menu row: the label the command `id` has now, and its shortcut in
 /// parentheses when it has one (MAINWIN-042, FILECMD-004).
-fn command_tooltip(id: CommandId, app: &App) -> SharedString {
+pub(crate) fn command_tooltip(id: CommandId, app: &App) -> SharedString {
     let label = CommandDispatcher::label(app, id);
     match CommandDispatcher::command(app, id).and_then(|command| command.shortcut) {
         Some(shortcut) => format!("{label} ({shortcut})").into(),

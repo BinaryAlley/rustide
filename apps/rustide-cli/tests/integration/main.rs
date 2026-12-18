@@ -4,4 +4,5 @@ mod dangerous_actions_over_mcp;
 mod hostile_input;
 mod mcp_server;
 mod mcp_session;
+mod undo_redo_over_mcp;
 mod workbench_over_mcp;

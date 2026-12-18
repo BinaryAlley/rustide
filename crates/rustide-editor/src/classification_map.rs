@@ -1,6 +1,6 @@
 //! The [`ClassificationMap`] type.
 
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextEdit, TextSnapshot};
@@ -29,7 +29,10 @@ impl ClassificationMap {
         self.lines.resize_with(snapshot.line_count(), Vec::new);
         let range = update.range.start.min(snapshot.length())..update.range.end.min(snapshot.length());
         let lines = snapshot.line_of(range.start).get()..snapshot.line_of(range.end).get().saturating_add(1);
-        let mut spans: Vec<ClassifiedSpan> = self.absolute_spans(lines.clone(), snapshot).into_iter().flat_map(|span| outside(&span, &range)).collect();
+        let mut spans: Vec<ClassifiedSpan> = absolute_spans(self.lines.get(lines.clone()).unwrap_or_default(), lines.start, snapshot)
+            .into_iter()
+            .flat_map(|span| outside(&span, &range))
+            .collect();
         spans.extend(update.spans.iter().filter(|span| span.range.start >= range.start && span.range.end <= range.end).cloned());
         spans.sort_by_key(|span| span.range.start);
         let rebuilt = split_by_line(&spans, lines.clone(), snapshot);
@@ -46,19 +49,26 @@ impl ClassificationMap {
             return;
         }
         self.lines.resize_with(before.line_count(), Vec::new);
-        let old_lines = before.line_of(first.range.start).get()..before.line_of(last.range.end).get().saturating_add(1);
-        let old_end = before.line_end(LineIndex::new(old_lines.end.saturating_sub(1))).unwrap_or_else(|| before.length());
-        let mut spans = self.absolute_spans(old_lines.clone(), before);
+        let first_line = before.line_of(first.range.start).get();
+        let old_lines = first_line..before.line_of(last.range.end).get().saturating_add(1);
+        let mut untouched = self.lines.get_mut(old_lines.clone()).unwrap_or_default().iter_mut().map(mem::take);
+        let mut rebuilt: Vec<Vec<ClassifiedSpan>> = Vec::with_capacity(old_lines.len());
+        let mut line = first_line;
         let mut growth = 0_isize;
-        for edit in edits {
-            let start = shifted(edit.range.start, growth);
-            let end = shifted(edit.range.end, growth);
-            spans = spans.into_iter().flat_map(|span| moved(span, start..end, edit.text.len())).collect();
-            growth = growth.saturating_add(to_signed(edit.text.len())).saturating_sub(to_signed(edit.range.end.get().saturating_sub(edit.range.start.get())));
+        for group in edits.chunk_by(|edit, next| before.line_of(next.range.start) <= before.line_of(edit.range.end)) {
+            let (Some(group_first), Some(group_last)) = (group.first(), group.last()) else { continue };
+            let group_lines = before.line_of(group_first.range.start).get()..before.line_of(group_last.range.end).get().saturating_add(1);
+            // The lines between two groups move as they are: their spans count from their own start.
+            rebuilt.extend(untouched.by_ref().take(group_lines.start.saturating_sub(line)));
+            let old_spans: Vec<Vec<ClassifiedSpan>> = untouched.by_ref().take(group_lines.len()).collect();
+            let new_start = after.line_of(shifted(group_first.range.start, growth)).get();
+            let spans = moved_spans(absolute_spans(&old_spans, group_lines.start, before), group, &mut growth);
+            let old_end = before.line_end(LineIndex::new(group_lines.end.saturating_sub(1))).unwrap_or_else(|| before.length());
+            let new_lines = new_start..after.line_of(shifted(old_end, growth)).get().saturating_add(1);
+            rebuilt.extend(split_by_line(&spans, new_lines, after));
+            line = group_lines.end;
         }
-        let new_end = shifted(old_end, growth);
-        let new_lines = old_lines.start..after.line_of(new_end).get().saturating_add(1);
-        let rebuilt = split_by_line(&spans, new_lines, after);
+        drop(untouched);
         self.lines.splice(old_lines, rebuilt);
         self.lines.resize_with(after.line_count(), Vec::new);
     }
@@ -76,23 +86,46 @@ impl ClassificationMap {
                     spans.clear();
                 }
             }
-            growth = growth.saturating_add(to_signed(edit.text.len())).saturating_sub(to_signed(edit.range.end.get().saturating_sub(edit.range.start.get())));
+            growth = growth.saturating_add(growth_of(edit));
         }
     }
+}
 
-    /// Returns the spans of `lines`, with offsets counted from the start of `snapshot`.
-    fn absolute_spans(&self, lines: Range<usize>, snapshot: &TextSnapshot) -> Vec<ClassifiedSpan> {
-        let mut spans = Vec::new();
-        for line in lines {
-            let Some(line_spans) = self.lines.get(line).filter(|found| !found.is_empty()) else { continue };
-            let line_start = snapshot.line_start(LineIndex::new(line)).unwrap_or_default().get();
-            spans.extend(line_spans.iter().map(|span| ClassifiedSpan {
-                range: ByteOffset::new(line_start.saturating_add(span.range.start.get()))..ByteOffset::new(line_start.saturating_add(span.range.end.get())),
-                classification: span.classification,
-            }));
-        }
-        spans
+/// Returns the spans of `lines`, the lines of `snapshot` from `first_line` on, with offsets counted from the text's start.
+fn absolute_spans(lines: &[Vec<ClassifiedSpan>], first_line: usize, snapshot: &TextSnapshot) -> Vec<ClassifiedSpan> {
+    let mut spans = Vec::new();
+    for (index, line_spans) in lines.iter().enumerate().filter(|(_, line_spans)| !line_spans.is_empty()) {
+        let line_start = snapshot.line_start(LineIndex::new(first_line.saturating_add(index))).unwrap_or_default().get();
+        spans.extend(line_spans.iter().map(|span| ClassifiedSpan {
+            range: ByteOffset::new(line_start.saturating_add(span.range.start.get()))..ByteOffset::new(line_start.saturating_add(span.range.end.get())),
+            classification: span.classification,
+        }));
     }
+    spans
+}
+
+/// Returns what is left of `spans`, in order, after `edits`, whose ranges refer to the text the spans were in. `growth` is how many bytes the text grew before
+/// the first edit, and after it how many it grew in all. Each edit is compared only with the spans it reaches, so many edits in many spans stay fast.
+fn moved_spans(spans: Vec<ClassifiedSpan>, edits: &[TextEdit], growth: &mut isize) -> Vec<ClassifiedSpan> {
+    let mut remaining = edits;
+    let mut moved_before = *growth;
+    let mut left = Vec::with_capacity(spans.len());
+    for span in spans {
+        while let Some((edit, rest)) = remaining.split_first().filter(|(edit, _)| edit.range.end <= span.range.start) {
+            moved_before = moved_before.saturating_add(growth_of(edit));
+            remaining = rest;
+        }
+        let mut pieces = vec![ClassifiedSpan { range: shifted(span.range.start, moved_before)..shifted(span.range.end, moved_before), ..span }];
+        let mut moved_by = moved_before;
+        for edit in remaining.iter().take_while(|edit| edit.range.start < span.range.end) {
+            let replaced = shifted(edit.range.start, moved_by)..shifted(edit.range.end, moved_by);
+            pieces = pieces.into_iter().flat_map(|piece| moved(piece, replaced.clone(), edit.text.len())).collect();
+            moved_by = moved_by.saturating_add(growth_of(edit));
+        }
+        left.extend(pieces);
+    }
+    *growth = edits.iter().map(growth_of).fold(*growth, isize::saturating_add);
+    left
 }
 
 /// Returns `top`'s spans and the parts of `base`'s spans that no span of `top` covers, in order; both lists are in order
@@ -162,6 +195,11 @@ fn split_by_line(spans: &[ClassifiedSpan], lines: Range<usize>, snapshot: &TextS
 /// Returns `offset` moved by `growth` bytes.
 fn shifted(offset: ByteOffset, growth: isize) -> ByteOffset {
     ByteOffset::new(offset.get().saturating_add_signed(growth))
+}
+
+/// Returns how many bytes `edit` makes the text longer, negative when it makes it shorter.
+fn growth_of(edit: &TextEdit) -> isize {
+    to_signed(edit.text.len()).saturating_sub(to_signed(edit.range.end.get().saturating_sub(edit.range.start.get())))
 }
 
 /// Returns `count` as a signed count, saturating.

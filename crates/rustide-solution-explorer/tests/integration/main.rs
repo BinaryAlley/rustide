@@ -7,3 +7,4 @@ mod search_shell;
 mod solution_explorer;
 mod state_parts;
 mod tree_keys;
+mod undo_redo;

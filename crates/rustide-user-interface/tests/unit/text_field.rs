@@ -5,6 +5,7 @@ use std::{cell::RefCell, ops::Range, rc::Rc};
 use gpui::{ClipboardItem, Entity, Focusable as _, Hsla, Modifiers, MouseButton, Subscription, TestAppContext, VisualTestContext, point, px, size};
 
 use super::{TextField, TextFieldEvent, TextFieldStyle};
+use crate::UndoDirection;
 
 /// The style the tests draw fields in.
 const STYLE: TextFieldStyle =
@@ -308,9 +309,9 @@ fn render_when_the_text_is_longer_than_the_field_should_keep_the_caret_in_view()
 fn key_down_when_undoing_composed_text_should_take_all_of_it_back_at_once() {
     // Arrange
     let mut fixture = FieldFixture::new("ab");
-    let field = fixture.field.clone();
+    let composing = fixture.field.clone();
     fixture.window.update(|window, app| {
-        field.update(app, |field, field_context| {
+        composing.update(app, |field, field_context| {
             for composed in ["k", "ka", "か"] {
                 gpui::EntityInputHandler::replace_and_mark_text_in_range(field, None, composed, None, window, field_context);
             }
@@ -349,6 +350,59 @@ fn key_down_when_undoing_several_changes_should_go_back_one_by_one_to_the_text_t
 
     // Assert
     assert_eq!(texts, ["newab", "newa", "new", "new"]);
+}
+
+/// Covers UNDOREDO-012 and UNDOREDO-035: several changes are taken back or made again at once, which the owner is told once.
+#[test]
+fn take_steps_when_several_are_taken_should_change_the_text_once_and_restore_the_selection() {
+    // Arrange
+    let mut fixture = FieldFixture::new("old");
+    fixture.window.simulate_input("ab");
+    fixture.window.simulate_keystrokes("shift-home ctrl-x");
+    fixture.window.simulate_input("c");
+    let typed = fixture.read();
+    fixture.forget_events();
+    let names = |field: &TextField, direction: UndoDirection| field.step_names(direction, 0..9).iter().map(ToString::to_string).collect::<Vec<String>>();
+
+    // Act
+    let undone = fixture.field.update(&mut fixture.window, |field, field_context| {
+        field.take_steps(UndoDirection::Undo, 3, field_context);
+        (names(field, UndoDirection::Undo), names(field, UndoDirection::Redo), field.step_count(UndoDirection::Redo))
+    });
+    let after_undo = (fixture.read(), fixture.events.borrow().clone());
+    fixture.forget_events();
+    fixture.field.update(&mut fixture.window, |field, field_context| field.take_steps(UndoDirection::Redo, 3, field_context));
+
+    // Assert
+    assert_eq!(undone, (vec!["Typing".to_owned()], ["Typing", "Cut", "Typing"].map(str::to_owned).to_vec(), 3));
+    assert_eq!(after_undo, (("olda".to_owned(), 4..4), vec![TextFieldEvent::Changed]));
+    assert_eq!((fixture.read(), fixture.events.borrow().clone()), (typed, vec![TextFieldEvent::Changed]));
+}
+
+/// Covers SESEARCH-008 and UNDOREDO-012: what an input method composes is one step, also when it is made again.
+#[test]
+fn take_steps_when_composed_text_was_undone_should_make_all_of_it_again() {
+    // Arrange
+    let mut fixture = FieldFixture::new("ab");
+    let composing = fixture.field.clone();
+    fixture.window.update(|window, app| {
+        composing.update(app, |field, field_context| {
+            for composed in ["k", "ka", "か"] {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(field, None, composed, None, window, field_context);
+            }
+            gpui::EntityInputHandler::replace_text_in_range(field, None, "か", window, field_context);
+        });
+    });
+    let step_count = fixture.field.read_with(&fixture.window, |field, _| field.step_count(UndoDirection::Undo));
+
+    // Act
+    fixture.field.update(&mut fixture.window, |field, field_context| field.take_steps(UndoDirection::Undo, 1, field_context));
+    let undone = fixture.read();
+    fixture.field.update(&mut fixture.window, |field, field_context| field.take_steps(UndoDirection::Redo, 1, field_context));
+
+    // Assert
+    assert_eq!((step_count, undone), (1, ("ab".to_owned(), 2..2)));
+    assert_eq!(fixture.read(), ("abか".to_owned(), 5..5));
 }
 
 #[test]

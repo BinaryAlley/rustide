@@ -8,7 +8,7 @@ use std::{
 use gpui::{Context, EventEmitter, Subscription};
 use serde_json::{Value, json};
 
-use crate::{DocumentEntry, DocumentError, TabLayout, save_prompt::SavePrompt, tool_window_in_use::ToolWindowInUse};
+use crate::{DocumentEntry, DocumentError, TabLayout, save_prompt::SavePrompt, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse};
 
 /// What the document well tells its view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +402,7 @@ impl DocumentWell {
     /// or without a window.
     fn request_focus(path: PathBuf, context: &mut Context<'_, Self>) {
         ToolWindowInUse::leave(context);
+        TextFieldInUse::leave(context);
         context.emit(DocumentWellEvent::Activated(path));
     }
 
