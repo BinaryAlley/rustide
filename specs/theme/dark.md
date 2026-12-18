@@ -2,7 +2,9 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; code coloring values (THEMEDARK-066 to THEMEDARK-091) by an agent session,
-2026-12-18, in Visual Studio 2022 Community (version not recorded), Windows, Dark theme, on our own sample files
+2026-12-18, in Visual Studio 2022 Community (version not recorded), Windows, Dark theme, on our own sample files;
+completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 2026-12-18, same product, on our own
+sample project
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -216,6 +218,42 @@ the same results. These values are exact, unlike the brightest-pixel values of T
 - **THEMEDARK-090** — Regular expression groups (parentheses and group names): #05C3BA.
 - **THEMEDARK-091** — JSON property name: #DCDCAA, the same value as THEMEDARK-084.
 
+### Completion list
+
+The colors of the completion list, its filter bar and its description box
+([../editor/completion-list.md](../editor/completion-list.md)). Where a requirement names several roles, each role is
+still its own token in the theme file, sharing the value in the Dark theme.
+
+How measured: our own captures of the product at 100% display scaling, sampled with a script. Fills and lines are
+single-color pixel runs and exact. Text is drawn with subpixel antialiasing, so text values are the per-channel maximum
+inside the glyphs, which reaches the text color where a glyph stroke covers a whole pixel. The list's scroll bar uses
+the colors of THEMEDARK-017.
+
+- **THEMEDARK-092** — Completion list background, behind the rows and the filter bar: #1F1F1F.
+- **THEMEDARK-093** — Completion list lines, each its own token: the 1 px border around the list, the 1 px line above
+  the filter bar, the 2 px separator after the expander button, and the 2 px line under the typed-text row of
+  suggestion mode: #2E2E2E.
+- **THEMEDARK-094** — Completion list selection, each its own token: the fill of a fully selected row and the 1 px
+  outline of a softly selected row: #3D3D3D.
+- **THEMEDARK-095** — Completion item text, each its own token: the item's name (bold matched letters included) and
+  its secondary text (namespace, snippet title): #D6D6D6.
+- **THEMEDARK-096** — Text of the fully selected item: #FAFAFA.
+- **THEMEDARK-097** — Filter button fill, each its own token: a button that is on, the expander while it is on, and a
+  button under the mouse pointer: #3D3D3D.
+- **THEMEDARK-098** — Dimmed filter button glyph (a kind with no matching item, or a button that is off while another
+  filter is on): gray, brightest sample about #4E4E4E.
+- **THEMEDARK-099** — Description box fill: #424242.
+- **THEMEDARK-100** — Description box border, 1 px: #3D3D3D.
+- **THEMEDARK-101** — Description box plain text (the documentation summary, an overload count, prefixes such as the
+  marker for a local variable): #F1F1F1. The signature's code parts use the code colors (THEMEDARK-066,
+  THEMEDARK-069, THEMEDARK-081 to THEMEDARK-085), found as exact pixel values in the box.
+- **THEMEDARK-102** — Completion icon palette (for drawing our own icons, AGENTS.md rule 16): purple outline #8762B3
+  with a darker #6E518F and a dark purple fill about #27242B (methods, delegates); blue #51B4FF with a darker #4590C7
+  and #4DA6EB (locals, fields, structures, interfaces, enum members, keyword bar), dark blue fill about #273744; gold
+  #FFDE91 with a darker #EDCF89 and a dark fill about #35322B (classes, enums, events); light gray #E2E2E2 (brackets,
+  wrench, keyword lines, snippet and constant outlines, corner marks, padlock) with a dark gray fill #323232; namespace
+  braces about #C8C8C8 to #D3D3D3; the expander's plus green #7EE07E, the value of THEMEDARK-030.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -224,6 +262,7 @@ the same results. These values are exact, unlike the brightest-pixel values of T
 | Capital letter height, menu and tree text | 9 px | glyph rows; suggests a 9-point UI font at 100% scaling, unconfirmed |
 | Code coloring, THEMEDARK-066 to THEMEDARK-091 | as listed | most common color inside each token's glyphs at 200% zoom, our own captures; spot checks at 400% |
 | Selection fill behind colored code | #264F78, as THEMEDARK-056 | same method, our own capture of a selection over colored code |
+| Completion list, THEMEDARK-092 to THEMEDARK-102 | as listed | pixel runs for fills and lines, per-channel maximum for text, most common pixels for icons, our own captures at 100% |
 
 ## Edge cases
 

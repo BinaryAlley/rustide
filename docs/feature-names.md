@@ -7,3 +7,4 @@ Solution Explorer, Error List or Output are used as they are and are not listed.
 | --- | --- |
 | Database Object Explorer | The tool window that browses database servers and their objects. |
 | Assistant Chat | The tool window for chatting with a coding assistant. |
+| Completion list | The list of suggestions that appears in the text editor while typing code, with its description box and filter bar. |

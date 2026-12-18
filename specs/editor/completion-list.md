@@ -1,0 +1,414 @@
+# Completion list
+
+Observed in: Visual Studio 2022 Community (version not recorded), Windows 10, Dark theme, default options as found,
+display scaling 100% (96 DPI), editor zoom 100%
+Observer: agent session, 2026-12-18
+Sources: our own SDK-style console project (one C# file declaring a class with a property, a field, an event, three
+overloads of one method and a static method, an enum, an attribute class and a `Main` method with a few locals),
+opened in a separate instance of the product started for this purpose, and captured with only that instance's window
+in the picture (captures not kept in the repository); public documentation:
+[C# code completion](https://learn.microsoft.com/en-us/visualstudio/ide/visual-csharp-intellisense),
+[Using code completion](https://learn.microsoft.com/en-us/visualstudio/ide/using-intellisense?view=vs-2022),
+[C# code completion options](https://learn.microsoft.com/en-us/visualstudio/ide/reference/options-text-editor-csharp-intellisense?view=vs-2022),
+[Completion of types from namespaces that are not imported](https://learn.microsoft.com/en-us/visualstudio/ide/reference/intellisense-completion-unimported-types-extension-methods?view=vs-2022),
+[AI-assisted ranking of completions](https://learn.microsoft.com/en-us/visualstudio/intellicode/intellicode-visual-studio)
+
+## Summary
+
+The completion list is the small list of suggestions that appears below the caret while a programmer types C# code:
+the names, keywords and snippets that can go at that position, filtered by the letters typed so far. The programmer
+picks one with the arrow keys or the mouse and commits it with Tab, Enter or a punctuation key, so long names are
+typed with a few keystrokes and misspellings are avoided. Beside the selected item, a description box shows the
+item's signature and its documentation summary. A filter bar at the bottom narrows the list to kinds of items, and
+can add types from namespaces the file does not import. Our name for the feature is "completion list"
+([../../docs/feature-names.md](../../docs/feature-names.md)).
+
+Each requirement names its source: **observed** (seen in the product with our own sample), **public documentation**,
+or **inferred** (a reading of the evidence that the operator should confirm). Colors are Dark theme tokens in
+[../theme/dark.md](../theme/dark.md) (THEMEDARK-092 to THEMEDARK-102, plus code colors already listed there). Sizes are
+screen pixels at 100% display scaling.
+
+The items come from the language host (AGENTS.md rule 4): Rustide's frontend draws the list, filters, sorts and
+commits; the host supplies the items, their kinds, the description text and the edits a commit makes (inferred
+division of work; the product shows no such split).
+
+**Words used below.** The *word* is the identifier being typed at the caret: the run of letters, digits and
+underscores around the caret (empty right after a `.` or a space). The *filter text* is the word's text. An item is
+*fully selected* when its row is filled, and *softly selected* when its row only has an outline (COMPLETION-083).
+
+## Requirements
+
+### When the list opens
+
+- **COMPLETION-001** — Typing the first letter of an identifier where a name can be written (the start of a
+  statement, the right side of an assignment, an argument) opens the list (observed: `p`, `P`, `S`, `q`, `Z`, `x` on
+  an empty line of a method body). It appears about a tenth of a second after the keystroke (observed with a window
+  poll; for reference only, AGENTS.md rule 41).
+- **COMPLETION-002** — Typing `.` after an expression opens the list of that expression's members (observed after a
+  local, a class name, a string local, an enum name and the `int` keyword). Committing an item with `.` opens the next
+  list at once (COMPLETION-066).
+- **COMPLETION-003** — Typing a space after `new` opens the list, with the type the context expects fully selected
+  (observed: in `Plot p2 = new `, the class `Plot` was selected). The public documentation adds return statements as
+  such a context.
+- **COMPLETION-004** — Typing a space after `=` in an assignment to an enum-typed variable opens the list with the
+  enum type fully selected; the enum's members are offered as qualified names (`Season.Spring`, `Season.Summer`, ...)
+  beside the other items (observed). Typing a space after `as` or `is` opens a filtered list (public documentation).
+- **COMPLETION-005** — Typing `(` after a method name, or `[` after an expression, opens the list for the first
+  argument or index, after the closing bracket has been inserted (observed: `Plant(`, `plot.Water(`, `plot[`). After
+  `(` the parameter information box also opens, above the line; it is a separate feature (out of scope).
+- **COMPLETION-006** — In an attribute list, typing `[` alone does not open the list; typing the first letter of the
+  name does. Attribute classes are offered without their `Attribute` suffix (`Marker` for `MarkerAttribute`, `MarshalAs`)
+  (observed).
+- **COMPLETION-007** — After `using `, typing the space does not open the list; typing the first letter of the
+  namespace does, offering namespaces, keywords such as `static`, and snippets (observed).
+- **COMPLETION-008** — The list does not open while typing inside a `//` comment, inside a string literal, in a
+  number (`count = 3` left no list open), or while typing the name of a new local whose type is a built-in type (`int
+  c`) (observed). The public documentation says the same of comments and strings.
+- **COMPLETION-009** — While typing the name of a new local whose type is a class, the list opens in suggestion mode
+  (COMPLETION-080) offering a name built from the type, made unique if needed (observed: `Plot p` offered `plot1`,
+  `plot` being taken), described as a suggested name (COMPLETION-147).
+- **COMPLETION-010** — **Complete Word** (Ctrl+Space): when exactly one item matches the word, the word is completed
+  at once and no list appears (observed: `greetin` became `greeting`). When several match, the list opens filtered by
+  the word as if it had been typed (observed: `plo` gave `plot`, `plots`, `Plot`). On an empty word it opens the full
+  list, scrolled to and softly selecting the most recently committed item (observed). Command label and key from the
+  public documentation.
+- **COMPLETION-011** — **List Members** (Ctrl+J) opens the list without completing, even when one item matches, and
+  shows every item, not only the matches: the items matching the word come first, best match selected, followed by
+  all other items in alphabetical order (observed with `greetin` and `plo`). Command label and key from the public
+  documentation.
+- **COMPLETION-012** — Deleting a character while the list is closed does not open it (observed). The product has an
+  option to change this, off by default (public documentation); options are out of scope.
+
+### What the list contains
+
+- **COMPLETION-020** — The list offers every kind of name valid at the position, each kind with its own icon
+  (COMPLETION-120): locals and parameters, fields, constants, properties, events, methods, extension methods, enum
+  members, classes (records included, inferred), structures, interfaces, enums, delegates, namespaces, keywords
+  (`sbyte`, `scoped`, `static`, `global`, `goto`) and snippets (`propfull`, `cw`, `#if`, `#region`) (observed). Members
+  inherited from base types are included (observed: `Equals`, `GetHashCode`, `GetType`, `ToString` on a class).
+- **COMPLETION-021** — Overloads of a method are one item, shown once by name (observed: three overloads of `Water`
+  gave one `Water` row). The description counts the others (COMPLETION-143).
+- **COMPLETION-022** — A generic type or method shows `<>` after its name (`Predicate<>`, `PriorityQueue<>`,
+  `CreateChecked<>`); the brackets are not inserted on commit (inferred).
+- **COMPLETION-023** — Types from namespaces the file does not import are offered too, each with its namespace as
+  secondary text at the right end of the row (`Plane` with `System.Numerics`) (observed). They appear only when the
+  filter text has two or more letters (observed: present for `Pl`, `qu`, `SB`, `StrBu`; absent for `p`, `q`, `Z`),
+  and only while the expander button is on (COMPLETION-162). Committing one inserts the name and adds the `using`
+  directive for its namespace among the file's other `using` directives, in sorted position (observed: `using
+  System.Text;` was added after `using System.Collections.Generic;`); a single Undo removes both (observed).
+- **COMPLETION-024** — A snippet item shows the snippet's title as secondary text (observed: `cw` with
+  `Console.WriteLine`).
+- **COMPLETION-025** — Members that are not public carry a small overlay on their icon: a padlock for private
+  (observed on a private static method); the public documentation names further overlays for protected and internal
+  members (COMPLETION-121).
+- **COMPLETION-026** — After `EnumName.`, the enum's members are listed by their own names, in alphabetical order
+  (not declaration order) (observed: `Autumn`, `Spring`, `Summer`, `Winter`).
+
+### Sorting and preselection
+
+- **COMPLETION-030** — With no filter text the items are in alphabetical order, ignoring case; names starting with `#`
+  come first (observed: `#if`, `#region`, `AccessViolationException`, `Action`, ...; `plot` before `Plot`).
+- **COMPLETION-031** — With filter text, the matching items are sorted by how well they match, best first, and
+  alphabetically within each group (observed; the grouping is our reading of these lists):
+  1. exact match with the same case (`plot` for `plot`);
+  2. exact match ignoring case (`Plot` for `plot`);
+  3. prefix with the same case (`plots` for `plo`; `Plant`, `PlatformID`, `Plot` for `Pl`);
+  4. prefix ignoring case (`plot`, `plots` for `Pl`; `ParamArrayAttribute`, `Plant` for `p`);
+  5. word-start ("camel hump") matches (`IUnaryPlusOperators<>`, `ObsoletedOSPlatformAttribute` for `Pl`;
+     `SafeBuffer`, `SerializationBinder` for `SB`);
+  6. matches inside a word (`ApplicationException` for `pli`).
+
+  Within each group, items from imported namespaces come before items from namespaces that are not imported
+  (observed: `Plot` before `Plane`, `Queue<>` before `QualifiedAce`).
+- **COMPLETION-032** — When the filter text is a single character, the list keeps all items: the matching ones first,
+  as in COMPLETION-031, followed by all the others in alphabetical order (observed for `q`, `Z`, `S` after `using`,
+  and a single `x`). From two characters on, only matching items remain (COMPLETION-040).
+- **COMPLETION-033** — When the list opens with filter text, the first item in the sorted order is fully selected,
+  except that among equally good matches the most recently committed item is chosen (observed: `Pl` selected `Plant`
+  at first, and `Plot` after `Plot` had been committed). When the context expects a type, that type is fully selected
+  (COMPLETION-003, COMPLETION-004).
+- **COMPLETION-034** — When the list opens with no filter text (after `.`, `[`, `(`, or Ctrl+Space on an empty word),
+  the most recently committed item in the list is softly selected and scrolled into view; if none of the list's items
+  has been committed before, the first item is softly selected (observed: `plot` after `[`, `greeting` after
+  Ctrl+Space, `Plant` after `Plant(`, `Equals` first after `plot.`). The product forgets the recently committed items
+  when it closes (public documentation).
+
+### Filtering while typing
+
+- **COMPLETION-040** — Each letter typed while the list is open filters the list again by the whole word (observed). An
+  item matches when the filter text is (observed): a prefix of its name in any case (`pl` matches `Plot`); the starts
+  of the name's words in order, each word start matched by one or more of its leading letters, in any case (`SB` and
+  `sb` match `SafeBuffer`; `StrBu` matches `StringBuilder`; `ion` matches `IReadOnlyCollection<>` as I-On); or, with
+  three or more letters, a run of letters inside a word (`pli` and `xcep` matched mid-word; `pl` did not match
+  `ApplicationException`).
+- **COMPLETION-041** — In each matching item, the letters that matched the filter text are drawn bold, in the item's
+  usual text color; the other letters stay regular (observed for prefix, word-start, mid-word and case-insensitive
+  matches). With no filter text nothing is bold.
+- **COMPLETION-042** — The list shrinks to the number of matching items when they fit without scrolling, and grows
+  again as they increase (observed: 6 rows for `pl`, 3 for `plo`).
+- **COMPLETION-043** — When a typed letter leaves no item matching, the list stays open showing the items that matched
+  before that letter, with nothing bold, and the first one softly selected (observed: `plx` kept `plot`, `plots`,
+  `Plant`, ...). When nothing matched a single typed character, all items are shown with the first softly selected
+  (observed for `x`).
+- **COMPLETION-044** — Backspace while the list is open filters again by the shorter word. Deleting the word's last
+  character leaves the list open with all items and the previously selected item softly selected, scrolled into view
+  (observed).
+- **COMPLETION-045** — Moving the caret with Left or Right inside the word keeps the list open and filtered by the
+  whole word (observed). Moving it out of the word (before its first character) closes the list (observed).
+
+### Selecting
+
+- **COMPLETION-060** — Down and Up move the full selection one item, scrolling the list to keep it in view (observed).
+  When the selection is soft, the first Down (or Up, inferred) makes the same item fully selected without moving
+  (observed: Down in suggestion mode, and six presses from a soft first item reached the sixth item).
+- **COMPLETION-061** — Page Down and Page Up move the selection by the number of rows the list shows, counting a
+  partly visible row (9 in the 8½-row list), scrolling so the selected item is the last or first visible row
+  respectively (observed).
+- **COMPLETION-062** — Home and End are not taken by the list: they move the caret in the editor as usual, which
+  closes the list (observed for Home; End inferred).
+- **COMPLETION-063** — Clicking an item fully selects it and leaves the list open and the keyboard focus in the editor
+  (observed). Double-clicking an item commits it (observed). Rows have no hover highlight (observed).
+- **COMPLETION-064** — The mouse wheel scrolls the list by three items per notch without changing the selection
+  (observed). The description box stays where it was while its item is scrolled out of view (observed).
+
+### Committing and closing
+
+- **COMPLETION-065** — Committing replaces the whole word (not only the part before the caret, inferred) with the
+  selected item's text and closes the list. A method is inserted by name only, without parentheses (observed:
+  `plot.Wat` + Tab gave `plot.Water`).
+- **COMPLETION-066** — **Tab** commits the selected item, whether fully or softly selected (observed). **Space** and
+  these punctuation keys commit the fully selected item and are then typed after it (observed: `.`, `(`, `[`, `;`,
+  `,`, `+`, `=`, space). Other punctuation keys are inferred to commit the same way (question 9). What the typed key
+  then does is ordinary editing: `(` and `[` get their closing bracket, `.`, `(` and `[` open a new list
+  (COMPLETION-002, COMPLETION-005), `;` triggers formatting of the statement.
+- **COMPLETION-067** — **Enter** commits a fully selected item and inserts no line break, whether or not the word was
+  typed in full (observed with `plo` and with `plot`). With a soft selection, Enter does not commit: it closes the list
+  and inserts a line break as usual (observed). The product has an option that makes Enter also insert a line break
+  after a fully typed word, or always (public documentation); the observed behavior is the product's default as found.
+- **COMPLETION-068** — Committing a snippet item expands the snippet at once (observed: `cw` + Tab gave
+  `Console.WriteLine();` with the caret inside the parentheses). Snippet expansion itself is out of scope.
+- **COMPLETION-069** — **Esc** closes the list and keeps the typed text unchanged (observed).
+- **COMPLETION-070** — The list closes when the editor loses the keyboard focus (observed: a click in Solution
+  Explorer) and when the caret leaves the word (COMPLETION-045).
+
+### Suggestion mode
+
+- **COMPLETION-080** — Ctrl+Alt+Space switches between completion mode (the default) and suggestion mode, for every
+  list opened afterwards until pressed again (observed; key and the two mode names from the public documentation). The
+  mode is remembered across sessions (inferred; the product stores it as a setting). In Rustide it is a command
+  (AGENTS.md rule 22) with that key.
+- **COMPLETION-081** — In suggestion mode the list has an extra row at its top showing the typed text in bold, its text
+  aligned with the item names, separated from the items by a 2 px line (THEMEDARK-093); the best match is softly
+  selected (observed).
+- **COMPLETION-082** — In suggestion mode, space and punctuation do not commit: they are typed after the word as typed
+  (observed for space). Tab commits the softly selected item; Down fully selects it, after which it commits like in
+  completion mode (inferred for keys other than Tab); Enter with the soft selection inserts a line break (observed).
+- **COMPLETION-083** — A fully selected row is filled with THEMEDARK-094 and its text drawn in THEMEDARK-096. A softly
+  selected row has no fill: a 1 px outline in THEMEDARK-094 around the row's text area (the row without its icon
+  column), and its text keeps the normal item color (observed in both modes).
+
+### Layout
+
+- **COMPLETION-100** — The list is a popup over the editor, not clipped to it: near the right edge of the editor it
+  extends over the neighbouring tool window (observed).
+- **COMPLETION-101** — Horizontal position: the list's left outer edge is at the left edge of the word's first
+  character, so the icons stand under the word's start and the item names begin 22 px to its right (observed: word
+  start and list edge both at the same pixel column, after a `.` and on an empty word).
+- **COMPLETION-102** — Vertical position: the list opens below the caret's line, its top outer edge 4 px below the
+  bottom edge of the caret line box (observed). When it does not fit between the line and the bottom of the editor,
+  it opens above the line instead, its bottom outer edge directly against the top edge of the caret line box (observed
+  near the bottom of the editor).
+- **COMPLETION-103** — Rows are 20 px tall. The list shows at most 8½ rows (171 px of rows) and scrolls beyond that;
+  with fewer items it shows exactly as many rows as items (observed: list heights 202 px with 9 or more items, 191 px
+  with 8, 151 px with 6, 111 px with 4).
+- **COMPLETION-104** — Width: the list is at least as wide as its filter bar and wide enough for its names and their
+  secondary text; it widens when items with secondary text appear while filtering (observed widths: 312 px with the
+  full general list and ten filter buttons, unchanged when filtering to fewer items; 360 px once items with namespaces
+  appeared; 144 px for a member list with four filter buttons; 150 px for `int.`; 71 px for an enum's four members
+  with one filter button). Very long secondary text may still be cut off at the right (observed once). The exact rule
+  is question 5.
+- **COMPLETION-105** — Inside a row, from the left (observed, measured from the list's left outer edge): the 1 px
+  border, the icon column 19 px wide holding a 16 × 16 icon centered vertically, then the text area, which holds the
+  selection fill or outline; the name's first letter starts 2 px into the text area. Secondary text (namespace,
+  snippet title) is right-aligned at the right end of the text area.
+- **COMPLETION-106** — When the items do not all fit, a vertical scroll bar 18 px wide takes the right end of the item
+  rows: a track with a 9 px wide thumb in its middle and small triangle arrows at both ends, in the colors of
+  THEMEDARK-017 (observed). Without overflow there is no scroll bar and the rows run to the right border.
+- **COMPLETION-107** — The list has a 1 px border (THEMEDARK-093) on all sides and the background THEMEDARK-092. It
+  casts no shadow (observed: the editor background continues right below the border).
+- **COMPLETION-108** — Item text uses the environment's UI font, not the editor font, at the same size as menus and
+  Solution Explorer: capital letters 9 px tall (observed), which matches a 9-point font at 100% (inferred). Names are
+  drawn in THEMEDARK-095, secondary text in THEMEDARK-095's secondary role (same value), the selected name in
+  THEMEDARK-096. The font's name cannot be measured (question 1).
+
+### Icons
+
+Rustide draws its own icons (AGENTS.md rule 16). Each kind gets an icon drawn in the completion icon palette
+(THEMEDARK-102), 16 × 16 px at 100%. The descriptions below give the metaphor, shape and color seen, so a similar but
+distinct drawing can be made; the same icons are used on the filter buttons (COMPLETION-160).
+
+- **COMPLETION-120** — Icons per kind (observed):
+  - **Local or parameter**: a small blue box drawn in perspective (like a brick), outlined, between a pair of light
+    gray square brackets.
+  - **Field**: the same blue box without brackets.
+  - **Constant**: a light gray square outline holding a short blue equals sign.
+  - **Property**: a light gray wrench, diagonal.
+  - **Event**: a gold lightning bolt, outlined.
+  - **Method**: a purple cube in perspective, outlined, with a dark fill.
+  - **Extension method**: the method cube with a small light arrow pointing down at its lower right, drawn with a
+    dotted shaft.
+  - **Enum member**: two stacked cards, the back one outlined in blue, the front one filled blue with a white bar.
+  - **Class**: a gold outline diagram of three small squares joined by lines, the squares turned like diamonds.
+  - **Structure**: two overlapping filled blue squares, the back one darker.
+  - **Interface**: a blue "lollipop": a small circle on a line joined to a larger circle.
+  - **Enum**: two stacked gold cards with text lines, outlined.
+  - **Delegate**: a purple briefcase, outlined.
+  - **Namespace**: a pair of gray curly braces.
+  - **Keyword**: four light gray horizontal text lines of different lengths, the first drawn as a blue outlined bar.
+  - **Snippet**: a dark gray square with a light outline whose bottom edge is dotted.
+- **COMPLETION-121** — Access overlays sit on the icon's lower right corner: a small light gray padlock for private
+  members (observed); the public documentation lists a star for protected and a heart for internal members.
+
+### Description box
+
+- **COMPLETION-140** — While an item is selected (fully or softly), a description box shows beside the list, about
+  0.4 s after the selection settles; when the selection moves, the old box disappears at once and the new one appears
+  after the same delay (observed with a window poll: 350–460 ms; for reference only, AGENTS.md rule 41).
+- **COMPLETION-141** — Position: the box's left edge directly against the list's right outer edge, its top at the
+  top of the selected row (observed). When the box does not fit between the list and the right edge of the screen,
+  it is placed left of the list instead, its right edge directly against the list's left outer edge, still at the
+  selected row's height (observed).
+- **COMPLETION-142** — Look: 1 px border THEMEDARK-100, fill THEMEDARK-099, padding about 3 px at the left and top and
+  4 px at the right, lines 16 px apart, in the same UI font as the list (capital letters 9 px tall). The box is as wide
+  as its longest line (observed: 24 px tall for one line, 40 px for two). Its maximum width and line wrapping are
+  question 8.
+- **COMPLETION-143** — Contents: the first line is the item's signature, colored like code (THEMEDARK-066 for
+  keywords, the type colors THEMEDARK-081 to THEMEDARK-083 for type names, THEMEDARK-084 for the method name,
+  THEMEDARK-085 for local and parameter names, THEMEDARK-069 for punctuation, THEMEDARK-101 for other text), for
+  example `void Plot.Water()`, `string Plot.Name { get; set; }`, `bool object.Equals(object? obj)`. For a method
+  with overloads, the first overload's signature is followed by a plain-text count of the others, "(+ 2 overloads)".
+  The second line is the documentation comment's summary in THEMEDARK-101, when there is one (observed).
+- **COMPLETION-144** — Prefixes and special forms (observed): a local is shown as `(local variable) Plot? plot`; an
+  extension method as `(extension) ReadOnlyMemory<char> string?.AsMemory() (+ 4 overloads)`; a type as `class
+  Demo.Plot`, `readonly struct System.SByte`, `enum Demo.Season`; a namespace as `namespace System`; an enum member
+  with its value, `Season.Autumn = 2`; a keyword as its name followed by the word for keyword.
+- **COMPLETION-145** — For a snippet item, the box shows the snippet's title, then a line saying it is a code snippet
+  for that title (observed). Rustide writes this line in its own words (AGENTS.md rule 15).
+- **COMPLETION-146** — When an item has the same name as a snippet (such as `Equals`), the box adds a last line
+  telling the user to press Tab twice to insert the snippet (observed). Rustide writes this line in its own words;
+  whether it implements the double Tab is question 13.
+- **COMPLETION-147** — For a suggested name (COMPLETION-009), the box only says that it is a suggested name (observed),
+  in our own words.
+
+### Filter bar
+
+- **COMPLETION-160** — Below the rows, separated from them by a 1 px line (THEMEDARK-093), a bar 28 px tall holds
+  square buttons 24 × 24 px at a 28 px pitch, each showing a kind's icon (COMPLETION-120). From the left: the
+  expander button (COMPLETION-162), a 2 px vertical separator (THEMEDARK-093), then one button per kind present in the
+  list's full set of items, in this order (observed across several lists): namespaces, classes, structures,
+  interfaces, enums, delegates, constants, fields, events, properties, methods, extension methods, locals and
+  parameters, keywords, snippets. Where enum members go in that order is question 7. Kinds absent from the list get no
+  button (observed: the member list of a class showed only fields, events, properties, methods).
+- **COMPLETION-161** — Each kind button toggles a filter. While one or more are on, the list shows only items of
+  those kinds (several on combine) and keeps the filter text applied; turning the last one off shows all kinds again
+  (observed with the keyboard). A button that is on is filled with THEMEDARK-097 and keeps its icon's colors; while
+  any filter is on, the buttons that are off are drawn dimmed (THEMEDARK-098) (observed). Buttons for kinds that have
+  no item matching the current filter text are drawn dimmed too (observed with `pl`).
+- **COMPLETION-162** — The expander button (a green plus inside four light gray corner marks) turns the items from
+  namespaces that are not imported on and off (COMPLETION-023). It is filled with THEMEDARK-097 while such items are
+  in the list, and not filled when they are off or have not been added (observed: off for one-letter filters; Alt+A
+  removed them and Alt+A again restored them). It is on by default (public documentation).
+- **COMPLETION-163** — Pointing at a button fills it with THEMEDARK-097 and, after a moment, shows a tooltip below it
+  naming what the button does and its key in parentheses (observed). The keys, which work while the list is open
+  (observed for Alt+M, Alt+C, Alt+A), are: expander Alt+A; namespaces Alt+N; classes Alt+C; structures Alt+S;
+  interfaces Alt+I; enums Alt+E; delegates Alt+D; constants Alt+O; fields Alt+F; events Alt+V; properties Alt+P;
+  methods Alt+M; extension methods Alt+X; locals and parameters Alt+L; keywords Alt+K; snippets Alt+T; enum members
+  Alt+B (observed in the tooltips). Rustide's tooltip text is our own, for example "Methods only (Alt+M)" and "Include
+  types from other namespaces (Alt+A)". The tooltip looks like the description box (inferred from the captures).
+- **COMPLETION-164** — Every filter button and the expander is also a registered command with the key above, so it
+  works headless (AGENTS.md rules 22 and 62) (requirement of ours, not an observation).
+
+### Suggestions ranked by a model
+
+- **COMPLETION-180** — The product can rank, with a trained model, the items most likely wanted at the position and
+  place them at the top of the list, each marked with a star (public documentation). No starred items appeared in
+  the installation observed (after `Console.` and after a string local's `.`), so their look was not seen. Whether
+  Rustide should offer anything like it is question 3; until decided, Rustide has no such ranking.
+
+## Measurements
+
+All at 100% display scaling and 100% editor zoom, from screen captures of our own instance's window (PNG, sampled
+with a script). Text is drawn with subpixel antialiasing, so text colors are the per-channel maximum inside the
+glyphs, checked against the exact code colors where they occur in the description box.
+
+| Item | Value | How measured |
+|---|---|---|
+| List background | #1F1F1F (THEMEDARK-092) | pixel runs across rows |
+| List border, filter bar line, expander separator, suggestion-mode line | #2E2E2E, 1 px (separator and suggestion-mode line 2 px) (THEMEDARK-093) | pixel runs |
+| Selected row fill; soft selection outline | #3D3D3D; outline 1 px (THEMEDARK-094) | pixel runs |
+| Item and secondary text | #D6D6D6 (THEMEDARK-095) | channel maximum in names and namespaces |
+| Selected item text | #FAFAFA (THEMEDARK-096) | channel maximum on the selected row |
+| Filter button on, hovered, expander on | fill #3D3D3D, 24 × 24 px (THEMEDARK-097) | pixel runs |
+| Dimmed filter button glyph | about #4E4E4E (THEMEDARK-098) | brightest pixel of dimmed glyphs |
+| Scroll bar | track #2E2E2E 18 px, thumb #4D4D4D 9 px, arrows #999999 (THEMEDARK-017) | pixel runs |
+| Description box | fill #424242 (THEMEDARK-099), border #3D3D3D (THEMEDARK-100), plain text #F1F1F1 (THEMEDARK-101) | pixel runs; channel maximum |
+| Description code colors | #569CD6, #4EC9B0, #DCDCAA, #9CDCFE, #DCDCDC occur as exact pixels | most common pixels in the signature |
+| Row height | 20 px | icon repeat distance |
+| Rows visible before scrolling | 8½ (171 px) | list heights with many items |
+| Filter bar | 1 px line + 28 px bar; buttons 24 px, pitch 28 px | pixel runs |
+| Icon | 16 × 16 px in a 19 px column | pixel runs |
+| Name start | 22 px right of the list's left outer edge (20 px to the selection's left edge) | pixel runs |
+| Gap below the caret line box | 4 px; above: 0 px | pixel runs, list below and above |
+| Capital letter height, list and description | 9 px | glyph rows |
+| Description box | 24 px tall for one line, 40 px for two; padding about 3 px left and top, 4 px right | window rectangles and pixel runs |
+| Delays | list about 0.1 s after the key; description 0.35–0.46 s after the selection changes | window poll every 5 ms; reference only |
+| Wheel | 3 items per notch | captures before and after one notch |
+
+## Edge cases
+
+- **No room below**: the list opens above the line (COMPLETION-102).
+- **No room on the right for the description**: the box goes to the left of the list (COMPLETION-141). Once, with the
+  list at the right edge of the screen, no description appeared for the first, softly selected item until the
+  selection moved (observed; question 10).
+- **Caret near the right edge of the editor**: the list extends over the neighbouring tool window (COMPLETION-100).
+- **Nothing matches**: COMPLETION-043.
+- **Single-character filter**: all items stay (COMPLETION-032).
+- **Very long secondary text**: may be cut off at the list's right edge (COMPLETION-104).
+- **Item scrolled out of view by the wheel**: the description stays (COMPLETION-064).
+- **Enter on a soft selection**: inserts a line break, commits nothing (COMPLETION-067).
+- **Undo after committing a type that needed a `using`**: one Undo removes both (COMPLETION-023).
+
+## Out of scope
+
+- The parameter information box shown after `(`, and quick information on hover.
+- Snippet expansion and its fields; automatic closing of brackets and quotes; formatting on `;`.
+- Gray inline suggestions of whole lines from an AI assistant (an extension that offers them was installed in the
+  product observed; none appeared during these observations).
+- The options pages that change triggers, Enter behavior, snippet inclusion and the expander's default.
+- Completion in languages other than C#, in the immediate window, and in other themes.
+- The look of the description box's links and rich documentation (lists, code blocks, exceptions sections).
+
+## Open questions
+
+1. Which font do the list and the description box use (name and size)? The 9 px capital height suggests the
+   environment font at 9 points. Rustide uses its UI font token (AGENTS.md rules 18 and 23).
+2. Does the list follow the editor zoom, or stay at the UI size when the editor is zoomed? Not tested.
+3. Should Rustide have anything like model-ranked, starred suggestions (COMPLETION-180)? If yes, a capture of starred
+   items (for example after `Console.` in an installation where they appear) would show their look.
+4. The product's default Enter behavior was "never add a line break" (COMPLETION-067). Should Rustide offer the other
+   two behaviors as options later?
+5. What exactly decides the list's width (COMPLETION-104): all items, the first items shown, or the visible ones; is
+   there a maximum?
+6. Is 8½ rows the intended maximum height, or did it depend on the screen or the window size? A capture with the
+   caret near the top of a tall editor would confirm.
+7. Where does the enum members button go in the filter bar order when other kinds are present (for example after
+   `= ` in an enum assignment)?
+8. What is the description box's maximum width, and how does it wrap a long summary?
+9. Which other punctuation keys commit (for example `)`, `]`, `:`, `<`, `?`, `!`, `-`, `*`)? Only `.`, `(`, `[`, `;`,
+   `,`, `+`, `=` and space were tried.
+10. Is the missing description for the first item near the screen edge (Edge cases) a rule or a timing accident?
+11. Do the items from namespaces that are not imported ever appear with a one-letter filter, for example after waiting
+    longer (COMPLETION-023)?
+12. With several filter buttons on, is the dimmed look of the others the same as for kinds with no matching items
+    (both measured about #4E4E4E), and what does a pressed (mouse down) button look like?
+13. Should Rustide implement "press Tab twice to insert the snippet" for items named like a snippet (COMPLETION-146)?
