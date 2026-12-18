@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; the Edit menu (MENUBAR-028 to MENUBAR-032) by an agent session, 2026-12-18, from
-an operator-provided capture
+an operator-provided capture; the Tools menu (MENUBAR-033 and MENUBAR-034) by an agent session, 2026-12-18, from an
+operator-provided capture
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio;
@@ -13,10 +14,10 @@ https://learn.microsoft.com/en-us/visualstudio/ide/writing-code-in-the-code-and-
 
 ## Summary
 
-The menu bar is the strip of top-level menus at the top of the main window (File, Edit, View and so on). Clicking a
-menu name, or pressing Alt and its access key, opens a drop-down menu of commands; items with an arrow open a
-submenu to the side. This spec records the strip, its item states, the File menu with its Open submenu, the Edit menu
-and the View menu, exactly as captured. The View menu is where a user goes to show a tool window again after closing
+The menu bar is the strip of top-level menus at the top of the main window (File, Edit, View and so on). Clicking a menu
+name, or pressing Alt and its access key, opens a drop-down menu of commands; items with an arrow open a submenu to the
+side. This spec records the strip, its item states, the File menu with its Open submenu, the Edit menu, the View menu
+and the Tools menu, exactly as captured. The View menu is where a user goes to show a tool window again after closing
 it, such as Solution Explorer. Where the menu bar sits in the window is in [main-window.md](main-window.md). Context
 menus elsewhere share the same drop-down look ([context-menu.md](context-menu.md)). How tool windows dock, close and
 come back is in [docking.md](docking.md).
@@ -277,6 +278,45 @@ The File menu names the active document in some items; this spec writes it as Cu
   - row 22, the submenu of a feature that notices an edit the user repeats and offers it at the other places. It has no
     recorded name. Until the operator chooses one, the row reads "Repeated Edit Suggestions" (inferred).
 
+### Tools menu
+
+- **MENUBAR-033** — The Tools menu contains, in this order (same notation as MENUBAR-020 and MENUBAR-028; capture). The
+  pointer was on Options..., so that row is highlighted (MENUBAR-014):
+
+  | Row | Label | Shortcut | Icon | Command |
+  |---|---|---|---|---|
+  | 1 | Get Tools and Features... | | none | none yet |
+  | 2 | Manage Preview Features | | none | none yet |
+  | — | | | | |
+  | 3 | Connect to Database... | | plug in front of a database cylinder, light gray and blue | none yet |
+  | 4 | Connect to Server... | | plug in front of stacked server units, light gray and blue | none yet |
+  | — | | | | |
+  | 5 | [Database Server] ▸ | | none | none yet |
+  | — | | | | |
+  | 6 | Code Snippets Manager... | Ctrl+K, Ctrl+B | dotted square outline, light gray | none yet |
+  | — | | | | |
+  | 7 | Choose Toolbox Items... | | none | none yet |
+  | — | | | | |
+  | 8 | NuGet Package Manager ▸ | | none | none yet |
+  | — | | | | |
+  | 9 | Create GUID | | none | none yet |
+  | 10 | Error Lookup | | none | none yet |
+  | 11 | External Tools... | | none | none yet |
+  | — | | | | |
+  | 12 | Theme ▸ | | none | none yet |
+  | 13 | Command Line ▸ | | none | none yet |
+  | 14 | Import and Export Settings... | | none | none yet |
+  | 15 | Customize... | | none | none yet |
+  | 16 | Options... | | gear, light gray | `tools.options` |
+
+  Rows that installed extensions and the user's own external tools added to the captured menu are left out; extensions'
+  rows stood in groups of their own between rows 2 and 3, external tools before row 11. Row 5 carries the name of a
+  database product in the capture; Rustide shows "Database Server" (AGENTS.md rule 19; open question 9).
+- **MENUBAR-034** — **Options...** opens the options window
+  ([../options/options-window.md](../options/options-window.md), OPTIONS-001). It is always enabled (inferred). An agent
+  cannot run it (OPTIONS-080). All other rows are listed, registered as not implemented and drawn in red (NOTDONE-001,
+  NOTDONE-002); what they do is not specified here.
+
 ## Measurements
 
 The captures are at the same scale as the main window capture (1920 × 1040, likely 100% display scaling, inferred);
@@ -316,6 +356,7 @@ sizes are image pixels. Colors are single-pixel samples (System.Drawing GetPixel
 | Edit menu icons | Undo and Redo 12 × 14 px, 9 px from the left border; Cut 10 × 14, Copy 14 × 14, Paste 13 × 16, Delete 13 × 13, Select All 9 × 13 px | pixel extents |
 | Edit menu disabled rows | label and shortcut #5C5C5C, icon #5B5B5B (THEMEDARK-024, THEMEDARK-141) | pixel sample |
 | Edit item box, menu open | 40 × 17 px above the menu, its left border the menu's left border | pixel row and column |
+| Tools drop-down | 330 × 584 px including the border, with the rows of extensions and external tools; row height, separators and highlight as in the File menu | pixel row and column |
 
 ## Edge cases
 
@@ -365,3 +406,4 @@ access key underlines inside a drop-down; the View menu's submenus open.
 7. Please capture the Edit menu's submenus open, one by one: Advanced, Outlining, the completion submenu and Multiple
    Carets first, since Rustide has commands for them (MENUBAR-031).
 8. Which name should the submenu of row 22 have? Default: "Repeated Edit Suggestions" (MENUBAR-032).
+9. Which name should row 5 of the Tools menu have? Default: "Database Server" (MENUBAR-033).

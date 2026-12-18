@@ -37,10 +37,16 @@ several Rustide processes can run at once.
    in place of an earlier one, the
    defaults hold, and the log says so. When the file cannot be read or written, Rustide goes on with the values in
    memory and the log says so.
+7. **Settings that protect the user reach every running Rustide at once.** The permissions of agents (ADR 0006) are such
+   settings: a Rustide that is running notices when another one or the user changes the file. Added with the options
+   window, together with the next point.
+8. **A setting can have a preview value**, which is in force but not written, until the user confirms or cancels it, such
+   as a theme that is being tried out. Settings that protect the user have no preview.
 
 ## Consequences
 
 - Adding a setting needs no change to the file's format or to the core.
-- Two running instances do not undo each other's choices, but each sees the other's only after a restart.
+- Two running instances do not undo each other's choices, but each sees the other's only after a restart, except for
+  the settings of point 7.
 - Window layout, per-solution state and caches are larger and change often. They get files of their own in the same
   folder, not names in this one.

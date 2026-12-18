@@ -12,7 +12,7 @@ Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captur
 THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185)
 by an agent session, 2026-12-18, from operator-provided captures and published screenshots; the build system
 (THEMEDARK-200 to THEMEDARK-219) by an agent session, 2026-12-18, from operator-provided captures and published
-screenshots
+screenshots; the options window (THEMEDARK-240 to THEMEDARK-246) by an agent session, 2026-12-18, inferred
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -467,6 +467,28 @@ requirement names several roles, each is its own token.
 - **THEMEDARK-219** — Build progress in the status bar (THEMEDARK-047): filled part #FAFAFA, the rest #5C5C5C; animated
   glyph and cross #E5E5E5, the status glyphs' color (inferred; the accent color is hard to see on this fill).
 
+### Options window
+
+The options window and its MCP pages ([../options/options-window.md](../options/options-window.md),
+[../options/mcp-page.md](../options/mcp-page.md)). The captured dialog was white; no value comes from it (operator,
+2026-12-18; OPTIONS-010). All values are inferred from the controls they name. Where a requirement names several roles,
+each is its own token.
+
+- **THEMEDARK-240** — Window, title bar, body, text boxes and buttons: THEMEDARK-185. Grip in the lower right corner:
+  dots in #666666, the value of THEMEDARK-004.
+- **THEMEDARK-241** — Tree of sections: fill #242424, the body, with a border #6A6A75, as the grid of THEMEDARK-204;
+  names in #FAFAFA; chevrons THEMEDARK-015; selected row THEMEDARK-016, without the focus THEMEDARK-122; scroll bar
+  THEMEDARK-017. Search box: THEMEDARK-011 to THEMEDARK-013 and THEMEDARK-114 to THEMEDARK-117.
+- **THEMEDARK-242** — Group: frame #3D3D3D, 1 px; heading and labels #FAFAFA; disabled labels #5C5C5C. Drop-down boxes:
+  THEMEDARK-205; check boxes: THEMEDARK-206.
+- **THEMEDARK-243** — Descriptions, introductions and notes: #D6D6D6. Links: THEMEDARK-177.
+- **THEMEDARK-244** — The word "New" after a permission, the warning border of a box with wrong input and the triangle
+  before its message: gold #FFE39E, the warning of THEMEDARK-184. The message itself: #FAFAFA. They are not red, because
+  red means not implemented (THEMEDARK-108).
+- **THEMEDARK-245** — Outline of the focused control: #999999, 1 px, the value of THEMEDARK-205; around a check box it
+  encloses box and label.
+- **THEMEDARK-246** — Letters on a page that match the search: the fill of THEMEDARK-118, #006CBE, letters #FAFAFA.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -484,6 +506,7 @@ requirement names several roles, each is its own token.
 | Git, THEMEDARK-160 to THEMEDARK-185 | as listed | pixel runs for fills and lines, brightest sample for text, most common glyph pixels for icons, operator's captures; most common pixels of published screenshots where marked |
 | Build system, THEMEDARK-200 to THEMEDARK-203, THEMEDARK-210 and THEMEDARK-211 | as listed | pixel runs for fills and lines, fully covered glyph pixels, operator's captures; most common pixels of published screenshots where marked |
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
+| Options window, THEMEDARK-240 to THEMEDARK-246 | as listed | not measured; taken from the controls they name |
 
 ## Edge cases
 

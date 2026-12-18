@@ -1,0 +1,254 @@
+# MCP section of the options window
+
+Observed in: not observed; the product has nothing like it. This is Rustide's own feature
+Observer: agent session, 2026-12-18; written from the operator's decisions of that day
+Sources: AGENTS.md rules 61 to 63, ADR 0002, ADR 0004 and ADR 0006; for the window and its controls,
+[options-window.md](options-window.md)
+
+## Summary
+
+AI agents can work in Rustide through MCP, the Model Context Protocol. What they do is visible and mostly harmless:
+they read what Rustide shows and edit documents, which can be undone. Some actions are not harmless, because they lose
+work, reach other people or run programs. The MCP section, the first in the options window, is where the user sees which
+agents are connected and turns on, by hand, the dangerous actions they may take. All of those are off until then. This
+spec covers the section's two pages, General and Dangerous Actions, all their texts, and why no agent can change them.
+
+Each requirement names its **stage** (the stages of options-window.md) and its source: **operator** (2026-12-18), **ADR
+0006**, or **decision** (a choice of this project).
+
+## Requirements
+
+### The section
+
+- **MCPOPTIONS-001** (stage 1) — The section is called **MCP** and stands first in the tree, before Environment
+  (operator). Its pages are **General** and **Dangerous Actions**, in this order (decision).
+- **MCPOPTIONS-002** (stage 1) — Both pages use only the controls of OPTIONS-041 and the theme's colors (operator).
+- **MCPOPTIONS-003** (stage 1) — Everything here follows OK and Cancel like the rest of the window (OPTIONS-050 to
+  OPTIONS-052): a box that was just ticked allows nothing yet. What is in force changes only when the user chooses OK
+  (decision).
+
+### General
+
+- **MCPOPTIONS-010** (stage 1) — **The page**, from top to bottom (decision):
+
+  | Part | Text |
+  |---|---|
+  | Introduction | "AI agents can work in Rustide through MCP, the Model Context Protocol. They can read what Rustide shows and edit your documents." |
+  | Group | "Connection" |
+  | Check box | "Let AI agents connect to this Rustide window" |
+  | its description | "Only programs on this computer that run under your account can connect. Switching this off disconnects the agents that are connected now. Agents can still start a Rustide of their own without a window; what you choose under Dangerous Actions holds there too." |
+  | Text | MCPOPTIONS-013 |
+  | Group | "Files" |
+  | Text | "Agents may open files in the folder of the open solution, and in the folders that were named when the agent was set up." |
+
+- **MCPOPTIONS-011** (stage 1) — **The check box** is the setting `mcp.allow-connections`. It is on at first, because a
+  running Rustide accepts agents today (ADR 0002; decision, open question 1). While it is off, Rustide accepts no
+  connection at all and does not publish where it could be reached. An agent that tries to connect is told that the user
+  has switched connections off, where the program that connects it can find that out, and otherwise that no running
+  Rustide was found.
+- **MCPOPTIONS-012** (stage 1) — **Switching it off** closes all connections as soon as the user chooses OK. A command
+  an agent has started by then goes on to its end, as MCPOPTIONS-041 says; its answer is no longer delivered. Switching
+  it on again accepts new connections without a restart (decision).
+- **MCPOPTIONS-013** (stage 1) — **Connected now** is a line that follows the truth while the page is open: "No agent is
+  connected.", "1 agent is connected." or "3 agents are connected." From stage 2 on, a list below it shows for each the
+  name it gave itself, since when it is connected, and the folders it was given besides the solution's. The heading of
+  the names is "Name (as the agent calls itself)", because Rustide cannot check it (decision).
+- **MCPOPTIONS-014** (stage 1) — **Folders are shown, not chosen.** They come from the solution and from the command
+  line that starts the agent's connection (AGENTS.md rule 63). This page has no way to add more (decision, open question
+  2).
+
+### Dangerous Actions
+
+- **MCPOPTIONS-020** (stage 1) — **The page**, from top to bottom: the introduction, the buttons, the groups of
+  MCPOPTIONS-022, the notes of MCPOPTIONS-035 and the link of MCPOPTIONS-036. The introduction reads (decision): "These
+  actions can lose your work, reach other people or run programs. AI agents can take them only if you allow it here;
+  what you do yourself is not affected."
+- **MCPOPTIONS-021** (stage 1) — **The buttons** stand next to each other: "Enable All" (operator) and "Disable All"
+  (decision).
+- **MCPOPTIONS-022** (stage 1) — **The permissions** are those of ADR 0006, each a check box with its name as the label
+  and its description below it, and all are off at first (operator). The groups, their order and the texts are a
+  decision:
+
+  | Group | Permission | Description | Setting |
+  |---|---|---|---|
+  | Your Files | Discard Unsaved Work | "Agents may throw away work that is not saved or not committed: close documents without saving them, undo changes to files, delete stashes, and clear text such as the build output. Nothing brings it back." | `mcp.allow-discard-unsaved-work` |
+  | Your Files | Delete Files | "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back." | `mcp.allow-delete-files` |
+  | Git | Commit | "Agents may make, change and remove commits in your name. This includes merging, rebasing, resetting, pulling from a server, and deleting branches and tags on this computer. A removed commit is hard to get back." | `mcp.allow-commit` |
+  | Git | Push | "Agents may send commits, branches and tags to a server, and replace or delete what is there. Other people can see it at once, and you may not be able to take it back." | `mcp.allow-push` |
+  | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-programs` |
+  | Rustide | Exit Rustide | "Agents may close Rustide while you are working in it. This also stops what is still running, such as a build." | `mcp.allow-exit-rustide` |
+
+- **MCPOPTIONS-023** (stage 1) — **What a permission covers** is decided by the command that names it (ADR 0006); the
+  specs of the features say which. A command that needs two permissions runs only with both on (ADR 0006). One
+  permission never switches on another, and no box depends on another (decision). Run Programs is the widest, which its
+  text says.
+- **MCPOPTIONS-024** (stage 1) — **A single check box does not ask** (operator). Ticking it and choosing OK is enough.
+- **MCPOPTIONS-025** (stage 1) — **Not needed yet.** A permission that no working command of Rustide needs has its name
+  in the not-implemented red, its box is disabled and off, and its description ends with "Nothing in Rustide needs this
+  yet." Enable All leaves it out. When the first command that needs it arrives, it turns into an ordinary one, off and
+  marked as in MCPOPTIONS-033 (decision, open question 3; AGENTS.md rule 30).
+
+### Enable All and Disable All
+
+- **MCPOPTIONS-030** (stage 1) — **Enable All asks once** (operator), with a dialog in the look of Rustide's other
+  questions (GITBASE-061):
+
+  | Part | Text |
+  |---|---|
+  | Title | "Enable All Dangerous Actions" |
+  | Question | "Do you want to let AI agents do all of this without asking you?" |
+  | List | one line for each permission that can be switched on, in the order of the page, its name and its risk: |
+  | Discard Unsaved Work | "throw away work you have not saved or committed" |
+  | Delete Files | "delete and replace files and projects" |
+  | Commit | "make, change and remove commits in your name" |
+  | Push | "send your work to a server, where others see it, and delete what is there" |
+  | Run Programs | "run any program on this computer, with everything you are allowed to do" |
+  | Exit Rustide | "close Rustide while you are working" |
+  | Below the list | "Nothing is switched on until you choose OK in the Options window." |
+  | Buttons | "Enable All" and "Cancel" |
+
+  Cancel is the default button, so Enter does not switch anything on; Esc and the close button cancel (decision).
+- **MCPOPTIONS-031** (stage 1) — The list always shows every permission that Enable All would tick, and scrolls if it
+  has to. It is never shortened to "and 2 more" (decision; this differs from GITBASE-061, because here the list is the
+  risk). Permissions already on are in it too. There is no "do not ask again".
+- **MCPOPTIONS-032** (stage 1) — **Afterwards**, "Enable All" in the question ticks the boxes on the page and goes back
+  to it. The user can untick some before choosing OK. **Disable All** unticks all boxes and does not ask. Each button is
+  disabled while it would change nothing (decision).
+- **MCPOPTIONS-033** (stage 1) — **A permission added later is off**, also when Enable All was used before (operator).
+  Enable All ticks the boxes that are there at that moment; Rustide does not remember that it was used. A permission the
+  user has not seen on this page yet has the word "New" after its name (THEMEDARK-244). On the very first visit, when
+  all are new, the word is left out (decision).
+- **MCPOPTIONS-034** (stage 1) — **What counts as seen:** when the user chooses OK after the page was shown, the values
+  of all permissions that can be switched on are written, those that are off included. From then on they are no longer
+  new. A permission whose name is missing from the settings file is new; those of MCPOPTIONS-025 are not written, so
+  that they are new when they can be used (decision).
+- **MCPOPTIONS-035** (stage 1) — **Notes below the groups** (decision):
+  - "Switching something off stops new actions at once. What an agent has already started goes on until it ends or you
+    stop it."
+  - "These switches limit what agents do through Rustide. They cannot stop an agent that runs programs in another way,
+    for example in a terminal of its own."
+- **MCPOPTIONS-036** (stage 1) — **The manual.** Last comes the link "Risks of AI agents, in the user manual". Until
+  that section is written, the link is in the not-implemented red with the dimmer text "This part of the manual is not
+  written yet." beside it (operator for the section; NOTDONE-004). Its command is `help.show-agent-risks`.
+- **MCPOPTIONS-037** (stage 1) — **A permission never grows silently.** A new command gets an existing permission only
+  if the description the user has read already covers what it does. If the description has to change to cover it, that
+  is a new permission, or the old one under a new setting name, which is off for everyone (decision; it keeps Enable All
+  and every ticked box from covering what the user has not seen).
+
+### What happens when a permission changes
+
+- **MCPOPTIONS-040** (stage 1) — **When it counts.** A permission is checked once, when an agent's command is about to
+  start, against what is in force at that moment, before anything else is looked at (ADR 0006). It takes effect with OK,
+  without a restart, for agents that are already connected as well (decision).
+- **MCPOPTIONS-041** (stage 1) — **Switched off while something runs.** What has started goes on: stopping a merge or
+  deletion halfway could do more harm. The user stops it as if it were their own, for example with Build > Cancel. What
+  has not started is checked again when its turn comes: an operation that waits behind another one, and the agent's
+  answer to a question that is still open (decision).
+- **MCPOPTIONS-042** (stage 1) — **Switched on.** A command that was refused before does not run by itself later. The
+  agent has to run it again (decision).
+- **MCPOPTIONS-043** (stage 1) — **The result of a refused command** names the permission and the way to it (ADR 0006),
+  for example "This did not run. It needs the permission Push, which is off for AI agents. Only the user can turn it on,
+  in Tools > Options > MCP > Dangerous Actions." With two missing, it names both. The text is the same for every
+  feature.
+- **MCPOPTIONS-044** (stage 1) — **Several Rustides.** They share one settings file, and agents may be working in one
+  without a window. Switching a permission off must reach them all: before a dangerous command runs for an agent, the
+  settings file is consulted, in the background, and if it holds the permission as off, the command is refused even if
+  this Rustide still has it as on. Switching one on reaches another Rustide when it is started again. A change made in
+  this Rustide counts at once, also while it is still being written (decision; it adds to ADR 0004, whose other settings
+  reach other instances only after a restart).
+- **MCPOPTIONS-045** (stage 1) — **Until the settings have been read** after the start, all permissions are off and no
+  agent can connect. The two pages show "Loading..." instead of their boxes for that moment (decision).
+- **MCPOPTIONS-046** (stage 1) — **A settings file that cannot be read or understood** leaves all permissions off (ADR
+  0004: the defaults hold). So does any value that is not exactly true: the text "true", 1 or null count as off (ADR
+  0004 for values of the wrong type).
+
+### Not for agents
+
+- **MCPOPTIONS-050** (stage 1) — **Only the user changes what is on these pages**, with the keyboard and mouse in this
+  window or by editing the settings file outside of Rustide (operator; ADR 0006, point 7). Nothing else does: no
+  command, argument or state, no other feature or extension, no file of a solution, project or repository, no command
+  line option, and no later way of importing or synchronizing settings.
+- **MCPOPTIONS-051** (stage 1) — For every setting whose name begins with `mcp.`: it is for the user only (OPTIONS-081),
+  never shown at once (OPTIONS-053), and refused when another feature tries to register or change it (decision).
+- **MCPOPTIONS-052** (stage 1) — **The question of Enable All is for the user only.** No agent can open it or give any
+  answer, not even Cancel. This is the one exception to the rule that an agent can always cancel a question (ADR 0006,
+  point 4), because cancelling here would be a way to interfere with the user's choice (decision).
+- **MCPOPTIONS-053** (stage 1) — **What an agent gets when it tries**, through a command of the window, of this section
+  or `options.change-setting`: "This did not run. Only the user can change what AI agents may do, in Tools > Options >
+  MCP." Nothing changes, no window opens, and the log notes it (decision).
+- **MCPOPTIONS-054** (stage 1) — **The settings file is closed to agents.** Rustide's folder in the user's configuration
+  folder (ADR 0004), with everything in it, is refused to every command an agent runs, whatever its permissions (ADR
+  0006; AGENTS.md rule 63; decision):
+  - opening, creating, saving to, renaming, moving, copying or deleting anything in it, or replacing or moving a folder
+    that contains it, also when the folder lies inside the solution's folder or one given on the command line, and also
+    when it is reached through a link or another spelling of its path;
+  - editing, undoing in or saving a document from it that the user has opened. An agent's Save All saves the other
+    documents and says which one it left out;
+  - an operation on a whole repository that could write there, such as a checkout, when the repository's folder contains
+    it.
+
+  The result says "This did not run. AI agents cannot change Rustide's own settings files." Text of such a document that
+  the user has opened can be read like any other.
+- **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the
+  command-line program or directly. The check is in the Rustide that carries the command out, at the one place that
+  answers agents (ADR 0006, point 5), not in a program the agent starts itself (decision).
+- **MCPOPTIONS-056** (stage 1) — **What agents can read:**
+  - `mcp.permissions`: each permission with its name, group, description, whether it is in force, and whether any
+    working command needs it (`isImplemented`). Boxes that are ticked but not confirmed are not in force and say so in
+    `options.window` only;
+  - `mcp.connections`: whether connections are allowed, how many agents are connected and, from stage 2 on, the list of
+    MCPOPTIONS-013.
+
+  The description of each command also names its permissions and whether they are on (ADR 0006), or that only the user
+  can run it.
+- **MCPOPTIONS-057** (stage 1) — **What each command needs** when an agent runs it:
+
+  | Commands | For an agent |
+  |---|---|
+  | `mcp.enable-all-permissions`, `mcp.disable-all-permissions` | not possible, user only |
+  | `mcp.answer-enable-all` | not possible, user only |
+  | all commands of the options window | not possible, user only (OPTIONS-084) |
+  | `help.show-agent-risks` | harmless (opens a page of Rustide's own manual) |
+  | reading `mcp.permissions` and `mcp.connections` | harmless |
+
+- **MCPOPTIONS-058** (stage 1) — Switching permissions off is closed to agents too, although it would be harmless: what
+  is on these pages is only ever what the user chose (decision).
+
+## Measurements
+
+None; the product has no such page. Sizes are those of OPTIONS-041. A description starts in line with its label.
+
+## Edge cases
+
+- **The settings file is edited by hand while Rustide runs.** Switching a permission off there counts from the next
+  dangerous command on (MCPOPTIONS-044), switching it on from the next start (ADR 0004).
+- **A permission in the file that Rustide does not know**, from a newer version or an extension that was removed, is
+  kept (ADR 0004) and not shown. If the extension comes back, its permission has the value the user gave it.
+- **An extension that adds a permission** gets a group with its name below the others, unless it names an existing one.
+- **All permissions are off and nobody is connected**: the pages look the same; nothing on them depends on it but the
+  line of MCPOPTIONS-013.
+- **Push is on, and force push is not allowed** (GITREMOTE-043): an agent cannot force push. The permission does not
+  replace the limits that hold for everyone.
+- **An agent with Run Programs** can start a program that edits the settings file, or a Rustide with other settings. No
+  switch in Rustide can prevent that, which is why the description, the question and the second note say so.
+
+## Out of scope
+
+- The section of the user manual on risks.
+- Asking the user at the moment an agent wants to do something dangerous ("allow once").
+- Permissions for single agents, single solutions or a limited time.
+- How an agent is set up to connect.
+
+## Open questions
+
+1. Should Rustide accept AI agents from the start, or only after you switch it on? Default: from the start, as it does
+   today; every dangerous action is off in any case.
+2. Should you be able to name further folders here that agents may use? Default: no; only the solution's folder and the
+   folders named when the agent is set up, as today.
+3. Some permissions have nothing to allow yet, for example Push before Rustide can push. Should they be in the list
+   already, in red and not yet possible to switch on? Default: yes. When the feature arrives, you switch it on then.
+4. "Run Programs" covers building, testing, the terminal and installing packages together. Should it be split, for
+   example to allow building but no terminal? Default: no, because a build can run any program too, so a split would
+   only look safer.
+5. Should the main window show a sign while agents are connected or dangerous actions are on? Default: no, only these
+   pages show it.

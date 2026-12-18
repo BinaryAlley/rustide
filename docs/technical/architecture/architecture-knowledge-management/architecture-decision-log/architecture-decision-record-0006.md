@@ -23,17 +23,22 @@ all of Rustide, and that only the user turns it on, by hand.
    permission and says that only the user can turn it on. Nothing is started, changed or asked, and the check comes
    before any other.
 4. **Questions.** An agent can read every question Rustide asks the user and can always answer it with Cancel. An answer
-   that goes on with something dangerous needs the permission of that action.
+   that goes on with something dangerous needs the permission of that action. The question of Enable All is the one
+   exception: an agent can neither open nor answer it, not even with Cancel.
 5. **One list, one check.** The permissions are in one list, to which every feature adds its own, each with a name, a
    description of the risk and the default off. The check is in the one place that answers agents, with a window or
-   headless. A feature never checks by itself.
+   headless. A feature never checks by itself. The check of the folders an agent may use belongs to the same place. Until
+   now it is in `rustide-cli` (`path_policy.rs`), which the agent starts itself and can go around by connecting directly;
+   it moves into the Rustide that carries the command out.
 6. **Agents see it.** The description of a command names its permissions and whether they are on. What agents can read is
    not limited by this.
-7. **Agents cannot turn one on.** No command, argument, state, question or file access open to agents does.
+7. **Agents cannot turn one on.** No command, argument, state, question or file access open to agents does. Besides
+   harmless commands and those that need a permission there is a third kind, **user only**, which never runs for an
+   agent and which no permission allows: the commands of the options window and of its MCP section.
+   Rustide's configuration folder, where the settings are (ADR 0004), is closed to every command an agent runs.
 8. **No command slips through.** A test holds the list of all commands, each marked as harmless or with its permissions.
    A new command fails that test until someone has decided which it is.
-9. **Where the user turns them on.** The options window gets an MCP page with a section Dangerous Actions: one check box
-   for each permission with its description, and Enable All for convenience, which asks once and lists the risks; single check boxes do not
+9. **Where the user turns them on.** The options window gets an MCP page with a section Dangerous Actions: one check box for each permission with its description, and Enable All for convenience, which asks once and lists the risks; single check boxes do not
    ask. The choices are settings (ADR 0004). Until
    that window exists, all permissions are fixed in the code as off.
 
