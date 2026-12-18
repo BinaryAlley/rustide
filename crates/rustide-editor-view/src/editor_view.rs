@@ -25,6 +25,7 @@ use rustide_workspace::{TextFile, TextFileError};
 use serde_json::{Value, json};
 
 use crate::{
+    completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
     language_support::{classifier_for, language_service_for, line_comment_for, structure_provider_for},
@@ -84,6 +85,8 @@ pub struct EditorView {
     pub(crate) zoom_field: (Entity<TextField>, Subscription),
     /// Wheel movement with Ctrl not yet making a whole notch of zoom.
     pub(crate) wheel_zoom_notches: f32,
+    /// The completion list and the requests behind it.
+    pub(crate) completion: EditorCompletion,
 }
 
 /// The coloring of an open document: its document classifier and how far it got (specs/editor/syntax-coloring.md).
@@ -191,6 +194,7 @@ impl EditorView {
                 caret_blink: CaretBlink::default(),
                 zoom_field: (field, subscription),
                 wheel_zoom_notches: 0.0,
+                completion: EditorCompletion::default(),
             };
             view.load(context);
             view
@@ -266,17 +270,12 @@ impl EditorView {
     /// meaning after [`SEMANTIC_DELAY`] when the text or the lines in view changed since they were last asked about,
     /// dropping the request for the old ones.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
+        self.update_language_document();
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();
         let range = self.lines_in_view(model, &snapshot);
-        let Some(given_version) = self.semantics.as_ref().map(|semantics| semantics.given_version) else { return };
-        let change = (given_version != version).then(|| model.changed_since(given_version).ok().flatten());
         let Some(semantics) = self.semantics.as_mut() else { return };
-        if let Some(change) = change {
-            semantics.document.update(&snapshot, change);
-            semantics.given_version = version;
-        }
         let target = (version, range.clone());
         if semantics.requested.as_ref() == Some(&target) {
             return;
@@ -308,6 +307,41 @@ impl EditorView {
                 tracing::debug!(%error, "an editor closed before its text was classified by meaning");
             }
         }));
+    }
+
+    /// Gives the language document the current text when it changed since it was last given the text.
+    fn update_language_document(&mut self) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        let version = snapshot.version();
+        let Some(given_version) = self.semantics.as_ref().map(|semantics| semantics.given_version) else { return };
+        if given_version == version {
+            return;
+        }
+        let change = model.changed_since(given_version).ok().flatten();
+        if let Some(semantics) = self.semantics.as_mut() {
+            semantics.document.update(&snapshot, change);
+            semantics.given_version = version;
+        }
+    }
+
+    /// Returns the language service's view of the document, given the current text first; `None` for files no
+    /// language service serves, and until the file is open.
+    pub(crate) fn language_document(&mut self) -> Option<&mut (dyn LanguageDocument + 'static)> {
+        self.update_language_document();
+        self.semantics.as_mut().map(|semantics| semantics.document.as_mut())
+    }
+
+    /// Follows text replaced outside the editor commands, as committing a completion does: works out the structure,
+    /// colors and semantics of the new text, and shows the caret.
+    pub(crate) fn text_replaced(&mut self, context: &mut Context<'_, Self>) {
+        self.marked = None;
+        self.schedule_structure(STRUCTURE_DELAY, context);
+        self.schedule_classification(context);
+        self.reveal_caret();
+        self.refresh_semantics(context);
+        self.restart_caret_blink(context);
+        context.notify();
     }
 
     /// Returns the bytes of the lines in view: from the start of the first to the end of the last.
@@ -426,13 +460,14 @@ impl EditorView {
         });
     }
 
-    /// Runs `action`, with `arguments` for the actions that take some, and redraws.
+    /// Runs `action`, with `arguments` for the actions that take some, and redraws, leaving the completion list alone;
+    /// commands go through `run_action`, which keeps the list in step.
     ///
     /// # Errors
     ///
     /// Returns why the action could not run: the file is not open, an argument is missing or wrong, or the edit was
     /// rejected.
-    pub(crate) fn run_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn run_editor_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let page = self.page_rows();
         let first_row = to_count(self.scroll_top.ceil());
         let anchor = self.outlining_anchor(action, arguments);
@@ -655,7 +690,7 @@ impl EditorView {
     }
 
     /// Returns what automation shows about the document (AGENTS.md rule 61).
-    fn document_state(&self) -> Value {
+    fn document_state(&self, app: &App) -> Value {
         let path = self.path.display().to_string();
         match &self.state {
             DocumentState::Loading => json!({ "path": path, "status": "loading" }),
@@ -706,6 +741,8 @@ impl EditorView {
                     "classifiedLines": self.classified_lines(model, &snapshot),
                     "firstVisibleLine": outlining.display_map().line_of_row(DisplayRow::new(to_count(self.scroll_top))).get().saturating_add(1),
                     "visibleRowCount": self.page_rows().saturating_add(1),
+                    "completionMode": completion_mode_name(app),
+                    "completionList": self.completion_state(),
                 })
             }
         }
@@ -1026,8 +1063,8 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.start_save(context)
     }
 
-    fn state(&self, _: &App) -> Value {
-        self.document_state()
+    fn state(&self, app: &App) -> Value {
+        self.document_state(app)
     }
 }
 

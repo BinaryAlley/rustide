@@ -26,6 +26,7 @@ tracing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-language = { workspace = true, features = ["fixtures"] }
 rustide-syntax = { workspace = true, features = ["fixtures"] }
+rustide-testkit.workspace = true
 tempfile.workspace = true
 
 [[test]]

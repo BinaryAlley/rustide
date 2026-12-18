@@ -2,10 +2,16 @@
 
 use rustide_syntax::Classification;
 
-use crate::{ThemeColor, dark_theme::dark_theme};
+use crate::{LogicalPixels, ThemeColor, ThemeColors, ThemeMetrics, dark_theme::dark_theme};
 
 /// Plain code text (THEMEDARK-070).
 const PLAIN_CODE_TEXT: ThemeColor = ThemeColor::rgb(0xDC, 0xDC, 0xDC);
+
+/// A function that reads one color token from a theme's colors.
+type ColorToken = fn(&ThemeColors) -> ThemeColor;
+
+/// A function that reads one size token from a theme's metrics.
+type SizeToken = fn(&ThemeMetrics) -> LogicalPixels;
 
 #[test]
 fn dark_theme_when_called_should_keep_text_lighter_than_the_surfaces_it_sits_on() {
@@ -218,4 +224,123 @@ fn dark_theme_when_called_should_underline_links_only() {
         let is_underlined = theme.classification_styles.style_for(classification.name()).is_some_and(|style| style.is_underlined);
         assert_eq!(is_underlined, classification == Classification::LINK, "case: {classification}");
     }
+}
+
+/// Covers COMPLETION-081, COMPLETION-083, COMPLETION-107, COMPLETION-108, COMPLETION-142, COMPLETION-143, COMPLETION-160, COMPLETION-161, COMPLETION-162 and
+/// COMPLETION-163.
+#[test]
+fn dark_theme_when_called_should_color_the_completion_list_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 16] = [
+        ("THEMEDARK-092 list background", |colors| colors.completion_list_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("THEMEDARK-093 list border", |colors| colors.completion_list_border, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-093 filter bar line", |colors| colors.completion_filter_bar_line, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-093 expander separator", |colors| colors.completion_expander_separator, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-093 typed-text line", |colors| colors.completion_typed_text_line, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-094 selected row fill", |colors| colors.completion_selected_row_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-094 soft selection outline", |colors| colors.completion_soft_selection_outline, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-095 item text", |colors| colors.completion_item_text, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-095 secondary text", |colors| colors.completion_secondary_text, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-096 selected item text", |colors| colors.completion_selected_item_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("THEMEDARK-097 filter button on fill", |colors| colors.completion_filter_button_on_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-097 expander on fill", |colors| colors.completion_expander_on_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-097 filter button hover fill", |colors| colors.completion_filter_button_hover_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-099 description fill", |colors| colors.completion_description_fill, ThemeColor::rgb(0x42, 0x42, 0x42)),
+        ("THEMEDARK-100 description border", |colors| colors.completion_description_border, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-101 description text", |colors| colors.completion_description_text, ThemeColor::rgb(0xF1, 0xF1, 0xF1)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}
+
+/// Covers COMPLETION-083, COMPLETION-108, COMPLETION-142 and COMPLETION-161.
+#[test]
+fn dark_theme_when_called_should_set_completion_text_and_glyphs_apart_from_the_list() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = &theme.colors;
+    assert!(colors.completion_selected_item_text.brightness() > colors.completion_item_text.brightness(), "THEMEDARK-096 is brighter than THEMEDARK-095");
+    assert!(
+        colors.completion_item_text.brightness() > colors.completion_filter_button_dimmed.brightness(),
+        "THEMEDARK-098: a dimmed glyph is darker than item text"
+    );
+    assert!(
+        colors.completion_filter_button_dimmed.brightness() > colors.completion_list_fill.brightness(),
+        "THEMEDARK-098: a dimmed glyph stays visible on the list"
+    );
+    assert!(colors.completion_selected_row_fill.brightness() > colors.completion_list_fill.brightness(), "THEMEDARK-094 stands out from THEMEDARK-092");
+    assert!(colors.completion_description_fill.brightness() > colors.completion_list_fill.brightness(), "THEMEDARK-099 is brighter than THEMEDARK-092");
+    assert!(colors.completion_description_text.brightness() > colors.completion_description_fill.brightness(), "THEMEDARK-101 on THEMEDARK-099");
+}
+
+/// Covers COMPLETION-081, COMPLETION-102, COMPLETION-103, COMPLETION-105, COMPLETION-106, COMPLETION-107, COMPLETION-142 and COMPLETION-160.
+#[test]
+fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, SizeToken, LogicalPixels); 17] = [
+        ("COMPLETION-103 row height", |metrics| metrics.completion_row_height, LogicalPixels::new(20.0)),
+        ("COMPLETION-107 border", |metrics| metrics.completion_border_width, LogicalPixels::new(1.0)),
+        ("COMPLETION-105 icon column", |metrics| metrics.completion_icon_column_width, LogicalPixels::new(19.0)),
+        ("COMPLETION-105 icon", |metrics| metrics.completion_icon_size, LogicalPixels::new(16.0)),
+        ("COMPLETION-105 name start in the text area", |metrics| metrics.completion_text_inset, LogicalPixels::new(2.0)),
+        ("COMPLETION-102 gap below the caret line box", |metrics| metrics.completion_gap_below_line, LogicalPixels::new(4.0)),
+        ("COMPLETION-106 scroll bar", |metrics| metrics.completion_scroll_bar_width, LogicalPixels::new(18.0)),
+        ("COMPLETION-106 scroll thumb", |metrics| metrics.completion_scroll_thumb_width, LogicalPixels::new(9.0)),
+        ("COMPLETION-160 filter bar", |metrics| metrics.completion_filter_bar_height, LogicalPixels::new(28.0)),
+        ("COMPLETION-160 filter button", |metrics| metrics.completion_filter_button_size, LogicalPixels::new(24.0)),
+        ("COMPLETION-160 filter button pitch", |metrics| metrics.completion_filter_button_pitch, LogicalPixels::new(28.0)),
+        ("COMPLETION-160 expander separator", |metrics| metrics.completion_expander_separator_width, LogicalPixels::new(2.0)),
+        ("COMPLETION-081 typed-text line", |metrics| metrics.completion_typed_text_line_width, LogicalPixels::new(2.0)),
+        ("COMPLETION-142 description padding left", |metrics| metrics.completion_description_padding_left, LogicalPixels::new(3.0)),
+        ("COMPLETION-142 description padding top", |metrics| metrics.completion_description_padding_top, LogicalPixels::new(3.0)),
+        ("COMPLETION-142 description padding right", |metrics| metrics.completion_description_padding_right, LogicalPixels::new(4.0)),
+        ("COMPLETION-142 description line height", |metrics| metrics.completion_description_line_height, LogicalPixels::new(16.0)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, size_token, expected) in cases {
+        assert_eq!(size_token(&theme.metrics), expected, "case: {case}");
+    }
+}
+
+/// Covers COMPLETION-103.
+#[test]
+fn dark_theme_when_called_should_show_eight_and_a_half_completion_rows_before_scrolling() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    let row_height = metrics.completion_row_height.get();
+    let rows_max_height = metrics.completion_rows_max_height.get();
+    assert!(rows_max_height > 8.0 * row_height, "COMPLETION-103: more than eight rows show");
+    assert!(rows_max_height < 9.0 * row_height, "COMPLETION-103: fewer than nine rows show");
+}
+
+/// Covers COMPLETION-101, COMPLETION-105, COMPLETION-106 and COMPLETION-160.
+#[test]
+fn dark_theme_when_called_should_fit_the_completion_list_parts_inside_each_other() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert!(metrics.completion_icon_column_width > metrics.completion_icon_size, "COMPLETION-105: the icon fits its column");
+    assert!(metrics.completion_row_height > metrics.completion_icon_size, "COMPLETION-105: the icon fits its row");
+    assert!(metrics.completion_scroll_bar_width > metrics.completion_scroll_thumb_width, "COMPLETION-106: the thumb fits its track");
+    assert!(metrics.completion_filter_bar_height > metrics.completion_filter_button_size, "COMPLETION-160: a button fits the bar");
+    assert!(metrics.completion_filter_button_pitch > metrics.completion_filter_button_size, "COMPLETION-160: buttons do not touch");
+    let name_start = metrics.completion_border_width.get() + metrics.completion_icon_column_width.get() + metrics.completion_text_inset.get();
+    assert!((name_start - 22.0).abs() < f32::EPSILON, "COMPLETION-101: names start 22 px right of the list's outer edge, not {name_start}");
 }

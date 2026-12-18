@@ -1,5 +1,8 @@
 //! The editor view drawn with gpui, and the text document editor that opens files in it.
 
+mod completion_commands;
+mod completion_list_view;
+mod completion_popup;
 mod editor_commands;
 mod editor_font;
 mod editor_frame;

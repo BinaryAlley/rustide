@@ -3,7 +3,7 @@
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{AppContext as _, TestAppContext};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
@@ -22,6 +22,14 @@ const CLASSIFICATION_WAIT: Duration = Duration::from_millis(500);
 /// How long the tests let the text stay still, so that the editor asks for the semantic classification of the lines in
 /// view: longer than any "short while" the semantic pass waits for.
 const SEMANTIC_WAIT: Duration = Duration::from_secs(2);
+
+/// How long the tests let pass after typing, so that a completion list the typing asks for can open: longer than the
+/// short moment the list may take to appear (COMPLETION-001), shorter than the delay before the description box shows.
+const COMPLETION_WAIT: Duration = Duration::from_millis(200);
+
+/// How long the tests let the completion list's selection stay still, so that the description box asks for the
+/// selected item's description: longer than the delay of about 0.4 s before it shows (COMPLETION-140).
+const DESCRIPTION_WAIT: Duration = Duration::from_secs(1);
 
 /// A shell with the text editor registered, the test's application, and a temporary folder for its files.
 pub(crate) struct EditorFixture {
@@ -134,6 +142,38 @@ impl EditorFixture {
         self.context.run_until_parked();
     }
 
+    /// Types `text` one character at a time, as the keyboard does, then lets the completion list that the typing asks
+    /// for open.
+    pub(crate) fn type_text(&self, text: &str) {
+        for character in text.chars() {
+            self.run("editor.insert-text", &[("text", &character.to_string())]);
+        }
+        self.wait_for_completion();
+    }
+
+    /// Lets a completion list that was asked for open, without letting its description show.
+    pub(crate) fn wait_for_completion(&self) {
+        self.context.executor().advance_clock(COMPLETION_WAIT);
+        self.context.run_until_parked();
+    }
+
+    /// Lets the completion list's selection stay still long enough for its description to be asked for, and lets an
+    /// answer that is ready be taken.
+    pub(crate) fn wait_for_description(&self) {
+        self.context.executor().advance_clock(DESCRIPTION_WAIT);
+        self.context.run_until_parked();
+    }
+
+    /// Returns the active document's completion list, as automation reads it: `null` while no list is open.
+    pub(crate) fn completion_list(&self) -> Value {
+        self.state().get("completionList").cloned().unwrap_or(Value::Null)
+    }
+
+    /// Returns the registered command `id`, as automation lists it.
+    pub(crate) fn command(&self, id: &'static str) -> Option<Command> {
+        self.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)))
+    }
+
     /// Lets the text be classified after it was opened or changed.
     pub(crate) fn wait_for_classifications(&self) {
         self.context.executor().advance_clock(CLASSIFICATION_WAIT);
@@ -163,6 +203,11 @@ impl EditorFixture {
         let state = self.state();
         let offset = |name: &str| state.get("selection").and_then(|selection| selection.get(name)).and_then(Value::as_u64).unwrap_or(u64::MAX);
         (offset("anchor"), offset("head"))
+    }
+
+    /// Returns the version of the active document's text, or `u64::MAX` when the state has none.
+    pub(crate) fn version(&self) -> u64 {
+        self.state().get("version").and_then(Value::as_u64).unwrap_or(u64::MAX)
     }
 
     /// Returns whether the active document is still loading or failed, rather than open.

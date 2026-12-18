@@ -86,6 +86,23 @@ const fn dark_colors() -> ThemeColors {
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         editor_bottom_bar_text: ThemeColor::rgb(0xF6, 0xF6, 0xF6),
         scroll_bar_caret_mark: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        completion_list_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                // THEMEDARK-092
+        completion_list_border: ThemeColor::rgb(0x2E, 0x2E, 0x2E),              // THEMEDARK-093
+        completion_filter_bar_line: ThemeColor::rgb(0x2E, 0x2E, 0x2E),          // THEMEDARK-093
+        completion_expander_separator: ThemeColor::rgb(0x2E, 0x2E, 0x2E),       // THEMEDARK-093
+        completion_typed_text_line: ThemeColor::rgb(0x2E, 0x2E, 0x2E),          // THEMEDARK-093
+        completion_selected_row_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),        // THEMEDARK-094
+        completion_soft_selection_outline: ThemeColor::rgb(0x3D, 0x3D, 0x3D),   // THEMEDARK-094
+        completion_item_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                // THEMEDARK-095
+        completion_secondary_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),           // THEMEDARK-095
+        completion_selected_item_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),       // THEMEDARK-096
+        completion_filter_button_on_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),    // THEMEDARK-097
+        completion_expander_on_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),         // THEMEDARK-097
+        completion_filter_button_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D), // THEMEDARK-097
+        completion_filter_button_dimmed: ThemeColor::rgb(0x4E, 0x4E, 0x4E),     // THEMEDARK-098
+        completion_description_fill: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-099
+        completion_description_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-100
+        completion_description_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),         // THEMEDARK-101
     }
 }
 
@@ -160,6 +177,24 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_scroll_thumb_width: LogicalPixels::new(11.0),
         editor_horizontal_thumb_height: LogicalPixels::new(9.0),
         editor_scroll_caret_mark: LogicalPixels::new(2.0),
+        completion_row_height: LogicalPixels::new(20.0),
+        completion_rows_max_height: LogicalPixels::new(171.0),
+        completion_border_width: LogicalPixels::new(1.0),
+        completion_icon_column_width: LogicalPixels::new(19.0),
+        completion_icon_size: LogicalPixels::new(16.0),
+        completion_text_inset: LogicalPixels::new(2.0),
+        completion_gap_below_line: LogicalPixels::new(4.0),
+        completion_scroll_bar_width: LogicalPixels::new(18.0),
+        completion_scroll_thumb_width: LogicalPixels::new(9.0),
+        completion_filter_bar_height: LogicalPixels::new(28.0),
+        completion_filter_button_size: LogicalPixels::new(24.0),
+        completion_filter_button_pitch: LogicalPixels::new(28.0),
+        completion_expander_separator_width: LogicalPixels::new(2.0),
+        completion_typed_text_line_width: LogicalPixels::new(2.0),
+        completion_description_padding_left: LogicalPixels::new(3.0),
+        completion_description_padding_top: LogicalPixels::new(3.0),
+        completion_description_padding_right: LogicalPixels::new(4.0),
+        completion_description_line_height: LogicalPixels::new(16.0),
     }
 }
 

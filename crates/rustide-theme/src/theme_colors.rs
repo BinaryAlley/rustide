@@ -128,4 +128,38 @@ pub struct ThemeColors {
     pub editor_bottom_bar_text: ThemeColor,
     /// The caret's mark in the vertical scroll bar (THEMEDARK-061).
     pub scroll_bar_caret_mark: ThemeColor,
+    /// The completion list's background, behind the rows and the filter bar (THEMEDARK-092).
+    pub completion_list_fill: ThemeColor,
+    /// The 1 px border around the completion list (THEMEDARK-093).
+    pub completion_list_border: ThemeColor,
+    /// The line above the completion list's filter bar (THEMEDARK-093).
+    pub completion_filter_bar_line: ThemeColor,
+    /// The separator after the completion list's expander button (THEMEDARK-093).
+    pub completion_expander_separator: ThemeColor,
+    /// The line under the typed-text row of suggestion mode (THEMEDARK-093).
+    pub completion_typed_text_line: ThemeColor,
+    /// The fill of a fully selected completion item (THEMEDARK-094).
+    pub completion_selected_row_fill: ThemeColor,
+    /// The outline of a softly selected completion item (THEMEDARK-094).
+    pub completion_soft_selection_outline: ThemeColor,
+    /// A completion item's name, its matched letters included (THEMEDARK-095).
+    pub completion_item_text: ThemeColor,
+    /// A completion item's secondary text, such as a namespace or a snippet's title (THEMEDARK-095).
+    pub completion_secondary_text: ThemeColor,
+    /// The text of the fully selected completion item (THEMEDARK-096).
+    pub completion_selected_item_text: ThemeColor,
+    /// The fill of a completion filter button that is on (THEMEDARK-097).
+    pub completion_filter_button_on_fill: ThemeColor,
+    /// The fill of the completion list's expander button while it is on (THEMEDARK-097).
+    pub completion_expander_on_fill: ThemeColor,
+    /// The fill of a completion filter button under the pointer (THEMEDARK-097).
+    pub completion_filter_button_hover_fill: ThemeColor,
+    /// The color a dimmed completion filter button's glyph is drawn toward (THEMEDARK-098).
+    pub completion_filter_button_dimmed: ThemeColor,
+    /// The fill of the completion item's description box (THEMEDARK-099).
+    pub completion_description_fill: ThemeColor,
+    /// The border of the completion item's description box (THEMEDARK-100).
+    pub completion_description_border: ThemeColor,
+    /// The plain text of the completion item's description box (THEMEDARK-101).
+    pub completion_description_text: ThemeColor,
 }

@@ -1,12 +1,17 @@
-//! The behavior test of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer through MCP
-//! alone, against a real workbench.
+//! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, and types with
+//! the completion list, through MCP alone, against a real workbench.
 
-use std::{path::PathBuf, thread};
+use std::{fs, path::PathBuf, sync::Arc, thread};
 
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_cli::serve_mcp;
+use rustide_editor_view::{LanguageSupport, register_language};
+use rustide_language::{
+    CompletionItemKind, LanguageService,
+    fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
+};
 use rustide_testkit::Override;
 use rustide_user_interface::SolutionService;
 use rustide_workspace::{
@@ -133,4 +138,108 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_sol
     assert!(row_key(&expanded_tree, "readme.md").is_some(), "tree: {expanded_tree}");
     let (search, search_is_error) = tool_result(driving.get(3));
     assert!(search_is_error, "a command that does nothing yet must not look like it worked: {search}");
+}
+
+/// Returns the state of the document at `path` in the documents state `documents`.
+fn document_state<'state>(documents: &'state Value, path: &str) -> Option<&'state Value> {
+    documents.get("documents")?.as_array()?.iter().find(|document| document.get("path") == Some(&json!(path)))?.get("state")
+}
+
+/// Registers a language service for C# files that offers the locals `names` everywhere.
+fn offer_locals_in_csharp(context: &TestAppContext, names: &[&str]) {
+    let mut item_fixture = CompletionItemFixture::default();
+    let offered = names
+        .iter()
+        .map(|name| {
+            item_fixture.create_with(CompletionItemOverrides {
+                display_text: Override::Fixed((*name).to_owned()),
+                kind: Override::Fixed(CompletionItemKind::LocalOrParameter),
+                is_from_unimported_namespace: Override::Fixed(false),
+                is_preselected: Override::Fixed(false),
+                ..CompletionItemOverrides::default()
+            })
+        })
+        .collect();
+    let service = Arc::new(FakeLanguageService::default());
+    service.offer_completions(offered);
+    let registered: Arc<dyn LanguageService> = service;
+    context.update(|app| {
+        register_language(
+            app,
+            LanguageSupport {
+                can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                structure_provider: None,
+                line_comment: None,
+                classifier: None,
+                language_service: Some(registered),
+            },
+        );
+    });
+}
+
+/// Returns the texts of the items of the completion list `list`, as automation reads it.
+fn item_texts(list: &Value) -> Vec<&str> {
+    list.get("items")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |shown| shown.iter().filter_map(|item| item.get("text").and_then(Value::as_str)).collect())
+}
+
+/// Covers COMPLETION-001, COMPLETION-060 and COMPLETION-066 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_types_in_a_csharp_file_should_let_it_read_and_commit_the_completion_list() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let file = folder.path().join("Garden.cs");
+    fs::write(&file, "class Garden\n{\n    void Grow()\n    {\n        \n    }\n}\n").expect("the file can be written");
+    let caret = "class Garden\n{\n    void Grow()\n    {\n        ".len();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    offer_locals_in_csharp(&context, &["plot", "plots", "Plant"]);
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let allowed = vec![folder.path().to_path_buf()];
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let path = file.display().to_string();
+
+    // Act
+    let typing = mcp_session(
+        &context,
+        &client,
+        allowed.clone(),
+        &[
+            initialize.clone(),
+            initialized.clone(),
+            tool_call(2, "command_file_open-file", &json!({ "path": path })),
+            tool_call(3, "command_editor_set-selection", &json!({ "anchor": caret.to_string() })),
+            tool_call(4, "command_editor_insert-text", &json!({ "text": "p" })),
+            tool_call(5, "command_editor_insert-text", &json!({ "text": "l" })),
+        ],
+    );
+    context.run_until_parked();
+    let committing = mcp_session(
+        &context,
+        &client,
+        allowed,
+        &[
+            initialize,
+            initialized,
+            tool_call(6, "state_shell_documents", &json!({})),
+            tool_call(7, "command_completion_select-next", &json!({})),
+            tool_call(8, "command_completion_commit", &json!({})),
+            tool_call(9, "state_shell_documents", &json!({})),
+        ],
+    );
+
+    // Assert
+    assert!(typing.iter().skip(1).all(|response| !tool_result(Some(response)).1), "typing: {typing:?}");
+    let (before, _) = tool_result(committing.get(1));
+    let list = document_state(&before, &path).and_then(|state| state.get("completionList")).cloned().unwrap_or(Value::Null);
+    assert_eq!(item_texts(&list), ["plot", "plots", "Plant"], "the list the agent reads: {list}");
+    assert!(!tool_result(committing.get(2)).1 && !tool_result(committing.get(3)).1, "select and commit: {committing:?}");
+    let (after, _) = tool_result(committing.get(4));
+    let state = document_state(&after, &path).cloned().unwrap_or(Value::Null);
+    assert_eq!(state.get("completionList"), Some(&Value::Null), "the list closed");
+    assert!(state.get("text").and_then(Value::as_str).is_some_and(|text| text.contains("        plots\n")), "the item was written: {state}");
 }

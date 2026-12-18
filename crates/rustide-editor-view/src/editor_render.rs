@@ -14,6 +14,7 @@ use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, icon, to_co
 
 use crate::{
     EditorView,
+    completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_font::editor_font,
     editor_frame::{EditorFrame, Viewport},
@@ -71,7 +72,7 @@ impl EditorView {
             .relative()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .key_context(KEY_CONTEXT)
+            .key_context(if self.completion.is_open() { OPEN_LIST_KEY_CONTEXT } else { KEY_CONTEXT })
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width))
@@ -192,7 +193,8 @@ impl Render for EditorView {
         }
         let text_area = self.render_text_area(&theme, window, context);
         let bottom_bar = self.model().map(|model| self.render_bottom_bar(model, &theme, window, context));
-        root.child(text_area).children(bottom_bar).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
+        let completion_list = self.render_completion_list(&theme, window);
+        root.child(text_area).children(bottom_bar).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list)
     }
 }
 

@@ -9,6 +9,8 @@ use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, register_docu
 
 use crate::{
     EditorView, LanguageSupport,
+    completion_commands::register_completion_commands,
+    completion_list_view::register_completion_preferences,
     editor_commands::register_editor_commands,
     language_support::{has_slash_line_comments, is_brace_language},
     register_language,
@@ -26,6 +28,8 @@ pub const TEXT_EDITOR: &str = "text";
 /// Returns [`CommandError::DuplicateId`] when an editor command is already registered.
 pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_editor_commands(app)?;
+    register_completion_commands(app)?;
+    register_completion_preferences(app);
     register_language(
         app,
         LanguageSupport {

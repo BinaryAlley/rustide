@@ -139,4 +139,40 @@ pub struct ThemeMetrics {
     pub editor_horizontal_thumb_height: LogicalPixels,
     /// The height of the caret's mark in the vertical scroll bar (EDITOR-037).
     pub editor_scroll_caret_mark: LogicalPixels,
+    /// The height of a completion list row (COMPLETION-103).
+    pub completion_row_height: LogicalPixels,
+    /// The most height the completion list's rows take before it scrolls: 8½ rows (COMPLETION-103).
+    pub completion_rows_max_height: LogicalPixels,
+    /// The width of the completion list's border (COMPLETION-107).
+    pub completion_border_width: LogicalPixels,
+    /// The width of the completion list's icon column (COMPLETION-105).
+    pub completion_icon_column_width: LogicalPixels,
+    /// The size of a completion item's icon (COMPLETION-105, COMPLETION-120).
+    pub completion_icon_size: LogicalPixels,
+    /// The space between the start of a row's text area and the item's name (COMPLETION-105).
+    pub completion_text_inset: LogicalPixels,
+    /// The space between the caret's line box and a completion list opened below it (COMPLETION-102).
+    pub completion_gap_below_line: LogicalPixels,
+    /// The width of the completion list's scroll bar (COMPLETION-106).
+    pub completion_scroll_bar_width: LogicalPixels,
+    /// The width of the completion list's scroll bar thumb (COMPLETION-106).
+    pub completion_scroll_thumb_width: LogicalPixels,
+    /// The height of the completion list's filter bar, below its line (COMPLETION-160).
+    pub completion_filter_bar_height: LogicalPixels,
+    /// The size of a completion filter button (COMPLETION-160).
+    pub completion_filter_button_size: LogicalPixels,
+    /// The distance between the starts of neighbouring completion filter buttons (COMPLETION-160).
+    pub completion_filter_button_pitch: LogicalPixels,
+    /// The width of the separator after the expander button (COMPLETION-160).
+    pub completion_expander_separator_width: LogicalPixels,
+    /// The thickness of the line under suggestion mode's typed-text row (COMPLETION-081).
+    pub completion_typed_text_line_width: LogicalPixels,
+    /// The space between the description box's left border and its text (COMPLETION-142).
+    pub completion_description_padding_left: LogicalPixels,
+    /// The space between the description box's top border and its first line (COMPLETION-142).
+    pub completion_description_padding_top: LogicalPixels,
+    /// The space between the description box's text and its right border (COMPLETION-142).
+    pub completion_description_padding_right: LogicalPixels,
+    /// The distance between lines of the description box (COMPLETION-142).
+    pub completion_description_line_height: LogicalPixels,
 }
