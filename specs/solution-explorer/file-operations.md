@@ -1,7 +1,8 @@
 # File operations in Solution Explorer
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme, through the captures that
-[context-menus.md](context-menus.md) describes and one of the options window; no capture shows an operation being done
+[context-menus.md](context-menus.md) describes and one of the options window; what a requirement calls "observed" was
+seen in use with our own sample solution of SDK-style projects in a Git repository, 2026-12-19
 Observer: agent session, 2026-12-18
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer (page dated 2026-10-08), with its published
@@ -35,9 +36,9 @@ projects today include their files by pattern, so their project file is left alo
 lines concerned change. Files are never replaced or deleted without a question, and deleted ones go to the recycle bin.
 This spec covers all operations on files, folders, solution folders and projects in the tree.
 
-Each requirement names its **stage** in brackets after its id, and its source: **capture**, **published picture**,
-**public documentation**, **operator**, **inferred** or **decision** (a choice of this project). Examples use the
-solution `SampleSolution` with the project `Sample.Library`, its folders `Models` and `Services` and the file
+Each requirement names its **stage** in brackets after its id, and its source: **capture**, **observed**, **published
+picture**, **public documentation**, **operator**, **inferred** or **decision** (a choice of this project). Examples use
+the solution `SampleSolution` with the project `Sample.Library`, its folders `Models` and `Services` and the file
 `Customer.cs`.
 
 ## Stages
@@ -123,8 +124,11 @@ operations must look and work the same.
 - **FILEOP-020** (stage 1) — **Add > New Item...** (Ctrl+Shift+A; published picture, public documentation) on a project
   or a folder opens the dialog "Add New Item". With a file selected, Ctrl+Shift+A adds to the folder the file is in;
   with the focus in a document, to the folder of that document's file in the tree (inferred). Shift+F2 opens it too
-  (public documentation).
-- **FILEOP-021** (stage 1) — **The smallest first version of the dialog** (published picture for all but the message):
+  (public documentation). The product also has a row "Class..." (Shift+Alt+C, observed); FILEOP-200 and open question
+  16.
+- **FILEOP-021** (stage 1) — **The smallest first version of the dialog** (published picture and observed for all but
+  the message; the product shows only the folders below the project before the box, such as "Models/", and has messages
+  in boxes of their own, after which the dialog is open again with the whole name selected):
 
   | Part | What it is |
   |---|---|
@@ -139,12 +143,14 @@ operations must look and work the same.
   theme). It is 460 px wide, and a long folder is cut in its middle so that the box keeps 240 px (decision).
 - **FILEOP-022** (stage 1) — **The name at first** is one that can be used as it is: `Class1.cs` in a C# project, with
   the lowest number that is free in the folder, and `File1.txt` where the kind of project says nothing else (decision;
-  the published picture of this dialog shows "FileName.cs", that of the larger one "Class1.cs"). The part before the
-  extension is selected, so typing replaces it and keeps the extension (published picture). Esc empties the box while
+  this dialog of the product shows "FileName.cs", observed, the larger one "Class1.cs"). The part before the
+  extension is selected, so typing replaces it and keeps the extension (observed). Esc empties the box while
   its text is the one the dialog put there, so that a name without or with another extension can be typed (public
-  documentation); otherwise Esc closes the dialog (inferred).
+  documentation, observed; the empty box then shows a dimmed example of what can be typed, and Add is disabled);
+  otherwise Esc closes the dialog (observed for the second Esc).
 - **FILEOP-023** (stage 1) — **What can be typed** (public documentation):
-  - a name with any extension or none, such as `README` or `.gitignore`; nothing is added to it;
+  - a name with any extension or none, such as `README` or `.gitignore`; nothing is added to it (the product asks first
+    whether a name without an extension is meant, with OK as the default, observed; Rustide does not);
   - folders before the name, with `/` or `\` between them; those that do not exist are made;
   - only folders, ending with `/`: they are made, and no file;
   - several, separated by commas: all are made.
@@ -154,15 +160,15 @@ operations must look and work the same.
   empty box has no message, but Add is disabled. A bad name has that of FILEOP-075. For a name that exists it says
   "Customer.cs already exists here." Nothing is replaced from this dialog.
 - **FILEOP-025** (stage 1) — **Add** makes the file and closes the dialog. The tree expands the folder and selects the
-  new file, and the file opens in the editor (public documentation for opening). Of several files all open, the last
-  one active (decision). If the file cannot be made, the dialog stays open and shows the reason as its message.
+  new file, and the file opens in the editor (observed). Of several files all open, the last one active (observed). If
+  the file cannot be made, the dialog stays open and shows the reason as its message.
 - **FILEOP-026** (stage 1) — **What is in a new file** depends on its extension (public documentation: an empty file or
   a simple C# class). The contents are written by us:
 
   | Extension | Content |
   |---|---|
-  | `.cs` | the namespace, and an empty `internal class` named like the file. A name of `I` and another capital letter makes an `internal interface` (inferred: the published text says the file name decides) |
-  | `.json` | `{` and `}` on two lines |
+  | `.cs` | the namespace, and an empty `internal class` named like the file. A name of `I` and another capital letter makes an `internal interface` (observed). The product puts five `using` lines before it, also where the project has them implicitly (observed); Rustide does not (decision) |
+  | `.json` | `{` and `}` on two lines (decision; the product's is empty, observed) |
   | `.xml`, `.config` | the XML declaration |
   | any other, or none | nothing |
 
@@ -177,12 +183,13 @@ operations must look and work the same.
   The namespace is the project's root namespace and the folders below the project, each made into a valid name. The
   form with braces is used when the project's language version does not know the short one. The class is named after the
   file up to its first dot, with characters that a name cannot have left out; if nothing usable is left, the file holds
-  the namespace only. New files are UTF-8 without a byte order mark and have the system's line breaks (decision).
+  the namespace only. New files are UTF-8 without a byte order mark and have the system's line breaks (decision; the
+  product writes a byte order mark, observed).
 - **FILEOP-029** (stage 1) — **C# files use a file-scoped namespace**, `namespace Sample.Library.Models;`, without braces
-  and without indenting what follows. This holds for every kind of type Rustide ever creates a file for: class, struct,
-  record, enum, interface and any other, also from the templates of stage 10 (operator, 2026-12-18). Only in a project
-  whose C# version does not know this form, below C# 10, the namespace has braces, because the new file would not
-  compile otherwise (decision).
+  and without indenting what follows (the product used braces for a new class and interface, observed). This holds for
+  every kind of type Rustide ever creates a file for: class, struct, record, enum, interface and any other, also from
+  the templates of stage 10 (operator, 2026-12-18). Only in a project whose C# version does not know this form, below C#
+  10, the namespace has braces, because the new file would not compile otherwise (decision).
 - **FILEOP-027** (stage 1) — The contents come from the language that owns the extension, through an extension point, so
   that a later language brings its own (AGENTS.md rule 57).
 - **FILEOP-028** (stage 10) — **Show All Templates**: a window with a list of templates by category, a search box, a
@@ -193,14 +200,17 @@ operations must look and work the same.
 ### New folders
 
 - **FILEOP-030** (stage 1) — **Add > New Folder** on a project or folder makes a folder named `NewFolder1`, with the
-  lowest free number, selects it in the tree and starts editing its name as FILEOP-070 says (inferred). Esc while
-  editing keeps the folder with that first name (inferred). Until stage 3 brings the editing of names, the folder keeps
-  it; a folder with another name can be made with FILEOP-023.
+  lowest free number, selects it in the tree and starts editing its name as FILEOP-070 says (observed; the product's
+  first name is `NewFolder`, without a number). Esc while editing keeps the folder with that first name (observed).
+  Until stage 3 brings the editing of names, the folder keeps it; a folder with another name can be made with
+  FILEOP-023.
 - **FILEOP-031** (stage 1) — **Empty folders.** An SDK-style project includes files, not folders, so an empty folder is
   in none of its patterns. Rustide shows empty folders on disk inside such a project, except where the project leaves
   everything out, such as in the build output, and writes nothing into the project file for them. A folder that holds
   only files the project does not include is not shown (decision; the documentation knows a placeholder entry for empty
-  folders, which Rustide reads, and writes only in projects that list their files, FILEOP-091).
+  folders, which Rustide reads, and writes only in projects that list their files, FILEOP-091). The product writes that
+  entry also for an SDK-style project when an empty folder is made in the tree, and does not show an empty folder that
+  another program made (observed).
 
 ### Existing files and links
 
@@ -231,20 +241,22 @@ operations must look and work the same.
   | several items (stage 6) | "Delete Items" | "These 3 items will be deleted, with 14 files. You can bring them back from the recycle bin." |
   | no recycle bin there | as above | the second sentence is "Nothing will bring it back." |
 
-  The buttons are "Delete" and "Cancel", and Cancel is the default (QUESTION-020). The list shows the files: for a
-  folder all files below it with their folders, also those the project does not include, marked "not in the project".
-  For a single file there is no list.
+  The buttons are "Delete" and "Cancel", and Cancel is the default (QUESTION-020). The product's message says for files
+  and folders that they are deleted for good, although they go to the recycle bin, and OK is its default (observed). The
+  list shows the files: for a folder all files below it with their folders, also those the project does not include,
+  marked "not in the project". For a single file there is no list.
 - **FILEOP-051** (stage 2) — **Unsaved edits.** If documents with unsaved edits are among the files, they come first in
   the list, marked "unsaved edits"; a single file gets the list as well; and the note says "Unsaved edits are lost for
-  good." (decision).
-- **FILEOP-052** (stage 2) — **To the recycle bin** (public documentation): the one of Windows, the Trash of macOS, or
-  on Linux the trash that desktops share. It is called by the system's own name in the texts. A folder goes there as one
-  item. Where there is none, such as on many network drives, the question says so before (decision).
+  good." (decision; the product does not mention them, observed).
+- **FILEOP-052** (stage 2) — **To the recycle bin** (public documentation, observed): the one of Windows, the Trash of
+  macOS, or on Linux the trash that desktops share. It is called by the system's own name in the texts. A folder goes
+  there as one item. Where there is none, such as on many network drives, the question says so before (decision).
 - **FILEOP-053** (stage 2) — If moving to the recycle bin fails although there is one, for example because the folder is
   too large for it, nothing is deleted for good on that account. Rustide asks again, with the text for no recycle bin
   and the reason (decision).
 - **FILEOP-054** (stage 2) — **Afterwards** the next sibling is selected, else the previous one, else the parent
-  (inferred). Documents of deleted files are closed without a save prompt, since the question has said it (decision;
+  (observed for the next one, the rest inferred). Documents of deleted files are closed without a save prompt, since the
+  question has said it (observed, decision;
   this differs from a file deleted by another program, OUTSIDE-030).
 - **FILEOP-055** (stage 2) — **What belongs to a file.** Files the project itself ties to it, such as the designer and
   resource files of a form, are deleted with it (public documentation). The question then has the list. Files that only
@@ -256,16 +268,19 @@ operations must look and work the same.
 ### Renaming
 
 - **FILEOP-070** (stage 3) — **In place.** Rename (F2; capture) turns the node's name into a text field in its row, as
-  wide as the text with some room, up to the tree's edge, with the colors of THEMEDARK-283. The icon stays (inferred).
+  wide as the text with some room, up to the tree's edge, with the colors of THEMEDARK-283. The icon stays (observed).
   It is the same text field as elsewhere, with its own undo (UNDOREDO-012).
 - **FILEOP-071** (stage 3) — **Selected at first** is the name without the extension; for a name that begins with its
-  only dot, such as `.gitignore`, and for folders, projects and solution folders, the whole text (inferred). A project
-  is edited as the tree shows it, without the extension of its file.
-- **FILEOP-072** (stage 3) — **Enter** renames. **Esc** keeps the old name. Leaving the field, by a click elsewhere or
-  another window becoming active, renames too if the name is good, and else keeps the old one, with the reason in the
-  status bar (inferred). The same name changes nothing.
+  only dot, such as `.gitignore`, and for folders, projects and solution folders, the whole text (observed for a file, a
+  folder, a project and the solution). A project is edited as the tree shows it, without the extension of its file; the
+  solution by its name alone, without the words around it (observed).
+- **FILEOP-072** (stage 3) — **Enter** renames. **Esc** keeps the old name (both observed). Leaving the field, by a
+  click elsewhere or another window becoming active, renames too if the name is good, and else keeps the old one, with
+  the reason in the status bar (observed for a click on another row with a good name, the rest inferred). The same name
+  changes nothing.
 - **FILEOP-073** (stage 3) — **A name that cannot be used** keeps the field open on Enter. It gets the warning border,
-  and a box below it shows the reason (THEMEDARK-283) until the text changes (decision). No dialog opens.
+  and a box below it shows the reason (THEMEDARK-283) until the text changes (decision). No dialog opens. The product
+  shows a message box, and the field is then open with the old name again (observed).
 - **FILEOP-074** (stage 3) — **A name that exists** in the folder, as a file or a folder, cannot be used: "Order.cs
   already exists here." Renaming never replaces or merges (decision).
 - **FILEOP-075** (stage 3; from stage 1 on for new files) — **Which names are refused**, with the same rules on every
@@ -279,24 +294,28 @@ operations must look and work the same.
 
   An item that has such a name already can be renamed to a good one.
 - **FILEOP-076** (stage 3) — **Only the letter case** changes, such as `customer.cs` to `Customer.cs`: this works on
-  every system, also where both are the same file, and is no name that exists (decision). Project files and solution
+  every system, also where both are the same file, and is no name that exists (observed). Project files and solution
   files that name the file follow.
-- **FILEOP-077** (stage 3) — **Another extension** is allowed without a question (decision; whether the product warns is
-  open question 8). The file's icon, its language in the editor and its place in the project follow the new one. In an
-  SDK-style project the patterns decide that, for example that `Notes.txt` is not compiled any more as `Notes.cs` was.
+- **FILEOP-077** (stage 3) — **Another extension** is allowed without a question (decision; the product warns that the
+  file may become unusable and asks Yes or No, with Yes as the default, observed). The file's icon, its language in the
+  editor and its place in the project follow the new one. In an SDK-style project the patterns decide that, for example
+  that `Notes.txt` is not compiled any more as `Notes.cs` was. The product instead writes an entry into the project file
+  that keeps compiling the `.txt` file (observed).
 - **FILEOP-078** (stage 3) — **An open document** goes along: new name on the tab, new path, with its unsaved edits,
-  carets, history, places and place among the tabs (NAVHIST-038). It is not saved. The same holds for every open
-  document below a renamed folder (decision).
+  carets, history, places and place among the tabs (NAVHIST-038; observed for the name and the place). It is not saved.
+  The same holds for every open document below a renamed folder (decision).
 - **FILEOP-079** (stage 3) — **Nested files.** Files the project itself ties to a renamed one and whose names begin with
   its name follow: renaming `Form1.cs` renames `Form1.Designer.cs` and `Form1.resx` (decision). If one of the new names
   exists, nothing is renamed. Files nested only by a rule keep their names, and move in the tree if the rule no longer
   fits.
 - **FILEOP-080** (stage 3) — The renamed item stays selected and expanded and moves to its place in the order
-  (SETREE-029).
+  (SETREE-029; observed).
 - **FILEOP-081** (stage 10) — **Renaming the class with its file.** The product renames the class of the same name and
   all its uses when a file is renamed, and can ask before (capture: "Enable symbolic renaming when renaming files" is
-  on, "Prompt for symbolic renaming when renaming files" is off; public documentation). It waits for the rename
-  refactoring, whose change in the code is then a global action (UNDOREDO-045). Until then only the file is renamed.
+  on, "Prompt for symbolic renaming when renaming files" is off; public documentation; observed: no question, open
+  documents are changed but not saved, files that are not open are changed on disk at once; a folder's new name changes
+  no namespace). It waits for the rename refactoring, whose change in the code is then a global action (UNDOREDO-045).
+  Until then only the file is renamed.
 
 ### What is written to project files
 
@@ -342,12 +361,13 @@ operations must look and work the same.
   system's clipboard as files, so that the file manager and other windows of Rustide can paste it, and files copied
   there can be pasted here (public documentation: between windows of the product, with the effect on the disk). Nothing
   changes on disk before pasting.
-- **FILEOP-121** (stage 5) — **A cut item** is drawn dimmed (THEMEDARK-280) until it is pasted, something else is put on
-  the clipboard, or Esc is pressed in the tree, which also empties the clipboard (inferred).
+- **FILEOP-121** (stage 5) — **A cut item** is drawn dimmed (THEMEDARK-280; observed) until it is pasted, something else
+  is put on the clipboard, or Esc is pressed in the tree, which also empties the clipboard (inferred).
 - **FILEOP-122** (stage 5) — **Paste** (Ctrl+V) puts the files into the selected project or folder. The row is enabled
   while the clipboard holds files that can go there (SECTX-004). With a file selected, Ctrl+V pastes into the folder it
-  is in, although a file's menu has no Paste (inferred). If names exist at the target, Rustide asks once for all
-  (decision):
+  is in, although a file's menu has no Paste (observed). The product asks for each file whether to replace it, with Yes,
+  No, Cancel and a box to apply the answer to all, and Yes as the default (observed). If names exist at the target,
+  Rustide asks once for all (decision):
 
   | Part | Text |
   |---|---|
@@ -358,7 +378,8 @@ operations must look and work the same.
 
   Replaced files go to the recycle bin first; where there is none, the last sentence is "Nothing will bring them back."
 - **FILEOP-123** (stage 5) — **Copied into its own folder**, a file gets a new name: `Customer - Copy.cs`, then
-  `Customer - Copy (2).cs`; a folder the same (inferred). Cut and pasted into its own folder, nothing happens.
+  `Customer - Copy (2).cs` (observed); a folder the same (inferred). Cut and pasted into its own folder, nothing
+  happens.
 - **FILEOP-124** (stage 5) — **Folders** go with everything in them, also files the project does not include, but not
   the build output of a project (decision). A folder with the same name at the target is merged with, and only files
   ask. A folder cannot be put into itself or below: Paste is then disabled.
@@ -367,7 +388,8 @@ operations must look and work the same.
   and are copied together.
 - **FILEOP-126** (stage 5) — **No question before moving** (capture: "Prompt before moving files to a new location" is
   off; its default is not documented). The option comes with its page of the options window.
-- **FILEOP-127** (stage 5) — Pasted items are selected; they are not opened (inferred). The text of a pasted or moved
+- **FILEOP-127** (stage 5) — Pasted items are selected (decision; in the product the selection stays on the copied file,
+  or on the target folder, which is expanded, observed); they are not opened (observed). The text of a pasted or moved
   file is not changed.
 - **FILEOP-128** (stage 10) — **Namespace after moving.** The product adjusts the namespace of a moved file, and can ask
   (capture: "Enable namespace update when moving files" is on, the prompt off; public documentation). It waits for the
@@ -396,12 +418,13 @@ operations must look and work the same.
 - **FILEOP-150** (stage 7) — **Starting.** Pressing the button on an item and moving the pointer by 4 px starts a drag
   (decision). The pointer shows what dropping would do: move, copy, link, or not possible (public documentation).
 - **FILEOP-151** (stage 7) — **Where it goes.** The folder or project under the pointer is the target and is marked
-  (THEMEDARK-281); over a file it is the file's folder (inferred). Resting on a collapsed node for one second expands
-  it, and near the tree's upper or lower edge the tree scrolls (inferred).
+  (THEMEDARK-281; observed); over a file it is the file's folder (inferred). Resting on a collapsed node for one second
+  expands it, and near the tree's upper or lower edge the tree scrolls (inferred).
 - **FILEOP-152** (stage 7) — **Move or copy** (public documentation: the modifier keys change the outcome, without
   saying which does what; the rest is inferred): inside one project it moves, into another project it copies. Ctrl
-  copies, Shift moves, and Ctrl+Shift makes a link in the target project. The keys can be pressed and released while
-  dragging.
+  copies, Shift moves, and Ctrl+Shift makes a link in the target project. Observed by the pointer inside one project,
+  without dropping: no key and Shift show a move, Ctrl a copy, and Ctrl+Shift that nothing is possible. The keys can be
+  pressed and released while dragging.
 - **FILEOP-153** (stage 7) — **Files from the file manager** dropped on a project or folder are copied there (public
   documentation that they can be dragged), as by FILEOP-035; with Shift they are moved.
 - **FILEOP-154** (stage 7) — Esc, or dropping where nothing is possible, changes nothing. A drop does what cut or copy
@@ -419,8 +442,9 @@ operations must look and work the same.
   FILEOP-075 holds too.
 - **FILEOP-161** (stage 8) — **Rename** on a solution folder changes the solution file only.
 - **FILEOP-162** (stage 8) — **The solution file** is changed as FILEOP-090 says for project files, in both of its
-  formats, and at once, not only with the next save (decision). FILEOP-094 and FILEOP-095 hold for it too, also when
-  what is unsaved comes from the Configuration Manager (BUILDCONFIG-052).
+  formats, and at once, not only with the next save (decision; the product writes it with Save All, observed).
+  FILEOP-094 and FILEOP-095 hold for it too, also when what is unsaved comes from the Configuration Manager
+  (BUILDCONFIG-052).
 - **FILEOP-165** (stage 8) — **Files in solution folders** are entries that point to files anywhere on disk (public
   documentation: they are only links). New Item... there makes the file in the folder of the solution file and adds the
   entry; on the solution itself the entry goes into a solution folder named "Solution Items", which is made if needed
@@ -428,8 +452,11 @@ operations must look and work the same.
   entry (inferred).
 - **FILEOP-170** (stage 8) — **Remove** (Del; capture) on a link, a file in a solution folder or an empty solution
   folder takes the entry away without a question; the file stays on disk (public documentation for the file staying,
-  decision for not asking).
-- **FILEOP-172** (stage 8) — **Remove on a project, or a solution folder with something in it**, asks (decision):
+  decision for not asking; the product does not ask for a file either, but for an empty solution folder it does,
+  observed).
+- **FILEOP-172** (stage 8) — **Remove on a project, or a solution folder with something in it**, asks (decision; the
+  product's message only says that the item is removed, not what that means for the files, with OK as the default,
+  observed):
 
   | Part | Text |
   |---|---|
@@ -441,11 +468,13 @@ operations must look and work the same.
 
   What the solution file says about the project elsewhere, such as its configurations and dependencies on it, goes too.
   Its open documents stay open.
-- **FILEOP-175** (stage 9) — **Renaming a project** renames its project file, not its folder (inferred), and changes the
-  solution file and the references to it in the projects of the solution. If one of these files cannot be written,
+- **FILEOP-175** (stage 9) — **Renaming a project** renames its project file, not its folder, and changes the
+  solution file and the references to it in the projects of the solution (observed; the product writes the last two only
+  with Save All, FILEOP-162). If one of these files cannot be written,
   nothing is changed. What the project does not name itself, such as the program it builds, follows the file's name;
   Rustide adds nothing to prevent that (decision).
-- **FILEOP-176** (stage 9) — **Renaming the solution** renames the solution file; its folder keeps its name (inferred).
+- **FILEOP-176** (stage 9) — **Renaming the solution** renames the solution file; its folder keeps its name (observed).
+  The product then refuses to give it the old name back, because files of that name exist; Rustide does not (decision).
 - **FILEOP-177** (stage 8) — **Cut and paste** of projects, solution folders and solution items moves them between
   solution folders and the solution. Nothing moves on disk (inferred). It needs stage 5.
 
@@ -478,14 +507,19 @@ operations must look and work the same.
 
 ### Menus and shortcuts
 
-- **FILEOP-200** (stage 1) — **The Add ▸ submenu** (published picture for the solution; for projects and folders the
-  documentation names New Item and Existing Item, the rest is inferred, open question 4). "—" is a separator:
+- **FILEOP-200** (stage 1) — **The Add ▸ submenu** (observed, except "Existing Item as Link...", FILEOP-036). "—" is a
+  separator:
 
   | On | Rows, from top to bottom |
   |---|---|
   | Solution | New Project..., Existing Project..., Existing Web Site..., —, New Item... (Ctrl+Shift+A), Existing Item... (Shift+Alt+A), New Solution Folder, —, New EditorConfig |
-  | Solution folder | as the solution (inferred) |
-  | Project, folder | New Item... (Ctrl+Shift+A), Existing Item... (Shift+Alt+A), Existing Item as Link..., New Folder |
+  | Solution folder | as the solution (observed) |
+  | Project | New Item... (Ctrl+Shift+A), Existing Item... (Shift+Alt+A), Existing Item as Link..., New Folder, —, Project Reference..., Shared Project Reference..., COM Reference..., —, Service Reference..., —, Class... (Shift+Alt+C), —, New EditorConfig |
+  | Folder | as the project, without the rows of references |
+
+  The product's submenu also has rows for a cloud orchestrator, a machine learning model and connected services, which
+  Rustide leaves out (operator: nothing that belongs to one vendor). The Dependencies node has no submenu: its menu
+  begins with Add Project Reference..., Add Shared Project Reference... and Add COM Reference... (observed).
 
   The published picture also has a row for a file of the product's own installer, which Rustide leaves out. Rows of
   later stages and other features are red. The icons are in Icons below.
@@ -570,7 +604,7 @@ A link's arrow on a file's icon: a small light arrow on a dark square at the low
 
 | Item | Value | How measured |
 |---|---|---|
-| New file dialog of the product | 575 × 172 px, at an unknown scale | size of the published picture |
+| New file dialog of the product | 374 × 117 px, with 8 px of padding; box 302 × 23 px; buttons 24 px tall, Add and Cancel 75 px wide, 10 px apart | observed at 96 dpi |
 | Order of its parts | folder text, then the box to the right edge; below, one button at the left and two at the right | published picture |
 | Rustide's dialog | 460 px wide, title bar 30 px, padding 21 px, box 24 px tall, buttons 24 px tall and at least 80 px wide, as in EDITOR-121 | decision |
 | Field for renaming | as tall as the row, 19 px; text at the place of the name | decision |
@@ -620,28 +654,50 @@ For a session that may use the product, on a copy of our own sample solution tha
 each dialog and menu:
 
 4. Add ▸ open on the solution, a solution folder, a project, a folder and the Dependencies node; also File > Add ▸ and
-   the whole Project menu. Is there a row for a class, and what is its shortcut?
+   the whole Project menu. Is there a row for a class, and what is its shortcut? *Answered (observed, 2026-12-19):*
+   FILEOP-200; yes, Shift+Alt+C. File > Add ▸ has New Project..., —, Existing Project..., Existing Web Site....
+   The Project menu with a folder of a project selected: Add Class... (Shift+Alt+C), Add New Data Source..., —, Add New
+   Item... (Ctrl+Shift+A), Add Existing Item... (Shift+Alt+A), —, Edit Project File, —, New Folder, —, Exclude From
+   Project, Show All Files, —, Add Project Reference..., Add Shared Project Reference..., Add COM Reference..., —,
+   Connected Services ▸, Configure Startup Projects..., Set as Startup Project, Project Dependencies..., Project Build
+   Order..., Export Template..., Manage NuGet Packages..., —, Sample.Library Properties.
 5. Add > New Item... on the folder `Models`: which name is in the box, what is selected, what does Esc do once and
    twice? Type `Order`, then `IOrder.cs`, `Data/Order.cs`, `Data/`, `Customer.cs` (which exists), `a?.cs` and `CON.cs`,
-   each with Add, and note the new file's content or the message.
+   each with Add, and note the new file's content or the message. *Answered (observed, 2026-12-19):* FILEOP-021 to
+   FILEOP-029. `a?.cs` and `CON.cs` get one message with all the rules for names, `Customer.cs` one that it exists.
 6. Add > New Folder: its first name, and what Esc does. Is an entry written to the project file? After a restart, is the
-   empty folder still in the tree? Make an empty folder in the file manager: does it show?
+   empty folder still in the tree? Make an empty folder in the file manager: does it show? *Answered (observed,
+   2026-12-19):* FILEOP-030 and FILEOP-031. A restart was not tried.
 7. F2 on Customer.cs: capture the field; which part is selected? Then try an empty name, `a/b.cs`, the name of a file
    that exists, `customer.cs`, and a click elsewhere while the field is open. The same on a folder, a project and the
-   solution: what is renamed on disk?
-8. F2, then change `.cs` to `.txt`: is there a message? Does the open tab follow?
+   solution: what is renamed on disk? *Answered (observed, 2026-12-19):* FILEOP-071 to FILEOP-076, FILEOP-175 and
+   FILEOP-176.
+8. F2, then change `.cs` to `.txt`: is there a message? Does the open tab follow? *Answered (observed, 2026-12-19):* yes
+   and yes (FILEOP-077).
 9. F2 on Customer.cs to Client.cs: is the class renamed, is there a message, and what does Ctrl+Z in the document do
-   afterwards?
+   afterwards? *Answered (observed, 2026-12-19):* yes, with its uses and without a message (FILEOP-081). Ctrl+Z takes
+   back the change in that document only; the file keeps its new name, and the other files keep the new class name.
 10. Del on a file, on a folder with three files, on a file with unsaved edits, on a file with nested ones
     (`appsettings.json`): the messages, the default button, what is in the recycle bin, what is selected afterwards, and
-    what happens to open tabs.
+    what happens to open tabs. *Answered (observed, 2026-12-19), except for nested files:* FILEOP-050 to FILEOP-054.
 11. Del on a project, on a solution folder with a project in it, on an empty one, and on a file in a solution folder:
-    the messages, and what changes in the solution file. Is it written at once or only with Save All?
+    the messages, and what changes in the solution file. Is it written at once or only with Save All? *Answered
+    (observed, 2026-12-19):* FILEOP-170 and FILEOP-172; only with Save All (FILEOP-162). Removing a project was not
+    confirmed.
 12. Copy Customer.cs and paste it into the same folder, into `Services`, then again into `Services`: names, messages and
-    buttons. With a file selected, does Ctrl+V paste? How does a cut row look?
+    buttons. With a file selected, does Ctrl+V paste? How does a cut row look? *Answered (observed, 2026-12-19):*
+    FILEOP-121 to FILEOP-127.
 13. Drag Customer.cs to `Services`, then into the other project, each with no key, Ctrl, Shift and Ctrl+Shift: which of
-    move, copy and link does the pointer show? How does the target row look? Is the namespace changed?
+    move, copy and link does the pointer show? How does the target row look? Is the namespace changed? *Answered in part
+    (observed, 2026-12-19):* the pointer and the row inside one project (FILEOP-152, THEMEDARK-281). The other project,
+    a real drop and the namespace are still open.
 14. Select two files, then a file and a folder, then a file and a project: capture the rows and each context menu.
 15. In a project that lists its files: add, rename and delete a file, and compare the project file before and after. In
     `Sample.Library.csproj`, write an entry that names Customer.cs, then rename and delete the file: what happens to the
     entry?
+
+For the operator to decide:
+
+16. Should "Class..." (Shift+Alt+C), in the Add submenu and on the Project menu, open the dialog of FILEOP-021 with a C#
+    file's name, as New Item... does? Default: yes, since that dialog already makes classes and interfaces; the row is
+    red until it is built.

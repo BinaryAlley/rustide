@@ -51,7 +51,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   (capture).
 - **BUILDCONFIG-005** (stage 2) — Choosing a name makes it active and closes the list; "Configuration Manager..." opens
   the dialog of BUILDCONFIG-030 (public documentation) and is drawn in the red until stage 4. Esc or a click elsewhere
-  closes the list without a change (inferred). The row under the pointer is highlighted as in menus (inferred).
+  closes the list without a change (inferred). The row under the pointer has the menus' highlight, 2 px inside the
+  list's border at the left and the right and as tall as the row, 19 px (observed). When the list opens, the row of the
+  active value has it (observed).
 - **BUILDCONFIG-006** (stage 2) — **Keyboard** (inferred): while a list is open, Up and Down move the highlight, Enter
   chooses, and typing letters goes to the next name that starts with them. Opening a list takes the focus, and closing
   it gives the focus back to where it was.
@@ -105,7 +107,7 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   documentation). "<New...>" opens BUILDCONFIG-040 or BUILDCONFIG-042, "<Edit...>" opens BUILDCONFIG-044, and after
   either the box shows a name again, never these words (inferred).
 - **BUILDCONFIG-034** (stage 4) — **A project's two boxes** list the project's own names in the project's order, then
-  "<New...>" and "<Edit...>" (capture for the configuration; the platform inferred; public documentation). In the
+  "<New...>" and "<Edit...>" (capture for the configuration, observed for the platform; public documentation). In the
   capture the project's order differs from the solution's. Choosing a name changes what the pair shown on top means for
   this project (public documentation). Nothing checks that a project's platform fits the solution's (public
   documentation).
@@ -128,23 +130,25 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   a drop-down box the user can also type into, filled with a known platform the solution does not have, its text
   selected (capture: "ARM32"); "Copy settings from:" with "<Empty>" and the solution's platforms, where "Any CPU" is
   chosen; a check box "Create new project platforms", checked; "OK" and "Cancel". The list offers "ARM32", "ARM64",
-  "x64", "x86" and "Any CPU", without those the solution has (inferred).
+  "x64" and "x86", without those the solution has (observed in a solution with "Any CPU" only).
 - **BUILDCONFIG-043** (stage 4) — **For a project** the dialogs are "New Project Configuration" and "New Project
-  Platform", with "Name:" and "New platform:" (public documentation, published screenshot for the platform). Their check
-  boxes read "Create new solution configurations" and "Create new solution platforms" (public documentation); with them
-  set, the solution gets the name too. Otherwise they work like the solution's.
+  Platform", with "Name:" and "New platform:" (public documentation, observed for the platform). Their check
+  boxes read "Create new solution configurations" and "Create new solution platforms" (public documentation, observed
+  for the second, which is checked); with them set, the solution gets the name too and the new one becomes active, while
+  the other projects keep their platform in it (observed). Otherwise they work like the solution's.
 - **BUILDCONFIG-044** (stage 4) — **Dialogs "Edit Solution Configurations" and "Edit Solution Platforms"** (capture):
-  "Name:" or "Platforms:" above a list of the names, the first one selected; the buttons "Remove" and "Rename" at its
-  right; a check box under the list, not checked, that says whether removing a name also removes it from the projects
-  that no longer use it (the text is ours; capture for its meaning); and "Close", the default button. "Edit Project
-  Configurations" and "Edit Project Platforms" look the same without the check box (public documentation for the first
-  title, the rest inferred).
+  "Name:" or "Platforms:" above a list of the names, the active one selected (observed); the buttons "Remove" and
+  "Rename" at its right; a check box under the list, not checked, that says whether removing a name also removes it from
+  the projects that no longer use it (the text is ours; capture for its meaning); and "Close", the default button. "Edit
+  Project Configurations" and "Edit Project Platforms" look the same without the check box (public documentation for the
+  first title, the rest inferred).
 - **BUILDCONFIG-045** (stage 4) — **Rename** turns the selected row into a text box with the whole name selected. Enter
-  or leaving the box applies it, Esc puts the old name back (inferred). Everything that used the old name uses the new
+  or leaving the box applies it (inferred), Esc puts the old name back (observed). A slow second click on the selected
+  row starts renaming too (observed). Everything that used the old name uses the new
   one, the active pair included (inferred). F2 does the same as the button (inferred).
 - **BUILDCONFIG-046** (stage 4) — **Remove** asks first, in a themed question with the name in it and the buttons
   "Remove" and "Cancel", Cancel being the default, since project settings can be lost (decision). The last remaining
-  name cannot be removed: its button is disabled (inferred). Removing the active one makes the first remaining one
+  name cannot be removed: its button is disabled (observed). Removing the active one makes the first remaining one
   active (inferred).
 - **BUILDCONFIG-047** (stage 4) — **Which names are allowed**: not empty, not one that exists already (ignoring case),
   and without `\ / : * ? " < > | ;` or a line break, since names become folder names and parts of the solution file
@@ -228,7 +232,7 @@ the drawing is Rustide's.
 The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
 product is still open.
 
-1. Please capture the configuration list with the pointer on a row (BUILDCONFIG-005).
-2. Please capture the list of platforms offered in "New Solution Platform", and the same dialogs opened from a project's
-   row (BUILDCONFIG-042, BUILDCONFIG-043).
-3. Does removing a configuration ask first in the product? Default: Rustide asks (BUILDCONFIG-046).
+1. *Answered (observed, 2026-12-18):* BUILDCONFIG-005.
+2. *Answered (observed, 2026-12-18):* BUILDCONFIG-042 and BUILDCONFIG-043.
+3. *Answered (observed, 2026-12-18):* the product asks too, with the name in the question and Yes and No, Yes being the
+   default. Rustide asks with Cancel as the default (BUILDCONFIG-046).

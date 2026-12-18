@@ -85,7 +85,7 @@ of which can be undone and some redone. A **global action** is one action that c
   |---|---|---|
   | in a document | that document's | capture |
   | in a text field, such as the Solution Explorer search box or the zoom box | the text field's (SESEARCH-008) | inferred |
-  | anywhere else in a tool window, such as the Solution Explorer tree | the active document's | inferred |
+  | anywhere else in a tool window, such as the Solution Explorer tree | the active document's | decision; in the product both buttons are disabled then (observed, open question 1) |
   | nowhere in particular, or in the menu strip or the toolbar | as before the focus went there | inferred |
 
   With no document open and no text field focused, there is nothing to act on.
@@ -224,7 +224,8 @@ of which can be undone and some redone. A **global action** is one action that c
   - **creating, deleting, moving or renaming files** in Solution Explorer. No public source says that the product's
     undo covers them, and for one case the documentation says that it does not: after a rename of a file that also
     renamed the class in it, Undo takes back the change in the code and leaves the file's new name (public
-    documentation, 2010). So in Rustide these operations are in neither history, and how they can be taken back is for
+    documentation, 2010; observed, and it took the change back in the active document only, so that the other files kept
+    the new class name). So in Rustide these operations are in neither history, and how they can be taken back is for
     their own spec to say (inferred; open question 3).
 - **UNDOREDO-046** — **In each changed file** the global action is one step of that file's history, on top of the steps
   before it, and one row in the lists (public documentation, 2010: one entry stands for a replacement in all files).
@@ -400,7 +401,8 @@ Each has a default above; until it is answered, the default holds.
 For the operator to decide:
 
 1. With the keyboard focus in the Solution Explorer tree, Ctrl+Z and the buttons act on the active document
-   (UNDOREDO-010). Is that wanted, or should they do nothing there?
+   (UNDOREDO-010). Is that wanted, or should they do nothing there? The product does nothing there: its buttons are
+   disabled until the focus is back in the document (observed, 2026-12-18).
 2. Should the two global rows be red until rename or replace across files exists (the default, UNDOREDO-071), or dimmed?
 3. Should deleting, moving and renaming files in Solution Explorer be undoable later, and with Ctrl+Z or only with the
    global commands? The default leaves them out of both histories (UNDOREDO-045).
@@ -412,7 +414,8 @@ For someone who can use the product, on our own sample solution:
    word, press Enter, paste, press Backspace twice, then click the arrow beside Undo; capture it before moving the
    pointer and with the pointer on the third row.
 6. After an edit in Customer.cs, click a file in Solution Explorer once: are Undo and Redo on the toolbar still enabled,
-   and what does Ctrl+Z do? The same with the caret in the search box after typing there.
+   and what does Ctrl+Z do? The same with the caret in the search box after typing there. *Answered in part (observed,
+   2026-12-18):* both buttons are disabled while the tree has the focus. The search box was not tried.
 7. Rename a class that two files use (Ctrl+R, Ctrl+R), with both files open. What do the global rows on the Edit menu
    say? Press Ctrl+Z in one file: is the other one undone too?
 8. The same rename, then type a word in the second file. Press Ctrl+Z in the first file; then repeat the whole and use

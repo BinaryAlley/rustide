@@ -71,7 +71,9 @@ A and R belong to other features. They are named here so that their place is kep
   them (capture, MENUBAR-024). The shortcuts of the public list, Ctrl+\, E and Ctrl+Alt+O, work too (public
   documentation; that both work is a decision).
 - **BUILDBASE-004** (stage 1) — **A build never takes the keyboard focus.** Windows that a build brings forward
-  (BUILD-050, BUILD-051) only become the selected tab of their group. Typing in the editor goes on (decision).
+  (BUILD-050, BUILD-051) only become the selected tab of their group. Typing in the editor goes on (decision). In the
+  product an auto-hidden Output window slides out when a build starts and takes the focus, so what is typed then is lost
+  (observed).
 - **BUILDBASE-005** (stage 1) — **Places in the navigation history.** Going from a message or an entry to its line is a
   jump (NAVHIST-020). Output and Error List take part as Solution Explorer does: activating one records a place for it,
   and opening a line from it records the window with what was selected, then the document at the line (NAVHIST-024).
@@ -275,6 +277,8 @@ The operator confirmed all defaults of the questions below on 2026-12-18. What a
 product is still open.
 
 1. Should the Output window come to the front when a build starts (BUILD-050)? Default: yes, without taking the keyboard
-   focus, unless it is auto-hidden.
+   focus, unless it is auto-hidden. *Observed (2026-12-18):* the operator's product brings it forward although it is
+   auto-hidden, and gives it the focus; the same holds for the Error List after a failed build. Is an auto-hidden window
+   that stays hidden still wanted?
 2. In which order and at which height do Error List and Output open in the product's default layout? Published
    screenshots show both orders. Default: below the editor, Error List first, 30% of the height (BUILDBASE-002).

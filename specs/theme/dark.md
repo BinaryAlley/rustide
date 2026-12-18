@@ -461,14 +461,17 @@ requirement names several roles, each is its own token.
 - **THEMEDARK-212** — Output line whose place was opened last: fill #3D3D3D, border #707070 (inferred from THEMEDARK-048).
 - **THEMEDARK-215** — Error List: rows on the tool window background (THEMEDARK-001), text #FAFAFA; headings #D6D6D6 on the
   same background, the lines between and below them #3D3D3D (inferred from THEMEDARK-176 and THEMEDARK-008).
-- **THEMEDARK-216** — Severity glyphs: error disc red #F44B56, warning triangle gold #FFDE91, message disc blue #51B4FF,
-  each with its sign in #1F1F1F (inferred from THEMEDARK-034, THEMEDARK-029 and THEMEDARK-033). Filter glyph: funnel
+- **THEMEDARK-216** — Severity glyphs: error disc red #F14B5C, warning triangle gold #FFDE91, message disc blue #51B4FF,
+  each with its sign in black (observed). Filter glyph: funnel
   #E2E2E2, cross #F44B56 (inferred).
-- **THEMEDARK-217** — Selected Error List entry: THEMEDARK-016, without the focus THEMEDARK-122 (inferred).
+- **THEMEDARK-217** — Selected Error List entry: fill #3D3D3D with the focus, no border around the row (observed);
+  without the focus THEMEDARK-122 (inferred).
 - **THEMEDARK-218** — Code that opens its documentation: the link of THEMEDARK-177, underlined under the pointer
   (inferred).
 - **THEMEDARK-219** — Build progress in the status bar (THEMEDARK-047): filled part #FAFAFA, the rest #5C5C5C; animated
   glyph and cross #E5E5E5, the status glyphs' color (inferred; the accent color is hard to see on this fill).
+- **THEMEDARK-300** — The product's status bar while a build runs: fill #403582, its build glyph #FFFFFF, its text as
+  THEMEDARK-047 (observed). Rustide keeps the fill of THEMEDARK-047 unless the operator decides otherwise (BUILD-053).
 
 ### Output coloring
 
@@ -520,15 +523,17 @@ For [../solution-explorer/file-operations.md](../solution-explorer/file-operatio
 [../shell/changes-outside.md](../shell/changes-outside.md). No capture shows any of it; all values are inferred from the
 controls they name. The question dialog and the New Item dialog have no values of their own (THEMEDARK-185).
 
-- **THEMEDARK-280** — Row of an item that was cut: text #999999, icon at 50% opacity. Its fill and border when selected
-  are those of any row.
-- **THEMEDARK-281** — Row that a dragged item would be dropped on: fill #3D3D3D, 1 px border in the accent color, #7160E8
-  (THEMEDARK-003), so that it differs from the selected row.
+- **THEMEDARK-280** — Row of an item that was cut: icon and Git glyph at 50% opacity, the text as in any row (observed).
+  Its fill and border when selected are those of any row.
+- **THEMEDARK-281** — Row that a dragged item would be dropped on: fill #403582 over the row's whole width, no border;
+  the Git glyph and the outline of the icon near-white (observed). The dragged item's row stays selected.
 - **THEMEDARK-282** — Row of a listed file that is missing on disk: text #999999; the warning triangle on its icon is gold
   #FFE39E, the warning of THEMEDARK-184.
 - **THEMEDARK-283** — Field for editing a name in the tree: the text box of THEMEDARK-185 with the focused border and the
   selected text of THEMEDARK-205. With a name that cannot be used, the border is the warning border of THEMEDARK-244; the
-  box with the reason has the fill and border of a menu (THEMEDARK-020, THEMEDARK-021) and the text #FAFAFA.
+  box with the reason has the fill and border of a menu (THEMEDARK-020, THEMEDARK-021) and the text #FAFAFA. The
+  product's field is white with black text, and the selected text white on #0078D7 (observed); Rustide's follows the
+  theme.
 
 ### Document tab colors and change marks
 
@@ -583,7 +588,7 @@ kind is its own token.
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
 | Output coloring, THEMEDARK-220 to THEMEDARK-222 | as listed | not measured; contrast calculated with the formula for web pages (WCAG 2) |
 | Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
-| File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | not measured; taken from the controls they name |
+| File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | THEMEDARK-280 and THEMEDARK-281: pixels of our own captures; the others taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
 | Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |

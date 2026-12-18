@@ -29,6 +29,10 @@ does not include.
   3. File Nesting (with a dropdown arrow)
   4. Properties, Preview Selected Items
 
+  Show All Files is only there while something in a project, or the project or solution, is selected: with a solution
+  folder or a file in one selected, the button is missing and the others move up. Without a solution only Properties is
+  there (observed, 2026-12-19).
+
   *Revised (2026-12-18):* these are the buttons until the first search; from then on three more stand before Switch
   Views (SETOOL-015).
 - **SETOOL-003** — A button with a dropdown shows a small downward-pointing filled triangle directly to the right of

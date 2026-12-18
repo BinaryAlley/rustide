@@ -1,13 +1,12 @@
 # Output window
 
-Observed in: not captured; written from public documentation of Visual Studio 2022
-Observer: agent session, 2026-12-18
-Sources: https://learn.microsoft.com/en-us/visualstudio/ide/output-window (page dated 2026-10-08: the toolbar, scrolling);
-https://learn.microsoft.com/en-us/visualstudio/ide/walkthrough-building-an-application (2026-10-20), with two published
-screenshots of the window in the Dark theme, at a larger display scale;
-https://learn.microsoft.com/en-us/visualstudio/ide/how-to-view-save-and-configure-build-log-files (2026-10-20: saving the
-text);
-https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (2026-10-15);
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, tried by a second session on 2026-12-18
+on a solution of our own (marked **observed**); the rest written from public documentation Observer: agent sessions,
+2026-12-18 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/output-window (page dated 2026-10-08: the
+toolbar, scrolling); https://learn.microsoft.com/en-us/visualstudio/ide/walkthrough-building-an-application
+(2026-10-20), with two published screenshots of the window in the Dark theme, at a larger display scale;
+https://learn.microsoft.com/en-us/visualstudio/ide/how-to-view-save-and-configure-build-log-files (2026-10-20: saving
+the text); https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (2026-10-15);
 https://learn.microsoft.com/en-us/visualstudio/ide/find-and-fix-code-errors (2026-10-08)
 
 ## Summary
@@ -29,33 +28,35 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
 
   | # | Control | Tooltip | Command | Stage |
   |---|---|---|---|---|
-  | 1 | the label "Show output from:" and a drop-down box about 340 px wide | Show output from | `output.select-source` | 1 |
+  | 1 | the label "Show output from:" and a drop-down box 230 px wide | Show output from | `output.select-source` | 1 |
   | 2 | Find Message in Code | Find Message in Code | `output.go-to-message` | 2 |
   | 3 | Go to Previous Message | Go to Previous Message (Shift+F8) | `output.previous-message` | 2 |
   | 4 | Go to Next Message | Go to Next Message (F8) | `output.next-message` | 2 |
   | 5 | Clear All | Clear All | `output.clear` | 2 |
   | 6 | Toggle Word Wrap | Toggle Word Wrap | `output.toggle-word-wrap` | 2 |
 
-  The names are public documentation; the shortcuts in the tooltips are inferred. The box is shorter when the window is
-  narrow, down to 80 px; then buttons are cut off at the right (decision). Sizes and button states are those of the
-  Solution Explorer toolbar (SETOOL) (inferred).
+  Order, names and separators are confirmed, and the tooltips name no shortcut (observed). After a further separator the
+  product has a seventh button, Show Timestamp, with a clock (observed); OUTCOLOR says what Rustide does about it. The
+  box is shorter when the window is narrow, down to 80 px; then buttons are cut off at the right (decision). Sizes and
+  button states are those of the Solution Explorer toolbar (SETOOL) (inferred).
 - **OUTPUT-003** (stage 1) — **The text** is drawn in the editor's font at the editor's normal size (inferred from the
   published screenshots: a font with equal widths), near-white on a background slightly lighter than the toolbar's
-  (public documentation: published screenshots; THEMEDARK-210). *Revised (operator, 2026-12-18):* lines have colors by
-  their kind, such as errors and warnings ([output-coloring.md](output-coloring.md), OUTCOLOR-001 to OUTCOLOR-007);
-  with that switched off, all text has this one color, as in the product without an extension (public documentation: a
-  published screenshot with warnings).
+  (public documentation: published screenshots; THEMEDARK-210). In the product it is smaller than the editor's at 100%:
+  7 px for each character and 15 px from line to line, where the editor has 7.7 px and 17 px (observed). *Revised
+  (operator, 2026-12-18):* lines have colors by their kind, such as errors and warnings
+  ([output-coloring.md](output-coloring.md), OUTCOLOR-001 to OUTCOLOR-007); with that switched off, all text has this
+  one color, as in the product without an extension (public documentation: a published screenshot with warnings).
 - **OUTPUT-004** (stage 1) — There are no line numbers, no margins other than 13 px at the left, no outlining and no
-  caret line box (public documentation for the first; inferred). Scroll bars are those of the editor (THEMEDARK-017).
+  caret line box (observed). Scroll bars are those of the editor (THEMEDARK-017).
 - **OUTPUT-005** (stage 1) — **Empty**: the text area stays blank, and the box shows the chosen output. With no output
   at all the box is empty and disabled (inferred).
 
 ### Which output
 
 - **OUTPUT-010** (stage 1) — Each feature that writes registers its own **output** with a name; the box lists those that
-  have been written to, in alphabetical order, and shows the chosen one (public documentation for the list: one entry
-  for each tool that has used the window; order inferred). The build's is named "Build" (public documentation). Features
-  register outputs through one extension point of the core, whether or not the window is open (AGENTS.md rule 57).
+  have been written to, in alphabetical order, and shows the chosen one (observed: Build, Build Order, Package Manager,
+  Source Control - Git). The build's is named "Build" (public documentation). Features register outputs through one
+  extension point of the core, whether or not the window is open (AGENTS.md rule 57).
 - **OUTPUT-011** (stage 1) — Writing to an output that is not chosen changes nothing that is visible, except a build
   that starts (BUILD-050). Each output keeps its text, scroll position, selection and whether it follows its end
   (decision).
@@ -80,17 +81,19 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
 
 - **OUTPUT-030** (stage 1) — The text can be selected and copied but not changed (inferred). It works with the mouse and
   keys of the editor for moving, scrolling, selecting and copying; typing, pasting and deleting do nothing. A blinking
-  caret shows the place while the window has the focus (inferred).
-- **OUTPUT-031** (stage 1) — **Context menu** (decision, not captured, open question 3): Copy "Ctrl+C", Select All
-  "Ctrl+A", a separator, Find Message in Code, Go to Previous Message, Go to Next Message, a separator, Clear All, Word
-  Wrap with a check mark.
+  caret shows the place while the window has the focus (observed).
+- **OUTPUT-031** (stage 1) — **Context menu** (decision): Copy "Ctrl+C", Select All "Ctrl+A", a separator, Find Message
+  in Code, Go to Previous Message, Go to Next Message, a separator, Clear All, Word Wrap with a check mark. The product
+  has Copy "Ctrl+C", a separator, Clear All, Delete "Del", Stop Search "Alt+F3, S", a separator, Go To Location, Go To
+  Next Location "F8", Go To Previous Location "Shift+F8" (observed, open question 3). A right-click moves the caret to
+  the place clicked, and the first of the three is disabled on a line without a place (observed).
 - **OUTPUT-032** (stage 2) — **Clear All** empties the chosen output (public documentation), also while a build writes
   to it; later lines follow. It changes nothing in the Error List, and entries whose message was cleared can still be
   opened (decision).
-- **OUTPUT-033** (stage 2) — **Word wrap**: lines longer than the window continue on the next row (public
-  documentation). It is off at first; its button shows the checked look while it is on (THEMEDARK-007); it applies to
-  all outputs and is remembered as the setting `output.word-wrap` (ADR 0004) (inferred). Switching keeps the first
-  visible line at the top (decision).
+- **OUTPUT-033** (stage 2) — **Word wrap**: lines longer than the window continue on the next row, indented by two
+  characters (observed). It is off at first; its button shows the checked look while it is on (THEMEDARK-007); it
+  applies to all outputs and is remembered as the setting `output.word-wrap` (ADR 0004) (inferred). Switching keeps the
+  first visible line at the top (decision).
 - **OUTPUT-034** (stage 3) — **Find**: Ctrl+F searches the chosen output (public documentation) with the same find bar
   as the editor, once the editor has one; there is no second one (AGENTS.md rule 58). It also finds in lines that arrive
   while it is open.
@@ -121,8 +124,10 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
 
 - **OUTPUT-050** (stage 1) — **Double-clicking** a message that names a place in a file opens the file there: the line
   is in view, the caret at the column, and the editor has the focus (public documentation: messages can be selected to
-  go to their line; that it takes a double-click is stated for the published MSBuild message format). Enter on such a
-  line does the same (inferred). On any other line a double-click selects the word, as in the editor (inferred).
+  go to their line; that it takes a double-click is observed). The status bar then shows the
+  message, without its place: "error CS0103: The name ..." (observed), and the product draws a small outlined mark in
+  the editor's margin beside the line (observed; left out until bookmarks and breakpoints bring that margin). Enter on
+  such a line does the same (inferred). On any other line a double-click selects the word, as in the editor (inferred).
 - **OUTPUT-056** (stage 1) — The command `output.go-to-message` with a `line` belongs to stage 1, as it is what the
   double-click runs. Its toolbar button, which acts on the line of the caret, follows in stage 2 (decision).
 - **OUTPUT-051** (stage 1) — **Which lines have a place** is known from the data that came with them
@@ -133,13 +138,15 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   the file could not be read. Whether a file is there is never asked on the way, since that could make Rustide wait for a
   disk or a network (AGENTS.md rule 24; decision, revised 2026-12-18).
 - **OUTPUT-053** (stage 1) — The message whose place was opened last is marked by a box over its full row
-  (THEMEDARK-212), until another is opened or the output is emptied (inferred).
+  (THEMEDARK-212), until another is opened or the output is emptied (decision). The product selects the line's text
+  instead, in the blue of selected text (observed).
 - **OUTPUT-054** (stage 2) — **Find Message in Code** opens the place of the message at the caret (public
   documentation). **Go to Next Message** and **Go to Previous Message** go from the marked message, or the caret, to the
   next or previous one with a place, scroll it into view and open its place (public documentation). Errors, warnings and
   messages all count. At the end they stop, and the status bar says that there is no further message (decision). Each
   button is disabled when the output has no message it could go to (public documentation: published screenshots show the
-  first disabled in both, and the other two only without warnings).
+  first disabled in both, and the other two only without warnings; observed: the first is enabled while the caret is on
+  such a message).
 - **OUTPUT-055** (stage 2) — **F8 and Shift+F8** go to the next and previous message of the window used last, Output or
   Error List (public documentation: "in Error List or Output window"; which of them is inferred), also while the editor
   has the focus. Their commands are `edit.go-to-next-location` and `edit.go-to-previous-location`, which later lists,
@@ -199,10 +206,11 @@ left border. Colors are pixel samples of these screenshots; see THEMEDARK-210 an
 The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
 product is still open.
 
-1. Please capture the whole Output window during and after a build with one error and one warning, with the box's list
-   open in a second capture (OUTPUT-002, OUTPUT-010).
+1. *Answered (observed, 2026-12-18):* OUTPUT-002 and OUTPUT-010.
 2. Should errors and warnings in the text be colored? The published screenshots show plain text. Default: plain, as in
    the product (OUTPUT-003). *Replaced (operator, 2026-12-18):* yes, output coloring is a built-in feature
    ([output-coloring.md](output-coloring.md)).
-3. Please capture the context menu of the text (OUTPUT-031).
-4. Please capture the window right after double-clicking an error in it, so that the mark can be seen (OUTPUT-053).
+3. *Answered (observed, 2026-12-18):* the product's menu is in OUTPUT-031. It has Delete for the selected text and no
+   Select All and no Word Wrap. Rustide's own is kept (default), because its text cannot be changed.
+4. *Answered (observed, 2026-12-18):* the product selects the line's text (OUTPUT-053). Default: Rustide keeps the box
+   over the row, which stays visible when the user selects other text.

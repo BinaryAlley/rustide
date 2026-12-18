@@ -19,7 +19,8 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
 
 - **GITBAR-001** (stage 1) — The items are, from left to right: outgoing and incoming commits, changed files, branch,
   repository; the notifications bell follows (capture; MAINWIN-035). They are shown only while the solution has a
-  usable repository (GITBASE-004) (inferred). They are right-aligned, so a longer branch name moves those to its left
+  usable repository (GITBASE-004) (decision; in the product they stay after the solution is closed, for the repository
+  it was in, observed). They are right-aligned, so a longer branch name moves those to its left
   (inferred).
 - **GITBAR-002** (stage 1) — Each item is a 16 px glyph, 8 px of space, its value in near-white, and, for all but the
   changed files, a small triangle pointing up, which says that it opens something above the bar (capture):
@@ -93,7 +94,8 @@ Image pixels at 100% display scaling (inferred), from the capture.
 
 - **A narrow window**: items are left out from the left, outgoing and incoming first, the branch last, before they
   would touch the status text (decision).
-- **No remote**: outgoing and incoming is not shown (inferred).
+- **No remote**: outgoing and incoming is not shown (decision; the product shows the ring of a commit and the number of
+  commits of the branch there, observed).
 - **A merge in progress**: the branch item reads "feature/cart-total (merging)" (inferred).
 
 ## Out of scope

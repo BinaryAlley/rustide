@@ -414,8 +414,9 @@ access key underlines inside a drop-down; the View menu's submenus open.
    use and record our names in docs/feature-names.md. *Answered for row 6, Team Explorer (operator, 2026-12-18):* it is
    left out (MENUBAR-024).
 4. Please capture the Find Results, Other Windows and Toolbars submenus open.
-5. The capture shows the View menu with a code document active. Which rows change with no solution or no document
-   open (for example Open and Open With...)?
+5. (Observed, 2026-12-18: with no solution open the product's menu strip has no Build and no Test menu.) The capture
+   shows the View menu with a code document active. Which rows change with no solution or no document open (for example
+   Open and Open With...)?
 6. The Edit menu capture shows Ctrl+E, V for Duplicate; Rustide has Ctrl+D, from the public list of default shortcuts
    (EDITOR-106). Which one should Rustide have, or both? Default: both, and the menu shows Ctrl+E, V
    (MENUBAR-029).

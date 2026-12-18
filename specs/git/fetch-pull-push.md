@@ -58,8 +58,10 @@ THEMEDARK-164.
   | The repository has no remote | no | no | no | no |
   | A merge or the like is in progress | no | no | no | no |
 
-  The last row is public documentation (published screenshot with a merge in conflict); "no remote" is open question 2.
-  An operation that is running disables all four (GITBASE-030).
+  The last row is public documentation (published screenshot with a merge in conflict). Without a remote the product
+  shows one button with the text "Push" instead of the four, about 74 × 22 px, and "..." after it (observed); Rustide
+  keeps the four, disabled, unless the operator decides otherwise (open question 5). An operation that is running
+  disables all four (GITBASE-030).
 
 ### The "..." menu
 
@@ -222,6 +224,10 @@ Rows, columns and separators are those of CTXMENU-001 to CTXMENU-009, also in th
 
 1. Should Rustide look for new commits on the server by itself, for example every few minutes? *Answered
    (operator, 2026-12-18):* no, only when the user or an agent asks.
-2. Please capture the Git Changes window of a repository that has no remote.
+2. Please capture the Git Changes window of a repository that has no remote. *Answered (observed, 2026-12-18):* the
+   branch box, then a button "Push" and "..."; the line below shows a ring, the glyph of a commit, with the number of
+   commits, and "View all commits" (GITREMOTE-010).
 3. *Answered (operator, 2026-12-18):* agents do not push by default (GITBASE-087).
 4. Please open Manage Remotes... and capture the page.
+5. For the operator: without a remote, should Rustide show the product's one "Push" button, which offers to make a
+   repository on a server, instead of the four disabled ones? Default: no, since making one there is a later stage.

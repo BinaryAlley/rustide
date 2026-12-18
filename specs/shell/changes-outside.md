@@ -1,7 +1,8 @@
 # Changes made outside Rustide
 
-Observed in: Visual Studio 2022 (version not recorded), Windows, for three captured options only; everything else comes
-from public documentation and decisions
+Observed in: Visual Studio 2022 (version not recorded), Windows, for three captured options and, where a requirement
+says "observed", in use with our own sample solution in a Git repository; everything else comes from public
+documentation and decisions
 Observer: agent session, 2026-12-18
 Sources: two operator-provided captures of the options window (not kept in the repository), the pages Environment >
 Documents and Projects and Solutions > General;
@@ -26,8 +27,8 @@ edits show the new text at once, the tree shows the new files, and projects are 
 unsaved edits are at stake does it ask, and it never loses an edit silently. This spec covers open documents, saving,
 write-protected files, the solution's own files and the tree, whoever made the change, Git run by Rustide included.
 
-Each requirement names its **stage** in brackets after its id, and its source: **capture**, **public documentation**,
-**operator**, **inferred** or **decision** (a choice of this project).
+Each requirement names its **stage** in brackets after its id, and its source: **capture**, **observed** (seen in the
+product in use), **public documentation**, **operator**, **inferred** or **decision** (a choice of this project).
 
 Words used below: a document's **base** is the content of its file that Rustide last read or wrote for it. A document
 **has unsaved edits** when its history does not stand at its save point (UNDOREDO-038). An **outside change** makes the
@@ -72,24 +73,28 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   follows (operator, 2026-12-18). So nothing of Rustide stays in the way: no watched folder below another one, no file
   kept open, and no process that keeps running with its working directory in there, such as the language host (decision).
   Only the folders above the solution's, and above the repository's when that is larger, cannot be renamed on Windows
-  while they are watched. Whether the product allows that is open question 11.
+  while they are watched. The product is stricter: with it open, the folder above the solution's, the solution's own
+  folder and a folder that holds project folders could not be renamed, while a project's folder and the folders inside a
+  project could (observed).
 
 ### A document without unsaved edits
 
 - **OUTSIDE-010** (stage 1) — **It shows the new text by itself**, without a question or message (public documentation;
   capture: "Reload modified files unless there are unsaved changes" is on). It does so also while Rustide is not the
-  active window (decision; when the product does it is open question 2). The tab gets no "*", since the text is what is
-  on disk.
+  active window (decision; the product shows it after about one second while it is active, and otherwise only when its
+  window is activated again, observed). The tab gets no "*", since the text is what is on disk (observed).
 - **OUTSIDE-011** (stage 1) — **Only what differs is replaced.** The new text is compared with the old one in the
   background, and the differences are applied to the document as edits. So everything that stands on unchanged text
   stays where it is: the carets and selections, collapsed regions, the places of the navigation history (NAVHIST-023),
   and, later, breakpoints and bookmarks (decision).
 - **OUTSIDE-012** (stage 1) — **The caret** inside replaced text goes to the same line and column of the new text, or as
   near as it gets. **The view** does not scroll: the first visible line that still exists stays at its place on the
-  screen. If none does, the line number counts (decision).
+  screen. If none does, the line number counts (decision; the product does the same, also with lines added above the
+  view, observed).
 - **OUTSIDE-013** (stage 1) — **It is one step of the document's history**, called "Load from Disk" in the list of steps
   (UNDOREDO-030). Undo brings the text from before back, as an unsaved change with its "*"; Redo goes to the loaded text
-  again (decision; GITCHANGES-063 says the same for Undo Changes). Like every new edit it ends what could be redone
+  again (decision; observed in the product too, but there every load is a step of its own; GITCHANGES-063 says the same
+  for Undo Changes). Like every new edit it ends what could be redone
   (UNDOREDO-013). Several loads in a row with no edit between them are one step, so that a file that is written every
   second does not fill the history.
 - **OUTSIDE-014** (stage 1) — **The save point** is then the loaded text: the document counts as saved there
@@ -107,7 +112,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 
 - **OUTSIDE-020** (stage 2) — **Nothing is replaced, and Rustide asks** which version to keep (public documentation: a
   message; the option of OUTSIDE-010 does not cover such files). The question is the dialog of
-  [question-dialog.md](question-dialog.md) (decision for everything in the table):
+  [question-dialog.md](question-dialog.md) (decision for everything in the table; the product's message names one file
+  with its path, asks whether to load it and lose the edits, and has Yes, Yes to All, No and No to All, with No as the
+  default, observed):
 
   | Part | Text |
   |---|---|
@@ -119,17 +126,19 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 
 - **OUTSIDE-021** (stage 2) — **When it comes.** Rustide asks by itself, so it waits as QUESTION-040 says, until the
   main window is active and the user is not typing. One question lists all files that wait (QUESTION-041). Files of tabs
-  in the background are in it too, so that the user decides once and not at every tab (decision).
+  in the background are in it too, so that the user decides once and not at every tab (decision). The product asks at
+  once, even between two keystrokes, with one message after the other, the active document first (observed).
 - **OUTSIDE-022** (stage 1) — **Until it is decided**, the document stays as it is, with its "*", and can be edited
   further. Its versions **differ**: `shell.documents` says so (OUTSIDE-100), and saving it asks (OUTSIDE-040). In stage
   1, before the question exists, every such document is left like this, and the status bar says "Customer.cs was
   changed by another program. Your unsaved edits are kept." (decision).
 - **OUTSIDE-023** (stage 2) — **Keep My Edits** leaves the document alone, and the user has decided: the version on disk
   is the new base, and the next save writes over it without asking again. Only a later outside change asks again
-  (decision).
+  (decision; the product asks a second time when the file is saved, with No as the default, and No then opens Save As,
+  observed).
 - **OUTSIDE-024** (stage 2) — **Load from Disk** replaces the text as OUTSIDE-011 to OUTSIDE-016 say. The edits are not
-  lost for good: the step before holds them, and Undo brings them back (decision). It is the only answer that takes
-  edits out of the document.
+  lost for good: the step before holds them, and Undo brings them back (decision; observed in the product too). It is
+  the only answer that takes edits out of the document.
 - **OUTSIDE-025** (stage 2) — **The same text on both sides.** If the document's text, unsaved edits included, equals
   the new content of the file, nobody is asked: the document counts as saved and loses its "*" (decision).
 - **OUTSIDE-026** (stage 1) — If the user types while the new text is being read, the document has unsaved edits and is
@@ -138,7 +147,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 ### Deleted and renamed files
 
 - **OUTSIDE-030** (stage 2) — **The file is gone.** Its document stays open with its whole text and counts as changed,
-  with its "*", also without unsaved edits, because the document now holds the only copy (decision, as GITBASE-052).
+  with its "*", also without unsaved edits, because the document now holds the only copy (decision, as GITBASE-052). The
+  product instead closes the tab without a question, even when the document has unsaved edits, which are then lost, and
+  does not open it again when the file comes back (observed in an SDK-style project). Rustide does not copy that.
   The status bar says "Customer.cs no longer exists on disk. Save it to write it again." (decision). No question is
   asked.
 - **OUTSIDE-031** (stage 2) — **Saving** such a document writes the file again, with its folders if they are gone too.
@@ -150,7 +161,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   together, the old file is still missing after the second of OUTSIDE-005 and the new one has the content of the base,
   the document goes along: it has the new path and name, and keeps its edits, history, tab and places (NAVHIST-038). The
   same holds for all documents below a renamed folder. In every other case a rename is a file that is gone and another
-  that appeared (decision).
+  that appeared (decision; the product closes the tabs of a renamed folder's files, observed).
 - **OUTSIDE-034** (stage 2) — A name that changes only in its letter case, on a system where that is the same file,
   changes the document's name and nothing else (decision).
 
@@ -174,8 +185,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   place in one step. A change in the instant between them cannot be ruled out (decision).
 - **OUTSIDE-043** (stage 2) — **Write-protected files can be edited**, and the user is told when saving (capture: "Allow
   editing of read-only files; warn when attempting to save" is on). The first edit says in the status bar "Customer.cs
-  is write-protected on disk." (decision). Saving asks (decision; the documentation only offers saving under another
-  name):
+  is write-protected on disk." (decision). Saving asks (decision; the product opens Save As at once, observed):
 
   | Part | Text |
   |---|---|
@@ -188,6 +198,10 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   as FILECMD-035 says: the edits stay, and the status bar names the file and the reason. Only the write-protection mark
   of the file is taken away, never access rules of the system (decision). When a file becomes write-protected or loses
   the protection, nothing else changes.
+- **OUTSIDE-045** (stage 2) — **A write-protected file is marked**: its tab has a small padlock after the name, and the
+  window title "[Read Only]" after it (observed). In a Git repository the product also asks at the first keystroke
+  whether to remove the protection, with OK as the default; Cancel leaves the text as it was and the next keystroke asks
+  again (observed). Rustide does not ask there, as OUTSIDE-043 says; open question 12.
 
 ### Many files at once
 
@@ -216,7 +230,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 
 - **OUTSIDE-060** (stage 3) — **SDK-style projects show what is on disk** (public documentation: the tree is refreshed
   to reflect the file system). A file that appears in the project's folder and matches the project's patterns gets its
-  row, one that goes loses it, without a question (public documentation for the patterns). Which files belong to the
+  row, one that goes loses it, without a question (public documentation for the patterns; observed: new, renamed and
+  deleted files and folders show within 0.2 to 0.4 seconds). A new folder without any file gets no row until a file is
+  in it (observed). Which files belong to the
   project is always the project evaluation's answer, never a guess of the tree (decision).
 - **OUTSIDE-061** (stage 3) — **Projects that list their files** show the files they list. A new file on disk does not
   join them (public documentation); it only shows with Show All Files (SETOOL-008). A listed file that is missing on
@@ -225,10 +241,12 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   items and for files that an SDK-style project names one by one.
 - **OUTSIDE-062** (stage 3) — **Nothing jumps.** Rows are added and removed in place: expanded nodes stay expanded, the
   selection stays, and the rows on screen keep their place as far as possible. If the selected item goes, its next
-  sibling is selected, else the previous one, else its parent, without opening anything (decision). A file that is
+  sibling is selected, else the previous one, else its parent, without opening anything (observed for the kept
+  selection and the next sibling, decision for the rest). A file that is
   replaced keeps its node and what is expanded under it.
 - **OUTSIDE-063** (stage 3) — A rename on disk is a row that goes and one that comes. If the system reported both names
-  together, the node keeps its selection and expansion under the new name (decision).
+  together, the node keeps its selection and expansion under the new name (decision; in the product a renamed folder is
+  collapsed afterwards and the selection moves to its next sibling, observed).
 - **OUTSIDE-064** (stage 3) — While a search is shown, its results follow in the same way (decision). While a name is
   being edited in the tree (FILEOP-070), rows change around it, and the edit goes on unless its item has gone.
 - **OUTSIDE-065** (stage 3) — Changes in folders that no project shows, above all build output and package folders,
@@ -236,9 +254,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 
 ### Project and solution files
 
-- **OUTSIDE-070** (stage 3) — **A project file changed on disk is read again without a question** (public documentation:
-  the project system of SDK-style projects reloads project files and the files they import by themselves. For older
-  projects the product asks; Rustide treats all alike, decision). So are the files it imports, such as
+- **OUTSIDE-070** (stage 3) — **A project file changed on disk is read again without a question** (observed; public
+  documentation: the project system of SDK-style projects reloads project files and the files they import by themselves.
+  For older projects the product asks; Rustide treats all alike, decision). So are the files it imports, such as
   `Directory.Build.props` and `Directory.Packages.props`, for every project that uses them. Several changes within half
   a second make one evaluation per project.
 - **OUTSIDE-071** (stage 3) — **The old contents stay until the new ones are there.** The project's rows are then
@@ -248,8 +266,10 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   keeps its last contents in the tree. Its node is marked like a project that failed to load, and the status bar says
   which file is wrong and why. It is tried again at the next change (decision).
 - **OUTSIDE-073** (stage 3) — **The solution file** is read again in the same way, without a question: projects and
-  solution folders appear, go or move, and all others keep their state (decision; that the product asks is inferred,
-  open question 6). A solution file that cannot be read leaves the tree as it is, with a message in the status bar.
+  solution folders appear, go or move, and all others keep their state (decision). The product asks "Reload" or
+  "Ignore", with Reload as the default; it then opens the solution again: the tabs and the expanded nodes come back, the
+  undo and navigation histories are gone, and the startup project is selected (observed). A solution file that cannot be
+  read leaves the tree as it is, with a message in the status bar.
 - **OUTSIDE-074** (stage 3) — **A solution or project file that is gone**: the solution stays open as it was. The
   project is marked as failed, with the reason. Until the file is back, commands that would write it are refused with a
   message (decision).
@@ -342,22 +362,39 @@ For a session that may use the product, on our own sample solution, with a copy 
 
 2. Open Customer.cs, do not edit it, place the caret in the middle and scroll. In a terminal, replace one word near the
    top, without going back to the product. Does the text change at once or when the product's window becomes active?
-   Where are the caret and the view? What do the Undo button and Ctrl+Z do?
+   Where are the caret and the view? What do the Undo button and Ctrl+Z do? *Answered (observed, 2026-12-18):* when the
+   window becomes active, or after about a second if it is (OUTSIDE-010); caret and view stay at their text
+   (OUTSIDE-012); Undo is enabled and brings the old text back as an unsaved change (OUTSIDE-013).
 3. Type a word in Customer.cs, do not save, change the file in a terminal, go back. Capture the message: title, buttons,
    default. Choose to keep, then press Ctrl+S: is there another message? Repeat and choose to reload, then press Ctrl+Z.
+   *Answered (observed, 2026-12-18):* OUTSIDE-020, OUTSIDE-023 and OUTSIDE-024.
 4. The same with three changed documents with unsaved edits at once: one message or three? Is there a button for all?
+   *Answered (observed, 2026-12-18):* one message per document, with buttons for all (OUTSIDE-021).
 5. With Customer.cs open and not edited, delete it in a terminal; then with an unsaved edit. What does the tab show?
-   What do Ctrl+S and closing do? Put the file back: what changes?
+   What do Ctrl+S and closing do? Put the file back: what changes? *Answered (observed, 2026-12-18):* the tab closes at
+   once in both cases, without a question; nothing opens it again (OUTSIDE-030).
 6. Add an empty line to `Sample.Library.csproj` in a terminal, then a new project folder to `SampleSolution.slnx` and to
-   `SampleSolution.sln`. For each: is there a message, and are open documents still open afterwards?
-7. Make Customer.cs read-only in its properties, type a word, press Ctrl+S. Capture the message.
+   `SampleSolution.sln`. For each: is there a message, and are open documents still open afterwards? *Answered
+   (observed, 2026-12-18) for the project and the `.sln`:* OUTSIDE-070 and OUTSIDE-073. A `.slnx` was not tried.
+7. Make Customer.cs read-only in its properties, type a word, press Ctrl+S. Capture the message. *Answered (observed,
+   2026-12-18):* OUTSIDE-043 and OUTSIDE-045.
 8. In an older project that lists its files, rename a listed file on disk. Capture its row in the tree, and open it.
 9. Create `Order.cs` in the folder Models in a terminal: how long until it shows in the tree? Is the selection kept?
-   Then delete it while it is selected: what is selected afterwards?
+   Then delete it while it is selected: what is selected afterwards? *Answered (observed, 2026-12-18):* about 0.3
+   seconds; the selection is kept; the next sibling (OUTSIDE-060, OUTSIDE-062).
 
 10. An AI agent changes a project or solution file of the open solution. Should Rustide read it again by itself, although a
    solution can run commands? *Answered (operator, 2026-12-18):* no, it asks the person first, unless the permission
    Open Solutions is on; then it reads it again at once (ADR 0006).
 11. With the sample solution open, rename the folder above the solution's folder in Explorer, then the solution's folder
     itself, then a project's folder inside it. Which of them does Windows refuse, and what does the product show then?
-    Also create, rename and delete a file and a folder in a project: how soon does the tree follow?
+    Also create, rename and delete a file and a folder in a project: how soon does the tree follow? *Answered (observed,
+    2026-12-18):* the folder above, the solution's folder and the folder `src` that holds the projects cannot be
+    renamed; the folders of a project and everything in them can (OUTSIDE-007). The product shows no message. While the
+    folder of a project is gone, its row stays and only its Git mark changes. The tree follows within 0.4 seconds
+    (OUTSIDE-060).
+
+For the operator to decide:
+
+12. Should Rustide, like the product in a Git repository, ask at the first keystroke in a write-protected file whether
+    to remove the protection? Default: no; it says so in the status bar and asks when saving (OUTSIDE-043).

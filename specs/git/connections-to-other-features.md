@@ -80,7 +80,10 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
 - **GITLINK-021** (L2) — **A node above files** shows the red check mark when anything under it is modified, new or
   deleted, and the padlock otherwise; a project and the solution are judged by everything under them in the tree
-  (inferred, open question 1). A node that is no file or folder, such as Dependencies, has no glyph (inferred).
+  (decision; the product does it differently: a project and the solution show the state of their own file only, so a
+  project with a changed file in it can have the padlock, and a folder kept the padlock with changed, new and renamed
+  files in it, observed; open question 5). A node that is no file or folder, such as Dependencies, has no glyph
+  (inferred).
 - **GITLINK-022** (L2) — The glyphs come and change without moving any row, as the slot is always kept (SETREE-008).
   Only visible rows ask for their glyph, so a solution of 111,000 rows scrolls as before (AGENTS.md rule 24; decision).
   While the first state is being read the slots are empty.
@@ -146,10 +149,18 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 ## Open questions
 
 1. Please capture Solution Explorer in a test repository with one changed, one new, one ignored and one staged file,
-   with their project expanded, and rest the pointer on each glyph to see its tooltip.
+   with their project expanded, and rest the pointer on each glyph to see its tooltip. *Answered in part (observed,
+   2026-12-19):* a changed file has a small red check mark, a new one a green plus, also after a rename, an unchanged
+   one the blue padlock; unsaved edits already count as a change. Ignored and staged files and the tooltips are still
+   open.
 2. Please capture the open Git submenu in the context menus of a file and of the solution in Solution Explorer, and of
-   the editor.
+   the editor. *Answered for the solution (observed, 2026-12-18):* Commit or Stash..., Undo Changes, —, View History,
+   Compare with Unmodified..., Blame (Annotate), —, Ignore and Untrack item.
 3. Please capture the editor with one added, one changed and one deleted line in a file that has commits, before saving
    and after. Published screenshots show most of it (EDITOR-133); open are changed lines after saving and deleted ones
-   before.
+   before. *Answered in part (observed, 2026-12-18):* a changed line has a blue bar of slanted stripes, #0078D4 and 5 px
+   wide, which is only outlined until the file is saved; an added one a solid green bar; in a file without any commit
+   the outline is gold. All are repeated in the scroll bar. Deleted lines are still open.
 4. Please capture a file with Blame (Annotate) on, and a comparison opened by a double click in the Git Changes window.
+5. For the operator: should a folder, a project and the solution show the red check mark when anything under them has
+   changed, although the product does not (GITLINK-021)? Default: yes, as it stands there.

@@ -414,7 +414,9 @@ The three menus have the row height, columns and separators of CTXMENU-001 to CT
    empty message box. What happens?
 3. Please capture the context menu of a folder and of the top row, and a folder row under the pointer.
 4. Please capture the window after Show Filter, and after Switch to List View.
-5. Please capture the window with no solution open, and with a solution that is in no repository.
+5. Please capture the window with no solution open, and with a solution that is in no repository. *Answered in part
+   (observed, 2026-12-18):* after a solution is closed the window goes on showing its repository with all changes, and
+   its commands work. Rustide shows the text of "No solution open" instead. No repository at all is still open.
 6. What is the blue line above the Changes section? Please move the pointer slowly over the border between two sections
    and see whether the line appears and can be dragged.
 7. Please capture the window with two files staged and two not.

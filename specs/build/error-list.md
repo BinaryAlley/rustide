@@ -1,8 +1,8 @@
 # Error List
 
-Observed in: not captured; written from public documentation of Visual Studio 2022
-Observer: agent session, 2026-12-18
-Sources: https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window (page dated 2026-10-14);
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, tried by a second session on 2026-12-18
+on a solution of our own (marked **observed**); the rest written from public documentation Observer: agent sessions,
+2026-12-18 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window (page dated 2026-10-14);
 https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-studio-2015/ide/reference/error-list-window (an
 older version: the title and the counts while a filter applies);
 https://learn.microsoft.com/en-us/visualstudio/ide/find-and-fix-code-errors (2026-10-08), with published screenshots of
@@ -42,6 +42,9 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   | 6 | Source: a drop-down box, 150 px wide, showing "Build Only" | A |
   | 7 | Search box "Search Error List", 200 px wide, at the right end | 2 |
 
+  The product has the same controls in the same order (observed). The button that clears the filters has the checked
+  look while a filter is on, and is drawn in dark gray while none is (observed).
+
   In a narrow window the search box shrinks first, down to 80 px, then controls are cut off at the right, the search box
   last (decision).
 - **ERRORLIST-003** (stage 1) — **Columns** at first, left to right (public documentation; the glyph column without a
@@ -57,10 +60,10 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   | Line | the line, counted from 1 | 50 px |
 
   Widths are decisions. Severity is one of Error, Warning and Message (public documentation).
-- **ERRORLIST-004** (stage 1) — **Rows** are all 20 px tall and show one line of text (decision; the published
-  screenshot shows long descriptions on two lines, but rows of one height keep tens of thousands of entries quick). Text
-  that does not fit ends with "...". Line breaks in a description show as a space. There are no lines between rows; a
-  thin line separates the headings (THEMEDARK-215).
+- **ERRORLIST-004** (stage 1) — **Rows** are all 20 px tall and show one line of text (decision; the product breaks a
+  long description onto as many lines as it needs, makes that row taller and centers the other cells in it, observed,
+  but rows of one height keep tens of thousands of entries quick). Text that does not fit ends with "...". Line breaks
+  in a description show as a space. There are no lines between rows; a thin line separates the headings (THEMEDARK-215).
 - **ERRORLIST-005** (stage 1) — **Empty texts**, centered at the top of the list in the dimmer gray of THEMEDARK-019
   (decision): "Build the solution to see its errors and warnings here." before the first build, "No errors, warnings or
   messages." after a build without any, and "No entry matches the filters." when filters hide all entries. Without a
@@ -73,8 +76,9 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   that is off keeps showing its number.
 - **ERRORLIST-011** (stage 1) — **Counts.** The button holds the number of entries of its severity and the word, "1
   Error" and "2 Errors" (public documentation: published screenshots). While a scope, a column filter or a search hides
-  some of them, it reads "2 of 7 Errors" (public documentation). Switching the buttons does not change the counts
-  (inferred). Numbers of 10,000 and more have separators, "12,345 Warnings" (decision).
+  some of them, it reads "2 of 7 Errors" (public documentation). A button that is off counts as a filter too: it reads
+  "0 of 2 Warnings", and "0 Messages" when there are none (observed). Numbers of 10,000 and more have separators,
+  "12,345 Warnings" (decision).
 - **ERRORLIST-012** (stage 1) — The choice is remembered for the IDE, as the settings `error-list.show-errors`,
   `error-list.show-warnings` and `error-list.show-messages` (ADR 0004). When a build fails while errors are switched
   off, they stay off; the count shows them (decision).
@@ -85,27 +89,33 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   and line (decision). Entries that arrive during a build take their place in this order.
 - **ERRORLIST-016** (stage 2) — Clicking a heading sorts by that column, clicking it again turns the order around; with
   Shift held, the column is added as a further one (public documentation). A small arrow in the heading shows the
-  direction (inferred). Lines sort as numbers, text ignoring case, and what is equal keeps the order of ERRORLIST-015
+  direction (observed). Lines sort as numbers, text ignoring case, and what is equal keeps the order of ERRORLIST-015
   (decision). The glyph column sorts by severity.
 - **ERRORLIST-017** (stage 2) — Dragging the line between two headings changes a column's width (inferred).
-- **ERRORLIST-018** (stage 3) — **Choosing columns**: right-clicking a heading offers "Show Columns", a submenu with a
-  check mark for each column shown (public documentation). Further ones are (public documentation): Project Rank, the
-  place of the project in the solution; Path, the file's full path; Column; Category; Source; Tool, the program or task
-  the entry comes from. Dragging a heading moves its column (public documentation). Columns, widths and order are
-  remembered for the IDE (inferred).
+- **ERRORLIST-018** (stage 3) — **Choosing columns**: right-clicking a heading or an entry offers "Show Columns", a
+  submenu with a check mark for each column shown: Severity, Code, Description, Project, Project Rank, Path, File, Line,
+  Column, Source (observed, in this order). Project Rank is the place of the project in the solution, Path the file's
+  full path. The documentation also names Category, and Tool, the program or task the entry comes from; they come last
+  (public documentation; their place is a decision). The row "Lock column widths" of the same menu is not listed until
+  somebody asks for it (observed; decision). Dragging a heading moves its column (public documentation). Columns, widths
+  and order are remembered for the IDE (inferred).
 - **ERRORLIST-019** (stage 3) — **Scope** (public documentation): "Entire Solution", "Open Documents", "Current
   Project", the project of the active document or of the item selected in Solution Explorer, whichever was used last,
-  and "Current Document". With any but the first, the title reads, for example, "Error List - Current Project
+  and "Current Document". The product also has "Changed Documents", before "Open Documents", and lists Entire
+  Solution, Current Project, Current Document, Changed Documents, Open Documents in this order (observed); Rustide has
+  the five rows in that order. With any but the first, the title reads, for example, "Error List - Current Project
   (Shop.Core)" (public documentation: published screenshot), and the list follows when the document or the selection
   changes.
-- **ERRORLIST-020** (stage 3) — **Column filters** (inferred; the published screenshot shows only the mark in the
-  headings and the button that clears them): with the pointer over a heading of Code, Project, File, Category or Tool, a
-  small funnel appears at its right; it opens a list of the values with check boxes. A filtered column keeps its funnel.
+- **ERRORLIST-020** (stage 3) — **Column filters** (observed on Code): with the pointer over a heading of Code, Project,
+  File, Category or Tool, the heading gets a lighter fill and a small funnel of three lines at its right. The funnel
+  opens a list: "Clear Filter", dimmed while nothing is filtered, a line, "(Select All)" with a check box, and a check
+  box for every value with the number of its entries in parentheses, such as "CS0029 (1)". A filtered column keeps a
+  small mark in the upper right corner of its heading; the severity column has it while one of the buttons is off.
   Clear All Filters resets scope, column filters, search and severity buttons, and is disabled when there is nothing to
   reset.
-- **ERRORLIST-021** (stage 3) — **Grouping** (decision, open question 3): the headings' context menu offers "Group By"
-  with None, Severity, Project, File and Code. A group has a row with its name and its number of entries, and can be
-  collapsed as a tree node (SETREE-009).
+- **ERRORLIST-021** (stage 3) — **Grouping**: the context menu offers "Grouping" with Severity, Code, Project, Path,
+  File and Source (observed). Choosing the checked row again ends the grouping (decision). A group has a row with its
+  name and its number of entries, and can be collapsed as a tree node (SETREE-009).
 - **ERRORLIST-022** (stage 2) — **Search**: the box finds text in every visible column, ignoring case, while the user
   types (public documentation for the columns; "ignoring case" and "while typing" inferred). The order stays (public
   documentation). Esc with the focus in the window, or the box's cross, clears it (public documentation). The box looks
@@ -117,8 +127,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 ### Using an entry
 
 - **ERRORLIST-025** (stage 1) — **Select**: a click, Up, Down, Page Up, Page Down, Home and End; Ctrl and Shift select
-  several, Ctrl+A all that are shown (inferred). The look is that of a selected row in Solution Explorer, with and
-  without the focus (THEMEDARK-217).
+  several, Ctrl+A all that are shown (inferred). A row under the pointer does not change its look (observed). The look
+  is that of a selected row in Solution Explorer, with and without the focus (THEMEDARK-217).
 - **ERRORLIST-026** (stage 1) — **Open**: a double-click (public documentation) or Enter (inferred) opens the file with
   the line in view and the caret at the column, and the editor gets the focus. If the message names a range it is not
   selected (decision). An entry without a file does nothing more than stay selected; one whose file no longer exists
@@ -127,7 +137,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   (public documentation), go to the next or previous shown entry that has a place, select it, scroll it into view and
   open it. From the last one they stop, and the status bar says so (decision).
 - **ERRORLIST-028** (stage 1) — **Tooltip**: resting the pointer on a description or file that is cut off shows the
-  whole text, or the full path, wrapped at 600 px (inferred). The text is passed through unchanged.
+  whole text, or the full path, wrapped at 600 px (decision; the product cuts nothing off, so it shows none, observed).
+  The text is passed through unchanged.
 - **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the whole description on
   as many lines as it needs, with the further lines of the message and the places it names (public documentation:
   published screenshot for the triangle; the content is inferred). Only entries whose text has more to show have the
@@ -181,10 +192,12 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   the headings when several entries are copied (inferred). **Copy Row** (Ctrl+Shift+C) does the same for the entry under
   the pointer or the focus, with all its fields, the full path included (public documentation for the command; "all its
   fields" inferred).
-- **ERRORLIST-046** (stage 1) — **Context menu** of an entry (public documentation: published screenshot and text; rows
-  of a later stage in the red, stages in brackets): Show Columns ▸ (3), Show Error Help "F1" (2), a separator, Copy
-  "Ctrl+C" (2), Copy Row "Ctrl+Shift+C" (2), a separator, Next Error "Ctrl+Shift+F12" (2), Previous Error (2).
-  Suppressing an error in the code or in a file is not listed until live analysis brings it (decision).
+- **ERRORLIST-046** (stage 1) — **Context menu** of an entry and, the same, of a heading (observed; rows of a later
+  stage in the red, stages in brackets): Show Columns ▸ (3), Grouping ▸ (3), a separator, Copy "Ctrl+C" (2), Copy Row
+  "Ctrl+Shift+C" (2), Show Error Help "F1" (2), a separator, Next Error "Ctrl+Shift+F12" (2), Previous Error (2). In the
+  product Show Error Help was missing for entries of a build and is known from the documentation; its row "Search the
+  web for help" with Ctrl+F1 is left out (ERRORLIST-030). Suppressing an error in the code or in a file is not listed
+  until live analysis brings it (decision).
 
 ### Live analysis: the place kept free
 
@@ -235,6 +248,16 @@ Rustide draws its own (AGENTS.md rule 16). Colors: THEMEDARK-216.
 
 ## Measurements
 
+Observed at 100% display scaling in a window 1907 px wide: scope box 150 × 22 px, 8 px from the left border; the buttons
+22 px tall and 70 px ("3 Errors") and 90 px ("2 Warnings") wide, 8 px apart with a separator between them; source box
+150 px; search box 195 px with a magnifier and an arrow at its right end; heading row 20 px with a 1 px line under it
+and 1 px lines between the headings; rows with one line 20 px, with two lines 34 px, its lines 15 px apart; two empty
+columns of 22 px each before the glyph column, which is 26 px wide; Code 50 px, Project 150 px, File 150 px, Line 36 px,
+and the description takes what is left. Sizes of the columns in ERRORLIST-003 stay decisions. Tooltips on the toolbar
+are the short labels "Show items contained by", the text of each severity button, "Clear All Filters", "Show issues
+generated" and "Type words to search for"; Rustide has its own (ERRORLIST-062). While a build runs, the window's title
+and tab read "Error List ..." (observed, open question 5).
+
 From the published screenshot of the complete toolbar, which appears to be at 100% display scaling (its capitals are as
 tall as those in our captures; inferred). Colors were not taken from it.
 
@@ -268,12 +291,12 @@ tall as those in our captures; inferred). Colors were not taken from it.
 The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
 product is still open.
 
-1. Please capture the whole Error List in the Dark theme after a failed build with at least two errors and two warnings,
-   one entry selected, and again with the pointer resting on a long description (ERRORLIST-002 to ERRORLIST-004,
-   ERRORLIST-028).
-2. When a new build starts, does the list empty at once, or do old entries stay until their project has been built?
-   Default: they stay (ERRORLIST-031). A short video of a second build answers it.
-3. Please capture the context menus of an entry and of a heading, with "Show Columns" and, if there is one, the grouping
-   submenu open (ERRORLIST-018, ERRORLIST-021, ERRORLIST-046).
-4. Should long descriptions wrap onto several lines, as in the published screenshot, or stay on one line? Default: one
-   line, with the whole text in the tooltip (ERRORLIST-004).
+1. *Answered (observed, 2026-12-18):* ERRORLIST-002 to ERRORLIST-004 and ERRORLIST-028.
+2. *Answered (observed, 2026-12-18):* in the product every entry of the last build goes at once when a new build starts;
+   only those of live analysis for open files stay. Rustide keeps them until their project is done, as the operator
+   confirmed (ERRORLIST-031).
+3. *Answered (observed, 2026-12-18):* both have the same menu (ERRORLIST-018, ERRORLIST-021, ERRORLIST-046).
+4. *Answered (observed, 2026-12-18):* in the product they wrap. Rustide keeps one line, with the whole text in the
+   tooltip, as the operator confirmed (ERRORLIST-004).
+5. While a build runs, the product adds three dots to the window's title and tab, "Error List ...". Should Rustide?
+   Default: no; the status bar shows the build.

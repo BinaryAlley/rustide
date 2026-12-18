@@ -1,6 +1,7 @@
 # Building
 
-Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured; tried in the product by a
+second session on 2026-12-18 on a solution of our own (marked **observed**)
 Observer: agent session, 2026-12-18
 Sources: operator-provided captures of the toolbar and, earlier, of the Solution Explorer context menus (not kept in the
 repository);
@@ -41,7 +42,7 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | 3 | Clean Solution | | none | `build.clean-solution` | 2 |
   | 4 | Run Code Analysis on Solution | Alt+F11 | none | `build.run-code-analysis` | 5 |
   | — | | | | | |
-  | 5 | Build Shop.Core | Ctrl+B | build | `build.build-project` | 2 |
+  | 5 | Build Shop.Core | Shift+F6 | build | `build.build-project` | 2 |
   | 6 | Rebuild Shop.Core | | none | `build.rebuild-project` | 2 |
   | 7 | Clean Shop.Core | | none | `build.clean-project` | 2 |
   | 8 | Pack Shop.Core | | none | `build.pack` | 5 |
@@ -50,22 +51,25 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | 10 | Batch Build... | | none | `build.batch-build` | 4 |
   | 11 | Configuration Manager... | | none | `build.configuration-manager` | 4 |
   | — | | | | | |
-  | 12 | Cancel | Ctrl+Break | none | `build.cancel` | 1 |
+  | 12 | Cancel | Ctrl+Break | the build blocks with a small red cross | `build.cancel` | 1 |
 
-  Row 12 and the separator before it are there only while a build runs (public documentation); their place is inferred
-  (open question 1).
+  Row 12 and the separator before it are there only while a build runs (public documentation); rows, order and place
+  are confirmed (observed).
 - **BUILD-002** (stage 1) — **Shortcuts.** Build Solution runs with F6 (capture: the solution's context menu, SECTX-006)
-  and with Ctrl+Shift+B (public documentation). Both work, and menus show F6, the captured one (decision). Ctrl+B builds
-  the project (public documentation), Ctrl+Break cancels (public documentation). All work wherever the keyboard focus is
-  in the main window (public documentation: global shortcuts).
+  and with Ctrl+Shift+B (public documentation). Both work, and menus show F6, the captured one (decision). Shift+F6
+  builds the project (observed on the menu); Ctrl+B, which the documentation names, is the first key of a chord in the
+  operator's product and builds nothing (observed). Ctrl+Break cancels (public documentation). All work wherever the
+  keyboard focus is in the main window (public documentation: global shortcuts).
 - **BUILD-003** (stage 2) — **Which project rows 5 to 8 name**: the project of the item selected in Solution Explorer
-  while that window has the focus, otherwise the project of the active document (inferred). With several projects
-  selected the rows read "Build Selection", "Rebuild Selection" and so on (inferred). With none, they read the same and
-  are disabled (inferred). Until stage 2 they read "Build Selection" and so on, in the red (decision). A file that
-  belongs to several projects stands for the first of them in Solution Explorer's order (decision).
+  while that window has the focus, otherwise the project of the active document (observed). With several projects
+  selected the rows read "Build Selection", "Rebuild Selection" and so on, and there is no Pack row (observed). With
+  none, for example with the solution selected, they read the same, again without Pack, and are disabled (observed).
+  Until stage 2 they read "Build Selection" and so on, in the red (decision). A file that belongs to several projects
+  stands for the first of them in Solution Explorer's order (decision).
 - **BUILD-004** (stage 1) — **When rows are enabled**: the solution rows while a solution is open and no build runs, the
   project rows while they name a project and no build runs, Cancel while a build runs and is not being cancelled yet
-  (inferred). Opening the menu does not count as moving the focus, as in MENUBAR-030.
+  (observed, apart from the time while it is being cancelled). During a build rows 10 and 11 are disabled too
+  (observed). Opening the menu does not count as moving the focus, as in MENUBAR-030.
 
 ### Context menus
 
@@ -104,8 +108,9 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   the same time, at most as many as the computer has processors and never more than 32 (public documentation).
 - **BUILD-017** (stage 1) — **After a failure** the build goes on with every project that does not need the failed one
   (public documentation: stopping at the first failure is an option that is off by default). A project that needs a
-  failed one is not built and counts as skipped, and the output names the project that failed (inferred, open question
-  4). A setting stops the build instead (OUTCOLOR-040).
+  failed one is not built and counts as skipped, and the output names the project that failed (decision, open
+  question 4; the product builds it all the same, and it fails with an error about the missing file). A setting stops
+  the build instead (OUTCOLOR-040).
 - **BUILD-018** (stage 1) — Projects that take no part in the configuration count as skipped (inferred). A project whose
   kind Rustide cannot build, or that cannot be read, counts as failed, with the reason as an error entry, never as
   succeeded (AGENTS.md rule 30; decision).
@@ -127,10 +132,11 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 ### While it runs
 
 - **BUILD-030** (stage 1) — **One build at a time.** While one runs, all commands that start one are disabled; their
-  shortcuts do nothing, and nothing is queued (inferred, open question 2). An agent that may
+  shortcuts do nothing, and nothing is queued (observed for F6). An agent that may
   build (BUILDBASE-054) gets a result that names the running build (AGENTS.md rule 30).
 - **BUILD-031** (stage 2) — The configuration boxes, and the dialogs of stage 4, are disabled until the build has ended,
-  since they would change what is being built (decision). Everything else keeps working.
+  since they would change what is being built (observed). So are New Project, both start buttons and Hot Reload on the
+  toolbar (observed). Everything else keeps working.
 - **BUILD-032** (stage 1) — A build started by an agent and one started by a person are the same: both see it, and
   either can cancel it (AGENTS.md rule 61). Starting one needs the permission Run Programs for an agent, cancelling
   needs none (BUILDBASE-055).
@@ -177,11 +183,13 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 
 - **BUILD-050** (stage 1) — **When a build starts**, the "Build" output is emptied, and the Output window is shown with
   it (public documentation: an option; that it is on is a decision, shared-behavior.md, open question 1). An auto-hidden
-  Output window stays hidden (decision).
+  Output window stays hidden (decision; in the product it slides out, stays open and takes the keyboard focus,
+  observed).
 - **BUILD-051** (stage 1) — **When a build fails**, the Error List is shown (public documentation: on by default, only
   if a project failed). When it succeeds, with warnings too, or is cancelled, no window is shown (public documentation
   for success; inferred for cancelled). An auto-hidden Error List stays hidden; the status bar says that the build
-  failed, and clicking that text shows the list (decision).
+  failed, and clicking that text shows the list (decision; in the product it slides out in place of the Output window
+  and stays open, observed). After a cancelled build the Output window stays in front (observed).
 - **BUILD-052** (stage 1) — A window the user has closed is opened again by these two rules, at its last place (public
   documentation for the Error List: it opens; its place is inferred).
 - **BUILD-053** (stage 1) — **Status bar** (MAINWIN-033, MAINWIN-034). While a build runs, the text names it and its
@@ -201,7 +209,10 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 
   The first number is the number of projects that have ended, plus one; the name is that of the project started last.
   The time is the running time, updated once a second. Rebuild and Clean use their own words. The result stays until
-  another message replaces it (inferred).
+  another message replaces it (observed). The product shows less: "Build started..." for about a second, then "Ready"
+  until the end, then "Build succeeded", "Build failed" or "Build canceled"; its whole status bar has a violet fill
+  while a build runs (THEMEDARK-300), and a glyph of small blocks moves at the right, before the Git items, without a
+  tooltip (observed).
 - **BUILD-054** (stage 1) — After the text come a 100 px wide progress bar, filled by the share of projects that have
   ended and never moving back, and a small cross that runs `build.cancel`. Both are shown only while a build runs
   (decision; colors THEMEDARK-219). Clicking the text shows the Output window, or after a failed build the Error List
@@ -219,21 +230,22 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   "OK" applies the changes to the solution file (BUILDCONFIG-052), "Cancel" drops them.
 - **BUILD-061** (stage 4) — A dependency that comes from a project reference is checked and cannot be unchecked here,
   and a project that would close a circle cannot be checked (inferred). The reason is the row's tooltip, in our own
-  words. With fewer than two projects both rows of BUILD-007 are disabled (public documentation: more than one project
-  is needed; that they are disabled is inferred).
+  words. The product draws both kinds of rows dimmed and shows a message box with the reason when one is clicked
+  (observed for both). With fewer than two projects both rows of BUILD-007 are disabled (public documentation: more than
+  one project is needed; that they are disabled is inferred).
 
 ### Batch Build
 
 - **BUILD-065** (stage 4) — **Dialog "Batch Build"** (public documentation, published screenshot; look BUILDBASE-010 and
   BUILDBASE-011): the line "Check the project configurations to build:", a grid with the columns "Project",
   "Configuration", "Platform", "Solution Config" and "Build", and at the right the buttons "Build", "Rebuild", "Clean",
-  then "Select All", "Deselect All" and, at the bottom, "Close". There is one row for each project and each of its
-  configurations; a drop-down in "Solution Config", such as "Debug|Any CPU", says which solution configuration it is
-  built under, and "Build" holds a check box.
+  then "Select All", "Deselect All" and, at the bottom, "Close" (observed). There is one row for each project and each
+  of its configurations; a drop-down in "Solution Config", such as "Debug|Any CPU", says which solution configuration it
+  is built under, and "Build" holds a check box.
 - **BUILD-066** (stage 4) — Build, Rebuild and Clean close the dialog and start one build of all checked rows (public
-  documentation: it starts at once, with all output in the Output window; that the dialog closes is inferred). They are
-  disabled while nothing is checked (inferred). The checks are remembered for the solution (public documentation), where
-  BUILDCONFIG-022 says.
+  documentation: it starts at once, with all output in the Output window; that the dialog closes is observed). They are
+  disabled while nothing is checked (observed); once a row is checked, Build is the default button (observed). The
+  checks are remembered for the solution (public documentation), where BUILDCONFIG-022 says.
 
 ### Automation
 
@@ -267,13 +279,18 @@ Rustide draws its own (AGENTS.md rule 16).
 |---|---|---|
 | Build | Small light gray blocks with a blue arrow pointing down onto them, as in the context menus. | The same drawing as the context menus' Build row. |
 | Publish | A blue globe with an arrow. | The same drawing as the context menus' Publish row. |
-| Build running, status bar | Not captured. | Our own small blocks that appear one after the other, light gray as the other status glyphs (THEMEDARK-047). |
+| Build running, status bar | Small white blocks into which an arrow drops, about 16 px, moving (observed). | Our own small blocks that appear one after the other, light gray as the other status glyphs (THEMEDARK-047). |
 | Cancel, status bar | Not observed; Rustide's own addition. | The close cross of the title bars, 10 px. |
 
 ## Measurements
 
 The Build menu is drawn as the other menus (MENUBAR-008 to MENUBAR-016); the published screenshots are scaled, so no
 sizes were taken from them. The 100 px of BUILD-054 is a decision.
+
+| Item | Value | How measured |
+|---|---|---|
+| Batch Build | 695 × 401 px; grid 537 × 287 px, heading row 24 px, rows 25 px; columns Project 107, Configuration 107, Platform 80, Solution Config 161, Build 81 px; buttons 122 × 24 px | capture at 100%, pixel extents |
+| Project Dependencies | 443 × 418 px; box 394 × 23 px; list 392 × 214 px with 18 px rows | the same |
 
 ## Edge cases
 
@@ -296,11 +313,14 @@ sizes were taken from them. The 100 px of BUILD-054 is a decision.
 The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
 product is still open.
 
-1. Please capture the Build menu twice: at rest with a C# project selected, and while a long build runs, so that the
-   place of Cancel and the disabled rows can be seen (BUILD-001, BUILD-004).
-2. What happens when the user presses F6 while a build runs? Default: nothing (BUILD-030).
-3. Please capture the status bar while a build runs, after it succeeded and after it failed (BUILD-053).
-4. When a project fails, are the projects that need it still tried, and do they count as failed or as skipped? Default:
-   not tried, counted as skipped (BUILD-017). A capture of the Output window after such a build answers it.
+1. *Answered (observed, 2026-12-18):* the Build menu at rest and during a build (BUILD-001 to BUILD-004).
+2. *Answered (observed, 2026-12-18):* F6 during a build does nothing (BUILD-030).
+3. *Answered (observed, 2026-12-18):* the status bar during and after a build (BUILD-053).
+4. *Answered (observed, 2026-12-18):* in the product a project that needs a failed one is still tried. It fails with an
+   error of its own about the missing file of the other, so the list holds an error that only follows from another one,
+   and the summary counts two failed and none skipped. Should Rustide do the same? Default: no, as the operator
+   confirmed: not tried, counted as skipped (BUILD-017).
 5. Should closing the solution during a build ask first? Default: no, it cancels the build (BUILD-043).
 6. Should the level of detail of the output be choosable before there is a settings page? Default: no (BUILD-047).
+7. Should Rustide's status bar turn violet while a build runs, as the product's does (THEMEDARK-300)? Default: no, since
+   the text and the progress bar of BUILD-053 and BUILD-054 show it.

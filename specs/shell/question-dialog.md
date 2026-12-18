@@ -92,8 +92,10 @@ Each requirement names its **stage** in brackets after its id, and its source: *
 - **QUESTION-025** (stage 1) — **Enter** presses the focused button, which is the default one until the focus is moved;
   with the focus in the list it presses the default one. **Space** presses the focused button. **Esc** gives the way
   out. **Tab** and **Shift+Tab** go around the buttons and the list, if it scrolls; **Left** and **Right** go from
-  button to button. In the list, Up, Down, Page Up, Page Down, Home and End scroll (inferred for Enter, Esc and Tab,
-  decision for the rest).
+  button to button, and from the last to the first. In the list, Up, Down, Page Up, Page Down, Home and End scroll
+  (observed for the save prompt: Enter, also with the focus in the list, where the default button looks like it; Tab;
+  Left and Right with the wrap; decision for the rest). The product's Tab goes to the list even if it does not scroll,
+  and Down on a button goes there too; Rustide does not need that.
 - **QUESTION-026** (stage 1) — **A key that was already down** when the dialog opened does not answer it, and neither
   does its repeat: the key has to be released first. So holding Del or Enter in the tree cannot confirm what the first
   press asked (decision).
@@ -244,4 +246,7 @@ the UI font.
 For a session that may use the product, on our own sample solution:
 
 2. Change two files, close the solution, and look at the save prompt: does Tab go to the list, do Left and Right move
-   between the buttons, and does the dialog remember a size? Press Enter and note what happened.
+   between the buttons, and does the dialog remember a size? Press Enter and note what happened. *Answered (observed,
+   2026-12-18), except for the size, which was not tried:* Tab goes from the last button to the list and on to the first
+   button; Left and Right move between the buttons and wrap; Enter in the list saved and closed. The list shows the
+   solution, its project and the file below each other, indented by 12 px per level (QUESTION-025).

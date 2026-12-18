@@ -42,7 +42,8 @@ of its menus are in [../shell/menu-bar.md](../shell/menu-bar.md). Stages, source
   | 15 | Settings | gear | the Git pages of the options window | 7 |
 
   Between rows 11 and 12 the product has a submenu named after the hosting service of the repository. Rustide leaves it
-  out until it has such a feature (GITBASE-071).
+  out until it has such a feature (GITBASE-071). In a repository without a remote, row 2 of the product puts the
+  repository on a server instead, with three dots after its label, and rows 5 to 8 are disabled (observed).
 - **GITMENU-002** (stage 1) — **When rows are enabled:** rows 1, 3 and 15 always; row 4 while there is a usable
   repository; the others as the same command elsewhere (inferred). Rows of a later stage are red, whether or not there
   is a repository (NOTDONE-001).
@@ -64,7 +65,8 @@ Git's logo.
 
 ## Edge cases
 
-- **No solution open**: rows 4 to 14 are disabled (inferred).
+- **No solution open**: rows 4 to 14 are disabled (decision; in the product the repository of the closed solution stays
+  in use, and they work for it, observed).
 
 ## Out of scope
 
@@ -73,4 +75,5 @@ Git's logo.
 ## Open questions
 
 1. Please capture the Git menu open, with the operator's repository and, if easy, with a solution that is in no
-   repository.
+   repository. *Answered in part (observed, 2026-12-18):* the rows and icons of GITMENU-001 are right, seen in a
+   repository of our own without a remote. A solution in no repository is still open.
