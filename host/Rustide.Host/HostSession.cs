@@ -71,7 +71,16 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
                 StartRequest(request.RequestId, cancellationToken => AnswerOpenWorkspaceAsync(request, cancellationToken));
                 break;
             case ClassifyRequest request:
-                StartRequest(request.RequestId, cancellationToken => AnswerClassifyAsync(request, cancellationToken));
+                StartRequest(request.RequestId, cancellationToken => AnswerClassifyAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case CompletionRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerCompletionAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case CompletionDescriptionRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerCompletionDescriptionAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case CompletionCommitRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerCompletionCommitAsync(request, cancellationToken), readsDocuments: true);
                 break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
@@ -113,19 +122,73 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
         output.Write(new ClassifyResponse(request.RequestId, outcome));
     }
 
-    private void StartRequest(ulong requestId, Func<CancellationToken, Task> answer)
+    private async Task AnswerCompletionAsync(CompletionRequest request, CancellationToken cancellationToken)
     {
+        CompletionOutcome outcome;
+        try
+        {
+            outcome = await _workspace.CompleteAsync(request.Path, request.Version, request.Position, request.Trigger, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new CompletionOutcome.Failed(exception.Message);
+        }
+        output.Write(new CompletionResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerCompletionDescriptionAsync(CompletionDescriptionRequest request, CancellationToken cancellationToken)
+    {
+        CompletionDescriptionOutcome outcome;
+        try
+        {
+            outcome = await _workspace.DescribeCompletionAsync(request.Path, request.EntryId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new CompletionDescriptionOutcome.Failed(exception.Message);
+        }
+        output.Write(new CompletionDescriptionResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerCompletionCommitAsync(CompletionCommitRequest request, CancellationToken cancellationToken)
+    {
+        CompletionCommitOutcome outcome;
+        try
+        {
+            outcome = await _workspace.CommitCompletionAsync(request.Path, request.Version, request.EntryId, request.CommitCharacter, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new CompletionCommitOutcome.Failed(exception.Message);
+        }
+        output.Write(new CompletionCommitResponse(request.RequestId, outcome));
+    }
+
+    /// <summary>
+    /// Starts answering a request. A request that reads the open documents starts on the reading thread, so it reads them
+    /// as the messages before it left them, not as later ones change them; it yields as soon as it has read them.
+    /// </summary>
+    /// <param name="requestId">The request's identifier.</param>
+    /// <param name="answer">Answers the request.</param>
+    /// <param name="readsDocuments">Whether the request reads the open documents.</param>
+    private void StartRequest(ulong requestId, Func<CancellationToken, Task> answer, bool readsDocuments = false)
+    {
+        CancellationTokenSource cancellation = new();
         lock (_requestsLock)
         {
             if (_cancellationByRequest.ContainsKey(requestId))
             {
                 _diagnostics.WriteLine($"Ignored request {requestId}: a request with that id is still running.");
+                cancellation.Dispose();
                 return;
             }
-            CancellationTokenSource cancellation = new();
             _cancellationByRequest.Add(requestId, cancellation);
             _requestTasks.RemoveAll(task => task.IsCompleted);
-            _requestTasks.Add(Task.Run(() => RunRequestAsync(requestId, answer, cancellation)));
+        }
+        Task running = readsDocuments ? RunRequestAsync(requestId, answer, cancellation) : Task.Run(() => RunRequestAsync(requestId, answer, cancellation));
+        lock (_requestsLock)
+        {
+            _requestTasks.Add(running);
         }
     }
 

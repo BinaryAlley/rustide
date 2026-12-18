@@ -364,6 +364,9 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::EvaluateProjectsResponse(response) => response.request_id,
             MessageFromHost::OpenWorkspaceResponse(response) => response.request_id,
             MessageFromHost::ClassifyResponse(response) => response.request_id,
+            MessageFromHost::CompletionResponse(response) => response.request_id,
+            MessageFromHost::CompletionDescriptionResponse(response) => response.request_id,
+            MessageFromHost::CompletionCommitResponse(response) => response.request_id,
             MessageFromHost::HostReadyNotification(_) | MessageFromHost::ProjectEvaluatedNotification(_) => continue,
         };
         let sender = {
@@ -428,6 +431,9 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::EvaluateProjectsRequest(request) => request.request_id,
         MessageToHost::OpenWorkspaceRequest(request) => request.request_id,
         MessageToHost::ClassifyRequest(request) => request.request_id,
+        MessageToHost::CompletionRequest(request) => request.request_id,
+        MessageToHost::CompletionDescriptionRequest(request) => request.request_id,
+        MessageToHost::CompletionCommitRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)

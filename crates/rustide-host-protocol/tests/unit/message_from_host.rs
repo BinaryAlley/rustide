@@ -1,8 +1,9 @@
 //! Unit tests for [`MessageFromHost`].
 
 use crate::{
-    ClassifiedRange, ClassifyOutcome, ClassifyResponse, EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, MessageFromHost,
-    OpenWorkspaceResponse, RequestId, Utf16Offset,
+    ClassifiedRange, ClassifyOutcome, ClassifyResponse, CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome,
+    CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionResponse, DescriptionPart, DocumentChange,
+    EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, MessageFromHost, OpenWorkspaceResponse, RequestId, Utf16Offset,
 };
 
 #[test]
@@ -78,6 +79,91 @@ fn deserialize_when_given_each_serialized_answer_should_return_the_same_message(
             completion: EvaluationCompletion::Failed { message: "é".to_owned() },
         }),
         MessageFromHost::ClassifyResponse(ClassifyResponse { request_id: RequestId::new(2), outcome: ClassifyOutcome::Failed { message: "m".to_owned() } }),
+    ];
+
+    for message in messages {
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Act
+        let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        assert_eq!(round_tripped, message);
+    }
+}
+
+#[test]
+fn serialize_when_message_answers_a_completion_request_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let cases = [
+        (
+            MessageFromHost::CompletionResponse(CompletionResponse { request_id: RequestId::new(4), outcome: CompletionOutcome::Cancelled }),
+            r#"{"type":"completionResponse","body":{"requestId":4,"outcome":{"kind":"cancelled"}}}"#,
+        ),
+        (
+            MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+                request_id: RequestId::new(5),
+                outcome: CompletionDescriptionOutcome::Described {
+                    parts: vec![DescriptionPart { text: "void".to_owned(), classification: Some("keyword".to_owned()) }],
+                },
+            }),
+            r#"{"type":"completionDescriptionResponse","body":{"requestId":5,"outcome":{"kind":"described","parts":[{"text":"void","classification":"keyword"}]}}}"#,
+        ),
+        (
+            MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+                request_id: RequestId::new(6),
+                outcome: CompletionCommitOutcome::Failed { message: "m".to_owned() },
+            }),
+            r#"{"type":"completionCommitResponse","body":{"requestId":6,"outcome":{"kind":"failed","message":"m"}}}"#,
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+    }
+}
+
+#[test]
+fn deserialize_when_given_each_serialized_completion_answer_should_return_the_same_message() {
+    // Arrange
+    let entry = CompletionEntry {
+        id: 3,
+        display_text: "é𝄞".to_owned(),
+        display_suffix: String::new(),
+        secondary_text: String::new(),
+        filter_text: "é𝄞".to_owned(),
+        sort_text: "é𝄞".to_owned(),
+        kind: CompletionEntryKind::LocalOrParameter,
+        accessibility: EntryAccessibility::Public,
+        is_from_unimported_namespace: false,
+        is_preselected: false,
+        insertion_text: Some("é𝄞".to_owned()),
+    };
+    let messages = [
+        MessageFromHost::CompletionResponse(CompletionResponse {
+            request_id: RequestId::new(4),
+            outcome: CompletionOutcome::Completed {
+                start: Utf16Offset::new(1),
+                end: Utf16Offset::new(4),
+                entries: vec![entry],
+                is_suggestion_mode_required: true,
+            },
+        }),
+        MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+            request_id: RequestId::new(5),
+            outcome: CompletionDescriptionOutcome::Cancelled,
+        }),
+        MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+            request_id: RequestId::new(6),
+            outcome: CompletionCommitOutcome::Committed {
+                edits: vec![DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(2), text: "𝄞".to_owned() }],
+                caret: None,
+            },
+        }),
     ];
 
     for message in messages {

@@ -1,8 +1,8 @@
 //! The [`MessageToHost`] type.
 
 use crate::{
-    CancelRequestNotification, ClassifyRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
-    OpenWorkspaceRequest, WorkspaceClosedNotification,
+    CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest, CompletionRequest, DocumentChangedNotification,
+    DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, OpenWorkspaceRequest, WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -25,6 +25,12 @@ pub enum MessageToHost {
     WorkspaceClosedNotification(WorkspaceClosedNotification),
     /// See [`ClassifyRequest`].
     ClassifyRequest(ClassifyRequest),
+    /// See [`CompletionRequest`].
+    CompletionRequest(CompletionRequest),
+    /// See [`CompletionDescriptionRequest`].
+    CompletionDescriptionRequest(CompletionDescriptionRequest),
+    /// See [`CompletionCommitRequest`].
+    CompletionCommitRequest(CompletionCommitRequest),
 }
 
 #[cfg(test)]

@@ -9,21 +9,20 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    LanguageDocument, LanguageServiceError, SemanticClassification,
-    fixtures::fake_language_service::{FakeClassifyCall, FakeLanguageServiceShared},
+    CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, SemanticClassification,
+    fixtures::fake_language_service::{FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeLanguageServiceShared},
 };
 
 /// The [`LanguageDocument`] a [`crate::fixtures::FakeLanguageService`] opens: it records what it is given, answers
-/// as its classifier was told to, and marks itself closed when dropped.
+/// as its service was told to, and marks itself closed when dropped.
 #[derive(Debug)]
 pub struct FakeLanguageDocument {
-    /// The answers and the records, shared with the classifier that opened it.
+    /// The answers and the records, shared with the service that opened it.
     shared: Arc<Mutex<FakeLanguageServiceShared>>,
-    /// The number of this document among those its classifier opened.
+    /// The number of this document among those its service opened.
     document: usize,
 }
 
@@ -51,44 +50,71 @@ impl LanguageDocument for FakeLanguageDocument {
 
     fn classify(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>) -> SemanticClassification {
         let mut shared = self.shared.lock();
-        let answer = (!shared.should_hold_answers).then(|| Ok(shared.words_in(snapshot, range.clone())));
-        let call = shared.calls.len();
-        shared.calls.push(FakeClassifyCall {
-            document: self.document,
-            snapshot: snapshot.clone(),
-            range,
-            answer,
-            waker: None,
-            is_delivered: false,
-            is_dropped: false,
-        });
-        Box::pin(FakeSemanticAnswer { shared: Arc::clone(&self.shared), call })
+        let answer = (!shared.is_held(FakeCallKind::Classify)).then(|| Ok(shared.words_in(snapshot, range.clone())));
+        let call = shared.classify_calls.len();
+        shared.classify_calls.push(FakeCall::new(self.document, FakeClassifyRequest { snapshot: snapshot.clone(), range }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::classify_calls_mut, call })
+    }
+
+    fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Complete)).then(|| shared.offered_list(snapshot, caret));
+        if let Some(Some(list)) = &answer {
+            shared.remember_list(self.document, list);
+        }
+        let call = shared.completion_calls.len();
+        let request = FakeCompleteRequest { snapshot: snapshot.clone(), caret, trigger };
+        shared.completion_calls.push(FakeCall::new(self.document, request, answer.map(Ok)));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::completion_calls_mut, call })
+    }
+
+    fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Describe)).then(|| shared.description_of(self.document, item));
+        let call = shared.description_calls.len();
+        shared.description_calls.push(FakeCall::new(self.document, item, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::description_calls_mut, call })
+    }
+
+    fn commit_completion(&mut self, snapshot: &TextSnapshot, item: CompletionItemId, commit_character: Option<char>) -> PendingCommit {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Commit)).then(|| shared.commit_of(self.document, snapshot, item));
+        let call = shared.commit_calls.len();
+        let request = FakeCommitRequest { snapshot: snapshot.clone(), item, commit_character };
+        shared.commit_calls.push(FakeCall::new(self.document, request, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::commit_calls_mut, call })
     }
 }
 
-/// The future of one classify call of a [`FakeLanguageDocument`]: ready once the call has an answer, and recording
+/// Returns the calls of one kind of a [`FakeLanguageServiceShared`].
+type CallsOfOneKind<Request, Answer> = fn(&mut FakeLanguageServiceShared) -> &mut Vec<FakeCall<Request, Answer>>;
+
+/// The future of one call of a [`FakeLanguageDocument`], of any kind: ready once the call has an answer, and recording
 /// whether it gave it or was dropped.
-struct FakeSemanticAnswer {
+struct FakeAnswer<Request, Answer> {
     /// The records, where the call's answer arrives.
     shared: Arc<Mutex<FakeLanguageServiceShared>>,
-    /// The number of the call.
+    /// Finds the calls of the call's kind in the records.
+    calls: CallsOfOneKind<Request, Answer>,
+    /// The number of the call among those of its kind.
     call: usize,
 }
 
-impl Drop for FakeSemanticAnswer {
+impl<Request, Answer> Drop for FakeAnswer<Request, Answer> {
     fn drop(&mut self) {
-        if let Some(found) = self.shared.lock().calls.get_mut(self.call) {
+        let mut shared = self.shared.lock();
+        if let Some(found) = (self.calls)(&mut shared).get_mut(self.call) {
             found.is_dropped = true;
         }
     }
 }
 
-impl Future for FakeSemanticAnswer {
-    type Output = Result<ClassificationUpdate, LanguageServiceError>;
+impl<Request, Answer> Future for FakeAnswer<Request, Answer> {
+    type Output = Result<Answer, LanguageServiceError>;
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
         let mut shared = self.shared.lock();
-        let Some(found) = shared.calls.get_mut(self.call) else {
+        let Some(found) = (self.calls)(&mut shared).get_mut(self.call) else {
             return Poll::Ready(Err(LanguageServiceError::Outdated));
         };
         if let Some(answer) = found.answer.take() {

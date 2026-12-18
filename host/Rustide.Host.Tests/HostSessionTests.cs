@@ -17,7 +17,7 @@ public sealed class HostSessionTests
         await new HostSession(new StringReader(""), output.Writer, TextWriter.Null).RunAsync();
 
         // Assert
-        Assert.Equal(["""{"type":"hostReadyNotification","body":{"protocolVersion":2}}"""], output.Lines);
+        Assert.Equal(["""{"type":"hostReadyNotification","body":{"protocolVersion":3}}"""], output.Lines);
     }
 
     [Fact]
@@ -319,9 +319,190 @@ public sealed class HostSessionTests
         Assert.Equal("type.class", ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(response.Outcome), SampleCode.ShelfAndUse, "Shelf s;", "Shelf"));
     }
 
+    [Fact]
+    public async Task RunAsync_WhenACompletionListIsAskedFor_ShouldAnswerWithTheListForTheSameRequest()
+    {
+        // Arrange: in a loose file, the names it declares are offered.
+        const string Text = "class Shelf;\nclass Use { void Fill() { S } }\n";
+        uint position = (uint)Text.IndexOf("S }", StringComparison.Ordinal) + 1;
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, Text),
+            CompletionLine(16, SampleCode.LoosePath, 1, position, new { kind = "typed", character = "S" }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        Assert.Equal(["hostReadyNotification", "completionResponse"], output.MessageTypes);
+        CompletionResponse response = Assert.Single(output.CompletionResponses);
+        Assert.Equal(16UL, response.RequestId);
+        CompletionOutcome.Completed completed = Assert.IsType<CompletionOutcome.Completed>(response.Outcome);
+        Assert.Contains(completed.Entries, entry => entry.DisplayText == "Shelf" && entry.Kind == "class");
+        Assert.Equal(position - 1, completed.Start);
+        Assert.Equal(position, completed.End);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenACompletionListIsAskedForAClosedDocument_ShouldAnswerCancelled()
+    {
+        // Arrange
+        string[] lines = [CompletionLine(17, SampleCode.LoosePath, 1, 0, new { kind = "invoked" })];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        Assert.Equal(new CompletionResponse(17, new CompletionOutcome.Cancelled()), Assert.Single(output.CompletionResponses));
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenTheCompletionPositionIsAfterTheText_ShouldAnswerFailed()
+    {
+        // Arrange
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse),
+            CompletionLine(18, SampleCode.LoosePath, 1, 1_000, new { kind = "invoked" }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        CompletionResponse response = Assert.Single(output.CompletionResponses);
+        Assert.Equal(18UL, response.RequestId);
+        Assert.IsType<CompletionOutcome.Failed>(response.Outcome);
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenAnEntryIsDescribedBeforeAnyList_ShouldAnswerCancelledForTheSameRequest()
+    {
+        // Arrange
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse),
+            JsonSerializer.Serialize(new { type = "completionDescriptionRequest", body = new { requestId = 19UL, path = SampleCode.LoosePath, entryId = 1u } }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        Assert.Equal(["hostReadyNotification", "completionDescriptionResponse"], output.MessageTypes);
+        Assert.Equal(new CompletionDescriptionResponse(19, new CompletionDescriptionOutcome.Cancelled()), Assert.Single(output.CompletionDescriptionResponses));
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenAnEntryIsCommittedBeforeAnyList_ShouldAnswerCancelledForTheSameRequest()
+    {
+        // Arrange
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse),
+            JsonSerializer.Serialize(new
+            {
+                type = "completionCommitRequest",
+                body = new { requestId = 20UL, path = SampleCode.LoosePath, version = 1UL, entryId = 1u, commitCharacter = "(" },
+            }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        Assert.Equal(["hostReadyNotification", "completionCommitResponse"], output.MessageTypes);
+        Assert.Equal(new CompletionCommitResponse(20, new CompletionCommitOutcome.Cancelled()), Assert.Single(output.CompletionCommitResponses));
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenAPendingCompletionIsCancelled_ShouldAnswerItOnceWithoutFailing()
+    {
+        // Arrange: a large document, so the request is very likely still running when its cancellation arrives. If it
+        // has finished by then, it was rightly answered with its list.
+        string text = SampleCode.Orchard + string.Concat(Enumerable.Range(0, 2_000).Select(index => $"public class Extra{index} {{ private Shelf _shelf{index}; }}\n"));
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, text),
+            CompletionLine(21, SampleCode.LoosePath, 1, (uint)text.Length, new { kind = "invoked" }),
+            """{"type":"cancelRequestNotification","body":{"requestId":21}}""",
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        CompletionResponse response = Assert.Single(output.CompletionResponses);
+        Assert.Equal(21UL, response.RequestId);
+        Assert.True(
+            response.Outcome is CompletionOutcome.Cancelled or CompletionOutcome.Completed,
+            $"a cancelled request should be answered as cancelled, or completed if it had finished, not {response.Outcome}");
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenTheDocumentChangesRightAfterACompletionRequest_ShouldAnswerForTheVersionAsked()
+    {
+        // Arrange: the change is read before the request's work starts, as when a letter is typed right after another.
+        const string Text = "class Shelf;\nclass Use { void Fill() { S } }\n";
+        uint position = (uint)Text.IndexOf("S }", StringComparison.Ordinal) + 1;
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, Text),
+            CompletionLine(30, SampleCode.LoosePath, 1, position, new { kind = "typed", character = "S" }),
+            JsonSerializer.Serialize(new
+            {
+                type = "documentChangedNotification",
+                body = new { path = SampleCode.LoosePath, version = 2UL, changes = new[] { new { start = position, end = position, text = "h" } } },
+            }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        CompletionResponse response = Assert.Single(output.CompletionResponses);
+        CompletionOutcome.Completed completed = Assert.IsType<CompletionOutcome.Completed>(response.Outcome);
+        Assert.Contains(completed.Entries, entry => entry.DisplayText == "Shelf");
+    }
+
+    [Fact]
+    public async Task RunAsync_WhenTheDocumentChangesRightAfterAClassifyRequest_ShouldClassifyTheVersionAsked()
+    {
+        // Arrange
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse),
+            ClassifyLine(31, SampleCode.LoosePath, 1, 0, (uint)SampleCode.ShelfAndUse.Length),
+            JsonSerializer.Serialize(new
+            {
+                type = "documentChangedNotification",
+                body = new { path = SampleCode.LoosePath, version = 2UL, changes = new[] { new { start = 0u, end = 0u, text = "// note\n" } } },
+            }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        ClassifyResponse response = Assert.Single(output.ClassifyResponses);
+        Assert.Equal("type.class", ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(response.Outcome), SampleCode.ShelfAndUse, "Shelf s;", "Shelf"));
+    }
+
     private static string DocumentOpenedLine(string path, ulong version, string text) =>
         JsonSerializer.Serialize(new { type = "documentOpenedNotification", body = new { path, version, text } });
 
     private static string ClassifyLine(ulong requestId, string path, ulong version, uint start, uint end) =>
         JsonSerializer.Serialize(new { type = "classifyRequest", body = new { requestId, path, version, start, end } });
+
+    private static string CompletionLine(ulong requestId, string path, ulong version, uint position, object trigger) =>
+        JsonSerializer.Serialize(new { type = "completionRequest", body = new { requestId, path, version, position, trigger } });
 }

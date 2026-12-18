@@ -6,10 +6,16 @@ use std::{
 };
 
 use rustide_host_protocol::{
-    CancelRequestNotification, ClassifiedRange, ClassifyOutcome, ClassifyRequest, ClassifyResponse, DocumentChange, DocumentChangedNotification,
-    DocumentClosedNotification, DocumentOpenedNotification, MessageFromHost, MessageToHost, Utf16Offset,
+    CancelRequestNotification, ClassifiedRange, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest,
+    CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
+    CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, DescriptionPart as ProtocolDescriptionPart,
+    DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EntryAccessibility, MessageFromHost, MessageToHost,
+    Utf16Offset,
 };
-use rustide_language::{LanguageService, LanguageServiceError};
+use rustide_language::{
+    Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
+    DescriptionPart, LanguageService, LanguageServiceError,
+};
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
 use rustide_workspace::fixtures::FakeLanguageHost;
@@ -527,6 +533,962 @@ fn classify_when_answer_is_dropped_before_it_arrives_should_cancel_the_request()
 
     // Act
     drop(classification);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+#[test]
+fn complete_when_called_should_send_one_request_for_the_path_version_utf16_caret_and_trigger() {
+    // Arrange
+    let path = env::temp_dir().join("Shelf.cs");
+    let cases = [
+        ("an ASCII text", "shelf.", 6, CompletionTrigger::Typed('.'), 6, ProtocolCompletionTrigger::Typed { character: '.' }),
+        ("a two-byte character before the caret", "é.", 3, CompletionTrigger::Typed('.'), 2, ProtocolCompletionTrigger::Typed { character: '.' }),
+        ("a four-byte character before the caret", "// é𝄞\ns.", 12, CompletionTrigger::Typed('.'), 9, ProtocolCompletionTrigger::Typed { character: '.' }),
+        ("a caret before more text", "𝄞a.b", 6, CompletionTrigger::Typed('.'), 4, ProtocolCompletionTrigger::Typed { character: '.' }),
+        (
+            "a typed character outside the basic multilingual plane",
+            "a𝄞",
+            5,
+            CompletionTrigger::Typed('𝄞'),
+            3,
+            ProtocolCompletionTrigger::Typed { character: '𝄞' },
+        ),
+        ("an invoked list", "// 𝄞\nsh", 10, CompletionTrigger::Invoked, 8, ProtocolCompletionTrigger::Invoked),
+        ("an empty text", "", 0, CompletionTrigger::Invoked, 0, ProtocolCompletionTrigger::Invoked),
+    ];
+
+    for (case, text, caret, trigger, expected_position, expected_trigger) in cases {
+        let fake_host = FakeLanguageHost::default();
+        let service = CSharpLanguageService::new(fake_host.client());
+        let snapshot = TextSnapshot::new(text, TextVersion::new(7));
+        let mut document = service.open_document(&path, &snapshot);
+        let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+        host.send_ready().expect("the client reads the host's messages");
+
+        // Act
+        let mut completion = document.complete(&snapshot, ByteOffset::new(caret), trigger);
+
+        // Assert
+        assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "case: {case}: the host has not answered yet");
+        let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+            panic!("case: {case}: the document asks the host for the list");
+        };
+        assert_eq!(
+            request,
+            CompletionRequest {
+                request_id: request.request_id,
+                path: path.to_string_lossy().into_owned(),
+                version: 7,
+                position: Utf16Offset::new(expected_position),
+                trigger: expected_trigger,
+            },
+            "case: {case}"
+        );
+        // A later request marks the end of what the completion sent.
+        let _classification = document.classify(&snapshot, ByteOffset::new(0)..ByteOffset::new(0));
+        host.receive_until(|message| matches!(message, MessageToHost::ClassifyRequest(_))).expect("the document asks the host to classify");
+        let request_count = host.received().iter().filter(|message| matches!(message, MessageToHost::CompletionRequest(_))).count();
+        assert_eq!(request_count, 1, "case: {case}");
+    }
+}
+
+#[test]
+fn complete_when_called_after_an_update_should_ask_about_the_updated_version() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf", TextVersion::new(1)));
+    let updated = TextSnapshot::new("shelf.", TextVersion::new(2));
+    document.update(&updated, Some(TextChange { start: ByteOffset::new(5), old_end: ByteOffset::new(5), new_end: ByteOffset::new(6) }));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let mut completion = document.complete(&updated, updated.length(), CompletionTrigger::Typed('.'));
+
+    // Assert
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_)));
+    assert!(
+        matches!(&message, Some(MessageToHost::CompletionRequest(CompletionRequest { version: 2, position, .. })) if *position == Utf16Offset::new(6)),
+        "received: {message:?}"
+    );
+}
+
+/// Covers COMPLETION-065.
+#[test]
+fn complete_when_host_completes_should_return_the_list_of_that_version_with_its_span_in_bytes() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("// é𝄞\nshelf.Wa", TextVersion::new(6));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('a'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let entries = vec![CompletionEntry {
+        id: 7,
+        display_text: "Water".to_owned(),
+        display_suffix: String::new(),
+        secondary_text: String::new(),
+        filter_text: "Water".to_owned(),
+        sort_text: "Water".to_owned(),
+        kind: CompletionEntryKind::Method,
+        accessibility: EntryAccessibility::Public,
+        is_from_unimported_namespace: false,
+        is_preselected: false,
+        insertion_text: Some("Water".to_owned()),
+    }];
+    let outcome = CompletionOutcome::Completed { start: Utf16Offset::new(13), end: Utf16Offset::new(15), entries, is_suggestion_mode_required: false };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    let list = result.expect("the list arrives").expect("the host completed").expect("the host offered an entry");
+    assert_eq!(list.version, TextVersion::new(6));
+    assert_eq!(list.span, ByteOffset::new(16)..ByteOffset::new(18));
+    assert!(!list.is_suggestion_mode_required, "list: {list:?}");
+    assert_eq!(list.items.iter().map(|item| item.id).collect::<Vec<_>>(), [CompletionItemId::new(7)]);
+}
+
+/// Covers COMPLETION-020, COMPLETION-025 and COMPLETION-065.
+#[test]
+fn complete_when_entry_has_insertion_text_should_carry_every_field_over_and_insert_that_text() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("shelf.Wa", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('a'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let entries = vec![CompletionEntry {
+        id: 7,
+        display_text: "Water".to_owned(),
+        display_suffix: String::new(),
+        secondary_text: String::new(),
+        filter_text: "Water".to_owned(),
+        sort_text: "0Water".to_owned(),
+        kind: CompletionEntryKind::Method,
+        accessibility: EntryAccessibility::Private,
+        is_from_unimported_namespace: false,
+        is_preselected: true,
+        insertion_text: Some("Water".to_owned()),
+    }];
+    let outcome = CompletionOutcome::Completed { start: Utf16Offset::new(6), end: Utf16Offset::new(8), entries, is_suggestion_mode_required: false };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    let list = result.expect("the list arrives").expect("the host completed").expect("the host offered an entry");
+    assert_eq!(
+        list.items,
+        [CompletionItem {
+            id: CompletionItemId::new(7),
+            display_text: "Water".to_owned(),
+            display_suffix: String::new(),
+            secondary_text: String::new(),
+            filter_text: "Water".to_owned(),
+            sort_text: "0Water".to_owned(),
+            kind: CompletionItemKind::Method,
+            accessibility: Accessibility::Private,
+            is_from_unimported_namespace: false,
+            is_preselected: true,
+            insertion: CompletionInsertion::Text("Water".to_owned()),
+        }]
+    );
+}
+
+/// Covers COMPLETION-022 and COMPLETION-023.
+#[test]
+fn complete_when_entry_has_no_insertion_text_should_carry_every_field_over_as_a_complex_insertion() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("var q = new Pr", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('r'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let entries = vec![CompletionEntry {
+        id: 8,
+        display_text: "PriorityQueue".to_owned(),
+        display_suffix: "<>".to_owned(),
+        secondary_text: "System.Collections.Generic".to_owned(),
+        filter_text: "PriorityQueue".to_owned(),
+        sort_text: "~PriorityQueue".to_owned(),
+        kind: CompletionEntryKind::Class,
+        accessibility: EntryAccessibility::Internal,
+        is_from_unimported_namespace: true,
+        is_preselected: false,
+        insertion_text: None,
+    }];
+    let outcome = CompletionOutcome::Completed { start: Utf16Offset::new(12), end: Utf16Offset::new(14), entries, is_suggestion_mode_required: false };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    let list = result.expect("the list arrives").expect("the host completed").expect("the host offered an entry");
+    assert_eq!(
+        list.items,
+        [CompletionItem {
+            id: CompletionItemId::new(8),
+            display_text: "PriorityQueue".to_owned(),
+            display_suffix: "<>".to_owned(),
+            secondary_text: "System.Collections.Generic".to_owned(),
+            filter_text: "PriorityQueue".to_owned(),
+            sort_text: "~PriorityQueue".to_owned(),
+            kind: CompletionItemKind::Class,
+            accessibility: Accessibility::Internal,
+            is_from_unimported_namespace: true,
+            is_preselected: false,
+            insertion: CompletionInsertion::Complex,
+        }]
+    );
+}
+
+/// Covers COMPLETION-120.
+#[test]
+fn complete_when_entries_have_every_kind_should_map_each_kind_one_to_one() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("x", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let kinds = [
+        (CompletionEntryKind::Namespace, CompletionItemKind::Namespace),
+        (CompletionEntryKind::Class, CompletionItemKind::Class),
+        (CompletionEntryKind::Structure, CompletionItemKind::Structure),
+        (CompletionEntryKind::Interface, CompletionItemKind::Interface),
+        (CompletionEntryKind::Enum, CompletionItemKind::Enum),
+        (CompletionEntryKind::Delegate, CompletionItemKind::Delegate),
+        (CompletionEntryKind::Constant, CompletionItemKind::Constant),
+        (CompletionEntryKind::Field, CompletionItemKind::Field),
+        (CompletionEntryKind::Event, CompletionItemKind::Event),
+        (CompletionEntryKind::Property, CompletionItemKind::Property),
+        (CompletionEntryKind::Method, CompletionItemKind::Method),
+        (CompletionEntryKind::ExtensionMethod, CompletionItemKind::ExtensionMethod),
+        (CompletionEntryKind::LocalOrParameter, CompletionItemKind::LocalOrParameter),
+        (CompletionEntryKind::Keyword, CompletionItemKind::Keyword),
+        (CompletionEntryKind::Snippet, CompletionItemKind::Snippet),
+        (CompletionEntryKind::EnumMember, CompletionItemKind::EnumMember),
+        (CompletionEntryKind::Other, CompletionItemKind::Other),
+    ];
+    let entries = (0_u32..)
+        .zip(&kinds)
+        .map(|(id, (entry_kind, _))| CompletionEntry {
+            id,
+            display_text: format!("Name{id}"),
+            display_suffix: String::new(),
+            secondary_text: String::new(),
+            filter_text: format!("Name{id}"),
+            sort_text: format!("Name{id}"),
+            kind: *entry_kind,
+            accessibility: EntryAccessibility::Public,
+            is_from_unimported_namespace: false,
+            is_preselected: false,
+            insertion_text: Some(format!("Name{id}")),
+        })
+        .collect();
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Invoked);
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let outcome = CompletionOutcome::Completed { start: Utf16Offset::new(0), end: Utf16Offset::new(1), entries, is_suggestion_mode_required: false };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    let list = result.expect("the list arrives").expect("the host completed").expect("the host offered entries");
+    let mut mapped: Vec<_> = list.items.iter().map(|item| (item.id.get(), item.kind)).collect();
+    mapped.sort_by_key(|(id, _)| *id);
+    assert_eq!(mapped, (0_u32..).zip(kinds.map(|(_, item_kind)| item_kind)).collect::<Vec<_>>());
+}
+
+/// Covers COMPLETION-121.
+#[test]
+fn complete_when_entries_have_every_accessibility_should_map_each_accessibility_one_to_one() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("x", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let accessibilities = [
+        (EntryAccessibility::Public, Accessibility::Public),
+        (EntryAccessibility::Protected, Accessibility::Protected),
+        (EntryAccessibility::Internal, Accessibility::Internal),
+        (EntryAccessibility::Private, Accessibility::Private),
+    ];
+    let entries = (0_u32..)
+        .zip(&accessibilities)
+        .map(|(id, (entry_accessibility, _))| CompletionEntry {
+            id,
+            display_text: format!("Name{id}"),
+            display_suffix: String::new(),
+            secondary_text: String::new(),
+            filter_text: format!("Name{id}"),
+            sort_text: format!("Name{id}"),
+            kind: CompletionEntryKind::Field,
+            accessibility: *entry_accessibility,
+            is_from_unimported_namespace: false,
+            is_preselected: false,
+            insertion_text: Some(format!("Name{id}")),
+        })
+        .collect();
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Invoked);
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let outcome = CompletionOutcome::Completed { start: Utf16Offset::new(0), end: Utf16Offset::new(1), entries, is_suggestion_mode_required: false };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    let list = result.expect("the list arrives").expect("the host completed").expect("the host offered entries");
+    let mut mapped: Vec<_> = list.items.iter().map(|item| (item.id.get(), item.accessibility)).collect();
+    mapped.sort_by_key(|(id, _)| *id);
+    assert_eq!(mapped, (0_u32..).zip(accessibilities.map(|(_, item_accessibility)| item_accessibility)).collect::<Vec<_>>());
+}
+
+/// Covers COMPLETION-009.
+#[test]
+fn complete_when_host_requires_suggestion_mode_should_keep_it() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("Plot p", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('p'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let entries = vec![CompletionEntry {
+        id: 1,
+        display_text: "plot1".to_owned(),
+        display_suffix: String::new(),
+        secondary_text: String::new(),
+        filter_text: "plot1".to_owned(),
+        sort_text: "plot1".to_owned(),
+        kind: CompletionEntryKind::LocalOrParameter,
+        accessibility: EntryAccessibility::Public,
+        is_from_unimported_namespace: false,
+        is_preselected: false,
+        insertion_text: Some("plot1".to_owned()),
+    }];
+    let outcome = CompletionOutcome::Completed { start: Utf16Offset::new(5), end: Utf16Offset::new(6), entries, is_suggestion_mode_required: true };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    let list = result.expect("the list arrives").expect("the host completed").expect("the host offered an entry");
+    assert!(list.is_suggestion_mode_required, "list: {list:?}");
+}
+
+/// Covers COMPLETION-008.
+#[test]
+fn complete_when_host_offers_no_entries_should_return_none() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("// a comment", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('t'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    let outcome =
+        CompletionOutcome::Completed { start: Utf16Offset::new(5), end: Utf16Offset::new(12), entries: Vec::new(), is_suggestion_mode_required: false };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    assert_eq!(result, Some(Ok(None)));
+}
+
+#[test]
+fn complete_when_host_cancels_should_return_outdated() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("shelf.", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('.'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse { request_id: request.request_id, outcome: CompletionOutcome::Cancelled }))
+        .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    assert_eq!(result, Some(Err(LanguageServiceError::Outdated)));
+}
+
+#[test]
+fn complete_when_host_fails_should_return_failed_with_its_message() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("shelf.", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('.'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+    host.send(&MessageFromHost::CompletionResponse(CompletionResponse {
+        request_id: request.request_id,
+        outcome: CompletionOutcome::Failed { message: "no compilation for é".to_owned() },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    assert_eq!(result, Some(Err(LanguageServiceError::Failed { message: "no compilation for é".to_owned() })));
+}
+
+#[test]
+fn complete_when_host_stops_before_answering_should_return_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("shelf.", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('.'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))).expect("the document asks the host for the list");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(completion);
+
+    // Assert
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
+}
+
+#[test]
+fn complete_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("shelf.", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut completion = document.complete(&snapshot, snapshot.length(), CompletionTrigger::Typed('.'));
+    assert!(completion.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionRequest(_))) else {
+        panic!("the document asks the host for the list");
+    };
+
+    // Act
+    drop(completion);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+#[test]
+fn describe_completion_when_called_should_send_the_entry_id_for_the_documents_path() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+
+    // Assert
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionDescriptionRequest(request)) =
+        host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_)))
+    else {
+        panic!("the document asks the host for the description");
+    };
+    assert_eq!(request, CompletionDescriptionRequest { request_id: request.request_id, path: path.to_string_lossy().into_owned(), entry_id: 12 });
+}
+
+/// Covers COMPLETION-143.
+#[test]
+fn describe_completion_when_host_describes_should_return_the_parts_with_their_classifications() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionDescriptionRequest(request)) =
+        host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_)))
+    else {
+        panic!("the document asks the host for the description");
+    };
+    let parts = vec![
+        ProtocolDescriptionPart { text: "void".to_owned(), classification: Some("keyword".to_owned()) },
+        ProtocolDescriptionPart { text: " ".to_owned(), classification: None },
+        ProtocolDescriptionPart { text: "Plot".to_owned(), classification: Some("type.class".to_owned()) },
+        ProtocolDescriptionPart { text: ".".to_owned(), classification: Some("punctuation".to_owned()) },
+        ProtocolDescriptionPart { text: "Water".to_owned(), classification: Some("method".to_owned()) },
+        ProtocolDescriptionPart { text: "()".to_owned(), classification: Some("punctuation".to_owned()) },
+        ProtocolDescriptionPart { text: " (+ 2 overloads)\nWaters the plot é𝄞.".to_owned(), classification: None },
+    ];
+    host.send(&MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+        request_id: request.request_id,
+        outcome: CompletionDescriptionOutcome::Described { parts },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(description);
+
+    // Assert
+    assert_eq!(
+        result,
+        Some(Ok(CompletionDescription {
+            parts: vec![
+                DescriptionPart { text: "void".to_owned(), classification: Some(Classification::KEYWORD) },
+                DescriptionPart { text: " ".to_owned(), classification: None },
+                DescriptionPart { text: "Plot".to_owned(), classification: Some(Classification::TYPE_CLASS) },
+                DescriptionPart { text: ".".to_owned(), classification: Some(Classification::PUNCTUATION) },
+                DescriptionPart { text: "Water".to_owned(), classification: Some(Classification::METHOD) },
+                DescriptionPart { text: "()".to_owned(), classification: Some(Classification::PUNCTUATION) },
+                DescriptionPart { text: " (+ 2 overloads)\nWaters the plot é𝄞.".to_owned(), classification: None },
+            ],
+        }))
+    );
+}
+
+/// Covers COMPLETION-143.
+#[test]
+fn describe_completion_when_a_classification_name_is_unknown_should_keep_its_text_as_plain_text() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionDescriptionRequest(request)) =
+        host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_)))
+    else {
+        panic!("the document asks the host for the description");
+    };
+    let parts = vec![
+        ProtocolDescriptionPart { text: "void".to_owned(), classification: Some("keyword".to_owned()) },
+        ProtocolDescriptionPart { text: "Water".to_owned(), classification: Some("no.such.kind".to_owned()) },
+    ];
+    host.send(&MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+        request_id: request.request_id,
+        outcome: CompletionDescriptionOutcome::Described { parts },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(description);
+
+    // Assert
+    assert_eq!(
+        result,
+        Some(Ok(CompletionDescription {
+            parts: vec![
+                DescriptionPart { text: "void".to_owned(), classification: Some(Classification::KEYWORD) },
+                DescriptionPart { text: "Water".to_owned(), classification: None },
+            ],
+        }))
+    );
+}
+
+#[test]
+fn describe_completion_when_host_cancels_should_return_outdated() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionDescriptionRequest(request)) =
+        host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_)))
+    else {
+        panic!("the document asks the host for the description");
+    };
+    host.send(&MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+        request_id: request.request_id,
+        outcome: CompletionDescriptionOutcome::Cancelled,
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(description);
+
+    // Assert
+    assert_eq!(result, Some(Err(LanguageServiceError::Outdated)));
+}
+
+#[test]
+fn describe_completion_when_host_fails_should_return_failed_with_its_message() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionDescriptionRequest(request)) =
+        host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_)))
+    else {
+        panic!("the document asks the host for the description");
+    };
+    host.send(&MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+        request_id: request.request_id,
+        outcome: CompletionDescriptionOutcome::Failed { message: "no symbol for é".to_owned() },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(description);
+
+    // Assert
+    assert_eq!(result, Some(Err(LanguageServiceError::Failed { message: "no symbol for é".to_owned() })));
+}
+
+#[test]
+fn describe_completion_when_host_stops_before_answering_should_return_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_))).expect("the document asks the host for the description");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(description);
+
+    // Assert
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
+}
+
+#[test]
+fn describe_completion_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let mut document = service.open_document(&path, &TextSnapshot::new("shelf.Wa", TextVersion::new(1)));
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut description = document.describe_completion(CompletionItemId::new(12));
+    assert!(description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionDescriptionRequest(request)) =
+        host.receive_until(|message| matches!(message, MessageToHost::CompletionDescriptionRequest(_)))
+    else {
+        panic!("the document asks the host for the description");
+    };
+
+    // Act
+    drop(description);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+#[test]
+fn commit_completion_when_called_should_send_the_version_entry_id_and_commit_character() {
+    // Arrange
+    let path = env::temp_dir().join("Shelf.cs");
+    let cases =
+        [("a typed commit character", Some('.')), ("a commit character outside the basic multilingual plane", Some('𝄞')), ("no commit character", None)];
+
+    for (case, commit_character) in cases {
+        let fake_host = FakeLanguageHost::default();
+        let service = CSharpLanguageService::new(fake_host.client());
+        let snapshot = TextSnapshot::new("var b = new SB", TextVersion::new(9));
+        let mut document = service.open_document(&path, &snapshot);
+        let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+        host.send_ready().expect("the client reads the host's messages");
+
+        // Act
+        let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), commit_character);
+
+        // Assert
+        assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "case: {case}: the host has not answered yet");
+        let Some(MessageToHost::CompletionCommitRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_)))
+        else {
+            panic!("case: {case}: the document asks the host for the edits");
+        };
+        assert_eq!(
+            request,
+            CompletionCommitRequest { request_id: request.request_id, path: path.to_string_lossy().into_owned(), version: 9, entry_id: 12, commit_character },
+            "case: {case}"
+        );
+    }
+}
+
+/// Covers COMPLETION-023.
+#[test]
+fn commit_completion_when_host_commits_should_return_the_edits_in_bytes_of_that_version() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("é SB", TextVersion::new(5));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), None);
+    assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionCommitRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_)))
+    else {
+        panic!("the document asks the host for the edits");
+    };
+    let edits = vec![
+        DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "using 𝄞;\n".to_owned() },
+        DocumentChange { start: Utf16Offset::new(2), end: Utf16Offset::new(4), text: "StringBuilder".to_owned() },
+    ];
+    host.send(&MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+        request_id: request.request_id,
+        outcome: CompletionCommitOutcome::Committed { edits, caret: None },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(commit);
+
+    // Assert
+    assert_eq!(
+        result,
+        Some(Ok(CompletionCommit {
+            version: TextVersion::new(5),
+            edits: vec![TextEdit::insert(ByteOffset::new(0), "using 𝄞;\n"), TextEdit::new(ByteOffset::new(3)..ByteOffset::new(5), "StringBuilder"),],
+            caret: None,
+        }))
+    );
+}
+
+/// Covers COMPLETION-023 and COMPLETION-068.
+#[test]
+fn commit_completion_when_host_gives_a_caret_should_return_it_in_bytes_of_the_edited_text() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("é SB", TextVersion::new(5));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), None);
+    assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionCommitRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_)))
+    else {
+        panic!("the document asks the host for the edits");
+    };
+    let edits = vec![
+        DocumentChange { start: Utf16Offset::new(0), end: Utf16Offset::new(0), text: "using 𝄞;\n".to_owned() },
+        DocumentChange { start: Utf16Offset::new(2), end: Utf16Offset::new(4), text: "StringBuilder".to_owned() },
+    ];
+    // The edited text is "using 𝄞;\né StringBuilder"; 12 UTF-16 code units in, just before "StringBuilder", is byte 15.
+    host.send(&MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+        request_id: request.request_id,
+        outcome: CompletionCommitOutcome::Committed { edits, caret: Some(Utf16Offset::new(12)) },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(commit);
+
+    // Assert
+    let committed = result.expect("the edits arrive").expect("the host committed");
+    assert_eq!(committed.caret, Some(ByteOffset::new(15)));
+}
+
+#[test]
+fn commit_completion_when_host_cancels_should_return_outdated() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("é SB", TextVersion::new(5));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), Some(';'));
+    assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionCommitRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_)))
+    else {
+        panic!("the document asks the host for the edits");
+    };
+    host.send(&MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+        request_id: request.request_id,
+        outcome: CompletionCommitOutcome::Cancelled,
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(commit);
+
+    // Assert
+    assert_eq!(result, Some(Err(LanguageServiceError::Outdated)));
+}
+
+#[test]
+fn commit_completion_when_host_fails_should_return_failed_with_its_message() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("é SB", TextVersion::new(5));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), None);
+    assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionCommitRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_)))
+    else {
+        panic!("the document asks the host for the edits");
+    };
+    host.send(&MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+        request_id: request.request_id,
+        outcome: CompletionCommitOutcome::Failed { message: "no change for é".to_owned() },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(commit);
+
+    // Assert
+    assert_eq!(result, Some(Err(LanguageServiceError::Failed { message: "no change for é".to_owned() })));
+}
+
+#[test]
+fn commit_completion_when_host_stops_before_answering_should_return_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("é SB", TextVersion::new(5));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), None);
+    assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_))).expect("the document asks the host for the edits");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(commit);
+
+    // Assert
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
+}
+
+#[test]
+fn commit_completion_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("é SB", TextVersion::new(5));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(12), None);
+    assert!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CompletionCommitRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CompletionCommitRequest(_)))
+    else {
+        panic!("the document asks the host for the edits");
+    };
+
+    // Act
+    drop(commit);
 
     // Assert
     let message = host.receive();

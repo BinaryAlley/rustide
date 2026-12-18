@@ -1,0 +1,203 @@
+//! Integration tests for the completion calls of [`FakeLanguageService`], which other crates' tests rely on.
+
+use std::{
+    path::Path,
+    task::{Context, Poll, Waker},
+};
+
+use rustide_language::{
+    CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, LanguageService,
+    LanguageServiceError,
+    fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
+};
+use rustide_syntax::Classification;
+use rustide_testkit::Override;
+use rustide_text::{ByteOffset, TextEdit, TextSnapshot, TextVersion};
+
+/// A C# text of our own with the word `pla` being typed in a method body, the caret after it at offset 48.
+const TYPED: &str = "class Garden\n{\n    void Grow()\n    {\n        pla\n    }\n}\n";
+
+#[test]
+fn complete_when_no_items_are_offered_should_answer_no_list_and_record_the_call() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+
+    // Act
+    let mut pending = document.complete(&snapshot, ByteOffset::new(48), CompletionTrigger::Typed('a'));
+
+    // Assert
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(None)));
+    let calls: Vec<(usize, u64, ByteOffset, CompletionTrigger)> =
+        service.complete_calls().into_iter().map(|(called, asked, caret, trigger)| (called, asked.version().get(), caret, trigger)).collect();
+    assert_eq!(calls, [(0, 4, ByteOffset::new(48), CompletionTrigger::Typed('a'))]);
+}
+
+#[test]
+fn complete_when_items_are_offered_should_answer_them_for_the_word_around_the_caret() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut item_fixture = CompletionItemFixture::default();
+    let items = item_fixture.create_many(3);
+    service.offer_completions(items.clone());
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+
+    // Act
+    let mut pending = document.complete(&snapshot, ByteOffset::new(47), CompletionTrigger::Invoked);
+
+    // Assert
+    let expected = CompletionList { version: TextVersion::new(4), span: ByteOffset::new(45)..ByteOffset::new(48), items, is_suggestion_mode_required: false };
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(Some(expected))));
+}
+
+#[test]
+fn answer_completion_when_completions_are_held_should_wait_until_the_test_answers() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut item_fixture = CompletionItemFixture::default();
+    service.offer_completions(item_fixture.create_many(2));
+    service.hold_completions();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let mut pending = document.complete(&snapshot, ByteOffset::new(48), CompletionTrigger::Typed('a'));
+    let before = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+
+    // Act
+    service.answer_completion(0);
+
+    // Assert
+    assert!(before.is_pending(), "the held call has no answer yet");
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(&answer, Poll::Ready(Ok(Some(list))) if list.items.len() == 2), "unexpected answer: {answer:?}");
+    assert_eq!(service.pending_completion_count(), 0);
+    assert!(!service.is_completion_cancelled(0), "the answer was given");
+}
+
+#[test]
+fn is_completion_cancelled_when_a_held_call_is_dropped_should_say_so() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.hold_completions();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let pending = document.complete(&snapshot, ByteOffset::new(48), CompletionTrigger::Typed('a'));
+
+    // Act
+    drop(pending);
+
+    // Assert
+    assert!(service.is_completion_cancelled(0));
+    assert_eq!(service.pending_completion_count(), 0);
+}
+
+#[test]
+fn describe_completion_when_no_description_is_chosen_should_give_the_display_text_of_the_latest_list() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut item_fixture = CompletionItemFixture::default();
+    let item = item_fixture.create_with(CompletionItemOverrides { display_text: Override::Fixed("Plant".to_owned()), ..CompletionItemOverrides::default() });
+    service.offer_completions(vec![item.clone()]);
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    drop(document.complete(&snapshot, ByteOffset::new(48), CompletionTrigger::Typed('a')));
+
+    // Act
+    let mut pending = document.describe_completion(item.id);
+
+    // Assert
+    let expected = CompletionDescription { parts: vec![DescriptionPart { text: "Plant".to_owned(), classification: None }] };
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(expected)));
+    assert_eq!(service.describe_calls(), [(0, item.id)]);
+}
+
+#[test]
+fn describe_completion_when_a_description_is_chosen_or_the_item_is_unknown_should_answer_accordingly() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let chosen = CompletionDescription { parts: vec![DescriptionPart { text: "void".to_owned(), classification: Some(Classification::new("keyword")) }] };
+    service.describe_item(CompletionItemId::new(5), chosen.clone());
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+
+    // Act
+    let mut described = document.describe_completion(CompletionItemId::new(5));
+    let mut unknown = document.describe_completion(CompletionItemId::new(6));
+
+    // Assert
+    assert_eq!(described.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(chosen)));
+    let answer = unknown.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(answer, Poll::Ready(Err(LanguageServiceError::Failed { .. }))), "unexpected answer: {answer:?}");
+}
+
+#[test]
+fn commit_completion_when_no_edits_are_chosen_should_replace_the_word_of_the_latest_list() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut item_fixture = CompletionItemFixture::default();
+    let item = item_fixture.create_with(CompletionItemOverrides {
+        display_text: Override::Fixed("Plane".to_owned()),
+        insertion: Override::Fixed(CompletionInsertion::Complex),
+        ..CompletionItemOverrides::default()
+    });
+    service.offer_completions(vec![item.clone()]);
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    drop(document.complete(&snapshot, ByteOffset::new(48), CompletionTrigger::Typed('a')));
+
+    // Act
+    let mut pending = document.commit_completion(&snapshot, item.id, Some('.'));
+
+    // Assert
+    let expected =
+        CompletionCommit { version: TextVersion::new(4), edits: vec![TextEdit::new(ByteOffset::new(45)..ByteOffset::new(48), "Plane")], caret: None };
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(expected)));
+    let calls: Vec<(usize, u64, CompletionItemId, Option<char>)> =
+        service.commit_calls().into_iter().map(|(called, asked, committed, character)| (called, asked.version().get(), committed, character)).collect();
+    assert_eq!(calls, [(0, 4, item.id, Some('.'))]);
+}
+
+#[test]
+fn commit_completion_when_edits_are_chosen_should_give_them_for_the_version_asked_for() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let edits = vec![TextEdit::insert(ByteOffset::new(0), "using System.Numerics;\n"), TextEdit::new(ByteOffset::new(45)..ByteOffset::new(48), "Plane")];
+    service.commit_item(CompletionItemId::new(9), edits.clone(), Some(ByteOffset::new(71)));
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(8));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+
+    // Act
+    let mut pending = document.commit_completion(&snapshot, CompletionItemId::new(9), None);
+
+    // Assert
+    let expected = CompletionCommit { version: TextVersion::new(8), edits, caret: Some(ByteOffset::new(71)) };
+    assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(expected)));
+}
+
+#[test]
+fn answer_description_with_and_answer_commit_with_when_held_should_give_the_test_answers() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.hold_descriptions();
+    service.hold_commits();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let mut description = document.describe_completion(CompletionItemId::new(1));
+    let mut commit = document.commit_completion(&snapshot, CompletionItemId::new(1), None);
+    let waiting = (
+        description.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(),
+        commit.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(),
+    );
+
+    // Act
+    service.answer_description_with(0, Err(LanguageServiceError::Unavailable { reason: "the host stopped".to_owned() }));
+    service.answer_commit_with(0, Err(LanguageServiceError::Outdated));
+
+    // Assert
+    assert_eq!(waiting, (true, true), "held calls have no answer until the test gives one");
+    let described = description.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(described, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {described:?}");
+    assert_eq!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
+    assert!(!service.is_description_cancelled(0) && !service.is_commit_cancelled(0), "both answers were given");
+}

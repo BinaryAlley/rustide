@@ -184,6 +184,143 @@ public sealed class MessageCodecEncodeTests
     }
 
     [Fact]
+    public void EncodeLine_WhenACompletionListWasMade_ShouldProduceTheWireFormat()
+    {
+        // Arrange
+        CompletionResponse response = new(
+            9,
+            new CompletionOutcome.Completed(
+                13,
+                15,
+                [
+                    new CompletionEntry(1, "Water", "", "", "Water", "Water", "method", "private", false, true, "Water"),
+                    new CompletionEntry(2, "PriorityQueue", "<>", "System.Collections.Generic", "PriorityQueue", "PriorityQueue", "class", "public", true, false, null),
+                ],
+                false));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        Assert.Equal(
+            // The Rust test writes this on several lines with concat!; here it is one line.
+            """{"type":"completionResponse","body":{"requestId":9,"outcome":{"kind":"completed","start":13,"end":15,"entries":[{"id":1,"displayText":"Water","displaySuffix":"","secondaryText":"","filterText":"Water","sortText":"Water","kind":"method","accessibility":"private","isFromUnimportedNamespace":false,"isPreselected":true,"insertionText":"Water"},{"id":2,"displayText":"PriorityQueue","displaySuffix":"<>","secondaryText":"System.Collections.Generic","filterText":"PriorityQueue","sortText":"PriorityQueue","kind":"class","accessibility":"public","isFromUnimportedNamespace":true,"isPreselected":false,"insertionText":null}],"isSuggestionModeRequired":false}}}"""
+            + "\n",
+            line);
+    }
+
+    [Theory]
+    [InlineData("completed without entries, in suggestion mode", """{"requestId":9,"outcome":{"kind":"completed","start":0,"end":0,"entries":[],"isSuggestionModeRequired":true}}""")]
+    [InlineData("cancelled", """{"requestId":9,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":9,"outcome":{"kind":"failed","message":"no compilation"}}""")]
+    public void EncodeLine_WhenMessageIsCompletionResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        CompletionOutcome outcome = kind switch
+        {
+            "cancelled" => new CompletionOutcome.Cancelled(),
+            "failed" => new CompletionOutcome.Failed("no compilation"),
+            _ => new CompletionOutcome.Completed(0, 0, [], true),
+        };
+
+        // Act
+        string line = Encode(new CompletionResponse(9, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"completionResponse","body":""" + expectedBody + "}\n", line);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenAnEntryWasDescribed_ShouldProduceTheWireFormat()
+    {
+        // Arrange
+        CompletionDescriptionResponse response = new(
+            10,
+            new CompletionDescriptionOutcome.Described(
+            [
+                new DescriptionPart("void", "keyword"),
+                new DescriptionPart(" ", null),
+                new DescriptionPart("Bed", "type.class"),
+                new DescriptionPart(".", "punctuation"),
+                new DescriptionPart("Water", "method"),
+                new DescriptionPart("()\nGives the bed water.", null),
+            ]));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        Assert.Equal(
+            """{"type":"completionDescriptionResponse","body":{"requestId":10,"outcome":{"kind":"described","parts":["""
+            + """{"text":"void","classification":"keyword"},{"text":" ","classification":null},{"text":"Bed","classification":"type.class"},"""
+            + """{"text":".","classification":"punctuation"},{"text":"Water","classification":"method"},"""
+            + """{"text":"()\nGives the bed water.","classification":null}]}}}"""
+            + "\n",
+            line);
+    }
+
+    [Theory]
+    [InlineData("no parts", """{"requestId":10,"outcome":{"kind":"described","parts":[]}}""")]
+    [InlineData("cancelled", """{"requestId":10,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":10,"outcome":{"kind":"failed","message":"no symbol"}}""")]
+    public void EncodeLine_WhenMessageIsCompletionDescriptionResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        CompletionDescriptionOutcome outcome = kind switch
+        {
+            "cancelled" => new CompletionDescriptionOutcome.Cancelled(),
+            "failed" => new CompletionDescriptionOutcome.Failed("no symbol"),
+            _ => new CompletionDescriptionOutcome.Described([]),
+        };
+
+        // Act
+        string line = Encode(new CompletionDescriptionResponse(10, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"completionDescriptionResponse","body":""" + expectedBody + "}\n", line);
+    }
+
+    [Theory]
+    [InlineData("committed with a caret", """{"requestId":11,"outcome":{"kind":"committed","edits":[{"start":48,"end":48,"text":"using System.Text;\n"},{"start":1170,"end":1175,"text":"StringBuilder"}],"caret":1202}}""")]
+    [InlineData("committed without a caret", """{"requestId":11,"outcome":{"kind":"committed","edits":[],"caret":null}}""")]
+    [InlineData("cancelled", """{"requestId":11,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":11,"outcome":{"kind":"failed","message":"the snippet could not be expanded"}}""")]
+    public void EncodeLine_WhenMessageIsCompletionCommitResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        CompletionCommitOutcome outcome = kind switch
+        {
+            "committed with a caret" => new CompletionCommitOutcome.Committed(
+                [new DocumentChange(48, 48, "using System.Text;\n"), new DocumentChange(1170, 1175, "StringBuilder")],
+                1202),
+            "committed without a caret" => new CompletionCommitOutcome.Committed([], null),
+            "cancelled" => new CompletionCommitOutcome.Cancelled(),
+            _ => new CompletionCommitOutcome.Failed("the snippet could not be expanded"),
+        };
+
+        // Act
+        string line = Encode(new CompletionCommitResponse(11, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"completionCommitResponse","body":""" + expectedBody + "}\n", line);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenCompletionValuesAreAtTheirLargest_ShouldWriteThemInFull()
+    {
+        // Arrange
+        CompletionResponse response = new(
+            ulong.MaxValue,
+            new CompletionOutcome.Completed(uint.MaxValue, uint.MaxValue, [new CompletionEntry(uint.MaxValue, "é𝄞", "", "", "é𝄞", "é𝄞", "other", "public", false, false, "é𝄞")], false));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        Assert.StartsWith("""{"type":"completionResponse","body":{"requestId":18446744073709551615,"outcome":{"kind":"completed","start":4294967295,"end":4294967295,"entries":[{"id":4294967295,"displayText":"é𝄞",""", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void EncodeLine_WhenTextHasLineBreaksAndNonAsciiCharacters_ShouldProduceOneLineOfUtf8()
     {
         // Arrange
@@ -234,6 +371,16 @@ public sealed class MessageCodecEncodeTests
             new ClassifyResponse(3, new ClassifyOutcome.Classified([new ClassifiedRange(0, 1, "string.escape"), new ClassifiedRange(1, 2, "regex.anchor")])),
             new ClassifyResponse(4, new ClassifyOutcome.Cancelled()),
             new ClassifyResponse(5, new ClassifyOutcome.Failed("é𝄞 \" <&>")),
+            new CompletionResponse(6, new CompletionOutcome.Completed(1, 2, [new CompletionEntry(3, "List", "<>", "System.Collections.Generic", "List", "List", "class", "public", true, false, null)], false)),
+            new CompletionResponse(7, new CompletionOutcome.Cancelled()),
+            new CompletionResponse(8, new CompletionOutcome.Failed("é𝄞")),
+            new CompletionDescriptionResponse(9, new CompletionDescriptionOutcome.Described([new DescriptionPart("int", "keyword"), new DescriptionPart("\n", null)])),
+            new CompletionDescriptionResponse(10, new CompletionDescriptionOutcome.Cancelled()),
+            new CompletionDescriptionResponse(11, new CompletionDescriptionOutcome.Failed("é𝄞")),
+            new CompletionCommitResponse(12, new CompletionCommitOutcome.Committed([new DocumentChange(0, 1, "é𝄞")], 3)),
+            new CompletionCommitResponse(13, new CompletionCommitOutcome.Committed([], null)),
+            new CompletionCommitResponse(14, new CompletionCommitOutcome.Cancelled()),
+            new CompletionCommitResponse(15, new CompletionCommitOutcome.Failed("é𝄞")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -260,6 +407,9 @@ public sealed class MessageCodecEncodeTests
             "evaluateProjectsResponse" => body.Deserialize(ProtocolJsonContext.Default.EvaluateProjectsResponse),
             "openWorkspaceResponse" => body.Deserialize(ProtocolJsonContext.Default.OpenWorkspaceResponse),
             "classifyResponse" => body.Deserialize(ProtocolJsonContext.Default.ClassifyResponse),
+            "completionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionResponse>()),
+            "completionDescriptionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionDescriptionResponse>()),
+            "completionCommitResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionCommitResponse>()),
             _ => null,
         };
         Assert.NotNull(message);

@@ -4636,6 +4636,8 @@ dependencies = [
  "rustide",
  "rustide-automation",
  "rustide-cli",
+ "rustide-editor-view",
+ "rustide-language",
  "rustide-testkit",
  "rustide-user-interface",
  "rustide-workspace",
@@ -4675,7 +4677,10 @@ name = "rustide-editor"
 version = "0.0.0"
 dependencies = [
  "proptest",
+ "rustide-editor",
+ "rustide-language",
  "rustide-syntax",
+ "rustide-testkit",
  "rustide-text",
  "thiserror 2.0.21",
  "tracing",
@@ -4691,6 +4696,7 @@ dependencies = [
  "rustide-editor",
  "rustide-language",
  "rustide-syntax",
+ "rustide-testkit",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
@@ -4717,6 +4723,7 @@ dependencies = [
  "parking_lot",
  "rustide-language",
  "rustide-syntax",
+ "rustide-testkit",
  "rustide-text",
  "thiserror 2.0.21",
 ]

@@ -3,9 +3,10 @@
 use std::{env, thread};
 
 use rustide_host_protocol::{
-    ClassifyOutcome, ClassifyRequest, ClassifyResponse, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
-    EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION, Utf16Offset,
-    WorkspaceClosedNotification,
+    CancelRequestNotification, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest, CompletionCommitResponse,
+    CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionOutcome, CompletionRequest, CompletionResponse,
+    CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluationCompletion,
+    MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION, Utf16Offset, WorkspaceClosedNotification,
 };
 use rustide_text::{TextSnapshot, TextVersion};
 
@@ -775,4 +776,236 @@ fn events_when_called_on_clones_should_share_the_events() {
 
     // Assert
     assert_eq!(event, Some(Ok(LanguageHostEvent::Started)));
+}
+
+#[test]
+fn request_when_completion_answers_arrive_interleaved_with_others_should_match_each_to_its_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let completion = client.request(|request_id| {
+        MessageToHost::CompletionRequest(CompletionRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            position: Utf16Offset::new(2),
+            trigger: CompletionTrigger::Typed { character: '.' },
+        })
+    });
+    let classification = client.request(|request_id| {
+        MessageToHost::ClassifyRequest(ClassifyRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            start: Utf16Offset::new(0),
+            end: Utf16Offset::new(2),
+        })
+    });
+    let description = client.request(|request_id| {
+        MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: "C:/a.cs".to_owned(), entry_id: 3 })
+    });
+    let commit = client.request(|request_id| {
+        MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            entry_id: 3,
+            commit_character: None,
+        })
+    });
+    let completion_response = MessageFromHost::CompletionResponse(CompletionResponse {
+        request_id: completion.request_id(),
+        outcome: CompletionOutcome::Failed { message: "completion".to_owned() },
+    });
+    let classify_response = MessageFromHost::ClassifyResponse(ClassifyResponse {
+        request_id: classification.request_id(),
+        outcome: ClassifyOutcome::Failed { message: "classify".to_owned() },
+    });
+    let description_response = MessageFromHost::CompletionDescriptionResponse(CompletionDescriptionResponse {
+        request_id: description.request_id(),
+        outcome: CompletionDescriptionOutcome::Failed { message: "description".to_owned() },
+    });
+    let commit_response = MessageFromHost::CompletionCommitResponse(CompletionCommitResponse {
+        request_id: commit.request_id(),
+        outcome: CompletionCommitOutcome::Failed { message: "commit".to_owned() },
+    });
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    for _ in 0..4 {
+        host.receive().expect("the client sends every request");
+    }
+    for response in [&commit_response, &classify_response, &completion_response, &description_response] {
+        host.send(response).expect("the client reads the host's messages");
+    }
+
+    // Act
+    let results = fake_host.wait_for(async { (completion.await, classification.await, description.await, commit.await) });
+
+    // Assert
+    assert_eq!(results, Some((Ok(completion_response), Ok(classify_response), Ok(description_response), Ok(commit_response))));
+}
+
+#[test]
+fn request_when_pending_completion_requests_are_dropped_should_cancel_each_at_the_host() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let completion = client.request(|request_id| {
+        MessageToHost::CompletionRequest(CompletionRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            position: Utf16Offset::new(0),
+            trigger: CompletionTrigger::Invoked,
+        })
+    });
+    let description = client.request(|request_id| {
+        MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: "C:/a.cs".to_owned(), entry_id: 1 })
+    });
+    let commit = client.request(|request_id| {
+        MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            entry_id: 1,
+            commit_character: Some('('),
+        })
+    });
+    let request_ids = [completion.request_id(), description.request_id(), commit.request_id()];
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    for _ in 0..3 {
+        host.receive().expect("the client sends every request");
+    }
+
+    // Act
+    drop((completion, description, commit));
+
+    // Assert
+    let cancellations = [host.receive(), host.receive(), host.receive()];
+    assert_eq!(cancellations, request_ids.map(|request_id| Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id }))));
+}
+
+#[test]
+fn request_when_host_stops_before_answering_completion_requests_should_fail_each_with_host_failed() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let completion = client.request(|request_id| {
+        MessageToHost::CompletionRequest(CompletionRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            position: Utf16Offset::new(0),
+            trigger: CompletionTrigger::Invoked,
+        })
+    });
+    let description = client.request(|request_id| {
+        MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: "C:/a.cs".to_owned(), entry_id: 1 })
+    });
+    let commit = client.request(|request_id| {
+        MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            entry_id: 1,
+            commit_character: None,
+        })
+    });
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    for _ in 0..3 {
+        host.receive().expect("the client sends every request");
+    }
+    host.exit();
+
+    // Act
+    let results = fake_host.wait_for(async { [completion.await, description.await, commit.await] });
+
+    // Assert
+    let results = results.expect("every request ends when the host stops");
+    assert!(results.iter().all(|result| matches!(result, Err(WorkspaceError::HostFailed { .. }))), "unexpected results: {results:?}");
+}
+
+#[test]
+fn request_when_completion_answer_arrives_after_its_request_was_dropped_should_give_the_next_request_only_its_own_answer() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let dropped = client.request(|request_id| {
+        MessageToHost::CompletionRequest(CompletionRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 1,
+            position: Utf16Offset::new(0),
+            trigger: CompletionTrigger::Invoked,
+        })
+    });
+    let dropped_id = dropped.request_id();
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive().expect("the client sends the first request");
+    drop(dropped);
+    host.receive().expect("the client cancels the first request");
+    let next = client.request(|request_id| {
+        MessageToHost::CompletionRequest(CompletionRequest {
+            request_id,
+            path: "C:/a.cs".to_owned(),
+            version: 2,
+            position: Utf16Offset::new(1),
+            trigger: CompletionTrigger::Typed { character: 'a' },
+        })
+    });
+    host.receive().expect("the client sends the next request");
+    let late_response = MessageFromHost::CompletionResponse(CompletionResponse { request_id: dropped_id, outcome: CompletionOutcome::Cancelled });
+    let next_response = MessageFromHost::CompletionResponse(CompletionResponse {
+        request_id: next.request_id(),
+        outcome: CompletionOutcome::Failed { message: "next".to_owned() },
+    });
+    host.send(&late_response).expect("the client reads the host's messages");
+    host.send(&next_response).expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(next);
+
+    // Assert
+    assert_eq!(result, Some(Ok(next_response)));
+}
+
+#[test]
+fn request_when_host_fails_to_start_should_fail_each_completion_request() {
+    // Arrange
+    let requests: [fn(rustide_host_protocol::RequestId) -> MessageToHost; 3] = [
+        |request_id| {
+            MessageToHost::CompletionRequest(CompletionRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                position: Utf16Offset::new(0),
+                trigger: CompletionTrigger::Invoked,
+            })
+        },
+        |request_id| MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path: "C:/a.cs".to_owned(), entry_id: 1 }),
+        |request_id| {
+            MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
+                request_id,
+                path: "C:/a.cs".to_owned(),
+                version: 1,
+                entry_id: 1,
+                commit_character: None,
+            })
+        },
+    ];
+
+    for make in requests {
+        let fake_host = FakeLanguageHost::default();
+        fake_host.fail_next_starts(1);
+        let client = fake_host.client();
+
+        // Act
+        let result = fake_host.wait_for(client.request(make));
+
+        // Assert
+        assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. } | WorkspaceError::HostStartFailed { .. }))), "unexpected result: {result:?}");
+    }
 }

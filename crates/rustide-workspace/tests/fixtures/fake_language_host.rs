@@ -211,7 +211,10 @@ impl FakeHostProcess {
                 | MessageToHost::CancelRequestNotification(_)
                 | MessageToHost::OpenWorkspaceRequest(_)
                 | MessageToHost::WorkspaceClosedNotification(_)
-                | MessageToHost::ClassifyRequest(_) => {}
+                | MessageToHost::ClassifyRequest(_)
+                | MessageToHost::CompletionRequest(_)
+                | MessageToHost::CompletionDescriptionRequest(_)
+                | MessageToHost::CompletionCommitRequest(_) => {}
             }
         }
         documents.remove(path).flatten()

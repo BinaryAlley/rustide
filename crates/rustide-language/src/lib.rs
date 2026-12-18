@@ -1,7 +1,12 @@
 //! The extension points of a language's services that understand the code: a language contributes a
 //! [`LanguageService`], the editor opens a [`LanguageDocument`] for each document of the language, keeps it told of
-//! every version, and asks it what the code means, such as the classifications of the second pass of coloring.
+//! every version, and asks it what the code means: the classifications of the second pass of coloring, and the completion list.
 
+mod completion_commit;
+mod completion_description;
+mod completion_item;
+mod completion_list;
+mod completion_trigger;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
@@ -9,6 +14,11 @@ mod language_document;
 mod language_service;
 mod language_service_error;
 
-pub use language_document::{LanguageDocument, SemanticClassification};
+pub use completion_commit::CompletionCommit;
+pub use completion_description::{CompletionDescription, DescriptionPart};
+pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind};
+pub use completion_list::CompletionList;
+pub use completion_trigger::CompletionTrigger;
+pub use language_document::{LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, SemanticClassification};
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;

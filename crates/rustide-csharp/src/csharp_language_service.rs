@@ -1,18 +1,28 @@
 //! The [`CSharpLanguageService`] type.
 
 use std::{
+    future::Future,
     ops::Range,
     path::{Path, PathBuf},
+    pin::Pin,
 };
 
-use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, DocumentChange, MessageFromHost, MessageToHost, Utf16Offset};
-use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError, SemanticClassification};
+use rustide_host_protocol::{
+    ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
+    CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, DocumentChange, EntryAccessibility, MessageFromHost, MessageToHost,
+    Utf16Offset,
+};
+use rustide_language::{
+    Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
+    CompletionTrigger, DescriptionPart, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
+    SemanticClassification,
+};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
-use rustide_workspace::LanguageHostClient;
+use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot};
+use rustide_workspace::{LanguageHostClient, PendingResponse};
 
-/// The semantic pass of C# coloring (specs/editor/syntax-coloring.md): the language host classifies the text with
-/// Roslyn, which knows what each name refers to.
+/// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md) and the completion list
+/// (specs/editor/completion-list.md), both from the language host, which runs Roslyn.
 ///
 /// Each open document is mirrored to the host through `host`, versions and all; classification answers come back in
 /// the host's UTF-16 offsets and are turned into byte offsets of the version asked about.
@@ -63,18 +73,186 @@ impl LanguageDocument for CSharpLanguageDocument {
         let end = utf16_offset(snapshot, range.end);
         let pending = self.host.request(|request_id| MessageToHost::ClassifyRequest(ClassifyRequest { request_id, path, version, start, end }));
         let snapshot = snapshot.clone();
-        Box::pin(async move {
-            match pending.await {
-                Ok(MessageFromHost::ClassifyResponse(response)) => match response.outcome {
-                    ClassifyOutcome::Classified { ranges } => Ok(update_of(&snapshot, range, &ranges)),
-                    ClassifyOutcome::Cancelled => Err(LanguageServiceError::Outdated),
-                    ClassifyOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
-                },
-                Ok(other) => Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {other:?}") }),
-                Err(error) => Err(LanguageServiceError::Unavailable { reason: error.to_string() }),
-            }
+        answer(pending, move |answered| {
+            let MessageFromHost::ClassifyResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                ClassifyOutcome::Classified { ranges } => Ok(update_of(&snapshot, range, &ranges)),
+                ClassifyOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                ClassifyOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
         })
     }
+
+    fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, caret);
+        let trigger = match trigger {
+            CompletionTrigger::Invoked => rustide_host_protocol::CompletionTrigger::Invoked,
+            CompletionTrigger::Typed(character) => rustide_host_protocol::CompletionTrigger::Typed { character },
+        };
+        let pending = self.host.request(|request_id| MessageToHost::CompletionRequest(CompletionRequest { request_id, path, version, position, trigger }));
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::CompletionResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                CompletionOutcome::Completed { entries, .. } if entries.is_empty() => Ok(None),
+                CompletionOutcome::Completed { start, end, entries, is_suggestion_mode_required } => {
+                    list_of(&snapshot, start, end, entries, is_suggestion_mode_required).map(Some)
+                }
+                CompletionOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                CompletionOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
+    fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
+        let path = self.path.to_string_lossy().into_owned();
+        let entry_id = item.get();
+        let pending = self.host.request(|request_id| MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest { request_id, path, entry_id }));
+        answer(pending, |answered| {
+            let MessageFromHost::CompletionDescriptionResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                CompletionDescriptionOutcome::Described { parts } => Ok(CompletionDescription {
+                    parts: parts
+                        .into_iter()
+                        .map(|part| DescriptionPart { classification: part.classification.as_deref().and_then(known_classification), text: part.text })
+                        .collect(),
+                }),
+                CompletionDescriptionOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                CompletionDescriptionOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
+    fn commit_completion(&mut self, snapshot: &TextSnapshot, item: CompletionItemId, commit_character: Option<char>) -> PendingCommit {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let entry_id = item.get();
+        let pending = self
+            .host
+            .request(|request_id| MessageToHost::CompletionCommitRequest(CompletionCommitRequest { request_id, path, version, entry_id, commit_character }));
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::CompletionCommitResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                CompletionCommitOutcome::Committed { edits, caret } => commit_of(&snapshot, &edits, caret),
+                CompletionCommitOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                CompletionCommitOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+}
+
+/// Waits for `pending` and turns the host's answer into a result with `outcome`, which returns `None` for a message
+/// that is not the expected response.
+fn answer<Output: Send + 'static>(
+    pending: PendingResponse,
+    outcome: impl FnOnce(MessageFromHost) -> Option<Result<Output, LanguageServiceError>> + Send + 'static,
+) -> Pin<Box<dyn Future<Output = Result<Output, LanguageServiceError>> + Send>> {
+    Box::pin(async move {
+        match pending.await {
+            Ok(message) => {
+                let described = format!("{message:?}");
+                outcome(message).unwrap_or_else(|| Err(LanguageServiceError::Unavailable { reason: format!("the host answered with {described}") }))
+            }
+            Err(error) => Err(LanguageServiceError::Unavailable { reason: error.to_string() }),
+        }
+    })
+}
+
+/// Returns the shared classification named `name`, or `None` for a name Rustide does not know.
+fn known_classification(name: &str) -> Option<Classification> {
+    Classification::WELL_KNOWN.iter().copied().find(|known| known.name() == name)
+}
+
+/// Returns the completion list the host's answer makes for `snapshot`: the span from `start` to `end` in byte offsets
+/// and the entries as items; fails when the span does not fit the text.
+fn list_of(
+    snapshot: &TextSnapshot,
+    start: Utf16Offset,
+    end: Utf16Offset,
+    entries: Vec<CompletionEntry>,
+    is_suggestion_mode_required: bool,
+) -> Result<CompletionList, LanguageServiceError> {
+    let span = byte_range(snapshot, start, end)
+        .ok_or_else(|| LanguageServiceError::Failed { message: format!("the host's word {start}..{end} does not fit the text") })?;
+    Ok(CompletionList { version: snapshot.version(), span, items: entries.into_iter().map(item_of).collect(), is_suggestion_mode_required })
+}
+
+/// Returns the range from `start` to `end` of `snapshot` in byte offsets, or `None` when it is inverted or past the
+/// text.
+fn byte_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> Option<Range<ByteOffset>> {
+    let length = snapshot.utf16_of(snapshot.length());
+    let (start, end) = (usize::try_from(start.get()).ok()?, usize::try_from(end.get()).ok()?);
+    (start <= end && end <= length).then(|| snapshot.offset_of_utf16(start)..snapshot.offset_of_utf16(end))
+}
+
+/// Returns the completion item the host's `entry` describes.
+fn item_of(entry: CompletionEntry) -> CompletionItem {
+    CompletionItem {
+        id: CompletionItemId::new(entry.id),
+        display_text: entry.display_text,
+        display_suffix: entry.display_suffix,
+        secondary_text: entry.secondary_text,
+        filter_text: entry.filter_text,
+        sort_text: entry.sort_text,
+        kind: kind_of(entry.kind),
+        accessibility: match entry.accessibility {
+            EntryAccessibility::Public => Accessibility::Public,
+            EntryAccessibility::Protected => Accessibility::Protected,
+            EntryAccessibility::Internal => Accessibility::Internal,
+            EntryAccessibility::Private => Accessibility::Private,
+        },
+        is_from_unimported_namespace: entry.is_from_unimported_namespace,
+        is_preselected: entry.is_preselected,
+        insertion: entry.insertion_text.map_or(CompletionInsertion::Complex, CompletionInsertion::Text),
+    }
+}
+
+/// Returns the item kind of the host's entry kind `kind`.
+const fn kind_of(kind: CompletionEntryKind) -> CompletionItemKind {
+    match kind {
+        CompletionEntryKind::Namespace => CompletionItemKind::Namespace,
+        CompletionEntryKind::Class => CompletionItemKind::Class,
+        CompletionEntryKind::Structure => CompletionItemKind::Structure,
+        CompletionEntryKind::Interface => CompletionItemKind::Interface,
+        CompletionEntryKind::Enum => CompletionItemKind::Enum,
+        CompletionEntryKind::Delegate => CompletionItemKind::Delegate,
+        CompletionEntryKind::Constant => CompletionItemKind::Constant,
+        CompletionEntryKind::Field => CompletionItemKind::Field,
+        CompletionEntryKind::Event => CompletionItemKind::Event,
+        CompletionEntryKind::Property => CompletionItemKind::Property,
+        CompletionEntryKind::Method => CompletionItemKind::Method,
+        CompletionEntryKind::ExtensionMethod => CompletionItemKind::ExtensionMethod,
+        CompletionEntryKind::LocalOrParameter => CompletionItemKind::LocalOrParameter,
+        CompletionEntryKind::Keyword => CompletionItemKind::Keyword,
+        CompletionEntryKind::Snippet => CompletionItemKind::Snippet,
+        CompletionEntryKind::EnumMember => CompletionItemKind::EnumMember,
+        CompletionEntryKind::Other => CompletionItemKind::Other,
+    }
+}
+
+/// Returns the commit the host's `edits` and `caret` make for `snapshot`, in byte offsets; fails when the edits do not
+/// fit the text or overlap, or the caret is past the edited text.
+fn commit_of(snapshot: &TextSnapshot, edits: &[DocumentChange], caret: Option<Utf16Offset>) -> Result<CompletionCommit, LanguageServiceError> {
+    let unfit = || LanguageServiceError::Failed { message: "the host's edits do not fit the text".to_owned() };
+    let edits = edits
+        .iter()
+        .map(|edit| byte_range(snapshot, edit.start, edit.end).map(|range| TextEdit::new(range, edit.text.clone())))
+        .collect::<Option<Vec<TextEdit>>>()
+        .ok_or_else(unfit)?;
+    let edited = TextBuffer::new(&snapshot.to_text()).apply(&edits).map_err(|_| unfit())?;
+    let caret = caret
+        .map(|caret| {
+            let units = usize::try_from(caret.get()).map_err(|_| unfit())?;
+            if units > edited.utf16_of(edited.length()) {
+                return Err(LanguageServiceError::Failed { message: format!("the host's caret {caret} is past the edited text") });
+            }
+            Ok(edited.offset_of_utf16(units))
+        })
+        .transpose()?;
+    Ok(CompletionCommit { version: snapshot.version(), edits, caret })
 }
 
 impl CSharpLanguageDocument {
@@ -107,7 +285,7 @@ fn update_of(snapshot: &TextSnapshot, range: Range<ByteOffset>, ranges: &[rustid
     let spans = ranges
         .iter()
         .filter_map(|found| {
-            let classification = Classification::WELL_KNOWN.iter().copied().find(|known| known.name() == found.classification)?;
+            let classification = known_classification(&found.classification)?;
             let start_units = usize::try_from(found.start.get()).ok()?;
             let end_units = start_units.saturating_add(usize::try_from(found.length).ok()?);
             let start = snapshot.offset_of_utf16(start_units).max(range.start);

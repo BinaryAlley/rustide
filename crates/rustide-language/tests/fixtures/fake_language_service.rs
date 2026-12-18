@@ -9,19 +9,34 @@ use std::{
 
 use parking_lot::Mutex;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, TextChange, TextSnapshot};
+use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 
-use crate::{LanguageDocument, LanguageService, LanguageServiceError, fixtures::FakeLanguageDocument};
+use crate::{
+    CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
+    LanguageDocument, LanguageService, LanguageServiceError, fixtures::FakeLanguageDocument,
+};
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
-/// every classify call and whether each was cancelled, and whether each document was closed.
+/// every call each document received (classify, complete, describe and commit) and whether each was cancelled, and
+/// whether each document was closed.
 ///
-/// Documents and classify calls are numbered from 0 in the order they came, across every document of the classifier.
+/// Documents are numbered from 0 in the order they were opened. Calls are numbered from 0 in the order they came, for
+/// each kind of call on its own, across every document of the service.
 ///
-/// By default it answers every classify call at once, giving every occurrence of the words the test chooses, inside the
-/// asked range, the classification chosen for it. After [`FakeLanguageService::hold_answers`], a call waits until the
-/// test answers it, with [`FakeLanguageService::answer`] or [`FakeLanguageService::answer_with`], or forever. The
-/// chosen words should not overlap one another in the texts a test uses.
+/// By default it answers every call at once:
+/// - a classify call gives every occurrence of the words the test chooses, inside the asked range, the classification chosen for it;
+/// - a complete call answers no list, until the test offers items with [`FakeLanguageService::offer_completions`]; then it answers a list of those items for
+///   the version asked for, whose span is the word around the caret (the letters, digits and underscores before and after it). The list answered last for a
+///   document is that document's latest list;
+/// - a describe call gives the description the test chose for the item with [`FakeLanguageService::describe_item`], or else the item's display text of the
+///   document's latest list as plain text, or else fails;
+/// - a commit call gives the edits the test chose for the item with [`FakeLanguageService::commit_item`], for the version asked for, or else replaces the word
+///   that starts where the latest list's span started with the item's insertion text (its display text for a complex item), or else fails.
+///
+/// After [`FakeLanguageService::hold_answers`], [`FakeLanguageService::hold_completions`],
+/// [`FakeLanguageService::hold_descriptions`] or [`FakeLanguageService::hold_commits`], a call of that kind waits
+/// until the test answers it, with the matching `answer_` method, or forever. The chosen words should not overlap one
+/// another in the texts a test uses.
 #[derive(Debug, Default)]
 pub struct FakeLanguageService {
     /// What the documents answer with and what they were given, shared with each of them.
@@ -36,7 +51,7 @@ impl FakeLanguageService {
 
     /// Makes every later classify call wait until the test answers it.
     pub fn hold_answers(&self) {
-        self.shared.lock().should_hold_answers = true;
+        self.shared.lock().held_kinds.push(FakeCallKind::Classify);
     }
 
     /// Returns the path and the text of every document opened, oldest first.
@@ -58,41 +73,181 @@ impl FakeLanguageService {
     /// Returns every classify call, oldest first, as the number of the document it was made on, the text it was made
     /// for and the range it asked for.
     pub fn classify_calls(&self) -> Vec<(usize, TextSnapshot, Range<ByteOffset>)> {
-        self.shared.lock().calls.iter().map(|call| (call.document, call.snapshot.clone(), call.range.clone())).collect()
+        self.shared.lock().classify_calls.iter().map(|call| (call.document, call.request.snapshot.clone(), call.request.range.clone())).collect()
     }
 
     /// Returns how many classify calls are still waiting for their answer, with their future kept.
     pub fn pending_call_count(&self) -> usize {
-        self.shared.lock().calls.iter().filter(|call| !call.is_delivered && !call.is_dropped).count()
+        self.shared.lock().classify_calls.iter().filter(|call| call.is_pending()).count()
     }
 
     /// Returns whether the future of the classify call numbered `call` was dropped before it gave its answer, which
     /// cancels the call.
     pub fn is_cancelled(&self, call: usize) -> bool {
-        self.shared.lock().calls.get(call).is_some_and(|found| found.is_dropped && !found.is_delivered)
+        self.shared.lock().classify_calls.get(call).is_some_and(FakeCall::is_cancelled)
     }
 
     /// Answers the classify call numbered `call` with the chosen words inside its range, as an unheld call is answered.
     pub fn answer(&self, call: usize) {
         let answer = {
             let shared = self.shared.lock();
-            let Some(found) = shared.calls.get(call) else { return };
-            shared.words_in(&found.snapshot, found.range.clone())
+            let Some(found) = shared.classify_calls.get(call) else { return };
+            shared.words_in(&found.request.snapshot, found.request.range.clone())
         };
         self.answer_with(call, Ok(answer));
     }
 
     /// Answers the classify call numbered `call` with `answer`. A call whose future was dropped never gives it.
     pub fn answer_with(&self, call: usize, answer: Result<ClassificationUpdate, LanguageServiceError>) {
+        let waker = self.shared.lock().classify_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Makes every later complete call, answered at once or by [`FakeLanguageService::answer_completion`], answer a
+    /// list of `items` for the word around its caret.
+    pub fn offer_completions(&self, items: Vec<CompletionItem>) {
+        self.shared.lock().offered_items = Some(items);
+    }
+
+    /// Makes every later complete call, answered at once or by [`FakeLanguageService::answer_completion`], answer that
+    /// nothing is offered, so no list opens. This is the default.
+    pub fn offer_no_completions(&self) {
+        self.shared.lock().offered_items = None;
+    }
+
+    /// Makes every later complete call wait until the test answers it.
+    pub fn hold_completions(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::Complete);
+    }
+
+    /// Returns every complete call, oldest first, as the number of the document it was made on, the text it was made
+    /// for, the caret and the trigger it gave.
+    pub fn complete_calls(&self) -> Vec<(usize, TextSnapshot, ByteOffset, CompletionTrigger)> {
+        self.shared
+            .lock()
+            .completion_calls
+            .iter()
+            .map(|call| (call.document, call.request.snapshot.clone(), call.request.caret, call.request.trigger))
+            .collect()
+    }
+
+    /// Returns how many complete calls are still waiting for their answer, with their future kept.
+    pub fn pending_completion_count(&self) -> usize {
+        self.shared.lock().completion_calls.iter().filter(|call| call.is_pending()).count()
+    }
+
+    /// Returns whether the future of the complete call numbered `call` was dropped before it gave its answer, which
+    /// cancels the call.
+    pub fn is_completion_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().completion_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the complete call numbered `call` with the items offered now, as an unheld call is answered.
+    pub fn answer_completion(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.completion_calls.get(call) else { return };
+            shared.offered_list(&found.request.snapshot, found.request.caret)
+        };
+        self.answer_completion_with(call, Ok(answer));
+    }
+
+    /// Answers the complete call numbered `call` with `answer`, which becomes its document's latest list when it is
+    /// one. A call whose future was dropped never gives it.
+    pub fn answer_completion_with(&self, call: usize, answer: Result<Option<CompletionList>, LanguageServiceError>) {
         let waker = {
             let mut shared = self.shared.lock();
-            let Some(found) = shared.calls.get_mut(call) else { return };
-            found.answer = Some(answer);
-            found.waker.take()
+            let Some(found) = shared.completion_calls.get_mut(call) else { return };
+            let document = found.document;
+            let is_pending = found.is_pending();
+            if is_pending && let Ok(Some(list)) = &answer {
+                shared.remember_list(document, list);
+            }
+            shared.completion_calls.get_mut(call).and_then(|answered| answered.give(answer))
         };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        wake(waker);
+    }
+
+    /// Makes every later describe call for the item `item` answer `description`.
+    pub fn describe_item(&self, item: CompletionItemId, description: CompletionDescription) {
+        self.shared.lock().descriptions.push((item, description));
+    }
+
+    /// Makes every later describe call wait until the test answers it.
+    pub fn hold_descriptions(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::Describe);
+    }
+
+    /// Returns every describe call, oldest first, as the number of the document it was made on and the item it asked
+    /// about.
+    pub fn describe_calls(&self) -> Vec<(usize, CompletionItemId)> {
+        self.shared.lock().description_calls.iter().map(|call| (call.document, call.request)).collect()
+    }
+
+    /// Returns whether the future of the describe call numbered `call` was dropped before it gave its answer, which
+    /// cancels the call.
+    pub fn is_description_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().description_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the describe call numbered `call` as an unheld call is answered.
+    pub fn answer_description(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.description_calls.get(call) else { return };
+            shared.description_of(found.document, found.request)
+        };
+        self.answer_description_with(call, answer);
+    }
+
+    /// Answers the describe call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_description_with(&self, call: usize, answer: Result<CompletionDescription, LanguageServiceError>) {
+        let waker = self.shared.lock().description_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Makes every later commit call for the item `item` answer `edits`, in the offsets of the version it was asked
+    /// for, and put the caret at `caret` (`None` puts it after the last edit's text).
+    pub fn commit_item(&self, item: CompletionItemId, edits: Vec<TextEdit>, caret: Option<ByteOffset>) {
+        self.shared.lock().commits.push((item, edits, caret));
+    }
+
+    /// Makes every later commit call wait until the test answers it.
+    pub fn hold_commits(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::Commit);
+    }
+
+    /// Returns every commit call, oldest first, as the number of the document it was made on, the text it was made for,
+    /// the item it commits and the character that committed it.
+    pub fn commit_calls(&self) -> Vec<(usize, TextSnapshot, CompletionItemId, Option<char>)> {
+        self.shared
+            .lock()
+            .commit_calls
+            .iter()
+            .map(|call| (call.document, call.request.snapshot.clone(), call.request.item, call.request.commit_character))
+            .collect()
+    }
+
+    /// Returns whether the future of the commit call numbered `call` was dropped before it gave its answer, which
+    /// cancels the call.
+    pub fn is_commit_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().commit_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the commit call numbered `call` as an unheld call is answered.
+    pub fn answer_commit(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.commit_calls.get(call) else { return };
+            shared.commit_of(found.document, &found.request.snapshot, found.request.item)
+        };
+        self.answer_commit_with(call, answer);
+    }
+
+    /// Answers the commit call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_commit_with(&self, call: usize, answer: Result<CompletionCommit, LanguageServiceError>) {
+        let waker = self.shared.lock().commit_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
     }
 }
 
@@ -100,7 +255,13 @@ impl LanguageService for FakeLanguageService {
     fn open_document(&self, path: &Path, snapshot: &TextSnapshot) -> Box<dyn LanguageDocument> {
         let mut shared = self.shared.lock();
         let document = shared.documents.len();
-        shared.documents.push(FakeOpenedDocument { path: path.to_path_buf(), opened: snapshot.clone(), updates: Vec::new(), is_closed: false });
+        shared.documents.push(FakeOpenedDocument {
+            path: path.to_path_buf(),
+            opened: snapshot.clone(),
+            updates: Vec::new(),
+            latest_list: None,
+            is_closed: false,
+        });
         Box::new(FakeLanguageDocument::new(Arc::clone(&self.shared), document))
     }
 }
@@ -110,15 +271,52 @@ impl LanguageService for FakeLanguageService {
 pub(crate) struct FakeLanguageServiceShared {
     /// The words to classify, with the classification of each.
     pub(crate) words: Vec<(String, Classification)>,
-    /// Whether classify calls wait for the test to answer them.
-    pub(crate) should_hold_answers: bool,
+    /// The kinds of call that wait for the test to answer them.
+    pub(crate) held_kinds: Vec<FakeCallKind>,
     /// Every document opened, oldest first.
     pub(crate) documents: Vec<FakeOpenedDocument>,
     /// Every classify call, oldest first.
-    pub(crate) calls: Vec<FakeClassifyCall>,
+    pub(crate) classify_calls: Vec<FakeCall<FakeClassifyRequest, ClassificationUpdate>>,
+    /// The items complete calls offer; `None` offers no list.
+    pub(crate) offered_items: Option<Vec<CompletionItem>>,
+    /// Every complete call, oldest first.
+    pub(crate) completion_calls: Vec<FakeCall<FakeCompleteRequest, Option<CompletionList>>>,
+    /// The descriptions chosen for items, oldest first; the last one chosen for an item wins.
+    pub(crate) descriptions: Vec<(CompletionItemId, CompletionDescription)>,
+    /// Every describe call, oldest first, with the item it asked about.
+    pub(crate) description_calls: Vec<FakeCall<CompletionItemId, CompletionDescription>>,
+    /// The edits and caret chosen for committing items, oldest first; the last ones chosen for an item win.
+    pub(crate) commits: Vec<(CompletionItemId, Vec<TextEdit>, Option<ByteOffset>)>,
+    /// Every commit call, oldest first.
+    pub(crate) commit_calls: Vec<FakeCall<FakeCommitRequest, CompletionCommit>>,
 }
 
 impl FakeLanguageServiceShared {
+    /// Returns whether calls of the kind `kind` wait for the test to answer them.
+    pub(crate) fn is_held(&self, kind: FakeCallKind) -> bool {
+        self.held_kinds.contains(&kind)
+    }
+
+    /// Returns the classify calls, for the future of one of them.
+    pub(crate) const fn classify_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeClassifyRequest, ClassificationUpdate>> {
+        &mut self.classify_calls
+    }
+
+    /// Returns the complete calls, for the future of one of them.
+    pub(crate) const fn completion_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeCompleteRequest, Option<CompletionList>>> {
+        &mut self.completion_calls
+    }
+
+    /// Returns the describe calls, for the future of one of them.
+    pub(crate) const fn description_calls_mut(&mut self) -> &mut Vec<FakeCall<CompletionItemId, CompletionDescription>> {
+        &mut self.description_calls
+    }
+
+    /// Returns the commit calls, for the future of one of them.
+    pub(crate) const fn commit_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeCommitRequest, CompletionCommit>> {
+        &mut self.commit_calls
+    }
+
     /// Returns the update that gives every occurrence of the chosen words inside `range` of `snapshot` its
     /// classification.
     pub(crate) fn words_in(&self, snapshot: &TextSnapshot, range: Range<ByteOffset>) -> ClassificationUpdate {
@@ -138,6 +336,59 @@ impl FakeLanguageServiceShared {
         spans.sort_by_key(|span| span.range.start);
         ClassificationUpdate { range, spans }
     }
+
+    /// Returns the list of the offered items for the word around `caret` in `snapshot`, or `None` when no items are
+    /// offered.
+    pub(crate) fn offered_list(&self, snapshot: &TextSnapshot, caret: ByteOffset) -> Option<CompletionList> {
+        self.offered_items.as_ref().map(|items| CompletionList {
+            version: snapshot.version(),
+            span: word_around(snapshot, caret),
+            items: items.clone(),
+            is_suggestion_mode_required: false,
+        })
+    }
+
+    /// Makes `list` the latest list of the document numbered `document`.
+    pub(crate) fn remember_list(&mut self, document: usize, list: &CompletionList) {
+        if let Some(found) = self.documents.get_mut(document) {
+            found.latest_list = Some(list.clone());
+        }
+    }
+
+    /// Returns the description of the item `item` for the document numbered `document`: the one chosen for it, or its
+    /// display text in the document's latest list, or a failure when that list has no such item.
+    pub(crate) fn description_of(&self, document: usize, item: CompletionItemId) -> Result<CompletionDescription, LanguageServiceError> {
+        if let Some((_, description)) = self.descriptions.iter().rev().find(|(described, _)| *described == item) {
+            return Ok(description.clone());
+        }
+        self.latest_item(document, item)
+            .map(|found| CompletionDescription { parts: vec![DescriptionPart { text: found.display_text.clone(), classification: None }] })
+            .ok_or_else(|| no_such_item(item))
+    }
+
+    /// Returns the edits that commit the item `item` in `snapshot` of the document numbered `document`: the ones chosen
+    /// for it, or the replacement of the word at the start of the latest list's span with the item's insertion text,
+    /// or a failure when that list has no such item.
+    pub(crate) fn commit_of(&self, document: usize, snapshot: &TextSnapshot, item: CompletionItemId) -> Result<CompletionCommit, LanguageServiceError> {
+        if let Some((_, edits, caret)) = self.commits.iter().rev().find(|(committed, _, _)| *committed == item) {
+            return Ok(CompletionCommit { version: snapshot.version(), edits: edits.clone(), caret: *caret });
+        }
+        let start = self.documents.get(document).and_then(|found| found.latest_list.as_ref()).map(|list| list.span.start);
+        let found = self.latest_item(document, item).ok_or_else(|| no_such_item(item))?;
+        let start = start.filter(|start| snapshot.is_character_boundary(*start) && *start <= snapshot.length()).ok_or_else(|| no_such_item(item))?;
+        let word_length: usize = snapshot.chars_after(start).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
+        let text = match &found.insertion {
+            CompletionInsertion::Text(text) => text.clone(),
+            CompletionInsertion::Complex => found.display_text.clone(),
+        };
+        let edit = TextEdit::new(start..ByteOffset::new(start.get() + word_length), text);
+        Ok(CompletionCommit { version: snapshot.version(), edits: vec![edit], caret: None })
+    }
+
+    /// Returns the item `item` of the latest list of the document numbered `document`, if it has one.
+    fn latest_item(&self, document: usize, item: CompletionItemId) -> Option<&CompletionItem> {
+        self.documents.get(document)?.latest_list.as_ref()?.items.iter().find(|found| found.id == item)
+    }
 }
 
 /// A document a [`FakeLanguageService`] opened, and what it was given since.
@@ -149,25 +400,116 @@ pub(crate) struct FakeOpenedDocument {
     pub(crate) opened: TextSnapshot,
     /// Every later text, with the change it came with, oldest first.
     pub(crate) updates: Vec<(TextSnapshot, Option<TextChange>)>,
+    /// The list answered last for the document, which describe and commit calls refer to.
+    pub(crate) latest_list: Option<CompletionList>,
     /// Whether the document was dropped.
     pub(crate) is_closed: bool,
 }
 
-/// A classify call a [`FakeLanguageService`]'s document received, and how far it got.
+/// A kind of call a [`FakeLanguageService`]'s document receives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FakeCallKind {
+    /// [`LanguageDocument::classify`].
+    Classify,
+    /// [`LanguageDocument::complete`].
+    Complete,
+    /// [`LanguageDocument::describe_completion`].
+    Describe,
+    /// [`LanguageDocument::commit_completion`].
+    Commit,
+}
+
+/// One call a [`FakeLanguageService`]'s document received, of any kind, and how far it got.
 #[derive(Debug)]
-pub(crate) struct FakeClassifyCall {
+pub(crate) struct FakeCall<Request, Answer> {
     /// The number of the document the call was made on.
     pub(crate) document: usize,
-    /// The text the call was made for.
-    pub(crate) snapshot: TextSnapshot,
-    /// The range the call asked for.
-    pub(crate) range: Range<ByteOffset>,
+    /// What the call asked.
+    pub(crate) request: Request,
     /// The answer, once there is one and until the future gives it.
-    pub(crate) answer: Option<Result<ClassificationUpdate, LanguageServiceError>>,
+    pub(crate) answer: Option<Result<Answer, LanguageServiceError>>,
     /// Wakes the task that waits for the answer, once it has polled the future.
     pub(crate) waker: Option<Waker>,
     /// Whether the future gave its answer.
     pub(crate) is_delivered: bool,
     /// Whether the future was dropped.
     pub(crate) is_dropped: bool,
+}
+
+impl<Request, Answer> FakeCall<Request, Answer> {
+    /// Creates the call `request` on the document numbered `document`, with `answer` ready when it is answered at once.
+    pub(crate) const fn new(document: usize, request: Request, answer: Option<Result<Answer, LanguageServiceError>>) -> Self {
+        Self { document, request, answer, waker: None, is_delivered: false, is_dropped: false }
+    }
+
+    /// Returns whether the call still waits for its answer, with its future kept.
+    pub(crate) const fn is_pending(&self) -> bool {
+        !self.is_delivered && !self.is_dropped
+    }
+
+    /// Returns whether the call's future was dropped before it gave its answer.
+    pub(crate) const fn is_cancelled(&self) -> bool {
+        self.is_dropped && !self.is_delivered
+    }
+
+    /// Gives the call `answer`, and returns the waker of the task waiting for it, if one is.
+    pub(crate) fn give(&mut self, answer: Result<Answer, LanguageServiceError>) -> Option<Waker> {
+        self.answer = Some(answer);
+        self.waker.take()
+    }
+}
+
+/// What a classify call asked.
+#[derive(Debug)]
+pub(crate) struct FakeClassifyRequest {
+    /// The text the call was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The range the call asked for.
+    pub(crate) range: Range<ByteOffset>,
+}
+
+/// What a complete call asked.
+#[derive(Debug)]
+pub(crate) struct FakeCompleteRequest {
+    /// The text the call was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The caret the call gave.
+    pub(crate) caret: ByteOffset,
+    /// What made the editor ask.
+    pub(crate) trigger: CompletionTrigger,
+}
+
+/// What a commit call asked.
+#[derive(Debug)]
+pub(crate) struct FakeCommitRequest {
+    /// The text the call was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The item to commit.
+    pub(crate) item: CompletionItemId,
+    /// The character that committed the item, if one did.
+    pub(crate) commit_character: Option<char>,
+}
+
+/// Returns the word around `caret` in `snapshot`: the letters, digits and underscores right before and after it.
+fn word_around(snapshot: &TextSnapshot, caret: ByteOffset) -> Range<ByteOffset> {
+    let before: usize = snapshot.chars_before(caret).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
+    let after: usize = snapshot.chars_after(caret).take_while(|character| is_name_character(*character)).map(char::len_utf8).sum();
+    ByteOffset::new(caret.get().saturating_sub(before))..ByteOffset::new(caret.get().saturating_add(after))
+}
+
+/// Returns whether `character` can be part of a name: a letter, a digit or an underscore.
+fn is_name_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+/// Returns the failure for an item that is not in the latest list.
+fn no_such_item(item: CompletionItemId) -> LanguageServiceError {
+    LanguageServiceError::Failed { message: format!("no item {} in the latest completion list", item.get()) }
+}
+
+/// Wakes the task `waker` wakes, if there is one.
+fn wake(waker: Option<Waker>) {
+    if let Some(waker) = waker {
+        waker.wake();
+    }
 }

@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Globalization;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -28,6 +30,9 @@ internal static class MessageCodec
             EvaluateProjectsResponse => ("evaluateProjectsResponse", ProtocolJsonContext.Default.EvaluateProjectsResponse),
             OpenWorkspaceResponse => ("openWorkspaceResponse", ProtocolJsonContext.Default.OpenWorkspaceResponse),
             ClassifyResponse => ("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse),
+            CompletionResponse => ("completionResponse", ProtocolJsonContext.Default.CompletionResponse),
+            CompletionDescriptionResponse => ("completionDescriptionResponse", ProtocolJsonContext.Default.CompletionDescriptionResponse),
+            CompletionCommitResponse => ("completionCommitResponse", ProtocolJsonContext.Default.CompletionCommitResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -40,7 +45,7 @@ internal static class MessageCodec
             writer.WriteEndObject();
         }
         buffer.Write("\n"u8);
-        return buffer.WrittenSpan.ToArray();
+        return WithLiteralSurrogatePairs(buffer.WrittenSpan);
     }
 
     /// <summary>Reads one line the frontend wrote. A trailing line feed or carriage return is ignored.</summary>
@@ -63,6 +68,9 @@ internal static class MessageCodec
                 "documentChangedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentChangedNotification),
                 "documentClosedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentClosedNotification),
                 "classifyRequest" => body.Deserialize(ProtocolJsonContext.Default.ClassifyRequest),
+                "completionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionRequest),
+                "completionDescriptionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionDescriptionRequest),
+                "completionCommitRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionCommitRequest),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
@@ -74,13 +82,87 @@ internal static class MessageCodec
             {
                 throw new InvalidMessageException("the field `changes` holds a null");
             }
+            if (message is CompletionRequest { Trigger: CompletionTrigger.Typed { Character: var typed } } && !IsOneCharacter(typed))
+            {
+                throw new InvalidMessageException("the field `character` is not one character");
+            }
+            if (message is CompletionCommitRequest { CommitCharacter: { } committing } && !IsOneCharacter(committing))
+            {
+                throw new InvalidMessageException("the field `commitCharacter` is not one character");
+            }
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }
         catch (JsonException exception)
         {
             throw new InvalidMessageException(exception.Message, exception);
         }
+        catch (NotSupportedException exception)
+        {
+            // The JSON reader refuses an outcome or trigger object without its `kind` this way.
+            throw new InvalidMessageException(exception.Message, exception);
+        }
     }
+
+    /// <summary>
+    /// Returns <paramref name="json"/> with each escaped surrogate pair (<c>\uD834\uDD1E</c>), which the JSON writer
+    /// makes of every character outside the Basic Multilingual Plane, written as the character in UTF-8 instead, as the
+    /// Rust side writes it. Other escapes are kept.
+    /// </summary>
+    private static byte[] WithLiteralSurrogatePairs(ReadOnlySpan<byte> json)
+    {
+        List<byte> written = new(json.Length);
+        Span<byte> encoded = stackalloc byte[4];
+        int index = 0;
+        while (index < json.Length)
+        {
+            if (json[index] != (byte)'\\' || index + 1 >= json.Length)
+            {
+                written.Add(json[index]);
+                index++;
+                continue;
+            }
+            if (json[index + 1] == (byte)'u'
+                && TryReadEscapedUnit(json, index, out char high) && char.IsHighSurrogate(high)
+                && TryReadEscapedUnit(json, index + 6, out char low) && char.IsLowSurrogate(low))
+            {
+                int length = new Rune(high, low).EncodeToUtf8(encoded);
+                written.AddRange(encoded[..length]);
+                index += 12;
+                continue;
+            }
+            int escapeLength = json[index + 1] == (byte)'u' ? 6 : 2;
+            for (int copied = 0; copied < escapeLength && index < json.Length; copied++)
+            {
+                written.Add(json[index]);
+                index++;
+            }
+        }
+        return [.. written];
+    }
+
+    // Reads the escape `\uXXXX` at `start` as a UTF-16 code unit.
+    private static bool TryReadEscapedUnit(ReadOnlySpan<byte> json, int start, out char unit)
+    {
+        unit = default;
+        if (start + 6 > json.Length || json[start] != (byte)'\\' || json[start + 1] != (byte)'u')
+        {
+            return false;
+        }
+        if (!ushort.TryParse(Encoding.ASCII.GetString(json.Slice(start + 2, 4)), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort value))
+        {
+            return false;
+        }
+        unit = (char)value;
+        return true;
+    }
+
+    /// <summary>Returns whether <paramref name="text"/> is one Unicode scalar value, as a Rust <c>char</c> is.</summary>
+    private static bool IsOneCharacter(string text) => text.Length switch
+    {
+        1 => !char.IsSurrogate(text[0]),
+        2 => char.IsSurrogatePair(text[0], text[1]),
+        _ => false,
+    };
 
     private static (string MessageType, JsonElement Body) ReadEnvelope(JsonElement root)
     {

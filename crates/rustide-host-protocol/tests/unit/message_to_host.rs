@@ -1,8 +1,9 @@
 //! Unit tests for [`MessageToHost`].
 
 use crate::{
-    CancelRequestNotification, ClassifyRequest, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
-    EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest, RequestId, Utf16Offset, WorkspaceClosedNotification,
+    CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest, CompletionRequest, CompletionTrigger, DocumentChange,
+    DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest,
+    RequestId, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -119,6 +120,85 @@ fn deserialize_when_given_each_serialized_message_should_return_the_same_message
             version: 2,
             start: Utf16Offset::new(0),
             end: Utf16Offset::new(1),
+        }),
+    ];
+
+    for message in messages {
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Act
+        let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        assert_eq!(round_tripped, message);
+    }
+}
+
+#[test]
+fn serialize_when_message_is_a_completion_request_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let cases = [
+        (
+            MessageToHost::CompletionRequest(CompletionRequest {
+                request_id: RequestId::new(4),
+                path: "C:/a.cs".to_owned(),
+                version: 2,
+                position: Utf16Offset::new(7),
+                trigger: CompletionTrigger::Typed { character: '.' },
+            }),
+            r#"{"type":"completionRequest","body":{"requestId":4,"path":"C:/a.cs","version":2,"position":7,"trigger":{"kind":"typed","character":"."}}}"#,
+        ),
+        (
+            MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest {
+                request_id: RequestId::new(5),
+                path: "C:/a.cs".to_owned(),
+                entry_id: 12,
+            }),
+            r#"{"type":"completionDescriptionRequest","body":{"requestId":5,"path":"C:/a.cs","entryId":12}}"#,
+        ),
+        (
+            MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
+                request_id: RequestId::new(6),
+                path: "C:/a.cs".to_owned(),
+                version: 2,
+                entry_id: 12,
+                commit_character: None,
+            }),
+            r#"{"type":"completionCommitRequest","body":{"requestId":6,"path":"C:/a.cs","version":2,"entryId":12,"commitCharacter":null}}"#,
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+    }
+}
+
+#[test]
+fn deserialize_when_given_each_serialized_completion_request_should_return_the_same_message() {
+    // Arrange
+    let messages = [
+        MessageToHost::CompletionRequest(CompletionRequest {
+            request_id: RequestId::new(4),
+            path: "C:/é𝄞.cs".to_owned(),
+            version: 2,
+            position: Utf16Offset::new(7),
+            trigger: CompletionTrigger::Invoked,
+        }),
+        MessageToHost::CompletionDescriptionRequest(CompletionDescriptionRequest {
+            request_id: RequestId::new(5),
+            path: "C:/a.cs".to_owned(),
+            entry_id: u32::MAX,
+        }),
+        MessageToHost::CompletionCommitRequest(CompletionCommitRequest {
+            request_id: RequestId::new(6),
+            path: "C:/a.cs".to_owned(),
+            version: 2,
+            entry_id: 0,
+            commit_character: Some('𝄞'),
         }),
     ];
 

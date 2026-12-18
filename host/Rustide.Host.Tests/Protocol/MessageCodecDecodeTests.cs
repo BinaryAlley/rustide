@@ -138,6 +138,45 @@ public sealed class MessageCodecDecodeTests
         Assert.Equal(new ClassifyRequest(6, "C:/Sample/Program.cs", 3, 10, 120), message);
     }
 
+    [Theory]
+    [InlineData("invoked", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"invoked"}}}""", null)]
+    [InlineData("typed", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"typed","character":"."}}}""", ".")]
+    [InlineData("typed outside the basic multilingual plane", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"typed","character":"𝄞"}}}""", "𝄞")]
+    [InlineData("typed with the kind last", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"character":"é","kind":"typed"}}}""", "é")]
+    public void DecodeMessageToHost_WhenLineIsCompletionRequest_ShouldReturnTheRequest(string kind, string line, string? typedCharacter)
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        CompletionTrigger trigger = typedCharacter is null ? new CompletionTrigger.Invoked() : new CompletionTrigger.Typed(typedCharacter);
+        Assert.True(new CompletionRequest(9, "C:/Sample/Shelf.cs", 4, 13, trigger).Equals(message), $"{kind}: {message}");
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsCompletionDescriptionRequest_ShouldReturnTheRequest()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"C:/Sample/Shelf.cs","entryId":4294967295}}""");
+
+        // Assert
+        Assert.Equal(new CompletionDescriptionRequest(10, "C:/Sample/Shelf.cs", uint.MaxValue), message);
+    }
+
+    [Theory]
+    [InlineData("""{"type":"completionCommitRequest","body":{"requestId":11,"path":"C:/Sample/Shelf.cs","version":4,"entryId":7,"commitCharacter":"("}}""", "(")]
+    [InlineData("""{"type":"completionCommitRequest","body":{"requestId":11,"path":"C:/Sample/Shelf.cs","version":4,"entryId":7,"commitCharacter":"𝄞"}}""", "𝄞")]
+    [InlineData("""{"type":"completionCommitRequest","body":{"requestId":11,"path":"C:/Sample/Shelf.cs","version":4,"entryId":7,"commitCharacter":null}}""", null)]
+    public void DecodeMessageToHost_WhenLineIsCompletionCommitRequest_ShouldReturnTheRequest(string line, string? commitCharacter)
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        Assert.Equal(new CompletionCommitRequest(11, "C:/Sample/Shelf.cs", 4, 7, commitCharacter), message);
+    }
+
     [Fact]
     public void DecodeMessageToHost_WhenVersionsAndOffsetsAreAtTheirLargest_ShouldReturnThem()
     {
@@ -165,6 +204,11 @@ public sealed class MessageCodecDecodeTests
     [InlineData("on a document change", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0,"text":"","extra":1}]}}""")]
     [InlineData("on a document closed notification", """{"type":"documentClosedNotification","body":{"path":"p","extra":1}}""")]
     [InlineData("on a classify request", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":0,"extra":1}}""")]
+    [InlineData("on a completion request", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"extra":1}}""")]
+    [InlineData("on an invoked trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked","extra":1}}}""")]
+    [InlineData("on a typed trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":".","extra":1}}}""")]
+    [InlineData("on a completion description request", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p","entryId":1,"extra":1}}""")]
+    [InlineData("on a completion commit request", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":1,"commitCharacter":null,"extra":1}}""")]
     public void DecodeMessageToHost_WhenLineHasAnUnknownField_ShouldThrowNamingTheField(string place, string line)
     {
         // Act
@@ -227,6 +271,36 @@ public sealed class MessageCodecDecodeTests
     [InlineData("classify with a fractional offset", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0.5,"end":1}}""")]
     [InlineData("classify with an offset as text", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":"0","end":1}}""")]
     [InlineData("classify with a field in another letter case", """{"type":"classifyRequest","body":{"requestId":1,"Path":"p","version":1,"start":0,"end":1}}""")]
+    [InlineData("completion without its trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0}}""")]
+    [InlineData("completion without its position", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"trigger":{"kind":"invoked"}}}""")]
+    [InlineData("completion with a null trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":null}}""")]
+    [InlineData("completion with a trigger that is not an object", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":"invoked"}}""")]
+    [InlineData("completion with a trigger without its kind", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{}}}""")]
+    [InlineData("completion with a trigger of an unknown kind", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"guessed"}}}""")]
+    [InlineData("completion with a trigger kind in another letter case", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"Invoked"}}}""")]
+    [InlineData("typed trigger without its character", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed"}}}""")]
+    [InlineData("typed trigger with an empty character", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":""}}}""")]
+    [InlineData("typed trigger with two characters", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":"ab"}}}""")]
+    [InlineData("typed trigger with a character and a combining mark", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":"e\u0301"}}}""")]
+    [InlineData("typed trigger with a lone surrogate", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":"\ud834"}}}""")]
+    [InlineData("typed trigger with a number", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":46}}}""")]
+    [InlineData("typed trigger with a null character", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":null}}}""")]
+    [InlineData("completion with a position too large", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":4294967296,"trigger":{"kind":"invoked"}}}""")]
+    [InlineData("completion with a negative position", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":-1,"trigger":{"kind":"invoked"}}}""")]
+    [InlineData("completion response, a message from the host", """{"type":"completionResponse","body":{"requestId":9,"outcome":{"kind":"cancelled"}}}""")]
+    [InlineData("description without its entry", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p"}}""")]
+    [InlineData("description with a null path", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":null,"entryId":1}}""")]
+    [InlineData("description with an entry too large", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p","entryId":4294967296}}""")]
+    [InlineData("description with a negative entry", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p","entryId":-1}}""")]
+    [InlineData("description with an entry as text", """{"type":"completionDescriptionRequest","body":{"requestId":10,"path":"p","entryId":"1"}}""")]
+    [InlineData("description response, a message from the host", """{"type":"completionDescriptionResponse","body":{"requestId":10,"outcome":{"kind":"cancelled"}}}""")]
+    [InlineData("commit without its version", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","entryId":1,"commitCharacter":null}}""")]
+    [InlineData("commit without its entry", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"commitCharacter":null}}""")]
+    [InlineData("commit with an empty commit character", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":1,"commitCharacter":""}}""")]
+    [InlineData("commit with two commit characters", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":1,"commitCharacter":".("}}""")]
+    [InlineData("commit with a commit character as a number", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":1,"commitCharacter":40}}""")]
+    [InlineData("commit with an entry too large", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":4294967296,"commitCharacter":null}}""")]
+    [InlineData("commit response, a message from the host", """{"type":"completionCommitResponse","body":{"requestId":11,"outcome":{"kind":"cancelled"}}}""")]
     [InlineData("two messages on one line", """{"type":"cancelRequestNotification","body":{"requestId":1}}{"type":"cancelRequestNotification","body":{"requestId":1}}""")]
     public void DecodeMessageToHost_WhenLineIsNotAMessageToTheHost_ShouldThrowInvalidMessage(string kind, string line)
     {

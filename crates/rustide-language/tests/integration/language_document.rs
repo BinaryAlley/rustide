@@ -1,0 +1,57 @@
+//! Integration tests for [`LanguageDocument`]: the defaults of the completion calls, which a language that offers no
+//! completion leaves.
+
+use std::task::{Context, Poll, Waker};
+
+use rustide_language::{CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, fixtures::FakeLanguageDocumentWithoutCompletion};
+use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+
+#[test]
+fn complete_when_the_language_offers_no_completion_should_answer_at_once_that_no_list_opens() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n{\n    p\n}\n", TextVersion::new(3));
+    let cases = [
+        ("invoked", ByteOffset::new(0), CompletionTrigger::Invoked),
+        ("a typed letter", ByteOffset::new(20), CompletionTrigger::Typed('p')),
+        ("a typed dot at the end", snapshot.length(), CompletionTrigger::Typed('.')),
+    ];
+
+    for (case, caret, trigger) in cases {
+        // Act
+        let mut pending = document.complete(&snapshot, caret, trigger);
+
+        // Assert
+        assert_eq!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(None)), "case: {case}");
+    }
+}
+
+#[test]
+fn describe_completion_when_the_language_offers_no_completion_should_fail_at_once_as_unavailable() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+
+    // Act
+    let mut pending = document.describe_completion(CompletionItemId::new(1));
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(answer, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
+}
+
+#[test]
+fn commit_completion_when_the_language_offers_no_completion_should_fail_at_once_as_unavailable() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+    let cases = [("by a key", None), ("by a typed character", Some('.'))];
+
+    for (case, commit_character) in cases {
+        // Act
+        let mut pending = document.commit_completion(&snapshot, CompletionItemId::new(1), commit_character);
+
+        // Assert
+        let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(answer, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "case: {case}: unexpected answer: {answer:?}");
+    }
+}

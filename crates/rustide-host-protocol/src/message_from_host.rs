@@ -1,6 +1,9 @@
 //! The [`MessageFromHost`] type.
 
-use crate::{ClassifyResponse, EvaluateProjectsResponse, HostReadyNotification, OpenWorkspaceResponse, ProjectEvaluatedNotification};
+use crate::{
+    ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse, CompletionResponse, EvaluateProjectsResponse, HostReadyNotification,
+    OpenWorkspaceResponse, ProjectEvaluatedNotification,
+};
 
 /// Any message the host sends to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,6 +19,12 @@ pub enum MessageFromHost {
     OpenWorkspaceResponse(OpenWorkspaceResponse),
     /// See [`ClassifyResponse`].
     ClassifyResponse(ClassifyResponse),
+    /// See [`CompletionResponse`].
+    CompletionResponse(CompletionResponse),
+    /// See [`CompletionDescriptionResponse`].
+    CompletionDescriptionResponse(CompletionDescriptionResponse),
+    /// See [`CompletionCommitResponse`].
+    CompletionCommitResponse(CompletionCommitResponse),
 }
 
 #[cfg(test)]

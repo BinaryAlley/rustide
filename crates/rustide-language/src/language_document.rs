@@ -1,15 +1,29 @@
 //! The [`LanguageDocument`] type.
 
-use std::{future::Future, ops::Range, pin::Pin};
+use std::{
+    future::{Future, ready},
+    ops::Range,
+    pin::Pin,
+};
 
 use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
-use crate::LanguageServiceError;
+use crate::{CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError};
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
 /// request.
 pub type SemanticClassification = Pin<Box<dyn Future<Output = Result<ClassificationUpdate, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::complete`]: the list, or `None` when nothing is offered at the position, so the
+/// list does not open. Dropping it before it is ready cancels the request.
+pub type PendingCompletion = Pin<Box<dyn Future<Output = Result<Option<CompletionList>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::describe_completion`]. Dropping it before it is ready cancels the request.
+pub type PendingDescription = Pin<Box<dyn Future<Output = Result<CompletionDescription, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::commit_completion`]. Dropping it before it is ready cancels the request.
+pub type PendingCommit = Pin<Box<dyn Future<Output = Result<CompletionCommit, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -25,4 +39,37 @@ pub trait LanguageDocument: Send {
     ///
     /// The request runs while the returned future is kept; it does not need to be polled on any particular thread.
     fn classify(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>) -> SemanticClassification;
+
+    /// Asks for the completion list at `caret` in `snapshot`, the version last given, because of `trigger`
+    /// (specs/editor/completion-list.md). The language decides whether the list opens: it answers `None` where nothing
+    /// is offered, such as in a comment or after a typed character that opens no list (COMPLETION-001 to COMPLETION-009).
+    /// The editor asks when the user invokes the list, and when a character is typed that is not part of a name, or
+    /// that starts one. A new list replaces the document's previous one, whose item identifiers then mean nothing.
+    ///
+    /// A language with no completion leaves the default, which answers `None`.
+    fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
+        _ = (snapshot, caret, trigger);
+        Box::pin(ready(Ok(None)))
+    }
+
+    /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).
+    ///
+    /// The default fails as unavailable, which only a language that offers no completion leaves.
+    fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
+        _ = item;
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_COMPLETION.to_owned() })))
+    }
+
+    /// Asks for the edits that commit the item `item` of the latest completion list in `snapshot`, the version last
+    /// given, typed with `commit_character` when a character committed it; for items whose insertion is
+    /// [`crate::CompletionInsertion::Complex`].
+    ///
+    /// The default fails as unavailable, which only a language that offers no completion leaves.
+    fn commit_completion(&mut self, snapshot: &TextSnapshot, item: CompletionItemId, commit_character: Option<char>) -> PendingCommit {
+        _ = (snapshot, item, commit_character);
+        Box::pin(ready(Err(LanguageServiceError::Unavailable { reason: NO_COMPLETION.to_owned() })))
+    }
 }
+
+/// Why the default completion calls fail.
+const NO_COMPLETION: &str = "the language offers no completion";

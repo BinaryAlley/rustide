@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using Rustide.Host.Protocol;
 
 namespace Rustide.Host.Tests.Fixtures;
@@ -59,6 +60,26 @@ internal sealed class HostOutput
             .Select(envelope => Required(envelope.Body.Deserialize(ProtocolJsonContext.Default.OpenWorkspaceResponse))),
     ];
 
+    /// <summary>The completion responses written so far, in order.</summary>
+    public IReadOnlyList<CompletionResponse> CompletionResponses => BodiesOf<CompletionResponse>("completionResponse");
+
+    /// <summary>The completion description responses written so far, in order.</summary>
+    public IReadOnlyList<CompletionDescriptionResponse> CompletionDescriptionResponses => BodiesOf<CompletionDescriptionResponse>("completionDescriptionResponse");
+
+    /// <summary>The completion commit responses written so far, in order.</summary>
+    public IReadOnlyList<CompletionCommitResponse> CompletionCommitResponses => BodiesOf<CompletionCommitResponse>("completionCommitResponse");
+
+    /// <summary>
+    /// Returns how the protocol's JSON context reads and writes <typeparamref name="T"/>, failing when the context does
+    /// not know the type.
+    /// </summary>
+    public static JsonTypeInfo<T> TypeInfoOf<T>()
+    {
+        JsonTypeInfo? typeInfo = ProtocolJsonContext.Default.GetTypeInfo(typeof(T));
+        Assert.True(typeInfo is JsonTypeInfo<T>, $"the protocol's JSON context does not know {typeof(T).Name}");
+        return (JsonTypeInfo<T>)typeInfo;
+    }
+
     /// <summary>Splits a line into its message type and body.</summary>
     public static (string Type, JsonNode Body) ParseEnvelope(string line)
     {
@@ -66,6 +87,14 @@ internal sealed class HostOutput
         Assert.Equal(["type", "body"], envelope.Select(property => property.Key));
         return (Required(envelope["type"]).GetValue<string>(), Required(envelope["body"]));
     }
+
+    private IReadOnlyList<T> BodiesOf<T>(string messageType)
+        where T : class =>
+    [
+        .. Lines.Select(ParseEnvelope)
+            .Where(envelope => envelope.Type == messageType)
+            .Select(envelope => Required(envelope.Body.Deserialize(TypeInfoOf<T>()))),
+    ];
 
     private static T Required<T>(T? value)
         where T : class

@@ -9,17 +9,19 @@ publish.workspace = true
 autotests = false
 
 [features]
-# Exposes the `fixtures` module, with the fake language service, to other crates' tests.
-fixtures = ["dep:parking_lot"]
+# Exposes the `fixtures` module, with the fake language service and the completion item fixture, to other crates' tests.
+fixtures = ["dep:parking_lot", "dep:rustide-testkit"]
 
 [dependencies]
 parking_lot = { workspace = true, optional = true }
 rustide-syntax.workspace = true
+rustide-testkit = { workspace = true, optional = true }
 rustide-text.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 rustide-language = { workspace = true, features = ["fixtures"] }
+rustide-testkit.workspace = true
 
 [[test]]
 name = "integration"
