@@ -346,3 +346,6 @@ For a session that may use the product, on our own sample solution, with a copy 
 8. In an older project that lists its files, rename a listed file on disk. Capture its row in the tree, and open it.
 9. Create `Order.cs` in the folder Models in a terminal: how long until it shows in the tree? Is the selection kept?
    Then delete it while it is selected: what is selected afterwards?
+
+10. An AI agent changes a project or solution file of the open solution. Should Rustide read it again by itself, although a
+   solution can run commands? Default: no, it asks the person first, unless agents may open solutions (ADR 0006).
