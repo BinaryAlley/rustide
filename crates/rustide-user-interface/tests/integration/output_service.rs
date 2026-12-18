@@ -1,0 +1,273 @@
+//! Integration tests for [`OutputService`] with the shell's commands and states (specs/build/output-window.md, the parts that need no window).
+
+use std::{fs, path::Path};
+
+use rustide_commands::CommandOutcome;
+use rustide_user_interface::{OutputService, StatePart, StateRegistry};
+use rustide_workspace::{FilePlace, OutputEntry, OutputMessage, OutputText, Severity};
+use serde_json::{Value, json};
+
+use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
+
+/// Returns the entry that a tool's plain `text` is written as.
+fn plain(text: &str) -> OutputEntry {
+    OutputEntry { text: text.to_owned(), project_number: None, message: None }
+}
+
+/// Returns the entry of the error `text` at line `line` and column `column` of the file at `path`.
+fn error(text: &str, path: &Path, line: u32, column: Option<u32>) -> OutputEntry {
+    let place = FilePlace { path: path.to_path_buf(), line, column };
+    OutputEntry { text: text.to_owned(), project_number: Some(2), message: Some(OutputMessage { severity: Severity::Error, place: Some(place) }) }
+}
+
+/// Registers the output `name` in `shell`.
+fn register(shell: &FileCommandShell, name: &'static str) -> Result<OutputText, &'static str> {
+    shell.context.update(|app| OutputService::register(app, name))
+}
+
+/// Returns the fields `outputs`, `selected` and `lineCount` of the state `output.text`.
+fn shown(shell: &FileCommandShell) -> (Value, Value, Value) {
+    let state = shell.state("output.text");
+    let field = |name: &str| state.get(name).cloned().unwrap_or_default();
+    (field("outputs"), field("selected"), field("lineCount"))
+}
+
+/// Covers OUTPUT-010 and OUTPUT-011: the list holds what was written to, by name; writing does not choose another output.
+#[test]
+fn register_when_features_write_should_list_their_outputs_by_name_and_keep_the_chosen_one() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let tests = register(&shell, "Tests").expect("the name is new");
+    let build = register(&shell, "Build").expect("the name is new");
+    let _unwritten = register(&shell, "Git").expect("the name is new");
+    let nothing_written = shown(&shell);
+
+    // Act
+    tests.append([plain("one"), plain("two")]);
+    shell.settle();
+    let first_written = shown(&shell);
+    build.append([plain("three")]);
+    shell.settle();
+    let second_written = shown(&shell);
+
+    // Assert
+    assert_eq!(nothing_written, (json!([]), Value::Null, json!(0)));
+    assert_eq!(first_written, (json!(["Tests"]), json!("Tests"), json!(2)));
+    assert_eq!(second_written, (json!(["Build", "Tests"]), json!("Tests"), json!(2)));
+}
+
+#[test]
+fn register_when_the_name_is_taken_should_refuse_it() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let first = register(&shell, "Build").expect("the name is new");
+
+    // Act
+    let second = register(&shell, "Build");
+
+    // Assert
+    assert_eq!(second.map(|_| ()), Err("Build"));
+    first.append([plain("still there")]);
+    shell.settle();
+    assert_eq!(shown(&shell).2, json!(1));
+}
+
+/// Covers OUTPUT-061 for choosing the output.
+#[test]
+fn select_source_when_run_should_choose_a_listed_output_and_refuse_others() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let outputs = ["Build", "Tests", "Git"].map(|name| register(&shell, name).expect("the name is new"));
+    outputs[0].append([plain("one")]);
+    outputs[1].append([plain("two"), plain("three")]);
+    shell.settle();
+
+    // Act
+    let chosen = shell.run("output.select-source", &[("name", "Tests")]);
+    let after_choosing = shown(&shell);
+    let refused = ["Git", "build", ""].map(|name| shell.run("output.select-source", &[("name", name)]));
+
+    // Assert
+    assert_eq!(chosen, CommandOutcome::Completed);
+    assert_eq!((after_choosing.1, after_choosing.2), (json!("Tests"), json!(2)));
+    for outcome in refused {
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "unexpected outcome: {outcome:?}");
+    }
+    assert_eq!(shown(&shell).1, json!("Tests"));
+}
+
+/// Covers OUTPUT-005 and OUTPUT-010: an output that was written to stays listed and chosen when its feature empties it.
+#[test]
+fn output_text_when_a_feature_empties_its_output_should_still_list_and_show_it() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    output.append([plain("one")]);
+    shell.settle();
+
+    // Act
+    output.clear();
+    shell.settle();
+
+    // Assert
+    assert_eq!(shown(&shell), (json!(["Build"]), json!("Build"), json!(0)));
+}
+
+/// Covers BUILD-050 for every feature: one that starts work can choose its output, also before anything is written to it.
+#[test]
+fn choose_when_nothing_was_written_yet_should_list_and_show_the_output() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let other = register(&shell, "Git").expect("the name is new");
+    let _build = register(&shell, "Build").expect("the name is new");
+    other.append([plain("one")]);
+    shell.settle();
+
+    // Act
+    let known = shell.context.update(|app| OutputService::choose(app, "Build"));
+    let unknown = shell.context.update(|app| OutputService::choose(app, "Unknown"));
+
+    // Assert
+    assert!(known, "the output was not chosen");
+    assert!(!unknown, "an output that no feature registered was chosen");
+    assert_eq!(shown(&shell), (json!(["Build", "Git"]), json!("Build"), json!(0)));
+}
+
+/// Covers OUTPUT-060 and LONGSTATE-020: a part of the lines, with what is known of each.
+#[test]
+fn output_text_when_read_in_parts_should_return_the_lines_asked_for() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    let path = Path::new("/shop/Customer.cs");
+    let no_place = OutputEntry { message: Some(OutputMessage { severity: Severity::Warning, place: None }), ..plain("a warning") };
+    output.append([plain("zero"), error("broken", path, 3, Some(23)), no_place]);
+    output.append((0..5_000).map(|_| plain("more")));
+    shell.settle();
+
+    // Act
+    let read = |start: usize, count: usize| {
+        shell.context.read(|app| StateRegistry::read_part(app, "output.text", StatePart::new(Some(start), Some(count)))).expect("the state is long")
+    };
+    let (part, past_the_end, unlimited) = (read(1, 2), read(9_000, 2), read(0, 5_000));
+
+    // Assert
+    let message = json!({ "severity": "error", "file": path.display().to_string(), "line": 3, "column": 23 });
+    let expected = json!([
+        { "text": "2>broken", "isCut": false, "project": 2, "message": message },
+        { "text": "a warning", "isCut": false, "project": null, "message": { "severity": "warning", "file": null, "line": null, "column": null } },
+    ]);
+    assert_eq!(part["lines"], expected);
+    assert_eq!((&part["firstLine"], &part["lineCount"], &part["removedLineCount"]), (&json!(1), &json!(5_003), &json!(0)));
+    assert_eq!((&past_the_end["firstLine"], &past_the_end["lines"]), (&json!(9_000), &json!([])));
+    assert_eq!(unlimited["lines"].as_array().map(Vec::len), Some(StatePart::MAXIMUM_COUNT));
+}
+
+/// Covers OUTPUT-060: a very long line is cut, and says so. The cut never splits a character.
+#[test]
+fn output_text_when_a_line_is_very_long_should_cut_it_and_say_so() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    output.append([plain(&"𝄞".repeat(10_000)), plain(&"𝄞".repeat(10_001))]);
+    shell.settle();
+
+    // Act
+    let state = shell.state("output.text");
+
+    // Assert
+    let lines = state["lines"].as_array().expect("the state lists the lines");
+    let read: Vec<_> = lines.iter().map(|line| (line["text"].as_str().map(|text| text.chars().count()), line["isCut"].as_bool())).collect();
+    assert_eq!(read, [(Some(10_000), Some(false)), (Some(10_000), Some(true))]);
+}
+
+/// Covers OUTPUT-013: outputs live until the solution is closed. The feature can write again afterwards.
+#[test]
+fn output_text_when_the_solution_is_closed_should_be_empty() {
+    // Arrange
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    shell.open_solution().expect("the solution can be written");
+    output.append([plain("one")]);
+    shell.settle();
+
+    // Act
+    shell.close_solution();
+
+    // Assert
+    assert_eq!(shown(&shell), (json!([]), Value::Null, json!(0)));
+    output.append([plain("two")]);
+    shell.settle();
+    assert_eq!(shown(&shell), (json!(["Build"]), json!("Build"), json!(1)));
+}
+
+/// Covers OUTPUT-050, OUTPUT-052 and OUTPUT-061: the place is opened where it is after the edits made since it was written. Columns count UTF-16 units.
+#[test]
+fn go_to_message_when_the_line_has_a_place_should_open_it_there() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let path = folder.path().join("Customer.txt");
+    fs::write(&path, "one\né𝄞x\nthree\n").expect("the file can be written");
+    output.append([plain("first"), error("broken", &path, 2, Some(4)), error("no column", &path, 3, None)]);
+    shell.settle();
+    shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
+    shell.set_lines(&path, &["one", "é𝄞x", "three"]);
+
+    // Act
+    let outcome = shell.run("output.go-to-message", &[("line", "1")]);
+    let caret = shell.caret(&path);
+    shell.run("output.go-to-message", &[("line", "2")]);
+    let caret_without_column = shell.caret(&path);
+    shell.insert_lines(&path, 0, 2);
+    shell.set_lines(&path, &["", "", "one", "é𝄞x", "three"]);
+    shell.run("output.go-to-message", &[("line", "1")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(caret, Some((1, "é𝄞".len())));
+    assert_eq!(caret_without_column, Some((2, 0)));
+    assert_eq!(shell.caret(&path), Some((3, "é𝄞".len())));
+}
+
+/// Covers OUTPUT-061 and AGENTS.md rule 30: a line that names no place, and one that is not there, says why and opens nothing.
+#[test]
+fn go_to_message_when_there_is_nothing_to_open_should_say_why() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    output.append([plain("no message"), error("a message", &folder.path().join("Customer.txt"), 1, Some(1))]);
+    shell.settle();
+    shell.set_status(UNTOUCHED);
+
+    for line in ["0", "2", "-1", "one", "99999999999999999999999"] {
+        // Act
+        let outcome = shell.run("output.go-to-message", &[("line", line)]);
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "line: {line}, unexpected outcome: {outcome:?}");
+        assert_ne!(shell.status(), UNTOUCHED, "line: {line}");
+    }
+    assert!(shell.tabs().0.is_empty(), "a document was opened");
+}
+
+/// Covers OUTPUT-052: a file that is gone is opened as any other, since nothing asks the disk on the way. What its document then says is up to its editor.
+#[test]
+fn go_to_message_when_the_file_is_gone_should_open_its_document() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let path = folder.path().join("Gone.txt");
+    output.append([error("gone", &path, 1, Some(1))]);
+    shell.settle();
+
+    // Act
+    let outcome = shell.run("output.go-to-message", &[("line", "0")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shell.tabs(), (vec![path.clone()], Some(path)));
+}

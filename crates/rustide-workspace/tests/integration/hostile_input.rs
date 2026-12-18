@@ -12,7 +12,8 @@ use std::{
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
-    LanguageHostEvent, NavigationHistory, NavigationPlace, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, SolutionFile, WorkspaceError,
+    EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, SearchQuery,
+    SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SourcePosition, WorkspaceError,
     fixtures::{FakeLanguageHost, SampleSolutionLoad},
 };
 use serde_json::{Map, Value, json};
@@ -292,6 +293,65 @@ fn map_through_edit_when_the_positions_are_hostile_should_keep_every_place_witho
         assert_eq!(history.places().len(), 2, "case: {case}");
         assert_eq!(history.current_index(), Some(1), "case: {case}");
         assert_eq!(history.places().get(1), Some(&NavigationPlace::Document { path: PathBuf::from("C:/code/Other.cs"), position: at(5, 3) }), "case: {case}");
+    }
+}
+
+#[test]
+fn snapshot_when_entries_and_edits_have_hostile_places_should_keep_every_entry_without_panicking() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    let position = |line: usize, offset: usize| TextPosition::new(LineIndex::new(line), ByteOffset::new(offset));
+    let edits = [
+        (position(0, 0)..position(0, 0), position(usize::MAX, usize::MAX)),
+        (position(usize::MAX, usize::MAX)..position(usize::MAX, usize::MAX), position(0, 0)),
+        (position(0, 0)..position(usize::MAX, usize::MAX), position(0, 0)),
+        (position(9, 9)..position(1, 1), position(5, 5)),
+    ];
+    let lines = [0, 1, u32::MAX];
+    let mut list = ErrorList::new();
+    for line in lines {
+        for column in [None, Some(0), Some(1), Some(u32::MAX)] {
+            let place =
+                EntryPlace { path: path.to_path_buf(), start: Some(SourcePosition { line, column }), end: Some(SourcePosition { line: 0, column: Some(0) }) };
+            let entry = ErrorListEntry {
+                severity: Severity::Error,
+                code: Some("\u{202e}\0".to_owned()),
+                description: format!("{line} {column:?} {}", "x".repeat(1_000)),
+                project: None,
+                place: Some(place),
+                tool: Some(String::new()),
+                help_address: Some("javascript:alert(1)".to_owned()),
+            };
+            list.add("Build", entry);
+        }
+    }
+
+    for (replaced, new_end) in edits {
+        // Act
+        list.map_through_edit(path, replaced, new_end);
+
+        // Assert
+        assert_eq!(list.snapshot().entries().len(), lines.len() * 4);
+    }
+}
+
+/// Covers OUTPUT-045: a sequence that never ends, or that is cut at any place, takes no text with it but its own.
+#[test]
+fn append_when_terminal_sequences_are_broken_should_keep_the_lines_around_them() {
+    // Arrange
+    let sequences = ["\u{1b}", "\u{1b}[", "\u{1b}[31", "\u{1b}[31;", "\u{1b}]", "\u{1b}]0;title", "\u{1b}]8;;https://example.com\u{1b}", "\u{9b}31"];
+    let many = "\u{1b}[".repeat(500_000);
+
+    for sequence in sequences.into_iter().chain([many.as_str()]) {
+        let output = OutputText::new(OutputLimits::default());
+
+        // Act
+        output.append(["before", sequence, "after"].map(|text| OutputEntry { text: text.to_owned(), project_number: None, message: None }));
+
+        // Assert
+        let snapshot = output.snapshot();
+        let lines: Vec<_> = [0, 2].into_iter().filter_map(|index| snapshot.line(index)).map(|line| line.text.to_owned()).collect();
+        assert_eq!((snapshot.line_count(), lines), (3, vec!["before".to_owned(), "after".to_owned()]));
     }
 }
 

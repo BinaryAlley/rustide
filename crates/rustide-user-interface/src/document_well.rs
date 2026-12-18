@@ -17,6 +17,8 @@ pub enum DocumentWellEvent {
     Activated(PathBuf),
     /// The document at this path was closed.
     Closed(PathBuf),
+    /// The document at this path was closed with unsaved changes, which are gone now. [`Self::Closed`] follows.
+    ChangesDiscarded(PathBuf),
 }
 
 /// An open document.
@@ -146,7 +148,10 @@ impl DocumentWell {
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn close(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let index = self.require(path)?;
-        self.documents.remove(index);
+        let closed = self.documents.remove(index);
+        if closed.entry.is_dirty(context) {
+            context.emit(DocumentWellEvent::ChangesDiscarded(path.to_path_buf()));
+        }
         let was_active = self.recent.first().is_some_and(|active| active == path);
         self.recent.retain(|recent| recent != path);
         self.drawn.hidden.retain(|hidden| hidden != path);

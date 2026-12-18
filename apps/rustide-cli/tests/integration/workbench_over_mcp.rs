@@ -758,7 +758,8 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
         })
         .collect();
     let offered = |name: &str| state_tools.iter().find(|(tool, _)| *tool == name).map(|(_, argument_count)| *argument_count);
-    for name in ["state_solution-explorer_tree", "state_shell_undo-steps", "state_shell_redo-steps"] {
+    let long_states = ["state_error-list_entries", "state_output_text", "state_solution-explorer_tree", "state_shell_undo-steps", "state_shell_redo-steps"];
+    for name in long_states {
         assert_eq!(offered(name), Some(2), "{name} is a long state: {state_tools:?}");
     }
     for name in ["state_shell_menus", "state_shell_status-bar", "state_shell_toolbar", "state_workspace_solution"] {

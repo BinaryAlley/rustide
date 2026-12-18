@@ -1,0 +1,168 @@
+//! Integration tests for going to the places of messages and entries: while a document loads, and after it was closed (ERRORLIST-033, OUTPUT-052).
+
+use std::{cell::RefCell, env, fs, path::Path, rc::Rc};
+
+use gpui::{App, AppContext as _, Entity};
+use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, DocumentView as _, ErrorListService, OutputService, register_document_editor};
+use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
+use serde_json::json;
+
+use crate::{
+    file_command_shell::FileCommandShell,
+    loading_document_view::{LoadStage, LoadingDocumentView},
+};
+
+/// Covers ERRORLIST-033 and OUTPUT-052: without saving, the edits are gone, and the places are where they were reported; after saving they stay.
+#[test]
+fn open_entry_when_its_document_was_closed_should_go_where_the_code_is_in_the_file() {
+    for (answer, expected_line) in [("dont-save", 2_usize), ("save", 5)] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a folder can be made");
+        let path = folder.path().join("Customer.txt");
+        fs::write(&path, "one\ntwo\n").expect("the file can be written");
+        let output = shell.context.update(|app| OutputService::register(app, "Build")).expect("the name is new");
+        let source = shell.context.update(|app| ErrorListService::source(app, "Build")).expect("the name is new");
+        let place = FilePlace { path: path.clone(), line: 2, column: None };
+        let message = OutputMessage { severity: Severity::Error, place: Some(place) };
+        output.append([OutputEntry { text: "broken".to_owned(), project_number: None, message: Some(message) }]);
+        source.add(ErrorListEntry {
+            severity: Severity::Error,
+            code: None,
+            description: "broken".to_owned(),
+            project: None,
+            place: Some(EntryPlace { path: path.clone(), start: Some(SourcePosition { line: 2, column: None }), end: None }),
+            tool: None,
+            help_address: None,
+        });
+        source.publish();
+        shell.settle();
+        shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
+        shell.change(&path);
+        shell.insert_lines(&path, 0, 3);
+        let while_open = shell.state("error-list.entries")["entries"][0].clone();
+
+        // Act
+        shell.run("window.close-document", &[]);
+        shell.run("window.answer-save-prompt", &[("answer", answer)]);
+        shell.settle();
+
+        // Assert
+        assert_eq!(while_open["line"], json!(5), "answer: {answer}");
+        assert!(shell.tabs().0.is_empty(), "the document is still open, answer: {answer}");
+        assert_eq!(shell.state("error-list.entries")["entries"][0]["line"], json!(expected_line), "answer: {answer}");
+        for (command, argument, value) in [("output.go-to-message", "line", "0".to_owned()), ("error-list.open-entry", "entry", while_open["id"].to_string())] {
+            shell.run(command, &[(argument, &value)]);
+            assert_eq!(shell.caret(&path), Some((expected_line - 1, 0)), "command: {command}, answer: {answer}");
+            shell.run("window.close-document", &[]);
+        }
+    }
+}
+
+/// The views that the editor for `.slow` files created, oldest first.
+type CreatedViews = Rc<RefCell<Vec<Entity<LoadingDocumentView>>>>;
+
+/// Returns the shell with an editor for `.slow` files whose documents load when the test says so, after going to a message in line 7 of the file at `path`.
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up.
+fn shell_going_to(path: &Path) -> Result<(FileCommandShell, CreatedViews), String> {
+    let shell = FileCommandShell::new()?;
+    let created = CreatedViews::default();
+    let factory_created = Rc::clone(&created);
+    let open = Rc::new(move |opened_path, open_app: &mut App| {
+        let view = open_app.new(|view_context| LoadingDocumentView::new(opened_path, view_context));
+        factory_created.borrow_mut().push(view.clone());
+        DocumentEntry::new(&view, open_app)
+    });
+    let output = shell.context.update(|app| {
+        register_document_editor(app, DocumentEditorFactory { id: "loading", can_open: |name| name.extension().is_some_and(|end| end == "slow"), open });
+        OutputService::register(app, "Build")
+    })?;
+    let place = FilePlace { path: path.to_path_buf(), line: 7, column: None };
+    let message = OutputMessage { severity: Severity::Error, place: Some(place) };
+    output.append([OutputEntry { text: "broken".to_owned(), project_number: None, message: Some(message) }]);
+    shell.settle();
+    shell.run("output.go-to-message", &[("line", "0")]);
+    Ok((shell, created))
+}
+
+/// Makes `stage` how far the document of `view` is.
+fn set_stage(shell: &FileCommandShell, view: &Entity<LoadingDocumentView>, stage: LoadStage) {
+    shell.context.update(|app| view.update(app, |document, context| document.set_stage(stage, context)));
+    shell.settle();
+}
+
+/// Returns the line of the caret of the document of `view`, counted from 0, or `None` while it has none.
+fn caret_line(shell: &FileCommandShell, view: &Entity<LoadingDocumentView>) -> Option<usize> {
+    shell.context.read(|app| view.read(app).caret_position()).map(|position| position.line.get())
+}
+
+/// Covers OUTPUT-050 and OUTPUT-052: the caret waits for the document to load, and only for that. Once loading failed the place is given up, so that the
+/// document stays where it is when it is loaded after all.
+#[test]
+fn go_to_message_when_the_document_is_loading_should_move_the_caret_only_when_it_loads_at_once() {
+    use LoadStage::{Failed, Loading, Ready};
+
+    for (stages, expected_line) in [(vec![Loading, Ready], 6), (vec![Failed, Ready], 0), (vec![Failed, Loading, Ready], 0)] {
+        // Arrange
+        let path = env::temp_dir().join("Customer.slow");
+        let (shell, created) = shell_going_to(&path).expect("the shell can be set up");
+        let view = created.borrow().last().cloned().expect("the document was opened");
+
+        // Act
+        for stage in &stages {
+            set_stage(&shell, &view, *stage);
+        }
+
+        // Assert
+        assert_eq!(caret_line(&shell, &view), Some(expected_line), "stages: {stages:?}");
+    }
+}
+
+/// Covers OUTPUT-050 and BUILDBASE-005: the place belongs to the document that was opened for it. When that one is closed before it has loaded, the end of
+/// its loading moves no caret and changes no place of the history, also when the file was opened again meanwhile.
+#[test]
+fn go_to_message_when_the_document_is_closed_while_it_loads_should_give_the_place_up() {
+    for is_opened_again in [false, true] {
+        // Arrange
+        let path = env::temp_dir().join("Customer.slow");
+        let (shell, created) = shell_going_to(&path).expect("the shell can be set up");
+        let closed = created.borrow().last().cloned().expect("the document was opened");
+        shell.run("window.close-document", &[]);
+        if is_opened_again {
+            shell.run("file.open-file", &[("path", &path.to_string_lossy())]);
+            let opened_again = created.borrow().last().cloned().expect("the document was opened again");
+            set_stage(&shell, &opened_again, LoadStage::Ready);
+        }
+        let history = shell.state("shell.navigation-history");
+
+        // Act
+        set_stage(&shell, &closed, LoadStage::Ready);
+
+        // Assert
+        assert_eq!(created.borrow().len(), if is_opened_again { 2 } else { 1 });
+        for view in created.borrow().iter() {
+            assert_eq!(caret_line(&shell, view), Some(0), "opened again: {is_opened_again}");
+        }
+        assert_eq!(shell.state("shell.navigation-history"), history, "opened again: {is_opened_again}");
+    }
+}
+
+/// Nothing keeps a document that was closed while it loads, so its reading can be dropped.
+#[test]
+fn go_to_message_when_the_document_is_closed_while_it_loads_should_let_go_of_it() {
+    // Arrange
+    let (shell, created) = shell_going_to(&env::temp_dir().join("Customer.slow")).expect("the shell can be set up");
+    let view = created.borrow_mut().pop().map(|view| view.downgrade()).expect("the document was opened");
+    let is_kept_while_open = view.upgrade().is_some();
+
+    // Act
+    shell.run("window.close-document", &[]);
+    shell.settle();
+
+    // Assert
+    assert!(is_kept_while_open);
+    assert!(view.upgrade().is_none(), "something still holds the closed document");
+}

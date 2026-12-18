@@ -307,7 +307,7 @@ fn document_path(place: &NavigationPlace) -> Option<&Path> {
 }
 
 /// Returns `position` moved through an edit that replaced `replaced` with text ending at `new_end`.
-fn mapped_position(position: TextPosition, replaced: &Range<TextPosition>, new_end: TextPosition) -> TextPosition {
+pub(crate) fn mapped_position(position: TextPosition, replaced: &Range<TextPosition>, new_end: TextPosition) -> TextPosition {
     if position < replaced.start {
         return position;
     }

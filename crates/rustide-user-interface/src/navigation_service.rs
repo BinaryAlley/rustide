@@ -10,7 +10,7 @@ use rustide_workspace::{NavigationHistory, NavigationPlace};
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation,
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, ErrorListService, OutputService, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -115,8 +115,11 @@ impl NavigationService {
     }
 
     /// Reports that the text of the document at `path` from `replaced.start` to `replaced.end` was replaced by text
-    /// ending at `new_end`, after which the main caret stands at `caret` (NAVHIST-020, NAVHIST-023).
+    /// ending at `new_end`, after which the main caret stands at `caret` (NAVHIST-020, NAVHIST-023). The places that the
+    /// output and the Error List name follow the edit too (OUTPUT-052, ERRORLIST-033).
     pub fn report_edit(app: &mut App, path: &Path, replaced: Range<TextPosition>, new_end: TextPosition, caret: TextPosition) {
+        OutputService::map_through_edit(app, path, &replaced, new_end);
+        ErrorListService::map_through_edit(app, path, &replaced, new_end);
         let Some(service) = Self::global(app) else { return };
         service.update(app, |this, _| this.history.map_through_edit(path, replaced, new_end));
         let this = service.read(app);
@@ -145,10 +148,13 @@ impl NavigationService {
     /// Creates the service over `documents` and makes it the one the extension point functions find.
     pub(crate) fn create(app: &mut App, documents: &Entity<DocumentWell>) -> Entity<Self> {
         let service = app.new(|context: &mut Context<'_, Self>| {
-            let subscription = context.subscribe(documents, |this, _, event: &DocumentWellEvent, context| {
-                if let DocumentWellEvent::Closed(path) = event {
-                    this.changing(context, |changed| changed.history.remove_document(path));
+            let subscription = context.subscribe(documents, |this, _, event: &DocumentWellEvent, context| match event {
+                DocumentWellEvent::Closed(path) => this.changing(context, |changed| changed.history.remove_document(path)),
+                DocumentWellEvent::ChangesDiscarded(path) => {
+                    OutputService::forget_edits(context, path);
+                    ErrorListService::forget_edits(context, path);
                 }
+                DocumentWellEvent::Activated(_) => {}
             });
             Self {
                 history: NavigationHistory::new(),
@@ -190,6 +196,15 @@ impl NavigationService {
         }
         let Some(reached) = this.documents.read(app).active().map(|entry| document_place(entry, app)) else { return };
         Self::change(&service, app, |changed| changed.history.record_jump(left, reached));
+    }
+
+    /// Makes `position` in the document at `path` the current place, when the current place is in that document, such as when
+    /// the document was opened to go there and has loaded now.
+    pub(crate) fn update_document_place(app: &mut App, path: &Path, position: TextPosition) {
+        if let Some(service) = Self::global(app) {
+            let place = NavigationPlace::Document { path: path.to_path_buf(), position };
+            Self::change(&service, app, |changed| changed.history.update_current(place));
+        }
     }
 
     /// Empties the history and closes its list, as closing the solution or opening another one does (NAVHIST-037).

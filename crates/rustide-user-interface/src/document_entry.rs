@@ -54,6 +54,8 @@ pub struct DocumentEntry {
     state: DocumentReader<Value>,
     /// Starts saving.
     save: DocumentSaver,
+    /// Reads whether the document is still being read.
+    is_loading: DocumentReader<bool>,
     /// Reads where the main caret is.
     caret_position: DocumentReader<Option<TextPosition>>,
     /// Puts a single caret at a position.
@@ -85,6 +87,7 @@ impl DocumentEntry {
         let dirty_view = view.clone();
         let state_view = view.clone();
         let save_view = view.clone();
+        let loading_view = view.clone();
         let caret_view = view.clone();
         let positioned_view = view.clone();
         let line_view = view.clone();
@@ -101,6 +104,7 @@ impl DocumentEntry {
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             state: Rc::new(move |reader_app| state_view.read(reader_app).state(reader_app)),
             save: Rc::new(move |save_app| save_view.update(save_app, V::save)),
+            is_loading: Rc::new(move |reader_app| loading_view.read(reader_app).is_loading()),
             caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
             go_to_position: Rc::new(move |position, positioner_app| {
                 positioned_view.update(positioner_app, |positioned, context| positioned.go_to_position(position, context));
@@ -155,6 +159,11 @@ impl DocumentEntry {
     /// Starts saving the document.
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
         (self.save)(app)
+    }
+
+    /// Returns whether the document is still being read.
+    pub fn is_loading(&self, app: &App) -> bool {
+        (self.is_loading)(app)
     }
 
     /// Returns where the document's main caret is, or `None` while it has none.

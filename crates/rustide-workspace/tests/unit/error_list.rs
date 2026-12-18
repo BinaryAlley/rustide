@@ -1,0 +1,120 @@
+//! Unit tests for [`ErrorList`].
+
+use std::path::{Path, PathBuf};
+
+use rustide_text::{ByteOffset, LineIndex, TextPosition};
+
+use crate::{EarlierEntries, EntryPlace, EntryProject, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, Severity, SourcePosition};
+
+/// The source of the entries.
+const SOURCE: &str = "Build";
+
+/// The file the entries are in.
+const FILE: &str = "/shop/Customer.cs";
+
+/// The file of the project the entries belong to.
+const PROJECT: &str = "/shop/Core.csproj";
+
+/// Returns an entry of `severity` in line `line` of [`FILE`].
+fn entry(severity: Severity, line: u32) -> ErrorListEntry {
+    ErrorListEntry {
+        severity,
+        code: None,
+        description: "text".to_owned(),
+        project: Some(EntryProject { path: PathBuf::from(PROJECT), name: "Core".to_owned() }),
+        place: Some(EntryPlace { path: PathBuf::from(FILE), start: Some(SourcePosition { line, column: Some(1) }), end: None }),
+        tool: None,
+        help_address: None,
+    }
+}
+
+/// Tells `list` that `count` lines were inserted at the top of [`FILE`].
+fn insert_lines(list: &mut ErrorList, count: usize) {
+    let start_of = |line: usize| TextPosition::new(LineIndex::new(line), ByteOffset::new(0));
+    list.map_through_edit(Path::new(FILE), start_of(0)..start_of(0), start_of(count));
+}
+
+/// Returns the lines of the entries in `snapshot`.
+fn lines(snapshot: &ErrorListSnapshot) -> Vec<Option<u32>> {
+    snapshot.entries().iter().map(|listed| Some(listed.entry.place.as_ref()?.start?.line)).collect()
+}
+
+/// Covers ERRORLIST-033: the edits of a document that was closed without saving are gone, also for what is reported later.
+#[test]
+fn forget_edits_when_called_should_put_entries_back_to_where_they_were_reported() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.begin_run(SOURCE, 1);
+    list.add(SOURCE, entry(Severity::Error, 5));
+    insert_lines(&mut list, 2);
+    let moved = lines(&list.snapshot());
+
+    // Act
+    let has_moved = list.forget_edits(Path::new(FILE));
+
+    // Assert
+    list.add(SOURCE, entry(Severity::Error, 9));
+    assert_eq!((moved, has_moved), (vec![Some(7)], true));
+    assert_eq!(lines(&list.snapshot()), [Some(5), Some(9)]);
+    assert!(!list.forget_edits(Path::new(FILE)), "nothing is left to forget");
+}
+
+/// Covers ERRORLIST-033 and ERRORLIST-034: an error reported at the same line as before the edits is in other code now, so it is shown where it was reported
+/// last.
+#[test]
+fn add_when_an_entry_moved_by_edits_is_reported_where_it_was_first_should_show_it_there() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.begin_run(SOURCE, 1);
+    list.add(SOURCE, entry(Severity::Error, 5));
+    insert_lines(&mut list, 2);
+    list.begin_run(SOURCE, 2);
+
+    // Act
+    list.add(SOURCE, entry(Severity::Error, 5));
+
+    // Assert
+    assert_eq!(lines(&list.snapshot()), [Some(5)]);
+}
+
+/// Covers ERRORLIST-031 and ERRORLIST-041: entries that were only counted are replaced like the others.
+#[test]
+fn finish_project_when_entries_were_left_out_should_count_those_of_the_new_run_only() {
+    // Arrange
+    let mut list = ErrorList::with_limit(1);
+    list.begin_run(SOURCE, 1);
+    for line in 1..=3 {
+        list.add(SOURCE, entry(Severity::Error, line));
+        list.add(SOURCE, entry(Severity::Warning, line));
+    }
+    list.begin_run(SOURCE, 2);
+
+    // Act
+    list.finish_project(SOURCE, Path::new(PROJECT), EarlierEntries::KeepWarnings);
+    let warnings_kept = list.snapshot();
+    list.finish_project(SOURCE, Path::new(PROJECT), EarlierEntries::Remove);
+    let all_removed = list.snapshot();
+
+    // Assert
+    let counts = |snapshot: &ErrorListSnapshot| (snapshot.count(Severity::Error), snapshot.count(Severity::Warning));
+    assert_eq!((counts(&warnings_kept), counts(&all_removed)), ((0, 3), (0, 0)));
+}
+
+#[test]
+fn snapshot_when_entries_have_every_severity_should_find_them_by_severity_and_id() {
+    // Arrange
+    let mut list = ErrorList::new();
+    for (severity, count) in [(Severity::Message, 3), (Severity::Error, 1), (Severity::Warning, 2)] {
+        (1..=count).for_each(|line| list.add(SOURCE, entry(severity, line)));
+    }
+
+    // Act
+    let snapshot = list.snapshot();
+
+    // Assert
+    assert_eq!([Severity::Error, Severity::Warning, Severity::Message].map(|severity| snapshot.range(severity)), [0..1, 1..3, 3..6]);
+    for listed in snapshot.entries() {
+        assert_eq!(snapshot.entry(listed.id).map(|found| &found.entry), Some(&listed.entry));
+    }
+    assert!(snapshot.entry(ErrorListEntryId::new(u64::MAX)).is_none());
+}

@@ -3,5 +3,7 @@
 mod dangerous_commands;
 mod edit_menu;
 mod edit_shell;
+mod messages_and_entries;
+mod missing_files;
 mod undo_redo;
 mod workbench;

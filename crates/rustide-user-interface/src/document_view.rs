@@ -37,6 +37,12 @@ pub trait DocumentView: Render + Focusable {
     /// Returns what automation shows about the document.
     fn state(&self, app: &App) -> Value;
 
+    /// Returns whether the document is still being read. An editor that reads its file in the background returns `true` until it has read it or failed
+    /// to, and notifies its observers then: whoever opened the document to show a place in it waits for that, and shows the place when there is a caret.
+    fn is_loading(&self) -> bool {
+        false
+    }
+
     /// Returns where the main caret is, or `None` while the document has no caret, such as while it loads.
     fn caret_position(&self) -> Option<TextPosition> {
         None

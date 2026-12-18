@@ -232,25 +232,27 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
 /// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, and
 /// records the jump to it (NAVHIST-020).
 fn open_path(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
+    activating(app, |open_app| open_or_activate(documents, path, open_app))
+}
+
+/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already. The caller
+/// records the jump ([`activating`]).
+pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
     }
     if documents.read(app).find(&path).is_some() {
-        return activating(app, |activate_app| {
-            documents.update(activate_app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())
-        });
+        return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
     }
     let factory = editor_for(app, &path).ok_or_else(|| DocumentError::NoEditor { path: path.display().to_string() }.to_string())?;
-    activating(app, |open_app| {
-        let entry = (factory.open)(path, open_app);
-        documents.update(open_app, |well, context| well.open(entry, context));
-        Ok(())
-    })
+    let entry = (factory.open)(path, app);
+    documents.update(app, |well, context| well.open(entry, context));
+    Ok(())
 }
 
 /// Runs `activate`, which opens or activates a document, and records the jump from where the user was to that
 /// document's caret in the navigation history (NAVHIST-020).
-fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Result<(), String>) -> Result<(), String> {
     let left = NavigationService::global(app).and_then(|service| service.read(app).place_here(app));
     activate(app)?;
     NavigationService::record_document_activation(app, left);

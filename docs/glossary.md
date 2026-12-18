@@ -146,6 +146,21 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Selected items**: what is selected in the tool window in use, as far as Save Selected Items names it
   (`SelectedItems`). A tool window whose items stand for files says which ones (`ToolWindowSaving`).
 
+## Output and Error List
+
+- **Output**: the text that one feature writes to the Output window, under its own name, such as "Build" (`OutputText`,
+  registered with `OutputService`). The **chosen output** is the one the window shows.
+- **Message**: a text in an output, or an entry of the Error List, that a tool reports with a **severity**: error,
+  warning or message (`OutputMessage`, `Severity`). The third severity has the same name as the whole.
+- **Block**: some lines of an output that follow each other and are kept and removed together (`OutputBlock`).
+- **Entry**: an error, a warning or a message in the Error List (`ErrorListEntry`), with an id that no other entry ever
+  gets (`ErrorListEntryId`).
+- **Source**: a feature that adds entries to the Error List under its own name (`ErrorListSource`). It replaces only its
+  own entries.
+- **Run**: one time that a source looks at the projects, such as a build. Entries of earlier runs go project by project.
+- **Left-out entries**: those the Error List counts but does not keep, because there are too many.
+- **Publishing**: making the entries added so far readable, as one snapshot (`SharedErrorList`).
+
 ## Solution Explorer
 
 - **Full tree**: the solution's whole tree as the Solution Explorer shows it without a search, as opposed to the

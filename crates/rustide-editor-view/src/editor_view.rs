@@ -1149,6 +1149,10 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.document_state(app)
     }
 
+    fn is_loading(&self) -> bool {
+        matches!(self.state, DocumentState::Loading)
+    }
+
     fn caret_position(&self) -> Option<TextPosition> {
         let model = self.model()?;
         Some(model.snapshot().position_of(model.selection().head))

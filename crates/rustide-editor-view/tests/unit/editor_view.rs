@@ -496,6 +496,24 @@ fn render_when_the_file_cannot_be_read_should_show_why() {
 }
 
 #[test]
+fn is_loading_when_the_file_was_read_or_could_not_be_should_end() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_, folder, path) = open(&context, SAMPLE).expect("the file can be written");
+
+    for opened_path in [path, folder.path().join("missing.cs")] {
+        // Act
+        let editor = context.update(|app| EditorView::open(opened_path.clone(), app));
+        let before = context.read(|app| editor.read(app).is_loading());
+        context.run_until_parked();
+        let after = context.read(|app| editor.read(app).is_loading());
+
+        // Assert
+        assert_eq!((before, after), (true, false), "{}", opened_path.display());
+    }
+}
+
+#[test]
 fn restart_caret_blink_when_time_passes_should_hide_and_show_the_caret_in_turn() {
     // Arrange
     let mut context = TestAppContext::single();

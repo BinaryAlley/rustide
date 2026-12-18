@@ -5,7 +5,7 @@ use std::{iter, path::PathBuf, sync::Arc};
 use gpui::{AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
 
-use crate::{LanguageHost, NavigationService, StatusMessage, drop_in_background};
+use crate::{ErrorListService, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
@@ -80,9 +80,12 @@ impl SolutionService {
         self.follow(load, context);
     }
 
-    /// Closes the open solution, if any, stopping its load, and empties the navigation history (NAVHIST-037).
+    /// Closes the open solution, if any, stopping its load, and empties the navigation history (NAVHIST-037), the outputs
+    /// (OUTPUT-013) and the Error List (ERRORLIST-036).
     pub fn close(&mut self, context: &mut Context<'_, Self>) {
         NavigationService::clear(context);
+        OutputService::clear(context);
+        ErrorListService::clear(context);
         if self.session.is_some() || self.load.is_some() {
             self.workspace_task = None;
             if let Some(client) = LanguageHost::client(context) {

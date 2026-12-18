@@ -6,6 +6,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 use gpui::{
@@ -13,11 +14,12 @@ use gpui::{
     VisualTestContext, Window, div,
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
+use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, SHOW_TOOL_WINDOW, SelectedItems,
-    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings, register_docking_commands,
-    register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
+    ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, NavigationService,
+    SHOW_TOOL_WINDOW, SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings,
+    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -152,6 +154,32 @@ impl FileCommandShell {
         self.update_document(path, |view| view.save_outcome = Err(reason.to_owned()));
     }
 
+    /// Makes `lines` the text of the document at `path`, without reporting an edit.
+    pub(crate) fn set_lines(&self, path: &Path, lines: &[&str]) {
+        self.update_document(path, |view| view.lines = lines.iter().map(|line| (*line).to_owned()).collect());
+    }
+
+    /// Returns the line of the caret of the document at `path` and the bytes before it on that line, both counted from 0.
+    pub(crate) fn caret(&self, path: &Path) -> Option<(usize, usize)> {
+        let view = self.view(path)?;
+        Some(self.context.read(|app| (view.read(app).caret.line.get(), view.read(app).caret.offset_in_line.get())))
+    }
+
+    /// Reports that `count` lines were inserted before the line `line`, counted from 0, of the document at `path`, as its editor does, and lets
+    /// everything that follows edits catch up.
+    pub(crate) fn insert_lines(&self, path: &Path, line: usize, count: usize) {
+        let start_of = |index: usize| TextPosition::new(LineIndex::new(index), ByteOffset::new(0));
+        self.context.update(|app| NavigationService::report_edit(app, path, start_of(line)..start_of(line), start_of(line + count), start_of(line + count)));
+        self.settle();
+    }
+
+    /// Lets work that waits for a moment, such as bringing a long list up to date, be done.
+    pub(crate) fn settle(&self) {
+        self.context.run_until_parked();
+        self.context.executor().advance_clock(Duration::from_secs(1));
+        self.context.run_until_parked();
+    }
+
     /// Returns whether the document at `path` has unsaved changes, and how many times it was saved.
     pub(crate) fn changes_and_saves(&self, path: &Path) -> Option<(bool, usize)> {
         let view = self.view(path)?;
@@ -203,6 +231,12 @@ impl FileCommandShell {
         let _closed = self.context.foreground_executor().block_test(loaded.recv());
         self.context.run_until_parked();
         Ok(())
+    }
+
+    /// Closes the open solution.
+    pub(crate) fn close_solution(&self) {
+        self.context.update(|app| self.solution.update(app, SolutionService::close));
+        self.context.run_until_parked();
     }
 
     /// Returns the value of the state `state`, or `null` when it is not registered.

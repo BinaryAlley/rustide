@@ -11,6 +11,7 @@ use crate::{
     agent_permissions::add_agent_permissions,
     document_commands::register_document_commands,
     edit_menu::{edit_menu, register_edit_menu_commands},
+    message_place::register_message_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
     save_prompt_commands::exit_or_prompt,
@@ -96,6 +97,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_new_project_commands(app)?;
     register_document_commands(app, documents, solution)?;
     register_navigation_commands(app, documents)?;
+    register_message_commands(app, documents)?;
     add_agent_permissions(app)?;
     register_undo_commands(app, documents)?;
     register_edit_menu_commands(app)?;

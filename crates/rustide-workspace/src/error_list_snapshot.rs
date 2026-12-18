@@ -1,0 +1,113 @@
+//! The [`ErrorListSnapshot`] type.
+
+use std::{collections::HashMap, ops::Range, sync::Arc};
+
+use crate::{ErrorListEntry, ErrorListEntryId, Severity};
+
+/// The entries of an Error List at one moment, in the order shown (ERRORLIST-015). They stay as they are while the list goes on.
+///
+/// Cloning a snapshot and everything it answers cost the same for ten entries and for a hundred thousand. Letting go of the last clone frees the entries, which
+/// takes a while when they are many: do that off the user interface thread.
+#[derive(Debug, Clone, Default)]
+pub struct ErrorListSnapshot {
+    /// The entries, errors before warnings before messages.
+    entries: Arc<[ListedEntry]>,
+    /// Where each entry is in `entries`.
+    positions: Arc<HashMap<ErrorListEntryId, usize>>,
+    /// How many of the entries there are of each severity.
+    listed: SeverityCounts,
+    /// How many more were reported than the list keeps.
+    left_out: SeverityCounts,
+    /// The number of the run that began last.
+    run_number: Option<u64>,
+}
+
+/// An entry of the Error List.
+#[derive(Debug, Clone)]
+pub struct ListedEntry {
+    /// Its id.
+    pub id: ErrorListEntryId,
+    /// The name of the source that added it.
+    pub source: &'static str,
+    /// What it says and where it points to now.
+    pub entry: Arc<ErrorListEntry>,
+}
+
+/// A number of entries for each severity.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SeverityCounts {
+    /// The errors.
+    errors: usize,
+    /// The warnings.
+    warnings: usize,
+    /// The messages.
+    messages: usize,
+}
+
+impl SeverityCounts {
+    /// Counts `count` more entries of `severity`.
+    pub(crate) const fn add(&mut self, severity: Severity, count: usize) {
+        let counted = match severity {
+            Severity::Error => &mut self.errors,
+            Severity::Warning => &mut self.warnings,
+            Severity::Message => &mut self.messages,
+        };
+        *counted = counted.saturating_add(count);
+    }
+
+    /// Returns the number of entries of `severity`.
+    const fn get(self, severity: Severity) -> usize {
+        match severity {
+            Severity::Error => self.errors,
+            Severity::Warning => self.warnings,
+            Severity::Message => self.messages,
+        }
+    }
+}
+
+impl ErrorListSnapshot {
+    /// Creates the snapshot of `entries`, which are in the order shown, with the numbers of those that are left out and the number of the run.
+    pub(crate) fn new(entries: Vec<ListedEntry>, left_out: SeverityCounts, run_number: Option<u64>) -> Self {
+        let mut listed = SeverityCounts::default();
+        for listed_entry in &entries {
+            listed.add(listed_entry.entry.severity, 1);
+        }
+        let positions = entries.iter().enumerate().map(|(position, listed_entry)| (listed_entry.id, position)).collect();
+        Self { entries: entries.into(), positions: Arc::new(positions), listed, left_out, run_number }
+    }
+
+    /// Returns the entries, in the order shown: errors, then warnings, then messages, inside each by project, file and line.
+    pub fn entries(&self) -> &[ListedEntry] {
+        &self.entries
+    }
+
+    /// Returns where the entries of `severity` are in [`Self::entries`]. Hiding a severity leaves out that range, so it needs no new list.
+    pub fn range(&self, severity: Severity) -> Range<usize> {
+        let before = match severity {
+            Severity::Error => 0,
+            Severity::Warning => self.listed.errors,
+            Severity::Message => self.listed.errors.saturating_add(self.listed.warnings),
+        };
+        before..before.saturating_add(self.listed.get(severity))
+    }
+
+    /// Returns the entry `id`, or `None` when it is not in the list any more.
+    pub fn entry(&self, id: ErrorListEntryId) -> Option<&ListedEntry> {
+        self.entries.get(*self.positions.get(&id)?)
+    }
+
+    /// Returns how many entries of `severity` there are, those that are left out included (ERRORLIST-041).
+    pub const fn count(&self, severity: Severity) -> usize {
+        self.listed.get(severity).saturating_add(self.left_out.get(severity))
+    }
+
+    /// Returns how many entries are left out because the list would have become too long.
+    pub const fn left_out_count(&self) -> usize {
+        self.left_out.errors.saturating_add(self.left_out.warnings).saturating_add(self.left_out.messages)
+    }
+
+    /// Returns the number of the run that began last, such as the build, or `None` when none did.
+    pub const fn run_number(&self) -> Option<u64> {
+        self.run_number
+    }
+}
