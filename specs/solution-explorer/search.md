@@ -338,15 +338,16 @@ with Ctrl+- and Ctrl+Shift+-, never move through it, and using Back, Forward or 
 - **SESEARCH-096** — **Showing a search again** (SESEARCH-093) puts its text in the box, with the cross (observed), and
   starts the search at once, whatever the length of the text (inferred, as for a command, SESEARCH-080). It searches the
   solution as it is now, with the options as they are now (inferred). The item that was selected in the results when the
-  search was left is selected again if it still matches, and otherwise the first match is (inferred; observed for an
-  item that was both). All parents of matches are expanded (SESEARCH-051).
+  search was left is selected again if it is still among the rows, as a match or as a parent of one, and otherwise the
+  first match is (inferred; observed for a first match). The same holds when a shown search runs again because an option
+  was turned on or off (SESEARCH-013; inferred). All parents of matches are expanded (SESEARCH-051).
 - **SESEARCH-097** — **Showing the full tree** by Back, Forward or Home empties the box, stops a running search and
   otherwise does what clearing does: the nodes expanded before are expanded, and the item selected in the results stays
   selected, with its parents expanded (SESEARCH-060, SESEARCH-061; observed for Home). The full tree is always the tree
   of now: the history does not remember an earlier selection or earlier expanded nodes for it (inferred).
 - **SESEARCH-098** — **Text that was not searched for yet** (SESEARCH-030) is dropped by Back, Forward and Home: the box
   takes the text of the place they show, and the wait ends (inferred). If Home is used with such text over the full
-  tree, it empties the box (inferred).
+  tree, or with no solution open, it empties the box (inferred).
 - **SESEARCH-099** — **Closing the solution** or opening another empties the history (inferred). It is not kept after a
   restart (observed). It has no limit on its number of places (inferred, as NAVHIST-035; in the 2012 product twelve
   searches were remembered).

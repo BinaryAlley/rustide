@@ -16,7 +16,8 @@ several Rustide processes can run at once.
 1. **One JSON file, `settings.json`**, in Rustide's folder in the user's configuration folder: `Rustide` in `%APPDATA%`
    on Windows and in `~/Library/Application Support` on macOS, and `rustide` in `~/.config` elsewhere. When
    `XDG_CONFIG_HOME` is set it replaces the user's configuration folder on every platform, as `XDG_RUNTIME_DIR` does for
-   the automation endpoint, so that tests and second instances can have settings of their own.
+   the automation endpoint, so that tests and second instances can have settings of their own. An empty or relative value
+   is ignored, as the XDG specification says.
 2. **A flat object from names to values.** A name is the feature's identifier and the setting's, as in command ids:
    `"solution-explorer.search-within-external-items": true`. People may edit the file.
 3. **Features register their settings**, each with its name, its default value and a description, as they register
@@ -27,9 +28,13 @@ several Rustide processes can run at once.
    due happens before Rustide exits.
 5. **A write changes only the names that changed.** It reads the file again, replaces those names and puts the new file
    in the old one's place in one step, so a crash leaves the old or the new file, never half of one. Names it does not
-   know are kept, because another version or extension may own them. A value equal to the default is written too, so a
+   know are kept, because another version or extension may own them. While it does this it holds a lock that other
+   Rustide processes respect, so that two writes at the same moment do not lose one of them. A write that fails is tried
+   again with the next change and before Rustide exits. A value equal to the default is written too, so a
    later change of the default does not change a choice the user made.
-6. **A file that cannot be understood is never overwritten silently.** It is renamed to `settings.broken.json`, the
+6. **A file that cannot be understood is never overwritten silently.** A byte order mark is accepted and an empty file
+   holds no settings; anything else that is not a JSON object, comments included, is renamed to `settings.broken.json`,
+   in place of an earlier one, the
    defaults hold, and the log says so. When the file cannot be read or written, Rustide goes on with the values in
    memory and the log says so.
 

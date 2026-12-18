@@ -105,7 +105,8 @@ same.
 - **SETOOL-018** — **What they do.** A click on Back, Forward or Home does what SESEARCH-093 and SESEARCH-094 say. The
   keyboard focus stays where it was, in the document, the tree or the search box (observed for Home and for Forward with
   the focus in the document; in one capture Back moved it to the tree, which Rustide does not copy; open question 12). A
-  disabled button does nothing. Under the pointer and pressed they look like every other toolbar button (MAINWIN-043;
+  disabled button does nothing. Unlike other clicks into a tool window (NAVHIST-024), a click on these three records no
+  place in the navigation history (SESEARCH-090). Under the pointer and pressed they look like every other toolbar button (MAINWIN-043;
   observed for Forward and Home under the pointer).
 - **SETOOL-019** — **No shortcuts.** The documentation lists none for them (documented: its Solution Explorer shortcuts
   do not include them), and Rustide binds none. The mouse's side buttons stay with the navigation history, also over
