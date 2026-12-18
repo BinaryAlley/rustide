@@ -171,3 +171,48 @@ fn start_desktop_when_called_should_open_the_window_the_solution_and_the_automat
     );
     assert!(unwritable.is_err(), "a second start registers everything twice");
 }
+
+/// Covers NOTDONE-006: an agent reads through automation which rows a person sees in red.
+#[test]
+fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_as_not_implemented() {
+    // Arrange
+    let context = TestAppContext::single();
+    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let open = AutomationRequest::RunCommand {
+        command: "file.open-project-solution".to_owned(),
+        arguments: [("path".to_owned(), solution_file.path().display().to_string())].into_iter().collect(),
+    };
+    let opened = context.update(|app| answer_request(open, app));
+    wait_until_loaded(&context, &workbench);
+    let before =
+        state_value(context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned() }, app))).unwrap_or_default();
+    let solution_key = before
+        .get("rows")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("kind") == Some(&serde_json::json!("Solution"))))
+        .and_then(|row| row.get("key"))
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(String::new, str::to_owned);
+    let select = AutomationRequest::RunCommand {
+        command: "solution-explorer.select-node".to_owned(),
+        arguments: [("node".to_owned(), solution_key)].into_iter().collect(),
+    };
+    let selected = context.update(|app| answer_request(select, app));
+
+    // Act
+    let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned() }, app));
+
+    // Assert
+    assert!(matches!(opened, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "opened: {opened:?}");
+    assert!(matches!(selected, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "selected: {selected:?}");
+    let tree_value = state_value(tree).unwrap_or_default();
+    let build_solution = tree_value
+        .get("contextMenu")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("command") == Some(&serde_json::json!("solution-explorer.build-solution"))))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(build_solution.get("isImplemented"), Some(&serde_json::json!(false)), "tree: {tree_value}");
+}

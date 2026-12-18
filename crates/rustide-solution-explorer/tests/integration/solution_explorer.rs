@@ -168,8 +168,55 @@ fn state_when_no_solution_is_open_should_have_no_rows() {
         context.update(|app| CommandDispatcher::run(CommandId::new("solution-explorer.select-node"), &CommandArguments::default().with("node", "any"), app));
 
     // Assert
-    assert_eq!(state, Some(serde_json::json!({ "rows": [], "selectedNode": null, "contextMenu": null, "isContextMenuOpen": false })));
+    let state = state.unwrap_or_default();
+    assert_eq!(state.get("rows"), Some(&serde_json::json!([])), "state: {state}");
+    assert_eq!(state.get("selectedNode"), Some(&serde_json::Value::Null), "state: {state}");
+    assert_eq!(state.get("contextMenu"), Some(&serde_json::Value::Null), "state: {state}");
+    assert_eq!(state.get("isContextMenuOpen"), Some(&serde_json::json!(false)), "state: {state}");
     assert!(matches!(selected, CommandOutcome::Failed { .. }));
+}
+
+/// Covers NOTDONE-003 and NOTDONE-006: the toolbar is on screen, and listed, before any solution is open.
+#[test]
+fn state_when_no_solution_is_open_should_still_list_the_toolbar_buttons_with_whether_each_is_implemented() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("dotnet"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+
+    // Act
+    let state = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+
+    // Assert
+    let buttons: Vec<serde_json::Value> = state
+        .get("toolbar")
+        .and_then(serde_json::Value::as_array)
+        .map_or_else(Vec::new, |entries| entries.iter().filter(|entry| entry.get("command").is_some()).cloned().collect());
+    let marks: Vec<(&str, Option<&str>, Option<bool>)> = buttons
+        .iter()
+        .map(|button| {
+            (
+                button.get("command").and_then(serde_json::Value::as_str).unwrap_or_default(),
+                button.get("tooltip").and_then(serde_json::Value::as_str),
+                button.get("isImplemented").and_then(serde_json::Value::as_bool),
+            )
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("solution-explorer.switch-views", Some("Switch between the solution and the other available views"), Some(false)),
+            ("solution-explorer.pending-changes-filter", Some("Pending Changes Filter (Ctrl+[, P)"), Some(false)),
+            ("solution-explorer.sync-with-active-document", Some("Sync with Active Document (Ctrl+[, S)"), Some(false)),
+            ("solution-explorer.collapse-all", Some("Collapse All"), Some(true)),
+            ("solution-explorer.show-all-files", Some("Show All Files"), Some(false)),
+            ("solution-explorer.file-nesting", Some("File nesting: on. Settings: Default"), Some(false)),
+            ("solution-explorer.properties", Some("Properties (Alt+Enter)"), Some(false)),
+            ("solution-explorer.preview-selected-items", Some("Preview Selected Items"), Some(false)),
+        ],
+        "state: {state}"
+    );
 }
 
 /// Paths that the stand-in for File > Open > File... was asked to open.
@@ -218,4 +265,87 @@ fn open_when_a_file_is_double_clicked_or_entered_should_open_it_and_refuse_other
     assert!(matches!(&docs_folder, CommandOutcome::Failed { message } if message.contains("not a file")), "{docs_folder:?}");
     let expected = folder.path().join("readme.md").to_string_lossy().into_owned();
     assert_eq!(*opened.borrow(), vec![expected.clone(), expected], "a double click and Enter each open the file");
+}
+
+/// Covers NOTDONE-001, NOTDONE-002 and NOTDONE-006.
+#[test]
+fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_context_menu_rows() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create_with(SolutionFileOverrides {
+        solution_folders: Override::Fixed(vec![("docs".to_owned(), vec!["readme.md".to_owned()])]),
+        ..SolutionFileOverrides::default()
+    });
+    let service = loaded_service(&mut context, solution_file.path().to_path_buf());
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let before = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+    let solution_key = before
+        .get("rows")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("kind") == Some(&serde_json::json!("Solution"))))
+        .and_then(|row| row.get("key"))
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(String::new, str::to_owned);
+    let selected = context.update(|app| {
+        CommandDispatcher::run(CommandId::new("solution-explorer.select-node"), &CommandArguments::default().with("node", solution_key.as_str()), app)
+    });
+
+    // Act
+    let state = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+
+    // Assert
+    assert_eq!(selected, CommandOutcome::Completed, "state before: {before}");
+    let menu = state.get("contextMenu").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let mark =
+        |key: &str, value: &str| menu.iter().find(|row| row.get(key) == Some(&serde_json::json!(value))).and_then(|row| row.get("isImplemented")).cloned();
+    assert_eq!(mark("command", "solution-explorer.build-solution"), Some(serde_json::json!(false)), "Build Solution does nothing yet: {state}");
+    assert_eq!(mark("command", "solution-explorer.batch-build"), Some(serde_json::json!(false)), "menu: {state}");
+    assert_eq!(mark("command", "solution-explorer.copy-full-path"), Some(serde_json::json!(true)), "menu: {state}");
+    assert_eq!(mark("command", "solution-explorer.collapse-all-descendants"), Some(serde_json::json!(true)), "implemented, even when dimmed: {state}");
+    assert_eq!(mark("label", "Add"), Some(serde_json::json!(false)), "a submenu with no command rows offers nothing that works: {state}");
+}
+
+/// Covers NOTDONE-003 and NOTDONE-006.
+#[test]
+fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_each_is_implemented() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let service = loaded_service(&mut context, solution_file.path().to_path_buf());
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+
+    // Act
+    let state = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+
+    // Assert
+    let buttons: Vec<serde_json::Value> = state
+        .get("toolbar")
+        .and_then(serde_json::Value::as_array)
+        .map_or_else(Vec::new, |entries| entries.iter().filter(|entry| entry.get("command").is_some()).cloned().collect());
+    let commands: Vec<&str> = buttons.iter().filter_map(|button| button.get("command").and_then(serde_json::Value::as_str)).collect();
+    assert_eq!(
+        commands,
+        [
+            "solution-explorer.switch-views",
+            "solution-explorer.pending-changes-filter",
+            "solution-explorer.sync-with-active-document",
+            "solution-explorer.collapse-all",
+            "solution-explorer.show-all-files",
+            "solution-explorer.file-nesting",
+            "solution-explorer.properties",
+            "solution-explorer.preview-selected-items",
+        ],
+        "the buttons in the order they are drawn: {state}"
+    );
+    let button_for = |command: &str| buttons.iter().find(|button| button.get("command") == Some(&serde_json::json!(command))).cloned().unwrap_or_default();
+    let collapse_all = button_for("solution-explorer.collapse-all");
+    assert_eq!(collapse_all.get("tooltip"), Some(&serde_json::json!("Collapse All")), "button: {collapse_all}");
+    assert_eq!(collapse_all.get("isImplemented"), Some(&serde_json::json!(true)), "button: {collapse_all}");
+    let properties = button_for("solution-explorer.properties");
+    assert_eq!(properties.get("tooltip"), Some(&serde_json::json!("Properties (Alt+Enter)")), "button: {properties}");
+    assert_eq!(properties.get("isImplemented"), Some(&serde_json::json!(false)), "button: {properties}");
+    let not_implemented = buttons.iter().filter(|button| button.get("isImplemented") == Some(&serde_json::json!(false))).count();
+    assert_eq!(not_implemented, buttons.len().saturating_sub(1), "every button but Collapse All runs a command that does nothing yet: {state}");
 }

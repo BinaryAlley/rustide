@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fmt, rc::Rc};
 
 use gpui::{App, Global};
-use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandRegistry};
+use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandRegistry, MenuItem};
 
 use crate::StatusMessage;
 
@@ -12,6 +12,14 @@ use crate::StatusMessage;
 pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), String>>;
 
 /// Runs commands by identifier. Every menu row, toolbar button, key binding and automation request goes through it.
+///
+/// It is also the one place that says whether a command is implemented (AGENTS.md rule 30, NOTDONE-005): a command is
+/// implemented when it is registered as [`CommandAvailability::Available`] with a handler. A command registered as
+/// [`CommandAvailability::NotImplemented`], one registered as available with no handler, and an identifier that is not
+/// registered at all are not implemented, because running them does nothing. Every control that runs a command asks
+/// [`CommandDispatcher::is_implemented`] (or [`CommandDispatcher::is_menu_item_implemented`] for a menu row, and
+/// [`CommandDispatcher::is_menu_implemented`] for a whole menu) when it is drawn, and draws itself in the theme's not-implemented colors while the answer is
+/// no. A feature therefore removes the mark by registering the command as available with its handler; it never marks a control itself.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -54,6 +62,23 @@ impl CommandDispatcher {
         let mut commands: Vec<Command> = app.try_global::<Self>().map_or_else(Vec::new, |dispatcher| dispatcher.registry.commands().cloned().collect());
         commands.sort_by_key(|command| command.id);
         commands
+    }
+
+    /// Returns whether the command `id` does something when run: it is registered as available and has a handler.
+    pub fn is_implemented(app: &App, id: CommandId) -> bool {
+        app.try_global::<Self>().is_some_and(|dispatcher| dispatcher.registry.is_implemented(id) && dispatcher.handlers.contains_key(&id))
+    }
+
+    /// Returns whether the menu row `item` is drawn as implemented: a command row follows its command, and a submenu
+    /// row is implemented exactly when a command row inside it, at any depth, is (NOTDONE-002).
+    pub fn is_menu_item_implemented(app: &App, item: &MenuItem) -> bool {
+        item.is_implemented(|id| Self::is_implemented(app, id))
+    }
+
+    /// Returns whether the menu of rows `items`, such as a menu of the menu strip, is drawn as implemented: whether a
+    /// command row in it, at any depth, is implemented (NOTDONE-002).
+    pub fn is_menu_implemented(app: &App, items: &[MenuItem]) -> bool {
+        MenuItem::contains_implemented_command(items, &|id| Self::is_implemented(app, id))
     }
 
     /// Runs the command `id` with `arguments`. A command that is not implemented, has no handler, or cannot run shows

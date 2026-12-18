@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{Command, CommandError, CommandId};
+use crate::{Command, CommandAvailability, CommandError, CommandId};
 
 /// Every command the application knows, by identifier. Built-in features and extensions register theirs the same way.
 #[derive(Debug, Clone, Default)]
@@ -38,6 +38,14 @@ impl CommandRegistry {
     /// Returns the command `id`, or `None` when no such command is registered.
     pub fn get(&self, id: CommandId) -> Option<&Command> {
         self.commands.get(&id)
+    }
+
+    /// Returns whether the command `id` is registered as available. A command registered as not implemented, and an id
+    /// that is not registered at all, are not implemented: controls that run them are marked as such (NOTDONE-005).
+    ///
+    /// The registry knows only what was registered; whether something handles the command is up to whoever runs it.
+    pub fn is_implemented(&self, id: CommandId) -> bool {
+        self.commands.get(&id).is_some_and(|command| command.availability == CommandAvailability::Available)
     }
 
     /// Returns every registered command, in no particular order.

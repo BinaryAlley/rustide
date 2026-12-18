@@ -1,0 +1,54 @@
+//! Unit tests for the toolbar's buttons and separators.
+
+use std::rc::Rc;
+
+use gpui::TestAppContext;
+use rustide_commands::{Command, CommandId};
+use serde_json::json;
+
+use crate::{CommandDispatcher, CommandHandler, ToolbarButton, ToolbarItem, toolbar_state};
+
+#[test]
+fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_button_is_implemented() {
+    // Arrange
+    let context = TestAppContext::single();
+    let implemented = CommandId::new("test.implemented");
+    let not_implemented = CommandId::new("test.not-implemented");
+    context
+        .update(|app| {
+            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+            CommandDispatcher::register(app, Command::new(implemented, "Implemented"), Some(handler))?;
+            CommandDispatcher::register(app, Command::new(not_implemented, "Not Implemented").not_implemented(), None)
+        })
+        .expect("the ids are new");
+    let items = [
+        ToolbarItem::Button(ToolbarButton::new(implemented, "collapse-all", "Collapse All")),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(not_implemented, "wrench", "Properties").with_drop_down()),
+    ];
+
+    // Act
+    let state = context.read(|app| toolbar_state(&items, app));
+
+    // Assert
+    assert_eq!(
+        state,
+        json!([
+            { "kind": "button", "command": "test.implemented", "tooltip": "Collapse All", "isImplemented": true },
+            { "kind": "separator" },
+            { "kind": "button", "command": "test.not-implemented", "tooltip": "Properties", "isImplemented": false },
+        ])
+    );
+}
+
+#[test]
+fn toolbar_state_when_the_toolbar_is_empty_should_return_an_empty_list() {
+    // Arrange
+    let context = TestAppContext::single();
+
+    // Act
+    let state = context.read(|app| toolbar_state(&[], app));
+
+    // Assert
+    assert_eq!(state, json!([]));
+}

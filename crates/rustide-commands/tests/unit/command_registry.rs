@@ -69,3 +69,42 @@ fn commands_when_several_are_registered_should_return_each_once() {
     ids.sort();
     assert_eq!(ids, [CommandId::new("a"), CommandId::new("b")]);
 }
+
+/// Covers NOTDONE-005 and NOTDONE-006.
+#[test]
+fn is_implemented_when_commands_differ_in_availability_should_be_true_only_for_an_available_command() {
+    // Arrange
+    let mut registry = CommandRegistry::default();
+    registry.register(Command::new(CommandId::new("file.exit"), "Exit")).expect("the id is new");
+    registry.register(Command::new(CommandId::new("file.print"), "Print...").not_implemented()).expect("the id is new");
+    let cases = [
+        ("an available command", CommandId::new("file.exit"), true),
+        ("a command registered as not implemented", CommandId::new("file.print"), false),
+        ("a command that is not registered at all", CommandId::new("file.unregistered"), false),
+    ];
+
+    for (case, id, expected) in cases {
+        // Act
+        let is_implemented = registry.is_implemented(id);
+
+        // Assert
+        assert_eq!(is_implemented, expected, "case: {case}");
+    }
+}
+
+/// Covers NOTDONE-005.
+#[test]
+fn is_implemented_when_an_unregistered_command_is_then_registered_as_available_should_turn_true() {
+    // Arrange
+    let mut registry = CommandRegistry::default();
+    let id = CommandId::new("build.build-solution");
+    let before = registry.is_implemented(id);
+    registry.register(Command::new(id, "Build Solution")).expect("the id is new");
+
+    // Act
+    let after = registry.is_implemented(id);
+
+    // Assert
+    assert!(!before, "a command that is not registered counts as not implemented");
+    assert!(after, "registering it as available removes the mark with no change to the control");
+}

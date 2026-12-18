@@ -254,6 +254,16 @@ the colors of THEMEDARK-017.
   wrench, keyword lines, snippet and constant outlines, corner marks, padlock) with a dark gray fill #323232; namespace
   braces about #C8C8C8 to #D3D3D3; the expander's plus green #7EE07E, the value of THEMEDARK-030.
 
+### Not-implemented marking
+
+Rustide's own colors for marking controls whose behavior is not implemented yet
+([../shell/not-implemented-marking.md](../shell/not-implemented-marking.md), AGENTS.md rule 30); not observed.
+
+- **THEMEDARK-108** — Not-implemented text: #F25C5C, for the label, shortcut and submenu arrow of a not-implemented
+  menu row and the text of any other not-implemented control, at rest, dimmed and highlighted alike.
+- **THEMEDARK-109** — Not-implemented icon wash: #F25C5C at 55% opacity, laid over the 16 × 16 icon square of a
+  not-implemented toolbar button or menu row, and over a drop-down arrow beside it.
+
 ## Measurements
 
 | Item | Value | How measured |

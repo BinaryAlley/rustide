@@ -1,4 +1,5 @@
-//! The [`MenuStrip`] type: the row of top-level menus (MENUBAR-001 to MENUBAR-008).
+//! The [`MenuStrip`] type: the row of top-level menus (MENUBAR-001 to MENUBAR-008), each title marked while nothing in
+//! its menu is implemented (NOTDONE-002).
 
 use std::fmt;
 
@@ -8,7 +9,7 @@ use gpui::{
 };
 use rustide_commands::MenuItem;
 
-use crate::{ActiveTheme, MenuPopup, MenuPopupEvent, StatusMessage, text_measure::text_width, to_color};
+use crate::{ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, StatusMessage, text_measure::text_width, to_color};
 
 /// One top-level menu of the menu strip.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +81,10 @@ impl Render for MenuStrip {
             let item_left = left;
             let width = f32::from(text_width(window, &theme, menu.label)) + 2.0 * padding;
             left += width;
-            let (fill, border, text) = (to_color(colors.highlight_fill), to_color(colors.highlight_border), to_color(colors.text_primary));
+            let is_implemented = CommandDispatcher::is_menu_implemented(context, &menu.items);
+            let (resting_text, highlighted_text) =
+                if is_implemented { (colors.text_secondary, colors.text_primary) } else { (colors.not_implemented_text, colors.not_implemented_text) };
+            let (fill, border, text) = (to_color(colors.highlight_fill), to_color(colors.highlight_border), to_color(highlighted_text));
             let mut item = div()
                 .id(ElementId::Name(format!("menu-strip-{}", menu.label).into()))
                 .h(px(metrics.menu_item_highlight_height.get()))
@@ -90,7 +94,7 @@ impl Render for MenuStrip {
                 .justify_center()
                 .border_1()
                 .border_color(transparent_black())
-                .text_color(to_color(colors.text_secondary))
+                .text_color(to_color(resting_text))
                 .child(menu.label)
                 .on_click(context.listener(move |this, _, click_window, click_context| this.toggle_menu(index, item_left, click_window, click_context)));
             item = if open_index == Some(index) {

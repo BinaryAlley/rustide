@@ -34,6 +34,30 @@ impl MenuItem {
         }
         ids
     }
+
+    /// Returns whether the row is drawn as implemented, given `is_command_implemented`, which says whether a command
+    /// is (NOTDONE-001, NOTDONE-002).
+    ///
+    /// A command row, enabled or dimmed, follows its command. A submenu row is implemented exactly when at least one
+    /// command row inside it, at any depth, is: a submenu with none, including an empty one, offers nothing that works.
+    /// A separator is never marked.
+    pub fn is_implemented(&self, is_command_implemented: impl Fn(CommandId) -> bool) -> bool {
+        match self {
+            Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
+            Self::Submenu { items, .. } => Self::contains_implemented_command(items, &is_command_implemented),
+            Self::Separator => true,
+        }
+    }
+
+    /// Returns whether at least one command row of `items`, at any depth, is implemented, given
+    /// `is_command_implemented`. This is the rule for a submenu row and for a whole menu of the menu strip (NOTDONE-002).
+    pub fn contains_implemented_command(items: &[Self], is_command_implemented: &dyn Fn(CommandId) -> bool) -> bool {
+        items.iter().any(|item| match item {
+            Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
+            Self::Submenu { items: submenu_items, .. } => Self::contains_implemented_command(submenu_items, is_command_implemented),
+            Self::Separator => false,
+        })
+    }
 }
 
 #[cfg(test)]

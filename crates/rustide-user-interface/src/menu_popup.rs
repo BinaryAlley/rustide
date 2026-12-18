@@ -1,8 +1,8 @@
 //! The [`MenuPopup`] type: a drop-down or context menu, with its open submenus (MENUBAR-008 to MENUBAR-019,
-//! CTXMENU-001 to CTXMENU-009).
+//! CTXMENU-001 to CTXMENU-009), its rows marked while their commands are not implemented (NOTDONE-001 to NOTDONE-003).
 
 use gpui::{
-    AnyElement, BoxShadow, Context, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
+    AnyElement, BoxShadow, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
     Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
@@ -26,6 +26,13 @@ const SUBMENU_OVERLAP: f32 = 2.0;
 
 /// The icon's left edge from the menu's left border.
 const ICON_LEFT: f32 = 7.0;
+
+/// The size of a row's icon and of the submenu arrow's square.
+const ICON_SIZE: f32 = 16.0;
+
+/// The left edge, top edge, width and height of the triangle the submenu arrow icon draws inside its 16 px square.
+/// Icons cannot be tinted, so a not-implemented row lays the icon wash over just this box to turn the arrow red.
+const ARROW_GLYPH_BOX: (f32, f32, f32, f32) = (6.0, 5.0, 3.0, 6.0);
 
 /// What a menu popup tells its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +68,8 @@ struct ResolvedRow {
     shortcut: Option<SharedString>,
     /// The icon's name, if any.
     icon: Option<&'static str>,
+    /// Whether the row's command, or a command row of its submenu, is implemented (NOTDONE-001, NOTDONE-002).
+    is_implemented: bool,
 }
 
 /// What clicking a row does.
@@ -184,7 +193,11 @@ impl MenuPopup {
         let inner_left = HIGHLIGHT_INSET - 1.0;
         let inner_width = geometry.width - 2.0 * HIGHLIGHT_INSET;
         let is_enabled = row.action != RowAction::Disabled;
-        let text_color = if is_enabled { colors.text_secondary } else { colors.text_disabled };
+        let text_color = match (row.is_implemented, is_enabled) {
+            (false, _) => colors.not_implemented_text,
+            (true, true) => colors.text_secondary,
+            (true, false) => colors.text_disabled,
+        };
         let mut element = div()
             .id(ElementId::NamedInteger(format!("menu-{depth}-row").into(), u64::try_from(index).unwrap_or(u64::MAX)))
             .absolute()
@@ -196,11 +209,8 @@ impl MenuPopup {
             .border_color(transparent_black())
             .text_color(to_color(text_color));
         if let Some(name) = row.icon {
-            let mut icon_element = icon(name, window).absolute().left(px(ICON_LEFT - inner_left - 1.0 - 1.0)).top(px(2.0));
-            if !is_enabled {
-                icon_element = icon_element.opacity(0.35);
-            }
-            element = element.child(icon_element);
+            element =
+                element.child(render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT - inner_left - 1.0 - 1.0)).top(px(2.0)));
         }
         let text_top = px(2.0);
         element = element.child(div().absolute().left(px(geometry.label_left - inner_left - 2.0)).top(text_top).whitespace_nowrap().child(row.label.clone()));
@@ -208,14 +218,13 @@ impl MenuPopup {
             element = element.child(div().absolute().left(px(geometry.shortcut_left - inner_left - 2.0)).top(text_top).whitespace_nowrap().child(shortcut));
         }
         if row.action == RowAction::OpenSubmenu {
-            element = element.child(
-                div().absolute().right(px(ARROW_RIGHT - HIGHLIGHT_INSET - 8.0)).top(px(2.0)).w(px(16.0)).h(px(16.0)).child(icon("submenu-arrow", window)),
-            );
+            element = element.child(render_submenu_arrow(row.is_implemented, theme, window).right(px(ARROW_RIGHT - HIGHLIGHT_INSET - 8.0)).top(px(2.0)));
         }
         if !is_enabled {
             return element.into_any_element();
         }
-        let (fill, border, text) = (to_color(colors.highlight_fill), to_color(colors.highlight_border), to_color(colors.text_primary));
+        let highlighted_text = if row.is_implemented { colors.text_primary } else { colors.not_implemented_text };
+        let (fill, border, text) = (to_color(colors.highlight_fill), to_color(colors.highlight_border), to_color(highlighted_text));
         element = if is_open {
             element.bg(fill).border_color(border).text_color(text)
         } else {
@@ -260,8 +269,34 @@ fn render_separator(top: f32, geometry: &MenuGeometry, theme: &Theme) -> AnyElem
         .into_any_element()
 }
 
+/// Returns the icon `name` of a row, for its caller to place: dimmed when the row is not `is_enabled`, and under the
+/// icon wash when the row is not `is_implemented` (NOTDONE-001, NOTDONE-003).
+fn render_row_icon(name: &str, is_enabled: bool, is_implemented: bool, theme: &Theme, window: &Window) -> Div {
+    let mut icon_element = icon(name, window);
+    if !is_enabled {
+        icon_element = icon_element.opacity(0.35);
+    }
+    let mut square = div().absolute().size(px(ICON_SIZE)).child(icon_element);
+    if !is_implemented {
+        square = square.child(div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)));
+    }
+    square
+}
+
+/// Returns the arrow of a submenu row, for its caller to place. When the row is not `is_implemented`, the icon wash
+/// covers the arrow's triangle, so the arrow takes the red of the label (NOTDONE-002).
+fn render_submenu_arrow(is_implemented: bool, theme: &Theme, window: &Window) -> Div {
+    let mut arrow = div().absolute().size(px(ICON_SIZE)).child(icon("submenu-arrow", window));
+    if !is_implemented {
+        let (left, top, width, height) = ARROW_GLYPH_BOX;
+        arrow = arrow.child(div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height)).bg(to_color(theme.colors.not_implemented_icon_wash)));
+    }
+    arrow
+}
+
 /// Returns `item` resolved against the registered commands.
 fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
+    let is_implemented = CommandDispatcher::is_menu_item_implemented(app, item);
     match item {
         MenuItem::Command(id) | MenuItem::DisabledCommand(id) => {
             let command = CommandDispatcher::command(app, *id);
@@ -271,10 +306,11 @@ fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
                 label: command.as_ref().map_or_else(|| id.as_str().into(), |command| command.label.into()),
                 shortcut: command.as_ref().and_then(|command| command.shortcut).map(SharedString::from),
                 icon: command.as_ref().and_then(|command| command.icon),
+                is_implemented,
             }
         }
-        MenuItem::Submenu { label, .. } => ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon: None },
-        MenuItem::Separator => ResolvedRow { action: RowAction::Separator, label: SharedString::default(), shortcut: None, icon: None },
+        MenuItem::Submenu { label, .. } => ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon: None, is_implemented },
+        MenuItem::Separator => ResolvedRow { action: RowAction::Separator, label: SharedString::default(), shortcut: None, icon: None, is_implemented },
     }
 }
 

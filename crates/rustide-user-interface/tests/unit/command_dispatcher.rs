@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 
 use crate::{CommandDispatcher, CommandHandler, StatusMessage, command_dispatcher::not_available_message};
 
@@ -148,4 +148,168 @@ fn commands_when_several_are_registered_should_return_them_sorted() {
 
     // Assert
     assert_eq!(ids, [CommandId::new("test.a"), CommandId::new("test.b")]);
+}
+
+/// Covers NOTDONE-001, NOTDONE-003 and NOTDONE-005.
+#[test]
+fn is_implemented_when_commands_differ_should_be_true_only_for_an_available_command_with_a_handler() {
+    // Arrange
+    let context = TestAppContext::single();
+    let available = CommandId::new("test.available");
+    let without_handler = CommandId::new("test.without-handler");
+    let not_implemented = CommandId::new("test.not-implemented");
+    let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+    context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(available, "Available"), Some(Rc::clone(&handler)))?;
+            CommandDispatcher::register(app, Command::new(without_handler, "Clone"), None)?;
+            CommandDispatcher::register(app, Command::new(not_implemented, "Print...").not_implemented(), Some(handler))
+        })
+        .expect("the ids are new");
+    let cases = [
+        ("an available command with a handler", available, true),
+        ("an available command with no handler does nothing when run", without_handler, false),
+        ("a command registered as not implemented, even with a handler", not_implemented, false),
+        ("a command that is not registered at all", CommandId::new("test.unregistered"), false),
+    ];
+
+    for (case, id, expected) in cases {
+        // Act
+        let is_implemented = context.read(|app| CommandDispatcher::is_implemented(app, id));
+
+        // Assert
+        assert_eq!(is_implemented, expected, "case: {case}");
+    }
+}
+
+/// Covers NOTDONE-005.
+#[test]
+fn is_implemented_when_no_command_was_ever_registered_should_return_false() {
+    // Arrange
+    let context = TestAppContext::single();
+
+    // Act
+    let is_implemented = context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new("test.anything")));
+
+    // Assert
+    assert!(!is_implemented);
+}
+
+/// Covers NOTDONE-005.
+#[test]
+fn is_implemented_when_an_unregistered_command_is_then_registered_as_available_with_a_handler_should_turn_true() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.build-solution");
+    let before = context.read(|app| CommandDispatcher::is_implemented(app, id));
+    let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+    context.update(|app| CommandDispatcher::register(app, Command::new(id, "Build Solution"), Some(handler))).expect("the id is new");
+
+    // Act
+    let after = context.read(|app| CommandDispatcher::is_implemented(app, id));
+
+    // Assert
+    assert!(!before, "a command that is not registered counts as not implemented");
+    assert!(after, "registering it as available with its handler removes the mark");
+}
+
+/// Covers NOTDONE-001, NOTDONE-002 and NOTDONE-005.
+#[test]
+fn is_menu_item_implemented_when_rows_differ_should_follow_whether_their_commands_do_something() {
+    // Arrange
+    let context = TestAppContext::single();
+    let available = CommandId::new("test.available");
+    let without_handler = CommandId::new("test.without-handler");
+    let not_implemented = CommandId::new("test.not-implemented");
+    let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+    context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(available, "Available"), Some(Rc::clone(&handler)))?;
+            CommandDispatcher::register(app, Command::new(without_handler, "Clone"), None)?;
+            CommandDispatcher::register(app, Command::new(not_implemented, "Print...").not_implemented(), Some(handler))
+        })
+        .expect("the ids are new");
+    let cases = [
+        ("an implemented command row", MenuItem::Command(available), true),
+        ("a not-implemented command row", MenuItem::Command(not_implemented), false),
+        ("a dimmed row of an implemented command", MenuItem::DisabledCommand(available), true),
+        ("a dimmed row of a not-implemented command", MenuItem::DisabledCommand(not_implemented), false),
+        ("a row of an available command with no handler", MenuItem::Command(without_handler), false),
+        ("a dimmed row of an available command with no handler", MenuItem::DisabledCommand(without_handler), false),
+        ("a row of a command that is not registered", MenuItem::Command(CommandId::new("test.unregistered")), false),
+        (
+            "a submenu whose command rows are all not implemented",
+            MenuItem::Submenu {
+                label: "Outer",
+                items: vec![MenuItem::Command(not_implemented), MenuItem::Submenu { label: "Inner", items: vec![MenuItem::DisabledCommand(without_handler)] }],
+            },
+            false,
+        ),
+        (
+            "a submenu with one implemented command row inside a nested submenu",
+            MenuItem::Submenu {
+                label: "Outer",
+                items: vec![MenuItem::Command(not_implemented), MenuItem::Submenu { label: "Inner", items: vec![MenuItem::Command(available)] }],
+            },
+            true,
+        ),
+        ("a submenu with no command rows", MenuItem::Submenu { label: "Add", items: vec![MenuItem::Separator] }, false),
+    ];
+
+    for (case, item, expected) in cases {
+        // Act
+        let is_implemented = context.read(|app| CommandDispatcher::is_menu_item_implemented(app, &item));
+
+        // Assert
+        assert_eq!(is_implemented, expected, "case: {case}");
+    }
+}
+
+/// Covers NOTDONE-002: a menu title of the menu strip is marked by the rows of its whole menu.
+#[test]
+fn is_menu_implemented_when_menus_differ_should_be_true_exactly_when_a_command_row_inside_is_implemented() {
+    // Arrange
+    let context = TestAppContext::single();
+    let available = CommandId::new("test.available");
+    let without_handler = CommandId::new("test.without-handler");
+    let not_implemented = CommandId::new("test.not-implemented");
+    let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+    context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(available, "Available"), Some(handler))?;
+            CommandDispatcher::register(app, Command::new(without_handler, "Clone"), None)?;
+            CommandDispatcher::register(app, Command::new(not_implemented, "Print...").not_implemented(), None)
+        })
+        .expect("the ids are new");
+    let cases = [
+        ("a menu with no rows", Vec::new(), false),
+        ("a menu of separators and empty submenus", vec![MenuItem::Separator, MenuItem::Submenu { label: "New", items: Vec::new() }], false),
+        (
+            "a menu whose command rows all do nothing",
+            vec![
+                MenuItem::Command(not_implemented),
+                MenuItem::Separator,
+                MenuItem::DisabledCommand(without_handler),
+                MenuItem::Command(CommandId::new("test.unregistered")),
+            ],
+            false,
+        ),
+        (
+            "a menu with one implemented row inside a nested submenu",
+            vec![
+                MenuItem::Command(not_implemented),
+                MenuItem::Submenu { label: "Open", items: vec![MenuItem::Submenu { label: "Deeper", items: vec![MenuItem::Command(available)] }] },
+            ],
+            true,
+        ),
+        ("a menu with a dimmed row of an implemented command", vec![MenuItem::DisabledCommand(available)], true),
+    ];
+
+    for (case, items, expected) in cases {
+        // Act
+        let is_implemented = context.read(|app| CommandDispatcher::is_menu_implemented(app, &items));
+
+        // Assert
+        assert_eq!(is_implemented, expected, "case: {case}");
+    }
 }

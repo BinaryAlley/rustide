@@ -24,9 +24,20 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.menus",
-        "The menus of the menu strip, with the label, shortcut and state of every row.",
+        "The menus of the menu strip, with whether each is implemented and the label, shortcut and state of every row.",
         Rc::new(|reader_app| {
-            Value::Array(main_menus().iter().map(|menu| json!({ "label": menu.label, "rows": menu_rows_state(&menu.items, reader_app) })).collect())
+            Value::Array(
+                main_menus()
+                    .iter()
+                    .map(|menu| {
+                        json!({
+                            "label": menu.label,
+                            "isImplemented": CommandDispatcher::is_menu_implemented(reader_app, &menu.items),
+                            "rows": menu_rows_state(&menu.items, reader_app),
+                        })
+                    })
+                    .collect(),
+            )
         }),
     )?;
     let solution = solution.clone();
@@ -38,7 +49,8 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     )
 }
 
-/// Returns the rows of a menu as state: each row's kind, command, label, shortcut and whether it is enabled.
+/// Returns the rows of a menu as state: each row's kind, command, label, shortcut, whether it is enabled, and, for
+/// command and submenu rows, whether it is implemented (NOTDONE-006).
 pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
     Value::Array(
         items
@@ -52,9 +64,15 @@ pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
                         "label": command.as_ref().map_or(id.as_str(), |command| command.label),
                         "shortcut": command.as_ref().and_then(|command| command.shortcut),
                         "isEnabled": matches!(item, MenuItem::Command(_)),
+                        "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
                     })
                 }
-                MenuItem::Submenu { label, items: submenu_items } => json!({ "kind": "submenu", "label": label, "rows": menu_rows_state(submenu_items, app) }),
+                MenuItem::Submenu { label, items: submenu_items } => json!({
+                    "kind": "submenu",
+                    "label": label,
+                    "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
+                    "rows": menu_rows_state(submenu_items, app),
+                }),
                 MenuItem::Separator => json!({ "kind": "separator" }),
             })
             .collect(),

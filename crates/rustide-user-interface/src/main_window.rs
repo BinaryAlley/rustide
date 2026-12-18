@@ -173,6 +173,7 @@ impl MainWindow {
     fn render_menu_row(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> impl IntoElement {
         let colors = &theme.colors;
         let search_command = CommandId::new("window.search");
+        let search_text = if CommandDispatcher::is_implemented(context, search_command) { colors.text_secondary } else { colors.not_implemented_text };
         let badge = self.solution.read(context).session().map(|session| {
             div()
                 .ml(px(BADGE_GAP))
@@ -200,7 +201,7 @@ impl MainWindow {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .text_color(to_color(colors.text_secondary))
+                    .text_color(to_color(search_text))
                     .child(icon("search", window))
                     .child("Search")
                     .child(div().w(px(8.0)).flex().justify_center().overflow_hidden().child(icon("dropdown-arrow", window)))

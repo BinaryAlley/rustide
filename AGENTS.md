@@ -99,6 +99,7 @@ Rustide recreates the look and behavior of a proprietary product. That is legal 
 28. **`unsafe`.** The workspace denies `unsafe_code`. Only modules in `rustide-platform` MAY carry `#[expect(unsafe_code, reason = "...")]`, and each `unsafe` block MUST carry a `// SAFETY:` comment explaining why it is sound.
 29. **Errors.** Non-test code SHOULD NOT panic. `unwrap()` is never used, not even in tests. `expect()` outside tests needs `#[expect(clippy::expect_used, reason = "...")]` with a reason that proves the value is always present.
 30. **No fake success.** Unsupported, partial or placeholder behavior MUST be shown as such, in the UI and in automation results. A command that does nothing MUST NOT look like it worked.
+    - **Not implemented is red.** Every menu entry, toolbar button, option or other control whose behavior is not implemented yet MUST be drawn in the theme's not-implemented red from the moment it shows, without hovering, clicking or opening anything, so what remains to be done is visible at a glance. The mark follows the command's availability in the command registry (rule 22), never a per-control flag, and goes away by itself when the command is implemented. Automation state reports it too (rule 61).
 
 ## Dependencies
 

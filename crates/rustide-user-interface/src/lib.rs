@@ -102,7 +102,7 @@ pub use text_field::{TextField, TextFieldEvent, TextFieldStyle};
 pub use theme_conversion::{to_color, to_pixels};
 pub use tool_window_entry::ToolWindowEntry;
 pub use tool_window_id::ToolWindowId;
-pub use toolbar::{ToolbarButton, toolbar_separator};
+pub use toolbar::{ToolbarButton, ToolbarItem, toolbar_separator, toolbar_state};
 pub use tooltip_view::TooltipView;
 pub use tree_row::{RowExpansion, TreeRow};
 pub use tree_view::{TreeView, TreeViewEvent};

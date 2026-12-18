@@ -1,6 +1,6 @@
 //! Unit tests for [`MenuItem`].
 
-use crate::{CommandId, MenuItem};
+use crate::{Command, CommandId, CommandRegistry, MenuItem};
 
 #[test]
 fn command_ids_when_menu_has_submenus_should_list_every_command_in_order() {
@@ -20,4 +20,79 @@ fn command_ids_when_menu_has_submenus_should_list_every_command_in_order() {
 
     // Assert
     assert_eq!(ids, [CommandId::new("open.project"), CommandId::new("open.file"), CommandId::new("paste"), CommandId::new("exit")]);
+}
+
+/// Covers NOTDONE-001, NOTDONE-002 and the edge cases of specs/shell/not-implemented-marking.md.
+#[test]
+fn is_implemented_when_rows_differ_should_follow_their_commands_availability() {
+    // Arrange
+    let mut registry = CommandRegistry::default();
+    registry.register(Command::new(CommandId::new("file.exit"), "Exit")).expect("the id is new");
+    registry.register(Command::new(CommandId::new("edit.paste"), "Paste")).expect("the id is new");
+    registry.register(Command::new(CommandId::new("file.print"), "Print...").not_implemented()).expect("the id is new");
+    registry.register(Command::new(CommandId::new("file.save-as"), "Save As...").not_implemented()).expect("the id is new");
+    let cases = [
+        ("an implemented command row", MenuItem::Command(CommandId::new("file.exit")), true),
+        ("a not-implemented command row", MenuItem::Command(CommandId::new("file.print")), false),
+        ("a dimmed row of an implemented command is dimmed, not red", MenuItem::DisabledCommand(CommandId::new("edit.paste")), true),
+        ("a dimmed row of a not-implemented command stays red", MenuItem::DisabledCommand(CommandId::new("file.save-as")), false),
+        ("a row of a command that is not registered", MenuItem::Command(CommandId::new("file.unregistered")), false),
+        ("a separator is never marked", MenuItem::Separator, true),
+    ];
+
+    for (case, item, expected) in cases {
+        // Act
+        let is_implemented = item.is_implemented(|id| registry.is_implemented(id));
+
+        // Assert
+        assert_eq!(is_implemented, expected, "case: {case}");
+    }
+}
+
+/// Covers NOTDONE-002.
+#[test]
+fn is_implemented_when_rows_are_submenus_should_be_true_exactly_when_a_command_row_inside_is_implemented() {
+    // Arrange
+    let mut registry = CommandRegistry::default();
+    registry.register(Command::new(CommandId::new("file.exit"), "Exit")).expect("the id is new");
+    registry.register(Command::new(CommandId::new("file.print"), "Print...").not_implemented()).expect("the id is new");
+    registry.register(Command::new(CommandId::new("file.save-as"), "Save As...").not_implemented()).expect("the id is new");
+    let not_implemented_at_every_depth = MenuItem::Submenu {
+        label: "Outer",
+        items: vec![
+            MenuItem::Command(CommandId::new("file.print")),
+            MenuItem::Separator,
+            MenuItem::Submenu { label: "Inner", items: vec![MenuItem::DisabledCommand(CommandId::new("file.save-as"))] },
+            MenuItem::Submenu { label: "Empty", items: Vec::new() },
+            MenuItem::Command(CommandId::new("file.unregistered")),
+        ],
+    };
+    let implemented_two_levels_down = MenuItem::Submenu {
+        label: "Outer",
+        items: vec![
+            MenuItem::Command(CommandId::new("file.print")),
+            MenuItem::Submenu {
+                label: "Inner",
+                items: vec![MenuItem::Command(CommandId::new("file.save-as")), MenuItem::Command(CommandId::new("file.exit"))],
+            },
+        ],
+    };
+    let cases = [
+        ("every command row at any depth is not implemented", not_implemented_at_every_depth, false),
+        ("one command row two levels down is implemented", implemented_two_levels_down, true),
+        ("a submenu with no rows offers nothing that works", MenuItem::Submenu { label: "Add", items: Vec::new() }, false),
+        (
+            "a submenu with separators and empty submenus but no command rows",
+            MenuItem::Submenu { label: "Git", items: vec![MenuItem::Separator, MenuItem::Submenu { label: "Empty", items: Vec::new() }] },
+            false,
+        ),
+    ];
+
+    for (case, item, expected) in cases {
+        // Act
+        let is_implemented = item.is_implemented(|id| registry.is_implemented(id));
+
+        // Assert
+        assert_eq!(is_implemented, expected, "case: {case}");
+    }
 }

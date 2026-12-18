@@ -375,3 +375,21 @@ fn dark_theme_when_called_should_set_the_dialog_text_and_default_button_apart_fr
     assert!(colors.dialog_default_button_fill.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the buttons stand out from the body");
     assert!(colors.dialog_list_border.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the list box's border shows");
 }
+
+/// Covers THEMEDARK-108, THEMEDARK-109, NOTDONE-001 and NOTDONE-003.
+#[test]
+fn dark_theme_when_called_should_mark_what_is_not_implemented_in_red() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 2] = [
+        ("THEMEDARK-108 not-implemented text", |colors| colors.not_implemented_text, ThemeColor::rgb(0xF2, 0x5C, 0x5C)),
+        ("THEMEDARK-109 not-implemented icon wash, 55% of 255 is 140", |colors| colors.not_implemented_icon_wash, ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}

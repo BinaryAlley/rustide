@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, OPEN_FILE, RowExpansion, SolutionService,
-    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state, register_tool_window,
-    to_color, tool_window, toolbar_separator,
+    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarItem, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state,
+    register_tool_window, to_color, tool_window, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionTree};
 use serde_json::{Value, json};
@@ -88,7 +88,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its visible rows, the selected node and that node's context menu.",
+            "The Solution Explorer: its toolbar buttons, its visible rows, the selected node and that node's context menu.",
             state_reader,
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -225,9 +225,13 @@ impl SolutionExplorer {
         Ok(())
     }
 
-    /// Returns the explorer's state: its visible rows, the selected node and that node's context menu.
+    /// Returns the explorer's state: its toolbar buttons, its visible rows, the selected node and that node's context
+    /// menu.
     fn state(&self, app: &App) -> Value {
-        let Some(tree) = self.tree.as_ref() else { return json!({ "rows": [], "selectedNode": null, "contextMenu": null, "isContextMenuOpen": false }) };
+        let toolbar = toolbar_state(&toolbar_items(), app);
+        let Some(tree) = self.tree.as_ref() else {
+            return json!({ "toolbar": toolbar, "rows": [], "selectedNode": null, "contextMenu": null, "isContextMenuOpen": false });
+        };
         let rows: Vec<Value> = self
             .visible
             .iter()
@@ -251,6 +255,7 @@ impl SolutionExplorer {
             .collect();
         let selected = self.selected.as_ref().and_then(|key| tree.find(key)).and_then(|node_id| tree.node(node_id));
         json!({
+            "toolbar": toolbar,
             "rows": rows,
             "selectedNode": selected.map(|node| node.key().as_str()),
             "contextMenu": selected.map(|node| menu_rows_state(&context_menu(node.kind(), self.expanded.contains(node.key())), app)),
@@ -334,30 +339,15 @@ impl SolutionExplorer {
     /// Returns the toolbar (SETOOL-001 to SETOOL-005).
     fn render_toolbar(context: &Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .h(px(theme.metrics.tool_window_toolbar_height.get()))
-            .flex_none()
-            .px(px(3.0))
-            .child(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views"))
-            .child(toolbar_separator(context))
-            .child(ToolbarButton::new(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)").with_drop_down())
-            .child(ToolbarButton::new(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)"))
-            .child(ToolbarButton::new(COLLAPSE_ALL, "collapse-all", "Collapse All"))
-            .child(ToolbarButton::new(SHOW_ALL_FILES, "show-all-files", "Show All Files"))
-            .child(toolbar_separator(context))
-            .child(ToolbarButton::new(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true))
-            .child(toolbar_separator(context))
-            .child(ToolbarButton::new(PROPERTIES, "wrench", "Properties (Alt+Enter)"))
-            .child(ToolbarButton::new(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items"))
+        div().flex().flex_row().items_center().h(px(theme.metrics.tool_window_toolbar_height.get())).flex_none().px(px(3.0)).children(toolbar_items())
     }
 
-    /// Returns the search box (SESEARCH-001 to SESEARCH-006). Typing in it is not supported yet; clicking it says so.
+    /// Returns the search box (SESEARCH-001 to SESEARCH-006). Typing in it is not supported yet; clicking it says so,
+    /// and its placeholder is drawn in the not-implemented red while its command is not implemented (NOTDONE-004).
     fn render_search_box(window: &Window, context: &Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         let colors = &theme.colors;
+        let placeholder_color = if CommandDispatcher::is_implemented(context, SEARCH) { colors.text_secondary } else { colors.not_implemented_text };
         div()
             .id("solution-explorer-search")
             .flex()
@@ -371,7 +361,7 @@ impl SolutionExplorer {
             .border_1()
             .border_color(to_color(colors.search_box_border))
             .text_color(to_color(colors.text_secondary))
-            .child(div().flex_1().whitespace_nowrap().overflow_hidden().child(SEARCH_PLACEHOLDER))
+            .child(div().flex_1().whitespace_nowrap().overflow_hidden().text_color(to_color(placeholder_color)).child(SEARCH_PLACEHOLDER))
             .child(icon("search", window))
             .child(div().w(px(10.0)).flex().justify_center().overflow_hidden().child(icon("dropdown-arrow", window)))
             .on_click(|_, _, click_app| {
@@ -379,6 +369,23 @@ impl SolutionExplorer {
                 tracing::debug!(?outcome, "search box clicked");
             })
     }
+}
+
+/// Returns the toolbar's buttons and separators, in the order they are drawn (SETOOL-001 to SETOOL-005).
+fn toolbar_items() -> [ToolbarItem; 11] {
+    [
+        ToolbarItem::Button(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)").with_drop_down()),
+        ToolbarItem::Button(ToolbarButton::new(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)")),
+        ToolbarItem::Button(ToolbarButton::new(COLLAPSE_ALL, "collapse-all", "Collapse All")),
+        ToolbarItem::Button(ToolbarButton::new(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true)),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
+        ToolbarItem::Button(ToolbarButton::new(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items")),
+    ]
 }
 
 /// Returns the handler of the Solution Explorer command `id`, acting on `explorer`, or `None` for commands that do

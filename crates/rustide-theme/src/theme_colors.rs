@@ -173,4 +173,10 @@ pub struct ThemeColors {
     pub dialog_default_button_fill: ThemeColor,
     /// The 1 px border of a dialog's default button (EDITOR-121).
     pub dialog_default_button_border: ThemeColor,
+    /// The text of a control whose command is not implemented yet: a menu row's label, shortcut and submenu arrow, or
+    /// a placeholder (THEMEDARK-108).
+    pub not_implemented_text: ThemeColor,
+    /// The translucent wash laid over the icon of a control whose command is not implemented yet, and over a
+    /// drop-down arrow beside it (THEMEDARK-109).
+    pub not_implemented_icon_wash: ThemeColor,
 }
