@@ -107,6 +107,10 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   node's text in its usual near-white (see Measurements). Seen in one capture, on an expanded node at depth one with
   its children shown below it. That capture does not show whether the tree had keyboard focus; how a selected row looks
   without keyboard focus is an open question.
+- **SETREE-033** — While the tree has the keyboard focus, Up Arrow and Down Arrow select the row above or below and
+  scroll it into view, stopping at the first and the last row, and Enter opens the selected file or expands or collapses
+  any other node that has children (Down Arrow and Enter observed in the searched tree, SESEARCH-021 and SESEARCH-024,
+  which behaves like the full tree by SESEARCH-026; the rest inferred). The other keys are open question 6.
 
 ## Icons
 

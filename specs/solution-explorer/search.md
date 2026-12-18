@@ -91,7 +91,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 - **SESEARCH-014** — The row under the pointer is highlighted and stays so after the pointer leaves the list (observed).
   When the list opens, no row is highlighted (observed).
 - **SESEARCH-015** — **Keyboard.** Alt+Down Arrow in the box opens the list (observed). While it is open, Down and Up
-  Arrow move the highlight, and Space or Enter turns the highlighted option on or off (observed). With no row
+  Arrow move the highlight, and Space or Enter turns the highlighted option on or off (observed). The highlight
+  stops at the first and the last option (inferred). With no row
   highlighted, Space is typed into the text and Enter starts the search (inferred).
 - **SESEARCH-016** — The list closes on Esc, which leaves the text and the results alone (observed), on Tab (observed),
   on a click anywhere outside it, in the box included (public animation), on a second click on the triangle (inferred)
@@ -159,7 +160,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 - **SESEARCH-038** — **Several words**, separated by white space, must all be in the name, in any order (observed:
   `customer order` and `order customer` both find `CustomerOrder.cs`; `notes big` finds `Big Customer Notes.txt`). Text
   in double quotes is one word, spaces included: `"big customer"` finds that file and `"customer big"` does not
-  (observed). A quote without a partner is an ordinary character (inferred).
+  (observed). A quotation mark opens such a phrase only at the start of a word; one inside a word, one
+  without a partner, and an empty pair `""` are ordinary characters (inferred).
 - **SESEARCH-039** — **Capital letters only.** Text of two or more letters that are all capitals also matches a name
   whose capital letters contain them in the same order, with or without other capitals between or before them
   (observed: `CO` finds `CustomerOrder.cs`; `MCH`, `MH` and `CH` find `MyCustomerHelper.cs`; `SL` finds
@@ -178,7 +180,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   (observed; [file-nesting.md](file-nesting.md)).
 - **SESEARCH-043** — In each match, the matching letters are highlighted: a blue box behind them, as tall as the text
   line, with the letters in their usual color and weight (observed; THEMEDARK-118). Every occurrence in the name is
-  highlighted (observed: each `e` of a name when searching for `e`). Parents shown only for their children have no
+  highlighted (observed: each `e` of a name when searching for `e`); occurrences that would overlap are taken from the
+  left, so `aa` highlights the first two letters of `aaa` (inferred). Parents shown only for their children have no
   highlight (observed).
 - **SESEARCH-044** — Only the search text as a whole is highlighted. A name found in another way, by separate words, by
   a quoted phrase or by its capital letters, is shown without a highlight (observed: `customer order` highlights nothing
@@ -277,7 +280,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   without the pause, puts the text in the box as typing would, and returns before the search has finished. Searching for
   empty text clears the search.
 - **SESEARCH-081** — Solution Explorer's state includes the search (AGENTS.md rule 61; not an observation): the text in
-  the box; the text the shown results belong to, if any; whether a search is waiting for the pause, running or finished;
+  the box; the text the shown results belong to, if any; whether a search is waiting for the pause, running or finished (when the
+  text changed during a running search and waits for the pause, it is waiting);
   the number of matches; both options with their label, whether they are on and `isImplemented` (NOTDONE-006); and
   whether the option list is open, with its highlighted row.
 - **SESEARCH-082** — While a search is shown, the tree in the state is the searched tree, as a person sees it, and each
