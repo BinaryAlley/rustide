@@ -8,14 +8,23 @@ license.workspace = true
 publish.workspace = true
 autotests = false
 
+[features]
+# Exposes the `fixtures` module, with the completion list fixture, to other crates' tests.
+fixtures = ["dep:rustide-testkit", "rustide-language/fixtures"]
+
 [dependencies]
+rustide-language.workspace = true
 rustide-syntax.workspace = true
+rustide-testkit = { workspace = true, optional = true }
 rustide-text.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+rustide-editor = { path = ".", features = ["fixtures"] }
+rustide-language = { workspace = true, features = ["fixtures"] }
+rustide-testkit.workspace = true
 
 [[test]]
 name = "integration"

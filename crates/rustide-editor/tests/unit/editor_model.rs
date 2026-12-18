@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, LineEnding, LineIndex, TextChange, TextError, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit, TextError, TextVersion};
 
 use crate::{
     BraceStructureProvider, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode,
@@ -1694,4 +1694,105 @@ fn changed_since_when_the_version_is_newer_than_the_text_should_fail() {
 
     // Assert
     assert_eq!(change, Err(crate::EditorError::EditRejected { source: TextError::UnknownVersion { version: TextVersion::new(4), current: editor.version() } }));
+}
+
+#[test]
+fn map_offset_when_text_was_inserted_before_the_offset_should_move_it_by_the_insertion() {
+    // Arrange
+    let mut editor = model("abc");
+    let before = editor.version();
+    editor.set_selection(caret(0));
+    editor.insert_text("xy").expect("the edit applies");
+
+    // Act
+    let mapped = editor.map_offset(ByteOffset::new(2), before, Bias::Left);
+
+    // Assert
+    assert_eq!(mapped, Ok(ByteOffset::new(4)));
+}
+
+#[test]
+fn map_offset_when_text_was_inserted_at_the_offset_should_keep_to_the_bias_side() {
+    // Arrange
+    let mut editor = model("abc");
+    let before = editor.version();
+    editor.set_selection(caret(1));
+    editor.insert_text("x").expect("the edit applies");
+
+    // Act
+    let mapped = (editor.map_offset(ByteOffset::new(1), before, Bias::Left), editor.map_offset(ByteOffset::new(1), before, Bias::Right));
+
+    // Assert
+    assert_eq!(mapped, (Ok(ByteOffset::new(1)), Ok(ByteOffset::new(2))));
+}
+
+#[test]
+fn map_offset_when_the_version_is_newer_than_the_text_should_fail() {
+    // Arrange
+    let editor = model("abc");
+
+    // Act
+    let mapped = editor.map_offset(ByteOffset::new(1), TextVersion::new(9), Bias::Left);
+
+    // Assert
+    assert_eq!(mapped, Err(crate::EditorError::EditRejected { source: TextError::UnknownVersion { version: TextVersion::new(9), current: editor.version() } }));
+}
+
+#[test]
+fn replace_text_when_several_edits_are_given_should_apply_them_as_one_undo_step() {
+    // Arrange
+    let mut editor = model("class A\nPl\n");
+    let edits = vec![TextEdit::insert(ByteOffset::new(0), "using B;\n"), TextEdit::new(ByteOffset::new(8)..ByteOffset::new(10), "Plane")];
+
+    // Act
+    editor.replace_text(edits, None).expect("the edits apply");
+    let replaced = (text_of(&editor), editor.selection());
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert_eq!(replaced, ("using B;\nclass A\nPlane\n".to_owned(), caret(22)), "the caret goes after the last edit's text");
+    assert_eq!(text_of(&editor), "class A\nPl\n", "one undo removes every edit");
+}
+
+#[test]
+fn replace_text_when_a_caret_is_given_should_put_the_caret_there() {
+    // Arrange
+    let mut editor = model("ab");
+    let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(2), "f()")];
+
+    // Act
+    editor.replace_text(edits, Some(ByteOffset::new(2))).expect("the edit applies");
+
+    // Assert
+    assert_eq!((text_of(&editor), editor.selection()), ("f()".to_owned(), caret(2)));
+}
+
+#[test]
+fn replace_text_when_the_caret_is_not_a_position_of_the_new_text_should_put_it_after_the_last_edit() {
+    // Arrange
+    let mut editor = model("ab");
+    let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(1), "\u{e9}")];
+
+    // Act
+    editor.replace_text(edits, Some(ByteOffset::new(1))).expect("the edit applies");
+    let inside_a_character = editor.selection();
+    editor.replace_text(vec![TextEdit::insert(ByteOffset::new(0), "x")], Some(ByteOffset::new(99))).expect("the edit applies");
+
+    // Assert
+    assert_eq!(inside_a_character, caret(2));
+    assert_eq!((text_of(&editor), editor.selection()), ("x\u{e9}b".to_owned(), caret(1)), "past the end of the text");
+}
+
+#[test]
+fn replace_text_when_the_edits_overlap_should_fail_and_leave_the_text() {
+    // Arrange
+    let mut editor = model("abcdef");
+    let edits = vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(3), "x"), TextEdit::new(ByteOffset::new(2)..ByteOffset::new(4), "y")];
+
+    // Act
+    let replaced = editor.replace_text(edits, None);
+
+    // Assert
+    assert_eq!(replaced, Err(crate::EditorError::EditRejected { source: TextError::OverlappingEdits { offset: ByteOffset::new(2) } }));
+    assert_eq!(text_of(&editor), "abcdef");
 }

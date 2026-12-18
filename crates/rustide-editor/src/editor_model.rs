@@ -916,6 +916,41 @@ impl EditorModel {
         overlay(self.classifications.spans_on_line(line), self.semantic_classifications.spans_on_line(line))
     }
 
+    /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since
+    /// moves to the replaced text's start, and one where text was inserted keeps to `bias`'s side (AGENTS.md rule 25).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditorError`] when `version` is newer than the current text.
+    pub fn map_offset(&self, offset: ByteOffset, version: TextVersion, bias: Bias) -> Result<ByteOffset, EditorError> {
+        Ok(self.buffer.map_offset(offset, version, bias)?)
+    }
+
+    /// Replaces the text as `edits` say, together as one undoable step, as committing a completion does, and leaves one
+    /// caret: at `caret` in the new text, or after the last edit's text when `caret` is `None` or not a position of the
+    /// new text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when
+    /// the edits overlap or are out of order; the text is then unchanged.
+    pub fn replace_text(&mut self, edits: Vec<TextEdit>, caret: Option<ByteOffset>) -> Result<(), EditorError> {
+        let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
+        let mut after_last_edit = self.selection().head;
+        for edit in &edits {
+            let start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
+            after_last_edit = ByteOffset::new(start.saturating_add(edit.text.len()));
+            removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
+            inserted_before = inserted_before.saturating_add(edit.text.len());
+        }
+        self.apply_edits(edits, EditKind::Other, |buffer| {
+            let snapshot = buffer.snapshot();
+            let is_position = |offset: ByteOffset| snapshot.text_in(offset..offset).is_ok();
+            let head = caret.filter(|offset| is_position(*offset)).unwrap_or(after_last_edit);
+            Selections::new(Selection::new(head, head))
+        })
+    }
+
     /// Returns how the current text differs from the text at `version`, or `None` when it does not.
     ///
     /// # Errors
