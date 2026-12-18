@@ -1,11 +1,21 @@
 //! Integration tests for [`SolutionService`].
 
-use std::{fs, path::PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::OsStr,
+    fs,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
-use gpui::{AppContext as _, Entity, TestAppContext};
+use gpui::{AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
 use rustide_host_protocol::{MessageToHost, WorkspaceClosedNotification};
 use rustide_user_interface::{LanguageHost, SolutionService, StatusMessage};
-use rustide_workspace::{HostLaunchOptions, fixtures::FakeLanguageHost};
+use rustide_workspace::{
+    HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
+    fixtures::{FakeLanguageHost, FakeSolutionLoad},
+};
 
 /// Returns a service whose language host cannot start.
 fn service(context: &TestAppContext) -> Entity<SolutionService> {
@@ -128,4 +138,564 @@ fn close_when_a_language_host_is_set_should_close_the_hosts_workspace() {
     // Assert
     let message = host.receive();
     assert_eq!(message, Some(MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {})));
+}
+
+/// What an observer of the service read when it was notified.
+#[derive(Debug, Clone)]
+struct Sighting {
+    /// The tree the service gave.
+    tree: Option<Arc<SolutionTree>>,
+    /// Whether the service said that the solution is loading.
+    is_loading: bool,
+}
+
+/// Everything an observer read so far, oldest first.
+type Sightings = Rc<RefCell<Vec<Sighting>>>;
+
+/// Records what an observer of `service` reads, for as long as the subscription returned lives.
+fn record_sightings(context: &TestAppContext, service: &Entity<SolutionService>) -> (Sightings, Subscription) {
+    let sightings = Sightings::default();
+    let recorded = Rc::clone(&sightings);
+    let subscription = context.update(|app| {
+        app.observe(service, move |observed, observer_app| {
+            let read = observed.read(observer_app);
+            recorded.borrow_mut().push(Sighting { tree: read.tree(), is_loading: read.is_loading() });
+        })
+    });
+    (sightings, subscription)
+}
+
+/// Returns the different trees in `sightings`, in the order they were seen. A tree built again counts as another one, even
+/// when nothing in it changed.
+fn trees_in(sightings: &[Sighting]) -> Vec<Arc<SolutionTree>> {
+    let mut trees: Vec<Arc<SolutionTree>> = sightings.iter().filter_map(|sighting| sighting.tree.clone()).collect();
+    trees.dedup_by(|next, previous| Arc::ptr_eq(next, previous));
+    trees
+}
+
+/// One node as a tree shows it: its depth, key, kind, text and path.
+type Row = (usize, String, NodeKind, String, Option<PathBuf>);
+
+/// Returns everything `tree` shows, in display order: each node's depth, key, kind, text and path. Two trees with the same
+/// rows look the same to users and agents, however they were built.
+fn rows_of(tree: &SolutionTree) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut pending = vec![(tree.root(), 0)];
+    while let Some((node_id, depth)) = pending.pop() {
+        let Some(node) = tree.node(node_id) else { continue };
+        rows.push((depth, node.key().as_str().to_owned(), node.kind(), node.text().to_owned(), node.path().cloned()));
+        pending.extend(node.children().iter().rev().map(|child| (*child, depth + 1)));
+    }
+    rows
+}
+
+/// Returns, for each project of `tree` in display order, its text and whether the tree shows its contents.
+fn projects_of(tree: &SolutionTree) -> Vec<(String, bool)> {
+    let children = tree.node(tree.root()).map_or_else(Vec::new, |root| root.children().to_vec());
+    let nodes = children.into_iter().filter_map(|child| tree.node(child));
+    nodes
+        .filter(|node| matches!(node.kind(), NodeKind::Project(_) | NodeKind::FailedProject))
+        .map(|node| (node.text().to_owned(), !node.children().is_empty()))
+        .collect()
+}
+
+/// Returns how many projects `tree` shows the contents of.
+fn loaded_count(tree: &SolutionTree) -> usize {
+    projects_of(tree).iter().filter(|(_, has_contents)| *has_contents).count()
+}
+
+/// Returns how many tasks wait to run away from the UI thread. Nothing in these tests but the service starts any.
+fn waiting_background_tasks(context: &TestAppContext) -> usize {
+    let (_, background) = context.dispatcher.scheduler().pending_task_counts();
+    background
+}
+
+/// Runs the UI thread until it has handed work to the background, or has nothing left to do. The background work does not
+/// run.
+fn run_ui_thread(context: &TestAppContext) {
+    while waiting_background_tasks(context) == 0 && context.executor().tick() {}
+}
+
+/// Runs the background work that waits. The UI thread does not run, so it has not heard of any result yet.
+fn run_background(context: &TestAppContext) {
+    while context.dispatcher.tick(true) {}
+}
+
+/// Returns a service that follows `load`.
+fn service_following(context: &mut TestAppContext, load: &FakeSolutionLoad) -> Entity<SolutionService> {
+    let service = service(context);
+    service.update(context, |service, service_context| service.open_load(load.load(), service_context));
+    service
+}
+
+/// Returns the latest tree of `service`.
+fn tree_of(context: &TestAppContext, service: &Entity<SolutionService>) -> Option<Arc<SolutionTree>> {
+    context.read(|app| service.read(app).tree())
+}
+
+/// How many projects a load has that reports them all at once.
+const MANY_PROJECTS: usize = 200;
+
+/// How many times fewer trees than events count as far fewer.
+const FAR_FEWER: usize = 10;
+
+#[test]
+fn open_load_when_the_solution_was_read_should_show_the_solution_at_once_and_its_tree_after_background_work() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 3);
+    let service = service_following(&mut context, &load);
+    load.read_solution();
+
+    // Act
+    run_ui_thread(&context);
+
+    // Assert
+    let name = context.read(|app| service.read(app).session().map(|session| session.solution().name().to_owned()));
+    assert_eq!(name.as_deref(), Some("Sample"), "the state changes on the UI thread");
+    assert!(tree_of(&context, &service).is_none(), "no background work has run yet");
+    context.run_until_parked();
+    let tree = tree_of(&context, &service).expect("the tree arrives once background work has run");
+    assert_eq!(Some(rows_of(&tree)), load.expected_tree().as_ref().map(rows_of));
+}
+
+#[test]
+fn open_load_when_a_project_was_evaluated_should_keep_the_finished_tree_until_background_work_replaces_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 3);
+    let service = service_following(&mut context, &load);
+    load.read_solution();
+    context.run_until_parked();
+    let before = tree_of(&context, &service).expect("the solution was read");
+    load.evaluate_project(1);
+
+    // Act
+    run_ui_thread(&context);
+
+    // Assert
+    let during = tree_of(&context, &service).expect("a load never takes the tree away");
+    assert!(Arc::ptr_eq(&during, &before), "no background work has run yet, but the tree shows {} loaded projects", loaded_count(&during));
+    context.run_until_parked();
+    let after = tree_of(&context, &service).expect("a load never takes the tree away");
+    assert!(after.version() > before.version());
+    assert_eq!(Some(rows_of(&after)), load.expected_tree().as_ref().map(rows_of));
+}
+
+#[test]
+fn open_load_when_many_projects_are_reported_at_once_should_show_far_fewer_trees_than_events() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", MANY_PROJECTS);
+    let service = service_following(&mut context, &load);
+    let (sightings, _subscription) = record_sightings(&context, &service);
+    load.read_solution();
+    (0..MANY_PROJECTS).for_each(|index| load.evaluate_project(index));
+    load.finish();
+
+    // Act
+    context.run_until_parked();
+
+    // Assert
+    let tree = tree_of(&context, &service).expect("the solution was read");
+    assert_eq!(loaded_count(&tree), MANY_PROJECTS);
+    assert_eq!(Some(rows_of(&tree)), load.expected_tree().as_ref().map(rows_of));
+    let tree_count = trees_in(&sightings.borrow()).len();
+    assert!(tree_count * FAR_FEWER < MANY_PROJECTS, "{tree_count} trees for {MANY_PROJECTS} projects");
+}
+
+/// Each project is reported as soon as an observer has heard of the one before, while the first build still waits to run.
+#[test]
+fn open_load_when_projects_arrive_one_by_one_while_a_build_waits_should_start_no_other_build() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = Rc::new(FakeSolutionLoad::new("Sample", MANY_PROJECTS));
+    let service = service_following(&mut context, &load);
+    let (sightings, _subscription) = record_sightings(&context, &service);
+    let reported = Rc::new(Cell::new(0));
+    let (feeding_load, fed) = (Rc::clone(&load), Rc::clone(&reported));
+    let _feeding = context.update(|app| {
+        app.observe(&service, move |_, _| {
+            if fed.get() < MANY_PROJECTS {
+                feeding_load.evaluate_project(fed.get());
+                fed.set(fed.get() + 1);
+            }
+        })
+    });
+    context.run_until_parked();
+    load.read_solution();
+
+    // Act
+    let mut most_waiting = 0;
+    while tree_of(&context, &service).is_none() && context.executor().tick() {
+        most_waiting = most_waiting.max(waiting_background_tasks(&context));
+    }
+    context.run_until_parked();
+
+    // Assert
+    let tree = tree_of(&context, &service).expect("the solution was read");
+    assert_eq!(reported.get(), MANY_PROJECTS, "observers hear of every change");
+    assert!(most_waiting <= 1, "{most_waiting} builds at the same time");
+    let tree_count = trees_in(&sightings.borrow()).len();
+    assert!(tree_count * FAR_FEWER < MANY_PROJECTS, "{tree_count} trees for {MANY_PROJECTS} projects");
+    assert_eq!(Some(rows_of(&tree)), load.expected_tree().as_ref().map(rows_of));
+}
+
+/// The events arrive between the moment a build took its snapshot and the moment the UI thread gets its tree, and no event
+/// comes after them to start another build.
+#[test]
+fn open_load_when_events_arrive_while_a_build_runs_should_cover_them_all_with_a_later_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", MANY_PROJECTS);
+    let service = service_following(&mut context, &load);
+    let (sightings, _subscription) = record_sightings(&context, &service);
+    load.read_solution();
+    run_ui_thread(&context);
+    let was_building = waiting_background_tasks(&context) > 0;
+    (0..MANY_PROJECTS).for_each(|index| load.evaluate_project(index));
+    run_background(&context);
+
+    // Act
+    context.run_until_parked();
+
+    // Assert
+    assert!(was_building, "reading the solution starts a build in the background");
+    let tree = tree_of(&context, &service).expect("the solution was read");
+    assert_eq!(Some(rows_of(&tree)), load.expected_tree().as_ref().map(rows_of), "the last event is reflected");
+    let tree_count = trees_in(&sightings.borrow()).len();
+    assert!(tree_count * FAR_FEWER < MANY_PROJECTS, "{tree_count} trees for {MANY_PROJECTS} projects");
+}
+
+/// Runs a load of `project_count` projects under a random order of tasks chosen by `seed`, with events arriving at any
+/// moment between them, and returns the load and everything an observer read.
+fn run_interleaved(seed: u64, project_count: usize) -> (FakeSolutionLoad, Vec<Sighting>) {
+    let mut context = TestAppContext::build(TestDispatcher::new(seed), None);
+    let load = FakeSolutionLoad::new("Sample", project_count);
+    let service = service_following(&mut context, &load);
+    let (sightings, _subscription) = record_sightings(&context, &service);
+    let run_some_tasks = || {
+        let task_count = context.executor().rng().random_range(0..=3_usize);
+        for _ in 0..task_count {
+            context.executor().tick();
+        }
+    };
+    load.read_solution();
+    for index in 0..project_count {
+        run_some_tasks();
+        load.evaluate_project(index);
+    }
+    run_some_tasks();
+    load.finish();
+    context.run_until_parked();
+    let read_by_observer = sightings.borrow().clone();
+    (load, read_by_observer)
+}
+
+#[test]
+fn open_load_when_events_and_builds_interleave_should_never_show_an_older_tree_after_a_newer_one() {
+    for seed in 0..10 {
+        // Act
+        let (load, sightings) = run_interleaved(seed, 60);
+
+        // Assert
+        let trees = trees_in(&sightings);
+        assert!(trees.windows(2).all(|pair| pair[0].version() <= pair[1].version()), "seed {seed}: versions go back");
+        assert!(trees.windows(2).all(|pair| loaded_count(&pair[0]) <= loaded_count(&pair[1])), "seed {seed}: projects disappear");
+        assert!(trees.iter().any(|tree| (1..60).contains(&loaded_count(tree))), "seed {seed}: the tree grows before the load ends");
+        assert_eq!(trees.last().map(|tree| rows_of(tree)), load.expected_tree().as_ref().map(rows_of), "seed {seed}");
+    }
+}
+
+/// Save asks the tree which files belong to what is selected.
+#[test]
+fn contains_file_when_events_and_builds_interleave_should_match_the_projects_each_tree_shows_loaded() {
+    for seed in 0..10 {
+        // Act
+        let (load, sightings) = run_interleaved(seed, 60);
+
+        // Assert
+        for tree in trees_in(&sightings) {
+            let project_nodes: Vec<_> = tree.node(tree.root()).map_or_else(Vec::new, |root| root.children().to_vec());
+            let project_nodes = project_nodes.into_iter().filter(|child| tree.node(*child).is_some_and(|node| matches!(node.kind(), NodeKind::Project(_))));
+            for (index, (project_node, (name, is_loaded))) in project_nodes.zip(projects_of(&tree)).enumerate() {
+                let file = load.project_file(index);
+                let version = tree.version();
+                assert_eq!(Some(OsStr::new(&name)), load.project_path(index).file_stem());
+                assert_eq!(tree.contains_file(project_node, &file), is_loaded, "seed {seed}, version {version}: {name}");
+                assert_eq!(tree.contains_file(tree.root(), &file), is_loaded, "seed {seed}, version {version}: the solution and {name}");
+                assert!(tree.contains_file(project_node, &load.project_path(index)), "seed {seed}, version {version}: the project file of {name}");
+            }
+        }
+    }
+}
+
+/// Sends one event of a load.
+type Step = fn(&FakeSolutionLoad);
+
+/// An agent, like the tests that wait for a solution, takes the end of loading to mean that the tree is complete.
+#[test]
+fn is_loading_when_the_load_ends_while_a_build_runs_should_stay_true_until_the_tree_is_complete() {
+    let endings: [(&str, Step); 2] = [("the load finishes", FakeSolutionLoad::finish), ("the host stops", FakeSolutionLoad::stop)];
+    for (case, end) in endings {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let load = FakeSolutionLoad::new("Sample", 3);
+        let service = service_following(&mut context, &load);
+        let (sightings, _subscription) = record_sightings(&context, &service);
+        load.read_solution();
+        run_ui_thread(&context);
+        let was_building = waiting_background_tasks(&context) > 0;
+        (0..2).for_each(|index| load.evaluate_project(index));
+        end(&load);
+        run_background(&context);
+
+        // Act
+        context.run_until_parked();
+
+        // Assert
+        assert!(was_building, "case: {case}: reading the solution starts a build in the background");
+        let expected = load.expected_tree().as_ref().map(rows_of);
+        let after_the_end: Vec<_> = sightings.borrow().iter().filter(|sighting| !sighting.is_loading).cloned().collect();
+        assert!(!after_the_end.is_empty(), "case: {case}: observers hear that loading ended");
+        for sighting in after_the_end {
+            assert_eq!(sighting.tree.as_deref().map(rows_of), expected, "case: {case}");
+        }
+        assert!(!context.read(|app| service.read(app).is_loading()), "case: {case}");
+    }
+}
+
+#[test]
+fn open_load_when_events_settle_should_show_the_tree_built_directly_from_the_same_state() {
+    let cases: [(&str, &[Step]); 5] = [
+        (
+            "every project loads",
+            &[
+                |load| load.read_solution(),
+                |load| load.evaluate_project(2),
+                |load| load.evaluate_project(0),
+                |load| load.evaluate_project(1),
+                |load| load.finish(),
+            ],
+        ),
+        (
+            "a project fails, then loads",
+            &[|load| load.read_solution(), |load| load.fail_project(1), |load| load.evaluate_project(0), |load| load.evaluate_project(1), |load| load.finish()],
+        ),
+        (
+            "a project loads, then fails",
+            &[|load| load.read_solution(), |load| load.evaluate_project(1), |load| load.evaluate_project(0), |load| load.fail_project(1), |load| load.finish()],
+        ),
+        ("the host stops before the rest", &[|load| load.read_solution(), |load| load.evaluate_project(1), |load| load.stop()]),
+        ("the host stops at once", &[|load| load.read_solution(), |load| load.stop()]),
+    ];
+
+    for (case, steps) in cases {
+        for settles_between in [true, false] {
+            // Arrange
+            let mut context = TestAppContext::single();
+            let load = FakeSolutionLoad::new("Sample", 3);
+            let service = service_following(&mut context, &load);
+            for step in steps {
+                step(&load);
+                if settles_between {
+                    context.run_until_parked();
+                    let shown = tree_of(&context, &service).map(|tree| shown_and_known(&tree, &load));
+                    assert_eq!(shown, load.expected_tree().map(|tree| shown_and_known(&tree, &load)), "case: {case}");
+                }
+            }
+
+            // Act
+            context.run_until_parked();
+
+            // Assert
+            let shown = tree_of(&context, &service).map(|tree| shown_and_known(&tree, &load));
+            assert!(shown.is_some(), "case: {case}: the solution was read");
+            assert_eq!(shown, load.expected_tree().map(|tree| shown_and_known(&tree, &load)), "case: {case}");
+            assert!(!context.read(|app| service.read(app).is_loading()), "case: {case}");
+        }
+    }
+}
+
+/// Returns everything `tree` shows and, for each of the three projects of `load`, whether the tree knows its file.
+fn shown_and_known(tree: &SolutionTree, load: &FakeSolutionLoad) -> (Vec<Row>, Vec<bool>) {
+    (rows_of(tree), (0..3).map(|index| tree.contains_file(tree.root(), &load.project_file(index))).collect())
+}
+
+/// Brings a build in flight to the moment a test wants.
+type ReachMoment = fn(&TestAppContext);
+
+/// Two moments of a build in flight, each with what brings the test there after the solution was read: the build waits to
+/// run, and the build is done but the UI thread does not know yet.
+const BUILD_MOMENTS: [(&str, ReachMoment); 2] = [("the build waits", |_| {}), ("the build is done", run_background)];
+
+#[test]
+fn close_when_a_build_is_in_flight_should_never_show_its_tree() {
+    for (case, reach_moment) in BUILD_MOMENTS {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let load = FakeSolutionLoad::new("Sample", 3);
+        let service = service_following(&mut context, &load);
+        load.read_solution();
+        run_ui_thread(&context);
+        let was_building = waiting_background_tasks(&context) > 0;
+        reach_moment(&context);
+        let (sightings, _subscription) = record_sightings(&context, &service);
+
+        // Act
+        service.update(&mut context, SolutionService::close);
+
+        // Assert
+        load.evaluate_project(0);
+        load.finish();
+        context.run_until_parked();
+        assert!(was_building, "case: {case}: reading the solution starts a build in the background");
+        assert_eq!(trees_in(&sightings.borrow()).len(), 0, "case: {case}");
+        let is_closed = context.read(|app| service.read(app).session().is_none() && service.read(app).tree().is_none() && !service.read(app).is_loading());
+        assert!(is_closed, "case: {case}");
+    }
+}
+
+/// Opening the same solution again is the case where the old tree looks like it belongs.
+#[test]
+fn open_load_when_a_build_of_the_solution_before_is_in_flight_should_show_only_trees_of_the_new_load() {
+    for (case, reach_moment) in BUILD_MOMENTS {
+        for next_name in ["Other", "Sample"] {
+            // Arrange
+            let mut context = TestAppContext::single();
+            let load = FakeSolutionLoad::new("Sample", 3);
+            let next_load = FakeSolutionLoad::new(next_name, 3);
+            let service = service_following(&mut context, &load);
+            load.read_solution();
+            context.run_until_parked();
+            load.evaluate_project(0);
+            run_ui_thread(&context);
+            let was_building = waiting_background_tasks(&context) > 0;
+            reach_moment(&context);
+            let (sightings, _subscription) = record_sightings(&context, &service);
+
+            // Act
+            service.update(&mut context, |service, service_context| service.open_load(next_load.load(), service_context));
+
+            // Assert
+            load.evaluate_project(1);
+            next_load.read_solution();
+            context.run_until_parked();
+            assert!(was_building, "case: {case}, then {next_name}: evaluating a project starts a build in the background");
+            let expected = next_load.expected_tree().as_ref().map(rows_of);
+            let trees = trees_in(&sightings.borrow());
+            assert!(trees.iter().all(|tree| Some(rows_of(tree)) == expected), "case: {case}, then {next_name}: a tree of the load before was shown");
+            assert_eq!(tree_of(&context, &service).as_deref().map(rows_of), expected, "case: {case}, then {next_name}");
+        }
+    }
+}
+
+#[test]
+fn open_load_when_the_solution_cannot_be_read_should_end_loading_without_a_tree() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 3);
+    let service = service_following(&mut context, &load);
+    load.stop();
+
+    // Act
+    context.run_until_parked();
+
+    // Assert
+    assert!(context.read(|app| service.read(app).session().is_none() && service.read(app).tree().is_none() && !service.read(app).is_loading()));
+    assert!(context.read(StatusMessage::text).contains("could not be loaded"));
+}
+
+/// Returns how many projects the session of `service` knows as loaded.
+fn loaded_in_session(context: &TestAppContext, service: &Entity<SolutionService>, load: &FakeSolutionLoad, project_count: usize) -> usize {
+    context.read(|app| {
+        let session = service.read(app).session();
+        let is_loaded = |index: &usize| matches!(session.and_then(|open| open.project_state(&load.project_path(*index))), Some(ProjectState::Loaded(_)));
+        (0..project_count).filter(is_loaded).count()
+    })
+}
+
+/// The UI thread handles input and paints between two tasks, never in the middle of one.
+#[test]
+fn open_load_when_many_projects_are_reported_at_once_should_apply_them_in_several_turns_of_the_ui_thread() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", MANY_PROJECTS);
+    let service = service_following(&mut context, &load);
+    load.read_solution();
+    (0..MANY_PROJECTS).for_each(|index| load.evaluate_project(index));
+    let mut counts = vec![0];
+
+    // Act
+    while context.executor().tick() {
+        counts.push(loaded_in_session(&context, &service, &load, MANY_PROJECTS));
+    }
+
+    // Assert
+    let largest_turn = counts.windows(2).map(|pair| pair[1] - pair[0]).max();
+    assert_eq!(counts.last(), Some(&MANY_PROJECTS));
+    assert!(largest_turn.is_some_and(|turn| turn * 2 <= MANY_PROJECTS), "one turn applied {largest_turn:?} of {MANY_PROJECTS} projects");
+}
+
+#[test]
+fn open_load_when_the_load_ends_while_a_build_runs_should_tell_the_outcome_only_once_the_tree_is_complete() {
+    let endings: [(&str, Step, &str); 2] =
+        [("the load finishes", FakeSolutionLoad::finish, StatusMessage::READY), ("the host stops", FakeSolutionLoad::stop, "could not be loaded")];
+    for (case, end, outcome) in endings {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let load = FakeSolutionLoad::new("Sample", 3);
+        let service = service_following(&mut context, &load);
+        let status = |status_context: &TestAppContext| {
+            let is_loading = status_context.read(|app| service.read(app).is_loading());
+            (is_loading, status_context.read(StatusMessage::text).contains(outcome))
+        };
+        let mut seen = vec![status(&context)];
+        load.read_solution();
+        run_ui_thread(&context);
+        load.evaluate_project(0);
+        end(&load);
+
+        // Act
+        while context.executor().tick() {
+            seen.push(status(&context));
+        }
+
+        // Assert
+        assert!(seen.iter().all(|(is_loading, tells_outcome)| is_loading != tells_outcome), "case: {case}: {seen:?}");
+        assert_eq!((seen.first(), seen.last()), (Some(&(true, false)), Some(&(false, true))), "case: {case}");
+    }
+}
+
+/// Makes a service let go of the tree it shows.
+type Replace = fn(&mut TestAppContext, &Entity<SolutionService>, &FakeSolutionLoad);
+
+/// Freeing the tree of a large solution takes long, so the UI thread must not be the one to do it.
+#[test]
+fn tree_when_it_is_replaced_or_its_solution_closes_should_be_freed_by_background_work() {
+    let replacements: [(&str, Replace); 2] = [
+        ("a project loads", |context, service, load| {
+            let before = tree_of(context, service).map(|tree| tree.version());
+            load.evaluate_project(0);
+            while tree_of(context, service).map(|tree| tree.version()) == before && context.executor().tick() {}
+        }),
+        ("the solution closes", |context, service, _| service.update(context, SolutionService::close)),
+    ];
+    for (case, replace) in replacements {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let load = FakeSolutionLoad::new("Sample", 3);
+        let service = service_following(&mut context, &load);
+        load.read_solution();
+        context.run_until_parked();
+        let replaced = tree_of(&context, &service).map(|tree| Arc::downgrade(&tree)).expect("the solution was read");
+
+        // Act
+        replace(&mut context, &service, &load);
+
+        // Assert
+        assert!(replaced.upgrade().is_some(), "case: {case}: the UI thread freed the tree");
+        context.run_until_parked();
+        assert!(replaced.upgrade().is_none(), "case: {case}: nothing freed the tree");
+    }
 }

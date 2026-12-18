@@ -16,7 +16,7 @@ use rustide_testkit::Override;
 use rustide_user_interface::{LanguageHost, SolutionService, StateRegistry, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProgram, FakeLanguageHost, SolutionFileFixture, SolutionFileOverrides},
+    fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SolutionFileFixture, SolutionFileOverrides},
 };
 
 /// Returns launch options whose language host cannot start, so loading a solution needs no .NET.
@@ -672,4 +672,44 @@ fn simulate_keystrokes_when_ctrl_s_is_pressed_in_the_solution_explorer_should_wr
     // Assert
     assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
     assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (false, Some(true)));
+}
+
+/// An agent that reads the tree while the next one is built gets the latest finished one at once, and does not make the
+/// build run in its place.
+#[test]
+fn answer_request_when_the_next_tree_is_being_built_should_show_the_latest_finished_tree_at_once() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let load = FakeSolutionLoad::new("Sample", 3);
+    workbench.solution.update(&mut context, |service, service_context| service.open_load(load.load(), service_context));
+    load.read_solution();
+    context.run_until_parked();
+    load.evaluate_project(0);
+    context.run_until_parked();
+    let finished = read_state(&context, "solution-explorer.tree");
+    load.evaluate_project(1);
+    let waiting_builds = || context.dispatcher.scheduler().pending_task_counts().1;
+    while waiting_builds() == 0 && context.executor().tick() {}
+    let waiting_before = waiting_builds();
+
+    // Act
+    let during = read_state(&context, "solution-explorer.tree");
+
+    // Assert
+    let solution = read_state(&context, "workspace.solution");
+    assert_eq!(during, finished, "the tree an agent reads is the latest finished one");
+    assert!(waiting_before > 0, "evaluating a project starts a build in the background");
+    assert_eq!(waiting_builds(), waiting_before, "reading neither runs a build nor starts one");
+    assert_eq!(solution.get("isLoading"), Some(&serde_json::json!(true)), "solution: {solution}");
+    assert_eq!(solution.pointer("/projects/1/state"), Some(&serde_json::json!("loaded")), "the solution's own state is current: {solution}");
+    context.run_until_parked();
+    let after = read_state(&context, "solution-explorer.tree");
+    let expansion = |state: &serde_json::Value, text: &str| {
+        let rows = state.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+        rows.into_iter().find(|row| row.get("text") == Some(&serde_json::json!(text))).and_then(|row| row.get("expansion").cloned())
+    };
+    assert_eq!(expansion(&finished, "Project000"), Some(serde_json::json!("collapsed")), "the first project is loaded: {finished}");
+    assert_eq!(expansion(&finished, "Project001"), Some(serde_json::json!("none")), "the second project is not: {finished}");
+    assert_eq!(expansion(&after, "Project001"), Some(serde_json::json!("collapsed")), "the next tree shows it: {after}");
 }

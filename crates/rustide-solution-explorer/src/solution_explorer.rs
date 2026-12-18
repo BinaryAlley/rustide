@@ -12,7 +12,7 @@ use rustide_user_interface::{
     SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
     ToolbarItem, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state, register_tool_window, to_color, tool_window, toolbar_state,
 };
-use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionTree};
+use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
     },
     node_icon::node_icon,
     selection_saving::SelectionSaving,
-    visible_rows::{VisibleNode, ancestors, subtree_keys, visible_nodes},
+    visible_rows::{VisibleNode, subtree_keys, visible_nodes},
 };
 
 /// The placeholder of the search box (SESEARCH-002).
@@ -209,10 +209,10 @@ impl SolutionExplorer {
     /// Selects the node whose key is `key`, expanding its ancestors so that it is visible.
     fn select_node(&mut self, key: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let (tree, node_id) = self.find_node(key)?;
-        for ancestor in ancestors(&tree, node_id).unwrap_or_default() {
-            if let Some(node) = tree.node(ancestor) {
-                self.expanded.insert(node.key().clone());
-            }
+        let mut ancestor = tree.node(node_id).and_then(SolutionNode::parent);
+        while let Some(node) = ancestor.and_then(|parent| tree.node(parent)) {
+            self.expanded.insert(node.key().clone());
+            ancestor = node.parent();
         }
         self.selected = tree.node(node_id).map(|node| node.key().clone());
         self.follow_selection(Some(node_id), context);

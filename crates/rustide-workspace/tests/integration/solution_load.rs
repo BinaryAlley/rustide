@@ -2,6 +2,7 @@
 
 use std::{fs, path::PathBuf};
 
+use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, WorkspaceError};
 
 /// Returns every event of `load`, in order, until its last one.
@@ -64,4 +65,23 @@ fn start_when_host_cannot_start_should_read_the_solution_then_fail() {
         matches!(events.as_slice(), [SolutionLoadEvent::SolutionRead(_), SolutionLoadEvent::Failed(WorkspaceError::HostStartFailed { .. })]),
         "events: {events:?}"
     );
+}
+
+#[test]
+fn with_events_when_events_are_sent_should_hand_them_on_in_order_without_a_host() {
+    // Arrange
+    let (sender, receiver) = async_channel::unbounded();
+    let stopped = SolutionLoadEvent::Failed(WorkspaceError::HostStartFailed { reason: "the host is gone".to_owned() });
+    let project_path = PathBuf::from("A.csproj");
+    let evaluated =
+        SolutionLoadEvent::ProjectEvaluated { project_path, outcome: ProjectEvaluationOutcome::Failed { message: "the project is broken".to_owned() } };
+    for event in [&evaluated, &stopped] {
+        sender.try_send(event.clone()).expect("the receiver is open");
+    }
+
+    // Act
+    let load = SolutionLoad::with_events(receiver);
+
+    // Assert
+    assert_eq!(collect_events(&load), [evaluated, stopped]);
 }

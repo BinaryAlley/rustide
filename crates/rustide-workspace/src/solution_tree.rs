@@ -17,6 +17,8 @@ pub(crate) type SharedFiles = Arc<HashSet<PathBuf>>;
 pub struct SolutionTree {
     /// Every node; the root is the first.
     nodes: Vec<SolutionNode>,
+    /// The first node with each key, so that finding a node does not walk the tree.
+    nodes_by_key: HashMap<NodeKey, NodeId>,
     /// The version of this snapshot. Every rebuild of the same solution gives a higher version.
     version: u64,
     /// The files the solution file itself names: the solution file, the projects' files and the files in solution folders.
@@ -28,7 +30,8 @@ pub struct SolutionTree {
 impl SolutionTree {
     /// Creates a tree holding only its root.
     pub(crate) fn with_root(root: SolutionNode, version: u64) -> Self {
-        Self { nodes: vec![root], version, solution_files: SharedFiles::default(), project_files: HashMap::new() }
+        let nodes_by_key = HashMap::from([(root.key().clone(), NodeId::new(0))]);
+        Self { nodes: vec![root], nodes_by_key, version, solution_files: SharedFiles::default(), project_files: HashMap::new() }
     }
 
     /// Returns the root node's identifier.
@@ -54,7 +57,7 @@ impl SolutionTree {
 
     /// Returns the identifier of the node whose key is `key`, if this tree has one.
     pub fn find(&self, key: &NodeKey) -> Option<NodeId> {
-        self.nodes.iter().position(|node| node.key() == key).map(NodeId::new)
+        self.nodes_by_key.get(key).copied()
     }
 
     /// Returns whether the file at `path` is the one the node `node_id` stands for, or belongs to it: to the project, as a
@@ -92,10 +95,13 @@ impl SolutionTree {
     /// parent, which leaves it unreachable.
     pub(crate) fn add_child(&mut self, parent: NodeId, key: NodeKey, kind: NodeKind, text: String, path: Option<PathBuf>) -> NodeId {
         let node_id = NodeId::new(self.nodes.len());
-        self.nodes.push(SolutionNode::new(key, kind, text, path));
+        self.nodes_by_key.entry(key.clone()).or_insert(node_id);
+        let mut node = SolutionNode::new(key, kind, text, path);
         if let Some(parent_node) = self.nodes.get_mut(parent.get()) {
             parent_node.push_child(node_id);
+            node.set_parent(parent);
         }
+        self.nodes.push(node);
         node_id
     }
 }

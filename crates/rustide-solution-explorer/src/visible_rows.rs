@@ -41,24 +41,6 @@ pub(crate) fn subtree_keys(tree: &SolutionTree, node_id: NodeId) -> Vec<NodeKey>
     keys
 }
 
-/// Returns the nodes from the root down to the parent of `node_id`, root first, or `None` when `node_id` is not in
-/// `tree`.
-pub(crate) fn ancestors(tree: &SolutionTree, node_id: NodeId) -> Option<Vec<NodeId>> {
-    let mut pending = vec![(tree.root(), Vec::new())];
-    while let Some((current, path)) = pending.pop() {
-        if current == node_id {
-            return Some(path);
-        }
-        let Some(node) = tree.node(current) else { continue };
-        for child in node.children() {
-            let mut child_path = path.clone();
-            child_path.push(current);
-            pending.push((*child, child_path));
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/visible_rows.rs"]
 mod tests;

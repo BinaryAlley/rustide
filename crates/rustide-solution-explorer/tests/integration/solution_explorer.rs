@@ -1,7 +1,7 @@
 //! Integration tests for [`SolutionExplorer`], drawn in a headless window with a loaded solution.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -17,7 +17,7 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProgram, SolutionFileFixture, SolutionFileOverrides},
+    fixtures::{FakeHostProgram, FakeSolutionLoad, SolutionFileFixture, SolutionFileOverrides},
 };
 
 /// Returns a service that has loaded the solution at `path` with a language host that cannot start.
@@ -600,4 +600,200 @@ fn register_tool_window_when_a_node_is_selected_should_name_save_after_what_gets
         assert_eq!(label.as_ref(), expected, "case: {case}");
         assert!(!context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new("file.save"))), "case: {case}: nothing is changed");
     }
+}
+
+/// Returns a service that follows `load`, whose solution file was read, and the tree of that is finished.
+fn service_following(context: &mut TestAppContext, load: &FakeSolutionLoad) -> Entity<SolutionService> {
+    let options = HostLaunchOptions::new(PathBuf::from("dotnet"), PathBuf::from("Rustide.Host.dll"));
+    let service = context.update(|app| app.new(|_| SolutionService::new(options)));
+    service.update(context, |service, service_context| service.open_load(load.load(), service_context));
+    load.read_solution();
+    context.run_until_parked();
+    service
+}
+
+/// Runs the UI thread until it has handed work to the background, or has nothing left to do, and returns whether it has. The
+/// background work does not run.
+fn run_ui_thread(context: &TestAppContext) -> bool {
+    let is_background_waiting = || context.dispatcher.scheduler().pending_task_counts().1 > 0;
+    while !is_background_waiting() && context.executor().tick() {}
+    is_background_waiting()
+}
+
+/// Returns the Solution Explorer's state.
+fn tree_state(context: &TestAppContext) -> serde_json::Value {
+    context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default()
+}
+
+/// Returns the value of `field` for the row whose text is `text` in the Solution Explorer's state `state`, or `None` when there
+/// is no such row.
+fn row_field<'state>(state: &'state serde_json::Value, text: &str, field: &str) -> Option<&'state serde_json::Value> {
+    state.get("rows")?.as_array()?.iter().find(|row| row.get("text").and_then(serde_json::Value::as_str) == Some(text))?.get(field)
+}
+
+/// Runs the Solution Explorer command `id` on the visible row whose text is `text`.
+fn run_on_row(context: &TestAppContext, id: &'static str, text: &str) -> CommandOutcome {
+    let key = row_key(&tree_state(context), text).unwrap_or_default();
+    context.update(|app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default().with("node", key), app))
+}
+
+#[test]
+fn show_tree_when_projects_load_one_after_another_should_keep_the_expanded_nodes_and_the_selection() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 5);
+    let service = service_following(&mut context, &load);
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let expanded = run_on_row(&context, "solution-explorer.expand-node", "docs");
+    let selected = run_on_row(&context, "solution-explorer.select-node", "Project003");
+    let project_key = tree_state(&context).get("selectedNode").cloned();
+    let mut states = Vec::new();
+
+    // Act
+    for index in 0..4 {
+        load.evaluate_project(index);
+        run_ui_thread(&context);
+        states.push((format!("while the tree with project {index} is built"), tree_state(&context)));
+        context.run_until_parked();
+        states.push((format!("once project {index} is loaded"), tree_state(&context)));
+    }
+
+    // Assert
+    assert_eq!((expanded, selected), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert!(project_key.as_ref().is_some_and(serde_json::Value::is_string), "a project still loading can be selected: {project_key:?}");
+    for (case, state) in &states {
+        assert_eq!(state.get("selectedNode"), project_key.as_ref(), "{case}: {state}");
+        assert_eq!(row_field(state, "Project003", "isSelected"), Some(&serde_json::json!(true)), "{case}: {state}");
+        assert_eq!(row_field(state, "docs", "expansion"), Some(&serde_json::json!("expanded")), "{case}: {state}");
+        assert!(row_field(state, "readme.md", "key").is_some(), "{case}: {state}");
+    }
+    let last = states.last().map_or_default(|(_, state)| state.clone());
+    assert_eq!(row_field(&last, "Project003", "expansion"), Some(&serde_json::json!("collapsed")), "the selected project has contents now: {last}");
+}
+
+#[test]
+fn show_tree_when_later_projects_load_should_keep_a_file_selected_in_an_expanded_project() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 5);
+    let service = service_following(&mut context, &load);
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    load.evaluate_project(2);
+    context.run_until_parked();
+    let expanded = run_on_row(&context, "solution-explorer.expand-node", "Project002");
+    load.evaluate_project(0);
+    run_ui_thread(&context);
+    let selected = run_on_row(&context, "solution-explorer.select-node", "Program.cs");
+    let file_key = tree_state(&context).get("selectedNode").cloned();
+
+    // Act
+    context.run_until_parked();
+    let after_one = tree_state(&context);
+    for index in [4, 1, 3] {
+        load.evaluate_project(index);
+    }
+    load.finish();
+    context.run_until_parked();
+    let after_all = tree_state(&context);
+
+    // Assert
+    assert_eq!((expanded, selected), (CommandOutcome::Completed, CommandOutcome::Completed), "commands work on the tree shown while the next one is built");
+    assert!(file_key.as_ref().and_then(serde_json::Value::as_str).is_some_and(|key| key.contains("Project002")), "selected: {file_key:?}");
+    for state in [&after_one, &after_all] {
+        assert_eq!(state.get("selectedNode"), file_key.as_ref(), "state: {state}");
+        assert_eq!(row_field(state, "Program.cs", "isSelected"), Some(&serde_json::json!(true)), "state: {state}");
+        assert_eq!(row_field(state, "Project002", "expansion"), Some(&serde_json::json!("expanded")), "state: {state}");
+    }
+}
+
+#[test]
+fn show_tree_when_many_projects_load_at_once_should_refresh_far_fewer_times_than_projects() {
+    // Arrange
+    const PROJECT_COUNT: usize = 200;
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", PROJECT_COUNT);
+    let service = service_following(&mut context, &load);
+    let explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let refreshes = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&refreshes);
+    let _subscription = context.update(|app| app.observe(&explorer, move |_, _| counted.set(counted.get() + 1)));
+    (0..PROJECT_COUNT).for_each(|index| load.evaluate_project(index));
+    load.finish();
+
+    // Act
+    context.run_until_parked();
+
+    // Assert
+    let state = tree_state(&context);
+    let rows = state.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let loaded = rows.iter().filter(|row| row.get("expansion") == Some(&serde_json::json!("collapsed"))).count();
+    assert_eq!(loaded, PROJECT_COUNT + 1, "every project and the solution folder has contents");
+    assert!(refreshes.get() > 0, "the explorer shows the loaded projects");
+    assert!(refreshes.get() * 10 < PROJECT_COUNT, "{} refreshes for {PROJECT_COUNT} projects", refreshes.get());
+}
+
+/// Save Selected Items saves the files of the selected project, so it must learn them when that project loads and keep
+/// them when others do.
+#[test]
+fn register_tool_window_when_projects_load_one_after_another_should_save_the_files_the_selected_project_has_by_then() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 4);
+    let service = service_following(&mut context, &load);
+    let docking = context.update(|app| app.new(|_| DockingService::new(0.25)));
+    context
+        .update(|app| {
+            let explorer = SolutionExplorer::create(&service, app)?;
+            SolutionExplorer::register_tool_window(&explorer, &docking, app)
+        })
+        .expect("the explorer registers its commands once");
+    let saving = context.read(|app| docking.read(app).tool_window(SOLUTION_EXPLORER_WINDOW).and_then(|window| window.saving.clone()));
+    let saving = saving.expect("the Solution Explorer says what saving its selection saves");
+    let selected = run_on_row(&context, "solution-explorer.select-node", "Project002");
+    let saves = |path: &Path| context.read(|app| (saving.saves_file)(path, app));
+    let mut answers = Vec::new();
+
+    // Act
+    for index in [0, 3, 2, 1] {
+        load.evaluate_project(index);
+        context.run_until_parked();
+        answers.push((index, saves(&load.project_path(2)), saves(&load.project_file(2)), saves(&load.project_file(0))));
+    }
+
+    // Assert
+    assert_eq!(selected, CommandOutcome::Completed);
+    assert_eq!(
+        answers,
+        [(0, true, false, false), (3, true, false, false), (2, true, true, false), (1, true, true, false)],
+        "after each project: the project file, the project's own file, and a file of another project"
+    );
+}
+
+#[test]
+fn show_tree_when_another_solution_is_opened_while_a_tree_is_built_should_show_only_the_new_solution() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let load = FakeSolutionLoad::new("Sample", 3);
+    let next_load = FakeSolutionLoad::new("Other", 1);
+    let service = service_following(&mut context, &load);
+    let _explorer = context.update(|app| SolutionExplorer::create(&service, app)).expect("the commands are registered once");
+    let selected = run_on_row(&context, "solution-explorer.select-node", "Project002");
+    load.evaluate_project(0);
+    let was_building = run_ui_thread(&context);
+
+    // Act
+    service.update(&mut context, |service, service_context| service.open_load(next_load.load(), service_context));
+    let while_opening = tree_state(&context);
+    next_load.read_solution();
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(selected, CommandOutcome::Completed);
+    assert!(was_building, "evaluating a project starts a build in the background");
+    assert_eq!(while_opening.get("rows"), Some(&serde_json::json!([])), "state: {while_opening}");
+    let state = tree_state(&context);
+    let rows = state.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let texts: Vec<&str> = rows.iter().filter_map(|row| row.get("text").and_then(serde_json::Value::as_str)).collect();
+    assert_eq!(texts, ["Solution 'Other' (1 of 1 projects)", "docs", "Project000"]);
+    assert_eq!(state.get("selectedNode"), Some(&serde_json::Value::Null), "state: {state}");
 }

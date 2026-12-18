@@ -37,6 +37,12 @@ impl SolutionLoad {
         Self { events, host }
     }
 
+    /// Creates a load that hands on `events`, which something other than a language host process reports. Dropping the load
+    /// stops nothing but the listening.
+    pub fn with_events(events: Receiver<SolutionLoadEvent>) -> Self {
+        Self { events, host: Arc::default() }
+    }
+
     /// Returns the receiver of the load's events.
     pub const fn events(&self) -> &Receiver<SolutionLoadEvent> {
         &self.events

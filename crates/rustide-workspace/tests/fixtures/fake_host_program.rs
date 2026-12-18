@@ -75,7 +75,7 @@ impl FakeHostProgram {
 }
 
 /// Returns an SDK-style project, with a Dependencies node, that holds `files`.
-fn project_of(files: &[&Path]) -> EvaluatedProject {
+pub(crate) fn project_of(files: &[&Path]) -> EvaluatedProject {
     let items =
         files.iter().map(|file| ProjectItem { item_type: "None".to_owned(), path: file.to_string_lossy().into_owned(), link: None, dependent_upon: None });
     EvaluatedProject {

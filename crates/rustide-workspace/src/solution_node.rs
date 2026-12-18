@@ -15,14 +15,16 @@ pub struct SolutionNode {
     text: String,
     /// The file or folder on disk the node stands for, if any.
     path: Option<PathBuf>,
+    /// The node this one is a child of; `None` for the root.
+    parent: Option<NodeId>,
     /// The node's children, in display order.
     children: Vec<NodeId>,
 }
 
 impl SolutionNode {
-    /// Creates a node with no children.
+    /// Creates a node with no parent and no children.
     pub(crate) const fn new(key: NodeKey, kind: NodeKind, text: String, path: Option<PathBuf>) -> Self {
-        Self { key, kind, text, path, children: Vec::new() }
+        Self { key, kind, text, path, parent: None, children: Vec::new() }
     }
 
     /// Returns the key that identifies the node across rebuilt trees.
@@ -45,9 +47,19 @@ impl SolutionNode {
         self.path.as_ref()
     }
 
+    /// Returns the node this one is a child of, or `None` for the root.
+    pub const fn parent(&self) -> Option<NodeId> {
+        self.parent
+    }
+
     /// Returns the node's children, in display order.
     pub fn children(&self) -> &[NodeId] {
         &self.children
+    }
+
+    /// Makes the node a child of `parent`.
+    pub(crate) const fn set_parent(&mut self, parent: NodeId) {
+        self.parent = Some(parent);
     }
 
     /// Appends `child` to the node's children.
