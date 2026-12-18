@@ -102,6 +102,11 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   specs of the features say which. A command that needs two permissions runs only with both on (ADR 0006). One
   permission never switches on another, and no box depends on another (decision). Run Programs is the widest, which its
   text says.
+- **MCPOPTIONS-026** (stage 1) — **On means allowed.** While a permission is on, agents do what it covers, as often as
+  they want, and nobody is asked again (operator, 2026-12-18). No feature adds a limit or a confirmation of its own for
+  agents. A question that a person would get too, such as the one before deleting files, still opens, and the agent
+  answers it itself (QUESTION-063). What stays closed is only what no permission covers: commands for the user only, and
+  files outside the folders agents may use.
 - **MCPOPTIONS-024** (stage 1) — **A single check box does not ask** (operator). Ticking it and choosing OK is enough.
 - **MCPOPTIONS-025** (stage 1) — **Not needed yet.** A permission that no working command of Rustide needs has its name
   in the not-implemented red, its box is disabled and off, and its description ends with "Nothing in Rustide needs this

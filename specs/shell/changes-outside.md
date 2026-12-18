@@ -348,4 +348,5 @@ For a session that may use the product, on our own sample solution, with a copy 
    Then delete it while it is selected: what is selected afterwards?
 
 10. An AI agent changes a project or solution file of the open solution. Should Rustide read it again by itself, although a
-   solution can run commands? Default: no, it asks the person first, unless agents may open solutions (ADR 0006).
+   solution can run commands? *Answered (operator, 2026-12-18):* no, it asks the person first, unless the permission
+   Open Solutions is on; then it reads it again at once (ADR 0006).
