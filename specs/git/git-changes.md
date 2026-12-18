@@ -405,7 +405,8 @@ The three menus have the row height, columns and separators of CTXMENU-001 to CT
 ## Open questions
 
 1. Should Commit All also commit new files that Git does not know yet? The window lists them, but the documentation
-   describes a command that leaves them out. Default: yes, everything listed is committed.
+   describes a command that leaves them out. *Answered (operator, 2026-12-18):* yes, everything listed is
+   committed.
 2. Please try in the product, on a test repository: press Commit All with an empty message, and tick Amend with an
    empty message box. What happens?
 3. Please capture the context menu of a folder and of the top row, and a folder row under the pointer.

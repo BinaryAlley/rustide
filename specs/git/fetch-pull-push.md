@@ -171,9 +171,11 @@ THEMEDARK-164.
 - **GITREMOTE-071** (stage 4) — **State `git.remotes`**: the remotes with name and addresses, without secrets
   (GITBASE-036), and which one Fetch and Push would use. The buttons, with their command, tooltip, whether each is
   shown, enabled and implemented, are in `git.changes`, and the open menu's rows as NOTDONE-006 says.
-- **GITREMOTE-072** (stage 4) — An agent's push is the person's push: it uses the same credentials, needs no extra
-  question, and shows in the message bar, so that a person at the screen sees it (decision, open question 3). The
-  refusal of GITREMOTE-042 and the question of GITREMOTE-044 reach the agent as questions (GITBASE-084).
+- **GITREMOTE-072** (stage 4) — **An agent does not push, pull or sync** until the user has turned it on
+  (GITBASE-087; operator, 2026-12-18); it may fetch. Once turned on, an agent's push uses the person's credentials and
+  shows in the message bar, so that a person at the screen sees it (decision). The
+  refusal of GITREMOTE-042 and the question of GITREMOTE-044 reach the agent as questions
+  (GITBASE-084).
 
 ## Icons
 
@@ -218,9 +220,8 @@ Rows, columns and separators are those of CTXMENU-001 to CTXMENU-009, also in th
 
 ## Open questions
 
-1. Should Rustide look for new commits on the server by itself, for example every few minutes? Default: no, only when
-   the user or an agent asks.
+1. Should Rustide look for new commits on the server by itself, for example every few minutes? *Answered
+   (operator, 2026-12-18):* no, only when the user or an agent asks.
 2. Please capture the Git Changes window of a repository that has no remote.
-3. Should a push started by an agent need a person's consent? Default: no more than a person's own push; a force push
-   asks both.
+3. *Answered (operator, 2026-12-18):* agents do not push by default (GITBASE-087).
 4. Please open Manage Remotes... and capture the page.

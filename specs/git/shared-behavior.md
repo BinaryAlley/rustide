@@ -283,8 +283,17 @@ commit details reuse it.
 - **GITBASE-085** (stage 1) — **Folders an agent may use.** The repository's top folder can lie above the solution's
   folder. An agent can read the names and states of all changed files, as a person sees them. A command that names a
   path outside the solution's folder and the folders passed on the command line is refused (AGENTS.md rule 63), and so
-  is one that names a folder containing such a changed file. Commands on the whole repository, such as Commit All,
-  checkout and pull, are allowed (decision, open question 4).
+  is one that names a folder containing such a changed file. Commands on the whole repository, such as Stage All and
+  checkout, are allowed, and Commit All and pull are once GITBASE-087 allows them (operator, 2026-12-18).
+- **GITBASE-087** (stage 1) — **Agents do not commit and do not push** unless the user has turned it on, which cannot be
+  done yet (operator, 2026-12-18; ADR 0006). An agent that runs a command that makes, changes or removes commits, or
+  sends something to a server, gets a result that says that it did not run, which permission is missing and that only
+  the user can turn it on; nothing changes and no question opens. The permission is checked before anything else, so the
+  result is the same whatever the repository's state. Agents can read everything, stage and unstage, and write the
+  commit message, so that the person only has to press Commit. Under the permission **Commit**: `git.commit-all`,
+  `git.commit-staged`, and in later stages amend, merge, rebase, continuing or skipping in one, revert, cherry-pick,
+  reset and pull. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
+  both, such as Commit All and Push, needs both. People are not affected.
 - **GITBASE-086** (stage 1) — **Long lists** are long states
   ([../shell/reading-long-state.md](../shell/reading-long-state.md), LONGSTATE-001): the changed files, branches,
   stashes and commits.
@@ -357,12 +366,13 @@ Git program. This list is for checking a candidate; a number in brackets is the 
 
 ## Open questions
 
-1. May an agent answer a question of GITBASE-060 itself, or must a person at the screen do it when one is there?
-   Default: an agent may, as with the save prompt; it has read the question before it answers.
+1. *Answered (operator, 2026-12-18):* an agent may answer a question of GITBASE-060 itself, for what it may do at all
+   (GITBASE-087).
 2. With unsaved changes in an open file, should Stage and Commit ask as GITBASE-050 says, or save without asking?
-   Default: ask. Please also try it in the product: change a file without saving, then press Commit All.
+   *Answered (operator, 2026-12-18):* ask. Please also try it in the product: change a file without saving, then press Commit All.
 3. Please capture the Git Changes window while a fetch or a push is running, best against a slow server.
 4. The repository can be larger than the solution's folder. May an agent commit, pull or switch branches there, which
-   touches files outside the solution's folder? Default: yes, but it cannot stage or undo single files outside.
+   touches files outside the solution's folder? *Answered (operator, 2026-12-18):* yes, within GITBASE-087, but it
+   cannot stage or undo single files outside.
 5. What happens to open files that another program changes is not specified anywhere yet. Every stage from 2 on needs
    it (GITBASE-052).
