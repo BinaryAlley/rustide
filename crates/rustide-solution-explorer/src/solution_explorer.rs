@@ -8,9 +8,9 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, OPEN_FILE, RowExpansion, SolutionService,
-    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarItem, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state,
-    register_tool_window, to_color, tool_window, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, RowExpansion,
+    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButton, ToolbarItem, TreeRow, TreeView,
+    TreeViewEvent, icon, menu_rows_state, register_tool_window, to_color, tool_window, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionTree};
 use serde_json::{Value, json};
@@ -401,6 +401,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
         OPEN => Rc::new(move |arguments, app| {
             let path = explorer.read(app).file_path(arguments.get("node"))?;
+            NavigationService::record_tool_window_activation(app, SOLUTION_EXPLORER_WINDOW);
             match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app) {
                 CommandOutcome::Completed => Ok(()),
                 CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
@@ -429,7 +430,7 @@ const SHOW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 
 impl SolutionExplorer {
     /// Registers `explorer` as a tool window of `docking`, docked along the right edge at first, with the command
-    /// that shows it.
+    /// that shows it. It takes part in the navigation history with its selected node (NAVHIST-024).
     ///
     /// # Errors
     ///
@@ -437,7 +438,13 @@ impl SolutionExplorer {
     pub fn register_tool_window(explorer: &Entity<Self>, docking: &Entity<DockingService>, app: &mut App) -> Result<(), CommandError> {
         let entry = ToolWindowEntry::new("Solution Explorer", explorer, app);
         let show = Command::new(SHOW_SOLUTION_EXPLORER, "Solution Explorer").with_shortcut("Ctrl+W, S").with_icon("solution");
-        register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, tool_window(entry, DockSide::Right), show)
+        let selected_explorer = explorer.clone();
+        let selecting_explorer = explorer.clone();
+        let navigation = ToolWindowNavigation {
+            selected_item: Rc::new(move |reader_app| selected_explorer.read(reader_app).selected.as_ref().map(|key| key.as_str().to_owned())),
+            select_item: Rc::new(move |key, select_app| selecting_explorer.update(select_app, |this, context| this.select_node(key, context))),
+        };
+        register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, tool_window(entry, DockSide::Right).with_navigation(navigation), show)
     }
 }
 

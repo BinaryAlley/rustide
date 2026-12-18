@@ -150,7 +150,9 @@ A **place** is a document and a caret position in it (line and column), or a too
   3. B is added and becomes the current place.
 
   A place equal to the current one (same document, same line) is not added again (inferred). Two different places in
-  the same document are two rows (capture).
+  the same document are two rows (capture). A tool window place left by a jump is updated to the tool window's
+  current selection rather than added again, so opening a file from a tool window gives exactly the two places of
+  NAVHIST-024 (inferred). The place of an edit is where the caret stands after it (inferred).
 - **NAVHIST-022** — Navigating with Navigate Backward, Navigate Forward or the list records nothing; it only moves
   through the places already recorded (inferred).
 - **NAVHIST-023** — A place follows the edits made to its document: text inserted or deleted above it moves it, so it
@@ -175,8 +177,13 @@ A **place** is a document and a caret position in it (line and column), or a too
   single caret at the place with no selection, expands a collapsed region that hides it, and scrolls the view only
   when the place is outside it, so that the place's line is in view (inferred). The command is disabled when the
   current place is the oldest one, or the history is empty (inferred).
-- **NAVHIST-031** — **Navigate Forward** makes the next place current and goes to it in the same way. It is disabled
+- **NAVHIST-031** — **Navigate Forward** makes the next place current and goes to it in the same way, including
+  first updating the current place to the caret's position when the caret has moved (inferred). It is disabled
   when the current place is the newest one (inferred; capture: disabled after the user had only moved on, never back).
+- **NAVHIST-033** — With no place to go to, Navigate Backward and Navigate Forward are simply disabled, as in the
+  product (operator, 2026-12-18): their buttons and View menu rows are drawn disabled, and their shortcuts and the
+  mouse side buttons do nothing, with no message anywhere (not in the status bar either). Only an agent running the
+  command through automation gets a result saying it did not run (AGENTS.md rule 30), so it is not taken for success.
 - **NAVHIST-032** — Navigating is not an edit: it does not change the text, is not on the undo stack and does not mark
   a document as changed (inferred).
 

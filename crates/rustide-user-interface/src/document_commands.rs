@@ -9,7 +9,7 @@ use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentError, DocumentWell, StateRegistry, StatusMessage, TabLayout,
+    CommandDispatcher, CommandHandler, DocumentError, DocumentWell, NavigationService, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
     save_prompt_commands::{close_or_prompt, register_save_prompt_commands},
 };
@@ -139,7 +139,9 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     let activate_documents = documents.clone();
     let activate: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = PathBuf::from(arguments.get("path").unwrap_or_default());
-        activate_documents.update(handler_app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())
+        activating(handler_app, |activate_app| {
+            activate_documents.update(activate_app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())
+        })
     });
     CommandDispatcher::register(app, Command::new(ACTIVATE_DOCUMENT, "Activate Document").with_parameters(DOCUMENT_PARAMETERS), Some(activate))?;
     for (id, label, shortcut, is_forward) in
@@ -147,7 +149,9 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     {
         let step_documents = documents.clone();
         let step: CommandHandler = Rc::new(move |_, handler_app| {
-            step_documents.update(handler_app, |well, context| well.activate_neighbor(is_forward, context)).map_err(|error| error.to_string())
+            activating(handler_app, |step_app| {
+                step_documents.update(step_app, |well, context| well.activate_neighbor(is_forward, context)).map_err(|error| error.to_string())
+            })
         });
         CommandDispatcher::register(app, Command::new(id, label).with_shortcut(shortcut), Some(step))?;
     }
@@ -191,7 +195,9 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
     let choose_documents = documents.clone();
     let choose: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = PathBuf::from(arguments.get("path").unwrap_or_default());
-        choose_documents.update(handler_app, |well, context| well.choose_from_tab_list(&path, context)).map_err(|error| error.to_string())
+        activating(handler_app, |choose_app| {
+            choose_documents.update(choose_app, |well, context| well.choose_from_tab_list(&path, context)).map_err(|error| error.to_string())
+        })
     });
     CommandDispatcher::register(app, Command::new(CHOOSE_FROM_TAB_LIST, "Choose from Tab List").with_parameters(DOCUMENT_PARAMETERS), Some(choose))?;
     let layout_documents = documents.clone();
@@ -210,17 +216,31 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
     CommandDispatcher::register(app, Command::new(DISMISS_TAB_OVERFLOW_HINT, "Dismiss Tab Overflow Hint"), Some(dismiss))
 }
 
-/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already.
+/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, and
+/// records the jump to it (NAVHIST-020).
 fn open_path(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
     }
     if documents.read(app).find(&path).is_some() {
-        return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
+        return activating(app, |activate_app| {
+            documents.update(activate_app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())
+        });
     }
     let factory = editor_for(app, &path).ok_or_else(|| DocumentError::NoEditor { path: path.display().to_string() }.to_string())?;
-    let entry = (factory.open)(path, app);
-    documents.update(app, |well, context| well.open(entry, context));
+    activating(app, |open_app| {
+        let entry = (factory.open)(path, open_app);
+        documents.update(open_app, |well, context| well.open(entry, context));
+        Ok(())
+    })
+}
+
+/// Runs `activate`, which opens or activates a document, and records the jump from where the user was to that
+/// document's caret in the navigation history (NAVHIST-020).
+fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Result<(), String>) -> Result<(), String> {
+    let left = NavigationService::global(app).and_then(|service| service.read(app).place_here(app));
+    activate(app)?;
+    NavigationService::record_document_activation(app, left);
     Ok(())
 }
 

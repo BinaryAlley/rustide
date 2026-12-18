@@ -1,12 +1,20 @@
 //! Integration tests for [`SolutionExplorer`], drawn in a headless window with a loaded solution.
 
-use std::{cell::RefCell, fs, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, point, px};
 use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome, CommandParameter, ParameterKind};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_testkit::Override;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, OPEN_FILE, SolutionService, StateRegistry, StatusMessage};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, OPEN_FILE, SolutionService,
+    StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
+};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
@@ -348,4 +356,101 @@ fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_ea
     assert_eq!(properties.get("isImplemented"), Some(&serde_json::json!(false)), "button: {properties}");
     let not_implemented = buttons.iter().filter(|button| button.get("isImplemented") == Some(&serde_json::json!(false))).count();
     assert_eq!(not_implemented, buttons.len().saturating_sub(1), "every button but Collapse All runs a command that does nothing yet: {state}");
+}
+
+/// A document view for any file, with nothing in it.
+struct BlankDocumentView {
+    /// The document's file.
+    path: PathBuf,
+    /// Its focus handle.
+    focus_handle: gpui::FocusHandle,
+}
+
+impl gpui::Focusable for BlankDocumentView {
+    fn focus_handle(&self, _app: &gpui::App) -> gpui::FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl gpui::Render for BlankDocumentView {
+    fn render(&mut self, _window: &mut gpui::Window, _context: &mut gpui::Context<'_, Self>) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+
+impl DocumentView for BlankDocumentView {
+    fn title(&self) -> gpui::SharedString {
+        self.path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned()).into()
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    fn save(&mut self, _context: &mut gpui::Context<'_, Self>) -> gpui::Task<Result<(), String>> {
+        gpui::Task::ready(Ok(()))
+    }
+
+    fn state(&self, _app: &gpui::App) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+}
+
+/// Covers NAVHIST-024: opening a file from the Solution Explorer records the explorer, with the file's node
+/// selected, and then the file.
+#[test]
+fn open_when_a_file_is_opened_from_the_explorer_should_record_the_explorer_with_its_selected_node_then_the_file() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Sample.slnx");
+    fs::write(&path, "<Solution><Folder Name=\"/docs/\"><File Path=\"readme.md\" /></Folder></Solution>").expect("the solution file can be written");
+    let service = loaded_service(&mut context, path);
+    let explorer = context
+        .update(|app| {
+            app.set_global(StatusMessage::default());
+            let documents = app.new(|_| DocumentWell::new());
+            let docking = app.new(|_| DockingService::new(0.25));
+            register_shell_commands(app, &service, &documents)?;
+            register_docking_commands(app, &docking)?;
+            register_document_editor(
+                app,
+                DocumentEditorFactory {
+                    id: "blank",
+                    can_open: |_| true,
+                    open: Rc::new(|file, open_app| {
+                        let view = open_app.new(|view_context| BlankDocumentView { path: file, focus_handle: view_context.focus_handle() });
+                        DocumentEntry::new(&view, open_app)
+                    }),
+                },
+            );
+            let explorer = SolutionExplorer::create(&service, app)?;
+            SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
+            Ok::<_, rustide_commands::CommandError>(explorer)
+        })
+        .expect("the shell and the explorer register their commands once");
+    let (_root, window) = context.add_window_view(|_, _| ExplorerHost(explorer.clone()));
+    window.run_until_parked();
+    window.simulate_click(point(px(28.0), row_middle(1)), Modifiers::none());
+    window.run_until_parked();
+    window.simulate_click(point(px(80.0), row_middle(2)), Modifiers::none());
+    window.run_until_parked();
+    let readme_key = window.update(|_, app| StateRegistry::read(app, "solution-explorer.tree")).and_then(|state| row_key(&state, "readme.md"));
+
+    // Act
+    let outcome = window.update(|_, app| CommandDispatcher::run(CommandId::new("solution-explorer.open"), &CommandArguments::default(), app));
+    window.run_until_parked();
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Completed), "{outcome:?}");
+    let history = window.update(|_, app| StateRegistry::read(app, "shell.navigation-history")).unwrap_or_default();
+    let rows = history.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let kinds: Vec<Option<&str>> = rows.iter().map(|row| row.get("kind").and_then(serde_json::Value::as_str)).collect();
+    assert_eq!(kinds, [Some("document"), Some("toolWindow")], "history: {history}");
+    assert_eq!(rows.get(1).and_then(|row| row.get("selectedItem")).and_then(serde_json::Value::as_str), readme_key.as_deref(), "history: {history}");
+    assert_eq!(rows.get(1).and_then(|row| row.get("text")), Some(&serde_json::json!("Solution Explorer")));
 }

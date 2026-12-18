@@ -4798,6 +4798,7 @@ dependencies = [
  "rustide-commands",
  "rustide-host-protocol",
  "rustide-platform",
+ "rustide-text",
  "rustide-theme",
  "rustide-workspace",
  "serde_json",

@@ -1,6 +1,7 @@
-//! Integration tests for [`Workbench`]: start-up, key bindings in the main window, and opening a solution by command.
+//! Integration tests for [`Workbench`]: start-up, key bindings in the main window, opening a solution by command, and
+//! the navigation history across the Solution Explorer and the text editor.
 
-use std::{env, path::PathBuf};
+use std::{env, fs, path::PathBuf};
 
 use gpui::{TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
@@ -60,7 +61,17 @@ fn create_when_called_should_register_the_built_in_features_once() {
     let states: Vec<&str> = context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
     assert_eq!(
         states,
-        ["shell.docking", "shell.documents", "shell.menus", "shell.save-prompt", "shell.status-bar", "solution-explorer.tree", "workspace.solution"]
+        [
+            "shell.docking",
+            "shell.documents",
+            "shell.menus",
+            "shell.navigation-history",
+            "shell.save-prompt",
+            "shell.status-bar",
+            "shell.toolbar",
+            "solution-explorer.tree",
+            "workspace.solution"
+        ]
     );
     assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY);
 }
@@ -215,4 +226,146 @@ fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_
         .cloned()
         .unwrap_or_default();
     assert_eq!(build_solution.get("isImplemented"), Some(&serde_json::json!(false)), "tree: {tree_value}");
+}
+
+/// Runs the command `command` with the arguments `pairs` of names and values, as automation does, and lets what it
+/// started settle.
+fn run_command(context: &TestAppContext, command: &str, pairs: &[(&str, &str)]) -> AutomationResponse {
+    let arguments = pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    let response = context.update(|app| answer_request(AutomationRequest::RunCommand { command: command.to_owned(), arguments }, app));
+    context.run_until_parked();
+    response
+}
+
+/// Returns the value of the state `state`, as automation reads it, or `null` when it is not registered.
+fn read_state(context: &TestAppContext, state: &str) -> serde_json::Value {
+    state_value(context.update(|app| answer_request(AutomationRequest::ReadState { state: state.to_owned() }, app))).unwrap_or_default()
+}
+
+/// Returns the key of the Solution Explorer row whose text is `text` in the tree state `tree`.
+fn tree_row_key(tree: &serde_json::Value, text: &str) -> String {
+    tree.get("rows")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("text") == Some(&serde_json::json!(text))))
+        .and_then(|row| row.get("key"))
+        .and_then(serde_json::Value::as_str)
+        .map_or_else(String::new, str::to_owned)
+}
+
+/// Opens a solution holding the solution folder `docs` with the file `readme.md` in `workbench`, waits for it to load,
+/// expands `docs` and returns the keys of `docs` and `readme.md`.
+fn open_solution_with_a_readme(context: &TestAppContext, workbench: &Workbench, solution_fixture: &mut SolutionFileFixture) -> (String, String) {
+    let solution_file = solution_fixture.create_with(SolutionFileOverrides {
+        solution_folders: Override::Fixed(vec![("docs".to_owned(), vec!["readme.md".to_owned()])]),
+        ..SolutionFileOverrides::default()
+    });
+    run_command(context, "file.open-project-solution", &[("path", &solution_file.path().display().to_string())]);
+    wait_until_loaded(context, workbench);
+    let docs = tree_row_key(&read_state(context, "solution-explorer.tree"), "docs");
+    run_command(context, "solution-explorer.expand-node", &[("node", &docs)]);
+    let readme = tree_row_key(&read_state(context, "solution-explorer.tree"), "readme.md");
+    (docs, readme)
+}
+
+/// Covers NAVHIST-024 (operator, 2026-12-18): opening a file from the Solution Explorer records the Solution Explorer
+/// with the item selected there, then the opened document.
+#[test]
+fn answer_request_when_a_file_is_opened_from_the_solution_explorer_should_record_the_explorer_then_the_document() {
+    // Arrange
+    let context = TestAppContext::single();
+    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let mut solution_fixture = SolutionFileFixture::default();
+    let (_, readme) = open_solution_with_a_readme(&context, &workbench, &mut solution_fixture);
+    run_command(&context, "solution-explorer.select-node", &[("node", &readme)]);
+
+    // Act
+    let opened = run_command(&context, "solution-explorer.open", &[]);
+
+    // Assert
+    assert!(matches!(opened, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "opened: {opened:?}");
+    let history = read_state(&context, "shell.navigation-history");
+    let rows = history.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    assert_eq!(rows.len(), 2, "history: {history}");
+    let document = rows.first().cloned().unwrap_or_default();
+    assert_eq!(document.get("kind"), Some(&serde_json::json!("document")), "history: {history}");
+    assert_eq!(document.get("text"), Some(&serde_json::json!("readme.md: Line: 1")));
+    assert_eq!(document.get("isCurrent"), Some(&serde_json::json!(true)));
+    let explorer = rows.get(1).cloned().unwrap_or_default();
+    assert_eq!(explorer.get("kind"), Some(&serde_json::json!("toolWindow")), "history: {history}");
+    assert_eq!(explorer.get("toolWindow"), Some(&serde_json::json!("solution-explorer")));
+    assert_eq!(explorer.get("selectedItem"), Some(&serde_json::json!(readme)));
+    assert_eq!(explorer.get("text"), Some(&serde_json::json!("Solution Explorer")), "NAVHIST-012: a tool window's row is its title");
+}
+
+/// Covers NAVHIST-024 and NAVHIST-030: going back to the Solution Explorer's place activates it and selects the item
+/// that was selected there again.
+#[test]
+fn answer_request_when_navigating_back_to_the_solution_explorer_should_activate_it_and_select_its_item_again() {
+    // Arrange
+    let context = TestAppContext::single();
+    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let mut solution_fixture = SolutionFileFixture::default();
+    let (docs, readme) = open_solution_with_a_readme(&context, &workbench, &mut solution_fixture);
+    run_command(&context, "solution-explorer.select-node", &[("node", &readme)]);
+    run_command(&context, "solution-explorer.open", &[]);
+    run_command(&context, "solution-explorer.select-node", &[("node", &docs)]);
+
+    // Act
+    let navigated = run_command(&context, "view.navigate-backward", &[]);
+
+    // Assert
+    assert!(matches!(navigated, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "navigated: {navigated:?}");
+    let docking = read_state(&context, "shell.docking");
+    assert_eq!(docking.get("active"), Some(&serde_json::json!("solution-explorer")), "docking: {docking}");
+    let tree = read_state(&context, "solution-explorer.tree");
+    assert_eq!(tree.get("selectedNode"), Some(&serde_json::json!(readme)), "tree: {tree}");
+}
+
+/// Covers NAVHIST-024: activating a tool window with its keyboard shortcut records a place for it.
+#[test]
+fn answer_request_when_the_solution_explorer_is_activated_should_record_a_place_for_it_after_the_document() {
+    // Arrange
+    let context = TestAppContext::single();
+    let _workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let notes = folder.path().join("Notes.txt");
+    fs::write(&notes, "first line\n").expect("the file can be written");
+    run_command(&context, "file.open-file", &[("path", &notes.display().to_string())]);
+
+    // Act
+    let activated = run_command(&context, "view.solution-explorer", &[]);
+
+    // Assert
+    assert!(matches!(activated, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "activated: {activated:?}");
+    let history = read_state(&context, "shell.navigation-history");
+    let texts: Vec<&str> = history
+        .get("rows")
+        .and_then(serde_json::Value::as_array)
+        .map_or_else(Vec::new, |rows| rows.iter().filter_map(|row| row.get("text").and_then(serde_json::Value::as_str)).collect());
+    assert_eq!(texts, ["Solution Explorer", "Notes.txt: first line"], "history: {history}");
+    assert_eq!(history.pointer("/rows/0/isCurrent"), Some(&serde_json::json!(true)));
+}
+
+/// Covers NAVHIST-037: opening a solution empties the history.
+#[test]
+fn answer_request_when_a_solution_is_opened_should_empty_the_navigation_history() {
+    // Arrange
+    let context = TestAppContext::single();
+    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let notes = folder.path().join("Notes.txt");
+    fs::write(&notes, "first line\n").expect("the file can be written");
+    run_command(&context, "file.open-file", &[("path", &notes.display().to_string())]);
+    run_command(&context, "view.solution-explorer", &[]);
+    let before = read_state(&context, "shell.navigation-history");
+    let mut solution_fixture = SolutionFileFixture::default();
+
+    // Act
+    open_solution_with_a_readme(&context, &workbench, &mut solution_fixture);
+
+    // Assert
+    let rows_before = before.get("rows").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+    assert_eq!(rows_before, 2, "two places were recorded first: {before}");
+    let after = read_state(&context, "shell.navigation-history");
+    assert_eq!(after.get("rows"), Some(&serde_json::json!([])), "history: {after}");
 }

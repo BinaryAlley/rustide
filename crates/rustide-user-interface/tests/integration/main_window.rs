@@ -1,17 +1,17 @@
-//! Integration tests for [`MainWindow`] with a docked tool window, drawn in a headless window, and for the save
-//! prompt it shows in a dialog window.
+//! Integration tests for [`MainWindow`] with a docked tool window, drawn in a headless window, for the save prompt it
+//! shows in a dialog window, and for the keys and mouse buttons that navigate backward and forward.
 
 use std::{env, fs, path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, ParentElement as _, Render, Styled as _,
-    TestAppContext, VisualTestContext, Window, div, point, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, MouseButton, NavigationDirection,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CLOSE_DOCUMENT, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OPEN_FILE,
-    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, main_menus, register_docking_commands,
+    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, install_key_bindings, main_menus, register_docking_commands,
     register_document_editor, register_shell_commands, register_tool_window, tool_window as tool_window_registration, toolbar_separator,
 };
 use rustide_workspace::HostLaunchOptions;
@@ -316,4 +316,71 @@ fn simulate_click_when_dont_save_is_clicked_in_the_save_prompt_window_should_clo
     assert_eq!(save_prompt(&context), Value::Null, "the prompt is gone");
     assert_eq!(is_open_and_saves(&context, &opened), (false, 0), "the document closed without being saved");
     assert_eq!(context.windows().len(), 1, "the prompt's window closed");
+}
+
+/// Opens `names` in the main window of `opened`, after its own document, binds every command's shortcut, and returns
+/// the paths opened.
+fn open_more_with_key_bindings(opened: &mut ChangedDocumentWindow, names: &[&str]) -> Vec<PathBuf> {
+    let paths: Vec<PathBuf> = names.iter().map(|name| env::temp_dir().join(name)).collect();
+    for path in &paths {
+        opened.window.update(|_, app| CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app));
+        opened.window.run_until_parked();
+    }
+    opened.window.update(|_, app| install_key_bindings(app));
+    opened.window.run_until_parked();
+    paths
+}
+
+/// Returns the path of the active document, read in `window`.
+fn active_document_path(window: &mut VisualTestContext) -> Option<PathBuf> {
+    let documents = window.update(|_, app| StateRegistry::read(app, "shell.documents"))?;
+    documents.get("active").and_then(Value::as_str).map(PathBuf::from)
+}
+
+/// Covers NAVHIST-015: Ctrl+- runs Navigate Backward and Ctrl+Shift+- runs Navigate Forward.
+#[test]
+fn simulate_keystrokes_when_ctrl_minus_and_ctrl_shift_minus_are_pressed_should_navigate_backward_and_forward() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "keys-first.txt").expect("the shell is set up and the document opens");
+    let more = open_more_with_key_bindings(&mut opened, &["keys-second.txt", "keys-third.txt"]);
+
+    // Act
+    opened.window.simulate_keystrokes("ctrl--");
+    opened.window.run_until_parked();
+    let after_backward = active_document_path(&mut opened.window);
+    opened.window.simulate_keystrokes("ctrl-shift--");
+    opened.window.run_until_parked();
+
+    // Assert
+    assert_eq!(after_backward.as_ref(), more.first(), "one press goes back one place");
+    assert_eq!(active_document_path(&mut opened.window).as_ref(), more.get(1));
+}
+
+/// Covers NAVHIST-039: the mouse's back and forward side buttons run Navigate Backward and Navigate Forward, anywhere in
+/// the main window.
+#[test]
+fn simulate_mouse_down_when_the_side_buttons_are_pressed_should_navigate_backward_and_forward() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "mouse-first.txt").expect("the shell is set up and the document opens");
+    let more = open_more_with_key_bindings(&mut opened, &["mouse-second.txt", "mouse-third.txt"]);
+    let size = opened.window.update(|window, _| window.viewport_size());
+    let positions = [point(size.width / 2.0, size.height / 2.0), point(px(30.0), px(45.0))];
+    let mut reached = Vec::new();
+
+    for position in positions {
+        // Act
+        for direction in [NavigationDirection::Back, NavigationDirection::Forward] {
+            opened.window.simulate_mouse_down(position, MouseButton::Navigate(direction), Modifiers::none());
+            opened.window.simulate_mouse_up(position, MouseButton::Navigate(direction), Modifiers::none());
+            opened.window.run_until_parked();
+            reached.push(active_document_path(&mut opened.window));
+        }
+    }
+
+    // Assert
+    let second = more.first().cloned();
+    let third = more.get(1).cloned();
+    assert_eq!(reached, [second.clone(), third.clone(), second, third], "one press is one step, over the documents and over the toolbar row");
 }

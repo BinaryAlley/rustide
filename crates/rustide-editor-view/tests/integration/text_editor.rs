@@ -1330,3 +1330,212 @@ fn open_file_when_no_language_service_serves_the_file_should_open_no_document() 
     assert!(semantic.opened_documents().is_empty(), "the language service serves C# files only");
     assert_eq!(semantic.classify_calls().len(), 0, "no document, no request");
 }
+
+/// Returns a text of our own with the 40 lines `line 1` to `line 40`, each ending in a line feed.
+fn numbered_lines() -> String {
+    (1..=40).map(|number| format!("line {number}\n")).collect::<Vec<String>>().concat()
+}
+
+/// Returns the offset of the start of `line`, counted from 1, in `text`.
+fn line_start(text: &str, line: usize) -> usize {
+    text.split_inclusive('\n').take(line.saturating_sub(1)).map(str::len).sum()
+}
+
+/// Returns the texts of the history list's rows, top to bottom.
+fn history_rows(fixture: &EditorFixture) -> Vec<String> {
+    let history = fixture.navigation_history();
+    history
+        .get("rows")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |rows| rows.iter().filter_map(|row| row.get("text").and_then(Value::as_str)).map(str::to_owned).collect())
+}
+
+/// Returns the line of the history's current place, counted from 1.
+fn current_place_line(fixture: &EditorFixture) -> Option<u64> {
+    let history = fixture.navigation_history();
+    history.get("rows")?.as_array()?.iter().find(|row| row.get("isCurrent") == Some(&json!(true)))?.get("line")?.as_u64()
+}
+
+/// Returns the active document's caret line, counted from 1.
+fn caret_line(fixture: &EditorFixture) -> Option<u64> {
+    fixture.state().get("caret")?.get("line")?.as_u64()
+}
+
+/// Covers NAVHIST-020: a single caret movement that ends 11 or more lines away is a jump, and records the place left
+/// and the place reached.
+#[test]
+fn caret_commands_when_one_movement_ends_far_away_should_record_a_jump() {
+    // Arrange
+    let numbered = numbered_lines();
+    let line_twenty_one = line_start(&numbered, 21).to_string();
+    let cases = [
+        ("Ctrl+End", "editor.caret-document-end", Vec::new()),
+        ("Page Down", "editor.caret-page-down", Vec::new()),
+        ("a click 20 lines down", "editor.set-selection", vec![("anchor", line_twenty_one.as_str())]),
+    ];
+
+    for (case, command, arguments) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("Numbers.txt", &numbered).expect("the file opens");
+
+        // Act
+        fixture.run(command, &arguments);
+
+        // Assert
+        assert!(caret_line(&fixture) >= Some(12), "case: {case}: the movement goes 11 lines or more");
+        assert_eq!(history_rows(&fixture).len(), 2, "case: {case}: {}", fixture.navigation_history());
+        assert_eq!(history_rows(&fixture).last().map(String::as_str), Some("Numbers.txt: line 1"), "case: {case}: the place left");
+        assert_eq!(current_place_line(&fixture), caret_line(&fixture), "case: {case}: the place reached is current");
+    }
+}
+
+/// Covers NAVHIST-020: moves of fewer than 11 lines, and a run of arrow key presses however far it goes, are not jumps.
+#[test]
+fn caret_commands_when_movements_are_short_should_record_nothing() {
+    // Arrange
+    let numbered = numbered_lines();
+    let line_eleven = line_start(&numbered, 11).to_string();
+    let cases = [
+        ("one Down Arrow", "editor.caret-down", Vec::new(), 1),
+        ("a click 10 lines down", "editor.set-selection", vec![("anchor", line_eleven.as_str())], 1),
+        ("30 Down Arrows", "editor.caret-down", Vec::new(), 30),
+    ];
+
+    for (case, command, arguments, repeat) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("Numbers.txt", &numbered).expect("the file opens");
+
+        // Act
+        for _ in 0..repeat {
+            fixture.run(command, &arguments);
+        }
+
+        // Assert
+        assert_eq!(history_rows(&fixture), ["Numbers.txt: line 1"], "case: {case}");
+    }
+}
+
+/// Covers NAVHIST-030 and NAVHIST-031: going back puts a single caret at the place with no selection, and the place
+/// the caret was moved to since is where Navigate Forward returns.
+#[test]
+fn navigate_backward_when_the_caret_jumped_should_put_a_single_caret_back_and_forward_should_return() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let numbered = numbered_lines();
+    fixture.open("Numbers.txt", &numbered).expect("the file opens");
+    fixture.run("editor.caret-document-end", &[]);
+    fixture.run("editor.select-up", &[]);
+    fixture.run("editor.select-up", &[]);
+
+    // Act
+    let outcome = fixture.run("view.navigate-backward", &[]);
+    let after_backward = (caret_line(&fixture), selections(&fixture));
+    fixture.run("view.navigate-forward", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(after_backward, (Some(1), vec![(0, 0)]), "a single caret at the place, with no selection");
+    let line_thirty_nine = u64::try_from(line_start(&numbered, 39)).unwrap_or(u64::MAX);
+    assert_eq!(caret_line(&fixture), Some(39), "the current place was updated to the caret before going back");
+    assert_eq!(selections(&fixture), [(line_thirty_nine, line_thirty_nine)]);
+}
+
+/// Covers NAVHIST-032: navigating does not change the text, is not on the undo stack and does not mark the document.
+#[test]
+fn navigate_backward_and_forward_when_run_should_not_edit_the_document() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Numbers.txt", &numbered_lines()).expect("the file opens");
+    fixture.run("editor.caret-document-end", &[]);
+    let version = fixture.version();
+
+    // Act
+    let backward = fixture.run("view.navigate-backward", &[]);
+    let forward = fixture.run("view.navigate-forward", &[]);
+
+    // Assert
+    assert_eq!((backward, forward), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(fixture.version(), version);
+    assert_eq!(fixture.state().get("isModified"), Some(&Value::Bool(false)));
+    assert!(matches!(fixture.run("edit.undo", &[]), CommandOutcome::Failed { .. }), "nothing to undo");
+}
+
+/// Covers NAVHIST-020: an edit 11 or more lines from the current place records the place of the edit; an edit near it
+/// records nothing.
+#[test]
+fn insert_text_when_the_caret_walked_away_from_the_current_place_should_record_only_a_far_edit() {
+    // Arrange
+    let cases = [("20 lines down", 20, 2, Some(21)), ("10 lines down", 10, 1, Some(1))];
+
+    for (case, lines_down, expected_count, expected_current_line) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("Numbers.txt", &numbered_lines()).expect("the file opens");
+        for _ in 0..lines_down {
+            fixture.run("editor.caret-down", &[]);
+        }
+
+        // Act
+        fixture.run("editor.insert-text", &[("text", "x")]);
+
+        // Assert
+        assert_eq!(history_rows(&fixture).len(), expected_count, "case: {case}: {}", fixture.navigation_history());
+        assert_eq!(current_place_line(&fixture), expected_current_line, "case: {case}");
+    }
+}
+
+/// Covers NAVHIST-023: text inserted above a place moves the place with its code.
+#[test]
+fn insert_text_when_lines_are_inserted_above_a_place_should_move_the_place_down_with_its_line() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Numbers.txt", &numbered_lines()).expect("the file opens");
+    fixture.run("editor.caret-document-end", &[]);
+    fixture.run("view.navigate-backward", &[]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "first\nsecond\nthird\n")]);
+
+    // Assert
+    let history = fixture.navigation_history();
+    assert_eq!(history.pointer("/rows/0/line"), Some(&json!(44)), "the place Navigate Forward goes to followed its line: {history}");
+    fixture.run("view.navigate-forward", &[]);
+    assert_eq!(caret_line(&fixture), Some(44));
+}
+
+/// Covers NAVHIST-012: a row shows the rest of the place's line in the document, trimmed.
+#[test]
+fn open_file_when_the_caret_was_on_a_field_name_should_show_the_rest_of_its_line_in_the_row() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let text = "class Customer\n{\n    private readonly List<Order> _orders = new();\n}\n";
+    fixture.open("Customer.cs", text).expect("the file opens");
+    let field = text.find("_orders").map_or_else(String::new, |offset| offset.to_string());
+    fixture.run("editor.set-selection", &[("anchor", &field)]);
+
+    // Act
+    fixture.open("Order.cs", "class Order\n{\n}\n").expect("the file opens");
+
+    // Assert
+    assert_eq!(history_rows(&fixture), ["Order.cs: class Order", "Customer.cs: _orders = new();"]);
+}
+
+/// Covers NAVHIST-030: going to a place hidden in a collapsed region expands the region.
+#[test]
+fn navigate_backward_when_the_place_is_inside_a_collapsed_region_should_expand_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let shelf = fixture.open("Shelf.cs", SAMPLE).expect("the file opens");
+    let count = SAMPLE.find("Count").map_or_else(String::new, |offset| offset.to_string());
+    fixture.run("editor.set-selection", &[("anchor", &count)]);
+    fixture.open("Notes.txt", "notes\n").expect("the file opens");
+    fixture.run("edit.toggle-all-outlining", &[("path", &shelf.to_string_lossy())]);
+
+    // Act
+    fixture.run("view.navigate-backward", &[]);
+
+    // Assert
+    assert_eq!(fixture.active_path(), Some(shelf.to_string_lossy().into_owned()));
+    assert_eq!(caret_line(&fixture), Some(7));
+    let enclosing: Vec<(u64, bool)> = regions(&fixture).into_iter().filter(|(header, _)| *header < 7).collect();
+    assert_eq!(enclosing, [(1, false), (3, false), (5, false)], "every region around line 7 is expanded");
+}

@@ -15,6 +15,8 @@ use crate::{DocumentEntry, DocumentError, TabLayout, save_prompt::SavePrompt};
 pub enum DocumentWellEvent {
     /// The document at this path became the active one and should take the focus.
     Activated(PathBuf),
+    /// The document at this path was closed.
+    Closed(PathBuf),
 }
 
 /// An open document.
@@ -153,6 +155,7 @@ impl DocumentWell {
         }
         self.drawn.rows.retain(|row| !row.is_empty());
         self.is_tab_list_open &= !self.documents.is_empty();
+        context.emit(DocumentWellEvent::Closed(path.to_path_buf()));
         if was_active && let Some(next) = self.recent.first().cloned() {
             context.emit(DocumentWellEvent::Activated(next));
         }

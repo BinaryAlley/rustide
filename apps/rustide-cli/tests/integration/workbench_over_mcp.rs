@@ -1,5 +1,6 @@
 //! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
-//! the completion list, and answers the save prompt, through MCP alone, against a real workbench.
+//! the completion list, answers the save prompt, and navigates backward through the navigation history, through MCP
+//! alone, against a real workbench.
 
 use std::{fs, path::PathBuf, sync::Arc, thread};
 
@@ -314,4 +315,73 @@ fn serve_mcp_when_an_agent_closes_a_changed_document_should_let_it_read_and_answ
     assert!(is_closed, "the document closed: {documents}");
     assert_eq!(tool_result(closing.get(5)), (Value::Null, false), "the prompt is gone");
     assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("first line\n"), "Don't Save leaves the file as it was");
+}
+
+/// Covers NAVHIST-040 and NAVHIST-041 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_opens_two_files_should_let_it_navigate_backward_and_read_the_history() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let first = folder.path().join("First.txt");
+    let second = folder.path().join("Second.txt");
+    fs::write(&first, "first file\n").expect("the file can be written");
+    fs::write(&second, "second file\n").expect("the file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let allowed = vec![folder.path().to_path_buf()];
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let first_path = first.display().to_string();
+    let opening = mcp_session(
+        &context,
+        &client,
+        allowed.clone(),
+        &[
+            initialize.clone(),
+            initialized.clone(),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            tool_call(3, "command_file_open-file", &json!({ "path": first_path })),
+            tool_call(4, "command_file_open-file", &json!({ "path": second.display().to_string() })),
+        ],
+    );
+    context.run_until_parked();
+
+    // Act
+    let navigating = mcp_session(
+        &context,
+        &client,
+        allowed,
+        &[
+            initialize,
+            initialized,
+            tool_call(5, "command_view_navigate-backward", &json!({})),
+            tool_call(6, "state_shell_navigation-history", &json!({})),
+            tool_call(7, "state_shell_documents", &json!({})),
+        ],
+    );
+
+    // Assert
+    let listed = opening.get(1).and_then(|response| response.pointer("/result/tools")).map_or_else(String::new, Value::to_string);
+    for name in
+        ["command_view_navigate-backward", "command_view_navigate-forward", "command_view_choose-from-navigation-history", "state_shell_navigation-history"]
+    {
+        assert!(listed.contains(&format!("\"{name}\"")), "{name} is listed: {listed}");
+    }
+    assert!(opening.iter().skip(2).all(|response| !tool_result(Some(response)).1), "opening: {opening:?}");
+    assert!(!tool_result(navigating.get(1)).1, "navigate backward: {:?}", navigating.get(1));
+    let (history, history_is_error) = tool_result(navigating.get(2));
+    assert!(!history_is_error, "the agent reads the history: {:?}", navigating.get(2));
+    let texts: Vec<&str> = history
+        .get("rows")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |rows| rows.iter().filter_map(|row| row.get("text").and_then(Value::as_str)).collect());
+    assert_eq!(texts, ["Second.txt: second file", "First.txt: first file"], "history: {history}");
+    assert_eq!(history.pointer("/rows/1/isCurrent"), Some(&json!(true)), "history: {history}");
+    assert_eq!(history.get("canNavigateBackward"), Some(&json!(false)));
+    assert_eq!(history.get("canNavigateForward"), Some(&json!(true)));
+    let (documents, _) = tool_result(navigating.get(3));
+    assert_eq!(documents.get("active"), Some(&json!(first_path)), "documents: {documents}");
 }

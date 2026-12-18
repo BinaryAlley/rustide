@@ -11,6 +11,9 @@ use crate::StatusMessage;
 /// not. Handlers need no window, so commands work headless (AGENTS.md rule 22).
 pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), String>>;
 
+/// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
+pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
+
 /// Runs commands by identifier. Every menu row, toolbar button, key binding and automation request goes through it.
 ///
 /// It is also the one place that says whether a command is implemented (AGENTS.md rule 30, NOTDONE-005): a command is
@@ -20,17 +23,31 @@ pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), S
 /// [`CommandDispatcher::is_implemented`] (or [`CommandDispatcher::is_menu_item_implemented`] for a menu row, and
 /// [`CommandDispatcher::is_menu_implemented`] for a whole menu) when it is drawn, and draws itself in the theme's not-implemented colors while the answer is
 /// no. A feature therefore removes the mark by registering the command as available with its handler; it never marks a control itself.
+///
+/// It is also the one place that says whether a command can run right now. A feature that has a command which can only
+/// run in some states, such as Navigate Backward with a place to go back to (NAVHIST-033), gives it an enablement with
+/// [`CommandDispatcher::set_enablement`]. Every control that runs the command asks [`CommandDispatcher::is_enabled`] when
+/// it is drawn and draws itself disabled while the answer is no: menu rows are dimmed and toolbar buttons show their
+/// disabled glyph and ignore the pointer. Running a disabled command, from a key or a mouse button, does nothing and
+/// shows no message; only the outcome, which automation returns, says that it did not run (AGENTS.md rule 30).
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
     registry: CommandRegistry,
     /// The handler of each command that has one.
     handlers: HashMap<CommandId, CommandHandler>,
+    /// The enablement of each command that can only run in some states.
+    enablements: HashMap<CommandId, CommandEnablement>,
 }
 
 impl fmt::Debug for CommandDispatcher {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("CommandDispatcher").field("registry", &self.registry).field("handler_count", &self.handlers.len()).finish()
+        formatter
+            .debug_struct("CommandDispatcher")
+            .field("registry", &self.registry)
+            .field("handler_count", &self.handlers.len())
+            .field("enablement_count", &self.enablements.len())
+            .finish()
     }
 }
 
@@ -50,6 +67,18 @@ impl CommandDispatcher {
             dispatcher.handlers.insert(id, handler);
         }
         Ok(())
+    }
+
+    /// Makes the command `id` run only while `enablement` says it can; it replaces an earlier enablement of the same
+    /// command.
+    pub fn set_enablement(app: &mut App, id: CommandId, enablement: CommandEnablement) {
+        app.default_global::<Self>().enablements.insert(id, enablement);
+    }
+
+    /// Returns whether the command `id` can run right now: it has no enablement, or its enablement says it can.
+    pub fn is_enabled(app: &App, id: CommandId) -> bool {
+        let enablement = app.try_global::<Self>().and_then(|dispatcher| dispatcher.enablements.get(&id).map(Rc::clone));
+        enablement.is_none_or(|enablement| enablement(app))
     }
 
     /// Returns the command `id`, or `None` when it is not registered.
@@ -82,7 +111,8 @@ impl CommandDispatcher {
     }
 
     /// Runs the command `id` with `arguments`. A command that is not implemented, has no handler, or cannot run shows
-    /// a status bar message saying so, and the outcome says the same.
+    /// a status bar message saying so, and the outcome says the same. A command that is disabled right now does
+    /// nothing and shows no message; only its outcome says it did not run.
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
         let Some(command) = Self::command(app, id) else {
             tracing::warn!(%id, "a command that is not registered was run");
@@ -90,6 +120,9 @@ impl CommandDispatcher {
         };
         let handler = app.try_global::<Self>().and_then(|dispatcher| dispatcher.handlers.get(&id).map(Rc::clone));
         let outcome = match handler {
+            Some(_) if command.availability == CommandAvailability::Available && !Self::is_enabled(app, id) => {
+                return CommandOutcome::Failed { message: not_enabled_message(command.label) };
+            }
             Some(handler) if command.availability == CommandAvailability::Available => match command.check_arguments(arguments) {
                 Ok(()) => handler(arguments, app).map_or_else(|message| CommandOutcome::Failed { message }, |()| CommandOutcome::Completed),
                 Err(error) => CommandOutcome::Failed { message: error.to_string() },
@@ -102,6 +135,12 @@ impl CommandDispatcher {
         }
         outcome
     }
+}
+
+/// Returns the outcome message of a command labelled `label` that is disabled right now. It is not shown in the status
+/// bar: a disabled control does nothing, silently (NAVHIST-033).
+pub(crate) fn not_enabled_message(label: &str) -> String {
+    format!("{} is disabled right now.", label.trim_end_matches("..."))
 }
 
 /// Returns the status bar message for a command labelled `label` that does nothing yet.

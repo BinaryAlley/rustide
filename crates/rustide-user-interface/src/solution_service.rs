@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use gpui::{Context, Task};
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
 
-use crate::{LanguageHost, StatusMessage};
+use crate::{LanguageHost, NavigationService, StatusMessage};
 
 /// The open solution, its latest tree snapshot and its load. Features observe it.
 #[derive(Debug)]
@@ -69,8 +69,9 @@ impl SolutionService {
         context.notify();
     }
 
-    /// Closes the open solution, if any, stopping its load.
+    /// Closes the open solution, if any, stopping its load, and empties the navigation history (NAVHIST-037).
     pub fn close(&mut self, context: &mut Context<'_, Self>) {
+        NavigationService::clear(context);
         if self.session.is_some() || self.load.is_some() {
             self.workspace_task = None;
             if let Some(client) = LanguageHost::client(context) {

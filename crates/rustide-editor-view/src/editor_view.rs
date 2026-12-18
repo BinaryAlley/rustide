@@ -1,6 +1,7 @@
 //! The [`EditorView`] type.
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     fmt, mem,
     ops::Range,
@@ -19,7 +20,7 @@ use rustide_editor::{
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
 use rustide_workspace::{TextFile, TextFileError};
 use serde_json::{Value, json};
@@ -98,6 +99,11 @@ pub struct EditorView {
     pub(crate) wheel_zoom_notches: f32,
     /// The completion list and the requests behind it.
     pub(crate) completion: EditorCompletion,
+    /// The text and main caret the navigation history last heard about, to tell it what changed since
+    /// (NAVHIST-020, NAVHIST-023); `None` until the file is open.
+    pub(crate) navigation_point: Option<(TextSnapshot, TextPosition)>,
+    /// Whether the pointer is dragging a selection, whose many small moves are not caret movements to report.
+    pub(crate) is_following_pointer: bool,
 }
 
 /// The coloring of an open document: its document classifier and how far it got (specs/editor/syntax-coloring.md).
@@ -218,6 +224,8 @@ impl EditorView {
                 zoom_field: (field, subscription),
                 wheel_zoom_notches: 0.0,
                 completion: EditorCompletion::default(),
+                navigation_point: None,
+                is_following_pointer: false,
             };
             view.load(context);
             view
@@ -296,6 +304,7 @@ impl EditorView {
             });
         }
         self.refresh_semantics(context);
+        self.follow_navigation(false, context);
         context.notify();
     }
 
@@ -398,6 +407,7 @@ impl EditorView {
     /// Follows text replaced outside the editor commands, as committing a completion does: works out the structure,
     /// colors and semantics of the new text, and shows the caret.
     pub(crate) fn text_replaced(&mut self, context: &mut Context<'_, Self>) {
+        self.follow_navigation(true, context);
         self.marked = None;
         self.schedule_structure(STRUCTURE_DELAY, context);
         self.schedule_classification(context);
@@ -551,6 +561,8 @@ impl EditorView {
                 return Ok(());
             }
         }
+        let is_caret_or_edit = matches!(action, EditorAction::Caret(_) | EditorAction::Edit(_));
+        self.follow_navigation(is_caret_or_edit && !self.is_following_pointer, context);
         if self.model().is_some_and(|current| current.version() != version) {
             self.marked = None;
             self.schedule_structure(STRUCTURE_DELAY, context);
@@ -1128,6 +1140,19 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn state(&self, app: &App) -> Value {
         self.document_state(app)
+    }
+
+    fn caret_position(&self) -> Option<TextPosition> {
+        let model = self.model()?;
+        Some(model.snapshot().position_of(model.selection().head))
+    }
+
+    fn go_to_position(&mut self, position: TextPosition, context: &mut Context<'_, Self>) {
+        self.go_to_navigation_place(position, context);
+    }
+
+    fn line_text(&self, line: LineIndex) -> Option<String> {
+        self.model()?.snapshot().line_text(line).map(Cow::into_owned)
     }
 }
 

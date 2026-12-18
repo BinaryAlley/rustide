@@ -45,6 +45,7 @@ impl EditorView {
     pub(crate) fn pointer_moved(&mut self, event: &MouseMoveEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         let Some(drag) = self.drag.filter(|_| event.pressed_button.is_some()) else { return };
         self.scroll_while_dragging(event.position);
+        self.is_following_pointer = true;
         let result = match drag {
             PointerDrag::Text => self.extend_to(event.position, context),
             PointerDrag::Lines(anchor) => self.line_at(event.position).map_or(Ok(()), |line| self.select_lines(anchor, line, context)),
@@ -57,6 +58,7 @@ impl EditorView {
                 Ok(())
             }
         };
+        self.is_following_pointer = false;
         if let Err(message) = result {
             report(context, message);
         }
@@ -196,6 +198,7 @@ impl EditorView {
     /// Selects what `select` picks in the model, such as the word or the line at the pointer.
     fn select_with(&mut self, context: &mut Context<'_, Self>, select: impl FnOnce(&mut EditorModel)) -> Result<(), String> {
         select(self.model_mut()?);
+        self.follow_navigation(true, context);
         self.restart_caret_blink(context);
         context.notify();
         Ok(())

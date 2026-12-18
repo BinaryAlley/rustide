@@ -1,15 +1,18 @@
 //! The [`MenuPopup`] type: a drop-down or context menu, with its open submenus (MENUBAR-008 to MENUBAR-019,
 //! CTXMENU-001 to CTXMENU-009), its rows marked while their commands are not implemented (NOTDONE-001 to NOTDONE-003).
 
+use std::{cmp::Reverse, ops::Range, rc::Rc};
+
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point, px, transparent_black,
+    Point, Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred,
+    div, point, px, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, MenuGeometry, MenuRowShape, icon,
+    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, icon,
     popup_layer::{PopupFocus, popup_backdrop},
     text_measure::text_width,
     to_color,
@@ -34,6 +37,13 @@ const ICON_SIZE: f32 = 16.0;
 /// Icons cannot be tinted, so a not-implemented row lays the icon wash over just this box to turn the arrow red.
 const ARROW_GLYPH_BOX: (f32, f32, f32, f32) = (6.0, 5.0, 3.0, 6.0);
 
+/// How many of a list's longest labels, by character count, are measured to size it. Measuring every label of a long
+/// list would cost a text layout per row each time it opens (NAVHIST-035).
+const MEASURED_LABELS: usize = 32;
+
+/// The icon of a checked row.
+const CHECK_ICON: &str = "menu-check";
+
 /// What a menu popup tells its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuPopupEvent {
@@ -43,16 +53,37 @@ pub enum MenuPopupEvent {
 
 /// A menu shown over the window at a fixed position, with the submenus the pointer opened. It holds the keyboard
 /// focus while open, closes on Esc, and gives the focus back to where it was when it closes.
+///
+/// It also shows lists that are not menus of commands, such as the navigation history list: rows of
+/// [`MenuChoice`], each running its command with its arguments. Such a list is no taller than the room below its
+/// origin; past that it scrolls with the mouse wheel, and only its visible rows are drawn, so a list of thousands of
+/// rows costs no more to draw than a short one (NAVHIST-035).
 #[derive(Debug, Clone)]
 pub struct MenuPopup {
     /// The rows.
-    items: Vec<MenuItem>,
+    content: MenuContent,
     /// The window position of the menu's top left corner.
     origin: Point<Pixels>,
     /// The row index of the open submenu at each depth.
     open_path: Vec<usize>,
     /// The menu's own focus, and what held the focus before the menu opened.
     focus: PopupFocus,
+    /// The scroll position of a list of choices.
+    scroll: UniformListScrollHandle,
+}
+
+/// What a menu popup shows.
+#[derive(Debug, Clone)]
+enum MenuContent {
+    /// Menu rows of commands, separators and submenus.
+    Items(Vec<MenuItem>),
+    /// A list of choices.
+    Choices {
+        /// The rows.
+        choices: Rc<[MenuChoice]>,
+        /// The width of the widest label, measured when the list opened.
+        longest_label: f32,
+    },
 }
 
 impl EventEmitter<MenuPopupEvent> for MenuPopup {}
@@ -81,6 +112,8 @@ enum RowAction {
     Disabled,
     /// Opens the submenu at this row's index.
     OpenSubmenu,
+    /// Runs the choice at this index of a list of choices.
+    Choose(usize),
     /// Nothing: the row is a separator.
     Separator,
 }
@@ -89,7 +122,27 @@ impl MenuPopup {
     /// Creates a menu of `items` whose top left corner is at `origin` in `window`, and gives it the focus.
     pub fn new(items: Vec<MenuItem>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let focus = PopupFocus::take(window, context);
-        Self { items, origin, open_path: Vec::new(), focus }
+        Self { content: MenuContent::Items(items), origin, open_path: Vec::new(), focus, scroll: UniformListScrollHandle::new() }
+    }
+
+    /// Creates a list of `choices` whose top left corner is at `origin` in `window`, scrolled so that its first checked
+    /// row is in view, and gives it the focus.
+    pub fn with_choices(choices: Vec<MenuChoice>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        let focus = PopupFocus::take(window, context);
+        let theme = ActiveTheme::of(context);
+        let mut by_length: Vec<(usize, &SharedString)> = choices.iter().map(|choice| (choice.label.chars().count(), &choice.label)).collect();
+        by_length.sort_unstable_by_key(|(length, _)| Reverse(*length));
+        let longest_label = by_length.iter().take(MEASURED_LABELS).map(|(_, label)| f32::from(text_width(window, &theme, label))).fold(0.0, f32::max);
+        let scroll = UniformListScrollHandle::new();
+        if let Some(checked) = choices.iter().position(|choice| choice.is_checked) {
+            scroll.scroll_to_item(checked, ScrollStrategy::Nearest);
+        }
+        Self { content: MenuContent::Choices { choices: choices.into(), longest_label }, origin, open_path: Vec::new(), focus, scroll }
+    }
+
+    /// Returns the focus the menu holds, and what held it before.
+    pub(crate) const fn focus(&self) -> &PopupFocus {
+        &self.focus
     }
 
     /// Closes the menu, giving the focus back to what held it before.
@@ -100,7 +153,8 @@ impl MenuPopup {
 
     /// Returns the rows of the menu at `depth` along the open path, or `None` when no menu is open at that depth.
     fn items_at_depth(&self, depth: usize) -> Option<&[MenuItem]> {
-        let mut items = self.items.as_slice();
+        let MenuContent::Items(items) = &self.content else { return None };
+        let mut items = items.as_slice();
         for index in self.open_path.iter().take(depth) {
             match items.get(*index) {
                 Some(MenuItem::Submenu { items: submenu_items, .. }) if !submenu_items.is_empty() => items = submenu_items,
@@ -115,6 +169,15 @@ impl MenuPopup {
         self.dismiss(window, context);
         let outcome = CommandDispatcher::run(command, &CommandArguments::default(), context);
         tracing::debug!(%command, ?outcome, "menu row chosen");
+    }
+
+    /// Closes the list after the choice at `index` was chosen, then runs its command.
+    fn choose_choice(&self, index: usize, window: &mut Window, context: &mut Context<'_, Self>) {
+        let MenuContent::Choices { choices, .. } = &self.content else { return };
+        let Some(choice) = choices.get(index).cloned() else { return };
+        self.dismiss(window, context);
+        let outcome = CommandDispatcher::run(choice.command, &choice.arguments, context);
+        tracing::debug!(command = %choice.command, ?outcome, "list row chosen");
     }
 
     /// Opens the submenu at row `index` of the menu at `depth`, closing deeper ones.
@@ -146,26 +209,7 @@ impl MenuPopup {
         let open_index = self.open_path.get(depth).copied();
         let submenu_origin =
             open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| point(origin.x + px(geometry.width - SUBMENU_OVERLAP), origin.y + px(*top)));
-        let colors = &theme.colors;
-        let mut panel = div()
-            .id(ElementId::Name(format!("menu-{depth}").into()))
-            .relative()
-            .w(px(geometry.width))
-            .h(px(geometry.height))
-            .bg(to_color(colors.menu_fill))
-            .border_1()
-            .border_color(to_color(colors.menu_border))
-            .shadow(vec![BoxShadow {
-                color: to_color(colors.menu_shadow),
-                offset: point(px(theme.metrics.menu_shadow.get() / 2.0), px(theme.metrics.menu_shadow.get() / 2.0)),
-                blur_radius: px(theme.metrics.menu_shadow.get() / 2.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-            .font_family(theme.fonts.user_interface_family)
-            .text_size(px(theme.fonts.user_interface_size.get()))
-            .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, app| app.stop_propagation());
+        let mut panel = render_panel_frame(depth, geometry.width, geometry.height, theme);
         for (index, (row, top)) in rows.iter().zip(geometry.row_tops.iter().copied()).enumerate() {
             let placement = RowPlacement { depth, index, top, is_open: open_index == Some(index) };
             let row_element = if row.action == RowAction::Separator {
@@ -176,6 +220,53 @@ impl MenuPopup {
             panel = panel.child(row_element);
         }
         Some((panel.into_any_element(), submenu_origin))
+    }
+
+    /// Returns the panel of a list of choices, at the menu's origin: no taller than the room below it, scrolling past
+    /// that, with only its visible rows drawn.
+    fn render_choice_panel(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
+        let MenuContent::Choices { choices, longest_label } = &self.content else { return None };
+        let metrics = &theme.metrics;
+        let row_height = metrics.menu_row_height.get();
+        let geometry = MenuGeometry::new(&[MenuRowShape::Item], *longest_label, 0.0, metrics);
+        let chrome = geometry.height - row_height;
+        let all_rows = row_height * f32::from(u16::try_from(choices.len()).unwrap_or(u16::MAX));
+        let room = (f32::from(window.viewport_size().height - self.origin.y) - metrics.menu_shadow.get()).max(geometry.height);
+        let height = (all_rows + chrome).min(room);
+        let (width, top_padding) = (geometry.width, geometry.row_tops.first().copied().unwrap_or_default() - 1.0);
+        let list_choices = Rc::clone(choices);
+        let list_theme = theme.clone();
+        let list = uniform_list(
+            "menu-choices",
+            choices.len(),
+            context.processor(move |_, range: Range<usize>, list_window, list_context| {
+                range
+                    .filter_map(|index| list_choices.get(index).map(|choice| (index, choice)))
+                    .map(|(index, choice)| Self::render_choice(index, choice, &geometry, &list_theme, list_window, list_context))
+                    .collect::<Vec<AnyElement>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .h(px(height - chrome));
+        Some(render_panel_frame(0, width, height, theme).pt(px(top_padding)).child(list).into_any_element())
+    }
+
+    /// Returns the row of `choice`, the `index`-th of a list of choices, in a box one row tall.
+    fn render_choice(index: usize, choice: &MenuChoice, geometry: &MenuGeometry, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let row = ResolvedRow {
+            action: RowAction::Choose(index),
+            label: choice.label.clone(),
+            shortcut: None,
+            icon: choice.is_checked.then_some(CHECK_ICON),
+            is_implemented: CommandDispatcher::is_implemented(context, choice.command),
+        };
+        let placement = RowPlacement { depth: 0, index, top: 1.0, is_open: false };
+        div()
+            .relative()
+            .h(px(theme.metrics.menu_row_height.get()))
+            .debug_selector(move || format!("menu-choice-{index}"))
+            .child(Self::render_row(&placement, &row, geometry, theme, window, context))
+            .into_any_element()
     }
 
     /// Returns a row with a label, placed as `placement` says.
@@ -236,8 +327,15 @@ impl MenuPopup {
                 this.hover_row(depth, index, opens_submenu, context);
             }
         }));
-        if let RowAction::Run(command) = row.action {
-            element = element.on_click(context.listener(move |this, _, event_window, event_context| this.choose(command, event_window, event_context)));
+        match row.action {
+            RowAction::Run(command) => {
+                element = element.on_click(context.listener(move |this, _, event_window, event_context| this.choose(command, event_window, event_context)));
+            }
+            RowAction::Choose(choice) => {
+                element =
+                    element.on_click(context.listener(move |this, _, event_window, event_context| this.choose_choice(choice, event_window, event_context)));
+            }
+            RowAction::Disabled | RowAction::OpenSubmenu | RowAction::Separator => {}
         }
         element.into_any_element()
     }
@@ -254,6 +352,32 @@ struct RowPlacement {
     top: f32,
     /// Whether the row's submenu is open.
     is_open: bool,
+}
+
+/// Returns the box of the menu panel at `depth`, `width` by `height` with its border included: the menu fill, border and
+/// shadow, and the menu font. Presses inside it do not reach the backdrop.
+fn render_panel_frame(depth: usize, width: f32, height: f32, theme: &Theme) -> Stateful<Div> {
+    let colors = &theme.colors;
+    let shadow = theme.metrics.menu_shadow.get() / 2.0;
+    div()
+        .id(ElementId::Name(format!("menu-{depth}").into()))
+        .relative()
+        .w(px(width))
+        .h(px(height))
+        .bg(to_color(colors.menu_fill))
+        .border_1()
+        .border_color(to_color(colors.menu_border))
+        .shadow(vec![BoxShadow {
+            color: to_color(colors.menu_shadow),
+            offset: point(px(shadow), px(shadow)),
+            blur_radius: px(shadow),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .font_family(theme.fonts.user_interface_family)
+        .text_size(px(theme.fonts.user_interface_size.get()))
+        .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, app| app.stop_propagation())
 }
 
 /// Returns a separator whose slot starts at `top`: a line from the label column to just before the right border.
@@ -300,7 +424,7 @@ fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
     match item {
         MenuItem::Command(id) | MenuItem::DisabledCommand(id) => {
             let command = CommandDispatcher::command(app, *id);
-            let is_enabled = matches!(item, MenuItem::Command(_));
+            let is_enabled = matches!(item, MenuItem::Command(_)) && CommandDispatcher::is_enabled(app, *id);
             ResolvedRow {
                 action: if is_enabled { RowAction::Run(*id) } else { RowAction::Disabled },
                 label: command.as_ref().map_or_else(|| id.as_str().into(), |command| command.label.into()),
@@ -333,6 +457,9 @@ impl Render for MenuPopup {
                 }
             }))
             .child(backdrop);
+        if let Some(panel) = self.render_choice_panel(&theme, window, context) {
+            return root.child(deferred(anchored().position(self.origin).snap_to_window().child(panel)).with_priority(2));
+        }
         let mut origin = Some(self.origin);
         let mut depth = 0;
         while let Some(panel_origin) = origin {

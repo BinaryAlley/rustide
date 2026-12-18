@@ -11,8 +11,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, POSITION_MENU, SHOW_TOOL_WINDOW, ToolWindowGroup,
-    ToolWindowId, TooltipView, dot_grip, icon, to_color,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, NavigationService, POSITION_MENU, SHOW_TOOL_WINDOW,
+    ToolWindowGroup, ToolWindowId, TooltipView, dot_grip, icon, to_color,
 };
 
 /// The width of the title bar buttons of a tool window.
@@ -81,6 +81,7 @@ pub(crate) fn render_group_frame(
         .bg(to_color(colors.tool_window_background))
         .on_mouse_down(MouseButton::Left, move |_, _, mouse_app| {
             active_docking.update(mouse_app, |docking_service, context| docking_service.set_active(shown, context));
+            NavigationService::record_tool_window_activation(mouse_app, shown);
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window))
         .child(div().flex_1().min_h_0().child(entry.view().clone()))

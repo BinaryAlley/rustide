@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use gpui::{Context, EventEmitter};
 use serde_json::{Value, json};
 
-use crate::{DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, ToolWindowEntry, ToolWindowId};
+use crate::{DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, ToolWindowEntry, ToolWindowId, ToolWindowNavigation};
 
 /// A tool window a feature registered, with the edge it docks to when first shown.
 #[derive(Debug, Clone)]
@@ -14,6 +14,18 @@ pub struct RegisteredToolWindow {
     pub entry: ToolWindowEntry,
     /// The edge of the main window it docks to the first time it is shown, and after Reset Window Layout.
     pub default_side: DockSide,
+    /// How it takes part in the navigation history, or `None` when it does not (NAVHIST-024).
+    pub navigation: Option<ToolWindowNavigation>,
+}
+
+impl RegisteredToolWindow {
+    /// Returns the registration with the tool window taking part in the navigation history through `navigation`
+    /// (NAVHIST-024).
+    #[must_use]
+    pub fn with_navigation(mut self, navigation: ToolWindowNavigation) -> Self {
+        self.navigation = Some(navigation);
+        self
+    }
 }
 
 /// What the main window must do after the layout changed, beyond drawing it again.

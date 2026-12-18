@@ -5,7 +5,10 @@ use std::{cell::Cell, rc::Rc};
 use gpui::TestAppContext;
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 
-use crate::{CommandDispatcher, CommandHandler, StatusMessage, command_dispatcher::not_available_message};
+use crate::{
+    CommandDispatcher, CommandHandler, StatusMessage,
+    command_dispatcher::{not_available_message, not_enabled_message},
+};
 
 #[test]
 fn not_available_message_when_label_ends_with_dots_should_leave_them_out() {
@@ -312,4 +315,61 @@ fn is_menu_implemented_when_menus_differ_should_be_true_exactly_when_a_command_r
         // Assert
         assert_eq!(is_implemented, expected, "case: {case}");
     }
+}
+
+#[test]
+fn not_enabled_message_when_label_ends_with_dots_should_leave_them_out() {
+    // Act
+    let message = not_enabled_message("Navigate Backward...");
+
+    // Assert
+    assert_eq!(message, "Navigate Backward is disabled right now.");
+}
+
+#[test]
+fn is_enabled_when_the_command_has_no_enablement_or_one_that_says_so_should_follow_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let plain = CommandId::new("test.plain");
+    let switched = CommandId::new("test.switched");
+    let is_on = Rc::new(Cell::new(false));
+    let enablement_on = Rc::clone(&is_on);
+    context.update(|app| CommandDispatcher::set_enablement(app, switched, Rc::new(move |_| enablement_on.get())));
+
+    // Act
+    let before = context.read(|app| (CommandDispatcher::is_enabled(app, plain), CommandDispatcher::is_enabled(app, switched)));
+    is_on.set(true);
+    let after = context.read(|app| CommandDispatcher::is_enabled(app, switched));
+
+    // Assert
+    assert_eq!(before, (true, false));
+    assert!(after);
+}
+
+/// Covers NAVHIST-033: a disabled command does nothing and shows no message; only its outcome says it did not run.
+#[test]
+fn run_when_the_command_is_disabled_should_fail_without_calling_its_handler_or_showing_a_message() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let calls = Rc::new(Cell::new(0));
+    let handler_calls = Rc::clone(&calls);
+    let handler: CommandHandler = Rc::new(move |_, _| {
+        handler_calls.set(handler_calls.get() + 1);
+        Ok(())
+    });
+    let id = CommandId::new("test.disabled");
+    context.update(|app| {
+        StatusMessage::set(app, StatusMessage::READY);
+        CommandDispatcher::register(app, Command::new(id, "Navigate Backward").with_shortcut("Ctrl+-"), Some(handler)).expect("the id is new");
+        CommandDispatcher::set_enablement(app, id, Rc::new(|_| false));
+    });
+    let window = context.add_empty_window();
+
+    // Act
+    let outcome = window.update(|_, app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "automation is told it did not run: {outcome:?}");
+    assert_eq!(calls.get(), 0);
+    assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY, "no message anywhere, not in the status bar either");
 }

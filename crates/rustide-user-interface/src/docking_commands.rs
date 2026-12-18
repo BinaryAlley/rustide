@@ -7,7 +7,8 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, RegisteredToolWindow, StateRegistry, ToolWindowEntry, ToolWindowId,
+    CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, StateRegistry,
+    ToolWindowEntry, ToolWindowId,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -145,11 +146,12 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
         Command::new(POSITION_MENU, "Window Position").with_shortcut("Alt+-").with_parameters(TOOL_WINDOW_PARAMETERS),
         Some(on_window(DockingService::request_position_menu)),
     )?;
-    CommandDispatcher::register(
-        app,
-        Command::new(SHOW_TOOL_WINDOW, "Show Tool Window").with_parameters(SHOW_PARAMETERS),
-        Some(on_window(DockingService::show)),
-    )?;
+    let show_docking = docking.clone();
+    let show: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&show_docking, arguments, handler_app)?;
+        show_and_record(&show_docking, id, handler_app)
+    });
+    CommandDispatcher::register(app, Command::new(SHOW_TOOL_WINDOW, "Show Tool Window").with_parameters(SHOW_PARAMETERS), Some(show))?;
     register_layout_commands(app, docking)
 }
 
@@ -206,7 +208,9 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
 /// draws it in a group frame with the title bar, tabs and buttons, and every docking command works on it: float, dock,
 /// auto hide, close, drag to the dock guides, resize, reset. A closed or floating window keeps its place in the
 /// layout, so showing or docking it again puts it back where it was. The feature never sees the layout; it shows up in
-/// the `shell.docking` state for automation like every other window.
+/// the `shell.docking` state for automation like every other window. A tool window registered
+/// [`RegisteredToolWindow::with_navigation`] also takes part in the navigation history (see
+/// [`NavigationService`]): showing it or clicking into it records it as a place.
 ///
 /// # Errors
 ///
@@ -219,16 +223,25 @@ pub fn register_tool_window(
     show_command: Command,
 ) -> Result<(), CommandError> {
     let show_docking = docking.clone();
-    let show: CommandHandler =
-        Rc::new(move |_, show_app| show_docking.update(show_app, |service, context| service.show(id, context)).map_err(|error| error.to_string()));
+    let show: CommandHandler = Rc::new(move |_, show_app| show_and_record(&show_docking, id, show_app));
     CommandDispatcher::register(app, show_command, Some(show))?;
+    if let Some(navigation) = tool_window.navigation.clone() {
+        NavigationService::add_tool_window(app, id, tool_window.entry.title().clone(), navigation);
+    }
     docking.update(app, |service, context| service.register(id, tool_window, context));
+    Ok(())
+}
+
+/// Shows the tool window `id` and records that the user works in it, for the navigation history (NAVHIST-024).
+fn show_and_record(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) -> Result<(), String> {
+    docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())?;
+    NavigationService::record_tool_window_activation(app, id);
     Ok(())
 }
 
 /// Returns a registration for a tool window showing `entry`, docked along `default_side` at first.
 pub const fn tool_window(entry: ToolWindowEntry, default_side: DockSide) -> RegisteredToolWindow {
-    RegisteredToolWindow { entry, default_side }
+    RegisteredToolWindow { entry, default_side, navigation: None }
 }
 
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left

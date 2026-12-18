@@ -81,3 +81,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   report to the view that owns it.
 - **Command**: a user action with a stable identifier; menus, keys and automation all run commands.
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.
+- **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and
+  Navigate Forward walk through (`NavigationHistory`, kept by `NavigationService`); it has no size limit.
+- **Place**: one entry of the navigation history (`NavigationPlace`): a position in a document, or a tool window with
+  the item selected in it. Places of a document move with its text as it is edited.
+- **Jump**: a move that records a place: opening or activating a document or a tool window, or moving the caret 11
+  lines or more at once.
+- **Enablement**: whether a registered command can run right now (`CommandEnablement`); a disabled command draws
+  disabled and does nothing when its shortcut is pressed.

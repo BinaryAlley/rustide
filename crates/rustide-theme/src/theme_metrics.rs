@@ -200,4 +200,12 @@ pub struct ThemeMetrics {
     pub dialog_button_gap: LogicalPixels,
     /// The space between a dialog's buttons and its bottom edge (EDITOR-121).
     pub dialog_button_bottom: LogicalPixels,
+    /// The width of the drop-down part of a toolbar split button, inside the button's border (MAINWIN-040).
+    pub toolbar_drop_down_width: LogicalPixels,
+    /// The space between the main toolbar's grip and its first button (MAINWIN-039).
+    pub toolbar_grip_gap: LogicalPixels,
+    /// The height of a tooltip, border included (MAINWIN-042).
+    pub tooltip_height: LogicalPixels,
+    /// The space between a tooltip's inner left and right edges and its text (MAINWIN-042).
+    pub tooltip_text_inset: LogicalPixels,
 }

@@ -261,6 +261,17 @@ impl EditorFixture {
             .unwrap_or(Value::Null)
     }
 
+    /// Returns the `shell.navigation-history` state, as automation reads it.
+    pub(crate) fn navigation_history(&self) -> Value {
+        self.context.read(|app| StateRegistry::read(app, "shell.navigation-history")).unwrap_or(Value::Null)
+    }
+
+    /// Returns the path of the active document, as automation reads it.
+    pub(crate) fn active_path(&self) -> Option<String> {
+        let documents = self.context.read(|app| StateRegistry::read(app, "shell.documents"))?;
+        documents.get("active").and_then(Value::as_str).map(str::to_owned)
+    }
+
     /// Returns the active document's text.
     pub(crate) fn text(&self) -> String {
         self.state().get("text").and_then(Value::as_str).unwrap_or_default().to_owned()

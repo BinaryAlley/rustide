@@ -68,7 +68,7 @@ impl DocumentWellView {
                 context.notify();
             }),
             context.subscribe_in(&documents, window, |this, _, event: &DocumentWellEvent, window, context| {
-                let DocumentWellEvent::Activated(path) = event;
+                let DocumentWellEvent::Activated(path) = event else { return };
                 if let Some(entry) = this.documents.read(context).find(path) {
                     let handle = entry.focus_handle().clone();
                     window.focus(&handle, context);

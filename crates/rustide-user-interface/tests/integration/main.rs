@@ -7,6 +7,8 @@ mod fake_document_view;
 mod language_host;
 mod main_window;
 mod menu_popup;
+mod navigation_commands;
+mod navigation_service;
 mod shell_states;
 mod solution_service;
 mod tree_view;

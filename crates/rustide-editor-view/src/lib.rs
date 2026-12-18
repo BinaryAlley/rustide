@@ -9,6 +9,7 @@ mod editor_font;
 mod editor_frame;
 mod editor_geometry;
 mod editor_input;
+mod editor_navigation;
 mod editor_painter;
 mod editor_pointer;
 mod editor_render;

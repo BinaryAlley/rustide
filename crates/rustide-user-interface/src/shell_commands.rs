@@ -6,7 +6,8 @@ use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, SolutionService, StatusMessage, TopLevelMenu, document_commands::register_document_commands,
+    CommandDispatcher, CommandHandler, DocumentWell, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, SolutionService, StatusMessage,
+    ToolbarButton, ToolbarItem, TopLevelMenu, document_commands::register_document_commands, navigation_commands::register_navigation_commands,
     save_prompt_commands::exit_or_prompt,
 };
 
@@ -41,7 +42,7 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
 
 /// The View menu's commands that do nothing yet (MENUBAR-024): identifier, label, shortcut text and icon. Each tool
 /// window's own row is registered with the tool window.
-const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 28] = [
+const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 26] = [
     ("view.open", "Open", None, None),
     ("view.open-with", "Open With...", None, None),
     ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
@@ -64,8 +65,6 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 28] = [
     ("view.terminal", "Terminal", Some("Ctrl+`"), None),
     ("view.full-screen", "Full Screen", Some("Shift+Alt+Enter"), None),
     ("view.all-windows", "All Windows", Some("Shift+Alt+M"), None),
-    ("view.navigate-backward", "Navigate Backward", Some("Ctrl+-"), None),
-    ("view.navigate-forward", "Navigate Forward", Some("Ctrl+Shift+-"), None),
     ("view.next-task", "Next Task", None, None),
     ("view.previous-task", "Previous Task", None, None),
     ("view.properties-window", "Properties Window", Some("Ctrl+W, P"), Some("wrench")),
@@ -82,6 +81,7 @@ const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 /// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
 pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     register_document_commands(app, documents)?;
+    register_navigation_commands(app, documents)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {
@@ -187,6 +187,25 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
     menus
 }
 
+/// Returns the main window's toolbar row, left to right (MAINWIN-013): only its first group so far, Navigate Backward
+/// with its history list and Navigate Forward (NAVHIST-001, NAVHIST-006).
+pub fn main_toolbar() -> Vec<ToolbarItem> {
+    vec![
+        ToolbarItem::Button(
+            ToolbarButton::new(NAVIGATE_BACKWARD, "navigate-backward", "Navigate Backward (Ctrl+-)")
+                .with_disabled_icon("navigate-backward-disabled")
+                .with_drop_down_command(NAVIGATION_HISTORY_LIST)
+                .with_row_height(),
+        ),
+        ToolbarItem::Button(
+            ToolbarButton::new(NAVIGATE_FORWARD, "navigate-forward", "Navigate Forward (Ctrl+Shift+-)")
+                .with_disabled_icon("navigate-forward-disabled")
+                .with_row_height(),
+        ),
+        ToolbarItem::Separator,
+    ]
+}
+
 /// Returns the View menu (MENUBAR-024).
 fn view_menu() -> Vec<MenuItem> {
     let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
@@ -224,8 +243,8 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.full-screen"),
         disabled("view.all-windows"),
         MenuItem::Separator,
-        command("view.navigate-backward"),
-        disabled("view.navigate-forward"),
+        MenuItem::Command(NAVIGATE_BACKWARD),
+        MenuItem::Command(NAVIGATE_FORWARD),
         command("view.next-task"),
         command("view.previous-task"),
         MenuItem::Separator,

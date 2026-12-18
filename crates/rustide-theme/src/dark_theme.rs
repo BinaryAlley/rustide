@@ -110,6 +110,10 @@ const fn dark_colors() -> ThemeColors {
         dialog_default_button_border: ThemeColor::rgb(0x99, 0x99, 0x99),        // EDITOR-121
         not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),                // THEMEDARK-108
         not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C),    // THEMEDARK-109
+        toolbar_split_button_divider: ThemeColor::rgb(0x66, 0x66, 0x66),        // THEMEDARK-103
+        tooltip_fill: ThemeColor::rgb(0xF1, 0xF2, 0xF7),                        // THEMEDARK-105
+        tooltip_border: ThemeColor::rgb(0x76, 0x76, 0x76),                      // THEMEDARK-105
+        tooltip_text: ThemeColor::rgb(0x57, 0x57, 0x57),                        // THEMEDARK-105
     }
 }
 
@@ -214,6 +218,10 @@ const fn dark_metrics() -> ThemeMetrics {
         dialog_button_height: LogicalPixels::new(24.0),
         dialog_button_gap: LogicalPixels::new(10.0),
         dialog_button_bottom: LogicalPixels::new(20.0),
+        toolbar_drop_down_width: LogicalPixels::new(10.0),
+        toolbar_grip_gap: LogicalPixels::new(3.0),
+        tooltip_height: LogicalPixels::new(25.0),
+        tooltip_text_inset: LogicalPixels::new(7.0),
     }
 }
 

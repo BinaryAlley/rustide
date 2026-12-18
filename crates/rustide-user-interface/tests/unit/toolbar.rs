@@ -52,3 +52,23 @@ fn toolbar_state_when_the_toolbar_is_empty_should_return_an_empty_list() {
     // Assert
     assert_eq!(state, json!([]));
 }
+
+#[test]
+fn drop_down_command_when_the_button_is_a_split_button_should_return_the_command_of_its_drop_down_part() {
+    // Arrange
+    let command = CommandId::new("test.command");
+    let list = CommandId::new("test.list");
+    let cases = [
+        ("a split button", ToolbarButton::new(command, "navigate-backward", "Back").with_drop_down_command(list), Some(list)),
+        ("a button with a drop-down arrow", ToolbarButton::new(command, "wrench", "Properties").with_drop_down(), None),
+        ("a plain button", ToolbarButton::new(command, "collapse-all", "Collapse All"), None),
+    ];
+
+    for (case, button, expected) in cases {
+        // Act
+        let drop_down = button.drop_down_command();
+
+        // Assert
+        assert_eq!(drop_down, expected, "case: {case}");
+    }
+}

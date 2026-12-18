@@ -3,10 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Task, Window, div};
+use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::DocumentView;
 use serde_json::{Value, json};
 
-/// A document view whose dirty flag and save outcome a test sets, and which counts its saves.
+/// A document view whose dirty flag, save outcome, caret and lines a test sets, and which counts its saves.
 pub(crate) struct FakeDocumentView {
     /// The document's file.
     pub(crate) path: PathBuf,
@@ -18,12 +19,24 @@ pub(crate) struct FakeDocumentView {
     pub(crate) saves: usize,
     /// Its focus handle.
     pub(crate) focus_handle: FocusHandle,
+    /// Where its caret is; going to a place in the document moves it there.
+    pub(crate) caret: TextPosition,
+    /// The text of its lines, from the first.
+    pub(crate) lines: Vec<String>,
 }
 
 impl FakeDocumentView {
     /// Creates a clean document view of `path` that saves successfully.
     pub(crate) fn new(path: &Path, context: &mut Context<'_, Self>) -> Self {
-        Self { path: path.to_path_buf(), is_dirty: false, save_outcome: Ok(()), saves: 0, focus_handle: context.focus_handle() }
+        Self {
+            path: path.to_path_buf(),
+            is_dirty: false,
+            save_outcome: Ok(()),
+            saves: 0,
+            focus_handle: context.focus_handle(),
+            caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)),
+            lines: Vec::new(),
+        }
     }
 }
 
@@ -63,5 +76,18 @@ impl DocumentView for FakeDocumentView {
 
     fn state(&self, _app: &App) -> Value {
         json!({ "saves": self.saves })
+    }
+
+    fn caret_position(&self) -> Option<TextPosition> {
+        Some(self.caret)
+    }
+
+    fn go_to_position(&mut self, position: TextPosition, context: &mut Context<'_, Self>) {
+        self.caret = position;
+        context.notify();
+    }
+
+    fn line_text(&self, line: LineIndex) -> Option<String> {
+        self.lines.get(line.get()).cloned()
     }
 }

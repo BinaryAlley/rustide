@@ -179,4 +179,12 @@ pub struct ThemeColors {
     /// The translucent wash laid over the icon of a control whose command is not implemented yet, and over a
     /// drop-down arrow beside it (THEMEDARK-109).
     pub not_implemented_icon_wash: ThemeColor,
+    /// The 1 px line between the two parts of a toolbar split button under the pointer (THEMEDARK-103).
+    pub toolbar_split_button_divider: ThemeColor,
+    /// The fill of a tooltip (THEMEDARK-105).
+    pub tooltip_fill: ThemeColor,
+    /// The 1 px border of a tooltip (THEMEDARK-105).
+    pub tooltip_border: ThemeColor,
+    /// The text of a tooltip (THEMEDARK-105).
+    pub tooltip_text: ThemeColor,
 }
