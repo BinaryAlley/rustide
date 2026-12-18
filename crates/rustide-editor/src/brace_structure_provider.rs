@@ -192,9 +192,11 @@ enum ScanState {
     Directive,
 }
 
-/// The scanner's state and the character before.
+/// A scan of text written with braces, character by character, that tells code from comments, strings, character
+/// literals and preprocessor directives: the brace structure provider and the brace indentation provider read braces
+/// through it.
 #[derive(Debug, Clone, Copy, Default)]
-struct Scanner {
+pub(crate) struct Scanner {
     /// Where the scan is.
     state: ScanState,
     /// The previous character in code, which tells a verbatim string from a plain one.
@@ -206,7 +208,7 @@ struct Scanner {
 impl Scanner {
     /// Moves past `character`, returning it when it is a brace or parenthesis in code, or returning `#` when
     /// `character` shows that the `#` before it starts a preprocessor directive.
-    fn step(&mut self, character: char) -> Option<char> {
+    pub(crate) fn step(&mut self, character: char) -> Option<char> {
         match self.step_directive(character) {
             DirectiveStep::Started => return Some('#'),
             DirectiveStep::Consumed => return None,
@@ -250,6 +252,16 @@ impl Scanner {
             self.previous = Some(character);
         }
         None
+    }
+
+    /// Returns whether the scan is inside a block comment.
+    pub(crate) const fn is_in_block_comment(self) -> bool {
+        matches!(self.state, ScanState::BlockComment | ScanState::BlockCommentStar)
+    }
+
+    /// Returns whether the scan is in code: outside comments, strings, character literals and directives.
+    pub(crate) const fn is_in_code(self) -> bool {
+        matches!(self.state, ScanState::Code | ScanState::Slash)
     }
 }
 

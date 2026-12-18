@@ -3,7 +3,7 @@
 use std::{fmt, path::Path, sync::Arc};
 
 use gpui::{App, Global};
-use rustide_editor::StructureProvider;
+use rustide_editor::{BracketPair, IndentationProvider, StructureProvider};
 use rustide_language::LanguageService;
 use rustide_syntax::Classifier;
 
@@ -32,11 +32,23 @@ pub struct LanguageSupport {
     /// Tells what each piece of a file's text means, from a language service, for the second pass of coloring; `None`
     /// leaves it to another registration, and a file without one keeps the syntax pass's colors.
     pub language_service: Option<Arc<dyn LanguageService>>,
+    /// Decides how deep each line of a file must be indented, for the caret on an empty line and for Enter
+    /// (EDITOR-129); `None` leaves it to another registration, and a file without one indents a line like the nearest
+    /// line above it with text.
+    pub indentation_provider: Option<Arc<dyn IndentationProvider>>,
+    /// The brackets and quotes whose closers typing inserts in a file (EDITOR-124); `None` leaves them to another
+    /// registration, and a file without them gets no automatic closing.
+    pub bracket_pairs: Option<&'static [BracketPair]>,
 }
 
 impl fmt::Debug for LanguageSupport {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("LanguageSupport").field("line_comment", &self.line_comment).finish_non_exhaustive()
+        formatter
+            .debug_struct("LanguageSupport")
+            .field("line_comment", &self.line_comment)
+            .field("indentation_provider", &self.indentation_provider)
+            .field("bracket_pairs", &self.bracket_pairs)
+            .finish_non_exhaustive()
     }
 }
 
@@ -70,6 +82,18 @@ impl Global for Languages {}
 /// lines an edit touches lose their semantic colors until the next answer. A failed request leaves the colors as they
 /// are and stops the classification of that text until the text changes or the view shows text outside the failed
 /// range.
+///
+/// For indentation, the editor asks the [`IndentationProvider`] on the user interface thread, with the current
+/// snapshot, how deep a line must be indented: each time a single caret is placed on a line that is empty or holds
+/// white space shorter than that, by a click, Up or Down, Home or End, and for every line Enter makes. The provider must
+/// answer at once, reading only the snapshot (AGENTS.md rule 24); the editor writes no white space until the user
+/// types there (EDITOR-130, EDITOR-131). Without a provider, a line is indented like the nearest line above it with text.
+///
+/// For automatic closing, the editor takes the [`BracketPair`]s when it opens the file. Typing an opening character
+/// with an empty selection inserts its closer too, unless text that is not white space or a closing character follows
+/// the caret, a quote follows a letter or digit, or the syntax classifications put the caret inside a comment, a string
+/// or inactive code. The closer inserted is stepped over when typed, Backspace between the two characters deletes both,
+/// and, with a `{` `}` pair, Enter between those braces opens a block (EDITOR-124 to EDITOR-128).
 pub fn register_language(app: &mut App, language: LanguageSupport) {
     app.default_global::<Languages>().0.push(language);
 }
@@ -90,6 +114,18 @@ pub(crate) fn classifier_for(app: &App, path: &Path) -> Option<Arc<dyn Classifie
 pub(crate) fn language_service_for(app: &App, path: &Path) -> Option<Arc<dyn LanguageService>> {
     let languages = app.try_global::<Languages>()?;
     languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.language_service.as_ref().map(Arc::clone))
+}
+
+/// Returns the indentation provider for the file at `path`: the last registered one that serves it.
+pub(crate) fn indentation_provider_for(app: &App, path: &Path) -> Option<Arc<dyn IndentationProvider>> {
+    let languages = app.try_global::<Languages>()?;
+    languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.indentation_provider.as_ref().map(Arc::clone))
+}
+
+/// Returns the bracket pairs for the file at `path`: the last registered ones that serve it.
+pub(crate) fn bracket_pairs_for(app: &App, path: &Path) -> Option<&'static [BracketPair]> {
+    let languages = app.try_global::<Languages>()?;
+    languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.bracket_pairs)
 }
 
 /// Returns the line comment marker for the file at `path`: the last registered one that serves it.

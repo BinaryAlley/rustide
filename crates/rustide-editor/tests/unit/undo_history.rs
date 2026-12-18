@@ -76,3 +76,18 @@ fn record_when_something_was_undone_should_drop_the_redo_list() {
     assert!(!history.can_redo());
     assert!(history.take_redo().is_none());
 }
+
+#[test]
+fn record_when_a_continuation_follows_another_action_should_join_its_entry() {
+    // Arrange
+    let mut history = UndoHistory::default();
+    history.record(typed(0), EditKind::Other);
+
+    // Act
+    history.record(typed(1), EditKind::Continuation);
+    let entry = history.take_undo();
+
+    // Assert
+    assert_eq!(entry.map(|joined| joined.steps.len()), Some(2));
+    assert!(!history.can_undo());
+}

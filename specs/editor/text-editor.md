@@ -544,7 +544,13 @@ All keys below are the documented defaults of the General profile (public docume
   its end.
 - **EDITOR-066** — Enter breaks the line at the caret. The new line is indented like the line above (public
   documentation: "Block" indenting matches the previous line; "Smart" indenting by language comes with language
-  support).
+  support). *Revised (operator, 2026-12-18):* the new line gets no white space; its caret stands at the indentation
+  the line needs (EDITOR-129, EDITOR-130), and the indentation is filled in when the user types (EDITOR-131). When
+  text follows the caret, that text moves to the new line without the white space that preceded it, after real
+  indentation up to the column the new line needs, written in the file's kind of indentation, and the caret goes
+  before that text (inferred; Enter in the middle of a statement keeps the rest of it aligned with the block). When
+  only white space follows the caret, that white space is removed from the broken line and the new line is empty
+  (inferred).
 - **EDITOR-067** — Tab inserts indentation at the caret: spaces up to the next indent stop when the file indents with
   spaces, otherwise a tab (public documentation: insert spaces or keep tabs; default sizes 4). With a selection over
   several lines, Tab indents every selected line by one level (inferred).
@@ -567,6 +573,86 @@ All keys below are the documented defaults of the General profile (public docume
   whole, without splitting the caret's line. The caret stays at the same place in its own line, which moves down by
   one (inferred).
 - **EDITOR-072** — Ctrl+L cuts the caret's line, and Ctrl+Shift+L deletes it.
+
+### Automatic closing of brackets and quotes
+
+The operator chose this behavior on 2026-12-18 (the opening bracket inserts its closer, the closer steps over it,
+Backspace deletes the pair, Enter opens a block). Which characters pair is the language's choice; for C# it is
+`(` `)`, `[` `]`, `{` `}`, `"` `"` and `'` `'` (operator). Each requirement below holds at every caret when there are
+several (inferred), and through automation as well as from the keyboard, since typing is the same command
+(EDITOR-085).
+
+- **EDITOR-124** — **Pair insertion**: typing an opening character of a pair with an empty selection inserts the
+  opening character and its closer, and puts the caret between them (operator). The closer is inserted only when the
+  character after the caret is white space, the end of the line, or a closing character (`)`, `]`, `}`, `;`, `,`);
+  before any other character only the opening character is inserted, so typing `(` in front of a word does not add
+  `)` (inferred). No pair is inserted inside a comment, inside a string or character literal (a quote typed there is a
+  plain character), or in inactive preprocessor code (inferred); a quote typed right after a letter or digit, as in
+  `don't` outside code, is not paired (inferred). The caret counts as inside a comment, string, character literal or
+  inactive code when both the character before it and the character after it belong to it, or when the character
+  before it belongs to a comment or inactive code and the line ends at the caret; right after a string's closing
+  quote it is outside (inferred). Until the language's syntax pass has classified the text, the caret counts as
+  outside (inferred). With a non-empty selection, typing an opening character replaces the
+  selection as EDITOR-064 says and inserts no closer (inferred; question 35).
+- **EDITOR-125** — **Stepping over the closer**: while the caret is between an opening character and the closer that
+  EDITOR-124 inserted, typing that closer moves the caret past it instead of inserting another (operator). The pair is
+  remembered from its insertion until the caret leaves the text between the two characters (by a click, a movement or
+  an edit outside it); typing inside the pair, including a line break, keeps it remembered (inferred). A closer the
+  user typed, or one already in the file, is never stepped over: typing `)` before such a `)` inserts a `)` (inferred).
+  Nested pairs each step over their own closer, innermost first (inferred).
+- **EDITOR-126** — **Deleting the pair**: Backspace with the caret right after an opening character and right before
+  the closer EDITOR-124 inserted for it, the two characters next to each other, deletes both characters (operator);
+  this holds also after text typed between them was deleted again (inferred). In any other
+  position Backspace deletes one character as EDITOR-065 says (inferred).
+- **EDITOR-127** — **Enter between braces**: Enter with the caret right between `{` and `}` (nothing between them on
+  the line, whether or not EDITOR-124 inserted the `}`) breaks the line twice: the `}` moves to a line of its own,
+  indented like the line holding the `{`, and the caret goes to the empty line between them, at the indentation that
+  line needs (EDITOR-129, EDITOR-130) (operator). The whole of it is one edit and one undo step (inferred). It applies
+  only in a language whose pairs include `{` `}`; elsewhere Enter between braces is a plain Enter (inferred).
+- **EDITOR-128** — **Undo**: the closer EDITOR-124 inserts belongs to the same undo step as the typed opening character
+  (inferred; the product's own undo of the closer alone is not observed, question 36). Stepping over a closer changes
+  no text and adds nothing to undo (inferred).
+
+### Indentation of empty lines
+
+The operator chose on 2026-12-18 that a caret on an empty line inside code stands at the indentation the code needs
+there, wherever it got there from: a click, Up and Down, or Enter. No white space is inserted until the user types.
+
+- **EDITOR-129** — **The indentation a line needs** is the language's to decide (inferred). For C#: a line inside a
+  braced block (a type, a namespace block, a member's body, an accessor, a statement block, an initializer or a
+  `switch` body) is indented one level deeper than the line holding the innermost such block's `{`; a line inside a
+  `switch` section is one level deeper than its `case` or `default` label; a line holding a `}` is indented like the
+  line holding its `{`; a line outside every block is at the left edge (column 0) (inferred from public documentation
+  of "Smart" indenting and the product's default C# formatting, which indents block contents and case contents). A
+  level is the file's indent size (EDITOR-030). "One level deeper than a line" means that line's own indentation in
+  the file, in display columns (tabs counted at the tab size), plus one level, however that line was indented
+  (inferred). Braces inside comments, strings and character literals do not count (inferred). A `case` or `default`
+  label's own line follows the brace rule (one level deeper than the line holding the `switch` body's `{`), and when a
+  braced block sits inside a `switch` section, the innermost construct decides: a line inside that block follows the
+  brace rule from the block's `{` line (inferred). In a file no language serves, a line needs the indentation of the
+  nearest line above it that holds any text (inferred: "Block" indenting, EDITOR-066).
+- **EDITOR-130** — **Where the caret goes on an empty line**: on a line that is empty or holds only white space
+  shorter than the indentation it needs, a single caret stands at that indentation, in the empty space past the
+  line's end, drawn there like a caret past a line's end (EDITOR-116), with nothing changed in the text (operator).
+  This happens when the caret is placed there by a click anywhere on the line, when Up or Down moves it onto the line,
+  and when Enter makes the line (operator). Up and Down keep the caret's remembered horizontal position (EDITOR-049)
+  for the next non-empty line: moving down through an empty line from column 30 puts the caret back at column 30 on
+  the next line that is long enough (inferred). Placing the caret there does not mark the document changed and adds
+  nothing to undo (inferred, as for EDITOR-116). With several carets, Enter does this at each caret (inferred).
+- **EDITOR-131** — **Typing at that indentation**: typing or pasting at such a caret first fills the line up to the
+  caret with the file's kind of indentation (spaces, or tabs and then spaces, as EDITOR-067 says), then inserts the
+  text; the filling and the typed text are one undo step (inferred). When the line already holds some white space,
+  that white space is replaced by the filling, so the line's whole indentation is in the file's kind (inferred). This
+  differs from EDITOR-116, whose padding is always spaces. Moving the caret away from the line without typing leaves the line as it was (inferred).
+- **EDITOR-132** — **Keys at that indentation**: Home and End keep the caret where it is on such a line, since the
+  indentation is the line's first non-blank position and its end (inferred). Left moves the caret to the end of the
+  previous line; Right moves it to the start of the next line (inferred, as on any line's end). Backspace drops the
+  indentation and puts the caret at the line's real end, changing nothing; a second Backspace deletes the line break
+  as usual (inferred; question 37). Delete joins the next line onto this one, as at any line's end, and the caret
+  stays at the line's real end, before the joined text (inferred). Enter
+  (EDITOR-066) breaks the line and puts the caret on the new line at the indentation it needs (operator). The caret
+  position in the bottom bar (EDITOR-046) shows the column the caret stands in (inferred, as EDITOR-116 says).
+  Through automation each caret reports how many columns past its line's end it stands (EDITOR-116).
 
 ### Multiple carets
 
@@ -668,8 +754,9 @@ submenu; its exact items are inferred from the command names).
   so a caret past the end of its line stays in the carets' common column (Left from one column past the end puts it
   at the end); Up and Down move them as EDITOR-049 says; End puts each caret at its own line's end, Home as EDITOR-050
   says (inferred). Once only one caret is left (Esc, EDITOR-102), a caret past its line's end moves to the line's end
-  (inferred). Outside column carets the caret never stands past a line's end: a single caret clicked past the end goes
-  to the end (EDITOR-059), and the product's option to allow that everywhere is out of scope. The caret position
+  (inferred). Outside column carets the caret never stands past a line's end, except at the indentation of an empty
+  line (EDITOR-130): a single caret clicked past the end of a line with text goes to the end (EDITOR-059), and the
+  product's option to allow that everywhere is out of scope. The caret position
   (EDITOR-046) of a primary caret past its line's end shows the column it stands in, as if the line were padded
   (inferred). Through automation (EDITOR-085) each caret reports its place in the text and, separately, how many
   columns past the line's end it stands (zero on a normal caret) (inferred; AGENTS.md rule 61).
@@ -1096,3 +1183,8 @@ captured item. Single-pixel samples as above.
 34. With column carets made by Shift+Alt+Down or by a mouse drag, which caret stays when Esc is pressed: the one the
     rectangle grew from, or the one drawn in red, on the line where the movement ended (EDITOR-102, EDITOR-117)? Which
     line's number is drawn bright, and which caret's position does the bottom bar show?
+35. With text selected, does typing `(`, `[`, `{` or a quote replace the selection, or put the pair around it? The
+    product has an option for surrounding the selection; is it on by default? (EDITOR-124.)
+36. After typing `(` and getting `()`, does one Ctrl+Z take back only the inserted `)`, or both characters? (EDITOR-128.)
+37. With the caret standing at the indentation of an empty line (EDITOR-130), what does Backspace do: move the caret to
+    the line's start, back by one indent level, or delete the line break at once? (EDITOR-132.)

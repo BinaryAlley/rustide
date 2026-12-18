@@ -1,0 +1,257 @@
+//! Integration tests for [`rustide_editor_view::LanguageSupport`]'s indentation provider and bracket pairs, driven
+//! through the editor's commands as automation drives them (AGENTS.md rule 62).
+
+use std::{path::Path, sync::Arc};
+
+use rustide_editor::{BraceIndentationProvider, BracketPair, IndentationProvider};
+use rustide_syntax::{Classification, fixtures::FakeClassifier};
+use serde_json::{Value, json};
+
+use crate::editor_fixture::EditorFixture;
+
+/// A C# file of our own whose method body holds one empty line, line 5 (counted from 1), starting at byte 36.
+const EMPTY_BODY_LINE_SAMPLE: &str = "class Shelf\n{\n    void Fill()\n    {\n\n    }\n}\n";
+
+/// Where the empty line of [`EMPTY_BODY_LINE_SAMPLE`] starts.
+const EMPTY_BODY_LINE_START: usize = 36;
+
+/// The pairs C# registers (EDITOR-124's introduction).
+const CSHARP_PAIRS: &[BracketPair] = &[
+    BracketPair { open: '(', close: ')' },
+    BracketPair { open: '[', close: ']' },
+    BracketPair { open: '{', close: '}' },
+    BracketPair { open: '"', close: '"' },
+    BracketPair { open: '\'', close: '\'' },
+];
+
+/// Returns how many columns past its line's end each caret stands, as automation reports it.
+fn columns_past_line_end(fixture: &EditorFixture) -> Vec<u64> {
+    let state = fixture.state();
+    state
+        .get("selections")
+        .and_then(Value::as_array)
+        .map_or_else(Vec::new, |all| all.iter().filter_map(|each| each.get("headColumnsPastLineEnd").and_then(Value::as_u64)).collect())
+}
+
+/// Returns whether `path` is a C# file, as the tests' own registrations decide it.
+fn is_csharp_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "cs")
+}
+
+/// Returns whether `path` is a plain text file.
+fn is_text_file(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "txt")
+}
+
+/// Covers EDITOR-129 and EDITOR-130.
+#[test]
+fn set_selection_when_an_empty_line_is_inside_a_block_of_a_brace_file_should_stand_at_its_indentation_without_editing() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Shelf.cs", EMPTY_BODY_LINE_SAMPLE).expect("the file opens");
+
+    // Act
+    fixture.run("editor.set-selection", &[("anchor", &EMPTY_BODY_LINE_START.to_string())]);
+
+    // Assert
+    let state = fixture.state();
+    assert_eq!(fixture.selection(), (36, 36));
+    assert_eq!(columns_past_line_end(&fixture), [8], "EDITOR-130: the built-in brace registration indents a method body two levels deep");
+    assert_eq!(state.get("caret"), Some(&json!({ "line": 5, "character": 9 })), "EDITOR-132: Ch shows the column the caret stands in");
+    assert_eq!(fixture.text(), EMPTY_BODY_LINE_SAMPLE);
+    assert_eq!(state.get("isModified"), Some(&Value::Bool(false)));
+}
+
+/// Covers EDITOR-130.
+#[test]
+fn caret_down_when_moving_onto_an_empty_line_inside_a_block_should_stand_at_its_indentation() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Shelf.cs", EMPTY_BODY_LINE_SAMPLE).expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "35")]);
+
+    // Act
+    fixture.run("editor.caret-down", &[]);
+
+    // Assert
+    assert_eq!((fixture.selection(), columns_past_line_end(&fixture)), ((36, 36), vec![8]));
+}
+
+/// Covers EDITOR-131.
+#[test]
+fn insert_text_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_fill_it_and_undo_as_one_step() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Shelf.cs", EMPTY_BODY_LINE_SAMPLE).expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", &EMPTY_BODY_LINE_START.to_string())]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    let typed = fixture.text();
+    fixture.run("edit.undo", &[]);
+
+    // Assert
+    assert_eq!(typed, "class Shelf\n{\n    void Fill()\n    {\n        x\n    }\n}\n");
+    assert_eq!(fixture.text(), EMPTY_BODY_LINE_SAMPLE, "one undo takes back the filling and the typed text together");
+}
+
+/// Covers EDITOR-066 and EDITOR-130.
+#[test]
+fn new_line_when_the_caret_ends_a_line_opening_a_block_should_leave_the_new_line_empty_with_the_caret_one_level_deeper() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Shelf.cs", "class Shelf\n{\n    void Fill()\n    {\n    }\n}\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "35")]);
+
+    // Act
+    fixture.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!(fixture.text(), EMPTY_BODY_LINE_SAMPLE);
+    assert_eq!((fixture.selection(), columns_past_line_end(&fixture)), ((36, 36), vec![8]));
+}
+
+/// Covers EDITOR-129 and EDITOR-130.
+#[test]
+fn set_selection_when_a_registration_gives_plain_text_files_an_indentation_provider_should_use_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let provider: Arc<dyn IndentationProvider> = Arc::new(BraceIndentationProvider::default());
+    fixture.register_editing(is_text_file, Some(provider), None);
+    fixture.open("notes.txt", "{\n\n}\n").expect("the file opens");
+
+    // Act
+    fixture.run("editor.set-selection", &[("anchor", "2")]);
+
+    // Assert
+    assert_eq!(columns_past_line_end(&fixture), [4]);
+}
+
+/// Covers EDITOR-129 and EDITOR-130.
+#[test]
+fn set_selection_when_no_language_serves_the_file_should_stand_at_the_indentation_of_the_nearest_line_above_with_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("notes.txt", "    {\n\n\n}\n").expect("the file opens");
+
+    // Act
+    fixture.run("editor.set-selection", &[("anchor", "7")]);
+
+    // Assert
+    assert_eq!(columns_past_line_end(&fixture), [4], "Block indenting: like the line above that holds text, not one level deeper");
+}
+
+/// Covers EDITOR-129.
+#[test]
+fn set_selection_when_a_later_registration_gives_no_indentation_provider_should_keep_the_earlier_one() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+    fixture.open("Shelf.cs", EMPTY_BODY_LINE_SAMPLE).expect("the file opens");
+
+    // Act
+    fixture.run("editor.set-selection", &[("anchor", &EMPTY_BODY_LINE_START.to_string())]);
+
+    // Assert
+    assert_eq!(columns_past_line_end(&fixture), [8]);
+}
+
+/// Covers EDITOR-124 and EDITOR-125.
+#[test]
+fn insert_text_when_the_language_registers_pairs_should_insert_the_closer_and_step_over_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+    fixture.open("Shelf.cs", "Fill;\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "4")]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "(")]);
+    let paired = (fixture.text(), fixture.selection());
+    fixture.run("editor.insert-text", &[("text", ")")]);
+
+    // Assert
+    assert_eq!(paired, ("Fill();\n".to_owned(), (5, 5)), "EDITOR-124");
+    assert_eq!((fixture.text(), fixture.selection()), ("Fill();\n".to_owned(), (6, 6)), "EDITOR-125");
+}
+
+/// Covers EDITOR-126.
+#[test]
+fn delete_backward_when_the_caret_is_inside_an_empty_inserted_pair_should_delete_both_characters() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+    fixture.open("Shelf.cs", "Fill;\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "4")]);
+    fixture.run("editor.insert-text", &[("text", "[")]);
+
+    // Act
+    fixture.run("editor.delete-backward", &[]);
+
+    // Assert
+    assert_eq!((fixture.text(), fixture.selection()), ("Fill;\n".to_owned(), (4, 4)));
+}
+
+/// Covers EDITOR-127.
+#[test]
+fn new_line_when_the_caret_is_between_braces_should_open_the_block() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+    fixture.open("Shelf.cs", "class Shelf\n{}\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "13")]);
+
+    // Act
+    fixture.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!(fixture.text(), "class Shelf\n{\n\n}\n");
+    assert_eq!((fixture.selection(), columns_past_line_end(&fixture)), ((14, 14), vec![4]));
+}
+
+/// Covers EDITOR-124.
+#[test]
+fn insert_text_when_the_caret_is_inside_a_classified_string_or_comment_should_insert_only_the_typed_character() {
+    // Arrange
+    let cases = [
+        ("a string", "s = \"x, y\";\n", "\"x, y\"", Classification::STRING, 7, "s = \"x,( y\";\n"),
+        ("a comment", "// x, y\n", "// x, y", Classification::COMMENT, 5, "// x,( y\n"),
+    ];
+
+    for (case, text, classified, classification, caret, expected) in cases {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let classifier = Arc::new(FakeClassifier::default());
+        classifier.classify_word(classified, classification);
+        fixture.classify_csharp_with(&classifier);
+        fixture.register_editing(is_csharp_file, None, Some(CSHARP_PAIRS));
+        fixture.open("Shelf.cs", text).expect("the file opens");
+        fixture.wait_for_classifications();
+        fixture.run("editor.set-selection", &[("anchor", &caret.to_string())]);
+
+        // Act
+        fixture.run("editor.insert-text", &[("text", "(")]);
+
+        // Assert
+        assert_eq!(fixture.text(), expected, "case: {case}");
+    }
+}
+
+/// Covers EDITOR-124 and EDITOR-127.
+#[test]
+fn insert_text_and_new_line_when_only_the_built_in_brace_registration_serves_the_file_should_pair_nothing() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Shelf.cs", "class Shelf\n\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "12")]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "{")]);
+    let typed = fixture.text();
+    fixture.run("editor.insert-text", &[("text", "}")]);
+    fixture.run("editor.caret-left", &[]);
+    fixture.run("editor.new-line", &[]);
+
+    // Assert
+    assert_eq!(typed, "class Shelf\n{\n", "EDITOR-124: the built-in registration registers no pairs");
+    assert_eq!(fixture.text(), "class Shelf\n{\n}\n", "EDITOR-127: without a `{{ }}` pair, Enter between braces is a plain Enter");
+}

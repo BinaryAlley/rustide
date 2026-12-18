@@ -10,6 +10,7 @@ autotests = false
 
 [dependencies]
 gpui.workspace = true
+rustide-editor.workspace = true
 rustide-editor-view.workspace = true
 rustide-host-protocol.workspace = true
 rustide-language.workspace = true

@@ -20,14 +20,16 @@ pub struct Selections {
 impl Selections {
     /// Creates the selections of a document with one caret, selecting `selection`.
     pub fn new(selection: Selection) -> Self {
-        Self { carets: vec![Caret { selection, goal_column: None, virtual_space: VirtualSpace::default() }], primary: 0 }
+        Self { carets: vec![Caret { selection, goal_column: None, virtual_space: VirtualSpace::default(), padding: Padding::Spaces }], primary: 0 }
     }
 
     /// Creates the selections `selections`, with the one at `primary` as the primary one. Selections that touch or
     /// overlap merge into one; an empty list gives one caret at the start of the text.
     pub fn from_selections(selections: impl IntoIterator<Item = Selection>, primary: usize) -> Self {
-        let carets: Vec<Caret> =
-            selections.into_iter().map(|selection| Caret { selection, goal_column: None, virtual_space: VirtualSpace::default() }).collect();
+        let carets: Vec<Caret> = selections
+            .into_iter()
+            .map(|selection| Caret { selection, goal_column: None, virtual_space: VirtualSpace::default(), padding: Padding::Spaces })
+            .collect();
         Self::from_carets(carets, primary)
     }
 
@@ -72,7 +74,8 @@ impl Selections {
     /// Returns these selections with every caret back at the text, none past its line's end.
     #[must_use]
     pub fn without_virtual_space(&self) -> Self {
-        Self { carets: self.carets.iter().map(|caret| Caret { virtual_space: VirtualSpace::default(), ..*caret }).collect(), primary: self.primary }
+        let carets = self.carets.iter().map(|caret| Caret { virtual_space: VirtualSpace::default(), padding: Padding::Spaces, ..*caret }).collect();
+        Self { carets, primary: self.primary }
     }
 
     /// Returns the number of carets.
@@ -136,6 +139,8 @@ pub(crate) struct Caret {
     pub(crate) goal_column: Option<usize>,
     /// How far the selection's ends stand past their line's end.
     pub(crate) virtual_space: VirtualSpace,
+    /// What typing at the caret fills the space past its line's end with.
+    pub(crate) padding: Padding,
 }
 
 impl Caret {
@@ -156,9 +161,20 @@ impl Caret {
     }
 }
 
-/// How many columns past the end of its line each end of a selection stands. Only column carets stand there
-/// (EDITOR-116): a column of carets keeps its column on lines shorter than it, and typing on such a line first pads
-/// it with spaces up to the caret.
+/// What typing at a caret standing past its line's end fills the line with, up to the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Padding {
+    /// Spaces from the line's end, as for column carets (EDITOR-116).
+    Spaces,
+    /// The line's whole indentation, in the file's kind, replacing the white space the line holds: the caret stands at
+    /// the indentation of an empty line (EDITOR-130, EDITOR-131).
+    Indentation,
+}
+
+/// How many columns past the end of its line each end of a selection stands. Column carets stand there (EDITOR-116): a
+/// column of carets keeps its column on lines shorter than it, and typing on such a line first pads it with spaces up
+/// to the caret. So does a single caret at the indentation of an empty line (EDITOR-130), where typing first fills the
+/// line with its indentation (EDITOR-131).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct VirtualSpace {
     /// The columns past the line's end of the selection's anchor.

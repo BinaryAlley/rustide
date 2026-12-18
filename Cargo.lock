@@ -4660,6 +4660,7 @@ name = "rustide-csharp"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "rustide-editor",
  "rustide-editor-view",
  "rustide-host-protocol",
  "rustide-language",

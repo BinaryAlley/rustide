@@ -4,7 +4,7 @@ use std::{path::Path, rc::Rc, sync::Arc};
 
 use gpui::App;
 use rustide_commands::CommandError;
-use rustide_editor::BraceStructureProvider;
+use rustide_editor::{BraceIndentationProvider, BraceStructureProvider};
 use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, register_document_editor};
 
 use crate::{
@@ -20,8 +20,8 @@ use crate::{
 pub const TEXT_EDITOR: &str = "text";
 
 /// Registers the text editor: it opens any file, so editors registered later for particular files win over it. Also
-/// registers the editor's commands, and the brace structure provider and the `//` line comments for languages written
-/// with braces.
+/// registers the editor's commands, and the brace structure provider, the brace indentation provider and the `//` line
+/// comments for languages written with braces; it registers no bracket pairs.
 ///
 /// # Errors
 ///
@@ -38,11 +38,21 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             line_comment: None,
             classifier: None,
             language_service: None,
+            indentation_provider: Some(Arc::new(BraceIndentationProvider::default())),
+            bracket_pairs: None,
         },
     );
     register_language(
         app,
-        LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//"), classifier: None, language_service: None },
+        LanguageSupport {
+            can_handle: has_slash_line_comments,
+            structure_provider: None,
+            line_comment: Some("//"),
+            classifier: None,
+            language_service: None,
+            indentation_provider: None,
+            bracket_pairs: None,
+        },
     );
     register_document_editor(
         app,

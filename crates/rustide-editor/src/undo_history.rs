@@ -21,13 +21,18 @@ pub(crate) struct UndoHistory {
 }
 
 impl UndoHistory {
-    /// Records `step`, made by an action of `kind`; typing that follows typing joins its entry.
+    /// Records `step`, made by an action of `kind`; typing that follows typing joins its entry, and so does the rest of
+    /// an action (`EditKind::Continuation`).
     pub(crate) fn record(&mut self, step: UndoStep, kind: EditKind) {
         self.redo.clear();
-        let can_join = self.can_merge && kind == EditKind::Typing;
-        if let Some(last) =
-            self.undo.last_mut().filter(|last| can_join && last.kind == EditKind::Typing && Some(last.id) != self.saved && last.after == step.before)
-        {
+        let can_join = match kind {
+            EditKind::Typing => self.can_merge,
+            EditKind::Continuation => true,
+            EditKind::Other => false,
+        };
+        let saved = self.saved;
+        let joins = |last: &UndoEntry| (kind == EditKind::Continuation || last.kind == EditKind::Typing) && Some(last.id) != saved;
+        if let Some(last) = self.undo.last_mut().filter(|last| can_join && joins(last) && last.after == step.before) {
             last.after = step.after.clone();
             last.steps.push(step);
             return;
@@ -126,6 +131,9 @@ pub(crate) enum EditKind {
     Typing,
     /// Anything else: deleting, pasting, indenting, a new line.
     Other,
+    /// The second change of the action whose change was recorded just before, such as the indentation Enter writes
+    /// once the line is broken: it always joins that action's entry.
+    Continuation,
 }
 
 #[cfg(test)]

@@ -14,8 +14,8 @@ use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHa
 use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
-    CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
-    ZoomLevel, offset_at_visual_column, visual_column,
+    BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, Selection,
+    SelectionMode, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
@@ -29,7 +29,7 @@ use crate::{
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
-    language_support::{classifier_for, language_service_for, line_comment_for, structure_provider_for},
+    language_support::{bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, structure_provider_for},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -69,6 +69,11 @@ pub struct EditorView {
     structure_provider: Option<Arc<dyn StructureProvider>>,
     /// The marker that starts a line comment in the file's language, for the comment commands; `None` when it has none.
     line_comment: Option<&'static str>,
+    /// Decides the indentation of the file's lines, given to the model when the file is open; `None` for files no
+    /// provider serves.
+    indentation_provider: Option<Arc<dyn IndentationProvider>>,
+    /// The brackets and quotes whose closers typing inserts in the file, given to the model when the file is open.
+    bracket_pairs: &'static [BracketPair],
     /// Works out the regions in the background; replacing it cancels the previous computation.
     structure_task: Option<Task<()>>,
     /// Classifies the text for coloring; `None` for files no classifier serves.
@@ -164,6 +169,8 @@ impl EditorView {
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
+        let indentation_provider = indentation_provider_for(app, &path);
+        let bracket_pairs = bracket_pairs_for(app, &path).unwrap_or_default();
         let language_service = language_service_for(app, &path);
         let classification = classifier_for(app, &path).map(|classifier| DocumentClassification {
             document: Arc::new(Mutex::new(classifier.start_document())),
@@ -193,6 +200,8 @@ impl EditorView {
                 marked: None,
                 structure_provider,
                 line_comment,
+                indentation_provider,
+                bracket_pairs,
                 structure_task: None,
                 classification,
                 language_service,
@@ -258,7 +267,9 @@ impl EditorView {
             Ok(file) => {
                 let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
                 let settings = EditorSettings { indentation, ..EditorSettings::default() };
-                let model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(platform_line_ending), settings);
+                let mut model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(platform_line_ending), settings);
+                model.set_indentation_provider(self.indentation_provider.clone());
+                model.set_bracket_pairs(self.bracket_pairs);
                 DocumentState::Ready { model: Box::new(model), encoding: file.encoding }
             }
             Err(error) => DocumentState::Failed(error.to_string()),

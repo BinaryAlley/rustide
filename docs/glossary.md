@@ -29,7 +29,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   and the arrows, or with Alt, Shift+Alt or Ctrl+Shift and the mouse.
 - **Past the line's end** (virtual space): where a column caret stands on a line shorter than its column
   (`VirtualSpace`, counted in columns). Nothing there is text until something is typed, which first pads the line
-  with spaces up to the caret.
+  with spaces up to the caret. A single caret on an empty line stands there too, at the line's **indentation**: the
+  display columns the line needs before its text, which the language's **indentation provider** decides
+  (`IndentationProvider`); typing there first fills the line with that indentation.
 - **Goal column**: the visual column moving up and down tries to keep.
 - **Visual column**: a column as drawn, with tabs reaching the next tab stop.
 - **Region**: a multi-line construct the editor knows about (`StructureRegion`): a **block** in braces, which can be
@@ -42,8 +44,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Structure guide**: the dotted vertical line beside the inner lines of a region, broken where a line's text
   reaches into its column.
 - **Structure provider**: what finds a text's regions.
+- **Bracket pair**: an opening character whose closer typing inserts with it, such as `(` and `)` or a quote and
+  itself (`BracketPair`); an **inserted pair** is one typing inserted, whose closer is stepped over when typed.
 - **Language support**: what a language gives the text editor (`LanguageSupport`): its structure provider, its
-  line comment marker and its classifier; a language service registers it for its files.
+  line comment marker, its classifier, its indentation provider and its bracket pairs; a language service registers
+  it for its files.
 - **Classification**: what a piece of text is, for coloring, named with dotted names such as `keyword.control` that
   fall back to their parents (`Classification`). A **classified span** is a range of text with its classification;
   the theme gives each classification its **classification style**.

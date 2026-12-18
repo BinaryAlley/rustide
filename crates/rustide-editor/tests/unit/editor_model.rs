@@ -5,8 +5,8 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit, TextError, TextVersion};
 
 use crate::{
-    BraceStructureProvider, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode,
-    Selections, StructureProvider, VirtualSpace, ZoomLevel,
+    BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection,
+    SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -101,8 +101,9 @@ fn insert_text_when_pasting_line_breaks_should_use_the_documents_line_ending() {
     assert_eq!(editor.line_ending(), LineEnding::CarriageReturnLineFeed);
 }
 
+/// Covers EDITOR-066 and EDITOR-130.
 #[test]
-fn insert_newline_when_the_line_is_indented_should_indent_the_new_line_alike() {
+fn insert_newline_when_the_line_is_indented_should_leave_the_new_line_empty_with_the_caret_at_its_indentation() {
     // Arrange
     let mut editor = model("    call();");
     editor.set_selection(caret(11));
@@ -111,8 +112,9 @@ fn insert_newline_when_the_line_is_indented_should_indent_the_new_line_alike() {
     editor.insert_newline().expect("the edit applies");
 
     // Assert
-    assert_eq!(text_of(&editor), "    call();\n    ");
-    assert_eq!(editor.selection(), caret(16));
+    assert_eq!(text_of(&editor), "    call();\n");
+    assert_eq!(editor.selection(), caret(12));
+    assert_eq!(virtual_heads_of(&editor), [4]);
     assert_eq!((editor.caret_line(), editor.caret_character_column()), (LineIndex::new(1), 4));
 }
 
@@ -1795,4 +1797,432 @@ fn replace_text_when_the_edits_overlap_should_fail_and_leave_the_text() {
     // Assert
     assert_eq!(replaced, Err(crate::EditorError::EditRejected { source: TextError::OverlappingEdits { offset: ByteOffset::new(2) } }));
     assert_eq!(text_of(&editor), "abcdef");
+}
+
+/// Covers EDITOR-066 and EDITOR-130.
+#[test]
+fn insert_newline_when_only_white_space_follows_the_caret_should_leave_the_new_line_empty() {
+    // Arrange
+    let mut editor = model("    call();   ");
+    editor.set_selection(caret(11));
+
+    // Act
+    editor.insert_newline().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    call();\n", "the white space after the caret is removed from the broken line");
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(12), vec![4]));
+}
+
+/// Covers EDITOR-066.
+#[test]
+fn insert_newline_when_text_follows_the_caret_should_move_it_to_the_new_line_after_real_indentation_and_put_the_caret_before_it() {
+    // Arrange
+    let tabs = EditorSettings { indentation: Indentation::Tabs, ..EditorSettings::default() };
+    let cases = [
+        ("spaces, with white space before the moved text", EditorSettings::default(), "    call(a, b);", 11, "    call(a,\n    b);", 16),
+        ("spaces, with the text right after the caret", EditorSettings::default(), "    ab", 5, "    a\n    b", 10),
+        ("tabs", tabs, "\tcall(a, b);", 8, "\tcall(a,\n\tb);", 10),
+    ];
+
+    for (case, settings, text, clicked, expected_text, expected_head) in cases {
+        let mut editor = EditorModel::new(text, LineEnding::LineFeed, settings);
+        editor.set_selection(caret(clicked));
+
+        // Act
+        editor.insert_newline().expect("the edit applies");
+
+        // Assert
+        assert_eq!(
+            (text_of(&editor), editor.selection(), virtual_heads_of(&editor)),
+            (expected_text.to_owned(), caret(expected_head), vec![0]),
+            "case: {case}"
+        );
+    }
+}
+
+/// Covers EDITOR-066 and EDITOR-130.
+#[test]
+fn insert_newline_when_there_are_several_carets_should_put_each_at_its_new_line_indentation() {
+    // Arrange
+    let mut editor = with_carets("    a\n    b", &[(5, 5), (11, 11)]);
+
+    // Act
+    editor.insert_newline().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    a\n\n    b\n");
+    assert_eq!(carets_of(&editor), [(6, 6), (13, 13)]);
+    assert_eq!(virtual_heads_of(&editor), [4, 4]);
+}
+
+/// Covers EDITOR-129 and EDITOR-130.
+#[test]
+fn set_selection_when_the_caret_is_placed_on_an_empty_line_should_stand_at_the_indentation_of_the_line_above_without_editing() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+
+    // Act
+    editor.set_selection(caret(10));
+
+    // Assert
+    assert_eq!(editor.selection(), caret(10));
+    assert_eq!(virtual_heads_of(&editor), [4]);
+    assert_eq!(editor.caret_character_column(), 4);
+    assert_eq!(text_of(&editor), "    alpha\n\n    beta");
+    assert!(!editor.is_modified());
+    assert!(!editor.can_undo());
+}
+
+/// Covers EDITOR-129 and EDITOR-130.
+#[test]
+fn set_selection_when_a_line_is_empty_or_white_space_should_stand_at_the_needed_indentation_only_when_the_line_is_shorter() {
+    // Arrange
+    let cases = [
+        ("an empty line below empty lines", "    alpha\n\n\n", 11, 11, 4),
+        ("an empty last line", "    alpha\n", 10, 10, 4),
+        ("an empty first line, with nothing above", "\n    alpha", 0, 0, 0),
+        ("white space shorter than needed, clicked at its start", "    alpha\n  \nbeta", 10, 12, 2),
+        ("white space shorter than needed, clicked at its end", "    alpha\n  \nbeta", 12, 12, 2),
+        ("white space as long as needed", "    alpha\n    \nbeta", 11, 11, 0),
+        ("white space longer than needed", "    alpha\n        \nbeta", 12, 12, 0),
+    ];
+
+    for (case, text, clicked, expected_head, expected_columns_past_end) in cases {
+        let mut editor = model(text);
+
+        // Act
+        editor.set_selection(caret(clicked));
+
+        // Assert
+        assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(expected_head), vec![expected_columns_past_end]), "case: {case}");
+    }
+}
+
+/// Covers EDITOR-130.
+#[test]
+fn move_caret_when_moving_down_through_an_empty_line_should_stand_at_its_indentation_then_return_to_the_goal_column() {
+    // Arrange
+    let mut editor = model("    alpha beta gamma\n\n    delta epsilon zeta");
+    editor.set_selection(caret(14));
+
+    // Act
+    editor.move_caret(Movement::Down, SelectionMode::Move);
+    let on_empty_line = (editor.selection(), virtual_heads_of(&editor));
+    editor.move_caret(Movement::Down, SelectionMode::Move);
+
+    // Assert
+    assert_eq!(on_empty_line, (caret(21), vec![4]));
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(36), vec![0]));
+}
+
+/// Covers EDITOR-130.
+#[test]
+fn move_caret_when_moving_up_through_an_empty_line_should_stand_at_its_indentation_then_return_to_the_goal_column() {
+    // Arrange
+    let mut editor = model("    alpha beta gamma\n\n    delta epsilon zeta");
+    editor.set_selection(caret(36));
+
+    // Act
+    editor.move_caret(Movement::Up, SelectionMode::Move);
+    let on_empty_line = (editor.selection(), virtual_heads_of(&editor));
+    editor.move_caret(Movement::Up, SelectionMode::Move);
+
+    // Assert
+    assert_eq!(on_empty_line, (caret(21), vec![4]));
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(14), vec![0]));
+}
+
+/// Covers EDITOR-131.
+#[test]
+fn insert_text_when_typing_at_the_indentation_of_an_empty_line_should_fill_it_with_spaces_as_one_undo_step() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.insert_text("x").expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n    x\n    beta");
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(15), vec![0]));
+    assert_eq!(editor.undo(), Ok(true));
+    assert_eq!(text_of(&editor), "    alpha\n\n    beta", "one undo takes back the filling and the typed text together");
+}
+
+/// Covers EDITOR-131.
+#[test]
+fn insert_text_when_the_file_is_indented_with_tabs_should_fill_the_indentation_with_tabs_then_spaces() {
+    // Arrange
+    let tabs = EditorSettings { indentation: Indentation::Tabs, ..EditorSettings::default() };
+    let cases = [
+        ("whole tab stops", tabs, "\talpha\n\n\tbeta", 7, "\talpha\n\tx\n\tbeta"),
+        ("a tab stop and two columns", EditorSettings { indent_size: 2, ..tabs }, "\t  alpha\n\nbeta", 9, "\t  alpha\n\t  x\nbeta"),
+    ];
+
+    for (case, settings, text, clicked, expected) in cases {
+        let mut editor = EditorModel::new(text, LineEnding::LineFeed, settings);
+        editor.set_selection(caret(clicked));
+
+        // Act
+        editor.insert_text("x").expect("the edit applies");
+
+        // Assert
+        assert_eq!(text_of(&editor), expected, "case: {case}");
+    }
+}
+
+/// Covers EDITOR-131.
+#[test]
+fn insert_text_when_the_line_holds_white_space_shorter_than_needed_should_fill_it_up_to_the_caret() {
+    // Arrange
+    let mut editor = model("    alpha\n  \n    beta");
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.insert_text("x").expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n    x\n    beta");
+}
+
+/// Covers EDITOR-131.
+#[test]
+fn insert_text_when_the_line_holds_white_space_of_another_kind_should_replace_it_with_the_files_kind() {
+    // Arrange
+    let tabs = EditorSettings { indentation: Indentation::Tabs, ..EditorSettings::default() };
+    let cases = [
+        ("spaces in a file indented with tabs", tabs, "\talpha\n  \n\tbeta", 7, "\talpha\n\tx\n\tbeta"),
+        ("a tab in a file indented with spaces", EditorSettings::default(), "        alpha\n\t\nbeta", 14, "        alpha\n        x\nbeta"),
+    ];
+
+    for (case, settings, text, clicked, expected) in cases {
+        let mut editor = EditorModel::new(text, LineEnding::LineFeed, settings);
+        editor.set_selection(caret(clicked));
+
+        // Act
+        editor.insert_text("x").expect("the edit applies");
+
+        // Assert
+        assert_eq!(text_of(&editor), expected, "case: {case}");
+    }
+}
+
+/// Covers EDITOR-131.
+#[test]
+fn paste_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_fill_it_before_the_pasted_text() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.paste(&CopiedText { text: "y".to_owned(), is_whole_line: false }).expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n    y\n    beta");
+}
+
+/// Covers EDITOR-130 and EDITOR-131.
+#[test]
+fn move_caret_when_leaving_the_indentation_of_an_empty_line_without_typing_should_leave_the_line_as_it_was() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.move_caret(Movement::Down, SelectionMode::Move);
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n\n    beta");
+    assert!(!editor.is_modified());
+    assert!(!editor.can_undo());
+}
+
+/// Covers EDITOR-132.
+#[test]
+fn move_caret_when_home_or_end_is_pressed_at_the_indentation_of_an_empty_line_should_keep_the_caret_there() {
+    // Arrange
+    let movements = [Movement::LineStart, Movement::LineEnd];
+
+    for movement in movements {
+        let mut editor = model("    alpha\n\n    beta");
+        editor.set_selection(caret(10));
+
+        // Act
+        editor.move_caret(movement, SelectionMode::Move);
+
+        // Assert
+        assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(10), vec![4]), "movement: {movement:?}");
+    }
+}
+
+/// Covers EDITOR-132.
+#[test]
+fn move_caret_when_left_or_right_is_pressed_at_the_indentation_of_an_empty_line_should_go_to_the_neighboring_line() {
+    // Arrange
+    let cases = [("left, to the end of the line above", Movement::Left, 9), ("right, to the start of the line below", Movement::Right, 11)];
+
+    for (case, movement, expected_head) in cases {
+        let mut editor = model("    alpha\n\n    beta");
+        editor.set_selection(caret(10));
+
+        // Act
+        editor.move_caret(movement, SelectionMode::Move);
+
+        // Assert
+        assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(expected_head), vec![0]), "case: {case}");
+    }
+}
+
+/// Covers EDITOR-132.
+#[test]
+fn delete_backward_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_drop_the_indentation_without_editing() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+    let version = editor.version();
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(10), vec![0]));
+    assert_eq!(text_of(&editor), "    alpha\n\n    beta");
+    assert_eq!(editor.version(), version);
+    assert!(!editor.can_undo());
+}
+
+/// Covers EDITOR-132.
+#[test]
+fn delete_backward_when_the_indentation_was_dropped_should_delete_the_line_break() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+    editor.delete_backward().expect("the edit applies");
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n    beta");
+    assert_eq!(editor.selection(), caret(9));
+}
+
+/// Covers EDITOR-132.
+#[test]
+fn delete_forward_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_join_the_next_line() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.delete_forward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n    beta");
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(10), vec![0]), "the caret stays at the line's real end, before the joined text");
+}
+
+/// Covers EDITOR-066 and EDITOR-132.
+#[test]
+fn insert_newline_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_put_the_caret_at_the_new_line_indentation() {
+    // Arrange
+    let mut editor = model("    alpha\n\n    beta");
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.insert_newline().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "    alpha\n\n\n    beta");
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(11), vec![4]));
+}
+
+#[test]
+fn indent_when_the_caret_stands_at_the_indentation_of_an_empty_line_should_fill_it_and_indent_from_that_column() {
+    // Arrange
+    let mut editor = model("        alpha\n\n");
+    editor.set_selection(caret(14));
+
+    // Act
+    editor.indent().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "        alpha\n            \n");
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(26), vec![0]));
+}
+
+#[test]
+fn move_caret_when_several_carets_stand_at_the_indentation_of_new_lines_should_move_as_at_a_line_end() {
+    // Arrange
+    let mut editor = with_carets("    a\n    b", &[(5, 5), (11, 11)]);
+    editor.insert_newline().expect("the edit applies");
+
+    // Act
+    editor.move_caret(Movement::Left, SelectionMode::Move);
+
+    // Assert
+    assert_eq!(carets_of(&editor), [(5, 5), (12, 12)]);
+    assert_eq!(virtual_heads_of(&editor), [0, 0]);
+}
+
+#[test]
+fn clear_selection_when_column_carets_stand_past_an_empty_line_should_leave_the_primary_at_the_line_end() {
+    // Arrange
+    let mut editor = model("    alpha\n\n");
+    editor.select_column_rectangle((LineIndex::new(0), 6), (LineIndex::new(1), 6));
+
+    // Act
+    editor.clear_selection();
+
+    // Assert
+    assert_eq!((editor.selection(), virtual_heads_of(&editor)), (caret(10), vec![0]));
+}
+
+#[test]
+fn insert_text_when_a_pair_was_undone_and_redone_should_not_step_over_its_closer() {
+    // Arrange
+    let mut editor = model("");
+    editor.set_bracket_pairs(&[BracketPair { open: '(', close: ')' }]);
+    editor.insert_text("(").expect("the edit applies");
+    editor.undo().expect("the undo applies");
+    editor.redo().expect("the redo applies");
+
+    // Act
+    editor.insert_text(")").expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "())");
+}
+
+#[test]
+fn delete_backward_when_an_edit_removed_the_opening_character_should_forget_the_pair() {
+    // Arrange
+    let mut editor = model("x");
+    editor.set_bracket_pairs(&[BracketPair { open: '(', close: ')' }]);
+    editor.set_selection(caret(1));
+    editor.insert_text("(").expect("the edit applies");
+    editor.replace_text(vec![TextEdit::new(ByteOffset::new(1)..ByteOffset::new(2), "[".to_owned())], Some(ByteOffset::new(2))).expect("the edit applies");
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "x)");
+}
+
+#[test]
+fn insert_text_when_typing_inside_a_pair_should_keep_it_until_the_closer_is_typed() {
+    // Arrange
+    let mut editor = model("");
+    editor.set_bracket_pairs(&[BracketPair { open: '(', close: ')' }]);
+    editor.insert_text("(").expect("the edit applies");
+    editor.insert_text("a").expect("the edit applies");
+    editor.insert_text("b").expect("the edit applies");
+
+    // Act
+    editor.insert_text(")").expect("the edit applies");
+
+    // Assert
+    assert_eq!((text_of(&editor), editor.selection()), ("(ab)".to_owned(), caret(4)));
 }

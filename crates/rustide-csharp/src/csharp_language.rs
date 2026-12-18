@@ -3,19 +3,30 @@
 use std::{path::Path, sync::Arc};
 
 use gpui::App;
+use rustide_editor::BracketPair;
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::LanguageService;
 use rustide_syntax::SyntaxError;
 use rustide_user_interface::LanguageHost;
 
-use crate::{CSharpClassifier, CSharpLanguageService};
+use crate::{CSharpClassifier, CSharpLanguageService, csharp_indentation::CSharpIndentationProvider};
 
 /// The file extensions of C# files.
 const CSHARP_EXTENSIONS: [&str; 2] = ["cs", "csx"];
 
+/// The brackets and quotes whose closers typing inserts in C# (EDITOR-124).
+const CSHARP_BRACKET_PAIRS: &[BracketPair] = &[
+    BracketPair { open: '(', close: ')' },
+    BracketPair { open: '[', close: ']' },
+    BracketPair { open: '{', close: '}' },
+    BracketPair { open: '"', close: '"' },
+    BracketPair { open: '\'', close: '\'' },
+];
+
 /// Registers C# with the text editor: files ending in `.cs` or `.csx`, in any case, are colored by the
 /// [`crate::CSharpClassifier`] and, when the shell has set a [`rustide_user_interface::LanguageHost`], by the
-/// [`crate::CSharpLanguageService`] over it.
+/// [`crate::CSharpLanguageService`] over it. Their empty lines are indented by C#'s block and `switch` section rules
+/// (EDITOR-129), and typing `(`, `[`, `{`, `"` or `'` inserts its closer (EDITOR-124).
 ///
 /// # Errors
 ///
@@ -30,6 +41,8 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
             line_comment: None,
             classifier: Some(Arc::new(classifier)),
             language_service: LanguageHost::client(app).map(|host| -> Arc<dyn LanguageService> { Arc::new(CSharpLanguageService::new(host)) }),
+            indentation_provider: Some(Arc::new(CSharpIndentationProvider::default())),
+            bracket_pairs: Some(CSHARP_BRACKET_PAIRS),
         },
     );
     Ok(())

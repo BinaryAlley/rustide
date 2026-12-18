@@ -2,6 +2,7 @@
 //! meaning.
 
 mod csharp_classifier;
+mod csharp_indentation;
 mod csharp_keywords;
 mod csharp_language;
 mod csharp_language_service;

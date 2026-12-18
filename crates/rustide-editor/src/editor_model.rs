@@ -5,17 +5,20 @@ use std::{
     collections::BTreeSet,
     mem,
     ops::{Range, RangeInclusive},
+    sync::Arc,
 };
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
 
 use crate::{
-    ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, Selections,
-    StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
+    BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, Movement, Outlining, SavePoint,
+    Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
+    bracket_pair::{InsertedPair, inserts_closer},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
-    selections::Caret,
+    indentation_provider::{block_indentation, line_indentation},
+    selections::{Caret, Padding},
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
     undo_history::{EditKind, UndoHistory, UndoStep},
 };
@@ -47,6 +50,13 @@ pub struct EditorModel {
     classifications: ClassificationMap,
     /// The classifications of the semantic pass, which color over the syntax pass's.
     semantic_classifications: ClassificationMap,
+    /// Decides the indentation a line needs (EDITOR-129); without one, a line needs that of the nearest line above it
+    /// with text.
+    indentation_provider: Option<Arc<dyn IndentationProvider>>,
+    /// The brackets and quotes whose closers typing inserts (EDITOR-124); none pairs nothing.
+    bracket_pairs: &'static [BracketPair],
+    /// The pairs typing inserted that a caret is still between (EDITOR-125, EDITOR-126).
+    inserted_pairs: Vec<InsertedPair>,
 }
 
 impl EditorModel {
@@ -67,6 +77,9 @@ impl EditorModel {
             outlining,
             classifications: ClassificationMap::default(),
             semantic_classifications: ClassificationMap::default(),
+            indentation_provider: None,
+            bracket_pairs: &[],
+            inserted_pairs: Vec::new(),
         }
     }
 
@@ -108,6 +121,18 @@ impl EditorModel {
     /// Sets how large the text is drawn.
     pub const fn set_zoom(&mut self, zoom: ZoomLevel) {
         self.zoom = zoom;
+    }
+
+    /// Sets what decides the indentation a line needs (EDITOR-129); `None` indents a line like the nearest line above it
+    /// that holds text.
+    pub fn set_indentation_provider(&mut self, provider: Option<Arc<dyn IndentationProvider>>) {
+        self.indentation_provider = provider;
+    }
+
+    /// Sets the brackets and quotes whose closers typing inserts (EDITOR-124); none pairs nothing.
+    pub fn set_bracket_pairs(&mut self, pairs: &'static [BracketPair]) {
+        self.bracket_pairs = pairs;
+        self.inserted_pairs.clear();
     }
 
     /// Returns the collapsible regions and the rows shown.
@@ -159,9 +184,12 @@ impl EditorModel {
         characters.saturating_add(self.selections.primary_virtual_space().head)
     }
 
-    /// Selects `selection` as the only caret, kept inside the text and on character boundaries.
+    /// Selects `selection` as the only caret, kept inside the text and on character boundaries. A caret placed on a
+    /// line that is empty, or holds white space shorter than the indentation the line needs, stands at that
+    /// indentation, past the line's end, without changing the text (EDITOR-130).
     pub fn set_selection(&mut self, selection: Selection) {
         self.set_selections(&Selections::new(selection));
+        self.place_caret_at_indentation();
     }
 
     /// Selects `selections`, each kept inside the text and on character boundaries.
@@ -215,7 +243,8 @@ impl EditorModel {
             .carets()
             .iter()
             .map(|caret| {
-                let stepped = (has_virtual_space && mode == SelectionMode::Move).then(|| step_past_line_end(*caret, movement, &snapshot)).flatten();
+                let is_column_caret = has_virtual_space && caret.padding == Padding::Spaces;
+                let stepped = (is_column_caret && mode == SelectionMode::Move).then(|| step_past_line_end(*caret, movement, &snapshot)).flatten();
                 stepped.unwrap_or_else(|| self.moved_caret(*caret, movement, mode, &snapshot))
             })
             .collect();
@@ -224,6 +253,10 @@ impl EditorModel {
         self.selections = if moved.is_single() { moved.without_virtual_space() } else { moved };
         self.column_selection = None;
         self.expansions.clear();
+        if mode == SelectionMode::Move && matches!(movement, Movement::Up | Movement::Down | Movement::LineStart | Movement::LineEnd) {
+            self.place_caret_at_indentation();
+        }
+        self.forget_pairs_left();
     }
 
     /// Selects the whole text.
@@ -254,7 +287,7 @@ impl EditorModel {
         if self.selections.is_single() {
             self.set_selection(Selection::caret(primary.head));
         } else {
-            self.set_selection(primary);
+            self.set_selections(&Selections::new(primary));
         }
     }
 
@@ -339,37 +372,76 @@ impl EditorModel {
     }
 
     /// Replaces each selection with `text`, as typing does; typed characters join one undo step until a caret moves.
+    /// Typing a character of the language's pairs inserts its closer too, or steps over the closer typing inserted
+    /// (EDITOR-124, EDITOR-125).
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn insert_text(&mut self, text: &str) -> Result<(), EditorError> {
-        let kind = if text.chars().count() == 1 && !text.contains(['\n', '\r']) { EditKind::Typing } else { EditKind::Other };
+        let mut characters = text.chars();
+        let typed = characters.next().filter(|character| characters.next().is_none() && *character != '\n' && *character != '\r');
+        if let Some(character) = typed
+            && !self.bracket_pairs.is_empty()
+        {
+            return self.type_with_pairs(character);
+        }
+        let kind = if typed.is_some() { EditKind::Typing } else { EditKind::Other };
         let text = self.with_line_ending(text);
         self.type_at_carets(kind, |_| text.clone())
     }
 
-    /// Starts a new line at each caret, indented like the caret's line.
+    /// Breaks the line at each caret (EDITOR-066). The text after the caret moves to the new line without the white
+    /// space before it, after the indentation the new line needs; a new line left empty gets no white space, and its
+    /// caret stands at that indentation (EDITOR-130). Between `{` and `}`, when the language pairs them, the `}` moves to
+    /// a line of its own below the caret's (EDITOR-127). It is all one undo step.
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn insert_newline(&mut self) -> Result<(), EditorError> {
-        self.edit_carets(EditKind::Other, |model, snapshot, selection| {
-            let line = snapshot.line_of(selection.start());
-            let indentation_end = first_non_space(snapshot, line).min(selection.start());
-            let indentation = snapshot.text_in(snapshot.line_start(line).unwrap_or_default()..indentation_end).map_or_else(|_| String::new(), Cow::into_owned);
-            CaretEdit::replace(selection.range(), format!("{}{indentation}", model.line_ending.as_str()))
-        })
+        let snapshot = self.buffer.snapshot();
+        let line_ending = self.line_ending.as_str();
+        let pairs_braces = self.bracket_pairs.iter().any(|pair| pair.open == '{' && pair.close == '}');
+        let mut opens_block = Vec::with_capacity(self.selections.count());
+        let edits: Vec<CaretEdit> = self
+            .selections
+            .all()
+            .map(|selection| {
+                let (start, end) = (selection.start(), selection.end());
+                let is_between_braces =
+                    pairs_braces && selection.is_empty() && snapshot.character_before(start) == Some('{') && snapshot.character_after(end) == Some('}');
+                opens_block.push(is_between_braces);
+                let blank: usize = snapshot.chars_after(end).take_while(|character| *character == ' ' || *character == '\t').map(char::len_utf8).sum();
+                let text = if is_between_braces { line_ending.repeat(2) } else { line_ending.to_owned() };
+                let caret = line_ending.len();
+                CaretEdit {
+                    range: start..ByteOffset::new(end.get().saturating_add(blank)),
+                    text,
+                    anchor: caret,
+                    head: caret,
+                    virtual_space: VirtualSpace::default(),
+                }
+            })
+            .collect();
+        self.apply_caret_edits(edits, EditKind::Other)?;
+        self.indent_new_lines(&opens_block)
     }
 
-    /// Deletes each selection, or the character before each caret.
+    /// Deletes each selection, or the character before each caret; right between the two characters of a pair typing
+    /// inserted, deletes both (EDITOR-126).
     ///
     /// # Errors
     ///
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn delete_backward(&mut self) -> Result<(), EditorError> {
-        self.delete_past_line_ends(true, |snapshot, head| previous_boundary(snapshot, head)..head)
+        let pairs = self.inserted_pairs.clone();
+        self.delete_past_line_ends(true, |snapshot, head| {
+            pairs
+                .iter()
+                .find(|inserted| inserted.is_empty_at(head))
+                .map_or_else(|| previous_boundary(snapshot, head)..head, |inserted| inserted.open..inserted.end())
+        })
     }
 
     /// Deletes each selection, or the character after each caret.
@@ -436,16 +508,27 @@ impl EditorModel {
             lines.start() != lines.end()
         });
         if !spans_lines {
-            return self.edit_carets(EditKind::Other, |model, current, selection| {
-                let unit = match model.settings.indentation {
-                    Indentation::Tabs => "\t".to_owned(),
-                    Indentation::Spaces => {
-                        let size = model.settings.indent_size.max(1);
-                        " ".repeat(size.saturating_sub(visual_column(current, selection.start(), model.settings.tab_size) % size))
-                    }
-                };
-                CaretEdit::replace(selection.range(), unit)
-            });
+            let edits: Vec<CaretEdit> = self
+                .selections
+                .carets()
+                .iter()
+                .map(|caret| {
+                    // A caret at the indentation of an empty line indents from the column it stands in, after filling the
+                    // line up to it, as typing there does (EDITOR-131).
+                    let is_at_indentation = caret.padding == Padding::Indentation && caret.selection.is_empty();
+                    let past_line_end = if is_at_indentation { caret.virtual_space.head } else { 0 };
+                    let column = visual_column(&snapshot, caret.selection.start(), self.settings.tab_size).saturating_add(past_line_end);
+                    let unit = match self.settings.indentation {
+                        Indentation::Tabs => "\t".to_owned(),
+                        Indentation::Spaces => {
+                            let size = self.settings.indent_size.max(1);
+                            " ".repeat(size.saturating_sub(column % size))
+                        }
+                    };
+                    if is_at_indentation { self.typing_edit(&snapshot, caret, &unit, unit.len()) } else { CaretEdit::replace(caret.selection.range(), unit) }
+                })
+                .collect();
+            return self.apply_caret_edits(edits, EditKind::Other);
         }
         let unit = self.indent_unit();
         let edits: Vec<TextEdit> = self
@@ -485,6 +568,7 @@ impl EditorModel {
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the undoing edits.
     pub fn undo(&mut self) -> Result<bool, EditorError> {
         let Some(entry) = self.history.take_undo() else { return Ok(false) };
+        self.inserted_pairs.clear();
         for step in entry.steps.iter().rev() {
             self.apply_to_buffer(&step.inverse)?;
         }
@@ -499,6 +583,7 @@ impl EditorModel {
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edits.
     pub fn redo(&mut self) -> Result<bool, EditorError> {
         let Some(entry) = self.history.take_redo() else { return Ok(false) };
+        self.inserted_pairs.clear();
         for step in &entry.steps {
             self.apply_to_buffer(&step.edits)?;
         }
@@ -997,6 +1082,94 @@ impl EditorModel {
         self.column_selection = None;
         self.expansions.clear();
         self.history.break_merging();
+        self.forget_pairs_left();
+    }
+
+    /// Puts a single caret placed on a line that is empty, or holds white space shorter than the indentation it needs,
+    /// at that indentation (EDITOR-130).
+    fn place_caret_at_indentation(&mut self) {
+        let (true, Some(caret)) = (self.selections.is_single(), self.selections.carets().first().copied()) else { return };
+        let placed = self.caret_at_indentation(&self.buffer.snapshot(), caret);
+        if placed != caret {
+            self.selections = Selections::from_carets(vec![placed], 0);
+        }
+    }
+
+    /// Returns `caret`, an empty selection on a line that is empty or holds white space shorter than the indentation it
+    /// needs, standing at that indentation past the line's end; any other caret as it is (EDITOR-130).
+    fn caret_at_indentation(&self, snapshot: &TextSnapshot, caret: Caret) -> Caret {
+        let line = snapshot.line_of(caret.selection.head);
+        let Some(line_end) = snapshot.line_end(line).filter(|end| caret.selection.is_empty() && first_non_space(snapshot, line) == *end) else {
+            return caret;
+        };
+        let columns = self.needed_indentation(snapshot, line).saturating_sub(visual_column(snapshot, line_end, self.settings.tab_size));
+        if columns == 0 {
+            return caret;
+        }
+        let virtual_space = VirtualSpace { anchor: columns, head: columns };
+        Caret { selection: Selection::caret(line_end), goal_column: caret.goal_column, virtual_space, padding: Padding::Indentation }
+    }
+
+    /// Returns the display columns `line` needs before its text: the indentation provider's answer, or "Block"
+    /// indenting without one (EDITOR-129).
+    fn needed_indentation(&self, snapshot: &TextSnapshot, line: LineIndex) -> usize {
+        self.indentation_provider
+            .as_ref()
+            .map_or_else(|| block_indentation(snapshot, line, &self.settings), |provider| provider.indentation(snapshot, line, &self.settings))
+    }
+
+    /// Returns indentation `columns` display columns wide, in the file's kind: spaces, or tabs and then spaces
+    /// (EDITOR-067, EDITOR-131).
+    fn indentation_text(&self, columns: usize) -> String {
+        match self.settings.indentation {
+            Indentation::Spaces => " ".repeat(columns),
+            Indentation::Tabs => {
+                let tab_size = self.settings.tab_size.max(1);
+                format!("{}{}", "\t".repeat(columns / tab_size), " ".repeat(columns % tab_size))
+            }
+        }
+    }
+
+    /// Ends Enter's action once [`Self::insert_newline`] broke the lines: writes the indentation of each new line that
+    /// holds the text moved there and of each `}` line `opens_block` marks, by caret, and puts each caret on an empty
+    /// new line at its indentation, as one undo step with the breaks (EDITOR-066, EDITOR-127, EDITOR-130).
+    fn indent_new_lines(&mut self, opens_block: &[bool]) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let mut insertions: Vec<TextEdit> = Vec::new();
+        let mut carets: Vec<Caret> = Vec::with_capacity(self.selections.count());
+        for (index, caret) in self.selections.carets().iter().enumerate() {
+            let head = caret.selection.head;
+            let line = snapshot.line_of(head);
+            let next_line = LineIndex::new(line.get().saturating_add(1));
+            if snapshot.line_end(line).is_some_and(|end| end > head) {
+                let indentation = self.indentation_text(self.needed_indentation(&snapshot, line));
+                if !indentation.is_empty() {
+                    insertions.push(TextEdit::insert(head, indentation));
+                }
+                carets.push(Caret { virtual_space: VirtualSpace::default(), padding: Padding::Spaces, ..*caret });
+            } else {
+                carets.push(self.caret_at_indentation(&snapshot, *caret));
+            }
+            if opens_block.get(index).copied().unwrap_or(false)
+                && let Some(closing_start) = snapshot.line_start(next_line)
+            {
+                let closing_indentation = self.indentation_text(self.needed_indentation(&snapshot, next_line));
+                if !closing_indentation.is_empty() {
+                    insertions.push(TextEdit::insert(closing_start, closing_indentation));
+                }
+            }
+        }
+        let placed: Vec<Caret> = carets
+            .into_iter()
+            .map(|caret| {
+                let head = caret.selection.head;
+                let shift: usize = insertions.iter().filter(|insertion| insertion.range.start <= head).map(|insertion| insertion.text.len()).sum();
+                let moved = ByteOffset::new(head.get().saturating_add(shift));
+                Caret { selection: Selection::caret(moved), ..caret }
+            })
+            .collect();
+        let after = Selections::from_carets(placed, self.selections.primary_index());
+        self.apply_edits(insertions, EditKind::Continuation, |_| after)
     }
 
     /// Returns `caret` moved by `movement` in `snapshot`, its selection moved or extended by `mode`.
@@ -1004,7 +1177,7 @@ impl EditorModel {
         let selection = caret.selection;
         if mode == SelectionMode::Move && !selection.is_empty() && matches!(movement, Movement::Left | Movement::Right) {
             let edge = if movement == Movement::Left { selection.start() } else { selection.end() };
-            return Caret { selection: Selection::caret(edge), goal_column: None, virtual_space: VirtualSpace::default() };
+            return Caret { selection: Selection::caret(edge), goal_column: None, virtual_space: VirtualSpace::default(), padding: Padding::Spaces };
         }
         let (mut target, goal_column) = self.target_of(caret, movement, snapshot);
         if let Some(hidden) = self.outlining.collapsed_range_containing(target, snapshot) {
@@ -1014,7 +1187,7 @@ impl EditorModel {
             SelectionMode::Move => Selection::caret(target),
             SelectionMode::Extend => Selection::new(selection.anchor, target),
         };
-        Caret { selection: moved, goal_column, virtual_space: VirtualSpace::default() }
+        Caret { selection: moved, goal_column, virtual_space: VirtualSpace::default(), padding: Padding::Spaces }
     }
 
     /// Returns where `movement` takes `caret`, and the goal column to keep for vertical moves.
@@ -1048,7 +1221,8 @@ impl EditorModel {
     /// Returns the offset `rows` rows below `caret` (above when negative), at its goal column.
     fn vertical_target(&self, caret: Caret, snapshot: &TextSnapshot, rows: isize) -> (ByteOffset, Option<usize>) {
         let display = self.outlining.display_map();
-        let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.tab_size));
+        let past_line_end = if caret.padding == Padding::Indentation { caret.virtual_space.head } else { 0 };
+        let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.tab_size).saturating_add(past_line_end));
         let row = display.row_of_line(snapshot.line_of(caret.selection.head)).get();
         let target = row.saturating_add_signed(rows).min(display.row_count().saturating_sub(1));
         let line = display.line_of_row(DisplayRow::new(target));
@@ -1070,12 +1244,13 @@ impl EditorModel {
             let selection =
                 Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, tab_size), offset_at_visual_column(&snapshot, line, head_column, tab_size));
             let virtual_space = VirtualSpace { anchor: anchor.1.saturating_sub(end_column), head: head_column.saturating_sub(end_column) };
-            Caret { selection, goal_column: None, virtual_space }
+            Caret { selection, goal_column: None, virtual_space, padding: Padding::Spaces }
         });
         let primary = head.0.get().saturating_sub(first.get());
         self.selections = Selections::from_carets(carets.collect(), primary);
         self.history.break_merging();
         self.expansions.clear();
+        self.forget_pairs_left();
     }
 
     /// Selects `range` as Expand Selection does, remembering the selections before for Contract Selection.
@@ -1247,6 +1422,13 @@ impl EditorModel {
                 let (selection, space) = (caret.selection, caret.virtual_space);
                 if caret.is_virtual_only() {
                     CaretEdit::stay_past_line_end(selection.head, caret.start_virtual_columns())
+                } else if selection.is_empty() && caret.padding == Padding::Indentation {
+                    // EDITOR-132: Backspace drops the indentation; Delete joins the next line, as at any line's end.
+                    if is_backward {
+                        CaretEdit::stay_past_line_end(selection.head, 0)
+                    } else {
+                        CaretEdit::replace(range_of(&snapshot, selection.head), String::new())
+                    }
                 } else if selection.is_empty() && space.head > 0 {
                     let columns = if is_backward { space.head.saturating_sub(1) } else { space.head };
                     CaretEdit::stay_past_line_end(selection.head, columns)
@@ -1275,19 +1457,72 @@ impl EditorModel {
     }
 
     /// Replaces each selection with the text `text_of` gives for its index, as typing does: a caret standing past its
-    /// line's end first pads the line with spaces up to it (EDITOR-116).
+    /// line's end first fills the line up to it (EDITOR-116, EDITOR-131).
     fn type_at_carets(&mut self, kind: EditKind, text_of: impl Fn(usize) -> String) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
         let edits: Vec<CaretEdit> = self
             .selections
             .carets()
             .iter()
             .enumerate()
             .map(|(index, caret)| {
-                let padding = " ".repeat(caret.start_virtual_columns());
-                CaretEdit::replace(caret.selection.range(), format!("{padding}{}", text_of(index)))
+                let text = text_of(index);
+                let length = text.len();
+                self.typing_edit(&snapshot, caret, &text, length)
             })
             .collect();
         self.apply_caret_edits(edits, kind)
+    }
+
+    /// Types `character` at each caret as [`Self::type_at_carets`] does, with the language's pairs: an opening character
+    /// gets its closer, and the closer of a pair typing inserted is stepped over (EDITOR-124, EDITOR-125). The pairs
+    /// inserted are remembered.
+    fn type_with_pairs(&mut self, character: char) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        let length = character.len_utf8();
+        let mut opened: Vec<(usize, BracketPair)> = Vec::new();
+        let mut edits: Vec<CaretEdit> = Vec::with_capacity(self.selections.count());
+        for (index, caret) in self.selections.carets().iter().enumerate() {
+            let (head, is_empty) = (caret.selection.head, caret.selection.is_empty());
+            if is_empty && self.inserted_pairs.iter().any(|inserted| inserted.close == head && inserted.pair.close == character) {
+                edits.push(CaretEdit { range: head..head, text: String::new(), anchor: length, head: length, virtual_space: VirtualSpace::default() });
+                continue;
+            }
+            let pair = self.bracket_pairs.iter().copied().find(|pair| pair.open == character);
+            match pair.filter(|pair| is_empty && inserts_closer(*pair, &snapshot, head, &self.classifications)) {
+                Some(pair) => {
+                    opened.push((index, pair));
+                    edits.push(self.typing_edit(&snapshot, caret, &format!("{character}{}", pair.close), length));
+                }
+                None => edits.push(self.typing_edit(&snapshot, caret, &character.to_string(), length)),
+            }
+        }
+        self.apply_caret_edits(edits, EditKind::Typing)?;
+        let carets: Vec<Selection> = self.selections.all().collect();
+        for (index, pair) in opened {
+            if let Some(selection) = carets.get(index) {
+                let close = selection.head;
+                self.inserted_pairs.push(InsertedPair { open: ByteOffset::new(close.get().saturating_sub(length)), close, pair });
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the edit that types `text` at `caret`, leaving the caret `head` bytes into it. A caret standing past its
+    /// line's end first fills the line up to it: a column caret with spaces after the line's end (EDITOR-116), a caret
+    /// at the indentation of an empty line with the line's whole indentation, in the file's kind, in place of the white
+    /// space the line holds (EDITOR-131).
+    fn typing_edit(&self, snapshot: &TextSnapshot, caret: &Caret, text: &str, head: usize) -> CaretEdit {
+        let (range, fill) = match caret.padding {
+            Padding::Indentation if caret.selection.is_empty() => {
+                let line = snapshot.line_of(caret.selection.head);
+                let columns = line_indentation(snapshot, line, &self.settings).saturating_add(caret.virtual_space.head);
+                (snapshot.line_start(line).unwrap_or_default()..caret.selection.head, self.indentation_text(columns))
+            }
+            Padding::Indentation | Padding::Spaces => (caret.selection.range(), " ".repeat(caret.start_virtual_columns())),
+        };
+        let head = fill.len().saturating_add(head);
+        CaretEdit { range, text: format!("{fill}{text}"), anchor: head, head, virtual_space: VirtualSpace::default() }
     }
 
     /// Applies `edits`, one per caret in text order, as one undoable step of `kind`; each caret ends where its edit
@@ -1306,7 +1541,7 @@ impl EditorModel {
         for edit in edits {
             let new_start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
             let selection = Selection::new(ByteOffset::new(new_start.saturating_add(edit.anchor)), ByteOffset::new(new_start.saturating_add(edit.head)));
-            carets.push(Caret { selection, goal_column: None, virtual_space: edit.virtual_space });
+            carets.push(Caret { selection, goal_column: None, virtual_space: edit.virtual_space, padding: Padding::Spaces });
             removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
             inserted_before = inserted_before.saturating_add(edit.text.len());
             if !edit.range.is_empty() || !edit.text.is_empty() {
@@ -1365,8 +1600,34 @@ impl EditorModel {
         self.selections = after.clone();
         self.column_selection = None;
         self.expansions.clear();
+        self.inserted_pairs.retain_mut(|inserted| match (moved_through(inserted.open, &edits), moved_through(inserted.close, &edits)) {
+            (Some(open), Some(close)) => {
+                (inserted.open, inserted.close) = (open, close);
+                true
+            }
+            (None, _) | (_, None) => false,
+        });
+        self.forget_pairs_left();
         self.history.record(UndoStep { edits, inverse, before, after: after.without_goals() }, kind);
         Ok(())
+    }
+
+    /// Forgets the pairs typing inserted that no caret is between any more, or whose characters were changed
+    /// (EDITOR-125).
+    fn forget_pairs_left(&mut self) {
+        if self.inserted_pairs.is_empty() {
+            return;
+        }
+        let snapshot = self.buffer.snapshot();
+        let selections = &self.selections;
+        self.inserted_pairs.retain(|inserted| {
+            let is_intact =
+                snapshot.character_after(inserted.open) == Some(inserted.pair.open) && snapshot.character_after(inserted.close) == Some(inserted.pair.close);
+            is_intact
+                && selections
+                    .overlapping(inserted.open..inserted.close)
+                    .any(|(selection, _)| selection.is_empty() && inserted.open < selection.head && selection.head <= inserted.close)
+        });
     }
 
     /// Applies `edits` to the buffer and moves the outlining along.
@@ -1431,7 +1692,8 @@ fn step_past_line_end(caret: Caret, movement: Movement, snapshot: &TextSnapshot)
         | Movement::DocumentEnd
         | Movement::Row(_) => return None,
     };
-    Some(Caret { selection: Selection::caret(selection.head), goal_column: None, virtual_space: VirtualSpace { anchor: columns, head: columns } })
+    let virtual_space = VirtualSpace { anchor: columns, head: columns };
+    Some(Caret { selection: Selection::caret(selection.head), goal_column: None, virtual_space, padding: Padding::Spaces })
 }
 
 /// Which case Make Uppercase and Make Lowercase change the selected text to (EDITOR-109).
@@ -1610,6 +1872,19 @@ fn lines_text_range(snapshot: &TextSnapshot, lines: &RangeInclusive<LineIndex>) 
 fn indentation_of(snapshot: &TextSnapshot, line: LineIndex) -> String {
     let start = snapshot.line_start(line).unwrap_or_default();
     snapshot.text_in(start..first_non_space(snapshot, line)).map_or_else(|_| String::new(), Cow::into_owned)
+}
+
+/// Returns where the character at `offset` is after `edits`, ordered ranges of the text before them, or `None` when
+/// an edit removed it. Text inserted right at `offset` goes before the character.
+fn moved_through(offset: ByteOffset, edits: &[TextEdit]) -> Option<ByteOffset> {
+    let mut position = offset.get();
+    for edit in edits.iter().take_while(|edit| edit.range.start <= offset) {
+        if offset < edit.range.end {
+            return None;
+        }
+        position = position.saturating_add(edit.text.len()).saturating_sub(edit.range.end.get().saturating_sub(edit.range.start.get()));
+    }
+    Some(ByteOffset::new(position))
 }
 
 /// Returns whether `outer` holds `inner` and is larger.

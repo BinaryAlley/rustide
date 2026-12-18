@@ -49,6 +49,8 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
                 line_comment: Some("//"),
                 classifier: None,
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
         register_language(
@@ -59,6 +61,8 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
                 line_comment: None,
                 classifier: None,
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
     });
@@ -89,6 +93,8 @@ fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_m
                 line_comment: Some("//"),
                 classifier: None,
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
         register_language(
@@ -99,6 +105,8 @@ fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_m
                 line_comment: None,
                 classifier: None,
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
     });
@@ -126,6 +134,8 @@ fn classifier_for_when_classifiers_overlap_should_pick_the_last_registered() {
                 line_comment: None,
                 classifier: Some(Arc::clone(&brace_classifier)),
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
         register_language(
@@ -136,6 +146,8 @@ fn classifier_for_when_classifiers_overlap_should_pick_the_last_registered() {
                 line_comment: None,
                 classifier: Some(Arc::clone(&csharp_classifier)),
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
     });
@@ -166,6 +178,8 @@ fn classifier_for_when_a_later_registration_has_none_should_keep_the_earlier_cla
                 line_comment: None,
                 classifier: Some(Arc::clone(&csharp_classifier)),
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
         register_language(
@@ -176,6 +190,8 @@ fn classifier_for_when_a_later_registration_has_none_should_keep_the_earlier_cla
                 line_comment: Some("//"),
                 classifier: None,
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
     });
@@ -205,6 +221,8 @@ fn language_service_for_when_language_services_overlap_should_pick_the_last_regi
                 line_comment: None,
                 classifier: None,
                 language_service: Some(Arc::clone(&brace_classifier)),
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
         register_language(
@@ -215,6 +233,8 @@ fn language_service_for_when_language_services_overlap_should_pick_the_last_regi
                 line_comment: None,
                 classifier: None,
                 language_service: Some(Arc::clone(&csharp_classifier)),
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
     });
@@ -245,6 +265,8 @@ fn language_service_for_when_a_later_registration_has_none_should_keep_the_earli
                 line_comment: None,
                 classifier: None,
                 language_service: Some(Arc::clone(&csharp_classifier)),
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
         register_language(
@@ -255,6 +277,8 @@ fn language_service_for_when_a_later_registration_has_none_should_keep_the_earli
                 line_comment: Some("//"),
                 classifier: Some(Arc::new(FakeClassifier::default())),
                 language_service: None,
+                indentation_provider: None,
+                bracket_pairs: None,
             },
         );
     });

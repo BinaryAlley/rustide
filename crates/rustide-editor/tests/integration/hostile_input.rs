@@ -1,8 +1,8 @@
 //! Hostile-input tests for `rustide-editor`: texts and positions that no well-behaved caller produces.
 
 use rustide_editor::{
-    BraceStructureProvider, CompletionHistory, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, DisplayMap, DisplayRow, EditorModel,
-    EditorSettings, Movement, Selection, SelectionMode, StructureProvider,
+    BraceIndentationProvider, BraceStructureProvider, CompletionHistory, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, DisplayMap,
+    DisplayRow, EditorModel, EditorSettings, IndentationProvider, Movement, Selection, SelectionMode, StructureProvider,
     fixtures::{CompletionListFixture, CompletionListOverrides},
 };
 use rustide_language::fixtures::{CompletionItemFixture, CompletionItemOverrides};
@@ -185,4 +185,40 @@ fn open_when_filter_text_is_a_megabyte_long_should_select_only_a_shown_item() {
         session.selection(),
         session.shown_items().len()
     );
+}
+
+/// Covers EDITOR-129.
+#[test]
+fn indentation_when_braces_nest_very_deeply_should_be_one_level_deeper_than_the_innermost_brace_line() {
+    // Arrange
+    let depth = 5_000;
+    let text = format!("{}\n{}", "{\n".repeat(depth), "}\n".repeat(depth));
+    let snapshot = TextSnapshot::new(&text, TextVersion::default());
+    let settings = EditorSettings::default();
+
+    // Act
+    let indentation = BraceIndentationProvider::default().indentation(&snapshot, LineIndex::new(depth), &settings);
+
+    // Assert
+    assert_eq!(indentation, 4);
+}
+
+/// Covers EDITOR-129.
+#[test]
+fn indentation_when_text_is_unterminated_or_unbalanced_should_give_the_left_edge_or_one_level() {
+    // Arrange
+    let provider = BraceIndentationProvider::default();
+    let settings = EditorSettings::default();
+    let cases = ["/* {\n\n", "\"{\n\n}", "'", "@\"", "}}}}{{{{\n", "\u{0}{\u{0}\n}\u{feff}", "'\\", "/", "//", "", "{", "}\n\n"];
+
+    for text in cases {
+        let snapshot = TextSnapshot::new(text, TextVersion::default());
+        for line in 0..snapshot.line_count() {
+            // Act
+            let indentation = provider.indentation(&snapshot, LineIndex::new(line), &settings);
+
+            // Assert
+            assert!(indentation == 0 || indentation == settings.indent_size, "text: {text:?}, line {line} gave {indentation}");
+        }
+    }
 }

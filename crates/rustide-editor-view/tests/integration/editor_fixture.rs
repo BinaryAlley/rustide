@@ -1,9 +1,15 @@
 //! The [`EditorFixture`]: a shell with the text editor registered, and a folder of files to open in it.
 
-use std::{fs, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
+use rustide_editor::{BracketPair, IndentationProvider};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
@@ -112,6 +118,32 @@ impl EditorFixture {
                     line_comment: None,
                     classifier: Some(registered),
                     language_service: None,
+                    indentation_provider: None,
+                    bracket_pairs: None,
+                },
+            );
+        });
+    }
+
+    /// Registers `indentation_provider` and `bracket_pairs` for the files `can_handle` accepts, after the text editor's
+    /// own registrations, as a language that edits those files would.
+    pub(crate) fn register_editing(
+        &self,
+        can_handle: fn(&Path) -> bool,
+        indentation_provider: Option<Arc<dyn IndentationProvider>>,
+        bracket_pairs: Option<&'static [BracketPair]>,
+    ) {
+        self.context.update(|app| {
+            register_language(
+                app,
+                LanguageSupport {
+                    can_handle,
+                    structure_provider: None,
+                    line_comment: None,
+                    classifier: None,
+                    language_service: None,
+                    indentation_provider,
+                    bracket_pairs,
                 },
             );
         });
@@ -129,6 +161,8 @@ impl EditorFixture {
                     line_comment: None,
                     classifier: None,
                     language_service: Some(registered),
+                    indentation_provider: None,
+                    bracket_pairs: None,
                 },
             );
         });

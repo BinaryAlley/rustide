@@ -3,9 +3,10 @@
 use std::{fs, time::Duration};
 
 use gpui::{Entity, TestAppContext};
+use rustide_editor::Selection;
 use rustide_editor_view::EditorView;
 use rustide_host_protocol::MessageToHost;
-use rustide_text::LineIndex;
+use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, LanguageHost, StatusMessage};
 use rustide_workspace::fixtures::FakeLanguageHost;
@@ -90,4 +91,74 @@ fn register_csharp_when_a_language_host_is_set_should_mirror_opened_csharp_files
         matches!(&message, Some(MessageToHost::DocumentOpenedNotification(opened)) if opened.path == path.to_string_lossy() && opened.text == CSHARP_LINE),
         "received: {message:?}"
     );
+}
+
+/// Covers EDITOR-124.
+#[test]
+fn register_csharp_when_called_should_pair_brackets_and_quotes_in_csharp_files_and_no_others() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+    });
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    for name in ["Shelf.cs", "notes.txt"] {
+        fs::write(folder.path().join(name), "x = ;\n").expect("the file can be written");
+    }
+    let cases = [
+        ("a parenthesis in a C# file", "Shelf.cs", "(", "x = ();\n"),
+        ("a bracket in a C# file", "Shelf.cs", "[", "x = [];\n"),
+        ("a brace in a C# file", "Shelf.cs", "{", "x = {};\n"),
+        ("a double quote in a C# file", "Shelf.cs", "\"", "x = \"\";\n"),
+        ("an apostrophe in a C# file", "Shelf.cs", "'", "x = '';\n"),
+        ("a parenthesis in a text file", "notes.txt", "(", "x = (;\n"),
+    ];
+
+    // Act
+    let registered = context.update(register_csharp);
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    for (case, name, typed, expected) in cases {
+        let view = context.update(|app| EditorView::open(folder.path().join(name), app));
+        context.executor().advance_clock(CLASSIFICATION_WAIT);
+        context.run_until_parked();
+        let mut model = context.read(|app| view.read(app).model().cloned()).expect("the file is open");
+        model.set_selection(Selection::caret(ByteOffset::new(4)));
+        model.insert_text(typed).expect("the edit applies");
+        assert_eq!(model.snapshot().to_text(), expected, "case: {case}");
+    }
+}
+
+/// A method of our own whose `switch` section holds an empty line, line 8 counted from 1, under a label 12 columns deep, in a body
+/// whose brace is 8 columns deep.
+const SWITCH_SECTION_SAMPLE: &str =
+    "class Shelf\n{\n    void Fill(int kind)\n    {\n        switch (kind)\n        {\n            case 1:\n\n                break;\n        }\n    }\n}\n";
+
+/// Covers EDITOR-129 and EDITOR-130.
+#[test]
+fn register_csharp_when_called_should_indent_an_empty_line_of_a_switch_section_one_level_deeper_than_its_label() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+    });
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Shelf.cs");
+    fs::write(&path, SWITCH_SECTION_SAMPLE).expect("the file can be written");
+
+    // Act
+    let registered = context.update(register_csharp);
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    let view = context.update(|app| EditorView::open(path, app));
+    context.executor().advance_clock(CLASSIFICATION_WAIT);
+    context.run_until_parked();
+    let mut model = context.read(|app| view.read(app).model().cloned()).expect("the file is open");
+    let empty_line_start = model.snapshot().line_start(LineIndex::new(7)).expect("the sample has an eighth line");
+    model.set_selection(Selection::caret(empty_line_start));
+    assert_eq!(model.selections().primary_virtual_space().head, 16);
 }

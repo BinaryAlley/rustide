@@ -1,7 +1,10 @@
 //! The editor model, with no drawing: carets and selections, caret movement, editing, undo, outlining structure and
-//! folding, and the completion list's filtering and selection.
+//! folding, indentation, the automatic closing of brackets and quotes, and the completion list's filtering and
+//! selection.
 
+mod brace_indentation_provider;
 mod brace_structure_provider;
+mod bracket_pair;
 mod caret_navigation;
 mod classification_map;
 mod completion_history;
@@ -16,6 +19,7 @@ mod error;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
+mod indentation_provider;
 mod movement;
 mod outlining;
 mod save_point;
@@ -29,7 +33,9 @@ mod text_search;
 mod undo_history;
 mod zoom_level;
 
+pub use brace_indentation_provider::BraceIndentationProvider;
 pub use brace_structure_provider::BraceStructureProvider;
+pub use bracket_pair::BracketPair;
 pub use caret_navigation::{offset_at_visual_column, visual_column};
 pub use classification_map::ClassificationMap;
 pub use completion_history::CompletionHistory;
@@ -42,6 +48,7 @@ pub use display_row::DisplayRow;
 pub use editor_model::{CommentAction, EditorModel, LetterCase};
 pub use editor_settings::{EditorSettings, Indentation};
 pub use error::EditorError;
+pub use indentation_provider::IndentationProvider;
 pub use movement::Movement;
 pub use outlining::Outlining;
 pub use save_point::SavePoint;
