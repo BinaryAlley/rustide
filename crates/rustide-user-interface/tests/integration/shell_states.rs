@@ -81,8 +81,8 @@ fn read_when_no_feature_contributes_should_list_the_shells_own_rows_groups_and_s
     let open = ["file.open-project-solution|file.open-folder|file.open-workspace|file.open-web-site", "file.open-file"];
     let view = [
         "view.open|view.open-with",
-        "view.solution-explorer|view.git-changes|view.git-repository|view.team-explorer|view.server-explorer|\
-         view.database-object-explorer|view.test-explorer|view.assistant-chat",
+        "view.solution-explorer|view.git-changes|view.git-repository|view.server-explorer|\
+         view.database-object-explorer|view.test-explorer",
         "view.bookmark-window|view.call-hierarchy|view.class-view|view.code-definition-window|view.object-browser",
         "view.error-list|view.output|view.task-list|view.toolbox|view.notifications|view.terminal|Find Results >|Other Windows >",
         "Toolbars >|view.full-screen|view.all-windows",

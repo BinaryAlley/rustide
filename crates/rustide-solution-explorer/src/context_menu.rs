@@ -62,7 +62,6 @@ fn solution_menu() -> Vec<Row> {
         Run("rebuild-solution"),
         Run("clean-solution"),
         Submenu("Analyze and Code Cleanup"),
-        Run("modernize"),
         Run("batch-build"),
         Run("configuration-manager"),
         Run("manage-packages-for-solution"),
@@ -128,7 +127,7 @@ fn project_menu(kind: ProjectKind) -> Vec<Row> {
     if matches!(kind, ProjectKind::Test | ProjectKind::Web) {
         first_group.push(Submenu("View"));
     }
-    first_group.extend([Submenu("Analyze and Code Cleanup"), Run("pack"), Run("publish"), Run("modernize")]);
+    first_group.extend([Submenu("Analyze and Code Cleanup"), Run("pack"), Run("publish")]);
     if is_web {
         first_group.push(Run("configure-application-insights"));
     }

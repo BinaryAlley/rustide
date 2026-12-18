@@ -65,6 +65,17 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
 }
 
 #[test]
+fn context_menu_when_a_row_belongs_to_a_coding_assistant_should_leave_it_out() {
+    for kind in kinds_with_menus() {
+        // Act
+        let names = row_names(&context_menu(kind, true));
+
+        // Assert
+        assert!(!names.iter().any(|name| name == "modernize"), "SECTX-009, case: {kind:?}");
+    }
+}
+
+#[test]
 fn context_menu_when_node_is_a_dependency_should_have_no_menu() {
     // Act
     let items = context_menu(NodeKind::Dependency(DependencyGroupKind::Packages), false);

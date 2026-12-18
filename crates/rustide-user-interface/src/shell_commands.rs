@@ -52,17 +52,15 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
 
 /// The View menu's commands that do nothing without the feature that brings them (MENUBAR-024): identifier, label, shortcut
 /// text and icon. Each is a placeholder, which the command that a feature registers, such as with its tool window, replaces.
-const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 27] = [
+const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
     (VIEW_SOLUTION_EXPLORER.as_str(), "Solution Explorer", Some("Ctrl+W, S"), Some("solution")),
     ("view.open", "Open", None, None),
     ("view.open-with", "Open With...", None, None),
     ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
     ("view.git-repository", "Git Repository", Some("Ctrl+0, Ctrl+R"), None),
-    ("view.team-explorer", "Team Explorer", Some("Ctrl+\\, Ctrl+M"), None),
     ("view.server-explorer", "Server Explorer", Some("Ctrl+W, L"), None),
     ("view.database-object-explorer", "Database Object Explorer", Some("Ctrl+\\, Ctrl+S"), None),
     ("view.test-explorer", "Test Explorer", Some("Ctrl+E, T"), None),
-    ("view.assistant-chat", "Assistant Chat", Some("Ctrl+\\, C"), None),
     ("view.bookmark-window", "Bookmark Window", Some("Ctrl+W, B"), None),
     ("view.call-hierarchy", "Call Hierarchy", Some("Ctrl+W, K"), None),
     ("view.class-view", "Class View", Some("Ctrl+W, C"), None),
@@ -269,11 +267,9 @@ fn view_menu() -> Vec<MenuItem> {
         MenuItem::Command(VIEW_SOLUTION_EXPLORER),
         command("view.git-changes"),
         command("view.git-repository"),
-        command("view.team-explorer"),
         command("view.server-explorer"),
         command("view.database-object-explorer"),
         command("view.test-explorer"),
-        command("view.assistant-chat"),
         MenuItem::Separator,
         command("view.bookmark-window"),
         command("view.call-hierarchy"),

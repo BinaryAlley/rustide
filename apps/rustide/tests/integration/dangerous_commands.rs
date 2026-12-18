@@ -213,7 +213,6 @@ const HARMLESS: &[&str] = &[
     "view.server-explorer",
     "view.solution-explorer",
     "view.task-list",
-    "view.team-explorer",
     "view.test-explorer",
     "view.toolbox",
     "view.zoom-in",
@@ -300,7 +299,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.exclude-from-project", "changes a project file"),
     ("solution-explorer.manage-client-side-libraries", "it can download files"),
     ("solution-explorer.manage-user-secrets", "it opens the secrets of the user"),
-    ("solution-explorer.modernize", "what it does is not specified"),
     ("solution-explorer.open-containing-folder", "starts another program"),
     ("solution-explorer.open-folder-in-file-explorer", "starts another program"),
     ("solution-explorer.open-with", "it can start another program"),
@@ -310,7 +308,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.save-as-solution-filter", "it can replace another file"),
     ("solution-explorer.set-as-startup-project", "it decides which program runs later"),
     ("solution-explorer.sync-namespaces", "changes many files at once"),
-    ("view.assistant-chat", "what it will be is open"),
     ("view.open-with", "it can start another program"),
 ];
 

@@ -46,6 +46,11 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
 
 ### Solution
 
+- **SECTX-009** — **Modernize is left out** of the solution's and the projects' menus, where the capture shows it after
+  Analyze and Code Cleanup and after Publish... (operator, 2026-12-18). It starts a coding agent of Microsoft that needs
+  a subscription (public documentation:
+  https://learn.microsoft.com/en-us/dotnet/core/porting/github-copilot-app-modernization/overview, updated 2026-12-10);
+  agents work with Rustide through MCP.
 - **SECTX-010** — The solution node's menu:
 
   ```
@@ -53,7 +58,6 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Rebuild Solution
   Clean Solution
   Analyze and Code Cleanup ▸
-  Modernize   [icon: assistant]
   Batch Build...
   Configuration Manager...
   Manage NuGet Packages for Solution...   [icon: packages]
@@ -128,7 +132,6 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Analyze and Code Cleanup ▸
   Pack
   Publish...   [icon: publish]
-  Modernize   [icon: assistant]
   ---
   Run Tests   [icon: run tests]
   Debug Tests   [icon: debug tests]
@@ -175,7 +178,7 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   directly after **Clean**.
 - **SECTX-014** — A web project's menu is the class library's menu (SECTX-012) with these differences:
   - **View ▸** directly after **Clean**;
-  - **Configure Application Insights...** (icon: a violet light bulb) directly after **Modernize**, at the end of the
+  - **Configure Application Insights...** (icon: a violet light bulb) directly after **Publish...**, at the end of the
     first group;
   - a group of its own holding **Overview**, between the tests group and the Collapse All Descendants group;
   - **Manage Client-Side Libraries...** (icon: a globe with a small box) directly after **Manage NuGet Packages...**.
@@ -308,7 +311,6 @@ Rustide draws its own icons (AGENTS.md rule 16). Metaphors and dominant colors s
 | Icon name used above | Metaphor and dominant colors |
 |---|---|
 | build | A light gray box made of small blocks, with a blue arrow pointing down into it from above. |
-| assistant | A round light gray face with goggles; an AI assistant product mark. Outside the milestone; Rustide must not reuse that mark. |
 | packages | A blue rounded shape with round dots, like a cluster of packages. Our drawing must not copy the package manager's logo. |
 | run tests | A green play triangle at the top left and a light gray laboratory flask with blue liquid. |
 | debug tests | A green play triangle at the top left and a light gray page holding a flask with blue liquid. |
@@ -345,7 +347,7 @@ them. From the menus above, those are:
 - Builds: Build Solution, Rebuild Solution, Clean Solution, Batch Build..., Configuration Manager..., Build, Rebuild,
   Clean, Pack, Build Dependencies ▸, Project Dependencies..., Project Build Order..., Build Docker Image.
 - Code analysis and language services: Analyze and Code Cleanup ▸, Code Cleanup ▸, Sync Namespaces, Remove Unused
-  References..., Modernize.
+  References....
 - Package management: Manage NuGet Packages for Solution..., Restore NuGet Packages, Manage NuGet Packages...,
   Update..., Manage Client-Side Libraries....
 - Testing: Run Tests, Debug Tests, Show in Test Explorer.

@@ -141,7 +141,9 @@ The File menu names the active document in some items; this spec writes it as Cu
 - **MENUBAR-024** — The View menu contains, in this order (same notation as MENUBAR-020; "(disabled)" marks a row
   drawn disabled in the capture). The capture was taken with the pointer on Solution Explorer, so that row is
   highlighted (MENUBAR-014). Labels in brackets stand for a product name that Rustide must not use (AGENTS.md rule 19;
-  see open questions 2 and 3); the row's place and purpose are recorded instead.
+  see open question 3); the row's place and purpose are recorded instead. **Rows 6 and 10 of the capture are left out**:
+  Team Explorer and the chat window of a coding assistant belong to Microsoft's services; Rustide has the Git windows
+  and works with agents through MCP (operator, 2026-12-18). The other rows keep their numbers.
 
   | Row | Label | Shortcut | Icon |
   |---|---|---|---|
@@ -151,11 +153,9 @@ The File menu names the active document in some items; this spec writes it as Cu
   | 3 | Solution Explorer | Ctrl+W, S | small window outline, light gray, with the violet solution emblem in its lower right corner (as the Solution node icon) |
   | 4 | Git Changes | Ctrl+0, Ctrl+G | small window outline, light gray, with a red-orange diamond source control mark over its lower left corner |
   | 5 | Git Repository | Ctrl+0, Ctrl+R | small archive box outline, light gray, with the same red-orange diamond over its lower left corner |
-  | 6 | Team Explorer | Ctrl+\, Ctrl+M | two person outlines, one behind the other, gray |
   | 7 | Server Explorer | Ctrl+W, L | three stacked server units, light gray outlines, each with a small green light at the right |
   | 8 | [database object explorer: browses database servers and their objects] | Ctrl+\, Ctrl+S | a gray vertical bar beside three small violet boxes joined like a tree |
   | 9 | Test Explorer | Ctrl+E, T | a teal laboratory flask in front of a small window showing a green check and a red cross |
-  | 10 | [assistant chat: opens the chat window of a third-party AI coding assistant] | Ctrl+\, C | round face with goggles, light gray (the assistant product's mark) |
   | — | | | |
   | 11 | Bookmark Window | Ctrl+W, B | small window outline with a bookmark ribbon hanging at its lower left, light gray |
   | 12 | Call Hierarchy | Ctrl+W, K | a telephone handset above a small triangle of dots, light gray |
@@ -392,12 +392,12 @@ access key underlines inside a drop-down; the View menu's submenus open.
    Full Screen, All Windows, Property Pages, Test Explorer and rows 6 and 8 match). The same page says that in the C# profile Ctrl+W
    does not close a document, which fits the captured Ctrl+W chords. Answered by the operator (2026-12-17): Rustide
    uses the shortcuts the capture shows.
-2. Row 10 is a third-party AI assistant's chat window; its label is a product name (rule 19). Does Rustide have a row
-   here at all, and under which name (docs/feature-names.md)?
-3. Row 8's label contains a database product name (rule 19). Row 6 ("Team Explorer") is the product's name for a
-   team collaboration window and may be a product-specific name; rows 4, 5 and the "Git" menu use the name of the
-   Git version control tool, which the strip already uses (MENUBAR-001). Please confirm which of these labels
-   Rustide may use and record our names in docs/feature-names.md.
+2. Row 10 is a third-party AI assistant's chat window. Does Rustide have a row here at all? *Answered (operator,
+   2026-12-18):* no (MENUBAR-024).
+3. Row 8's label contains a database product name (rule 19); rows 4, 5 and the "Git" menu use the name of the Git
+   version control tool, which the strip already uses (MENUBAR-001). Please confirm which of these labels Rustide may
+   use and record our names in docs/feature-names.md. *Answered for row 6, Team Explorer (operator, 2026-12-18):* it is
+   left out (MENUBAR-024).
 4. Please capture the Find Results, Other Windows and Toolbars submenus open.
 5. The capture shows the View menu with a code document active. Which rows change with no solution or no document
    open (for example Open and Open With...)?
