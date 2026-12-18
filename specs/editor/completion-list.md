@@ -44,6 +44,12 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   statement, the right side of an assignment, an argument) opens the list (observed: `p`, `P`, `S`, `q`, `Z`, `x` on
   an empty line of a method body). It appears about a tenth of a second after the keystroke (observed with a window
   poll; for reference only, AGENTS.md rule 41).
+- **COMPLETION-181** — The list opens as soon as possible, and the first list in a document opens as quickly as the
+  later ones (operator, 2026-12-18: the list should open at once; waiting for it interrupts typing). The language host
+  prepares a document for completion when the document opens and when the solution has loaded, before any list is
+  asked for, so the first keystroke does not pay for that preparation (inferred: measured on a sample solution, the
+  first list after opening took 0.4 to 0.8 s and later lists about 15 to 25 ms; for reference only, AGENTS.md rule
+  41). Preparing never delays a list asked for meanwhile, and never runs on the typing path (AGENTS.md rule 24).
 - **COMPLETION-002** — Typing `.` after an expression opens the list of that expression's members (observed after a
   local, a class name, a string local, an enum name and the `int` keyword). Committing an item with `.` opens the next
   list at once (COMPLETION-066).

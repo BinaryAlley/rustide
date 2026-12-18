@@ -23,7 +23,9 @@ internal sealed class LanguageWorkspace : IDisposable
     private readonly AdhocWorkspace _looseWorkspace = new();
     private readonly Dictionary<string, MirroredDocument> _documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LatestCompletionList> _completionLists = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _warmUps = new(StringComparer.Ordinal);
     private uint _nextCompletionEntryId;
+    private bool _isCompletionLoaded;
     private MSBuildWorkspace? _solutionWorkspace;
     private Solution? _solution;
     private Solution _looseSolution;
@@ -36,7 +38,8 @@ internal sealed class LanguageWorkspace : IDisposable
 
     /// <summary>
     /// Loads the solution at <paramref name="solutionPath"/>, replacing the one loaded before. Open documents keep the
-    /// text the frontend gave them, in whichever project they now belong to.
+    /// text the frontend gave them, in whichever project they now belong to, and are prepared for completion there
+    /// (COMPLETION-181).
     /// </summary>
     /// <param name="solutionPath">The absolute path of the solution file.</param>
     /// <param name="cancellationToken">Cancels the load.</param>
@@ -63,7 +66,9 @@ internal sealed class LanguageWorkspace : IDisposable
                 _solution = solution;
                 foreach ((string path, MirroredDocument document) in _documents.ToArray())
                 {
-                    _documents[path] = Place(path, document.Version, document.Text, document);
+                    MirroredDocument placed = Place(path, document.Version, document.Text, document);
+                    _documents[path] = placed;
+                    StartWarmUpLocked(path, placed);
                 }
             }
             return new EvaluationCompletion.Completed();
@@ -93,7 +98,10 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
-    /// <summary>Takes the frontend's text for the document at <paramref name="path"/>, replacing any it had.</summary>
+    /// <summary>
+    /// Takes the frontend's text for the document at <paramref name="path"/>, replacing any it had, and starts preparing
+    /// the document for completion in the background (COMPLETION-181).
+    /// </summary>
     /// <param name="path">The absolute path of the document's file.</param>
     /// <param name="version">The text's version.</param>
     /// <param name="text">The whole text.</param>
@@ -102,7 +110,9 @@ internal sealed class LanguageWorkspace : IDisposable
         lock (_lock)
         {
             _documents.TryGetValue(path, out MirroredDocument? previous);
-            _documents[path] = Place(path, version, SourceText.From(text), previous);
+            MirroredDocument placed = Place(path, version, SourceText.From(text), previous);
+            _documents[path] = placed;
+            StartWarmUpLocked(path, placed);
         }
     }
 
@@ -436,6 +446,7 @@ internal sealed class LanguageWorkspace : IDisposable
     {
         _documents.Remove(path);
         _completionLists.Remove(path);
+        StopWarmUpLocked(path);
         if (document.IsLoose)
         {
             _looseSolution = _looseSolution.RemoveProject(document.Id.ProjectId);
@@ -444,9 +455,115 @@ internal sealed class LanguageWorkspace : IDisposable
 
     private void CloseSolutionLocked()
     {
+        foreach (string path in _warmUps.Keys.ToArray())
+        {
+            StopWarmUpLocked(path);
+        }
         _solutionWorkspace?.Dispose();
         _solutionWorkspace = null;
         _solution = null;
+    }
+
+    /// <summary>
+    /// Starts preparing the open document at <paramref name="path"/> for completion, as <paramref name="document"/> places
+    /// it, in place of any preparation started before for that path (COMPLETION-181).
+    /// </summary>
+    private void StartWarmUpLocked(string path, MirroredDocument document)
+    {
+        StopWarmUpLocked(path);
+        Document? roslynDocument = (document.IsLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        if (roslynDocument is null)
+        {
+            return;
+        }
+        CancellationTokenSource warmUp = new();
+        CancellationToken cancellationToken = warmUp.Token;
+        _warmUps[path] = warmUp;
+        _ = Task.Run(() => WarmUpAsync(path, roslynDocument, warmUp, cancellationToken), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Stops the preparation of the document at <paramref name="path"/>, if one is running. Whoever takes a preparation
+    /// out of <see cref="_warmUps"/> disposes of its cancellation, so it is never cancelled once disposed.
+    /// </summary>
+    private void StopWarmUpLocked(string path)
+    {
+        if (_warmUps.Remove(path, out CancellationTokenSource? warmUp))
+        {
+            warmUp.Cancel();
+            warmUp.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Prepares <paramref name="document"/> for completion: computes its semantic model, so that the project's
+    /// compilation, which the document's later versions start from, and the references' symbols are ready, and, the
+    /// first time, loads Roslyn's completion (<see cref="LoadCompletionAsync"/>). It holds no lock while Roslyn works, so
+    /// a request for the document runs beside it and shares what it has computed, never waiting for it to end. A failure
+    /// is not reported: the frontend did not ask for this work, and a request that fails the same way answers with the
+    /// failure.
+    /// </summary>
+    private async Task WarmUpAsync(string path, Document document, CancellationTokenSource warmUp, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+            bool isCompletionLoaded;
+            lock (_lock)
+            {
+                isCompletionLoaded = _isCompletionLoaded;
+            }
+            if (!isCompletionLoaded)
+            {
+                await LoadCompletionAsync(document.Project.MetadataReferences, cancellationToken).ConfigureAwait(false);
+                lock (_lock)
+                {
+                    _isCompletionLoaded = true;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Dropped on purpose: see the summary.
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                if (_warmUps.TryGetValue(path, out CancellationTokenSource? current) && current == warmUp)
+                {
+                    _warmUps.Remove(path);
+                    warmUp.Dispose();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks Roslyn for the list a user invokes and the list a typed letter opens, in a method body of a scratch
+    /// workspace with <paramref name="references"/>, and drops them, so that Roslyn's completion code is loaded and
+    /// compiled before the first list the frontend asks for. Not in the document's own workspace: Roslyn caches some
+    /// items in each workspace and gives each item the span of the latest list it was added to, so a list asked for
+    /// there would move the items of a list the frontend is showing.
+    /// </summary>
+    private static async Task LoadCompletionAsync(IEnumerable<MetadataReference> references, CancellationToken cancellationToken)
+    {
+        const string Text = "class WarmUp\n{\n    void Method()\n    {\n        \n    }\n}\n";
+        int position = Text.IndexOf("        \n", StringComparison.Ordinal) + "        ".Length;
+        using AdhocWorkspace scratch = new();
+        ProjectInfo project = ProjectInfo.Create(ProjectId.CreateNewId(), VersionStamp.Create(), "WarmUp", "WarmUp", LanguageNames.CSharp, metadataReferences: references);
+        Document document = scratch.AddProject(project).AddDocument("WarmUp.cs", Text);
+        if (CompletionService.GetService(document) is not { } service)
+        {
+            return;
+        }
+        await service.GetCompletionsAsync(document, position, Microsoft.CodeAnalysis.Completion.CompletionTrigger.Invoke, cancellationToken: cancellationToken).ConfigureAwait(false);
+        SourceText typed = SourceText.From(Text.Insert(position, "a"));
+        Microsoft.CodeAnalysis.Completion.CompletionTrigger letter = Microsoft.CodeAnalysis.Completion.CompletionTrigger.CreateInsertionTrigger('a');
+        if (service.ShouldTriggerCompletion(typed, position + 1, letter))
+        {
+            await service.GetCompletionsAsync(document.WithText(typed), position + 1, letter, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
     }
 
     /// <summary>A document the frontend has open.</summary>
