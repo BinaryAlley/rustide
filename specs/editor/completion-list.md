@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 Community (version not recorded), Windows 10, Dark theme, default options as found,
 display scaling 100% (96 DPI), editor zoom 100%
-Observer: agent session, 2026-12-18
+Observer: agent session, 2026-12-18; revised by an agent session, 2026-12-18, from the capture of the options page and
+the operator's decision on the defaults (COMPLETION-080, COMPLETION-182)
 Sources: our own SDK-style console project (one C# file declaring a class with a property, a field, an event, three
 overloads of one method and a static method, an enum, an attribute class and a `Main` method with a few locals),
 opened in a separate instance of the product started for this purpose, and captured with only that instance's window
@@ -67,9 +68,24 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   (observed).
 - **COMPLETION-007** — After `using `, typing the space does not open the list; typing the first letter of the
   namespace does, offering namespaces, keywords such as `static`, and snippets (observed).
-- **COMPLETION-008** — The list does not open while typing inside a `//` comment, inside a string literal, in a
-  number (`count = 3` left no list open), or while typing the name of a new local whose type is a built-in type (`int
-  c`) (observed). The public documentation says the same of comments and strings.
+- **COMPLETION-008** — The list does not open while typing inside a `//` comment, inside a string literal, in a number
+  (`count = 3` left no list open), or while typing the name of a new local whose type is a built-in type (`int c`)
+  (observed). The public documentation says the same of comments and strings. One kind of string is an exception:
+  regular expressions (COMPLETION-182).
+- **COMPLETION-182** — **Regular expressions.** Inside a string literal that is a regular expression, the list offers
+  the pieces of the regular expression language, such as `\d` or `[^ ]`, each with a few words that say what it matches
+  (Roslyn's published source, under the MIT license; capture: the options page has "Show completion list" under "Regular
+  Expressions", on).
+  - It opens when `\`, `[`, `(` or `{` is typed, and with Ctrl+Space; a letter does not open it (same source). What is
+    offered at a place, and what is inserted, comes from the language service and is shown unchanged; filtering, keys
+    and looks are those of every list.
+  - Which strings count is the same as for coloring (SYNTAX-070): today the literal after a `// lang=regex` comment.
+    When coloring learns to recognize more of them (question 5 of [syntax-coloring.md](syntax-coloring.md)), this list
+    follows (decision).
+  - It is the setting `csharp.show-completion-in-regular-expressions`, on by default (operator, 2026-12-18), which
+    agents may change. Off, no list opens there by typing or with Ctrl+Space (decision).
+  - Until the language host offers these items, no list opens in any string, and the option is in the not-implemented
+    red (AGENTS.md rule 30).
 - **COMPLETION-009** — While typing the name of a new local whose type is a class, the list opens in suggestion mode
   (COMPLETION-080) offering a name built from the type, made unique if needed (observed: `Plot p` offered `plot1`,
   `plot` being taken), described as a suggested name (COMPLETION-147).
@@ -200,10 +216,21 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 
 ### Suggestion mode
 
-- **COMPLETION-080** — Ctrl+Alt+Space switches between completion mode (the default) and suggestion mode, for every
-  list opened afterwards until pressed again (observed; key and the two mode names from the public documentation). The
-  mode is remembered across sessions (inferred; the product stores it as a setting). In Rustide it is a command
-  (AGENTS.md rule 22) with that key.
+- **COMPLETION-080** — Ctrl+Alt+Space switches between completion mode and suggestion mode, for every list opened
+  afterwards until pressed again (observed; key and the two mode names from the public documentation). In Rustide it is
+  a command (AGENTS.md rule 22) with that key. In which mode Rustide starts is the setting
+  `completion-list.default-mode` (options page, "Default completion mode:"; public documentation for the choices), which
+  agents may change:
+
+  | Choice | Value | At the start of Rustide |
+  |---|---|---|
+  | Automatic, the default (operator, 2026-12-18) | `automatic` | completion mode: punctuation and Enter commit (COMPLETION-066, COMPLETION-067) |
+  | Tab-only | `tab-only` | suggestion mode, in which only Tab commits what the user has not chosen (COMPLETION-082); the documentation says that it completes only on Tab, and that this is suggestion mode is inferred |
+  | Last used | `last-used` | the mode in use when Rustide was last closed, completion mode the first time |
+
+  With each choice the key still switches for the rest of the session, in all documents. With "Automatic" and "Tab-only"
+  the switch is forgotten when Rustide closes. With "Last used" it is kept as `completion-list.last-mode`, a setting on
+  no page (decision). Choosing another default takes effect at once, as if Rustide had just started (decision).
 - **COMPLETION-081** — In suggestion mode the list has an extra row at its top showing the typed text in bold, its text
   aligned with the item names, separated from the items by a 2 px line (THEMEDARK-093); the best match is softly
   selected (observed).
@@ -391,7 +418,8 @@ glyphs, checked against the exact code colors where they occur in the descriptio
 - Snippet expansion and its fields; automatic closing of brackets and quotes; formatting on `;`.
 - Gray inline suggestions of whole lines from an AI assistant (an extension that offers them was installed in the
   product observed; none appeared during these observations).
-- The options pages that change triggers, Enter behavior, snippet inclusion and the expander's default.
+- The look of the options pages. The settings that change triggers, Enter behavior, snippet inclusion and the expander's
+  default are in [../options/settings-index.md](../options/settings-index.md).
 - Completion in languages other than C#, in the immediate window, and in other themes.
 - The look of the description box's links and rich documentation (lists, code blocks, exceptions sections).
 

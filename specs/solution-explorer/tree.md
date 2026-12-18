@@ -1,7 +1,8 @@
 # Solution Explorer tree
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
+the operator's decision on the defaults (SETREE-033, SETREE-034)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer ;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio
@@ -107,10 +108,34 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   node's text in its usual near-white (see Measurements). Seen in one capture, on an expanded node at depth one with
   its children shown below it. That capture does not show whether the tree had keyboard focus; how a selected row looks
   without keyboard focus is an open question.
-- **SETREE-033** — While the tree has the keyboard focus, Up Arrow and Down Arrow select the row above or below and
-  scroll it into view, stopping at the first and the last row, and Enter opens the selected file or expands or collapses
-  any other node that has children (Down Arrow and Enter observed in the searched tree, SESEARCH-021 and SESEARCH-024,
-  which behaves like the full tree by SESEARCH-026; the rest inferred). The other keys are open question 6.
+- **SETREE-033** — **Keys and double click.** While the tree has the keyboard focus, Up Arrow and Down Arrow select the
+  row above or below and scroll it into view, stopping at the first and the last row (Down Arrow observed in the
+  searched tree, SESEARCH-024, which behaves like the full tree by SESEARCH-026; the rest inferred). Enter, and a double
+  click on a row, do this:
+
+  | Node | Enter or double click |
+  |---|---|
+  | File | opens it in its editor, which gets the focus (observed, SESEARCH-021 and SESEARCH-050) |
+  | Project | opens its project file (SETREE-034) |
+  | Any other node with children | expands or collapses it (Enter on a folder observed, SESEARCH-021; the rest inferred) |
+  | The solution, and a node without children | nothing (inferred) |
+
+  The other keys are open question 6.
+- **SETREE-034** — **Opening project files.** Enter and a double click on a project open its project file as text in the
+  editor, which gets the focus, exactly as "Edit Project File" in its context menu does (SECTX-012) (capture: the
+  options page has "Open project files with double-click or the Enter key when supported", on).
+  - It is the setting `solution-explorer.open-project-files-with-enter-or-double-click`, on by default (operator,
+    2026-12-18), which agents may change. Off, both expand or collapse the project (inferred).
+  - **Expanding a project** is done with its chevron, and with the keyboard: Right Arrow expands the selected node, or
+    goes to its first child if it is expanded; Left Arrow collapses it, or goes to its parent if it is collapsed or has
+    no children. Both work on every node but the solution, which is always expanded, and with either value of the
+    setting (decision, as in the options window's tree, OPTIONS-066). Opening the project file does not change whether
+    the project is expanded.
+  - "When supported": Rustide edits a project file while the project is loaded, so it works for every project, also for
+    one that failed to load (decision). If the file is missing or cannot be opened, the message is that of opening any
+    file (decision).
+  - In the searched tree it is the same (SESEARCH-026). `solution-explorer.open` goes on to refuse nodes that are no
+    files; a project's file is opened by `solution-explorer.edit-project-file` (decision).
 
 ## Icons
 
@@ -222,10 +247,11 @@ appearance is recorded here.
    Explorer's unfocused selection looks like that is not known. *Answered (2026-12-18), except for hover:* with focus the
    row looks as in SETREE-031; without it, it is filled #383838 with no border (THEMEDARK-122), like the other tree.
 4. How does multiple selection look (Ctrl+click, Shift+click)?
-5. Which mouse actions expand and collapse a node: single click on the chevron, double-click on the row? Does
-   double-click on a file open it instead?
-6. Keyboard: what do Right Arrow, Left Arrow, numpad `+`, numpad `-`, numpad `*`, Home, End, Page Up and Page Down do?
-   Does typing letters jump to a matching row (type to select), and how long is the typing pause before it restarts?
+5. Which mouse actions expand and collapse a node? *Answered (2026-12-18):* a click on the chevron always; a double
+   click except on files, and on projects by default (SETREE-033, SETREE-034).
+6. Keyboard (Right and Left Arrow are decided, SETREE-034): what do numpad `+`, numpad `-`, numpad `*`, Home, End, Page
+   Up and Page Down do? Does typing letters jump to a matching row (type to select), and how long is the typing pause
+   before it restarts?
 7. Is there a horizontal scroll bar when names are wider than the tree, or is text only clipped?
 8. Are expanded nodes and the scroll position restored when the solution is opened again?
 9. How does the tree look with no solution open, and while a solution is loading?

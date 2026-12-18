@@ -47,7 +47,7 @@ read the tables is explained in [environment.md](environment.md).
   | none | Enable push --force-with-lease | check box | off | — | allows replacing the server's branch | as off (GITREMOTE-043); for the user only (OPTIONS-081) |
   | none | Open folder in Solution Explorer when opening a Git repository | check box | on | — | — | not decided |
   | none | Automatically load the solution when opening a Git repository | check box | on | — | — | not decided; opening a solution can run commands, so ADR 0006 applies |
-  | none | Automatically check out branches with double-click or Enter key | check box | off | — | — | **differs**: GITHISTORY-013 takes it to be on (its question 4) |
+  | none | Automatically check out branches with double-click or Enter key | check box | off | — | — | as off, for the user only (GITHISTORY-017) |
   | none | Restore the Git Repository window on restart | check box | off | — | — | not decided |
   | Tools | Diff Tool: | text with a link to change it (new) | None | Git: `diff.tool`; the link chooses the program itself | which program shows differences | not decided |
   | Tools | Merge Tool: | text with a link to change it (new) | None | Git: `merge.tool`; as above | which program resolves conflicts | not decided |

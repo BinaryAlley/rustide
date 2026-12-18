@@ -3,17 +3,18 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; code coloring values (THEMEDARK-066 to THEMEDARK-091) by an agent session,
 2026-12-18, in Visual Studio 2022 Community (version not recorded), Windows, Dark theme, on our own sample files;
-completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 2026-12-18, same product, on our own
-sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to THEMEDARK-107) by an agent session,
-2026-12-18, from operator-provided captures; file command glyphs (THEMEDARK-110 to THEMEDARK-113) by the same session,
-2026-12-18, from operator-provided captures; search box states, search highlight and search options (THEMEDARK-114 to
-THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution; the
-Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captures; Undo and Redo (THEMEDARK-140 to
-THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185)
-by an agent session, 2026-12-18, from operator-provided captures and published screenshots; the build system
-(THEMEDARK-200 to THEMEDARK-219) by an agent session, 2026-12-18, from operator-provided captures and published
-screenshots; the options window (THEMEDARK-240 to THEMEDARK-247) by an agent session, 2026-12-18, inferred; file
-operations (THEMEDARK-280 to THEMEDARK-283) by an agent session, 2026-12-18, inferred
+completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 2026-12-18, same product, on our own sample
+project; toolbar button states and navigation glyphs (THEMEDARK-103 to THEMEDARK-107) by an agent session, 2026-12-18,
+from operator-provided captures; file command glyphs (THEMEDARK-110 to THEMEDARK-113) by the same session, 2026-12-18,
+from operator-provided captures; search box states, search highlight and search options (THEMEDARK-114 to THEMEDARK-122)
+by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution; the Home glyph
+(THEMEDARK-123) by an agent session, 2026-12-18, from the same captures; Undo and Redo (THEMEDARK-140 to THEMEDARK-144)
+by an agent session, 2026-12-18, from operator-provided captures; Git (THEMEDARK-160 to THEMEDARK-185) by an agent
+session, 2026-12-18, from operator-provided captures and published screenshots; the build system (THEMEDARK-200 to
+THEMEDARK-219) by an agent session, 2026-12-18, from operator-provided captures and published screenshots; the options
+window (THEMEDARK-240 to THEMEDARK-247) by an agent session, 2026-12-18, inferred; file operations (THEMEDARK-280 to
+THEMEDARK-283) by an agent session, 2026-12-18, inferred; document tab colors and change marks (THEMEDARK-290,
+THEMEDARK-291) by an agent session, 2026-12-18, from operator-provided captures and published screenshots
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -107,9 +108,9 @@ Measured on a capture of the whole main window and one of the open File menu (se
 
 - **THEMEDARK-036** — Main window frame background (title and menu row, toolbar row, gaps between panes, auto-hide
   strips): #1F1F1F, the same value as THEMEDARK-001.
-- **THEMEDARK-037** — Document tab color, as captured: teal #2AA0A4. It fills the active document tab, draws the 2 px
-  line under the document tab strip and the 4 px stripe at the left of each inactive tab. Active tab label and its
-  buttons: black #000000.
+- **THEMEDARK-037** — Document tab color of C# files: teal #2AA0A4, the Teal of THEMEDARK-290. A tab color fills the
+  active document tab, draws the 2 px line under the document tab strip while its tab is the active one, and the 4 px
+  stripe at the left of each inactive tab. Active tab label and its buttons, on every tab color: black #000000.
 - **THEMEDARK-038** — Inactive document tab fill: #2E2E2E. Its label: about #B2B2B2.
 - **THEMEDARK-039** — Title text of a tool window pane that is not active: about #B2B2B2 (an active pane's title is
   near-white, THEMEDARK-005).
@@ -161,13 +162,14 @@ so their true colors may be slightly brighter.
 - **THEMEDARK-057** — Caret: light gray, brightest sample #A4A4A4 at 90%; the true color is likely lighter.
 - **THEMEDARK-058** — Collapsed region: row fill #232323; box border #747474 (corners #7F7F7F); box text gray,
   brightest #808080.
-- **THEMEDARK-059** — Change mark for unsaved changes: yellow #BA9F30 (brightest #CDAE31). The green mark for saved
-  changes is not yet measured.
+- **THEMEDARK-059** — Change mark of "File changes" (EDITOR-007): yellow #D0B132 for changes not saved (at 100% zoom; at
+  90% #BA9F30, brightest #CDAE31), green #55B155 for saved ones, the green of THEMEDARK-291 (decision; not measured in
+  this mode).
 - **THEMEDARK-060** — Editor bottom bar fill: #2E2E2E. Zoom box fill #383838, border #424242. Indentation and line
   ending item borders: #3E3E42. Bottom bar text: brightest #F6F6F6. Separator: #B6BDC5. File health check glyph:
   green #92E492.
-- **THEMEDARK-061** — Caret mark in the vertical scroll bar: #DCDCDC. Change marks in the scroll bar: the yellow of
-  THEMEDARK-059. Scroll bar track, thumb and arrows as THEMEDARK-017.
+- **THEMEDARK-061** — Caret mark in the vertical scroll bar: #DCDCDC. Change marks in the scroll bar: the colors of
+  THEMEDARK-059 and THEMEDARK-291. Scroll bar track, thumb and arrows as THEMEDARK-017.
 - **THEMEDARK-062** — Navigation bar background: #424242. Drop-down box fill: #383838; text #FAFAFA; arrow #D6D6D6.
   Split button fill #2E2E2E, glyph #D6D6D6.
 - **THEMEDARK-063** — Buttons at the right end of the document tab strip (tab list, gear, the "<<" item's glyph):
@@ -508,6 +510,28 @@ controls they name. The question dialog and the New Item dialog have no values o
   selected text of THEMEDARK-205. With a name that cannot be used, the border is the warning border of THEMEDARK-244; the
   box with the reason has the fill and border of a menu (THEMEDARK-020, THEMEDARK-021) and the text #FAFAFA.
 
+### Document tab colors and change marks
+
+- **THEMEDARK-290** — The colors a document tab can have (DOCWELL-013), in the order in which projects take them, each
+  its own token. Teal is measured in our captures; the others are measured in a published screenshot of the product's
+  menu for a tab's color, whose teal has the same value. The name Pink is ours, as the menu in the screenshot is cut off
+  before it; the value is that of a tab in the same screenshot:
+
+  | Name | Value | Name | Value |
+  |---|---|---|---|
+  | Lavender | #9183EE | Pumpkin | #D67540 |
+  | Gold | #D0B132 | Gray | #BDBDBD |
+  | Cyan | #31B0CD | Volt | #CACD38 |
+  | Burgundy | #CE6469 | Teal | #2AA0A4 |
+  | Green | #6BA02B | Magenta | #D957A7 |
+  | Brown | #BC8F6F | Pink | #E0A2A4 |
+  | Royal Blue | #5BB2FA | | |
+
+  The order is down the left half, then down the right half.
+- **THEMEDARK-291** — Change marks of "Git changes" (EDITOR-133), in the margin and the scroll bar, each its own token:
+  added green #55B155 and deleted red #FF6666 (published screenshots); changed blue #0078D4, its dark stripes #1C262D
+  (capture). Hollow marks have an outline of 1 px in the same color.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -527,6 +551,8 @@ controls they name. The question dialog and the New Item dialog have no values o
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
 | Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | not measured; taken from the controls they name |
+| Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
+| Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
 
 ## Edge cases
 

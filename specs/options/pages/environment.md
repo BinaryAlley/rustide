@@ -283,21 +283,21 @@ about that product's development.
   | Document Tabs | Show tabs in multiple rows | check box | off | — | — | DOCWELL-034, OPTIONS-079 |
   | Document Tabs | Toggle multiple rows with mouse wheel | check box | on | — | — | as on (DOCWELL-034) |
   | Document Tabs | Bold text on selected tabs | check box | on | — | — | as on (DOCWELL-024) |
-  | Document Tabs | Minimum tab width: | number | 60 | — | — | **differs**: DOCWELL-008 has no minimum |
-  | Document Tabs | Maximum tab width: | number | 215 | — | — | **differs**: DOCWELL-008 measured about 205 px; the value helps with its question 2 |
+  | Document Tabs | Minimum tab width: | number | 60 | — | — | as seen (DOCWELL-008) |
+  | Document Tabs | Maximum tab width: | number | 215 | — | — | as seen (DOCWELL-008) |
   | Document Tabs | Show Close button on document tabs | check box | on | — | — | as on (DOCWELL-010) |
   | Document Tabs | Show Close button in the document well | check box | off | — | — | as off (DOCWELL-015) |
   | Document Tabs | Show invisible tabs in italic in tab dropdown menu | check box | off | — | — | as off (DOCWELL-031) |
   | Document Tabs | Dirty indicator: | list | Default (*) | a larger dot as well (DOCWELL-009) | the mark of a document with unsaved changes | as seen (DOCWELL-009) |
-  | Document Tabs | Colorize document tabs by: | check box with a list in the same row (new) | on, File extension | project, file extension, regular expression (DOCWELL-013) | — | **differs**: one color for all tabs (DOCWELL-013) |
-  | Pinned Tabs | Show pinned tabs in a separate row | check box | off | — | — | **differs** while there are several rows: DOCWELL-027 gives pinned tabs a row of their own |
+  | Document Tabs | Colorize document tabs by: | check box with a list in the same row (new) | on, File extension | project, file extension, regular expression (DOCWELL-013) | — | as seen (DOCWELL-013, DOCWELL-039); regular expression in the not-implemented red |
+  | Pinned Tabs | Show pinned tabs in a separate row | check box | off | — | — | as off (DOCWELL-027) |
   | Pinned Tabs | Show Pin button on unpinned tabs | check box | on | — | — | as on (DOCWELL-011) |
   | Pinned Tabs | Maintain pin status if document is removed from well | check box | off | — | — | not decided |
   | Preview Tab | Allow new files to be opened in the preview tab | check box | on | — | — | planned (DOCWELL-023) |
   | Preview Tab | ↳ Preview selected files in Solution Explorer (Alt+click to avoid previewing) | check box | off | depends on the one above | — | not decided; SETOOL-014 is a button for it |
   | Preview Tab | ↳ Preview selected files in Find Results | check box | on | as above | — | not decided |
   | Preview Tab | ↳ Preview selected files in Navigate To | check box | on | as above | — | not decided |
-  | Tool Windows | Show auto-hidden windows on mouse over | check box | off | — | — | **differs**: DOCK-033 slides the window out when the pointer is over its tab |
+  | Tool Windows | Show auto-hidden windows on mouse over | check box | off | — | — | as off (DOCK-033) |
   | Tool Windows | Keep the auto-hide flyout open when it loses focus | check box | off | — | — | as off (DOCK-033) |
   | Tool Windows | Show sidebar tabs after changing window layouts | check box | on | — | — | not decided |
   | Tool Windows | Confirm before applying custom window layout | check box | on | — | — | not decided |

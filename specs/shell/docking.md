@@ -1,7 +1,8 @@
 # Docking tool windows
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
+the operator's decision on the defaults (DOCK-033)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
@@ -158,9 +159,13 @@ questions.
   strip (capture: the right-hand group, DOCK-041), a window docked along the bottom on the bottom strip (inferred).
   How the tab looks and where it goes among the other tabs is in DOCK-039 to DOCK-041; what happens to the freed
   room is in DOCK-042.
-- **DOCK-033** — Hovering over an auto-hidden window's tab slides the window back into view, and so does clicking the
-  tab (public documentation). An auto-hidden window also slides into view when it gets the focus by other means. When
-  it loses the focus, it slides out of view again (public documentation).
+- **DOCK-033** — **Showing an auto-hidden window.** Clicking its tab slides the window into view and gives it the focus
+  (public documentation). So does giving it the focus by other means, such as its shortcut or the View menu. When it
+  loses the focus, it slides out of view again (public documentation).
+  - Moving or resting the pointer over the tab shows nothing. This is the setting
+    `docking.show-auto-hidden-windows-on-hover` (options page, "Show auto-hidden windows on mouse over"), **off by
+    default** (operator, 2026-12-18), which agents may change.
+  - On, moving the pointer onto the tab does the same as a click (public documentation), the focus included (decision).
 - **DOCK-034** — While an auto-hidden window is slid into view, its pin docks it again, so that it stays visible
   (public documentation: the slid-out window can be pinned to stay fully visible). Its title bar then shows the
   upright pin of DOCK-002 (inferred).
@@ -273,9 +278,9 @@ scale (100%, MAINWIN measurements; inferred).
 6. Partly answered: Ctrl + double-click toggles floating and docked (DOCK-029). Still open: what does a plain
    double-click on a docked or floating title bar do?
 7. When dropped on an edge or outer target, how big is the new pane (fixed size, half, or the window's previous size)?
-8. Partly answered: hovering or clicking the tab brings the window into view, and losing focus hides it again (DOCK-032,
-   DOCK-033). Still open: how long after the pointer rests on the tab does it slide out, how long after focus leaves
-   does it hide, and is there an animation? Please record a short video.
+8. Partly answered: clicking the tab brings the window into view, hovering only if the user wants it, and losing focus
+   hides it again (DOCK-032, DOCK-033). Still open: how long after the pointer rests on the tab does it slide out, how
+   long after focus leaves does it hide, and is there an animation? Please record a short video.
 9. Partly answered: 6 px gap of frame background (DOCK-019). Still open: the pointer shape over a splitter, whether it
    highlights, and the minimum pane size.
 10. Tab overflow: what happens when a tab group has more tabs than fit?

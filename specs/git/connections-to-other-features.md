@@ -100,21 +100,21 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 
 ### L3: editor margin
 
-- **GITLINK-030** (L3) — **Marks for lines that differ from the last commit.** For files Git knows, the product shows
-  in the editor's margin and scroll bar which lines were added, changed or deleted since the last commit, and tells
-  saved from unsaved changes (public documentation). The marks of EDITOR-007 (striped, beside lines that were not being
-  edited) and EDITOR-008 (a hollow yellow box beside lines not saved yet) may be these marks (inferred, open question
-  3).
-- **GITLINK-031** (L3) — How these marks and those that compare with the last save (EDITOR-007) share one column is
-  decided in the editor's spec, when the open question there is answered. The Git feature gives the editor, for each
-  open file, the ranges of added, changed and deleted lines, each result with the version of the text it was computed
-  for (AGENTS.md rule 25) (decision).
+- **GITLINK-030** (L3) — **Marks for lines that differ from the last commit.** For files Git knows, the editor shows in
+  its margin and scroll bar which lines were added, changed or deleted since the last commit, and tells saved from
+  unsaved changes (public documentation). It is the default way of change tracking, "Git changes" (EDITOR-007); the
+  looks are in EDITOR-133 and EDITOR-008. Until this stage the editor compares with the saved file and says so
+  (EDITOR-135).
+- **GITLINK-031** (L3) — One column, one kind of marks: each file has either these or those of "File changes", never
+  both (EDITOR-134). The Git feature gives the editor, for each open file, the ranges of added, changed and deleted
+  lines, each result with the version of the text it was computed for (AGENTS.md rule 25), or says that the file has no
+  committed version (decision).
 - **GITLINK-032** (L3) — The committed text is read once for each file and commit; the differences are worked out in
   Rustide after each edit, away from the UI thread, so typing never waits (AGENTS.md rule 24; decision).
 - **GITLINK-033** (L3) — A click on a mark opens a small view in the text with the committed lines and a button to
   stage the change (public documentation). It needs L1 and comes after it.
-- **GITLINK-034** (L3) — Files outside the repository, ignored files and files above the size the editor colors have no
-  marks (decision).
+- **GITLINK-034** (L3) — Files outside the repository, ignored files and new files get the marks of "File changes"
+  (EDITOR-134). Files above the size the editor colors have no marks (decision).
 
 ### L4: annotate
 
@@ -137,7 +137,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 - **The same file open twice**, for example in two tabs: both show the same marks.
 - **A branch is switched** with files open: glyphs, marks and notes are worked out again for the new commit, and the
   old ones are dropped, not shown for the wrong text (GITBASE-015).
-- **A linked file from outside the repository**: no glyph and no marks.
+- **A linked file from outside the repository**: no glyph, and the marks of "File changes" (EDITOR-134).
 
 ## Out of scope
 
@@ -150,5 +150,6 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 2. Please capture the open Git submenu in the context menus of a file and of the solution in Solution Explorer, and of
    the editor.
 3. Please capture the editor with one added, one changed and one deleted line in a file that has commits, before saving
-   and after.
+   and after. Published screenshots show most of it (EDITOR-133); open are changed lines after saving and deleted ones
+   before.
 4. Please capture a file with Blame (Annotate) on, and a comparison opened by a double click in the Git Changes window.

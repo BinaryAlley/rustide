@@ -165,9 +165,8 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
 - **MAINWIN-025** — An inactive document tab starts 1 px lower than the active one. It shows, at its left, a 4 px
   vertical stripe in its tab color running the full height of the strip, then a 1 px gap, then a dark gray fill
   (THEMEDARK-038) with the label in a dimmer gray. It shows no buttons at rest.
-- **MAINWIN-026** — Tab colors are assigned per group of documents; in the capture every tab has the same teal color,
-  which fits a coloring by file type, all tabs being C# files (inferred). Rustide uses one tab color for all
-  documents until tab coloring is specified (inferred).
+- **MAINWIN-026** — Tab colors are assigned by the kind of file; in the capture every tab has the same teal color, all
+  tabs being C# files (capture; DOCWELL-013).
 - **MAINWIN-027** — A document with unsaved changes has a "*" after its name in the tab label, for example
   "Customer.cs*".
 - **MAINWIN-028** — At the right end of the document tab strip are two glyph buttons: a tab list menu (a short

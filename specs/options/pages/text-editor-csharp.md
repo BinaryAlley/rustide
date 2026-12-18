@@ -129,11 +129,11 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Editor Help | Show preview for rename tracking | check box | on | — | — | not decided |
   | Editor Help | Report invalid placeholders in 'string.Format' calls | check box | on | — | — | not decided |
   | Editor Help | Underline reassigned variables | check box | off | — | — | as off |
-  | Editor Help | Strike out obsolete symbols | check box | on | — | — | **differs**: coloring never changes the font's style (SYNTAX-001) |
+  | Editor Help | Strike out obsolete symbols | check box | on | — | — | as on (SYNTAX-073) |
   | Regular Expressions | Colorize regular expressions | check box | on | — | — | as on (SYNTAX-070) |
   | Regular Expressions | Report invalid regular expressions | check box | on | — | — | not decided |
   | Regular Expressions | Highlight related components under cursor | check box | on | — | — | not decided |
-  | Regular Expressions | Show completion list | check box | on | — | — | **differs**: no list inside string literals (COMPLETION-008) |
+  | Regular Expressions | Show completion list | check box | on | — | — | as on (COMPLETION-182) |
   | JSON strings | Colorize JSON strings | check box | on | — | — | as on (SYNTAX-071) |
   | JSON strings | Report invalid JSON strings | check box | on | — | — | not decided |
   | JSON strings | Highlight related components under cursor | check box | on | — | — | not decided |

@@ -20,8 +20,8 @@ the requirement and the page's spec do. When a feature's spec or the state of a 
 - **Requirement**: what describes the behavior the setting changes.
 - **Default per spec**: what the feature does by its spec, and so the default of the setting. "Not given" means that the
   spec has the behavior but leaves this point open: ask, do not guess (AGENTS.md rule 5).
-- **Seen**: the value in the captures. It can be the operator's own choice. A difference from the spec is marked, not
-  copied (AGENTS.md rule 57).
+- **Seen**: the value in the captures. The operator's values are Rustide's defaults (operator,
+  2026-12-18); a difference that remains is marked.
 - **State**: "setting exists": registered with the settings registry. "Fixed in the spec": a spec describes the behavior
   in one way only; with the setting, the other ways come too. For some the spec asks for the setting itself, which the
   note says. "Behavior missing": no spec has the behavior; it needs one first.
@@ -40,7 +40,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
 | Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
 | Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | fixed in the spec | — |
-| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | compared with the saved file | Git changes | fixed in the spec | **differs from the value seen**; comparing with Git needs the Git feature |
+| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | fixed in the spec | `editor.change-tracking-mode`; until the Git feature reads committed files, compares with the saved file and says so |
 | Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | text-editor.md puts detecting encodings out of scope |
 | Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |
 | Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | out of scope in text-editor.md |
@@ -69,7 +69,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | on | behavior missing | — |
 | Editor | Vertical scrolling sensitivity (lines per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | not given | 3 | fixed in the spec | the spec gives no number |
 | Editor | Horizontal scrolling sensitivity (characters per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | not given | 10 | fixed in the spec | the spec gives no number |
-| Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | in the bottom bar | Adjust according to available space | fixed in the spec | **differs from the value seen** |
+| Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | Adjust according to available space | Adjust according to available space | fixed in the spec | `editor.horizontal-scroll-bar-location` |
 | Editor | Text rendering method | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | Automatic | behavior missing | — |
 | Editor | Enable virtual space | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-059 | off | off | fixed in the spec | for each language; column carets are apart from it (EDITOR-116) |
 | Editor | Word wrap | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language; out of scope in text-editor.md |
@@ -107,7 +107,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Completion list | Auto list members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | COMPLETION-001 | on | on | fixed in the spec | for each language |
 | Completion list | Hide advanced members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language |
 | Completion list | Parameter information | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on | behavior missing | a feature of its own, out of scope in completion-list.md |
-| Completion list | Default completion mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPLETION-080 | the mode used last | Automatic | fixed in the spec | **differs from the value seen**: Automatic starts every session in completion mode |
+| Completion list | Default completion mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPLETION-080 | Automatic | Automatic | fixed in the spec | `completion-list.default-mode` |
 | Completion list | Show completion list after a character is typed | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-001 | on | on | fixed in the spec | — |
 | Completion list | Show completion list after a character is deleted | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-012 | off | off | fixed in the spec | — |
 | Completion list | Automatically show completion list in argument lists | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-005 | on | on | fixed in the spec | — |
@@ -119,13 +119,13 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Completion list | Show name suggestions | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-009 | on | on | fixed in the spec | — |
 | Completion list | Show items from unimported namespaces | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-023, COMPLETION-162 | on | on | fixed in the spec | the expander button changes it for the open list |
 | Completion list | Tab twice to insert arguments (experimental) | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | — | — | off | behavior missing | — |
-| Completion list | Show completion list (in regular expressions) | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | COMPLETION-008 | no list inside strings | on | fixed in the spec | **differs from the value seen** |
+| Completion list | Show completion list (in regular expressions) | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | COMPLETION-182 | on | on | fixed in the spec | `csharp.show-completion-in-regular-expressions`; the language host does not offer the items yet |
 | Coloring | Color Theme | [Environment > General](pages/environment.md), OPTENV-001 | OPTIONS-075 | Dark | Dark | fixed in the spec | only one theme exists |
 | Coloring | Item foreground, item background, Bold (for each display item) | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | SYNTAX-001 | from the theme | from the theme | fixed in the spec | — |
 | Coloring | Enable brace pair colorization | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | THEMEDARK-069 | off | off | fixed in the spec | — |
 | Coloring | Colorize regular expressions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-070 | on | on | fixed in the spec | — |
 | Coloring | Colorize JSON strings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-071 | on | on | fixed in the spec | — |
-| Coloring | Strike out obsolete symbols | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-001 | no line through text | on | fixed in the spec | **differs from the value seen**: SYNTAX-001 allows no decoration but the underline of links |
+| Coloring | Strike out obsolete symbols | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-073 | on | on | fixed in the spec | `csharp.strike-out-obsolete-symbols`; the language host does not report obsolete names yet |
 | Coloring | Fade out unused usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | syntax-coloring.md asks for a capture |
 | Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
 | Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
@@ -134,19 +134,19 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | off, then as chosen last | off | fixed in the spec | the spec asks for it to be remembered (OPTIONS-079) |
 | Tabs | Toggle multiple rows with mouse wheel | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | on | on | fixed in the spec | — |
 | Tabs | Bold text on selected tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-024 | on | on | fixed in the spec | the operator's choice; the product's default is off |
-| Tabs | Minimum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | none | 60 | fixed in the spec | **differs from the value seen** |
-| Tabs | Maximum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | about 205 px | 215 | fixed in the spec | **differs from the value seen**; helps with question 2 of document-well.md |
+| Tabs | Minimum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | 60 | 60 | fixed in the spec | `document-well.minimum-tab-width` |
+| Tabs | Maximum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | 215 | 215 | fixed in the spec | `document-well.maximum-tab-width` |
 | Tabs | Show Close button on document tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-010 | on | on | fixed in the spec | — |
 | Tabs | Show Close button in the document well | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-015 | off | off | fixed in the spec | — |
 | Tabs | Show invisible tabs in italic in tab dropdown menu | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-031 | off | off | fixed in the spec | — |
 | Tabs | Dirty indicator | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-009 | "\*" | Default (\*) | fixed in the spec | — |
-| Tabs | Colorize document tabs by | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-013 | one color for all | on, File extension | fixed in the spec | **differs from the value seen** |
-| Tabs | Show pinned tabs in a separate row | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-027 | on while there are several rows | off | fixed in the spec | **differs from the value seen** |
+| Tabs | Colorize document tabs by | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-013, DOCWELL-039 to DOCWELL-041 | on, File extension | on, File extension | fixed in the spec | `document-well.color-tabs-by`; rules by regular expression are not specified |
+| Tabs | Show pinned tabs in a separate row | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-027 | off | off | fixed in the spec | `document-well.pinned-tabs-have-their-own-row` |
 | Tabs | Show Pin button on unpinned tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-011 | on | on | fixed in the spec | — |
 | Tabs | Allow new files to be opened in the preview tab | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-023 | not given | on | fixed in the spec | not built yet |
 | Docking | Close button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-001 | DOCK-025 | on | on | fixed in the spec | — |
 | Docking | Auto Hide button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-001 | DOCK-041 | off | off | fixed in the spec | — |
-| Docking | Show auto-hidden windows on mouse over | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | on | off | fixed in the spec | **differs from the value seen** |
+| Docking | Show auto-hidden windows on mouse over | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | `docking.show-auto-hidden-windows-on-hover` |
 | Docking | Keep the auto-hide flyout open when it loses focus | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | — |
 | Docking | Floating tool windows always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-031 | on | on | fixed in the spec | — |
 | Docking | Floating tab wells always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-014 | not given | off | behavior missing | documents can float, but no spec says what stays in front |
@@ -172,7 +172,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Documents and changes from outside | Reopen documents on solution load | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | — | — | on | behavior missing | — |
 | Solution Explorer | Track Active Item in Solution Explorer | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | SETOOL-012 | off | off | fixed in the spec | the toolbar button does it on request |
 | Solution Explorer | Restore Solution Explorer project hierarchy state on solution load | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | — | — | on | behavior missing | question 8 of tree.md |
-| Solution Explorer | Open project files with double-click or the Enter key when supported | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | SETREE-033 | off: Enter expands or collapses | on | fixed in the spec | **differs from the value seen** |
+| Solution Explorer | Open project files with double-click or the Enter key when supported | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | SETREE-034 | on | on | fixed in the spec | `solution-explorer.open-project-files-with-enter-or-double-click` |
 | Solution Explorer | Preview selected files in Solution Explorer | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | SETOOL-014 | not given | off | fixed in the spec | the toolbar button exists and is red |
 | Solution Explorer | Show Miscellaneous files in Solution Explorer | [Environment > Documents](pages/environment.md), OPTENV-004 | — | — | off | behavior missing | — |
 | Solution Explorer | Show "Remove Unused References" command in Solution Explorer | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SECTX-012, SECTX-015 | on | on | fixed in the spec | the row is in the menu and is red |
@@ -213,7 +213,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Git | Enable push --force-with-lease | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITREMOTE-043 | off | off | fixed in the spec | the spec names it `git.allow-force-push`; for the user only |
 | Git | Open folder in Solution Explorer when opening a Git repository | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | — | — | on | behavior missing | — |
 | Git | Automatically load the solution when opening a Git repository | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | — | — | on | behavior missing | opening a solution can run commands, so for the user only |
-| Git | Automatically check out branches with double-click or Enter key | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITHISTORY-013 | on | off | fixed in the spec | **differs from the value seen**; question 4 of git-repository-window.md |
+| Git | Automatically check out branches with double-click or Enter key | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITHISTORY-017 | off | off | fixed in the spec | `git.check-out-branches-with-double-click-or-enter`; for the user only |
 | Git | Restore the Git Repository window on restart | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITHISTORY-004 | off | off | fixed in the spec | the spec names the setting |
 | Git | Diff Tool; Merge Tool | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | — | — | None | behavior missing | two settings, kept by Git; for one repository on OPTSOURCE-003 |
 | Git | Enable commit graph for better Git performance | [Source Control > Git Repository Settings > General](pages/source-control.md), OPTSOURCE-003 | — | — | True | behavior missing | for one repository |
@@ -236,29 +236,9 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 
 ## Differences between the specs and the values seen
 
-Each one is for the operator to decide: is the value seen their own choice, or is the spec wrong? Until then the spec
-holds.
-
-- **Tracking mode** (OPTEDITOR-001): EDITOR-007 gives "compared with the saved file", seen is "Git changes".
-- **Editor horizontal scrollbar location** (OPTEDITOR-002): EDITOR-039 gives "in the bottom bar", seen is "Adjust
-  according to available space".
-- **Default completion mode** (OPTEDITOR-002): COMPLETION-080 gives "the mode used last", seen is "Automatic".
-- **Show completion list (in regular expressions)** (OPTCSHARP-004): COMPLETION-008 gives "no list inside strings", seen
-  is "on".
-- **Strike out obsolete symbols** (OPTCSHARP-004): SYNTAX-001 gives "no line through text", seen is "on".
-- **Minimum tab width** (OPTENV-014): DOCWELL-008 gives "none", seen is "60".
-- **Maximum tab width** (OPTENV-014): DOCWELL-008 gives "about 205 px", seen is "215".
-- **Colorize document tabs by** (OPTENV-014): DOCWELL-013 gives "one color for all", seen is "on, File extension".
-- **Show pinned tabs in a separate row** (OPTENV-014): DOCWELL-027 gives "on while there are several rows", seen is
-  "off".
-- **Show auto-hidden windows on mouse over** (OPTENV-014): DOCK-033 gives "on", seen is "off".
-- **Open project files with double-click or the Enter key when supported** (OPTPROJ-001): SETREE-033 gives "off: Enter
-  expands or collapses", seen is "on".
-- **Automatically check out branches with double-click or Enter key** (OPTSOURCE-002): GITHISTORY-013 gives "on", seen
-  is "off".
-
-Two further differences are decided: new files get a file-scoped namespace (operator, FILEOP-029), and several
-repositories at once come with stage 7 of Git (GITBASE-007).
+The operator decided on 2026-12-18 that the values seen are Rustide's defaults, and the specs follow them. Two
+differences remain, both decided: new files get a file-scoped namespace (operator, FILEOP-029), and several repositories
+at once come with stage 7 of Git (GITBASE-007).
 
 ## Settings that are on no page
 
@@ -267,6 +247,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Feature | Setting | Requirement |
 |---|---|---|
 | Solution Explorer search | Search within file contents | SESEARCH-017, SESEARCH-072 |
+| Completion list | `completion-list.last-mode`, the mode in use when Rustide was last closed | COMPLETION-080 |
 | Error List | `error-list.show-errors`, `error-list.show-warnings`, `error-list.show-messages` | ERRORLIST-012 |
 | Error List | the columns shown, their widths and order | ERRORLIST-018 |
 | Output | `output.word-wrap` | OUTPUT-033 |

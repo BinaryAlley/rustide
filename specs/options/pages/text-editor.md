@@ -35,7 +35,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings | Cut or Copy the current line without selection | check box | on | — | — | as on (EDITOR-071) |
   | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | **differs**: not there yet |
   | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | as on (EDITOR-007) |
-  | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | **differs**: EDITOR-007 compares with the saved file |
+  | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | as "Git changes" (EDITOR-007, EDITOR-135) |
   | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | not decided |
   | Settings | Follow project coding conventions | check box | on | — | the project's `.editorconfig` goes before these options | not decided |
   | Settings | Enable audio cues | check box | off | — | a sound when the caret comes to a line with an error, a warning or a breakpoint | not decided |
@@ -82,7 +82,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | none | Click to peek in margin: | list | Single click | Single click, Double click, off (documentation) | shows the old text of a change marked in the margin | not decided (GITLINK-010) |
   | none | Word Based Suggestions in files handled by TextMate grammars | check box | on | — | suggests words of the file where there is no language support | not decided |
   | none | TextMate parser line limit (requires restart): | number | 10000 | — | — | leave out: Rustide colors with another parser and has no such limit (SYNTAX-005) |
-  | none | Default completion mode: | list | Automatic | Automatic, Tab-only, Last used (documentation) | whether a list opens ready to complete or only suggests | as "Last used" (COMPLETION-080) |
+  | none | Default completion mode: | list | Automatic | Automatic, Tab-only, Last used (documentation) | whether a list opens ready to complete or only suggests | as "Automatic" (COMPLETION-080) |
   | none | Allow reference hints to displace the caret line | check box | on | — | — | not decided |
   | none | Show file level reference hints | check box | off | — | hints about the whole file, at the editor's lower edge | not decided |
   | none | Use box selection | check box | off | — | Shift+Alt with the arrows selects a rectangle instead of adding carets | as off (EDITOR-103) |
@@ -95,7 +95,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | frame | Maximum allowed typing latency in milliseconds: | radio button with a number box behind it (new) | not chosen, box empty | the other of the two | — | not needed |
   | Touchpad and mouse wheel scrolling sensitivity | Vertical scrolling sensitivity (lines per scroll): | number | 3 | — | — | not decided by EDITOR-040 |
   | Touchpad and mouse wheel scrolling sensitivity | Horizontal scrolling sensitivity (characters per scroll): | number | 10 | — | — | not decided by EDITOR-040 |
-  | none | Editor horizontal scrollbar location: | list | Adjust according to available space | also always in the bottom bar, always above it (documentation) | — | in the bottom bar (EDITOR-039) |
+  | none | Editor horizontal scrollbar location: | list | Adjust according to available space | also always in the bottom bar, always above it (documentation) | — | as seen (EDITOR-039) |
   | none | Text formatting method | list | Automatic | Automatic, Ideal, Display (documentation) | — | leave out: belongs to the product's way of drawing |
   | none | Text rendering method | list | Automatic | Automatic, ClearType, Greyscale, Aliased (documentation) | how the edges of letters are smoothed | not decided |
 

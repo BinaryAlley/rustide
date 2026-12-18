@@ -1,7 +1,8 @@
 # Git Repository window
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-18
+Observer: agent session, 2026-12-18; revised by an agent session, 2026-12-18, from the capture of the options page and
+the operator's decision on the defaults (GITHISTORY-017)
 Sources: an operator-provided capture of the product (not kept in the repository): the window as a tab among the
 documents, at a branch with 120 outgoing commits, no commit details shown;
 https://learn.microsoft.com/en-us/visualstudio/version-control/git-browse-repository (page dated 2026-10-13) and
@@ -46,11 +47,22 @@ THEMEDARK-175 to THEMEDARK-183.
   20 px high, each level is indented by 16 px, and names that are too long end with "..." (capture).
 - **GITHISTORY-012** (stage 6) — The current branch is bold and shows its outgoing and incoming commits behind its name
   (public documentation).
-- **GITHISTORY-013** (stage 6) — **Selecting a branch or tag** shows its history at the right without checking it out
-  (public documentation). **A double click or Enter** checks a branch out, if the setting for it is on (public
-  documentation); it is on by default (inferred, open question 4). The context menu is GITBRANCH-011 with Checkout Tip
-  Commit (--detach) after Checkout for a branch of the server, and New Local Branch From..., Reset ▸ and Cherry-Pick
-  added (public documentation).
+- **GITHISTORY-013** (stage 6) — **Selecting a branch or tag**, with a click or the arrow keys, shows its history at the
+  right without checking it out (public documentation). The context menu is GITBRANCH-011 with Checkout Tip Commit
+  (--detach) after Checkout for a branch of the server, and New Local Branch From..., Reset ▸ and Cherry-Pick added
+  (public documentation).
+- **GITHISTORY-017** (stage 6) — **A double click or Enter on a branch** does not check it out. This is the setting
+  `git.check-out-branches-with-double-click-or-enter` (options page, "Automatically check out branches with double-click
+  or Enter key"), **off by default** (operator, 2026-12-18; capture). It is for the user only (OPTIONS-081), since off
+  protects from switching branches by a slip (decision).
+  - Off: a double click does no more than its first click, it selects the branch. Enter moves the focus to the history
+    at the right, to its first commit, so that the keyboard goes on there (decision). Checkout is in the context menu.
+  - On: both check the branch out, as GITBRANCH-020 to GITBRANCH-023 describe for local branches and those of the
+    server.
+  - On folders, "remotes/origin", "tags" and the repository row, both expand and collapse, whatever the setting says.
+    Tags are never checked out this way, since that leaves the repository without a branch (GITBRANCH-033) (decision).
+  - The setting is about this window only. In the branch picker a click on a row is the choice of a branch and checks it
+    out (GITBRANCH-020) (decision).
 - **GITHISTORY-014** (stage 6) — **A tag's context menu**: Checkout Tip Commit (--detach); New Local Branch From...,
   Rebase the current branch onto it, Reset ▸, Cherry-Pick, Delete (Del); View History; Push (public documentation).
 - **GITHISTORY-015** (stage 6) — **Several branches at once:** an eye button appears on a branch under the pointer and
@@ -235,5 +247,6 @@ Image pixels at 100% display scaling (inferred), from the capture.
 2. Please capture the window with a commit selected, so that its details show, and say what a double click on the
    commit does.
 3. Please capture the open drop-down of Filter History, and the window after collapsing the left part with "<".
-4. Does a double click on a branch check it out in the operator's product? Default: yes.
+4. Does a double click on a branch check it out in the operator's product? *Answered (capture of the options page,
+   2026-12-18):* no (GITHISTORY-017).
 5. Please rest the pointer on each toolbar button and note its tooltip.

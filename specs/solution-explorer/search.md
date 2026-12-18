@@ -117,9 +117,10 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   (observed).
 - **SESEARCH-021** — **Enter** in the box:
   - if the text has changed since the last search, starts the search without waiting (observed; SESEARCH-030);
-  - if the search for this text has finished, does to the selected item what Enter does in the tree: opens a file, which
-    gets the focus, or expands or collapses a folder or project (observed for a file and a folder). So typing six or more characters of a name and
-    pressing Enter opens the first match, and with a shorter text Enter is pressed twice;
+  - if the search for this text has finished, does to the selected item what Enter does in the tree (SETREE-033): opens
+    a file, which gets the focus, or expands or collapses a folder (observed for a file and a folder), or opens a
+    project's project file (SETREE-034). So typing six or more characters of a name and pressing Enter opens the first
+    match, and with a shorter text Enter is pressed twice;
   - while the search is still running, or with no results, does nothing (inferred).
 - **SESEARCH-022** — **Esc** in the box with text clears the search at once and leaves the focus in the box (observed).
   With the box empty, it moves the focus to the active document, or to the tree when no document is open (observed;

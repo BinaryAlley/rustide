@@ -3,7 +3,8 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from two more captures (the tab
 list open, and the tab strip in several rows) and the operator's review of Rustide's first document well (marked
-**operator**)
+**operator**); revised by an agent session, 2026-12-18, from the capture of the options page and the operator's decision
+on the defaults (tab widths, tab colors, pinned tabs)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
 2026-10-30); https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
@@ -49,7 +50,7 @@ documents' names in them are the operator's and are not repeated here.
 - **DOCWELL-004** — Tabs keep their order as documents are switched: activating a tab does not move it (capture: the
   active tab is the first one while others are open to its right; inferred as a rule). Where a newly opened document's
   tab goes is an open question (question 1).
-- **DOCWELL-005** — The active tab is filled with the tab color (THEMEDARK-037) over the full 22 px, so that it joins
+- **DOCWELL-005** — The active tab is filled with its tab color (DOCWELL-013) over the full 22 px, so that it joins
   the line under the strip. Its label is black and bold (DOCWELL-024), starts 8 px from the tab's left edge, and is
   vertically centered.
   After the label come two black glyph buttons: a pin, drawn as a pushpin lying on its side (8 px wide), then 10 px
@@ -61,12 +62,26 @@ documents' names in them are the operator's and are not repeated here.
   while the pointer is elsewhere (capture; MAINWIN-025).
 - **DOCWELL-007** — The tab label is the document's file name in the UI font, at the same size as tool window titles
   (capital letters 9 px tall) (capture).
-- **DOCWELL-008** — A tab is as wide as its label needs, up to a maximum: in the newer captures every tab is about
-  205 px wide (203 to 209 px measured, including the stripe), and the label area is at most about 157 px. A name too
-  long for that is shortened in the middle: the start of the name, then "...", then the end of the name, so the
-  extension and the modified marker stay visible (for example "CustomerOrd...Service.cs*"). Shorter names make
-  narrower tabs (capture; the earlier capture shows 168 to 184 px tabs for names of 14 to 26 characters). The exact
-  maximum and how it is chosen are open (question 2).
+- **DOCWELL-008** — **Tab width.** A tab is as wide as its label needs, with the room for its buttons, but within two
+  limits (options page, "Minimum tab width:" and "Maximum tab width:"):
+
+  | Setting | Default (operator, 2026-12-18) | Allowed |
+  |---|---|---|
+  | `document-well.minimum-tab-width` | 60 | 40 to 500 (decision) |
+  | `document-well.maximum-tab-width` | 215 | 40 to 500, not less than the minimum (decision) |
+
+  The unit is the logical pixel, 1 px at 100% display scaling (decision; the page names no unit). The width is counted
+  from a tab's left edge, its stripe included, to the left edge of the next one, so the gap of DOCWELL-003 is part of
+  it: in the captures, long names give tabs of 204 to 210 px, and the largest distance from one tab to the next is 214
+  px (capture; that the limit includes the gap is inferred from that).
+  - A name that would need more is shortened in the middle: the start of the name, then "...", then the end of the name,
+    so the extension and the modified marker stay visible (for example "CustomerOrd...Service.cs*") (capture). It keeps
+    as many characters as fit, so tabs with shortened names differ by a few pixels.
+  - A tab that would need less than the minimum has empty space after its label (decision).
+  - In several rows (DOCWELL-035) the limits are the same for every tab, and tabs are not stretched to fill a row
+    (capture). With one row, the limits decide how many tabs fit before the others are hidden (DOCWELL-017).
+  - If the settings file has a minimum above the maximum, the maximum counts for both (decision). Both settings take
+    effect at once, and agents may change them.
 - **DOCWELL-009** — A document with unsaved changes shows "*" right after its name in the tab label, also when the
   name is shortened (capture; MAINWIN-027). Visual Studio also offers a larger dot as the marker, as an option (public
   documentation); Rustide shows "*" (inferred default).
@@ -77,11 +92,52 @@ documents' names in them are the operator's and are not repeated here.
   tab unpins it. Where pinned tabs go is DOCWELL-026 (operator). How a pinned tab looks is open (question 4).
 - **DOCWELL-012** — Clicking a tab makes its document the active one: its tab takes the active look (DOCWELL-005) and
   its view fills the well (inferred).
-- **DOCWELL-013** — Tab colors: each tab has a tab color, used for the active fill, the inactive stripe and the line
-  under the strip. Visual Studio can color tabs by project, by file extension or by a regular expression, and lets
-  the user set a tab's color from its context menu (public documentation). In the captures every tab has the same
-  teal color (THEMEDARK-037). Rustide uses that one color for every tab until tab coloring is specified (inferred;
-  MAINWIN-026).
+- **DOCWELL-013** — **Tab colors.** A tab can have a tab color, used for the active fill, the inactive stripe, the
+  stripe in the tab list (DOCWELL-030) and, for the active tab, the line under the strip. What decides it is the setting
+  `document-well.color-tabs-by` (options page, "Colorize document tabs by:"; public documentation for the choices),
+  which agents may change:
+
+  | Choice | Value | The color |
+  |---|---|---|
+  | File extension, the default (operator, 2026-12-18) | `file-extension` | by the kind of file (DOCWELL-039) |
+  | Project | `project` | one for each project: the projects of the solution in the order of their names take the colors of THEMEDARK-290 in their order, starting again after the last; a file of no project has none (decision) |
+  | Regular expression | `regular-expression` | by rules of the user; how they are written is not specified, so this choice is in the not-implemented red and cannot be chosen |
+  | off | `none` | no tab has a color (DOCWELL-040) |
+
+  The user can set the color of a single tab in the product (public documentation); out of scope.
+- **DOCWELL-039** — **Colors by kind of file.** The kind is the last extension, regardless of case: `Customer.razor.cs`
+  is a C# file. One pair is measured: all tabs of `.cs` files are teal #2AA0A4, whatever project they belong to, and so
+  are comparisons of such files (capture). How the product gives colors to other extensions is not documented. The rest
+  of this table is our decision: files that belong to the same language or purpose share a color.
+
+  | Color (THEMEDARK-290) | Extensions |
+  |---|---|
+  | Teal | `cs` (capture), `csx` |
+  | Lavender | `sln`, `slnx`, `slnf`, `csproj`, `fsproj`, `vbproj`, `props`, `targets`, `nuspec` |
+  | Royal Blue | `ts`, `tsx`, `mts`, `cts` |
+  | Gold | `js`, `jsx`, `mjs`, `cjs` |
+  | Volt | `json`, `jsonc` |
+  | Cyan | `razor`, `cshtml` |
+  | Pumpkin | `html`, `htm`, `svg` |
+  | Magenta | `css`, `scss`, `less` |
+  | Green | `xaml`, `axaml` |
+  | Brown | `xml`, `config`, `resx`, `xsd`, `xslt` |
+  | Burgundy | `yml`, `yaml`, `toml`, `ini`, `editorconfig` |
+  | Pink | `sql` |
+  | Gray | `txt`, `md`, `log`, and files without an extension |
+
+  A name whose only dot is its first character, such as `.editorconfig`, has what follows the dot as its extension. Any
+  other extension gets one of the colors by a fixed calculation from its letters, so it has the same color on every
+  computer and after every start; it may share the color with a kind of the table (decision).
+- **DOCWELL-040** — **A tab without a color.** The active one has the look of THEMEDARK-182: a line of 2 px in the
+  accent color above the tab and along the bottom of the strip, a dark gray fill, a near-white bold label and light gray
+  buttons (capture of a window among the documents that is no file; published screenshot of files without tab colors).
+  An inactive one has the fill and label of DOCWELL-006 without the stripe (published screenshot), and its label starts
+  where it would with one (decision). In the tab list its row has no stripe, and highlighted it has the fill and label
+  of THEMEDARK-182 (decision). Documents that are no files, such as the Git Repository window, always look so, whatever
+  the setting says (capture).
+- **DOCWELL-041** — The state of each document names its tab color, for example `teal`, or null, so that agents can read
+  what the user sees (AGENTS.md rule 61; decision).
 - **DOCWELL-014** — Dragging a document by its tab moves it with the dock guides for documents, which allow docking
   only within the document area; Ctrl while dragging moves it without docking; Ctrl + double-click on a tab toggles
   between floating and its last docked place (public documentation; DOCK-026, DOCK-027, DOCK-029). A drag that stays
@@ -109,9 +165,17 @@ documents' names in them are the operator's and are not repeated here.
   unpinned ones, in the order they were pinned"). Unpinning a tab moves it to the start of the unpinned tabs, right
   after the pinned group (inferred). Pinned tabs are never hidden by overflow while an unpinned tab is shown (inferred
   from their place at the start of the strip).
-- **DOCWELL-027** — With tabs in several rows (DOCWELL-035), the pinned tabs take a row of their own, above the rows of
-  unpinned tabs (public documentation: "pinned tabs show up in a separate row from unpinned tabs"; the row's place is
-  inferred).
+- **DOCWELL-027** — **A row of their own for pinned tabs** is the setting `document-well.pinned-tabs-have-their-own-row`
+  (options page, "Show pinned tabs in a separate row"), **off by default** (operator, 2026-12-18), which agents may
+  change.
+  - Off: the pinned tabs stand at the start of the first row (DOCWELL-026), and the unpinned ones follow right after
+    them in the same row, also with several rows (DOCWELL-035).
+  - On: the pinned tabs take a row of their own, above the unpinned ones (public documentation: "pinned tabs show up in
+    a separate row from unpinned tabs"; the row's place is inferred). They do so also while the unpinned tabs have only
+    one row, since the option does not depend on "Show tabs in multiple rows" (capture of the page; inferred; before the
+    option existed, the row came only with several rows, public documentation). With several rows, pinned tabs that do
+    not fit continue in a second row; with one, the last of them are hidden and stay reachable through the tab list
+    (decision). Without pinned tabs there is no such row.
 
 ### Right end of the strip
 
@@ -147,7 +211,7 @@ documents' names in them are the operator's and are not repeated here.
   rows than fit between the button and the bottom of the screen, it scrolls (inferred). If there is no room to the
   right, it opens to the left of the button instead (inferred).
 - **DOCWELL-030** — Each row of the list is 22 px tall and shows, left to right: a 4 px stripe in the document's tab
-  color (THEMEDARK-037), after 2 px of fill inside the list's left border, running the full height of the row so that
+  color (DOCWELL-013), after 2 px of fill inside the list's left border, running the full height of the row so that
   the stripes of all rows join into one line (it stops 2 px short of the list's top and bottom borders); a file type
   glyph, 14 px wide in the capture, 4 px after the stripe (a green "C#" for C# files); and, 15 px after the glyph, the
   document's file name in the UI font, near-white, with "*" after it when the document has unsaved changes (capture). Names are not shortened in the list (capture: names shortened in
@@ -295,10 +359,10 @@ Multi-row capture (1430 × 167 crop; the well's left border is at about x 6):
 
 ## Out of scope
 
-- Tab colorization settings and the Set Tab Color menu; tab layout on the left or right; the larger unsaved-changes
-  dot; showing hidden tabs in italics in the tab list; an option to turn bold active labels off; moving tabs with
-  Ctrl+Shift+Page Up and Ctrl+Shift+Page Down (a newer product version's keys, which clash with the editor's
-  Ctrl+Shift+Page Up selection keys).
+- Rules for tab colors by regular expression (DOCWELL-013) and the Set Tab Color menu; tab layout on the left or right;
+  the larger unsaved-changes dot; showing hidden tabs in italics in the tab list; an option to turn bold active labels
+  off; moving tabs with Ctrl+Shift+Page Up and Ctrl+Shift+Page Down (a newer product version's keys, which clash with
+  the editor's Ctrl+Shift+Page Up selection keys).
 - The document tab context menu and the gear's options menu.
 - Splitting an editor (DOCWELL-022) and Window > New Window.
 - The diff view's own toolbar seen in an earlier capture.
@@ -309,8 +373,8 @@ Multi-row capture (1430 × 167 crop; the well's left border is at about x 6):
 
 1. Where does a newly opened document's tab go: at the left end, at the right end, or next to the active tab? Please
    open three files one after another and capture the strip.
-2. What decides the tab width: is there a fixed maximum (about 205 px here), and does it change with the window
-   width? Please capture the strip with one document whose name is very long and one whose name is very short.
+2. What decides the tab width? *Answered (capture of the options page, 2026-12-18):* two limits, 60 and 215
+   (DOCWELL-008).
 3. Does an inactive tab show its close button (and pin) while the pointer is over it? Please capture an inactive tab
    under the pointer, and the active tab's close button under the pointer, at 100% display scaling, so the hover
    colors can be measured.

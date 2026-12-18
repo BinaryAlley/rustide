@@ -33,7 +33,7 @@ page is built in a round of its own. How to read the tables is explained in [env
   | none | Allow parallel project initialization | check box | on | — | a solution opened before loads faster | not decided |
   | none | Reopen documents on solution load | check box | on | — | opens the documents that were open when the solution was closed | not decided |
   | none | Restore Solution Explorer project hierarchy state on solution load | check box | on | — | expanded nodes are expanded again | not decided (question 8 of [../../solution-explorer/tree.md](../../solution-explorer/tree.md)) |
-  | none | Open project files with double-click or the Enter key when supported | check box | on | — | off only expands and collapses the project | **differs**: Enter expands or collapses a project (SETREE-033) |
+  | none | Open project files with double-click or the Enter key when supported | check box | on | — | off only expands and collapses the project | as on (SETREE-034) |
   | frame without heading | Enable symbolic renaming when renaming files | check box | on | — | renames the type with its file | planned as on (FILEOP-081) |
   | same frame | ↳ Prompt for symbolic renaming when renaming files | check box | off | depends on the one above (inferred) | asks before that | planned as off (FILEOP-081) |
   | second frame without heading | Enable namespace update when moving files | check box | on | — | adjusts the namespace to the new folder | planned as on (FILEOP-128) |

@@ -2,10 +2,12 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured, editor zoom 90% (100% in some
 fourth-round captures)
-Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from three more captures, a
-capture of Rustide itself and the operator's review of Rustide's first editor (marked **operator**); revised by a third
-agent session, 2026-12-17, from two more captures and the operator's feedback on column carets and zoom; revised by a
-fourth agent session, 2026-12-18, from the operator's answers to open questions 1 to 27 and sixteen more captures
+Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from three more captures, a capture
+of Rustide itself and the operator's review of Rustide's first editor (marked **operator**); revised by a third agent
+session, 2026-12-17, from two more captures and the operator's feedback on column carets and zoom; revised by a fourth
+agent session, 2026-12-18, from the operator's answers to open questions 1 to 27 and sixteen more captures; revised by
+an agent session, 2026-12-18, from the capture of the options page and the operator's decision on the defaults
+(EDITOR-007, EDITOR-008, EDITOR-038, EDITOR-039, EDITOR-133 to EDITOR-135)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text (page dated 2026-10-08, multi-caret
 selection); https://devblogs.microsoft.com/visualstudio/?p=183943 ("Improving your productivity in the Visual Studio
@@ -23,7 +25,9 @@ https://learn.microsoft.com/en-us/visualstudio/ide/reference/options-text-editor
 https://devblogs.microsoft.com/visualstudio/weve-upgraded-the-ui-in-visual-studio-2022/ (default editor font);
 https://learn.microsoft.com/en-us/archive/blogs/zainnab/visual-studio-2013-zooming-in-and-out-of-text-in-the-editor
 (zoom per document); https://devblogs.microsoft.com/visualstudio/tips-and-tricks-zooming-in-the-vs-2010-editor/
-(typing a zoom level)
+(typing a zoom level); https://learn.microsoft.com/en-us/visualstudio/version-control/git-line-staging (published
+screenshots of the change marks); https://learn.microsoft.com/en-us/visualstudio/ide/reference/options-text-editor-advanced
+(place of the horizontal scroll bar)
 
 ## Summary
 
@@ -103,25 +107,49 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 
 ### Change marks
 
-- **EDITOR-007** — When change tracking is on, a vertical yellow mark in the selection margin shows lines changed
-  since the file was last saved; when the file is saved the marks of those lines turn green (public documentation:
-  options page, "Track changes"). In the capture the mark column is 5 px wide at 90% (about 6 px at 100%), its right
-  side 2 px left of the outlining margin's glyphs, as tall as the line (THEMEDARK-059). *Revised (fourth round):* the
-  operator could not make the product show the marks on purpose: after editing, only the tab's "*" appeared, and
-  turning the editor's change tracking option off and on only hid and showed one blue mark in the vertical scroll bar,
-  beside lines other than the one being edited (operator, 2026-12-17; capture). That capture shows, in the same 5 px
-  column of the selection margin, a different kind of mark beside three lines some way below the caret's line: a
-  solid blue bar (#0078D4) crossed by thin dark diagonal stripes about 7 px apart, with a matching striped mark at
-  the left side of the vertical scroll bar (capture). What the striped blue marks stand for is not known, and Rustide
-  does not draw them until question 4 is answered.
-- **EDITOR-008** — Changed lines are marked with a hollow box: a 1 px yellow outline (#D0B132 at 100% zoom) of a box
-  5 px wide in the change mark column, drawn around a whole run of consecutive changed lines as one box, with no line
-  between the rows of the run; a collapsed row counts as one row of the run (capture, fourth round: one outline beside
-  five rows the operator had just typed, two of them collapsed `#region` rows, and one beside at least seven rows (its
-  top is cut off) holding a just-typed conditional compilation block, neither saved yet; that the outline stands for
-  unsaved changes is inferred). The first round's hollow mark on a collapsed region's row is the same mark, around a
-  run of one row. *Revised:* the earlier text read the outline as a sign of changes hidden inside a collapsed region;
-  the fourth round shows it beside ordinary lines too. How the marks look after saving is open (question 4).
+- **EDITOR-007** — **Change marks.** While change tracking is on (public documentation: options page, "Track changes"),
+  the selection margin marks the lines that were changed. What they are compared with is the setting
+  `editor.change-tracking-mode` (capture and public documentation: options page, "Tracking mode"), which agents may
+  change:
+
+  | Choice | Value | The text is compared with | Marks |
+  |---|---|---|---|
+  | Git changes, the default (operator, 2026-12-18) | `git` | the file's version in the last commit | added, changed and deleted lines, each with a look of its own (EDITOR-133) |
+  | File changes | `file` | the file as it was when it was opened | changed lines only: yellow when changed since the file was last saved, green when changed and saved (public documentation) |
+
+  Each mark also says whether the change is saved (EDITOR-008). The marks stand in a column 5 px wide at 90% zoom (about
+  6 px at 100%), whose right side is 2 px left of the outlining margin's glyphs, and are as tall as their lines
+  (capture). They mark whole lines, not characters, and follow every edit without making typing wait (AGENTS.md rule 24;
+  decision).
+- **EDITOR-008** — **Hollow means not saved, filled means saved** (published screenshots; capture: hollow yellow
+  outlines beside lines just typed). A mark is one box around a whole run of consecutive lines with the same kind of
+  change and the same state, with no line between the rows; a collapsed row counts as one row and takes the mark of the
+  changes hidden in it (capture: one outline beside five rows the operator had just typed, two of them collapsed
+  `#region` rows, and one beside at least seven rows). A hollow box is a 1 px outline, 5 px wide (capture; #D0B132 for
+  yellow, THEMEDARK-059). A collapsed row that hides several kinds of change is marked as changed, and as not saved if
+  one of them is not (decision).
+- **EDITOR-133** — **The marks for "Git changes"** (THEMEDARK-291; published screenshots, except where marked):
+
+  | Change since the last commit | Saved | Not saved |
+  |---|---|---|
+  | Added lines | filled green box | hollow green box |
+  | Changed lines | blue box crossed by thin dark diagonal stripes, about 7 px apart (capture; that it stands for saved changes is inferred) | hollow blue box with blue diagonal stripes inside |
+  | Deleted lines | filled red triangle, pointing right, on the border between the two lines where they were | the triangle's outline (decision) |
+
+  A line set back to its committed text has no mark, also while that is not saved yet, since it equals the last commit
+  (decision). Where deleted lines meet changed ones, the lines count as changed (decision). Resting the pointer on a
+  mark shows what it stands for, in our own words, such as "Added, not saved" (published screenshot for the kind of
+  text).
+- **EDITOR-134** — **Without a committed version.** With the choice "Git changes", a file that has no version in the
+  last commit gets the marks of "File changes" instead: without a repository, outside it, in a repository without
+  commits, a new file, also once it is staged, an ignored file, and a file Git cannot read (decision). It fits the
+  captures, where a yellow outline stood beside lines just typed although "Git changes" was chosen (inferred). When the
+  file gets a committed version, or loses it, the marks change by themselves.
+- **EDITOR-135** — **Until Rustide reads committed files from Git** (GITLINK-030), every file is treated as in
+  EDITOR-134, and this is shown: in the options window the choice "Git changes" has its label in the not-implemented red
+  with the note "Compares with the saved file for now.", and the editor's state says both `changeTrackingMode`, the
+  setting, and `changesComparedWith`, `lastCommit` or `file`, what the marks really show (AGENTS.md rules 30 and 61;
+  decision). The default stays `git` all the time, so that nothing has to be changed later.
 - **EDITOR-009** — Clicking in the selection margin (between the line numbers and the text) selects that whole line;
   dragging there selects consecutive lines (public documentation: options page, "Selection margin").
 
@@ -400,15 +428,25 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   bottom (THEMEDARK-017) (capture).
 - **EDITOR-037** — The vertical scroll bar marks the caret's line with a 2 px light gray horizontal line across the
   bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061).
-- **EDITOR-038** — The vertical scroll bar also shows a mark for each changed line or collapsed region holding
-  changes: a small yellow mark at the bar's left side, hollow like EDITOR-008 in the capture (capture). Other marks
-  (errors, breakpoints, find results) are out of scope. *Note (fourth round):* when the operator edited lines on
-  purpose, no mark appeared in the scroll bar; the only scroll bar mark seen was a striped blue one, 6 px wide at the
-  bar's left side, at the height of the striped blue margin marks of EDITOR-007, which the change tracking option
-  hides and shows (operator, 2026-12-17; capture). When the bar shows marks for changed lines is open (question 4).
-- **EDITOR-039** — The horizontal scroll bar sits in the bottom bar (EDITOR-041), between the bottom bar's left items
-  and the caret position: a left triangle, a thumb 9 px tall in the same gray as the vertical thumb, and a right
-  triangle (capture).
+- **EDITOR-038** — The vertical scroll bar also shows the marks of EDITOR-007 at its left side, 6 px wide, at the place
+  that matches the lines, in the same colors, filled or hollow in the same way; a deletion is a small filled or hollow
+  box in red (published screenshot; capture for the striped blue one and its width). A mark is at least 3 px tall
+  (decision). Other marks (errors, breakpoints, find results) are out of scope.
+- **EDITOR-039** — **The horizontal scroll bar** is a left triangle, a thumb 9 px tall in the same gray as the vertical
+  thumb, and a right triangle (capture). Where it is, is the setting `editor.horizontal-scroll-bar-location` (options
+  page, "Editor horizontal scrollbar location"), which agents may change:
+
+  | Choice | Value | Where |
+  |---|---|---|
+  | Adjust according to available space, the default (operator, 2026-12-18) | `adjust` | in the bottom bar while there is room, else above it |
+  | Always show in the bottom bar | `in-bottom-bar` | in the bottom bar (EDITOR-041), between its left items and the caret position (capture), however narrow |
+  | Always show above the bottom bar | `above-bottom-bar` | in a row of its own between the text and the bottom bar (public documentation), across the full width of the text area, as tall as the bottom bar (decision) |
+
+  The documentation only says that the first choice adjusts the bar to the available space. Rustide takes that to mean
+  (decision): the bar stays in the bottom bar as long as at least 120 px are left for it, triangles included, and moves
+  into the row above when there is less, as in a narrow window. Only the width decides, never the text, so the bar does
+  not jump while the user types or scrolls. The row above takes its height from the text area, and the first visible
+  line stays the first.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
 
@@ -1117,13 +1155,10 @@ captured item. Single-pixel samples as above.
    how much one wheel notch changes it. *Answered (operator, 2026-12-17):* Rustide's zoom ranges from 20% to 400% and
    the wheel changes it by 10 percentage points (operator decision, EDITOR-044); the list holds 20, 50, 70, 100, 150,
    200 and 400 % and opens upward (capture, EDITOR-042).
-4. Is change tracking on in the captures, and how do the marks of changed and of saved lines look? *Still open
-   (operator, 2026-12-17):* the operator could not reproduce the marks, because of a problem with their installation:
-   after editing, only the tab's "*" appeared, and turning the option off and on only hid and showed a striped blue
-   mark in the scroll bar beside lines other than the edited one (EDITOR-007, EDITOR-038). Two later captures show
-   hollow yellow outlines beside lines just typed and not saved (EDITOR-008). Still needed: how the marks look after
-   saving, and what the striped blue marks stand for. Please try again once the installation works: edit two lines,
-   capture, save, and capture again, at 100% zoom.
+4. Is change tracking on in the captures, and how do the marks of changed and of saved lines look? *Answered (capture of
+   the options page, published screenshots, 2026-12-18):* it is on and compares with Git; the looks are in EDITOR-133
+   and EDITOR-008. Still of use: a capture of changed lines after saving, of a deleted line before saving, and of a mark
+   in the mode "File changes" after saving, at 100% zoom.
 5. Please capture a block whose opening brace is at the end of the declaration line, to see where its guide starts.
    *Answered (capture, 2026-12-17):* the guide starts on the line after the declaration line, as EDITOR-022 says.
 6. What happens when the user types on a collapsed row, or presses Delete or Backspace next to it? *Partly answered

@@ -1,7 +1,8 @@
 # C# code coloring
 
 Observed in: Visual Studio 2022 Community (version not recorded), Windows, Dark theme, default editor font and colors
-Observer: agent session, 2026-12-18
+Observer: agent session, 2026-12-18; revised by an agent session, 2026-12-18, from the capture of the options page and
+the operator's decision on the defaults (SYNTAX-073)
 Sources: our own sample C# files, opened in the product as loose files (not part of any project) and captured with
 only the product's window in the picture (captures not kept in the repository)
 
@@ -36,9 +37,10 @@ The product's own labels for these kinds in its options were not recorded.
 
 ### Two passes
 
-- **SYNTAX-001** — Coloring changes only the color of the text. No kind is drawn bold or italic, and the font, size
-  and position of every character are the same as in uncolored text (EDITOR-027). The only decoration is the
-  underline of a link (SYNTAX-069) (observed).
+- **SYNTAX-001** — Coloring changes only the color of the text. No kind is drawn bold or italic, and the font, size and
+  position of every character are the same as in uncolored text (EDITOR-027) (observed). Two decorations come on top,
+  which change none of this: the underline of a link (SYNTAX-069) (observed) and the line through an obsolete name
+  (SYNTAX-073).
 - **SYNTAX-002** — The first frame that shows a newly opened C# document is already colored by the syntax pass: every
   kind marked "syntax pass" in the requirements below has its color in that frame (observed: a capture taken about a
   quarter of a second after the file was opened, before the semantic colors arrived, showed them all).
@@ -231,6 +233,18 @@ not captured.
   and `{`, `}`, `[`, `]`, `:` and `,` as punctuation; the string's own delimiters keep string color (observed).
 - **SYNTAX-072** — Regular expression and JSON coloring belong to the semantic pass (inferred: they come from the
   language host, like the string escapes of SYNTAX-022; they were not seen before the semantic colors arrived).
+- **SYNTAX-073** — **Obsolete names are struck out** (capture: the options page has "Strike out obsolete symbols", on).
+  The name of a type or member that is marked as obsolete is drawn with a line through it wherever the code names it.
+  Only the name is struck, not the dots or type arguments around it; it keeps the color of its kind, and the line has
+  that color (decision). Whether it is struck at its declaration too follows what the language service reports
+  (decision).
+  - The line is 1 px thick at 100% zoom, grows with the zoom like the underline of SYNTAX-069, and runs through the
+    middle of the lower-case letters (decision; not captured).
+  - It belongs to the semantic pass, because only the language service knows what is obsolete (inferred). It is an
+    addition to a name's kind, not a kind of its own. Until the language host reports it, nothing is struck, and the
+    option is in the not-implemented red (AGENTS.md rule 30).
+  - It is the setting `csharp.strike-out-obsolete-symbols`, on by default (operator, 2026-12-18), which agents may
+    change. Off, the names look like any other.
 
 ### Typing
 
