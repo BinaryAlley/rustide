@@ -47,7 +47,7 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
   letter R: a vertical bar on the left, where the gear is split, running from tooth tip to tooth tip, and a
   semicircular ring to its right with four teeth spread over the arc, every stroke and tooth the same width. It
   appears wherever the operating system shows a program's icon: the native title bar (MAINWIN-004), the taskbar, the
-  window switcher and the executable file itself. The icon is our own drawing (AGENTS.md rule 16), made in several
+  window switcher, and both executable files: the desktop app's and the command-line app's (operator, 2026-12-18). The icon is our own drawing (AGENTS.md rule 16), made in several
   sizes so it stays legible from 16 px up.
 - **MAINWIN-038** — **No console window** (operator, 2026-12-18): starting the desktop app opens only its main window.
   No console or terminal window opens with it, and none opens for the background processes it starts, such as the

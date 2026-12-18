@@ -43,6 +43,9 @@ rustide-automation = { workspace = true, features = ["fixtures"] }
 rustide-cli = { path = ".", features = ["fixtures"] }
 tempfile.workspace = true
 
+[build-dependencies]
+anyhow.workspace = true
+
 [[test]]
 name = "integration"
 path = "tests/integration/main.rs"

@@ -6,7 +6,7 @@
 # on every run, so an icon whose source was removed disappears from it too. Never edit the exported files by hand.
 # The program icon (MAINWIN-037) has its own sources in assets/icons/source/application/, drawn on a 256 x 256 grid. Each
 # is exported at the sizes Windows asks a program icon for and packed into assets/icons/exported/application/<name>.ico,
-# which the desktop app's build script embeds in the executable.
+# which the build scripts of the desktop app and the command-line app embed in their executables.
 
 $ErrorActionPreference = 'Stop'
 
