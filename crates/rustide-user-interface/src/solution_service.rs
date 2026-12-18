@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use gpui::{Context, Task};
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
 
-use crate::StatusMessage;
+use crate::{LanguageHost, StatusMessage};
 
 /// The open solution, its latest tree snapshot and its load. Features observe it.
 #[derive(Debug)]
@@ -20,12 +20,14 @@ pub struct SolutionService {
     load: Option<SolutionLoad>,
     /// The task that applies the load's events.
     load_task: Option<Task<()>>,
+    /// The language host's load of the solution for its language services; dropping it cancels the load.
+    workspace_task: Option<Task<()>>,
 }
 
 impl SolutionService {
     /// Creates a service with no solution open, that starts the language host with `host_options`.
     pub const fn new(host_options: HostLaunchOptions) -> Self {
-        Self { host_options, session: None, tree: None, load: None, load_task: None }
+        Self { host_options, session: None, tree: None, load: None, load_task: None, workspace_task: None }
     }
 
     /// Returns the open solution, if any.
@@ -47,6 +49,13 @@ impl SolutionService {
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         self.close(context);
         StatusMessage::set(context, format!("Opening {}...", path.display()));
+        if let Some(client) = LanguageHost::client(context) {
+            let opened = client.open_workspace(&path);
+            self.workspace_task = Some(context.spawn(async move |_, _| match opened.await {
+                Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
+                Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
+            }));
+        }
         let load = SolutionLoad::start(path, self.host_options.clone());
         let events = load.events().clone();
         self.load = Some(load);
@@ -62,6 +71,12 @@ impl SolutionService {
 
     /// Closes the open solution, if any, stopping its load.
     pub fn close(&mut self, context: &mut Context<'_, Self>) {
+        if self.session.is_some() || self.load.is_some() {
+            self.workspace_task = None;
+            if let Some(client) = LanguageHost::client(context) {
+                client.close_workspace();
+            }
+        }
         self.load_task = None;
         self.load = None;
         self.session = None;

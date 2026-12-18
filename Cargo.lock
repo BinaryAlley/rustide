@@ -4659,10 +4659,12 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "rustide-editor-view",
+ "rustide-host-protocol",
  "rustide-syntax",
  "rustide-text",
  "rustide-theme",
  "rustide-user-interface",
+ "rustide-workspace",
  "tempfile",
  "tree-sitter-c-sharp",
 ]
@@ -4772,6 +4774,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "rustide-commands",
+ "rustide-host-protocol",
  "rustide-platform",
  "rustide-theme",
  "rustide-workspace",

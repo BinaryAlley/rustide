@@ -4,15 +4,17 @@ use std::{path::Path, sync::Arc};
 
 use gpui::App;
 use rustide_editor_view::{LanguageSupport, register_language};
-use rustide_syntax::SyntaxError;
+use rustide_syntax::{SemanticClassifier, SyntaxError};
+use rustide_user_interface::LanguageHost;
 
-use crate::CSharpClassifier;
+use crate::{CSharpClassifier, CSharpSemanticClassifier};
 
 /// The file extensions of C# files.
 const CSHARP_EXTENSIONS: [&str; 2] = ["cs", "csx"];
 
 /// Registers C# with the text editor: files ending in `.cs` or `.csx`, in any case, are colored by the
-/// [`crate::CSharpClassifier`].
+/// [`crate::CSharpClassifier`] and, when the shell has set a [`rustide_user_interface::LanguageHost`], by the
+/// [`crate::CSharpSemanticClassifier`] over it.
 ///
 /// # Errors
 ///
@@ -26,7 +28,7 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
             structure_provider: None,
             line_comment: None,
             classifier: Some(Arc::new(classifier)),
-            semantic_classifier: None,
+            semantic_classifier: LanguageHost::client(app).map(|host| -> Arc<dyn SemanticClassifier> { Arc::new(CSharpSemanticClassifier::new(host)) }),
         },
     );
     Ok(())

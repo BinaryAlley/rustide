@@ -12,10 +12,10 @@ use rustide_editor_view::register_text_editor;
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, MainWindow, SolutionService, StatusMessage, install_key_bindings, register_docking_commands,
+    ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, install_key_bindings, register_docking_commands,
     register_shell_commands, register_shell_states,
 };
-use rustide_workspace::HostLaunchOptions;
+use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
 /// The environment variable that names the assets folder, overriding the one next to the executable.
 const ASSETS_VARIABLE: &str = "RUSTIDE_ASSETS_PATH";
@@ -47,6 +47,7 @@ impl Workbench {
     pub fn create(app: &mut App, host_options: HostLaunchOptions) -> anyhow::Result<Self> {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
+        LanguageHost::set(app, LanguageHostClient::start(host_options.clone()));
         let solution = app.new(|_| SolutionService::new(host_options));
         let documents = app.new(|_| DocumentWell::new());
         register_shell_commands(app, &solution, &documents)?;

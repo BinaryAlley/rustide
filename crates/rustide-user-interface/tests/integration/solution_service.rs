@@ -3,8 +3,9 @@
 use std::{fs, path::PathBuf};
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use rustide_user_interface::{SolutionService, StatusMessage};
-use rustide_workspace::HostLaunchOptions;
+use rustide_host_protocol::{MessageToHost, WorkspaceClosedNotification};
+use rustide_user_interface::{LanguageHost, SolutionService, StatusMessage};
+use rustide_workspace::{HostLaunchOptions, fixtures::FakeLanguageHost};
 
 /// Returns a service whose language host cannot start.
 fn service(context: &TestAppContext) -> Entity<SolutionService> {
@@ -83,4 +84,48 @@ fn close_when_solution_is_open_should_forget_it() {
 
     // Assert
     assert!(context.read(|app| service.read(app).session().is_none() && service.read(app).tree().is_none() && !service.read(app).is_loading()));
+}
+
+#[test]
+fn open_when_a_language_host_is_set_should_open_the_solution_as_the_hosts_workspace() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service(&context);
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Empty.slnx");
+    fs::write(&path, "<Solution />").expect("the solution file can be written");
+
+    // Act
+    open_and_wait(&mut context, &service, path.clone(), |service| service.session().is_some() && !service.is_loading());
+
+    // Assert
+    let mut host = fake_host.next_start().expect("opening the solution sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)));
+    assert!(matches!(&message, Some(MessageToHost::OpenWorkspaceRequest(request)) if request.solution_path == path.to_string_lossy()), "received: {message:?}");
+}
+
+#[test]
+fn close_when_a_language_host_is_set_should_close_the_hosts_workspace() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service(&context);
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Empty.slnx");
+    fs::write(&path, "<Solution />").expect("the solution file can be written");
+    open_and_wait(&mut context, &service, path, |service| service.session().is_some() && !service.is_loading());
+    let mut host = fake_host.next_start().expect("opening the solution sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))).expect("the service opens the workspace");
+
+    // Act
+    service.update(&mut context, SolutionService::close);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {})));
 }

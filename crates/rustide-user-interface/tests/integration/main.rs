@@ -4,6 +4,7 @@ mod dock_area;
 mod docking;
 mod document_well;
 mod fake_document_view;
+mod language_host;
 mod main_window;
 mod menu_popup;
 mod shell_states;

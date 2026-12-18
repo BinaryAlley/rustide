@@ -11,14 +11,19 @@ autotests = false
 [dependencies]
 gpui.workspace = true
 rustide-editor-view.workspace = true
+rustide-host-protocol.workspace = true
 rustide-syntax.workspace = true
 rustide-text.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
 tree-sitter-c-sharp.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+rustide-host-protocol.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
+rustide-workspace = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 
 [[test]]
