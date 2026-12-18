@@ -1,7 +1,8 @@
 //! The [`TextFile`] type.
 
 use std::{
-    fs, io,
+    fs::{self, File},
+    io::{self, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -38,7 +39,8 @@ impl TextFile {
     }
 
     /// Writes `text` to `path` in `encoding`. The bytes go to a new file next to it first, which then replaces the
-    /// file, so a failed save never leaves a half-written file behind.
+    /// file, so a failed save never leaves a half-written file behind. The new file is on the disk before it takes the
+    /// old one's place, so neither does a power failure right after the save.
     ///
     /// # Errors
     ///
@@ -46,7 +48,12 @@ impl TextFile {
     pub fn write(path: &Path, text: &str, encoding: TextEncoding) -> Result<(), TextFileError> {
         let unwritable = |error: io::Error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() };
         let temporary = temporary_path(path);
-        fs::write(&temporary, encoding.encode(text)).map_err(unwritable)?;
+        File::create(&temporary)
+            .and_then(|mut file| {
+                file.write_all(&encoding.encode(text))?;
+                file.sync_all()
+            })
+            .map_err(unwritable)?;
         fs::rename(&temporary, path).map_err(|error| {
             if let Err(cleanup) = fs::remove_file(&temporary) {
                 tracing::warn!(%cleanup, ?temporary, "a temporary save file could not be removed");
