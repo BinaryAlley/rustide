@@ -84,6 +84,11 @@ choice of this project).
 
 ### The tree
 
+- **OPTIONS-019** (stage 1) — **The product's sections are a reference, not a list to copy** (operator, 2026-12-18). What
+  only makes sense with a Microsoft service, account or product is left out, such as the section for its coding
+  assistant, since agents work through MCP. What is useful but tied to one vendor gets a general form and name, such as
+  "Cloud" for its cloud service. What belongs to C# and .NET stays. A section that is left out is not in the tree at all,
+  not even in red. Which is which is in the specs of the pages (`specs/options/pages/`).
 - **OPTIONS-020** (stage 1) — **Sections, groups and pages.** The tree lists sections; inside them are pages and groups
   of pages, which can hold groups again: the captures show groups inside sections, and the public documentation names up
   to three further levels (Text Editor > C# > Code Style > Formatting > Indentation). An entry with something inside
