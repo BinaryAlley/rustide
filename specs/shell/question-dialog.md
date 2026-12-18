@@ -229,7 +229,7 @@ the UI font.
 | Item | Value | How measured |
 |---|---|---|
 | Space between question and list, and between list and note | 6 px | the first EDITOR-121, the second decision |
-| Space between the last text or the list and the buttons | about 18 px | worked out from EDITOR-121's sizes for the list; decision without one |
+| Space between the last text or the list and the buttons | 19 px | worked out from EDITOR-121's sizes for the list; decision without one |
 | Space between an item and its dimmer text | 12 px | decision |
 
 ## Edge cases
