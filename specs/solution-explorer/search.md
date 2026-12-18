@@ -2,20 +2,24 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme
 Observer: agent session, 2026-12-17 (SESEARCH-001 to SESEARCH-006, from captures); agent session, 2026-12-18, which
-operated the product on our own sample solution, with the operator's permission
+operated the product on our own sample solution, with the operator's permission; agent session, 2026-12-18, which only
+read that session's captures and public documentation (SESEARCH-071, SESEARCH-074 and SESEARCH-090 to SESEARCH-099)
 Sources: our own captures of our own sample solution, and operator-provided captures, among them one of the open option
 list (none kept in the repository);
-https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer (page dated 2026-10-08: the two options);
+https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer (page dated 2026-10-08: the two options; Back
+and Forward move between search results, Home returns to the default view);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
 2026-10-15: Ctrl+; is a global shortcut);
 https://devblogs.microsoft.com/visualstudio/visual-studio-11-developer-preview-search-everywhere (2011-10-11: matches
 anywhere in a name; capital letters only);
 https://learn.microsoft.com/en-us/archive/blogs/zainnab/visual-studio-2012-new-features-solution-explorer (2012:
-"within file contents" is about code elements, not text);
+"within file contents" is about code elements, not text; what Back remembers, with and without Home between searches);
 https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-studio-2013/hh267022(v=vs.120) (2013, the
 product's common search box: pause, progress delay, button tooltips);
 https://blog.ndepend.com/10-visual-studio-solution-explorer-productivity-tips/ (2020-06-17: what the external items
-option covers, and that Ctrl+; shows a hidden window)
+option covers, and that Ctrl+; shows a hidden window);
+https://learn.microsoft.com/en-us/visualstudio/ide/find-in-files (external items are files a C++ project uses without
+containing them, such as system headers; said there of another search)
 
 ## Summary
 
@@ -102,7 +106,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   and when the user types in the box (inferred).
 - **SESEARCH-017** — Both options are remembered for the whole IDE and kept after a restart (observed). In Rustide both
   are off until the user turns them on (inferred: both are off in the documentation's pictures and in the operator's
-  capture, while a 2020 article says they start on; what they cost is in SESEARCH-072).
+  capture, while a 2020 article says they start on). "Search within file contents" cannot be turned on yet
+  (SESEARCH-072).
 
 ### Keyboard
 
@@ -275,26 +280,90 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 - **SESEARCH-071** — **"Search within external items"** adds the files that C and C++ projects list as external
   dependencies; it changes nothing for C# projects (documented 2020; observed: with it on, two searches in our C# sample
   for names from the .NET libraries found nothing). The entries under Dependencies are found whether it is on or off
-  (observed).
-- **SESEARCH-072** — **Both options come later than the search itself** (inferred; open question 1 for the first). File
-  contents needs the types and members of every code file in the solution, and rows for code elements in the tree, which
-  the tree does not have yet (see Out of scope in [tree.md](tree.md)). External items needs C or C++ projects. Until
-  then both rows are in the list, with their labels in the not-implemented red (NOTDONE-004). Choosing one reports that
-  it is not implemented, leaves it unchecked and does not run the search again (AGENTS.md rule 30).
+  (observed). *Revised (operator, 2026-12-18):* the option works in Rustide and is not red:
+  - it is turned on and off as SESEARCH-013 and SESEARCH-015 say, and a shown search runs again at once, with the same
+    text;
+  - it is remembered as SESEARCH-017 says;
+  - with it on, a search also covers the external files of the loaded projects (SESEARCH-074). Where no loaded project
+    has any, which is so for every C# solution, the results are the same with it on and off, as in the product, and
+    nothing is reported about it (inferred).
+- **SESEARCH-072** — **"Search within file contents" comes later** (operator, 2026-12-18; open question 1). It needs the
+  types and members of every code file in the solution, and rows for code elements in the tree, which the tree does not
+  have yet (see Out of scope in [tree.md](tree.md)). Until then its row is in the list, with its label in the
+  not-implemented red (NOTDONE-004). Choosing it reports that it is not implemented, leaves it unchecked and does not
+  run the search again (AGENTS.md rule 30). *Revised (2026-12-18):* this no longer holds for "Search within external
+  items" (SESEARCH-071).
 - **SESEARCH-073** — The box, its placeholder, its buttons and the option list itself are no longer marked red once the
   search of names works (NOTDONE-005).
+- **SESEARCH-074** — An **external file** is a file that a project uses but does not contain, such as a system header of
+  a C++ project (documented, for another search). With "Search within external items" on, external files are matched by
+  name, by the same rules as other files (SESEARCH-035 to SESEARCH-039); with it off they are not matched (documented
+  2020). **This comes with the first kind of project that has external files** (C and C++): no project Rustide loads
+  today has any, so until then there is nothing to show or to test here, and how the tree shows such files is specified
+  with those projects.
+
+### Search history
+
+The Back, Forward and Home buttons of the toolbar ([toolbar.md](toolbar.md), SETOOL-015 to SETOOL-020) move through the
+**search history** of Solution Explorer. It is separate from the navigation history of the editor
+([navigation-history.md](../shell/navigation-history.md)): Navigate Backward and Navigate Forward in the main toolbar,
+with Ctrl+- and Ctrl+Shift+-, never move through it, and using Back, Forward or Home records no place in that one
+(inferred).
+
+- **SESEARCH-090** — The history is a list of **places**, one of which is the current one, the one Solution Explorer
+  shows. A place is either the full tree or a search, which is remembered by its search text (documented 2012;
+  observed). With a newly opened solution the list holds one place, the full tree (inferred; observed: nothing to go
+  back to before the first search).
+- **SESEARCH-091** — **Starting a search** (SESEARCH-030) records it (observed):
+  - from the full tree, every place ahead is dropped, the search is added after the full tree and becomes the current
+    place. Back is then enabled and Forward disabled (observed);
+  - from a search, the new search **replaces** the current one, so Back goes to the full tree and not to the earlier
+    text (documented 2012: searches are remembered one by one only with Home between them). Places ahead are dropped
+    (inferred).
+
+  So typing on from `custom` to `customer` leaves one place, `customer`. The place is recorded in the moment the search
+  starts, not when it finishes (inferred). A search without matches is a place like any other (inferred).
+- **SESEARCH-092** — **These record nothing** (inferred): text that has not been searched for yet; running the same
+  search again because an option was turned on or off (SESEARCH-013) or the solution changed (SESEARCH-056); collapsing,
+  selecting and opening items; and moving with Back and Forward.
+- **SESEARCH-093** — **Back** makes the place before the current one current and shows it; **Forward** does the same
+  with the place after it (documented; observed). Each is possible only when there is such a place.
+- **SESEARCH-094** — **Home** shows the full tree. From a search, it drops every place ahead, adds the full tree after
+  the search and makes it current, so that Back returns to the search (documented 2012; observed: Back enabled and
+  Forward disabled after Home). With the full tree already shown it records nothing and leaves the tree as it is
+  (inferred). It changes neither which nodes are expanded nor the toolbar's filters (inferred).
+- **SESEARCH-095** — **Clearing a search** in any way (SESEARCH-060, SESEARCH-055) is the same as Back: the full tree
+  before the search becomes current and the search stays ahead of it, so that Forward shows it again (observed: after
+  the cross, Esc and deleting the text, Back was disabled and Forward enabled).
+- **SESEARCH-096** — **Showing a search again** (SESEARCH-093) puts its text in the box, with the cross (observed), and
+  starts the search at once, whatever the length of the text (inferred, as for a command, SESEARCH-080). It searches the
+  solution as it is now, with the options as they are now (inferred). The item that was selected in the results when the
+  search was left is selected again if it still matches, and otherwise the first match is (inferred; observed for an
+  item that was both). All parents of matches are expanded (SESEARCH-051).
+- **SESEARCH-097** — **Showing the full tree** by Back, Forward or Home empties the box, stops a running search and
+  otherwise does what clearing does: the nodes expanded before are expanded, and the item selected in the results stays
+  selected, with its parents expanded (SESEARCH-060, SESEARCH-061; observed for Home). The full tree is always the tree
+  of now: the history does not remember an earlier selection or earlier expanded nodes for it (inferred).
+- **SESEARCH-098** — **Text that was not searched for yet** (SESEARCH-030) is dropped by Back, Forward and Home: the box
+  takes the text of the place they show, and the wait ends (inferred). If Home is used with such text over the full
+  tree, it empties the box (inferred).
+- **SESEARCH-099** — **Closing the solution** or opening another empties the history (inferred). It is not kept after a
+  restart (observed). It has no limit on its number of places (inferred, as NAVHIST-035; in the 2012 product twelve
+  searches were remembered).
 
 ### Automation
 
 - **SESEARCH-080** — These are commands that also work headless and through MCP (AGENTS.md rules 22, 61 and 62; not an
   observation): focusing the box (Ctrl+;), searching for a given text, clearing the search, turning each option on or
-  off, and opening and closing the option list. Their ids are Rustide's own. Searching by command starts at once, whatever the length of the text, puts the text in the box as typing would, and returns before the search has finished. Searching for
-  empty text clears the search.
+  off, opening and closing the option list, and Back, Forward and Home (SETOOL-020). Their ids are Rustide's own.
+  Searching by command starts at once, whatever the length of the text, puts the text in the box as typing would, and
+  returns before the search has finished. Searching for empty text clears the search.
 - **SESEARCH-081** — Solution Explorer's state includes the search (AGENTS.md rule 61; not an observation): the text in
   the box; the text the shown results belong to, if any; whether a search is waiting for the second to pass, waiting for Enter, running or finished (a changed text
   that was not searched for yet is waiting, whatever else runs or is shown);
   the number of matches; both options with their label, whether they are on and `isImplemented` (NOTDONE-006); and
-  whether the option list is open, with its highlighted row.
+  whether the option list is open, with its highlighted row. It also says, for Back and for Forward, whether there is a
+  place to go to and which one: the full tree, or a search with its text (SESEARCH-093).
 - **SESEARCH-082** — While a search is shown, the tree in the state is the searched tree, as a person sees it, and each
   row says whether it is a match and which parts of its name are highlighted. The message of SESEARCH-045 is in the
   state when it is on screen. Commands on nodes work on the rows shown; one that names an item that is not among them
@@ -358,9 +427,9 @@ single-pixel samples. *x* counts from the box's left border, *y* from its top bo
 
 ## Out of scope
 
-- The **Back, Forward and Home** buttons that the product adds to the toolbar after the first search: Home
-  returns to the full tree, and Back and Forward move between it and the last searches (observed in part, documented;
-  open question 2).
+- "Search within file contents" (SESEARCH-072): its row is shown in red.
+- Places of the search history other than the full tree and searches: in the product, Scope to This makes one too
+  (public articles); it is specified with that command.
 - Searching the text of files: that is Find in Files, a separate feature.
 - The pending changes and open files filters of the toolbar.
 - Search in additional Solution Explorer windows (New Solution Explorer View).
@@ -368,12 +437,17 @@ single-pixel samples. *x* counts from the box's left border, *y* from its top bo
 ## Open questions
 
 1. "Search within file contents" finds classes, methods and properties by name (it does not search the text in files).
-   It is a larger piece of work than searching names. Should it come right after the search works, or later? Until you
-   decide it is planned for later, and its row is red (SESEARCH-072).
+   It is a larger piece of work than searching names. Should it come right after the search works, or later? *Answered
+   (operator, 2026-12-18):* it is in the backlog; until then its row is red (SESEARCH-072).
 2. After a search, Visual Studio shows three more buttons at the left of the Solution Explorer toolbar: Back, Forward
-   and Home. Back and Forward switch between the last search and the full tree. Do you want them?
+   and Home. Back and Forward switch between the last search and the full tree. Do you want them? *Answered (operator,
+   2026-12-18):* yes (SETOOL-015 to SETOOL-020, SESEARCH-090 to SESEARCH-099).
 3. *Answered (operator, 2026-12-18):* it depends on the length: Enter for one to three characters, one second for four or
    five, at once from six on (SESEARCH-030).
+4. In the product, does a search typed over another one still replace it in the history, as a 2012 article says, and
+   does typing it after Back drop the places ahead? Until it is tried, Rustide does both (SESEARCH-091).
+5. In the product, does Back to a search select the item chosen there before, or the first match? Rustide selects the
+   item chosen before (SESEARCH-096).
 
 The ten questions of the first version are answered: how the focused box looks (SESEARCH-007), when it filters
 (SESEARCH-030), what matches (SESEARCH-035 to SESEARCH-039), how matches look (SESEARCH-040 to SESEARCH-044), no matches

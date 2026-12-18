@@ -1,9 +1,11 @@
 # Solution Explorer toolbar
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; Back, Forward and Home (SETOOL-015 to SETOOL-020) by an agent session, 2026-12-18,
+from the captures of our own sample solution that the Observer of [search.md](search.md) took
 Sources: operator-provided captures of the product (not kept in the repository) and the operator's reading of the
-toolbar tooltips; https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer ;
+toolbar tooltips; our own captures of our own sample solution (not kept in the repository);
+https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer ;
 https://learn.microsoft.com/en-us/visualstudio/ide/file-nesting-solution-explorer ;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio
 
@@ -26,6 +28,9 @@ does not include.
   2. Pending Changes Filter (with a dropdown arrow), Sync with Active Document, Collapse All, Show All Files
   3. File Nesting (with a dropdown arrow)
   4. Properties, Preview Selected Items
+
+  *Revised (2026-12-18):* these are the buttons until the first search; from then on three more stand before Switch
+  Views (SETOOL-015).
 - **SETOOL-003** — A button with a dropdown shows a small downward-pointing filled triangle directly to the right of
   its icon, as part of the same button.
 - **SETOOL-004** — Buttons show only an icon, no text.
@@ -34,6 +39,9 @@ does not include.
 
   | Button | Tooltip |
   |---|---|
+  | Back | "Back to the previous view" (our own words) |
+  | Forward | "Forward to the next view" (our own words) |
+  | Home | "Show the whole solution" (our own words) |
   | Switch Views | Our own wording, saying that it switches between the solution view and the other available views. |
   | Pending Changes Filter | "Pending Changes Filter (Ctrl+[, P)" |
   | Sync with Active Document | "Sync with Active Document (Ctrl+[, S)" |
@@ -70,12 +78,53 @@ does not include.
 - **SETOOL-014** — **Preview Selected Items** opens the selected file in a preview tab. In milestone 1 it is shown and
   marked unsupported.
 
+### Back, Forward and Home
+
+These three move through the search history, which is specified in [search.md](search.md) (SESEARCH-090 to
+SESEARCH-099). They are not Navigate Backward and Navigate Forward of the main toolbar, which move between places in
+documents and tool windows ([navigation-history.md](../shell/navigation-history.md)), although their arrows look the
+same.
+
+- **SETOOL-015** — **Place.** **Back**, **Forward** and **Home**, in this order, stand at the left end of the toolbar,
+  before Switch Views and in the same group: there is no separator between Home and Switch Views (observed). Each is an
+  ordinary 22 px button without a drop-down arrow, and the other buttons move 66 px to the right (observed).
+- **SETOOL-016** — **When they show.** They are missing until the first search starts, then appear together, and stay
+  after the search is cleared (observed). Closing the solution or opening another takes them away until the next search
+  (inferred). After a restart they are missing again (observed).
+- **SETOOL-017** — **When they are enabled.** Back is enabled when there is a place to go back to and Forward when there
+  is one to go forward to (SESEARCH-093; observed). Home is always enabled (observed, also with the full tree shown).
+  So:
+
+  | Situation | Back | Forward | Source |
+  |---|---|---|---|
+  | after the first search | enabled | disabled | observed |
+  | after clearing it | disabled | enabled | observed |
+  | after Home from a search | enabled | disabled | observed |
+  | after Back from there, with the search shown | enabled | enabled | observed |
+
+- **SETOOL-018** — **What they do.** A click on Back, Forward or Home does what SESEARCH-093 and SESEARCH-094 say. The
+  keyboard focus stays where it was, in the document, the tree or the search box (observed for Home and for Forward with
+  the focus in the document; in one capture Back moved it to the tree, which Rustide does not copy; open question 12). A
+  disabled button does nothing. Under the pointer and pressed they look like every other toolbar button (MAINWIN-043;
+  observed for Forward and Home under the pointer).
+- **SETOOL-019** — **No shortcuts.** The documentation lists none for them (documented: its Solution Explorer shortcuts
+  do not include them), and Rustide binds none. The mouse's side buttons stay with the navigation history, also over
+  Solution Explorer (NAVHIST-039).
+- **SETOOL-020** — **Commands.** Back, Forward and Home are three commands that also work headless and through MCP, with
+  the same effects as the buttons (AGENTS.md rules 22, 61 and 62; not an observation). A command with nowhere to go
+  gives an agent a result saying that it did not run and shows a person no message, as in NAVHIST-033; the same holds
+  for Home while the full tree is shown and the box is empty (inferred). The toolbar's state lists the three buttons
+  only while they show, each with its command, tooltip, `isImplemented` and whether it is enabled (NOTDONE-006); they
+  are implemented, so not red.
+
 ## Icons
 
 Rustide draws its own icons (AGENTS.md rule 16). Metaphors and dominant colors seen:
 
 | Button | Metaphor and dominant colors |
 |---|---|
+| Back, Forward | The same glyphs as Navigate Backward and Navigate Forward, enabled and disabled (NAVHIST-002): a blue ring with an arrow to the left or right, dark gray when disabled. Rustide uses its own drawings of those. |
+| Home | The front of a small house in light gray outline: a pitched roof that sticks out over the walls, and a door opening at the bottom center, with a slightly lighter dark fill. |
 | Switch Views | A light gray page with text lines, with the violet solution emblem at its lower left. Our emblem must be our own. |
 | Pending Changes Filter | A light gray clock face with a small blue funnel above it. |
 | Sync with Active Document | Two light gray horizontal arrows, one pointing left above one pointing right. |
@@ -103,25 +152,30 @@ the PNG captures.
 | Dropdown arrow, Dark | #D6D6D6, about 4 px wide | pixel sample |
 | Icon strokes, Dark | light gray, about #E1E1E1 to #E4E4E4 | pixel sample |
 | Distance between icon centers inside a group | about 22 px | icon positions |
+| Back, Forward, Home | buttons 22 px wide, directly next to each other; glyphs 13 × 13, 13 × 13 and 16 × 14 px | pixel extents |
+| Home under the pointer | box 22 × 24 px, fill #3D3D3D, border #707070, as THEMEDARK-103 | pixel row and column |
+| Back and Forward, Dark | enabled brightest #51B4FF, disabled brightest #3E3E3E, as THEMEDARK-106 and THEMEDARK-107 | pixel sample |
+| Home, Dark | roof #D3D3D3, walls #B2B2B2, inside #2E2E2E (THEMEDARK-123) | pixel sample |
 
 ## Edge cases
 
 - The Refresh button appears and Show All Files disappears depending on the selected node (SETOOL-006).
+- No solution open: Back, Forward and Home are missing (SETOOL-016).
+- A search is cleared while it is still running: Forward starts it again (SESEARCH-095, SESEARCH-096; inferred).
 
 ## Out of scope
 
 - What the Pending Changes Filter, Sync with Active Document, Properties and Preview Selected Items do (backlog:
   source control, document editor, Properties window). Only their presence and unsupported marking are in scope.
 - The folder view behind Switch Views (backlog).
-- Back, Forward and Home buttons. Public documentation lists them at the left of the toolbar, but the captures do not
-  show them (see open questions; `views.md` is not yet written).
+- Back, Forward and Home for the product's other views of the tree, such as Scope to This: they come with those views.
 
 ## Open questions
 
 1. Public documentation lists Back, Forward and Home buttons before Switch Views. They are not in the captures. Do
    they appear only after **Scope to This**? Please capture the toolbar after Scope to This on a folder. *Partly answered
    (2026-12-18):* they are missing after a start and appear, before Switch Views, with the first search, and then stay
-   ([search.md](search.md), Out of scope and open question 2). Scope to This was not tried.
+   (SETOOL-015, SETOOL-016). Scope to This was not tried.
 2. Which buttons are disabled (rather than hidden) with no solution open, with no selection, and with several nodes
    selected? How does a disabled button look?
 3. How do buttons look on hover and while pressed? Please capture a hovered button and a hovered checked button.
@@ -137,3 +191,9 @@ the PNG captures.
 10. Does Switch Views open a list of views? Please capture what happens on click with a solution open.
 11. Is the toolbar the same with the solution, a folder, a file and a Dependencies node selected? Please capture the
     toolbar with each selected.
+12. Where is the keyboard focus after a click on Back, Forward and Home, started once from the document, once from the
+    search box and once from the tree? Rustide leaves it where it was (SETOOL-018).
+13. Do Back, Forward and Home go away when the solution is closed or another is opened? Rustide takes them away
+    (SETOOL-016).
+14. Do Alt+Left Arrow and Alt+Right Arrow, which the documentation lists as general backward and forward keys, or the
+    mouse's side buttons run Back and Forward while Solution Explorer has the focus? Rustide binds none (SETOOL-019).

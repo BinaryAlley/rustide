@@ -7,7 +7,8 @@ completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 202
 sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to THEMEDARK-107) by an agent session,
 2026-12-18, from operator-provided captures; file command glyphs (THEMEDARK-110 to THEMEDARK-113) by the same session,
 2026-12-18, from operator-provided captures; search box states, search highlight and search options (THEMEDARK-114 to
-THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution
+THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution; the
+Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captures
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -332,6 +333,8 @@ file.
 - **THEMEDARK-121** — Search progress line: the accent color, #7160E8 (THEMEDARK-003).
 - **THEMEDARK-122** — Selected tree row while the tree does not have the keyboard focus: fill #383838, no border, text
   #FAFAFA. With the focus it has the look of THEMEDARK-016.
+- **THEMEDARK-123** — Home glyph of the Solution Explorer toolbar (SETOOL-015), for drawing our own (AGENTS.md rule 16):
+  roof #D3D3D3, walls #B2B2B2, inside #2E2E2E. Back and Forward beside it use THEMEDARK-106 and THEMEDARK-107.
 
 ## Measurements
 
@@ -345,6 +348,7 @@ file.
 | Toolbar states and navigation glyphs, THEMEDARK-103 to THEMEDARK-107 | as listed | pixel runs for fills and lines, fully covered glyph pixels for the blue, darkest sample for tooltip text, operator's captures |
 | File command glyphs, THEMEDARK-110 to THEMEDARK-113 | as listed | fully covered glyph pixels, operator's captures |
 | Solution Explorer search, THEMEDARK-114 to THEMEDARK-122 | as listed | pixel runs for fills and lines, per-channel maximum for text, our own captures |
+| Home glyph, THEMEDARK-123 | as listed | pixel samples of the glyph, our own captures |
 
 ## Edge cases
 

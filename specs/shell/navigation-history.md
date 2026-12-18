@@ -290,6 +290,8 @@ are the brightest (or, on a light fill, darkest) sample.
 - The browser-style Backward and Forward commands of Alt+Left and Alt+Right that the documentation lists as working
   differently from these two in the text editor (EDITOR-115 binds nothing new to those keys), and the separate
   backward and forward commands of profiling and team tool windows.
+- Back, Forward and Home of the Solution Explorer toolbar, which move through its searches
+  (SETOOL-015 to SETOOL-020, SESEARCH-090 to SESEARCH-099).
 - Go To Last Edit Location (Ctrl+Shift+Backspace), a separate command (public documentation).
 - Incremental search, Find, Go To Line, Go To Definition, Find All References and the Error List: each records places
   through this history (NAVHIST-020) and is specified with its feature.
