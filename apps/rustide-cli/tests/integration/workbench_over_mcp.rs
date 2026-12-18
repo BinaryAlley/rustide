@@ -1,6 +1,6 @@
 //! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
-//! the completion list, answers the save prompt, navigates backward through the navigation history, and saves a changed
-//! file, through MCP alone, against a real workbench.
+//! the completion list, answers the save prompt, navigates backward through the navigation history, saves a changed
+//! file, and searches in the Solution Explorer, through MCP alone, against a real workbench.
 
 use std::{fs, path::PathBuf, sync::Arc, thread};
 
@@ -119,7 +119,7 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_sol
             initialized,
             tool_call(6, "command_solution-explorer_expand-node", &json!({ "node": docs })),
             tool_call(7, "state_solution-explorer_tree", &json!({})),
-            tool_call(8, "command_solution-explorer_search", &json!({})),
+            tool_call(8, "command_solution-explorer_properties", &json!({})),
         ],
     );
 
@@ -137,8 +137,76 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_sol
     assert!(!tool_result(driving.get(1)).1, "expand: {:?}", driving.get(1));
     let (expanded_tree, _) = tool_result(driving.get(2));
     assert!(row_key(&expanded_tree, "readme.md").is_some(), "tree: {expanded_tree}");
-    let (search, search_is_error) = tool_result(driving.get(3));
-    assert!(search_is_error, "a command that does nothing yet must not look like it worked: {search}");
+    let (properties, properties_is_error) = tool_result(driving.get(3));
+    assert!(properties_is_error, "a command that does nothing yet must not look like it worked: {properties}");
+}
+
+/// Returns the rows of the Solution Explorer state `tree`: the text of each, whether it matches the search, and its highlighted parts.
+fn searched_rows(tree: &Value) -> Vec<(String, bool, Vec<String>)> {
+    let rows = tree.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+    rows.iter()
+        .map(|row| {
+            let text = row.get("text").and_then(Value::as_str).unwrap_or_default();
+            let offset = |highlight: &Value, end: &str| highlight.get(end).and_then(Value::as_u64).and_then(|offset| usize::try_from(offset).ok());
+            let part = |highlight: &Value| text.get(offset(highlight, "start")?..offset(highlight, "end")?).map(str::to_owned);
+            let highlights = row.get("highlights").and_then(Value::as_array).cloned().unwrap_or_default();
+            (text.to_owned(), row.get("isMatch") == Some(&json!(true)), highlights.iter().filter_map(part).collect())
+        })
+        .collect()
+}
+
+/// Covers SESEARCH-080, SESEARCH-081 and SESEARCH-082 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_searches_the_solution_explorer_should_let_it_read_open_and_clear_the_results() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let files = ["Big Customer Notes.txt", "readme.md"].map(str::to_owned).to_vec();
+    let solution_file = solution_fixture
+        .create_with(SolutionFileOverrides { solution_folders: Override::Fixed(vec![("docs".to_owned(), files)]), ..SolutionFileOverrides::default() });
+    let notes = solution_file.folder().join("Big Customer Notes.txt");
+    fs::write(&notes, "notes\n").expect("the file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let session = |messages: &[Value]| {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let responses = mcp_session(&context, &client, vec![solution_file.folder().to_path_buf()], &[&[initialize, initialized], messages].concat());
+        context.run_until_parked();
+        responses
+    };
+    let read_tree = || tool_result(session(&[tool_call(2, "state_solution-explorer_tree", &json!({}))]).get(1)).0;
+    session(&[tool_call(2, "command_file_open-project-solution", &json!({ "path": solution_file.path().display().to_string() }))]);
+    wait_until_loaded(&context, &workbench);
+    let full_tree = read_tree();
+
+    // Act
+    let searching = session(&[tool_call(2, "command_solution-explorer_search-for", &json!({ "text": "customer" }))]);
+    let results = read_tree();
+    let opening =
+        session(&[tool_call(2, "command_solution-explorer_open", &json!({ "node": row_key(&results, "Big Customer Notes.txt").unwrap_or_default() }))]);
+    let documents = tool_result(session(&[tool_call(2, "state_shell_documents", &json!({}))]).get(1)).0;
+    let clearing = session(&[tool_call(2, "command_solution-explorer_clear-search", &json!({}))]);
+    let cleared = read_tree();
+
+    // Assert
+    for (case, responses) in [("search", &searching), ("open", &opening), ("clear", &clearing)] {
+        assert!(!tool_result(responses.get(1)).1, "{case}: {responses:?}");
+    }
+    let rows = searched_rows(&results);
+    let solution_row = searched_rows(&full_tree).into_iter().next().unwrap_or_default();
+    let expected = [solution_row, ("docs".to_owned(), false, vec![]), ("Big Customer Notes.txt".to_owned(), true, vec!["Customer".to_owned()])];
+    assert_eq!(rows, expected, "results: {results}");
+    assert_eq!(results.pointer("/search/resultsFor"), Some(&json!("customer")), "results: {results}");
+    assert_eq!(results.pointer("/search/status"), Some(&json!("finished")), "results: {results}");
+    assert_eq!(results.pointer("/search/matchCount"), Some(&json!(1)), "results: {results}");
+    assert_eq!(documents.get("active"), Some(&json!(notes.display().to_string())), "documents: {documents}");
+    assert_eq!(cleared.pointer("/search/resultsFor"), Some(&Value::Null), "cleared: {cleared}");
+    let texts = |tree: &Value| searched_rows(tree).into_iter().map(|(text, _, _)| text).collect::<Vec<_>>();
+    assert!(texts(&cleared).ends_with(&["docs".to_owned(), "Big Customer Notes.txt".to_owned(), "readme.md".to_owned()]), "cleared: {cleared}");
+    assert_eq!(texts(&full_tree).len() + 2, texts(&cleared).len(), "only docs was expanded, to show the selected file: {cleared}");
 }
 
 /// Returns the state of the document at `path` in the documents state `documents`.

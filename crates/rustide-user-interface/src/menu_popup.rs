@@ -4,16 +4,16 @@
 use std::{cmp::Reverse, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, BoxShadow, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
-    Point, Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred,
-    div, point, px, transparent_black, uniform_list,
+    AnyElement, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred, div, point, px,
+    transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, icon,
-    popup_layer::{PopupFocus, popup_backdrop},
+    popup_layer::{PopupFocus, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color,
 };
@@ -354,31 +354,9 @@ struct RowPlacement {
     is_open: bool,
 }
 
-/// Returns the box of the menu panel at `depth`, `width` by `height` with its border included: the menu fill, border and
-/// shadow, and the menu font. Presses inside it do not reach the backdrop.
+/// Returns the box of the menu panel at `depth`, `width` by `height` with its border included.
 fn render_panel_frame(depth: usize, width: f32, height: f32, theme: &Theme) -> Stateful<Div> {
-    let colors = &theme.colors;
-    let shadow = theme.metrics.menu_shadow.get() / 2.0;
-    div()
-        .id(ElementId::Name(format!("menu-{depth}").into()))
-        .debug_selector(move || format!("menu-{depth}"))
-        .relative()
-        .w(px(width))
-        .h(px(height))
-        .bg(to_color(colors.menu_fill))
-        .border_1()
-        .border_color(to_color(colors.menu_border))
-        .shadow(vec![BoxShadow {
-            color: to_color(colors.menu_shadow),
-            offset: point(px(shadow), px(shadow)),
-            blur_radius: px(shadow),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
-        .font_family(theme.fonts.user_interface_family)
-        .text_size(px(theme.fonts.user_interface_size.get()))
-        .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-        .on_mouse_down(MouseButton::Right, |_, _, app| app.stop_propagation())
+    popup_panel(theme).id(ElementId::Name(format!("menu-{depth}").into())).debug_selector(move || format!("menu-{depth}")).relative().w(px(width)).h(px(height))
 }
 
 /// Returns a separator whose slot starts at `top`: a line from the label column to just before the right border.

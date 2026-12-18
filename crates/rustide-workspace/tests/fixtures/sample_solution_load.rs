@@ -1,0 +1,213 @@
+//! The [`SampleSolutionLoad`] type.
+
+use std::path::{Path, PathBuf};
+
+use async_channel::{Receiver, Sender};
+use rustide_host_protocol::{EvaluatedProject, PackageReference, ProjectEvaluationOutcome};
+
+use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, fixtures::fake_host_program::project_of};
+
+/// The sample solution: a solution folder with two files, then a web project, a class library and a test project.
+const SOLUTION: &str = r#"<Solution>
+  <Folder Name="/docs/"><File Path="readme.md" /><File Path="Big Customer Notes.txt" /></Folder>
+  <Project Path="Sample.App/Sample.App.csproj" />
+  <Project Path="Sample.Library/Sample.Library.csproj" />
+  <Project Path="Sample.Library.Tests/Sample.Library.Tests.csproj" />
+</Solution>"#;
+
+/// The sample's solution file; no such file is read. The path is absolute on every platform, so the files of the sample can be opened.
+const SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/SampleSolution.slnx" } else { "/solutions/SampleSolution.slnx" };
+
+/// A load of the sample solution of `specs/solution-explorer/search.md`, which the test plays: each event arrives when the test sends it. It has a node of
+/// every kind that a search covers, and names that the examples of the spec use. Nothing is read from disk and no language host is started.
+///
+/// Once everything is loaded the tree shows this, with everything expanded:
+///
+/// ```text
+/// Solution 'SampleSolution' (3 of 3 projects)
+///   docs
+///     Big Customer Notes.txt
+///     readme.md
+///   Sample.App
+///     Dependencies
+///       Analyzers
+///         Sample.Analyzer
+///       Frameworks
+///         Microsoft.NETCore.App
+///       Packages
+///         Sample.Package (1.2.0)
+///       Projects
+///         Sample.Library
+///     Properties
+///       launchSettings.json
+///     wwwroot
+///       customer.css
+///     Models
+///       Customer.cs
+///       CustomerOrder.cs
+///     appsettings.json
+///       appsettings.Development.json
+///     Program.cs
+///   Sample.Library
+///     Dependencies
+///       Frameworks
+///         Microsoft.NETCore.App
+///     Helpers
+///       MyCustomerHelper.cs
+///     Services
+///       OrderService.cs
+///     customer.json
+///     CUSTOMERUPPER.txt
+///   Sample.Library.Tests
+///     Dependencies
+///       Frameworks
+///         Microsoft.NETCore.App
+///       Projects
+///         Sample.Library
+///     OrderServiceTests.cs
+/// ```
+#[derive(Debug)]
+pub struct SampleSolutionLoad {
+    /// The solution being loaded.
+    solution: SolutionFile,
+    /// Where the test's events go.
+    sender: Sender<SolutionLoadEvent>,
+    /// Where the load takes the events from. It stays open here, so that events sent after the load was dropped are lost the way a real load's late events
+    /// are.
+    events: Receiver<SolutionLoadEvent>,
+}
+
+impl SampleSolutionLoad {
+    /// The names of the sample's projects, in the order the tree shows them.
+    pub const PROJECTS: [&'static str; 3] = ["Sample.App", "Sample.Library", "Sample.Library.Tests"];
+
+    /// Creates a load of which nothing has arrived yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the sample is not a valid solution file, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a fixture that cannot make its solution must fail the test that asked for it")]
+    pub fn new() -> Self {
+        let solution = SolutionFile::parse(Path::new(SOLUTION_PATH), SOLUTION).expect("the sample is a valid slnx file");
+        let (sender, events) = async_channel::unbounded();
+        Self { solution, sender, events }
+    }
+
+    /// Returns the load that receives what the test sends. Take it once: two loads would share the events between them.
+    pub fn load(&self) -> SolutionLoad {
+        SolutionLoad::with_events(self.events.clone())
+    }
+
+    /// Returns the project file of the project `name`.
+    pub fn project_path(&self, name: &str) -> PathBuf {
+        self.solution.folder().join(name).join(format!("{name}.csproj"))
+    }
+
+    /// Returns the path of `file`, written with `/` relative to the folder of the project `project`.
+    pub fn project_file(&self, project: &str, file: &str) -> PathBuf {
+        file.split('/').fold(self.solution.folder().join(project), |folder, segment| folder.join(segment))
+    }
+
+    /// Returns the tree of the solution once everything is loaded.
+    pub fn tree(&self) -> SolutionTree {
+        let mut session = SolutionSession::new(self.solution.clone());
+        for name in Self::PROJECTS {
+            session.apply_project_outcome(&self.project_path(name), ProjectEvaluationOutcome::Evaluated { project: self.project(name, usual_files(name)) });
+        }
+        session.build_tree()
+    }
+
+    /// Returns the tree of the solution with the project `name`, which holds `files`, loaded and the other projects still loading. The files are written with
+    /// `/` relative to the project's folder.
+    pub fn tree_with_files(&self, name: &str, files: &[&str]) -> SolutionTree {
+        let mut session = SolutionSession::new(self.solution.clone());
+        session.apply_project_outcome(&self.project_path(name), ProjectEvaluationOutcome::Evaluated { project: self.project(name, files) });
+        session.build_tree()
+    }
+
+    /// Reports that the solution file was read.
+    pub fn read_solution(&self) {
+        self.send(SolutionLoadEvent::SolutionRead(self.solution.clone()));
+    }
+
+    /// Reports the project `name` as evaluated, with its usual contents.
+    pub fn evaluate_project(&self, name: &str) {
+        self.evaluate_project_with(name, usual_files(name));
+    }
+
+    /// Reports the project `name` as evaluated, holding `files` in place of its usual ones, written with `/` relative to the project's folder. A project that
+    /// was evaluated before changes, as when files are added, removed or renamed.
+    pub fn evaluate_project_with(&self, name: &str, files: &[&str]) {
+        let outcome = ProjectEvaluationOutcome::Evaluated { project: self.project(name, files) };
+        self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
+    }
+
+    /// Reports that the project `name` could not be evaluated.
+    pub fn fail_project(&self, name: &str) {
+        let outcome = ProjectEvaluationOutcome::Failed { message: "the project is broken".to_owned() };
+        self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
+    }
+
+    /// Reports that every project was reported. Later events still change the solution.
+    pub fn finish(&self) {
+        self.send(SolutionLoadEvent::Finished);
+    }
+
+    /// Reports everything: the solution, each project with its usual contents, and the end.
+    pub fn finish_everything(&self) {
+        self.read_solution();
+        for name in Self::PROJECTS {
+            self.evaluate_project(name);
+        }
+        self.finish();
+    }
+
+    /// Returns the evaluation of the project `name` holding `files`.
+    fn project(&self, name: &str, files: &[&str]) -> EvaluatedProject {
+        let paths: Vec<PathBuf> = files.iter().map(|file| self.project_file(name, file)).collect();
+        let path_references: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let is_app = name == "Sample.App";
+        let package = PackageReference { name: "Sample.Package".to_owned(), version: Some("1.2.0".to_owned()) };
+        let library = self.project_path("Sample.Library").to_string_lossy().into_owned();
+        EvaluatedProject {
+            is_web_project: is_app,
+            is_test_project: name == "Sample.Library.Tests",
+            properties_folder: Some("Properties".to_owned()),
+            package_references: if is_app { vec![package] } else { Vec::new() },
+            project_references: if name == "Sample.Library" { Vec::new() } else { vec![library] },
+            framework_references: vec!["Microsoft.NETCore.App".to_owned()],
+            analyzers: if is_app { vec!["/analyzers/Sample.Analyzer.dll".to_owned()] } else { Vec::new() },
+            ..project_of(&path_references)
+        }
+    }
+
+    /// Sends `event` to the load.
+    #[expect(clippy::expect_used, reason = "the channel has no limit and this value keeps its receiver, so sending cannot fail")]
+    fn send(&self, event: SolutionLoadEvent) {
+        self.sender.try_send(event).expect("the fixture keeps the receiver open");
+    }
+}
+
+impl Default for SampleSolutionLoad {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Returns the files that the project `name` usually holds, written with `/` relative to its folder; none for a project the sample does not have.
+fn usual_files(name: &str) -> &'static [&'static str] {
+    match name {
+        "Sample.App" => &[
+            "Properties/launchSettings.json",
+            "wwwroot/customer.css",
+            "Models/Customer.cs",
+            "Models/CustomerOrder.cs",
+            "appsettings.json",
+            "appsettings.Development.json",
+            "Program.cs",
+        ],
+        "Sample.Library" => &["Helpers/MyCustomerHelper.cs", "Services/OrderService.cs", "customer.json", "CUSTOMERUPPER.txt"],
+        "Sample.Library.Tests" => &["OrderServiceTests.cs"],
+        _ => &[],
+    }
+}

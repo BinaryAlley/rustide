@@ -4,14 +4,14 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Entity, InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _, Pixels,
-    RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px, transparent_black,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, TooltipView, icon, menu_rows_state, to_color};
+use crate::{ActiveTheme, CommandDispatcher, TooltipMemory, icon, menu_rows_state, to_color};
 
 /// The width the drop-down arrow of a button takes.
 const DROP_DOWN_WIDTH: f32 = 8.0;
@@ -227,14 +227,13 @@ impl RenderOnce for ToolbarButton {
                 tracing::debug!(%command, ?outcome, "toolbar button clicked");
             });
         }
-        let memory = window.use_keyed_state(format!("{command}-memory"), app, |_, _| ToolbarButtonMemory::default());
-        let bounds = self.bounds.as_ref().map_or_else(|| Rc::clone(&memory.read(app).bounds), Rc::clone);
+        let memory = window.use_keyed_state(format!("{command}-memory"), app, |_, _| TooltipMemory::new(self.bounds.clone().unwrap_or_default()));
         let pressed = memory.clone();
         let mut button: Stateful<Div> = div()
             .id(ElementId::Name(format!("{command}-button").into()))
             .debug_selector(move || format!("{command}-button"))
             .group(group.clone())
-            .capture_any_mouse_down(move |_, _, press_app| ToolbarButtonMemory::set_pressed(&pressed, true, press_app))
+            .capture_any_mouse_down(move |_, _, press_app| TooltipMemory::press(&pressed, press_app))
             .relative()
             .flex()
             .flex_row()
@@ -250,8 +249,8 @@ impl RenderOnce for ToolbarButton {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();
         } else {
             // The tooltip would cover the open list, and a press takes it away (MAINWIN-042).
-            if !memory.read(app).is_pressed {
-                button = button.tooltip(TooltipView::builder_below(self.tooltip.clone(), Rc::clone(&bounds)));
+            if let Some(tooltip) = memory.read(app).tooltip(self.tooltip.clone()) {
+                button = button.tooltip(tooltip);
             }
             if is_enabled {
                 button = button.hover(|style| style.bg(to_color(colors.highlight_fill)).border_color(to_color(colors.highlight_border)));
@@ -260,50 +259,7 @@ impl RenderOnce for ToolbarButton {
         if self.is_checked {
             button = button.bg(to_color(colors.toolbar_checked_fill)).border_color(to_color(colors.accent));
         }
-        button.child(ToolbarButtonMemory::render_recorder(memory, bounds))
-    }
-}
-
-/// What a toolbar button remembers from one frame to the next.
-#[derive(Debug, Default)]
-struct ToolbarButtonMemory {
-    /// Where the button was drawn, unless its owner keeps that.
-    bounds: ToolbarButtonBounds,
-    /// Whether the button was pressed and the pointer has not left it since, which keeps its tooltip away (MAINWIN-042).
-    is_pressed: bool,
-}
-
-impl ToolbarButtonMemory {
-    /// Records in `memory` whether the button was pressed with the pointer still on it, and draws the button again when that
-    /// changed.
-    fn set_pressed(memory: &Entity<Self>, is_pressed: bool, app: &mut App) {
-        if memory.read(app).is_pressed != is_pressed {
-            memory.update(app, |this, context| {
-                this.is_pressed = is_pressed;
-                context.notify();
-            });
-        }
-    }
-
-    /// Returns an invisible child of a button with a 1 px border that records the button's bounds in `bounds`, and notices
-    /// when the pointer leaves the button after a press.
-    fn render_recorder(memory: Entity<Self>, bounds: ToolbarButtonBounds) -> impl IntoElement {
-        let recorded = Rc::clone(&bounds);
-        let follow_pointer = move |_, (), window: &mut Window, app: &mut App| {
-            if !memory.read(app).is_pressed {
-                return;
-            }
-            let exited = memory.clone();
-            window.on_mouse_event(move |event: &MouseMoveEvent, _, _, move_app| {
-                if bounds.get().is_some_and(|drawn| !drawn.contains(&event.position)) {
-                    Self::set_pressed(&memory, false, move_app);
-                }
-            });
-            window.on_mouse_event(move |_: &MouseExitEvent, _, _, exit_app| Self::set_pressed(&exited, false, exit_app));
-        };
-        // A child is placed inside the button's border, which belongs to the button (MAINWIN-041).
-        let outside = px(-1.0);
-        canvas(move |drawn, _, _| recorded.set(Some(drawn)), follow_pointer).absolute().top(outside).left(outside).right(outside).bottom(outside)
+        button.child(TooltipMemory::render_recorder(&memory, app))
     }
 }
 

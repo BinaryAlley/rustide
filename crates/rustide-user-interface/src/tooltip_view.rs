@@ -23,10 +23,11 @@ impl TooltipView {
         move |_, app| app.new(|_| Self { text: text.clone(), target: None }).into()
     }
 
-    /// Returns a tooltip builder that shows `text` below the toolbar button drawn at `button`, with its left edge at the
-    /// pointer (MAINWIN-042), for gpui's `tooltip` method. Where there is no room below the button it opens above it, and it
-    /// never leaves the window.
-    pub(crate) fn builder_below(text: SharedString, button: ToolbarButtonBounds) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    /// Returns a tooltip builder that shows `text` below the toolbar button, or another control, drawn at `button`, with its
+    /// left edge at the pointer (MAINWIN-042), for gpui's `tooltip` method. Where there is no room below the button it opens
+    /// above it, and it never leaves the window.
+    pub fn builder_below(text: impl Into<SharedString>, button: ToolbarButtonBounds) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        let text = text.into();
         move |window, app| {
             let left = window.mouse_position().x;
             let target = button.get().map(|bounds| Bounds::new(point(left, bounds.top()), size(px(0.0), bounds.size.height)));

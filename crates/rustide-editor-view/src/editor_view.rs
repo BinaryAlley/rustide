@@ -513,11 +513,15 @@ impl EditorView {
     /// Applies a zoom typed in the zoom box on Enter, through the command automation runs, or shows the current zoom
     /// again on Esc or when the text is not a zoom (EDITOR-042).
     fn zoom_typed(&mut self, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
-        if let TextFieldEvent::Submitted(text) = event {
-            let arguments = CommandArguments::default().with("percent", text.clone());
-            if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
-                report(context, message);
+        match event {
+            TextFieldEvent::Changed => return,
+            TextFieldEvent::Submitted(text) => {
+                let arguments = CommandArguments::default().with("percent", text.clone());
+                if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
+                    report(context, message);
+                }
             }
+            TextFieldEvent::Cancelled => {}
         }
         self.show_zoom(context);
     }

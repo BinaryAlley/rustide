@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui::{Entity, Focusable as _, Hsla, Modifiers, MouseButton, Subscription, TestAppContext, VisualTestContext, point, px};
+use gpui::{ClipboardItem, Entity, Focusable as _, Hsla, Modifiers, MouseButton, Subscription, TestAppContext, VisualTestContext, point, px, size};
 
 use super::{TextField, TextFieldEvent, TextFieldStyle};
 
@@ -42,6 +42,16 @@ impl FieldFixture {
     /// Returns the field's text and selection.
     fn read(&mut self) -> (String, Range<usize>) {
         self.field.read_with(&self.window, |field, _| (field.text().to_owned(), field.selection()))
+    }
+
+    /// Forgets what the field reported so far.
+    fn forget_events(&self) {
+        self.events.borrow_mut().clear();
+    }
+
+    /// Returns the text on the clipboard.
+    fn clipboard(&self) -> Option<String> {
+        self.window.read_from_clipboard().and_then(|item| item.text())
     }
 }
 
@@ -152,4 +162,212 @@ fn replace_text_in_range_when_an_input_method_composes_should_mark_then_commit()
     // Assert
     assert_eq!(marked, Some(2..3), "the composed character is marked");
     assert_eq!(fixture.read().0, "abè", "committing replaces the composed text");
+}
+
+/// Covers SESEARCH-030: the owner hears of every change the user makes to the text, and of nothing else.
+#[test]
+fn key_down_when_the_user_changes_the_text_should_report_each_change_and_no_caret_movement() {
+    // Arrange
+    let mut fixture = FieldFixture::new("abc");
+    fixture.window.write_to_clipboard(ClipboardItem::new_string("xy".to_owned()));
+    let cases = [
+        ("backspace", "backspace", 1),
+        ("backspace at the start", "home backspace", 0),
+        ("delete", "delete", 1),
+        ("delete at the end", "end delete", 0),
+        ("the caret keys", "left right home end shift-left ctrl-a", 0),
+        ("copy", "ctrl-c", 0),
+        ("cut", "ctrl-x", 1),
+        ("paste", "ctrl-v", 1),
+    ];
+
+    for (case, keys, expected) in cases {
+        fixture.forget_events();
+
+        // Act
+        fixture.window.simulate_keystrokes(keys);
+
+        // Assert
+        assert_eq!(*fixture.events.borrow(), vec![TextFieldEvent::Changed; expected], "case: {case}");
+    }
+}
+
+/// Covers SESEARCH-030: typing reports each character, and an owner that sets the text itself is not told about it.
+#[test]
+fn set_text_when_the_owner_sets_the_text_should_not_report_a_change_that_typing_reports() {
+    // Arrange
+    let mut fixture = FieldFixture::new("");
+
+    // Act
+    fixture.field.update(&mut fixture.window, |field, field_context| field.set_text("owner", field_context));
+    fixture.window.run_until_parked();
+    let after_owner = fixture.events.borrow().clone();
+    fixture.window.simulate_input("ab");
+
+    // Assert
+    assert_eq!(after_owner, []);
+    assert_eq!(*fixture.events.borrow(), [TextFieldEvent::Changed, TextFieldEvent::Changed]);
+    assert_eq!(fixture.read().0, "ownerab");
+}
+
+/// Covers SESEARCH-008: copying, cutting and pasting work on the selected text.
+#[test]
+fn key_down_when_copying_cutting_and_pasting_should_use_the_clipboard_for_the_selection() {
+    // Arrange
+    let mut fixture = FieldFixture::new("customer order");
+
+    // Act
+    fixture.window.simulate_keystrokes("home shift-right shift-right ctrl-c");
+    let copied = (fixture.clipboard(), fixture.read());
+    fixture.window.simulate_keystrokes("ctrl-x");
+    let cut = (fixture.clipboard(), fixture.read());
+    fixture.window.simulate_keystrokes("end ctrl-v");
+    let pasted = fixture.read();
+
+    // Assert
+    assert_eq!(copied, (Some("cu".to_owned()), ("customer order".to_owned(), 0..2)), "copying changes nothing");
+    assert_eq!(cut, (Some("cu".to_owned()), ("stomer order".to_owned(), 0..0)));
+    assert_eq!(pasted, ("stomer ordercu".to_owned(), 14..14));
+}
+
+/// Covers SESEARCH-008: without a selection there is nothing to copy or cut, so the clipboard stays as it is.
+#[test]
+fn key_down_when_copying_or_cutting_without_a_selection_should_leave_the_text_and_the_clipboard_alone() {
+    // Arrange
+    let mut fixture = FieldFixture::new("abc");
+    fixture.window.write_to_clipboard(ClipboardItem::new_string("kept".to_owned()));
+
+    // Act
+    fixture.window.simulate_keystrokes("ctrl-c ctrl-x");
+
+    // Assert
+    let without_selection = (fixture.clipboard(), fixture.read());
+    fixture.window.simulate_keystrokes("ctrl-a ctrl-x");
+    assert_eq!(without_selection, (Some("kept".to_owned()), ("abc".to_owned(), 3..3)));
+    assert_eq!((fixture.clipboard(), fixture.read()), (Some("abc".to_owned()), (String::new(), 0..0)), "with a selection the same keys cut it");
+}
+
+/// Covers SESEARCH-008: pasted line breaks become spaces, and the pasted text replaces the selection.
+#[test]
+fn key_down_when_text_with_line_breaks_is_pasted_should_keep_one_line() {
+    // Arrange
+    let mut fixture = FieldFixture::new("old");
+    fixture.window.write_to_clipboard(ClipboardItem::new_string("big\ncustomer".to_owned()));
+
+    // Act
+    fixture.window.simulate_keystrokes("ctrl-a ctrl-v");
+
+    // Assert
+    assert_eq!(fixture.read(), ("big customer".to_owned(), 12..12));
+}
+
+/// Covers SESEARCH-008: undo takes the last change back, and does nothing when there is none.
+#[test]
+fn key_down_when_undoing_should_bring_back_the_text_before_the_last_change() {
+    // Arrange
+    let cases = [("a deleted selection", "ctrl-a delete"), ("a cut", "ctrl-a ctrl-x"), ("a paste", "ctrl-a ctrl-v"), ("no change", "left right")];
+
+    for (case, keys) in cases {
+        let mut fixture = FieldFixture::new("customer");
+        fixture.window.write_to_clipboard(ClipboardItem::new_string("pasted".to_owned()));
+        fixture.window.simulate_keystrokes(keys);
+        let changed = fixture.read().0;
+
+        // Act
+        fixture.window.simulate_keystrokes("ctrl-z");
+
+        // Assert
+        assert_eq!(changed == "customer", case == "no change", "case: {case}: the text before undoing");
+        assert_eq!(fixture.read().0, "customer", "case: {case}");
+    }
+}
+
+/// Covers SESEARCH-008: text longer than the field scrolls sideways, so the caret is always in view.
+#[test]
+fn render_when_the_text_is_longer_than_the_field_should_keep_the_caret_in_view() {
+    // Arrange
+    let mut fixture = FieldFixture::new("");
+    fixture.window.simulate_resize(size(px(100.0), px(20.0)));
+    fixture.window.simulate_input(&"customer ".repeat(20));
+    let cases = [("at the end", "end"), ("at the start", "home"), ("back at the end", "end"), ("one character back", "left")];
+
+    for (case, keys) in cases {
+        // Act
+        fixture.window.simulate_keystrokes(keys);
+
+        // Assert
+        let (quads, scale_factor) = fixture.window.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let caret = quads.iter().find(|quad| quad.background.as_solid() == Some(STYLE.caret)).map(|quad| quad.bounds);
+        let caret = caret.unwrap_or_else(|| panic!("case: {case}: the caret is painted"));
+        assert!(caret.left().as_f32() >= 0.0 && caret.right().as_f32() <= 100.0 * scale_factor, "case: {case}: {caret:?}");
+    }
+}
+
+/// Covers SESEARCH-008: what an input method composes is taken back as one change.
+#[test]
+fn key_down_when_undoing_composed_text_should_take_all_of_it_back_at_once() {
+    // Arrange
+    let mut fixture = FieldFixture::new("ab");
+    let field = fixture.field.clone();
+    fixture.window.update(|window, app| {
+        field.update(app, |field, field_context| {
+            for composed in ["k", "ka", "か"] {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(field, None, composed, None, window, field_context);
+            }
+            gpui::EntityInputHandler::replace_text_in_range(field, None, "か", window, field_context);
+        });
+    });
+    let composed = fixture.read().0;
+
+    // Act
+    fixture.window.simulate_keystrokes("ctrl-z");
+
+    // Assert
+    let undone = fixture.read();
+    fixture.window.simulate_keystrokes("ctrl-z");
+    assert_eq!(composed, "abか");
+    assert_eq!(undone, ("ab".to_owned(), 2..2));
+    assert_eq!(fixture.read().0, "ab", "there is nothing before it");
+}
+
+/// Covers SESEARCH-008: changes are taken back one after the other, and a text the owner sets is where they end.
+#[test]
+fn key_down_when_undoing_several_changes_should_go_back_one_by_one_to_the_text_the_owner_set() {
+    // Arrange
+    let mut fixture = FieldFixture::new("old");
+    fixture.window.simulate_input("x");
+    fixture.field.update(&mut fixture.window, |field, field_context| field.set_text("new", field_context));
+    fixture.window.simulate_input("ab");
+    fixture.window.simulate_keystrokes("shift-home ctrl-x");
+    let mut texts = Vec::new();
+
+    // Act
+    for _ in 0..4 {
+        fixture.window.simulate_keystrokes("ctrl-z");
+        texts.push(fixture.read().0);
+    }
+
+    // Assert
+    assert_eq!(texts, ["newab", "newa", "new", "new"]);
+}
+
+#[test]
+fn scroll_to_caret_when_the_caret_moves_should_scroll_as_little_as_needed() {
+    // Arrange
+    let cases = [
+        ("a short text", (0.0, 30.0, 30.0), 0.0),
+        ("the caret past the right edge", (0.0, 150.0, 200.0), 50.0),
+        ("the caret in view", (50.0, 100.0, 200.0), 50.0),
+        ("the caret past the left edge", (50.0, 20.0, 200.0), 20.0),
+        ("a text that got shorter", (80.0, 120.0, 120.0), 20.0),
+        ("a text that fits again", (80.0, 10.0, 10.0), 0.0),
+    ];
+
+    for (case, (scrolled, caret, text_width), expected) in cases {
+        // Act
+        let result = super::scroll_to_caret(px(scrolled), px(caret), px(text_width), px(100.0));
+
+        // Assert
+        assert_eq!(result, px(expected), "case: {case}");
+    }
 }

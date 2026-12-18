@@ -1,11 +1,16 @@
 //! [`TextField`]: a one-line box the user types text into, such as the editor's zoom box.
 
-use std::{cell::RefCell, fmt, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    fmt,
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui::{
-    App, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString, Styled as _, TextAlign, UTF16Selection,
-    Window, canvas, div, fill, point, size,
+    App, Bounds, ClipboardItem, ContentMask, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString,
+    Styled as _, TextAlign, UTF16Selection, Window, canvas, div, fill, point, size,
 };
 
 use crate::CaretBlink;
@@ -16,6 +21,8 @@ const KEY_CONTEXT: &str = "TextField";
 /// What a text field tells its owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextFieldEvent {
+    /// The user changed the text. A text the owner sets itself is not reported.
+    Changed,
     /// Enter was pressed: the owner applies the text.
     Submitted(String),
     /// Esc was pressed: the owner puts its value back.
@@ -37,10 +44,25 @@ pub struct TextFieldStyle {
 /// The line as last drawn, and where, for placing the caret under the pointer and for the input method.
 type DrawnLine = Rc<RefCell<Option<(ShapedLine, Bounds<Pixels>)>>>;
 
+/// A change the user made to the text, kept so that it can be taken back.
+struct TextEdit {
+    /// Where the change starts, as a byte offset in the text before and after it.
+    start: usize,
+    /// The text it took away.
+    removed: String,
+    /// How many bytes it put there instead.
+    inserted_bytes: usize,
+    /// Where the selection started before it.
+    anchor: usize,
+    /// Where the caret was before it.
+    head: usize,
+}
+
 /// A one-line box the user types text into. Typing goes through the platform's text input, so input methods work;
-/// the field handles the caret keys, Backspace, Delete and Ctrl+A itself, and reports Enter and Esc to its owner as
-/// [`TextFieldEvent`]s. The caret blinks while the field has the focus. Clicking the field when it does not have the
-/// focus selects all its text, so typing replaces it.
+/// the field handles the caret keys, Backspace, Delete, Ctrl+A, the clipboard keys and Ctrl+Z itself, and reports changes
+/// to the text, Enter and Esc to its owner as [`TextFieldEvent`]s. The caret blinks while the field has the focus, and
+/// text longer than the field scrolls sideways to keep it in view. Clicking the field when it does not have the focus
+/// selects all its text, so typing replaces it.
 pub struct TextField {
     /// The field's focus.
     focus_handle: FocusHandle,
@@ -56,8 +78,12 @@ pub struct TextField {
     blink: CaretBlink,
     /// How the caret and the selection are drawn.
     style: TextFieldStyle,
+    /// The changes the user made since the owner last set the text, oldest first.
+    edits: Vec<TextEdit>,
     /// The line as last drawn.
     drawn: DrawnLine,
+    /// How far the text is scrolled to the left.
+    scroll_left: Rc<Cell<Pixels>>,
     /// What held the focus before a click gave it to the field; Enter and Esc give it back.
     previous_focus: Option<FocusHandle>,
 }
@@ -89,7 +115,9 @@ impl TextField {
             marked: None,
             blink: CaretBlink::default(),
             style,
+            edits: Vec::new(),
             drawn: Rc::default(),
+            scroll_left: Rc::default(),
             previous_focus: None,
         }
     }
@@ -104,10 +132,12 @@ impl TextField {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
 
-    /// Replaces the text with `text`, with the caret at its end, as the owner does to show a new value.
+    /// Replaces the text with `text`, with the caret at its end, as the owner does to show a new value. The user's earlier
+    /// changes can no longer be taken back.
     pub fn set_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
         self.text = one_line(text);
         self.marked = None;
+        self.edits.clear();
         self.select(self.text.len(), self.text.len(), context);
     }
 
@@ -121,11 +151,13 @@ impl TextField {
         self.replace(self.selection(), text, context);
     }
 
-    /// Handles a key: the caret keys, Backspace, Delete, Ctrl+A, Enter and Esc. Enter and Esc give the focus back to
-    /// what held it before the field was clicked. Other keys go on to the views around the field.
+    /// Handles a key: the caret keys, Backspace, Delete, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Enter and Esc. Enter and
+    /// Esc give the focus back to what held it before the field was clicked. Other keys go on to the views around the
+    /// field.
     pub fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
         let is_extending = modifiers.shift;
+        let is_shortcut = modifiers.secondary(context) && !modifiers.alt && !modifiers.shift;
         match event.keystroke.key.as_str() {
             "enter" => {
                 self.give_back_focus(window, context);
@@ -141,16 +173,24 @@ impl TextField {
             "right" => self.move_caret(self.caret_right(is_extending), is_extending, context),
             "home" => self.move_caret(0, is_extending, context),
             "end" => self.move_caret(self.text.len(), is_extending, context),
-            "a" if modifiers.secondary(context) && !modifiers.alt && !modifiers.shift => self.select_all(context),
+            "a" if is_shortcut => self.select_all(context),
+            "c" if is_shortcut => self.copy_selection(context),
+            "x" if is_shortcut => {
+                self.copy_selection(context);
+                self.replace(self.selection(), "", context);
+            }
+            "v" if is_shortcut => self.paste_clipboard(context),
+            "z" if is_shortcut => self.undo(context),
             _ => return,
         }
         context.stop_propagation();
     }
 
     /// Handles a press of the left button: takes the focus and selects all, or, with the focus already held, places
-    /// the caret at the press, extending the selection with Shift.
+    /// the caret at the press, extending the selection with Shift. The views around the field see the press too, with its
+    /// default prevented, so that none of them takes the focus.
     pub fn pointer_down(&mut self, event: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        context.stop_propagation();
+        window.prevent_default();
         if !self.focus_handle.is_focused(window) {
             self.previous_focus = window.focused(context);
             window.focus(&self.focus_handle, context);
@@ -185,18 +225,59 @@ impl TextField {
         self.select(anchor, offset, context);
     }
 
+    /// Copies the selected text to the clipboard, which stays as it is when nothing is selected.
+    fn copy_selection(&self, app: &App) {
+        if let Some(selected) = self.text.get(self.selection()).filter(|selected| !selected.is_empty()) {
+            app.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
+        }
+    }
+
+    /// Replaces the selection with the text on the clipboard, if there is any.
+    fn paste_clipboard(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(text) = context.read_from_clipboard().and_then(|item| item.text()) {
+            self.replace(self.selection(), &text, context);
+        }
+    }
+
+    /// Takes back the user's last change, with the selection there was before it.
+    fn undo(&mut self, context: &mut Context<'_, Self>) {
+        let Some(edit) = self.edits.pop() else { return };
+        self.text.replace_range(edit.start..edit.start.saturating_add(edit.inserted_bytes), &edit.removed);
+        self.marked = None;
+        self.select(edit.anchor, edit.head, context);
+        context.emit(TextFieldEvent::Changed);
+    }
+
+    /// Keeps the replacement of the bytes `replaced` by `inserted_bytes` other ones, so that it can be taken back. What an
+    /// input method composes is one change, however often it is composed anew.
+    fn record_edit(&mut self, replaced: Range<usize>, inserted_bytes: usize) {
+        if self.marked.as_ref() == Some(&replaced)
+            && let Some(composed) = self.edits.last_mut().filter(|edit| edit.start == replaced.start && edit.inserted_bytes == replaced.len())
+        {
+            composed.inserted_bytes = inserted_bytes;
+            return;
+        }
+        let removed = self.text.get(replaced.clone()).unwrap_or_default().to_owned();
+        self.edits.push(TextEdit { start: replaced.start, removed, inserted_bytes, anchor: self.anchor, head: self.head });
+    }
+
     /// Deletes the selection, or, when it is empty, the text from the caret to `other`.
     fn delete(&mut self, other: usize, context: &mut Context<'_, Self>) {
         let range = if self.anchor == self.head { self.head.min(other)..self.head.max(other) } else { self.selection() };
         self.replace(range, "", context);
     }
 
-    /// Replaces the bytes `range` of the text with `text`, leaving the caret after it.
+    /// Replaces the bytes `range` of the text with `text`, leaving the caret after it, and reports it when that changes the
+    /// text.
     fn replace(&mut self, range: Range<usize>, text: &str, context: &mut Context<'_, Self>) {
         let typed = one_line(text);
         let start = floor_boundary(&self.text, range.start);
         let end = floor_boundary(&self.text, range.end).max(start);
-        self.text.replace_range(start..end, &typed);
+        if self.text.get(start..end) != Some(typed.as_str()) {
+            self.record_edit(start..end, typed.len());
+            self.text.replace_range(start..end, &typed);
+            context.emit(TextFieldEvent::Changed);
+        }
         let caret = start.saturating_add(typed.len());
         self.marked = None;
         self.select(caret, caret, context);
@@ -316,10 +397,10 @@ impl EntityInputHandler for TextField {
         _: &mut Context<'_, Self>,
     ) -> Option<Bounds<Pixels>> {
         let drawn = self.drawn.borrow();
-        let (line, _) = drawn.as_ref()?;
+        let (line, line_bounds) = drawn.as_ref()?;
         let left = line.x_for_index(self.offset_of_utf16(range_utf16.start));
         let right = line.x_for_index(self.offset_of_utf16(range_utf16.end));
-        Some(Bounds::new(point(element_bounds.origin.x + left, element_bounds.origin.y), size(right - left, element_bounds.size.height)))
+        Some(Bounds::new(point(line_bounds.origin.x + left, element_bounds.origin.y), size(right - left, element_bounds.size.height)))
     }
 
     fn character_index_for_point(&mut self, position: Point<Pixels>, _: &mut Window, _: &mut Context<'_, Self>) -> Option<usize> {
@@ -348,6 +429,8 @@ struct FieldPaint {
     field: Entity<TextField>,
     /// Where the drawn line is recorded.
     drawn: DrawnLine,
+    /// How far the text is scrolled to the left, which drawing adjusts to keep the caret in view.
+    scroll_left: Rc<Cell<Pixels>>,
 }
 
 impl Render for TextField {
@@ -364,6 +447,7 @@ impl Render for TextField {
             focus_handle: self.focus_handle.clone(),
             field: context.entity(),
             drawn: Rc::clone(&self.drawn),
+            scroll_left: Rc::clone(&self.scroll_left),
         };
         div()
             .id("text-field")
@@ -382,23 +466,34 @@ fn paint_field(paint: &FieldPaint, bounds: Bounds<Pixels>, window: &mut Window, 
     let font_size = text_style.font_size.to_pixels(window.rem_size());
     let line_height = text_style.line_height_in_pixels(window.rem_size());
     let line = window.text_system().shape_line(paint.text.clone(), font_size, &[text_style.to_run(paint.text.len())], None);
-    let top = bounds.origin.y + (bounds.size.height - line_height) / 2.0;
-    if !paint.selection.is_empty() && paint.is_focused {
-        let left = line.x_for_index(paint.selection.start);
-        let right = line.x_for_index(paint.selection.end);
-        window.paint_quad(fill(Bounds::new(point(bounds.origin.x + left, top), size(right - left, line_height)), paint.style.selection));
-    }
-    if let Err(error) = line.paint(point(bounds.origin.x, top), line_height, TextAlign::Left, None, window, app) {
-        tracing::warn!(%error, "a text field's text could not be painted");
-    }
-    if paint.shows_caret {
-        let left = bounds.origin.x + line.x_for_index(paint.head);
-        window.paint_quad(fill(Bounds::new(point(left, top), size(paint.style.caret_width, line_height)), paint.style.caret));
-    }
+    let caret_left = line.x_for_index(paint.head);
+    paint.scroll_left.set(scroll_to_caret(paint.scroll_left.get(), caret_left, line.width, bounds.size.width - paint.style.caret_width));
+    let origin = point(bounds.origin.x - paint.scroll_left.get(), bounds.origin.y + (bounds.size.height - line_height) / 2.0);
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        if !paint.selection.is_empty() && paint.is_focused {
+            let left = line.x_for_index(paint.selection.start);
+            let right = line.x_for_index(paint.selection.end);
+            window.paint_quad(fill(Bounds::new(point(origin.x + left, origin.y), size(right - left, line_height)), paint.style.selection));
+        }
+        if let Err(error) = line.paint(origin, line_height, TextAlign::Left, None, window, app) {
+            tracing::warn!(%error, "a text field's text could not be painted");
+        }
+        if paint.shows_caret {
+            window.paint_quad(fill(Bounds::new(point(origin.x + caret_left, origin.y), size(paint.style.caret_width, line_height)), paint.style.caret));
+        }
+    });
     if paint.is_focused {
         window.handle_input(&paint.focus_handle, ElementInputHandler::new(bounds, paint.field.clone()), app);
     }
-    *paint.drawn.borrow_mut() = Some((line, bounds));
+    *paint.drawn.borrow_mut() = Some((line, Bounds::new(point(origin.x, bounds.origin.y), bounds.size)));
+}
+
+/// Returns how far to scroll a text of `text_width` to the left in a field with room for `visible_width`, so that the caret
+/// at `caret_left` is in view and no room stays empty while text is hidden at the left: as little away from `scrolled`, how
+/// far it is scrolled now, as that takes.
+fn scroll_to_caret(scrolled: Pixels, caret_left: Pixels, text_width: Pixels, visible_width: Pixels) -> Pixels {
+    let furthest = (text_width - visible_width).max(Pixels::ZERO);
+    scrolled.min(caret_left).max(caret_left - visible_width).min(furthest).max(Pixels::ZERO)
 }
 
 #[cfg(test)]

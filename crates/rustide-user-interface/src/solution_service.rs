@@ -5,7 +5,7 @@ use std::{iter, path::PathBuf, sync::Arc};
 use gpui::{AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
 
-use crate::{LanguageHost, NavigationService, StatusMessage};
+use crate::{LanguageHost, NavigationService, StatusMessage, drop_in_background};
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
@@ -96,7 +96,9 @@ impl SolutionService {
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
         context.notify();
-        drop_in_background(closed, context);
+        if let Some(closed) = closed {
+            drop_in_background(closed, context);
+        }
     }
 
     /// Applies the events of `load` as they arrive.
@@ -173,14 +175,8 @@ impl SolutionService {
         let replaced = self.tree.replace(tree);
         self.catch_up(context);
         context.notify();
-        drop_in_background(replaced, context);
-    }
-}
-
-/// Drops `value`, if any, off the UI thread, because freeing a large solution takes long. It waits until the observers that
-/// were just notified have let go of what they share with it.
-fn drop_in_background<T: Send + 'static>(value: Option<T>, context: &mut Context<'_, SolutionService>) {
-    if let Some(value) = value {
-        context.defer(move |app| app.background_spawn(async move { drop(value) }).detach());
+        if let Some(replaced) = replaced {
+            drop_in_background(replaced, context);
+        }
     }
 }

@@ -1,10 +1,11 @@
 //! Integration tests for [`TreeView`], drawn in a headless window.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
-use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{Bounds, Modifiers, MouseButton, ScaledPixels, TestAppContext, VisualTestContext, point, px};
+use rustide_text::ByteOffset;
 use rustide_theme::Theme;
-use rustide_user_interface::{RowExpansion, TreeRow, TreeView, TreeViewEvent};
+use rustide_user_interface::{RowExpansion, TreeRow, TreeView, TreeViewEvent, to_color};
 
 /// Returns `count` rows at alternating depths.
 fn rows(count: usize) -> Vec<TreeRow> {
@@ -15,6 +16,7 @@ fn rows(count: usize) -> Vec<TreeRow> {
             icon: "file",
             expansion: if index % 2 == 0 { RowExpansion::Collapsed } else { RowExpansion::Expanded },
             is_bold: index == 0,
+            highlights: Vec::new(),
         })
         .collect()
 }
@@ -72,4 +74,120 @@ fn set_rows_when_selection_is_out_of_range_should_select_nothing_and_still_draw(
     let description = window.update(|_, app| format!("{:?}", tree_view.read(app)));
     assert!(description.contains("selected: None"), "view: {description}");
     assert!(description.contains("context_row: Some(7)"), "view: {description}");
+}
+
+/// Returns where the highlights behind the matching letters of rows are painted, from the top and the left.
+fn painted_highlights(window: &mut VisualTestContext) -> Vec<Bounds<ScaledPixels>> {
+    let fill = to_color(Theme::dark().colors.search_match_fill);
+    let quads = window.update(|drawn, _| drawn.painted_quads());
+    let mut highlights: Vec<Bounds<ScaledPixels>> = quads.iter().filter(|quad| quad.background.as_solid() == Some(fill)).map(|quad| quad.bounds).collect();
+    highlights.sort_by(|first, second| {
+        first.origin.y.as_f32().total_cmp(&second.origin.y.as_f32()).then(first.origin.x.as_f32().total_cmp(&second.origin.x.as_f32()))
+    });
+    highlights
+}
+
+/// Covers SESEARCH-043 and THEMEDARK-118: the matching letters have a box behind them, as wide as they are.
+#[test]
+fn render_when_rows_have_highlights_should_paint_a_box_behind_the_matching_letters() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let range = |start: usize, end: usize| -> Range<ByteOffset> { ByteOffset::new(start)..ByteOffset::new(end) };
+    let mut highlighted_rows = rows(3);
+    highlighted_rows[1].text = "\u{c9}tatCustomer.cs".into();
+    highlighted_rows[1].highlights = vec![range(0, 2), range(5, 13)];
+    window.run_until_parked();
+    let before = painted_highlights(window);
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(highlighted_rows, None, view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let highlights = painted_highlights(window);
+    let [first, second] = highlights.as_slice() else { panic!("one box per highlight: {highlights:?}") };
+    let scale_factor = window.update(|drawn, _| drawn.scale_factor());
+    let row_height = Theme::dark().metrics.tree_row_height.get() * scale_factor;
+    let letter = first.size.width.as_f32();
+    let close = |left: f32, right: f32| (left - right).abs() < letter / 2.0;
+    assert!(before.is_empty(), "nothing is highlighted in a row without highlights: {before:?}");
+    for highlight in [first, second] {
+        let center = highlight.center().y.as_f32();
+        assert!(center > row_height && center < 2.0 * row_height, "only the second row has highlights: {highlight:?}");
+    }
+    assert!(close(second.size.width.as_f32(), 8.0 * letter), "eight letters and one: {highlights:?}");
+    assert!(close(second.origin.x.as_f32(), first.origin.x.as_f32() + 4.0 * letter), "four letters further on: {highlights:?}");
+}
+
+/// Covers SESEARCH-069: only the rows in view are built, however many there are.
+#[test]
+fn set_row_source_when_there_are_very_many_rows_should_build_only_those_in_view() {
+    // Arrange
+    const ROW_COUNT: usize = 1_000_000;
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&built);
+    let build_rows = move |range: Range<usize>, _: &gpui::App| {
+        recorded.borrow_mut().push(range.clone());
+        rows(range.len())
+    };
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_row_source(ROW_COUNT, build_rows, None, view_context)));
+    window.run_until_parked();
+    window.update(|_, app| {
+        tree_view.update(app, |view, view_context| {
+            view.scroll_to_row(ROW_COUNT / 2);
+            view.set_selected(Some(ROW_COUNT / 2), view_context);
+        });
+    });
+    window.run_until_parked();
+
+    // Assert
+    let ranges = built.borrow();
+    assert!(ranges.iter().any(|range| range.contains(&(ROW_COUNT / 2))), "ranges: {ranges:?}");
+    assert!(ranges.iter().all(|range| range.len() < 1_000), "a window shows fewer rows than that: {ranges:?}");
+}
+
+#[test]
+fn set_scroll_offset_when_a_row_was_about_to_be_shown_should_go_to_the_offset_instead() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let offset = |drawn: &mut VisualTestContext| drawn.update(|_, app| tree_view.read(app).scroll_offset());
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(rows(1_000), None, view_context)));
+    window.run_until_parked();
+    window.update(|_, app| {
+        tree_view.update(app, |view, view_context| {
+            view.scroll_to_row(500);
+            view_context.notify();
+        });
+    });
+    window.run_until_parked();
+    let scrolled = offset(window);
+
+    // Act
+    window.update(|_, app| {
+        tree_view.update(app, |view, view_context| {
+            view.scroll_to_row(900);
+            view.set_scroll_offset(gpui::Point::default());
+            view_context.notify();
+        });
+    });
+    window.run_until_parked();
+
+    // Assert
+    let top = offset(window);
+    window.update(|_, app| {
+        tree_view.update(app, |view, view_context| {
+            view.set_scroll_offset(scrolled);
+            view_context.notify();
+        });
+    });
+    window.run_until_parked();
+    assert!(scrolled.y < px(0.0), "the rows were scrolled: {scrolled:?}");
+    assert_eq!(top, gpui::Point::default());
+    assert_eq!(offset(window), scrolled);
 }

@@ -35,6 +35,44 @@ pub struct ThemeMetrics {
     pub toolbar_button_width: LogicalPixels,
     /// A search box.
     pub search_box_height: LogicalPixels,
+    /// The space between a tool window's sides and its search box.
+    pub search_box_inset: LogicalPixels,
+    /// The space between a search box's border and its text.
+    pub search_box_text_inset: LogicalPixels,
+    /// The height of a search box's caret and of the fill behind its selected text (THEMEDARK-116).
+    pub search_box_caret_height: LogicalPixels,
+    /// The button at the right end of a search box, which shows a magnifier or a cross.
+    pub search_box_button_width: LogicalPixels,
+    /// The button after it, which opens the option list.
+    pub search_box_options_button_width: LogicalPixels,
+    /// The thickness of the line over a search box's bottom edge while a search runs.
+    pub search_progress_height: LogicalPixels,
+    /// The part of a search box's width that the line over its bottom edge takes while a search runs, from 0 to 1.
+    pub search_progress_width_fraction: f32,
+    /// How far a search box's option list ends before the box does.
+    pub search_option_list_end_gap: LogicalPixels,
+    /// A search box's option list, with its border.
+    pub search_option_list_height: LogicalPixels,
+    /// The heading of the option list.
+    pub search_option_heading_height: LogicalPixels,
+    /// The space above the heading's text, inside its height.
+    pub search_option_heading_top: LogicalPixels,
+    /// The space between the option list's border and its heading.
+    pub search_option_heading_inset: LogicalPixels,
+    /// An option of the option list.
+    pub search_option_row_height: LogicalPixels,
+    /// The space between the border of a highlighted option and its check box.
+    pub search_option_box_inset: LogicalPixels,
+    /// The space between an option's check box and its label.
+    pub search_option_label_gap: LogicalPixels,
+    /// The fill behind the part of a name that a search found.
+    pub search_match_height: LogicalPixels,
+    /// The space between a search box and the message that nothing matches.
+    pub search_message_top: LogicalPixels,
+    /// The width of a check box.
+    pub check_box_width: LogicalPixels,
+    /// The height of a check box.
+    pub check_box_height: LogicalPixels,
     /// A tree row.
     pub tree_row_height: LogicalPixels,
     /// The indentation of each tree level.

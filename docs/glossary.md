@@ -79,6 +79,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Tool window**: a dockable window such as the Solution Explorer.
 - **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc
   report to the view that owns it.
+- **Row source**: what a tree control asks for the rows it is about to draw (`TreeView::set_row_source`), so that rows
+  out of view are never built.
 - **Command**: a user action with a stable identifier; menus, keys and automation all run commands.
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.
 - **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and
@@ -95,3 +97,15 @@ this list (see `docs/technical/templates/RustConventions.md`).
   they work in a document (`ToolWindowInUse`).
 - **Selected items**: what is selected in the tool window in use, as far as Save Selected Items names it
   (`SelectedItems`). A tool window whose items stand for files says which ones (`ToolWindowSaving`).
+
+## Solution Explorer
+
+- **Full tree**: the solution's whole tree as the Solution Explorer shows it without a search, as opposed to the
+  results of one.
+- **Search query**: the text typed in the search box, taken apart into the words and phrases a name is compared with
+  (`SearchQuery`).
+- **Match**: a node whose text a search query finds. The parts of its text that the query found are highlighted.
+- **Searched tree**: the matches of a search query with the parents that lead to them (`SearchedTree`). It is found in
+  steps, so that it can be shown while the search still runs.
+- **Expansion**: which nodes of a tree are expanded (`Expansion`); the full tree and the results of a search each have
+  their own.

@@ -1,16 +1,16 @@
 //! The [`SolutionExplorer`] type.
 
-use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
+use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, RowExpansion,
-    SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
-    ToolbarItem, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state, register_tool_window, to_color, tool_window, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems,
+    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeView,
+    TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -18,39 +18,35 @@ use serde_json::{Value, json};
 use crate::{
     context_menu::context_menu,
     explorer_commands::{
-        COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
-        PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
+        CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, KEY_CONTEXT,
+        OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS,
+        SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
     },
-    node_icon::node_icon,
+    explorer_search::ExplorerSearch,
+    explorer_tree::ExplorerTree,
     selection_saving::SelectionSaving,
-    visible_rows::{VisibleNode, subtree_keys, visible_nodes},
 };
 
-/// The placeholder of the search box (SESEARCH-002).
-const SEARCH_PLACEHOLDER: &str = "Search Solution Explorer (Ctrl+;)";
-
-/// The Solution Explorer: toolbar, search box and the open solution's tree (SETREE-004).
+/// The Solution Explorer: toolbar, search box and the open solution's tree (SETREE-004), or the results of a search in its place.
 #[derive(Debug)]
 pub struct SolutionExplorer {
-    /// The tree snapshot shown.
-    tree: Option<Arc<SolutionTree>>,
-    /// The keys of the expanded nodes.
-    expanded: HashSet<NodeKey>,
-    /// The key of the selected node.
-    selected: Option<NodeKey>,
+    /// The open solution.
+    pub(crate) solution: Entity<SolutionService>,
+    /// The whole tree of the open solution, if any, also while the results of a search are shown instead.
+    pub(crate) full_tree: Option<ExplorerTree>,
+    /// The search box and what it found.
+    pub(crate) search: ExplorerSearch,
     /// What saving the selected node saves; `None` while no node of the tree is selected.
     selection_saving: Option<SelectionSaving>,
-    /// The visible nodes, in display order.
-    visible: Vec<VisibleNode>,
     /// The tree control.
-    tree_view: Entity<TreeView>,
+    pub(crate) tree_view: Entity<TreeView>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
     /// the pointer's position.
     pending_context_menu: Option<(usize, Point<Pixels>)>,
-    /// The focus handle of the tool window's content.
-    focus_handle: FocusHandle,
+    /// The focus handle of the tree, which the search box's is inside.
+    pub(crate) focus_handle: FocusHandle,
     /// The subscriptions to the solution and the tree control.
     _subscriptions: Vec<Subscription>,
 }
@@ -63,21 +59,21 @@ impl SolutionExplorer {
     /// Returns [`CommandError::DuplicateId`] when one of its commands is already registered.
     pub fn create(solution: &Entity<SolutionService>, app: &mut App) -> Result<Entity<Self>, CommandError> {
         let explorer = app.new(|context: &mut Context<'_, Self>| {
-            let tree_view = context.new(|_| TreeView::new());
+            let focus_handle = context.focus_handle();
+            let tree_view = context.new(|_| TreeView::new().with_focus_handle(focus_handle.clone()));
             let subscriptions = vec![
-                context.observe(solution, |this, solution, context| this.show_tree(solution.read(context).tree(), context)),
+                context.observe(solution, |this, changed_solution, context| this.show_tree(changed_solution.read(context).tree(), context)),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
             ];
             Self {
-                tree: None,
-                expanded: HashSet::new(),
-                selected: None,
+                solution: solution.clone(),
+                full_tree: None,
+                search: ExplorerSearch::new(context),
                 selection_saving: None,
-                visible: Vec::new(),
                 tree_view,
                 context_menu: None,
                 pending_context_menu: None,
-                focus_handle: context.focus_handle(),
+                focus_handle,
                 _subscriptions: subscriptions,
             }
         });
@@ -92,7 +88,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, its visible rows, the selected node and that node's context menu.",
+            "The Solution Explorer: its toolbar buttons, its search box, its visible rows, the selected node and that node's context menu.",
             state_reader,
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -100,190 +96,186 @@ impl SolutionExplorer {
         Ok(explorer)
     }
 
-    /// Shows the tree snapshot `tree`, keeping the expansion and selection of nodes that are still there.
-    fn show_tree(&mut self, tree: Option<Arc<SolutionTree>>, context: &mut Context<'_, Self>) {
-        if self.tree.as_ref().map(|current| current.version()) == tree.as_ref().map(|next| next.version()) && tree.is_some() {
-            return;
-        }
-        if tree.is_none() {
-            self.expanded.clear();
-            self.selected = None;
-        }
-        self.tree = tree;
-        let selected_node = self.selected.as_ref().and_then(|key| self.tree.as_ref()?.find(key));
-        self.follow_selection(selected_node, context);
-        self.refresh_rows(context);
+    /// Returns the tree shown: the results of a search, or else the full tree, if a solution is open.
+    pub(crate) fn shown_tree(&self) -> Option<&ExplorerTree> {
+        self.search.results().or(self.full_tree.as_ref())
     }
 
-    /// Works out what saving the node `selected_node`, which is selected now, saves, and tells the shell that it changed
-    /// (FILECMD-037).
-    fn follow_selection(&mut self, selected_node: Option<NodeId>, context: &mut Context<'_, Self>) {
-        self.selection_saving = self.tree.clone().zip(selected_node).and_then(|(tree, node_id)| SelectionSaving::new(tree, node_id));
+    /// Returns the tree shown, to change what is selected or expanded in it.
+    fn shown_tree_mut(&mut self) -> Result<&mut ExplorerTree, String> {
+        self.search.results_mut().or(self.full_tree.as_mut()).ok_or_else(no_solution)
+    }
+
+    /// Shows the tree snapshot `tree`, keeping the expansion and selection of nodes that are still there. The results of a search follow it, and end with the
+    /// solution (SESEARCH-056, SESEARCH-058).
+    fn show_tree(&mut self, tree: Option<Arc<SolutionTree>>, context: &mut Context<'_, Self>) {
+        // What the search says of the solution depends on whether it is still loading, which may be all that changed.
+        context.notify();
+        match (tree, &mut self.full_tree) {
+            (None, None) => {}
+            (None, full_tree) => {
+                let closed = full_tree.take();
+                self.clear_search(context);
+                self.follow_selection(context);
+                self.refresh_rows(context);
+                drop_in_background(closed, context);
+            }
+            (Some(tree), None) => {
+                self.full_tree = Some(ExplorerTree::full(tree));
+                self.refresh_rows(context);
+            }
+            (Some(tree), Some(full_tree)) => {
+                if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
+                    return;
+                }
+                let replaced = full_tree.follow(tree);
+                if self.search.results().is_none() {
+                    self.follow_selection(context);
+                    self.refresh_rows(context);
+                }
+                drop_in_background(replaced, context);
+                self.update_results(context);
+            }
+        }
+    }
+
+    /// Works out what saving the selected node saves, and tells the shell that it changed (FILECMD-037).
+    pub(crate) fn follow_selection(&mut self, context: &mut Context<'_, Self>) {
+        self.selection_saving =
+            self.shown_tree().and_then(|tree| tree.selected().and_then(|node_id| SelectionSaving::new(Arc::clone(tree.solution_tree()), node_id)));
         context.notify();
     }
 
-    /// Rebuilds the visible rows from the tree and hands them to the tree control.
-    fn refresh_rows(&mut self, context: &mut Context<'_, Self>) {
-        let Some(tree) = self.tree.clone() else {
-            self.visible.clear();
-            self.tree_view.update(context, |tree_view, tree_context| tree_view.set_rows(Vec::new(), None, tree_context));
-            return;
-        };
-        self.visible = visible_nodes(&tree, &self.expanded);
-        let rows = self.visible.iter().filter_map(|entry| tree.node(entry.node_id).map(|node| (entry, node))).map(|(entry, node)| TreeRow {
-            depth: entry.depth,
-            text: node.text().to_owned().into(),
-            icon: node_icon(node.kind()),
-            expansion: match (entry.depth, node.children().is_empty(), self.expanded.contains(node.key())) {
-                (0, ..) | (_, true, _) => RowExpansion::None,
-                (_, false, true) => RowExpansion::Expanded,
-                (_, false, false) => RowExpansion::Collapsed,
-            },
-            is_bold: node.kind() == NodeKind::Solution,
+    /// Tells the tree control how many rows there are, which one is selected and where to get those it draws.
+    pub(crate) fn refresh_rows(&self, context: &mut Context<'_, Self>) {
+        let row_count = self.shown_tree().map_or(0, |tree| tree.rows().row_count());
+        let selected = self.shown_tree().and_then(ExplorerTree::selected_row);
+        let explorer = context.entity().downgrade();
+        self.tree_view.update(context, |tree_view, tree_context| {
+            let build_rows = move |range: Range<usize>, app: &App| {
+                explorer.upgrade().and_then(|shown| shown.read(app).shown_tree().map(|tree| tree.tree_rows(range))).unwrap_or_default()
+            };
+            tree_view.set_row_source(row_count, build_rows, selected, tree_context);
         });
-        let rows: Vec<TreeRow> = rows.collect();
-        let selected = self.selected_index();
-        self.tree_view.update(context, |tree_view, tree_context| tree_view.set_rows(rows, selected, tree_context));
-    }
-
-    /// Returns the index of the selected node among the visible rows.
-    fn selected_index(&self) -> Option<usize> {
-        let tree = self.tree.as_ref()?;
-        let selected = self.selected.as_ref()?;
-        self.visible.iter().position(|entry| tree.node(entry.node_id).is_some_and(|node| node.key() == selected))
-    }
-
-    /// Returns the node shown at row `index`.
-    fn node_at(&self, index: usize) -> Option<NodeId> {
-        self.visible.get(index).map(|entry| entry.node_id)
-    }
-
-    /// Returns whether the row at `index` shows a file.
-    fn is_file_at(&self, index: usize) -> bool {
-        self.node_at(index)
-            .and_then(|node_id| self.tree.as_ref().and_then(|tree| tree.node(node_id)))
-            .is_some_and(|node| matches!(node.kind(), NodeKind::File(_)))
-    }
-
-    /// Returns the key of `node_id`.
-    fn key_of(&self, node_id: NodeId) -> Option<NodeKey> {
-        self.tree.as_ref().and_then(|tree| tree.node(node_id)).map(|node| node.key().clone())
     }
 
     /// Reacts to a click in the tree control by running the command a user's click stands for (AGENTS.md rule 22).
-    /// The commands run after this update, because their handlers update the explorer themselves.
     fn handle_tree_event(&mut self, event: TreeViewEvent, context: &mut Context<'_, Self>) {
-        let (index, toggles) = match event {
-            TreeViewEvent::Selected(index) => (index, false),
-            TreeViewEvent::Toggled(index) => (index, true),
-            TreeViewEvent::Activated(index) => (index, !self.is_file_at(index)),
-            TreeViewEvent::ContextMenuRequested { index, position } => {
+        let (TreeViewEvent::Selected(index)
+        | TreeViewEvent::Toggled(index)
+        | TreeViewEvent::Activated(index)
+        | TreeViewEvent::ContextMenuRequested { index, .. }) = event;
+        let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.node_at(index).map(|node_id| (tree, node_id))) else { return };
+        let toggle = if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE };
+        let is_file = tree.node(node_id).is_some_and(|node| matches!(node.kind(), NodeKind::File(_)));
+        let commands = match event {
+            TreeViewEvent::Selected(_) => vec![SELECT_NODE],
+            TreeViewEvent::Activated(_) if is_file => vec![SELECT_NODE, OPEN],
+            TreeViewEvent::Toggled(_) | TreeViewEvent::Activated(_) => vec![SELECT_NODE, toggle],
+            TreeViewEvent::ContextMenuRequested { position, .. } => {
                 self.pending_context_menu = Some((index, position));
                 context.notify();
-                (index, false)
+                vec![SELECT_NODE]
             }
         };
-        let Some(key) = self.node_at(index).and_then(|node_id| self.key_of(node_id)) else { return };
-        let mut commands = vec![SELECT_NODE];
-        if toggles {
-            commands.push(if self.expanded.contains(&key) { COLLAPSE_NODE } else { EXPAND_NODE });
-        } else if matches!(event, TreeViewEvent::Activated(_)) {
-            commands.push(OPEN);
-        }
+        self.run_on_node(commands, node_id, context);
+    }
+
+    /// Does what Enter does in the tree: opens the selected file, or expands or collapses any other node that has children (SETREE-033).
+    pub(crate) fn activate_selected(&self, context: &mut Context<'_, Self>) {
+        let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.selected().map(|node_id| (tree, node_id))) else { return };
+        let Some(node) = tree.node(node_id) else { return };
+        let command = match (node.kind(), tree.is_expanded(node_id)) {
+            (NodeKind::File(_), _) => OPEN,
+            (NodeKind::Solution, _) => return,
+            (_, _) if !tree.has_children(node_id) => return,
+            (_, true) => COLLAPSE_NODE,
+            (_, false) => EXPAND_NODE,
+        };
+        self.run_on_node(vec![command], node_id, context);
+    }
+
+    /// Runs `commands` on the node `node_id` of the tree shown. They run after the current update, because their handlers update the explorer themselves.
+    fn run_on_node(&self, commands: Vec<CommandId>, node_id: NodeId, context: &mut Context<'_, Self>) {
+        let Some(key) = self.shown_tree().and_then(|tree| tree.node(node_id)).map(|node| node.key().clone()) else { return };
         let arguments = CommandArguments::default().with("node", key.as_str());
         context.defer(move |app| {
             for command in commands {
                 let outcome = CommandDispatcher::run(command, &arguments, app);
-                tracing::debug!(%command, ?outcome, "tree click");
+                tracing::debug!(%command, ?outcome, "tree");
             }
         });
     }
 
-    /// Returns the node whose key is `key`, or why there is none.
-    fn find_node(&self, key: &str) -> Result<(Arc<SolutionTree>, NodeId), String> {
-        let tree = self.tree.clone().ok_or_else(|| "no solution is open".to_owned())?;
-        let node_id = tree.find(&NodeKey::from(key)).ok_or_else(|| format!("no node has the key {key}"))?;
-        Ok((tree, node_id))
+    /// Handles a key pressed in the tree: Up and Down Arrow, Enter (SETREE-033) and Esc (SESEARCH-023). The search box is inside the tree's focus, but handles
+    /// these keys itself.
+    fn tree_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if event.keystroke.modifiers.modified() || !self.focus_handle.is_focused(window) {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "enter" => self.activate_selected(context),
+            key @ ("up" | "down") => {
+                if let Some(neighbor) = self.shown_tree().and_then(|tree| tree.neighbor_of_selected(key == "down")) {
+                    self.run_on_node(vec![SELECT_NODE], neighbor, context);
+                }
+            }
+            "escape" if self.escape_from_tree(window, context) => {}
+            _ => return,
+        }
+        context.stop_propagation();
+    }
+
+    /// Returns the node of the tree shown whose key is `key`, or why there is none (SESEARCH-082).
+    fn find_node(&self, key: &str) -> Result<NodeId, String> {
+        let tree = self.shown_tree().ok_or_else(no_solution)?;
+        let place = if tree.searched().is_some() { " among the search results" } else { "" };
+        tree.find(&NodeKey::from(key)).ok_or_else(|| format!("no node{place} has the key {key}"))
     }
 
     /// Selects the node whose key is `key`, expanding its ancestors so that it is visible.
     fn select_node(&mut self, key: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (tree, node_id) = self.find_node(key)?;
-        let mut ancestor = tree.node(node_id).and_then(SolutionNode::parent);
-        while let Some(node) = ancestor.and_then(|parent| tree.node(parent)) {
-            self.expanded.insert(node.key().clone());
-            ancestor = node.parent();
-        }
-        self.selected = tree.node(node_id).map(|node| node.key().clone());
-        self.follow_selection(Some(node_id), context);
+        let node_id = self.find_node(key)?;
+        self.shown_tree_mut()?.select(node_id);
+        self.follow_selection(context);
         self.refresh_rows(context);
-        if let Some(index) = self.selected_index() {
-            self.tree_view.update(context, |tree_view, _| tree_view.scroll_to_row(index));
+        if let Some(row) = self.shown_tree().and_then(ExplorerTree::selected_row) {
+            self.tree_view.read(context).scroll_to_row(row);
         }
         Ok(())
     }
 
     /// Expands the node whose key is `key` when `is_expanded`, or collapses it otherwise.
     fn set_node_expanded(&mut self, key: &str, is_expanded: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let (tree, node_id) = self.find_node(key)?;
-        let node = tree.node(node_id).ok_or_else(|| format!("no node has the key {key}"))?;
-        if node.children().is_empty() {
+        let node_id = self.find_node(key)?;
+        let tree = self.shown_tree_mut()?;
+        if !tree.has_children(node_id) {
             return Err(format!("the node {key} has no children"));
         }
-        if is_expanded {
-            self.expanded.insert(node.key().clone());
-        } else {
-            self.expanded.remove(node.key());
-        }
+        tree.set_expanded(node_id, is_expanded);
         self.refresh_rows(context);
         Ok(())
     }
 
-    /// Returns the explorer's state: its toolbar buttons, its visible rows, the selected node and that node's context
-    /// menu.
+    /// Returns the explorer's state: its toolbar buttons, its search, its visible rows, the selected node and that node's context menu.
     fn state(&self, app: &App) -> Value {
-        let toolbar = toolbar_state(&toolbar_items(), app);
-        let Some(tree) = self.tree.as_ref() else {
-            return json!({ "toolbar": toolbar, "rows": [], "selectedNode": null, "contextMenu": null, "isContextMenuOpen": false });
-        };
-        let rows: Vec<Value> = self
-            .visible
-            .iter()
-            .filter_map(|entry| tree.node(entry.node_id).map(|node| (entry, node)))
-            .map(|(entry, node)| {
-                let expansion = match (entry.depth, node.children().is_empty(), self.expanded.contains(node.key())) {
-                    (0, ..) => "root",
-                    (_, true, _) => "none",
-                    (_, false, true) => "expanded",
-                    (_, false, false) => "collapsed",
-                };
-                json!({
-                    "key": node.key().as_str(),
-                    "text": node.text(),
-                    "depth": entry.depth,
-                    "kind": format!("{:?}", node.kind()),
-                    "expansion": expansion,
-                    "isSelected": self.selected.as_ref() == Some(node.key()),
-                })
-            })
-            .collect();
-        let selected = self.selected.as_ref().and_then(|key| tree.find(key)).and_then(|node_id| tree.node(node_id));
+        let tree = self.shown_tree();
+        let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
         json!({
-            "toolbar": toolbar,
-            "rows": rows,
-            "selectedNode": selected.map(|node| node.key().as_str()),
-            "contextMenu": selected.map(|node| menu_rows_state(&context_menu(node.kind(), self.expanded.contains(node.key())), app)),
+            "toolbar": toolbar_state(&toolbar_items(), app),
+            "search": self.search_state(app),
+            "rows": tree.map_or_default(ExplorerTree::rows_state),
+            "selectedNode": selected.map(|(node, _)| node.key().as_str()),
+            "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&context_menu(node.kind(), is_expanded), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
         })
     }
 
     /// Opens the context menu of the row at `index` at `position` in the window (SECTX-001).
     fn open_context_menu(&mut self, index: usize, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some((kind, is_expanded)) =
-            self.node_at(index).and_then(|node_id| self.tree.as_ref()?.node(node_id)).map(|node| (node.kind(), self.expanded.contains(node.key())))
-        else {
-            return;
-        };
+        let shown =
+            self.shown_tree().and_then(|tree| tree.node_at(index).and_then(|node_id| tree.node(node_id).map(|node| (node.kind(), tree.is_expanded(node_id)))));
+        let Some((kind, is_expanded)) = shown else { return };
         let items = context_menu(kind, is_expanded);
         if items.is_empty() {
             return;
@@ -301,19 +293,19 @@ impl SolutionExplorer {
         context.notify();
     }
 
-    /// Collapses every node except the root (SETOOL-007).
+    /// Collapses every node of the tree shown except the root (SETOOL-007, SESEARCH-051).
     fn collapse_all(&mut self, context: &mut Context<'_, Self>) {
-        self.expanded.clear();
+        if let Ok(tree) = self.shown_tree_mut() {
+            tree.collapse_all();
+        }
         self.refresh_rows(context);
     }
 
     /// Collapses the selected node and every node below it (SECTX-003).
     fn collapse_selected_descendants(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let tree = self.tree.clone().ok_or_else(|| "no solution is open".to_owned())?;
-        let node_id = self.selected.as_ref().and_then(|key| tree.find(key)).ok_or_else(|| "no node is selected".to_owned())?;
-        for key in subtree_keys(&tree, node_id) {
-            self.expanded.remove(&key);
-        }
+        let tree = self.shown_tree_mut()?;
+        let node_id = tree.selected().ok_or_else(no_selection)?;
+        tree.collapse_descendants(node_id);
         self.refresh_rows(context);
         Ok(())
     }
@@ -321,12 +313,12 @@ impl SolutionExplorer {
     /// Returns the file of the node whose key is `key`, or of the selected node when `key` is `None`, or why it is not
     /// a file that can be opened.
     fn file_path(&self, key: Option<&str>) -> Result<PathBuf, String> {
-        let key = match key {
-            Some(key) => NodeKey::from(key),
-            None => self.selected.clone().ok_or_else(|| "no node is selected".to_owned())?,
+        let tree = self.shown_tree().ok_or_else(no_solution)?;
+        let node_id = match key {
+            Some(key) => self.find_node(key)?,
+            None => tree.selected().ok_or_else(no_selection)?,
         };
-        let tree = self.tree.as_ref().ok_or_else(|| "no solution is open".to_owned())?;
-        let node = tree.find(&key).and_then(|node_id| tree.node(node_id)).ok_or_else(|| format!("no node has the key {}", key.as_str()))?;
+        let node = tree.node(node_id).ok_or_else(no_selection)?;
         match (node.kind(), node.path()) {
             (NodeKind::File(_), Some(path)) => Ok(path.clone()),
             _ => Err(format!("{} is not a file", node.text())),
@@ -335,10 +327,7 @@ impl SolutionExplorer {
 
     /// Copies the selected node's full path to the clipboard.
     fn copy_selected_path(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let path = self.selected.as_ref().and_then(|key| {
-            let tree = self.tree.as_ref()?;
-            tree.node(tree.find(key)?)?.path().cloned()
-        });
+        let path = self.shown_tree().and_then(|tree| tree.node(tree.selected()?)).and_then(SolutionNode::path).cloned();
         match path {
             Some(path) => {
                 let text = path.display().to_string();
@@ -354,34 +343,6 @@ impl SolutionExplorer {
     fn render_toolbar(context: &Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         div().flex().flex_row().items_center().h(px(theme.metrics.tool_window_toolbar_height.get())).flex_none().px(px(3.0)).children(toolbar_items())
-    }
-
-    /// Returns the search box (SESEARCH-001 to SESEARCH-006). Typing in it is not supported yet; clicking it says so,
-    /// and its placeholder is drawn in the not-implemented red while its command is not implemented (NOTDONE-004).
-    fn render_search_box(window: &Window, context: &Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
-        let colors = &theme.colors;
-        let placeholder_color = if CommandDispatcher::is_implemented(context, SEARCH) { colors.text_secondary } else { colors.not_implemented_text };
-        div()
-            .id("solution-explorer-search")
-            .flex()
-            .flex_row()
-            .items_center()
-            .h(px(theme.metrics.search_box_height.get()))
-            .flex_none()
-            .mx(px(2.0))
-            .pl(px(5.0))
-            .bg(to_color(colors.search_box_fill))
-            .border_1()
-            .border_color(to_color(colors.search_box_border))
-            .text_color(to_color(colors.text_secondary))
-            .child(div().flex_1().whitespace_nowrap().overflow_hidden().text_color(to_color(placeholder_color)).child(SEARCH_PLACEHOLDER))
-            .child(icon("search", window))
-            .child(div().w(px(10.0)).flex().justify_center().overflow_hidden().child(icon("dropdown-arrow", window)))
-            .on_click(|_, _, click_app| {
-                let outcome = CommandDispatcher::run(SEARCH, &CommandArguments::default(), click_app);
-                tracing::debug!(?outcome, "search box clicked");
-            })
     }
 }
 
@@ -431,9 +392,54 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COLLAPSE_NODE => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), false, context))
         }),
+        SEARCH => Rc::new(move |_, app| focus_search_box(&explorer, app)),
+        SEARCH_FOR => Rc::new(move |arguments, app| {
+            explorer.update(app, |this, context| this.search_for(arguments.get("text").unwrap_or_default(), context));
+            Ok(())
+        }),
+        CLEAR_SEARCH => Rc::new(move |_, app| {
+            explorer.update(app, SolutionExplorer::clear_search);
+            Ok(())
+        }),
+        SEARCH_OPTIONS => Rc::new(move |_, app| {
+            explorer.update(app, SolutionExplorer::toggle_search_options);
+            Ok(())
+        }),
+        CLOSE_SEARCH_OPTIONS => Rc::new(move |_, app| {
+            explorer.update(app, SolutionExplorer::close_search_options);
+            Ok(())
+        }),
         _ => return None,
     };
     Some(handler)
+}
+
+/// Shows and activates the Solution Explorer and gives its search box the focus, with all its text selected. Nothing happens when the box has the focus already
+/// (SESEARCH-020).
+fn focus_search_box(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), String> {
+    if explorer.read(app).search.is_focused {
+        return Ok(());
+    }
+    match CommandDispatcher::run(SHOW_SOLUTION_EXPLORER, &CommandArguments::default(), app) {
+        // The explorer also works without a docking service that could show it.
+        CommandOutcome::Completed | CommandOutcome::Unknown => {}
+        CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => return Err(message),
+    }
+    explorer.update(app, |this, context| {
+        this.search.is_focus_requested = true;
+        context.notify();
+    });
+    Ok(())
+}
+
+/// Returns why a command that needs a solution failed.
+fn no_solution() -> String {
+    "no solution is open".to_owned()
+}
+
+/// Returns why a command that acts on the selected node failed.
+fn no_selection() -> String {
+    "no node is selected".to_owned()
 }
 
 /// The Solution Explorer's tool window identifier.
@@ -456,8 +462,15 @@ impl SolutionExplorer {
         let selected_explorer = explorer.clone();
         let selecting_explorer = explorer.clone();
         let navigation = ToolWindowNavigation {
-            selected_item: Rc::new(move |reader_app| selected_explorer.read(reader_app).selected.as_ref().map(|key| key.as_str().to_owned())),
-            select_item: Rc::new(move |key, select_app| selecting_explorer.update(select_app, |this, context| this.select_node(key, context))),
+            selected_item: Rc::new(move |reader_app| {
+                selected_explorer.read(reader_app).shown_tree().and_then(ExplorerTree::selected_key).map(|key| key.as_str().to_owned())
+            }),
+            select_item: Rc::new(move |key, select_app| {
+                selecting_explorer.update(select_app, |this, context| {
+                    this.clear_search_hiding(key, context);
+                    this.select_node(key, context)
+                })
+            }),
         };
         let (named, covering, checked) = (explorer.clone(), explorer.clone(), explorer.clone());
         let saving = ToolWindowSaving {
@@ -488,7 +501,9 @@ impl Render for SolutionExplorer {
         if let Some((index, position)) = self.pending_context_menu.take() {
             self.open_context_menu(index, position, window, context);
         }
+        self.follow_search_focus(window, context);
         let focus_handle = self.focus_handle.clone();
+        let tree = self.render_search_message(context).unwrap_or_else(|| self.tree_view.clone().into_any_element());
         div()
             .id("solution-explorer")
             .key_context(KEY_CONTEXT)
@@ -496,16 +511,16 @@ impl Render for SolutionExplorer {
             .flex()
             .flex_col()
             .size_full()
-            .on_mouse_down(gpui::MouseButton::Left, move |_, mouse_window, mouse_app| mouse_window.focus(&focus_handle, mouse_app))
-            .on_key_down(|event: &KeyDownEvent, _, key_app| {
-                if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
-                    let outcome = CommandDispatcher::run(OPEN, &CommandArguments::default(), key_app);
-                    tracing::debug!(?outcome, "Enter in the Solution Explorer");
+            .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
+                // The search box takes the focus itself.
+                if !mouse_window.default_prevented() {
+                    mouse_window.focus(&focus_handle, mouse_app);
                 }
             })
+            .on_key_down(context.listener(Self::tree_key_down))
             .child(Self::render_toolbar(context))
-            .child(Self::render_search_box(window, context))
-            .child(div().flex_1().min_h_0().mt(px(2.0)).child(self.tree_view.clone()))
+            .child(self.render_search_box(window, context))
+            .child(div().flex_1().min_h_0().mt(px(2.0)).child(tree))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }

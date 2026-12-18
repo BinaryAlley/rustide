@@ -1,6 +1,6 @@
 //! Integration tests for [`Workbench`]: start-up, key bindings in the main window, opening a solution by command,
-//! the navigation history across the Solution Explorer and the text editor, and what the save commands write to disk from
-//! either of them.
+//! the navigation history across the Solution Explorer and the text editor, what the save commands write to disk from
+//! either of them, and searching in the Solution Explorer.
 
 use std::{
     env,
@@ -712,4 +712,98 @@ fn answer_request_when_the_next_tree_is_being_built_should_show_the_latest_finis
     assert_eq!(expansion(&finished, "Project000"), Some(serde_json::json!("collapsed")), "the first project is loaded: {finished}");
     assert_eq!(expansion(&finished, "Project001"), Some(serde_json::json!("none")), "the second project is not: {finished}");
     assert_eq!(expansion(&after, "Project001"), Some(serde_json::json!("collapsed")), "the next tree shows it: {after}");
+}
+
+/// Opens the main window of `workbench`, lets it draw and returns it, or `None` when it did not open.
+fn open_window(context: &TestAppContext, workbench: &Workbench) -> Option<VisualTestContext> {
+    context.update(|app| {
+        let bounds = main_window_bounds(app, false);
+        open_main_window(app, workbench, bounds);
+    });
+    context.run_until_parked();
+    let window_handle = context.windows().into_iter().next()?;
+    Some(VisualTestContext::from_window(window_handle, context))
+}
+
+/// Returns what the Solution Explorer's state says about the search in `field`.
+fn search_state(context: &TestAppContext, field: &str) -> serde_json::Value {
+    read_state(context, "solution-explorer.tree").pointer(&format!("/search/{field}")).cloned().unwrap_or_default()
+}
+
+/// Covers SESEARCH-020, SESEARCH-021, SESEARCH-046 and SESEARCH-050: from the editor, Ctrl+;, a name and Enter twice open the first match, which can then be
+/// typed in. Only opening it records places.
+#[test]
+fn simulate_keystrokes_when_a_name_is_searched_and_enter_pressed_twice_should_open_the_first_match_in_the_editor() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    let mut window = open_window(&context, &workbench).expect("the main window opens");
+    run_command(&context, "file.open-file", &[("path", &files.outside.display().to_string())]);
+    let place_count = || read_state(&context, "shell.navigation-history").get("rows").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+
+    // Act
+    window.simulate_keystrokes("ctrl-;");
+    let places_before = place_count();
+    window.simulate_input("guide");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let (results_for, places_after_search) = (search_state(&context, "resultsFor"), place_count());
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_input("x");
+
+    // Assert
+    assert_eq!(results_for, serde_json::json!("guide"));
+    assert_eq!(places_after_search, places_before, "the first match is selected without recording a place");
+    assert_eq!(tabs(&context).1, Some(files.guide.display().to_string()));
+    assert_eq!(has_unsaved_changes(&context, &files.guide), Some(true), "the editor has the focus, so the letter was typed there");
+    assert_eq!((search_state(&context, "text"), search_state(&context, "resultsFor")), (serde_json::json!("guide"), serde_json::json!("guide")));
+}
+
+/// Covers SESEARCH-053 and FILECMD-020: Ctrl+S in the search box saves the item selected in the results.
+#[test]
+fn simulate_keystrokes_when_ctrl_s_is_pressed_in_the_search_box_should_write_the_selected_file_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    let mut window = open_window(&context, &workbench).expect("the main window opens");
+    change_files(&context, &[&files.guide, &files.readme]);
+    window.simulate_keystrokes("ctrl-;");
+    window.simulate_input("guide");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+
+    // Act
+    window.simulate_keystrokes("ctrl-s");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
+    assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (false, Some(true)));
+    assert_eq!(search_state(&context, "text"), serde_json::json!("guide"));
+}
+
+/// Covers SESEARCH-055 and NAVHIST-024: going back to an item that the results do not show clears the search first, and to one that they show does not.
+#[test]
+fn answer_request_when_navigating_back_to_an_item_during_a_search_should_clear_the_search_only_if_it_hides_the_item() {
+    for (text, results_for) in [("notes", serde_json::Value::Null), ("guide", serde_json::json!("guide"))] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (_workbench, _files) = open_saving_solution(&context).expect("the solution opens");
+        let guide_key = click_explorer_row(&context, "guide.md");
+        run_command(&context, "solution-explorer.open", &[]);
+        let searched = run_command(&context, "solution-explorer.search-for", &[("text", text)]);
+        let results_before = search_state(&context, "resultsFor");
+
+        // Act
+        let navigated = run_command(&context, "view.navigate-backward", &[]);
+
+        // Assert
+        let tree = read_state(&context, "solution-explorer.tree");
+        assert!(matches!(searched, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{text}: {searched:?}");
+        assert!(matches!(navigated, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{text}: {navigated:?}");
+        assert_eq!(results_before, serde_json::json!(text), "{text}");
+        assert_eq!(search_state(&context, "resultsFor"), results_for, "{text}");
+        assert_eq!(tree.get("selectedNode"), Some(&serde_json::json!(guide_key)), "{text}: {tree}");
+    }
 }

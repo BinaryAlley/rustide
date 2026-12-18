@@ -157,6 +157,10 @@ impl EditorView {
 
     /// Opens the zoom list under the zoom box (EDITOR-042).
     fn open_zoom_menu(&mut self, event: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        // A press in the text field, which takes the focus itself, places the caret and opens no menu.
+        if window.default_prevented() {
+            return;
+        }
         let items = ZOOM_PRESET_COMMANDS.into_iter().map(MenuItem::Command).collect();
         let popup = context.new(|popup_context| MenuPopup::new(items, event.position, window, popup_context));
         let subscription = context.subscribe(&popup, |this, _, popup_event: &MenuPopupEvent, popup_context| match popup_event {

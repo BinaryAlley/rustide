@@ -1,0 +1,174 @@
+//! Unit tests for the tree the user works in: the full one and the results of a search.
+
+use std::{path::Path, sync::Arc};
+
+use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, SolutionNode, SolutionSession, SolutionTree};
+
+use crate::{expansion::Expansion, explorer_tree::ExplorerTree, shown_tree::ShownTree, visible_rows::VisibleRows};
+
+/// Something a user does in the tree.
+type UserAction = fn(&mut ExplorerTree);
+
+/// Returns the tree of a solution with the folder `src`, which holds `tools` with `notes.md`, and files; `extra` is one more file of `tools`.
+fn sample_tree(extra: &str) -> Arc<SolutionTree> {
+    let text = format!(
+        r#"<Solution>
+  <Folder Name="/src/"><File Path="readme.md" /></Folder>
+  <Folder Name="/src/tools/"><File Path="{extra}" /><File Path="notes.md" /></Folder>
+  <File Path="build.md" />
+</Solution>"#
+    );
+    let solution = SolutionFile::parse(Path::new("/solutions/Sample.slnx"), &text).expect("the sample is a valid slnx file");
+    Arc::new(SolutionSession::new(solution).build_tree())
+}
+
+/// Returns the visible rows of a finished search for `text` in `tree`, with the nodes of `expansion` expanded.
+fn result_rows(tree: &Arc<SolutionTree>, text: &str, expansion: &Expansion) -> VisibleRows {
+    let query = SearchQuery::parse(text).expect("the text searches for something");
+    let mut searched = SearchedTree::new(Arc::clone(tree), query);
+    searched.advance(tree.node_count());
+    VisibleRows::new(ShownTree::Results(Arc::new(searched)), expansion)
+}
+
+/// Returns the texts of the visible rows of `tree`.
+fn texts(tree: &ExplorerTree) -> Vec<String> {
+    tree.rows().rows_from(0).filter_map(|row| tree.node(row.node_id)).map(|node| node.text().to_owned()).collect()
+}
+
+/// Returns the node of `tree` whose text is `text`.
+fn node(tree: &ExplorerTree, text: &str) -> NodeId {
+    let mut pending = vec![tree.solution_tree().root()];
+    while let Some(node_id) = pending.pop() {
+        let found = tree.node(node_id).expect("the node is in the tree");
+        if found.text() == text {
+            return node_id;
+        }
+        pending.extend(found.children());
+    }
+    panic!("no node is called {text}")
+}
+
+/// Returns the text of the node `node_id` of `tree`.
+fn text_of(tree: &ExplorerTree, node_id: Option<NodeId>) -> Option<&str> {
+    node_id.and_then(|found| tree.node(found)).map(SolutionNode::text)
+}
+
+/// Covers SETREE-033: the arrow keys stop at the first and the last row.
+#[test]
+fn neighbor_of_selected_when_a_row_is_selected_should_be_the_next_row_up_to_the_ends() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let solution = "Solution 'Sample' (0 of 0 projects)";
+    let cases = [(solution, solution, "src"), ("src", solution, "build.md"), ("build.md", "src", "build.md")];
+
+    for (selected, above, below) in cases {
+        let selected_node = node(&tree, selected);
+        tree.select(selected_node);
+
+        // Act
+        let neighbors = [false, true].map(|is_down| text_of(&tree, tree.neighbor_of_selected(is_down)));
+
+        // Assert
+        assert_eq!(neighbors, [Some(above), Some(below)], "from {selected}");
+    }
+}
+
+/// Covers SETREE-033: from a node inside a collapsed one the arrow keys go on from that one, and without a selection from the top.
+#[test]
+fn neighbor_of_selected_when_the_selected_node_is_hidden_or_none_is_selected_should_start_at_a_visible_row() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let without_selection = tree.neighbor_of_selected(true);
+    let notes = node(&tree, "notes.md");
+    let source = node(&tree, "src");
+    tree.select(notes);
+    tree.set_expanded(source, false);
+
+    // Act
+    let below = tree.neighbor_of_selected(true);
+
+    // Assert
+    assert_eq!(without_selection, Some(tree.solution_tree().root()));
+    assert_eq!((tree.selected(), tree.selected_row()), (Some(notes), None), "the selected node is inside src");
+    assert_eq!(text_of(&tree, below), Some("build.md"));
+}
+
+#[test]
+fn follow_when_the_solution_changed_should_keep_what_is_expanded_and_selected() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let more = node(&tree, "more.md");
+    tree.select(more);
+
+    // Act
+    let replaced = tree.follow(sample_tree("other.md"));
+
+    // Assert
+    let without_the_file = (texts(&tree), tree.selected(), tree.selected_key().is_some());
+    tree.follow(sample_tree("more.md"));
+    assert_eq!(replaced.row_count(), 7);
+    assert_eq!(without_the_file.0.get(1..), Some(["src", "tools", "notes.md", "other.md", "readme.md", "build.md"].map(str::to_owned).as_slice()));
+    assert_eq!((without_the_file.1, without_the_file.2), (None, true), "its file is gone, but not forgotten");
+    assert_eq!(text_of(&tree, tree.selected()), Some("more.md"), "it is back");
+}
+
+/// Covers SESEARCH-056: what the user collapses or expands while results are brought up to date holds for the new ones.
+#[test]
+fn replace_rows_when_the_user_changed_the_expansion_meanwhile_should_apply_the_changes() {
+    // Arrange
+    let solution_tree = sample_tree("more.md");
+    let cases: [(&str, UserAction, &[&str]); 4] = [
+        ("nothing", |_| {}, &["src", "tools", "more.md", "notes.md", "readme.md", "build.md"]),
+        (
+            "a collapsed folder",
+            |tree| {
+                let tools = node(tree, "tools");
+                tree.set_expanded(tools, false);
+            },
+            &["src", "tools", "readme.md", "build.md"],
+        ),
+        ("everything collapsed", ExplorerTree::collapse_all, &["src", "build.md"]),
+        (
+            "everything collapsed and a folder expanded",
+            |tree| {
+                tree.collapse_all();
+                let source = node(tree, "src");
+                tree.set_expanded(source, true);
+            },
+            &["src", "tools", "readme.md", "build.md"],
+        ),
+    ];
+
+    for (case, change, expected) in cases {
+        let mut tree = ExplorerTree::results(result_rows(&solution_tree, "md", &Expansion::all()));
+        let expansion = tree.expansion().clone();
+        let rows = result_rows(&solution_tree, "md", &expansion);
+        change(&mut tree);
+        let before = texts(&tree);
+
+        // Act
+        tree.replace_rows(rows, &expansion);
+
+        // Assert
+        let after = texts(&tree);
+        assert_eq!(after.get(1..).unwrap_or_default(), expected, "case: {case}");
+        assert_eq!(after, before, "case: {case}");
+    }
+}
+
+#[test]
+fn tree_rows_when_a_range_is_asked_for_should_build_only_those_rows_with_their_highlights() {
+    // Arrange
+    let tree = ExplorerTree::results(result_rows(&sample_tree("more.md"), "re", &Expansion::all()));
+    let all = tree.tree_rows(0..100);
+
+    // Act
+    let some = tree.tree_rows(2..4);
+
+    // Assert
+    let row_texts: Vec<&str> = all.iter().map(|row| row.text.as_ref()).collect();
+    assert_eq!(row_texts.get(1..), Some(["src", "tools", "more.md", "readme.md"].as_slice()));
+    assert_eq!(Some(some.as_slice()), all.get(2..4));
+    let highlight_counts: Vec<usize> = all.iter().map(|row| row.highlights.len()).collect();
+    assert_eq!(highlight_counts, [0, 0, 0, 1, 1], "parents have none");
+}

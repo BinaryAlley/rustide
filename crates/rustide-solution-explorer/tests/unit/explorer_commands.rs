@@ -28,3 +28,27 @@ fn command_id_when_suffix_is_known_should_return_its_identifier_and_otherwise_un
     assert_eq!(known, COLLAPSE_ALL);
     assert_eq!(unknown.as_str(), "solution-explorer.unknown");
 }
+
+/// Covers SESEARCH-070 to SESEARCH-073 and SESEARCH-080: searching works, and its two options say that they do not yet.
+#[test]
+fn explorer_commands_when_called_should_leave_only_the_two_search_options_not_implemented_among_the_search_commands() {
+    // Arrange
+    let cases = [
+        ("solution-explorer.search", true),
+        ("solution-explorer.search-for", true),
+        ("solution-explorer.clear-search", true),
+        ("solution-explorer.search-options", true),
+        ("solution-explorer.close-search-options", true),
+        ("solution-explorer.search-within-file-contents", false),
+        ("solution-explorer.search-within-external-items", false),
+    ];
+    let commands = explorer_commands();
+
+    for (id, expected) in cases {
+        // Act
+        let availability = commands.iter().find(|command| command.id.as_str() == id).map(|command| command.availability == CommandAvailability::Available);
+
+        // Assert
+        assert_eq!(availability, Some(expected), "{id}");
+    }
+}

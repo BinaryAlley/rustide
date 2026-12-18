@@ -18,8 +18,20 @@ pub(crate) const FILE_NESTING: CommandId = CommandId::new("solution-explorer.fil
 pub(crate) const PROPERTIES: CommandId = CommandId::new("solution-explorer.properties");
 /// Toolbar: Preview Selected Items.
 pub(crate) const PREVIEW_SELECTED_ITEMS: CommandId = CommandId::new("solution-explorer.preview-selected-items");
-/// Search box.
+/// Ctrl+;: focuses the search box (SESEARCH-020).
 pub(crate) const SEARCH: CommandId = CommandId::new("solution-explorer.search");
+/// Searches for a given text at once (SESEARCH-080).
+pub(crate) const SEARCH_FOR: CommandId = CommandId::new("solution-explorer.search-for");
+/// The search box's cross and Esc: clears the search (SESEARCH-060).
+pub(crate) const CLEAR_SEARCH: CommandId = CommandId::new("solution-explorer.clear-search");
+/// The search box's triangle: opens the option list, or closes it when it is open (SESEARCH-011, SESEARCH-016).
+pub(crate) const SEARCH_OPTIONS: CommandId = CommandId::new("solution-explorer.search-options");
+/// Closes the option list of the search box (SESEARCH-016).
+pub(crate) const CLOSE_SEARCH_OPTIONS: CommandId = CommandId::new("solution-explorer.close-search-options");
+/// The search box's first option (SESEARCH-070).
+pub(crate) const SEARCH_WITHIN_FILE_CONTENTS: CommandId = CommandId::new("solution-explorer.search-within-file-contents");
+/// The search box's second option (SESEARCH-071).
+pub(crate) const SEARCH_WITHIN_EXTERNAL_ITEMS: CommandId = CommandId::new("solution-explorer.search-within-external-items");
 /// Context menus: Collapse All Descendants.
 pub(crate) const COLLAPSE_ALL_DESCENDANTS: CommandId = CommandId::new("solution-explorer.collapse-all-descendants");
 /// Context menus: Copy Full Path.
@@ -33,9 +45,12 @@ pub(crate) const EXPAND_NODE: CommandId = CommandId::new("solution-explorer.expa
 /// Clicking an expanded row's chevron: collapses a node.
 pub(crate) const COLLAPSE_NODE: CommandId = CommandId::new("solution-explorer.collapse-node");
 
-/// The key context of the Solution Explorer: shortcuts of commands that act on the selected node work only while it
-/// holds the focus.
+/// The key context of the Solution Explorer.
 pub(crate) const KEY_CONTEXT: &str = "SolutionExplorer";
+
+/// Where the shortcuts of commands that act on the selected node work: while the Solution Explorer holds the focus, but not in
+/// its search box, where the same keys work on the text (SESEARCH-053).
+const TREE_CONTEXT: &str = "SolutionExplorer && !TextField";
 
 /// The input of the commands that act on one node.
 const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -53,7 +68,15 @@ const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
-/// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer holds the
+/// The input of the command that searches.
+const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text to search for, as a user would type it in the search box. Empty text clears the search.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The commands whose shortcuts act on the selected node, so they work only while the Solution Explorer's tree holds the
 /// focus. The others' shortcuts work everywhere.
 const FOCUSED_SHORTCUTS: [&str; 9] = [
     "solution-explorer.collapse-all-descendants",
@@ -68,7 +91,7 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 67] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 68] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.pending-changes-filter", "Pending Changes Filter", Some("Ctrl+[, P"), Some("pending-changes-filter")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -76,7 +99,8 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 67] = [
     ("solution-explorer.file-nesting", "File Nesting", None, Some("file-nesting")),
     ("solution-explorer.properties", "Properties", Some("Alt+Enter"), Some("wrench")),
     ("solution-explorer.preview-selected-items", "Preview Selected Items", None, Some("preview-selected-items")),
-    ("solution-explorer.search", "Search Solution Explorer", Some("Ctrl+;"), Some("search")),
+    ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
+    ("solution-explorer.search-within-external-items", "Search within external items", None, None),
     ("solution-explorer.build-solution", "Build Solution", Some("F6"), Some("build")),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
@@ -159,6 +183,11 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),
+        Command::new(SEARCH, "Search Solution Explorer").with_shortcut("Ctrl+;").with_icon("search"),
+        Command::new(SEARCH_FOR, "Search for Text").with_parameters(SEARCH_PARAMETERS),
+        Command::new(CLEAR_SEARCH, "Clear Search"),
+        Command::new(SEARCH_OPTIONS, "Search Options"),
+        Command::new(CLOSE_SEARCH_OPTIONS, "Close Search Options"),
     ];
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).not_implemented();
@@ -172,7 +201,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
     }
     commands
         .into_iter()
-        .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(KEY_CONTEXT) } else { command })
+        .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
 }
 

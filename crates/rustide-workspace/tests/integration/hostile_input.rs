@@ -1,16 +1,19 @@
-//! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`] and
-//! [`rustide_workspace::NavigationHistory`]: solution files, host output and places that no well-behaved tool or editor
-//! produces.
+//! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`] and
+//! [`rustide_workspace::SearchQuery`]: solution files, host output, places and search texts that no well-behaved tool, editor or user produces.
 
 use std::{
     fmt::Write,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
-use rustide_workspace::{LanguageHostEvent, NavigationHistory, NavigationPlace, SolutionFile, WorkspaceError, fixtures::FakeLanguageHost};
+use rustide_workspace::{
+    LanguageHostEvent, NavigationHistory, NavigationPlace, SearchQuery, SearchedTree, SolutionFile, WorkspaceError,
+    fixtures::{FakeLanguageHost, SampleSolutionLoad},
+};
 
 #[test]
 fn parse_when_slnx_is_hostile_should_return_an_error_or_a_defined_result_without_panicking() {
@@ -288,4 +291,82 @@ fn map_through_edit_when_the_positions_are_hostile_should_keep_every_place_witho
         assert_eq!(history.current_index(), Some(1), "case: {case}");
         assert_eq!(history.places().get(1), Some(&NavigationPlace::Document { path: PathBuf::from("C:/code/Other.cs"), position: at(5, 3) }), "case: {case}");
     }
+}
+
+/// Covers SESEARCH-035, SESEARCH-038 and the edge case of very long text: whatever is typed or pasted is searched as it is.
+#[test]
+fn find_in_when_text_is_hostile_should_give_a_defined_result_without_panicking() {
+    // Arrange
+    const MEGABYTE: usize = 1_048_576;
+    let long_name = "a".repeat(MEGABYTE);
+    let names = ["Customer.cs", "\u{130}\u{130}i.txt", "e\u{301}.txt", "\"\"\".txt", "", long_name.as_str()];
+    let cases = [
+        ("1 MB", "a".repeat(MEGABYTE), vec![long_name.as_str()]),
+        ("1 MB that no name has", "b".repeat(MEGABYTE), vec![]),
+        ("1 MB of capital letters", "AB".repeat(MEGABYTE / 2), vec![]),
+        ("50,000 words", "a b ".repeat(50_000), vec![]),
+        ("a word many times", "customer ".repeat(1_000), vec!["Customer.cs"]),
+        ("one quote", "\"".to_owned(), vec!["\"\"\".txt"]),
+        ("three quotes", "\"\"\"".to_owned(), vec!["\"\"\".txt"]),
+        ("a NUL", "cust\0omer".to_owned(), vec![]),
+        ("only control characters", "\0\u{1}\u{7f}".to_owned(), vec![]),
+        ("a byte-order mark", "\u{feff}customer".to_owned(), vec![]),
+        ("line breaks between words", "customer\r\n.cs".to_owned(), vec!["Customer.cs"]),
+        ("a line break inside a path", "models\ncustomer".to_owned(), vec![]),
+        ("an accent on its own", "\u{301}".to_owned(), vec!["e\u{301}.txt"]),
+    ];
+
+    for (case, text, expected) in cases {
+        let query = SearchQuery::parse(&text).expect("the text is not only white space");
+
+        // Act
+        let found: Vec<(&str, _)> = names.into_iter().filter_map(|name| query.find_in(name).map(|ranges| (name, ranges))).collect();
+
+        // Assert
+        let found_names: Vec<&str> = found.iter().map(|(name, _)| *name).collect();
+        assert!(found_names == expected, "case: {case}: {} names match", found_names.len());
+        let are_whole_characters = found.iter().all(|(name, ranges)| ranges.iter().all(|range| name.get(range.start.get()..range.end.get()).is_some()));
+        assert!(are_whole_characters, "case: {case}");
+    }
+}
+
+/// Covers SESEARCH-038: what an empty pair of quotes finds is not specified; it neither panics nor highlights parts of characters.
+#[test]
+fn find_in_when_text_is_made_of_quotes_only_should_highlight_whole_characters() {
+    // Arrange
+    let texts = ["\"\"", "\"\" \"\"", "\" \"", "\"\t\" customer"];
+
+    for text in texts {
+        let query = SearchQuery::parse(text).expect("quotes are not white space");
+
+        // Act
+        let found = query.find_in("\u{e9}Customer \"\".cs");
+
+        // Assert
+        let ranges = found.unwrap_or_default();
+        assert!(ranges.iter().all(|range| "\u{e9}Customer \"\".cs".get(range.start.get()..range.end.get()).is_some()), "{text}: {ranges:?}");
+    }
+}
+
+#[test]
+fn advance_when_a_match_is_1000_folders_deep_should_show_every_folder_above_it() {
+    // Arrange
+    let file = format!("{}Customer.cs", "deep/".repeat(1_000));
+    let tree = SampleSolutionLoad::new().tree_with_files("Sample.Library", &[file.as_str()]);
+    let query = SearchQuery::parse("customer.cs").expect("the text is not only white space");
+    let node_count = tree.node_count();
+    let mut searched = SearchedTree::new(Arc::new(tree), query);
+
+    // Act
+    searched.advance(node_count);
+
+    // Assert
+    let mut depth = 0;
+    let mut node_id = searched.tree().root();
+    while let [child] = searched.children(node_id) {
+        node_id = *child;
+        depth += 1;
+    }
+    assert_eq!((depth, searched.match_count()), (1_002, 1), "the project, the folders and the file");
+    assert_eq!(searched.first_match(), Some(node_id));
 }

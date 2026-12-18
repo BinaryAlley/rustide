@@ -31,6 +31,36 @@ pub struct ThemeColors {
     pub search_box_fill: ThemeColor,
     /// The search box's border.
     pub search_box_border: ThemeColor,
+    /// The search box's fill while the pointer rests on it (THEMEDARK-115).
+    pub search_box_hover_fill: ThemeColor,
+    /// The search box's fill while it has the focus (THEMEDARK-114).
+    pub search_box_focused_fill: ThemeColor,
+    /// The search box's border while it has the focus (THEMEDARK-114).
+    pub search_box_focused_border: ThemeColor,
+    /// The search box's fill while it holds text and does not have the focus (THEMEDARK-114).
+    pub search_box_with_text_fill: ThemeColor,
+    /// The text typed into a search box (THEMEDARK-116).
+    pub search_box_text: ThemeColor,
+    /// The caret of a search box (THEMEDARK-116).
+    pub search_box_caret: ThemeColor,
+    /// The fill behind the selected text of a search box (THEMEDARK-116).
+    pub search_box_selection_fill: ThemeColor,
+    /// The fill behind the part of a name that a search found (THEMEDARK-118).
+    pub search_match_fill: ThemeColor,
+    /// The heading of a search box's option list (THEMEDARK-119).
+    pub search_option_heading: ThemeColor,
+    /// An option's label in a search box's option list (THEMEDARK-119).
+    pub search_option_text: ThemeColor,
+    /// The fill of a check box (THEMEDARK-120).
+    pub check_box_fill: ThemeColor,
+    /// The border of a check box (THEMEDARK-120).
+    pub check_box_border: ThemeColor,
+    /// The fill of a check box under the pointer (THEMEDARK-120).
+    pub check_box_hover_fill: ThemeColor,
+    /// The border of a check box under the pointer (THEMEDARK-120).
+    pub check_box_hover_border: ThemeColor,
+    /// The fill of the selected tree row while the tree does not have the focus (THEMEDARK-122).
+    pub unfocused_selection_fill: ThemeColor,
     /// The fill of a highlighted row: a tree row with a context menu, a highlighted menu row or menu strip item.
     pub highlight_fill: ThemeColor,
     /// The border of a highlighted row.

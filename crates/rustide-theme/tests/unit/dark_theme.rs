@@ -393,3 +393,40 @@ fn dark_theme_when_called_should_mark_what_is_not_implemented_in_red() {
         assert_eq!(color_token(&theme.colors), expected, "case: {case}");
     }
 }
+
+/// Covers SESEARCH-006, SESEARCH-007, SESEARCH-011, SESEARCH-012, SESEARCH-014, SESEARCH-043, SESEARCH-046 and SESEARCH-068.
+#[test]
+fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 21] = [
+        ("THEMEDARK-011 box fill, empty and at rest", |colors| colors.search_box_fill, ThemeColor::rgb(0x38, 0x38, 0x38)),
+        ("THEMEDARK-012 box border", |colors| colors.search_box_border, ThemeColor::rgb(0x42, 0x42, 0x42)),
+        ("THEMEDARK-013 placeholder", |colors| colors.text_secondary, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-114 focused box fill", |colors| colors.search_box_focused_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("THEMEDARK-114 focused box border", |colors| colors.search_box_focused_border, ThemeColor::rgb(0x99, 0x99, 0x99)),
+        ("THEMEDARK-114 fill of a box with text, not focused", |colors| colors.search_box_with_text_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("THEMEDARK-115 box fill under the pointer", |colors| colors.search_box_hover_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-116 typed text", |colors| colors.search_box_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("THEMEDARK-116 caret", |colors| colors.search_box_caret, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("THEMEDARK-116 selected text's fill", |colors| colors.search_box_selection_fill, ThemeColor::rgb(0x00, 0x6C, 0xBE)),
+        ("THEMEDARK-118 match highlight", |colors| colors.search_match_fill, ThemeColor::rgb(0x00, 0x6C, 0xBE)),
+        ("THEMEDARK-119 option list heading", |colors| colors.search_option_heading, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-119 option label", |colors| colors.search_option_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("THEMEDARK-119 highlighted option's fill", |colors| colors.highlight_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-119 highlighted option's border", |colors| colors.highlight_border, ThemeColor::rgb(0x70, 0x70, 0x70)),
+        ("THEMEDARK-120 check box fill", |colors| colors.check_box_fill, ThemeColor::rgb(0xFF, 0xFF, 0xFF)),
+        ("THEMEDARK-120 check box border", |colors| colors.check_box_border, ThemeColor::rgb(0x70, 0x70, 0x70)),
+        ("THEMEDARK-120 check box fill under the pointer", |colors| colors.check_box_hover_fill, ThemeColor::rgb(0xF3, 0xF9, 0xFF)),
+        ("THEMEDARK-120 check box border under the pointer", |colors| colors.check_box_hover_border, ThemeColor::rgb(0x55, 0x93, 0xFF)),
+        ("THEMEDARK-121 progress line", |colors| colors.accent, ThemeColor::rgb(0x71, 0x60, 0xE8)),
+        ("THEMEDARK-122 selected row without the focus", |colors| colors.unfocused_selection_fill, ThemeColor::rgb(0x38, 0x38, 0x38)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}
