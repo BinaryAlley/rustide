@@ -112,7 +112,7 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 - **SESEARCH-021** — **Enter** in the box:
   - if the text has changed since the last search, starts the search without waiting (observed; SESEARCH-030);
   - if the search for this text has finished, does to the selected item what Enter does in the tree: opens a file, which
-    gets the focus, or expands or collapses a folder or project (observed for a file and a folder). So typing five or more characters of a name and
+    gets the focus, or expands or collapses a folder or project (observed for a file and a folder). So typing six or more characters of a name and
     pressing Enter opens the first match, and with a shorter text Enter is pressed twice;
   - while the search is still running, or with no results, does nothing (inferred).
 - **SESEARCH-022** — **Esc** in the box with text clears the search at once and leaves the focus in the box (observed).
@@ -134,14 +134,13 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 
   | Characters in the search text | The search starts |
   |---|---|
-  | one or two | only on Enter, or a click on the magnifier while there is one |
-  | three or four | by itself, one second after the last change; Enter or the magnifier skips the wait |
-  | five or more | at once, at every change |
+  | one to three | only on Enter, or a click on the magnifier while there is one |
+  | four or five | by itself, one second after the last change; Enter or the magnifier skips the wait |
+  | six or more | at once, at every change |
 
   Each change starts the second again, and the length after the change decides. Until the search starts the tree does not
   change: it goes on showing the full tree or the previous results. Characters are counted in the search text, so white
-  space at its ends does not count and white space inside does (inferred); exactly five is searched at once (inferred
-  from "less than five"). This departs from the product, which waits about one second whatever the length (observed).
+  space at its ends does not count and white space inside does (inferred). This departs from the product, which waits about one second whatever the length (observed).
 - **SESEARCH-031** — Deleting all the text clears the search at once (*revised, 2026-12-18:* the product waits one second
   here too). Text that is only white space counts as empty (observed). White space at the ends is ignored, but stays in
   the box (observed).
@@ -371,8 +370,8 @@ single-pixel samples. *x* counts from the box's left border, *y* from its top bo
    decide it is planned for later, and its row is red (SESEARCH-072).
 2. After a search, Visual Studio shows three more buttons at the left of the Solution Explorer toolbar: Back, Forward
    and Home. Back and Forward switch between the last search and the full tree. Do you want them?
-3. *Answered (operator, 2026-12-18):* it depends on the length: Enter for one or two characters, one second for three or
-   four, at once from five on (SESEARCH-030).
+3. *Answered (operator, 2026-12-18):* it depends on the length: Enter for one to three characters, one second for four or
+   five, at once from six on (SESEARCH-030).
 
 The ten questions of the first version are answered: how the focused box looks (SESEARCH-007), when it filters
 (SESEARCH-030), what matches (SESEARCH-035 to SESEARCH-039), how matches look (SESEARCH-040 to SESEARCH-044), no matches
