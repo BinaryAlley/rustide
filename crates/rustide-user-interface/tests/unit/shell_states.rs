@@ -193,3 +193,26 @@ fn register_shell_states_when_menus_are_read_should_mark_each_menu_by_whether_a_
     let every_menu_is_marked = menus.as_array().is_some_and(|all_menus| all_menus.iter().all(|menu| menu.get("isImplemented").is_some_and(Value::is_boolean)));
     assert!(every_menu_is_marked, "menus: {menus}");
 }
+
+/// Covers FILECMD-025 and FILECMD-041: a row shows its command's label as it is now, dimmed or not.
+#[test]
+fn menu_rows_state_when_a_command_has_a_computed_label_should_show_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.naming");
+    context
+        .update(|app| {
+            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+            CommandDispatcher::register(app, Command::new(id, "Save Selected Items"), Some(handler))
+        })
+        .expect("the id is new");
+    context.update(|app| CommandDispatcher::set_label(app, id, Rc::new(|_| "Save Customer.cs".into())));
+    let items = [MenuItem::Command(id), MenuItem::DisabledCommand(id)];
+
+    // Act
+    let state = context.read(|app| menu_rows_state(&items, app));
+
+    // Assert
+    let labels: Vec<Option<&Value>> = state.as_array().map_or_else(Vec::new, |rows| rows.iter().map(|row| row.get("label")).collect());
+    assert_eq!(labels, [Some(&json!("Save Customer.cs")), Some(&json!("Save Customer.cs"))], "rows: {state}");
+}

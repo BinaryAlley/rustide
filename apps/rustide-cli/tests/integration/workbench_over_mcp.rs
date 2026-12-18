@@ -1,6 +1,6 @@
 //! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
-//! the completion list, answers the save prompt, and navigates backward through the navigation history, through MCP
-//! alone, against a real workbench.
+//! the completion list, answers the save prompt, navigates backward through the navigation history, and saves a changed
+//! file, through MCP alone, against a real workbench.
 
 use std::{fs, path::PathBuf, sync::Arc, thread};
 
@@ -384,4 +384,69 @@ fn serve_mcp_when_an_agent_opens_two_files_should_let_it_navigate_backward_and_r
     assert_eq!(history.get("canNavigateForward"), Some(&json!(true)));
     let (documents, _) = tool_result(navigating.get(3));
     assert_eq!(documents.get("active"), Some(&json!(first_path)), "documents: {documents}");
+}
+
+/// Returns the entry that runs `command` in `entries`, a list of toolbar buttons or menu rows.
+fn entry_of(entries: &Value, command: &str) -> Value {
+    entries.as_array().and_then(|all| all.iter().find(|entry| entry.get("command") == Some(&json!(command)))).cloned().unwrap_or_default()
+}
+
+/// Returns the label of the File menu's Save row in the menus state `menus`, and whether the row is enabled.
+fn save_row(menus: &Value) -> (Option<String>, Option<bool>) {
+    let row = entry_of(menus.pointer("/0/rows").unwrap_or(&Value::Null), "file.save");
+    (row.get("label").and_then(Value::as_str).map(str::to_owned), row.get("isEnabled").and_then(Value::as_bool))
+}
+
+/// Covers FILECMD-004, FILECMD-010, FILECMD-025, FILECMD-040 and FILECMD-041 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_changes_a_file_should_let_it_read_that_save_is_enabled_and_save_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let file = folder.path().join("Notes.txt");
+    fs::write(&file, "first line\n").expect("the file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let allowed = vec![folder.path().to_path_buf()];
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let session = |messages: &[Value]| {
+        let all: Vec<Value> = [initialize.clone(), initialized.clone()].into_iter().chain(messages.iter().cloned()).collect();
+        let responses = mcp_session(&context, &client, allowed.clone(), &all);
+        context.run_until_parked();
+        responses
+    };
+    let path = file.display().to_string();
+
+    // Act
+    let nothing_open = session(&[
+        tool_call(2, "command_file_save", &json!({})),
+        tool_call(3, "command_file_new-project", &json!({})),
+        tool_call(4, "state_shell_menus", &json!({})),
+    ]);
+    let opening = session(&[tool_call(5, "command_file_open-file", &json!({ "path": path }))]);
+    let changing = session(&[
+        tool_call(6, "command_editor_insert-text", &json!({ "text": "changed " })),
+        tool_call(7, "state_shell_toolbar", &json!({})),
+        tool_call(8, "state_shell_menus", &json!({})),
+    ]);
+    let saving = session(&[tool_call(9, "command_file_save", &json!({}))]);
+    let reading = session(&[tool_call(10, "state_shell_documents", &json!({}))]);
+
+    // Assert
+    assert!(tool_result(nothing_open.get(1)).1, "a disabled save must not look like it worked: {nothing_open:?}");
+    assert!(tool_result(nothing_open.get(2)).1, "New Project does nothing yet and says so: {nothing_open:?}");
+    assert_eq!(save_row(&tool_result(nothing_open.get(3)).0), (Some("Save Selected Items".to_owned()), Some(false)));
+    assert!(!tool_result(opening.get(1)).1 && !tool_result(changing.get(1)).1, "open and change: {opening:?} {changing:?}");
+    let (toolbar, _) = tool_result(changing.get(2));
+    let button = entry_of(&toolbar, "file.save");
+    assert_eq!(button.get("isEnabled"), Some(&json!(true)), "toolbar: {toolbar}");
+    assert_eq!(button.get("tooltip"), Some(&json!("Save Notes.txt (Ctrl+S)")), "toolbar: {toolbar}");
+    assert_eq!(save_row(&tool_result(changing.get(3)).0), (Some("Save Notes.txt".to_owned()), Some(true)));
+    assert!(!tool_result(saving.get(1)).1, "save: {saving:?}");
+    let (documents, _) = tool_result(reading.get(1));
+    assert_eq!(documents.pointer("/documents/0/isDirty"), Some(&json!(false)), "documents: {documents}");
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("changed first line\n"));
 }

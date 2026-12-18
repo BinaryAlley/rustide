@@ -23,6 +23,7 @@ use crate::{
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
+    tool_window_in_use::ToolWindowFocusWatch,
     vertical_label::{LabelTurn, VerticalLabel},
 };
 
@@ -93,6 +94,8 @@ pub struct DockArea {
     floating_windows: BTreeMap<GroupId, AnyWindowHandle>,
     /// The floating groups whose windows are being opened.
     opening: BTreeSet<GroupId>,
+    /// Records which tool window gets the focus in the main window.
+    focus_watch: ToolWindowFocusWatch,
     /// The subscriptions that keep the area up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -108,7 +111,8 @@ impl DockArea {
     pub fn new(docking: Entity<DockingService>, documents: Entity<DocumentWell>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let document_well = context.new(|well_context| DocumentWellView::new(documents, window, well_context));
         let subscriptions = vec![
-            context.observe(&docking, |this, _, context| {
+            context.observe_in(&docking, window, |this, docking, window, context| {
+                this.focus_watch.watch(&docking, window, context);
                 this.sync_floating_windows(context);
                 context.notify();
             }),
@@ -117,6 +121,8 @@ impl DockArea {
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
             }),
         ];
+        let mut focus_watch = ToolWindowFocusWatch::default();
+        focus_watch.watch(&docking, window, context);
         Self {
             docking,
             document_well,
@@ -125,6 +131,7 @@ impl DockArea {
             position_menu: None,
             floating_windows: BTreeMap::new(),
             opening: BTreeSet::new(),
+            focus_watch,
             _subscriptions: subscriptions,
         }
     }

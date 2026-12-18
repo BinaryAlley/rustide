@@ -1,14 +1,17 @@
 //! The [`DockingService`] type: the tool windows features registered, and where each one is.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use gpui::{Context, EventEmitter};
 use serde_json::{Value, json};
 
-use crate::{DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, ToolWindowEntry, ToolWindowId, ToolWindowNavigation};
+use crate::{
+    DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    ToolWindowSaving, tool_window_in_use::ToolWindowInUse,
+};
 
 /// A tool window a feature registered, with the edge it docks to when first shown.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RegisteredToolWindow {
     /// The title and content.
     pub entry: ToolWindowEntry,
@@ -16,6 +19,11 @@ pub struct RegisteredToolWindow {
     pub default_side: DockSide,
     /// How it takes part in the navigation history, or `None` when it does not (NAVHIST-024).
     pub navigation: Option<ToolWindowNavigation>,
+    /// How what is selected in it is saved, or `None` when Save Selected Items stays with the active document while the
+    /// user works in it (FILECMD-020).
+    pub saving: Option<ToolWindowSaving>,
+    /// Says whether what is selected in it could ever be saved, or `None` when every item could (FILECMD-025).
+    pub savable_check: Option<SavableCheck>,
 }
 
 impl RegisteredToolWindow {
@@ -25,6 +33,34 @@ impl RegisteredToolWindow {
     pub fn with_navigation(mut self, navigation: ToolWindowNavigation) -> Self {
         self.navigation = Some(navigation);
         self
+    }
+
+    /// Returns the registration with Save Selected Items applying to what is selected in the tool window, as `saving`
+    /// says, while the user works in it (FILECMD-020).
+    #[must_use]
+    pub fn with_saving(mut self, saving: ToolWindowSaving) -> Self {
+        self.saving = Some(saving);
+        self
+    }
+
+    /// Returns the registration with `check` saying whether what is selected in the tool window could ever be saved, so
+    /// that Save Selected Items does not name an item that could not, such as a folder (FILECMD-025).
+    #[must_use]
+    pub fn with_savable_check(mut self, check: SavableCheck) -> Self {
+        self.savable_check = Some(check);
+        self
+    }
+}
+
+impl fmt::Debug for RegisteredToolWindow {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RegisteredToolWindow")
+            .field("entry", &self.entry)
+            .field("default_side", &self.default_side)
+            .field("navigation", &self.navigation)
+            .field("saving", &self.saving)
+            .finish_non_exhaustive()
     }
 }
 
@@ -110,7 +146,7 @@ impl DockingService {
         self.layout.show(id, side);
         self.slid_out = self.layout.is_auto_hidden(id).then_some(id);
         self.active = Some(id);
-        context.emit(DockingEvent::FocusRequested(id));
+        Self::request_focus(id, context);
         context.notify();
         Ok(())
     }
@@ -146,6 +182,7 @@ impl DockingService {
         if self.active == Some(id) {
             self.active = None;
         }
+        ToolWindowInUse::leave_tool_window(context, id);
         context.notify();
         Ok(())
     }
@@ -158,6 +195,9 @@ impl DockingService {
     pub fn toggle_auto_hide(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         self.layout.toggle_auto_hide(id)?;
         self.slid_out = None;
+        if self.layout.is_auto_hidden(id) {
+            ToolWindowInUse::leave_tool_window(context, id);
+        }
         context.notify();
         Ok(())
     }
@@ -172,7 +212,7 @@ impl DockingService {
         self.layout.dock(id, target)?;
         self.slid_out = None;
         self.active = Some(id);
-        context.emit(DockingEvent::FocusRequested(id));
+        Self::request_focus(id, context);
         context.notify();
         Ok(())
     }
@@ -198,7 +238,7 @@ impl DockingService {
     pub fn dock_back(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let side = self.registered(id)?.default_side;
         self.layout.dock_back(id, side)?;
-        context.emit(DockingEvent::FocusRequested(id));
+        Self::request_focus(id, context);
         context.notify();
         Ok(())
     }
@@ -259,6 +299,12 @@ impl DockingService {
             "active": self.active.map(ToolWindowId::as_str),
             "slidOut": self.slid_out.map(ToolWindowId::as_str),
         })
+    }
+
+    /// Asks for the focus to move to the tool window `id`; the user works in it from now on, with or without a window.
+    fn request_focus(id: ToolWindowId, context: &mut Context<'_, Self>) {
+        ToolWindowInUse::enter(context, id);
+        context.emit(DockingEvent::FocusRequested(id));
     }
 
     /// Returns the registered tool window `id`, or an error.

@@ -1,7 +1,7 @@
 //! Building a project's part of the [`SolutionTree`] from its MSBuild evaluation.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::{Component, Path, PathBuf},
 };
 
@@ -15,11 +15,7 @@ const WEB_ROOT_FOLDER: &str = "wwwroot";
 /// Adds the contents of the project at `project_path` under its node `project_node`: the Dependencies node, the
 /// properties folder, the web root folder, then the other folders and the files.
 pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project_path: &Path, project: &EvaluatedProject) {
-    let project_folder = project_path.parent().unwrap_or_else(|| Path::new(""));
-    let mut root = FolderContents::default();
-    for item in &project.items {
-        root.add_item(project_folder, item);
-    }
+    let mut root = FolderContents::of_project(project_path, project);
     if project.is_sdk_style {
         add_dependencies(tree, project_node, project_key, project);
     }
@@ -36,6 +32,17 @@ pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId
         add_folder_contents(tree, node, &project_key.child(&name), &contents);
     }
     add_folder_contents(tree, project_node, project_key, &root);
+}
+
+/// Returns the normalized paths of the files that [`add_project_contents`] adds a node for.
+pub(crate) fn project_files(project_path: &Path, project: &EvaluatedProject) -> HashSet<PathBuf> {
+    let mut files = HashSet::new();
+    let mut pending = vec![FolderContents::of_project(project_path, project)];
+    while let Some(folder) = pending.pop() {
+        files.extend(folder.files.into_iter().map(|file| file.path));
+        pending.extend(folder.folders.into_values().map(|(_, _, contents)| contents));
+    }
+    files
 }
 
 /// Adds the Dependencies node and its non-empty groups.
@@ -123,10 +130,20 @@ struct ProjectFile {
 }
 
 impl FolderContents {
+    /// Returns the folders and files at the top of the project at `project_path`, as its items place them.
+    fn of_project(project_path: &Path, project: &EvaluatedProject) -> Self {
+        let project_folder = project_path.parent().unwrap_or_else(|| Path::new(""));
+        let mut root = Self::default();
+        for item in &project.items {
+            root.add_item(project_folder, item);
+        }
+        root
+    }
+
     /// Places `item` where it shows in the project: at its `Link` path, or at its path relative to `project_folder`, or
     /// at the top by its file name when it lies outside the project folder.
     fn add_item(&mut self, project_folder: &Path, item: &ProjectItem) {
-        let path = normalize(Path::new(&item.path));
+        let path = normalize_path(Path::new(&item.path));
         let shown_path = item.link.as_ref().map_or_else(
             || path.strip_prefix(project_folder).map_or_else(|_| PathBuf::from(path.file_name().unwrap_or_default()), Path::to_path_buf),
             PathBuf::from,
@@ -161,8 +178,8 @@ impl FolderContents {
 }
 
 /// Returns `path` with `.` segments removed and each `..` segment applied to the segment before it, without touching
-/// the disk.
-fn normalize(path: &Path) -> PathBuf {
+/// the disk, so that two ways to write the path of a file compare equal.
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

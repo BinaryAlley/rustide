@@ -258,3 +258,24 @@ fn render_when_the_title_is_right_clicked_should_open_the_window_position_menu()
     assert_ne!(focused_before, focused_after, "DOCK-022: the menu opens and takes the focus");
     assert!(focused_after.is_some());
 }
+
+/// Covers FILECMD-020 and NAVHIST-024: a press on a tool window's title bar focuses its content, so the keyboard works where
+/// the user just clicked.
+#[test]
+fn render_when_a_title_bar_is_pressed_should_focus_the_tool_window() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    let (docking, window, layout) = dock_area(&mut context, docking);
+    let is_focused = |measured: &mut VisualTestContext| {
+        measured.update(|drawn, app| docking.read(app).tool_window(EXPLORER).is_some_and(|registered| registered.entry.focus_handle().is_focused(drawn)))
+    };
+    let is_focused_before = is_focused(window);
+
+    // Act
+    window.simulate_click(point(px(layout.explorer_left + 40.0), px(8.0)), Modifiers::none());
+
+    // Assert
+    assert!(!is_focused_before);
+    assert!(is_focused(window));
+}

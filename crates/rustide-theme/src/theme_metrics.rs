@@ -204,6 +204,10 @@ pub struct ThemeMetrics {
     pub toolbar_drop_down_width: LogicalPixels,
     /// The space between the main toolbar's grip and its first button (MAINWIN-039).
     pub toolbar_grip_gap: LogicalPixels,
+    /// The space between a separator of the main toolbar and the group after it (FILECMD-001).
+    pub toolbar_group_gap: LogicalPixels,
+    /// The space between a toolbar button and its tooltip below it (MAINWIN-042).
+    pub tooltip_gap: LogicalPixels,
     /// The height of a tooltip, border included (MAINWIN-042).
     pub tooltip_height: LogicalPixels,
     /// The space between a tooltip's inner left and right edges and its text (MAINWIN-042).

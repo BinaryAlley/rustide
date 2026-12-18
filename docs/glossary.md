@@ -89,3 +89,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   lines or more at once.
 - **Enablement**: whether a registered command can run right now (`CommandEnablement`); a disabled command draws
   disabled and does nothing when its shortcut is pressed.
+- **Command label**: what a command is called right now (`CommandLabel`); menus and tooltips ask for it when they are
+  drawn, because some commands are named after what they apply to, such as "Save Customer.cs".
+- **Tool window in use**: the tool window the user works in, the one that last took the keyboard focus, or none while
+  they work in a document (`ToolWindowInUse`).
+- **Selected items**: what is selected in the tool window in use, as far as Save Selected Items names it
+  (`SelectedItems`). A tool window whose items stand for files says which ones (`ToolWindowSaving`).

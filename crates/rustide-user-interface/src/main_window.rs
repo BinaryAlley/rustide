@@ -1,20 +1,21 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
-use std::{mem, rc::Rc};
+use std::mem;
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, px,
-    size,
+    AnyElement, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection,
+    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, div, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CommandDispatcher, DockArea, DockingService, DocumentWell, DotGripOrientation,
-    MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NavigationService, RunCommandAction,
-    SolutionService, StatusMessage, ToolbarButtonBounds, ToolbarItem, dot_grip, icon, main_menus, main_toolbar, save_prompt_dialog::SavePromptDialog,
-    shell_commands::EXIT, to_color,
+    ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CommandDispatcher, DockArea, DockingService,
+    DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST,
+    NavigationService, RunCommandAction, SolutionService, StatusMessage, ToolbarItem, dot_grip, icon, main_menus, main_toolbar,
+    new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService, shell_commands::EXIT, to_color,
+    tool_window_in_use::ToolWindowInUse, toolbar_list::ToolbarList, toolbar_separator,
 };
 
 /// The window title when no solution is open.
@@ -60,12 +61,10 @@ pub struct MainWindow {
     documents: Entity<DocumentWell>,
     /// The window of the save prompt.
     save_prompt_window: SavePromptWindow,
-    /// The navigation history, whose buttons the toolbar row shows; `None` when the shell's commands are not registered.
-    navigation: Option<Entity<NavigationService>>,
-    /// The open history list and the subscription to its events (NAVHIST-010).
-    history_list: Option<(Entity<MenuPopup>, Subscription)>,
-    /// Where Navigate Backward's button was drawn in the last frame, for the history list to hang from.
-    history_button: ToolbarButtonBounds,
+    /// The history list under Navigate Backward (NAVHIST-010).
+    history_list: ToolbarList,
+    /// The list under New Project (FILECMD-011).
+    new_project_list: ToolbarList,
     /// The main window's own focus, for when no tool window holds it.
     focus_handle: FocusHandle,
     /// The subscriptions that keep the window up to date.
@@ -90,7 +89,7 @@ impl MainWindow {
             let outcome = CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app);
             outcome == CommandOutcome::Completed && closing_documents.read(close_app).save_prompt().is_none()
         });
-        let navigation = NavigationService::global(context);
+        let focus_handle = context.focus_handle();
         let mut subscriptions = vec![
             context.observe_in(&solution, window, |_, solution, window, context| {
                 let title = solution
@@ -102,12 +101,20 @@ impl MainWindow {
             }),
             context.observe_global_in::<StatusMessage>(window, |_, _, context| context.notify()),
             context.observe_in(&documents, window, |this, _, window, context| this.sync_save_prompt_window(window, context)),
+            context.observe_global_in::<NewProjectList>(window, |this, window, context| {
+                this.sync_new_project_list(window, context);
+                context.notify();
+            }),
+            context.on_focus(&focus_handle, window, |_, _, context| ToolWindowInUse::leave(context)),
         ];
-        if let Some(navigation) = &navigation {
-            subscriptions.push(context.observe_in(navigation, window, |this, _, window, context| {
-                this.sync_history_list(window, context);
+        if let Some(navigation) = NavigationService::global(context) {
+            subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
+                this.sync_history_list(&navigation, window, context);
                 context.notify();
             }));
+        }
+        if let Some(saving) = SaveService::global(context) {
+            subscriptions.push(context.observe(&saving, |_, _, context| context.notify()));
         }
         window.set_window_title(PRODUCT_NAME);
         Self {
@@ -116,25 +123,21 @@ impl MainWindow {
             solution,
             documents,
             save_prompt_window: SavePromptWindow::Closed,
-            navigation,
-            history_list: None,
-            history_button: Rc::default(),
-            focus_handle: context.focus_handle(),
+            history_list: ToolbarList::default(),
+            new_project_list: ToolbarList::default(),
+            focus_handle,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Opens the history list's popup under Navigate Backward when the navigation service says the list is open, and
-    /// closes it when it says it is closed (NAVHIST-010, NAVHIST-013). The rows are read when the list opens
-    /// (NAVHIST-042). A list closed without a choice gives the focus back to what held it.
-    fn sync_history_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some(navigation) = self.navigation.clone() else { return };
+    /// Opens the history list's popup under Navigate Backward when `navigation` says the list is open, and closes it when
+    /// it says it is closed (NAVHIST-010, NAVHIST-013). The rows are read when the list opens (NAVHIST-042).
+    fn sync_history_list(&mut self, navigation: &Entity<NavigationService>, window: &mut Window, context: &mut Context<'_, Self>) {
         let is_open = navigation.read(context).is_list_open();
-        if is_open && self.history_list.is_none() {
-            let origin = self.history_button.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));
+        self.history_list.sync(is_open, CLOSE_NAVIGATION_HISTORY_LIST, window, context, |origin, popup_window, popup_context| {
             let choices: Vec<MenuChoice> = navigation
-                .read(context)
-                .rows(context)
+                .read(popup_context)
+                .rows(popup_context)
                 .into_iter()
                 .enumerate()
                 .map(|(row, navigation_row)| MenuChoice {
@@ -144,32 +147,37 @@ impl MainWindow {
                     arguments: CommandArguments::default().with("row", row.to_string()),
                 })
                 .collect();
-            let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context));
-            let subscription = context.subscribe_in(&popup, window, |_, _, event: &MenuPopupEvent, _, context| match event {
-                MenuPopupEvent::Dismissed => run_command(CLOSE_NAVIGATION_HISTORY_LIST, context),
-            });
-            self.history_list = Some((popup, subscription));
-        } else if !is_open && let Some((popup, _)) = self.history_list.take() {
-            let focus = popup.read(context).focus().clone();
-            if focus.handle().is_focused(window) {
-                focus.give_back(window, context);
-            }
-        }
+            MenuPopup::with_choices(choices, origin, popup_window, popup_context)
+        });
     }
 
-    /// Returns the toolbar row: the grip, then the main toolbar's buttons, the button whose list is open drawn open
-    /// (MAINWIN-012, MAINWIN-039 to MAINWIN-043).
+    /// Opens the popup of the New Project list under its button when the list is open, and closes it when it is closed
+    /// (FILECMD-011).
+    fn sync_new_project_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let is_open = NewProjectList::is_open(context);
+        self.new_project_list.sync(is_open, CLOSE_NEW_PROJECT_LIST, window, context, |origin, popup_window, popup_context| {
+            MenuPopup::new(NewProjectList::rows(), origin, popup_window, popup_context)
+        });
+    }
+
+    /// Returns the toolbar row: the grip, then the main toolbar's buttons, those with a list recording where the list hangs
+    /// from (MAINWIN-012, MAINWIN-039 to MAINWIN-044). A press on the row leaves the focus where it is, so a button acts on
+    /// what the user is working in (FILECMD-005).
     fn render_toolbar_row(&self, theme: &Theme, context: &Context<'_, Self>) -> impl IntoElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let is_list_open = self.navigation.as_ref().is_some_and(|navigation| navigation.read(context).is_list_open());
-        let items = main_toolbar().into_iter().map(|item| match item {
-            ToolbarItem::Button(button) if button.drop_down_command() == Some(NAVIGATION_HISTORY_LIST) => {
-                ToolbarItem::Button(button.drop_down_open(is_list_open).recording_bounds(Rc::clone(&self.history_button)))
+        let items = main_toolbar(context).into_iter().map(|item| -> AnyElement {
+            match item {
+                ToolbarItem::Button(button) => match button.drop_down_command() {
+                    Some(NAVIGATION_HISTORY_LIST) => button.recording_bounds(self.history_list.button()).into_any_element(),
+                    Some(NEW_PROJECT_LIST) => button.recording_bounds(self.new_project_list.button()).into_any_element(),
+                    Some(_) | None => button.into_any_element(),
+                },
+                ToolbarItem::Separator => toolbar_separator(context).mr(px(metrics.toolbar_group_gap.get())).into_any_element(),
             }
-            ToolbarItem::Button(_) | ToolbarItem::Separator => item,
         });
         div()
+            .on_any_mouse_down(|_, row_window, _| row_window.prevent_default())
             .flex()
             .flex_row()
             .items_center()
@@ -322,6 +330,7 @@ impl Render for MainWindow {
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
             .child(status_bar)
-            .children(self.history_list.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.history_list.popup())
+            .children(self.new_project_list.popup())
     }
 }

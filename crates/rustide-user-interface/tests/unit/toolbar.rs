@@ -8,16 +8,20 @@ use serde_json::json;
 
 use crate::{CommandDispatcher, CommandHandler, ToolbarButton, ToolbarItem, toolbar_state};
 
+/// Covers FILECMD-041 and NOTDONE-006.
 #[test]
-fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_button_is_implemented() {
+fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_button_is_implemented_and_enabled() {
     // Arrange
     let context = TestAppContext::single();
     let implemented = CommandId::new("test.implemented");
     let not_implemented = CommandId::new("test.not-implemented");
+    let disabled = CommandId::new("test.disabled");
     context
         .update(|app| {
             let handler: CommandHandler = Rc::new(|_, _| Ok(()));
-            CommandDispatcher::register(app, Command::new(implemented, "Implemented"), Some(handler))?;
+            CommandDispatcher::register(app, Command::new(implemented, "Implemented"), Some(Rc::clone(&handler)))?;
+            CommandDispatcher::register(app, Command::new(disabled, "Disabled"), Some(handler))?;
+            CommandDispatcher::set_enablement(app, disabled, Rc::new(|_| false));
             CommandDispatcher::register(app, Command::new(not_implemented, "Not Implemented").not_implemented(), None)
         })
         .expect("the ids are new");
@@ -25,6 +29,7 @@ fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_
         ToolbarItem::Button(ToolbarButton::new(implemented, "collapse-all", "Collapse All")),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(not_implemented, "wrench", "Properties").with_drop_down()),
+        ToolbarItem::Button(ToolbarButton::new(disabled, "collapse-all", "Forward")),
     ];
 
     // Act
@@ -34,9 +39,10 @@ fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_
     assert_eq!(
         state,
         json!([
-            { "kind": "button", "command": "test.implemented", "tooltip": "Collapse All", "isImplemented": true },
+            { "kind": "button", "command": "test.implemented", "tooltip": "Collapse All", "isImplemented": true, "isEnabled": true },
             { "kind": "separator" },
-            { "kind": "button", "command": "test.not-implemented", "tooltip": "Properties", "isImplemented": false },
+            { "kind": "button", "command": "test.not-implemented", "tooltip": "Properties", "isImplemented": false, "isEnabled": true },
+            { "kind": "button", "command": "test.disabled", "tooltip": "Forward", "isImplemented": true, "isEnabled": false },
         ])
     );
 }

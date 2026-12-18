@@ -1,0 +1,174 @@
+//! The [`SaveService`] type: what Save Selected Items and Save All apply to right now (specs/shell/file-commands.md).
+
+use std::{collections::BTreeMap, fmt, rc::Rc};
+
+use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+
+use crate::{
+    DocumentEntry, DocumentWell, RegisteredToolWindow, SavableCheck, SelectedItems, SolutionService, ToolWindowId, ToolWindowSaving,
+    tool_window_in_use::ToolWindowInUse,
+};
+
+/// The main window's save service, which registering a tool window finds.
+struct MainSaving(Entity<SaveService>);
+
+impl Global for MainSaving {}
+
+/// What the save commands apply to: the selection of the tool window in use when its items can be saved, otherwise the
+/// active document (FILECMD-020).
+///
+/// Its observers are told when the label or the enablement of a save command changes, not on every edit, so that the main
+/// window draws its toolbar again exactly then (FILECMD-037).
+#[derive(Debug)]
+pub(crate) struct SaveService {
+    /// The open documents.
+    documents: Entity<DocumentWell>,
+    /// The open solution, which is enough for Save All to be enabled (FILECMD-031).
+    solution: Entity<SolutionService>,
+    /// The tool windows whose selected items can be saved, by identifier.
+    tool_windows: BTreeMap<ToolWindowId, SavingToolWindow>,
+    /// What the observers were last told.
+    shown: ShownSaving,
+    /// Follow the documents, the solution and the tool window in use.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SaveService {
+    /// The label of Save Selected Items while it names no item (FILECMD-025).
+    pub(crate) const LABEL: &str = "Save Selected Items";
+
+    /// Returns the main window's save service, or `None` before the shell's commands are registered.
+    pub(crate) fn global(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainSaving>().map(|main| main.0.clone())
+    }
+
+    /// Creates the service over `documents` and `solution`, and makes it the one tool windows register with.
+    pub(crate) fn create(app: &mut App, documents: &Entity<DocumentWell>, solution: &Entity<SolutionService>) -> Entity<Self> {
+        let service = app.new(|context: &mut Context<'_, Self>| {
+            let subscriptions = vec![
+                context.observe(documents, |this, _, context| this.refresh(context)),
+                context.observe(solution, |this, _, context| this.refresh(context)),
+                context.observe_global::<ToolWindowInUse>(Self::refresh),
+            ];
+            let mut created = Self {
+                documents: documents.clone(),
+                solution: solution.clone(),
+                tool_windows: BTreeMap::new(),
+                shown: ShownSaving::default(),
+                _subscriptions: subscriptions,
+            };
+            created.shown = created.current(context);
+            created
+        });
+        app.set_global(MainSaving(service.clone()));
+        service
+    }
+
+    /// Makes Save Selected Items apply to the selection of the tool window `id` while it is in use, when `registered` says
+    /// how that is saved.
+    pub(crate) fn add_tool_window(app: &mut App, id: ToolWindowId, registered: &RegisteredToolWindow) {
+        let (Some(service), Some(saving)) = (Self::global(app), registered.saving.clone()) else { return };
+        let observing = service.downgrade();
+        let selection_changed = Rc::new(move |changed_app: &mut App| {
+            if observing.update(changed_app, Self::refresh).is_err() {
+                tracing::debug!("a tool window's selection changed after the save service was gone");
+            }
+        });
+        let subscription = registered.entry.observe(app, selection_changed);
+        let added = SavingToolWindow { saving, savable_check: registered.savable_check.clone(), _subscription: subscription };
+        service.update(app, |this, _| this.tool_windows.insert(id, added));
+    }
+
+    /// Returns the label of Save Selected Items: "Save " and the name of the one item it applies to, or the label that
+    /// names none (FILECMD-025).
+    pub(crate) fn label(&self, app: &App) -> SharedString {
+        let name = match self.tool_window_in_use(app) {
+            None => self.documents.read(app).active().map(|entry| entry.title(app)),
+            Some(tool_window) if tool_window.savable_check.as_ref().is_some_and(|can_be_saved| !can_be_saved(app)) => None,
+            Some(tool_window) => match (tool_window.saving.selected_items)(app) {
+                SelectedItems::One { name } => Some(name),
+                SelectedItems::Nothing | SelectedItems::Several => None,
+            },
+        };
+        name.map_or_else(|| Self::LABEL.into(), |name| format!("Save {name}").into())
+    }
+
+    /// Returns whether Save Selected Items is enabled (FILECMD-023): there is an active document, changed or not, or the
+    /// selection of the tool window in use stands for a changed one.
+    pub(crate) fn can_save(&self, app: &App) -> bool {
+        let well = self.documents.read(app);
+        self.tool_window_in_use(app).map_or_else(
+            || well.active().is_some(),
+            |tool_window| well.documents().into_iter().any(|entry| entry.is_dirty(app) && (tool_window.saving.saves_file)(entry.path(), app)),
+        )
+    }
+
+    /// Returns whether Save All is enabled: a solution or a document is open (FILECMD-031).
+    pub(crate) fn can_save_all(&self, app: &App) -> bool {
+        self.documents.read(app).active().is_some() || self.solution.read(app).session().is_some()
+    }
+
+    /// Returns the documents Save Selected Items writes: the changed ones among those it applies to (FILECMD-021,
+    /// FILECMD-022, FILECMD-024).
+    pub(crate) fn documents_to_save(&self, app: &App) -> Vec<DocumentEntry> {
+        match self.tool_window_in_use(app) {
+            None => self.documents.read(app).active().filter(|entry| entry.is_dirty(app)).cloned().into_iter().collect(),
+            Some(tool_window) => self.all_documents_to_save(app).into_iter().filter(|entry| (tool_window.saving.saves_file)(entry.path(), app)).collect(),
+        }
+    }
+
+    /// Returns the documents Save All writes: every changed one (FILECMD-030).
+    pub(crate) fn all_documents_to_save(&self, app: &App) -> Vec<DocumentEntry> {
+        self.documents.read(app).documents().into_iter().filter(|entry| entry.is_dirty(app)).cloned().collect()
+    }
+
+    /// Returns the tool window in use when its selected items can be saved.
+    fn tool_window_in_use(&self, app: &App) -> Option<&SavingToolWindow> {
+        ToolWindowInUse::current(app).and_then(|id| self.tool_windows.get(&id))
+    }
+
+    /// Returns what the toolbar shows of the save commands now.
+    fn current(&self, app: &App) -> ShownSaving {
+        ShownSaving { label: self.label(app), can_save: self.can_save(app), can_save_all: self.can_save_all(app) }
+    }
+
+    /// Tells the observers when what the toolbar shows of the save commands changed.
+    fn refresh(&mut self, context: &mut Context<'_, Self>) {
+        let current = self.current(context);
+        if current != self.shown {
+            self.shown = current;
+            context.notify();
+        }
+    }
+}
+
+/// A tool window whose selected items can be saved.
+struct SavingToolWindow {
+    /// What is selected in it, and the files that stands for.
+    saving: ToolWindowSaving,
+    /// Whether what is selected could ever be saved; `None` when every item could.
+    savable_check: Option<SavableCheck>,
+    /// Follows its selection.
+    _subscription: Subscription,
+}
+
+impl fmt::Debug for SavingToolWindow {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("SavingToolWindow").field("saving", &self.saving).finish_non_exhaustive()
+    }
+}
+
+/// What the toolbar shows of the save commands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct ShownSaving {
+    /// The label of Save Selected Items.
+    label: SharedString,
+    /// Whether Save Selected Items is enabled.
+    can_save: bool,
+    /// Whether Save All is enabled.
+    can_save_all: bool,
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/save_service.rs"]
+mod tests;

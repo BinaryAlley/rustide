@@ -1,9 +1,14 @@
 //! The [`ToolWindowEntry`] type.
 
-use gpui::{AnyView, App, Entity, FocusHandle, Focusable, Render, SharedString};
+use std::{fmt, rc::Rc};
+
+use gpui::{AnyView, App, Entity, FocusHandle, Focusable, Render, SharedString, Subscription};
+
+/// Calls the given function each time a tool window's view notifies, for as long as the subscription is kept.
+type ToolWindowObserver = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 
 /// A tool window a feature contributes: its title and its content view. The shell draws the frame around it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ToolWindowEntry {
     /// The title shown in the frame's title bar.
     title: SharedString,
@@ -11,12 +16,26 @@ pub struct ToolWindowEntry {
     view: AnyView,
     /// The content's focus handle; the window is active while it holds the focus.
     focus_handle: FocusHandle,
+    /// Watches the view for changes.
+    observe: ToolWindowObserver,
+}
+
+impl fmt::Debug for ToolWindowEntry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ToolWindowEntry").field("title", &self.title).finish_non_exhaustive()
+    }
 }
 
 impl ToolWindowEntry {
     /// Creates an entry titled `title` showing `view`.
     pub fn new<V: Render + Focusable>(title: impl Into<SharedString>, view: &Entity<V>, app: &App) -> Self {
-        Self { title: title.into(), view: view.clone().into(), focus_handle: view.read(app).focus_handle(app) }
+        let observed_view = view.clone();
+        Self {
+            title: title.into(),
+            view: view.clone().into(),
+            focus_handle: view.read(app).focus_handle(app),
+            observe: Rc::new(move |observer_app, callback| observer_app.observe(&observed_view, move |_, changed_app| callback(changed_app))),
+        }
     }
 
     /// Returns the title.
@@ -32,5 +51,10 @@ impl ToolWindowEntry {
     /// Returns the content's focus handle.
     pub const fn focus_handle(&self) -> &FocusHandle {
         &self.focus_handle
+    }
+
+    /// Calls `callback` each time the content view notifies, while the returned subscription is kept.
+    pub(crate) fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Subscription {
+        (self.observe)(app, callback)
     }
 }

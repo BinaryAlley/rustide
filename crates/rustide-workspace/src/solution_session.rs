@@ -1,14 +1,16 @@
 //! The [`SolutionSession`] type.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome};
 
 use crate::{
-    FileKind, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree, project_tree_builder::add_project_contents,
+    FileKind, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
+    project_tree_builder::{add_project_contents, normalize_path, project_files},
+    solution_tree::SharedFiles,
 };
 
 /// An open solution and what is known so far about each of its projects.
@@ -18,6 +20,10 @@ pub struct SolutionSession {
     solution: SolutionFile,
     /// The state of each project, by the project file's path.
     project_states: HashMap<PathBuf, ProjectState>,
+    /// The files the solution file itself names, for every tree to share.
+    solution_files: SharedFiles,
+    /// The files of each loaded project, by the project file's path, collected once when the project is evaluated.
+    project_files: HashMap<PathBuf, SharedFiles>,
     /// The version the next tree gets. It grows with every change.
     version: u64,
 }
@@ -40,7 +46,10 @@ impl SolutionSession {
     /// Creates a session for `solution`, with every project loading.
     pub fn new(solution: SolutionFile) -> Self {
         let project_states = solution.project_paths().into_iter().map(|path| (path, ProjectState::Loading)).collect();
-        Self { solution, project_states, version: 1 }
+        let mut file_paths = vec![solution.path().to_path_buf()];
+        SolutionEntry::collect_file_paths(solution.entries(), &mut file_paths);
+        let solution_files = file_paths.iter().map(|path| normalize_path(path)).collect::<HashSet<_>>().into();
+        Self { solution, project_states, solution_files, project_files: HashMap::new(), version: 1 }
     }
 
     /// Returns the solution file.
@@ -60,8 +69,14 @@ impl SolutionSession {
             return false;
         };
         *state = match outcome {
-            ProjectEvaluationOutcome::Evaluated { project } => ProjectState::Loaded(Box::new(project)),
-            ProjectEvaluationOutcome::Failed { message } => ProjectState::Failed { message },
+            ProjectEvaluationOutcome::Evaluated { project } => {
+                self.project_files.insert(project_path.to_path_buf(), project_files(project_path, &project).into());
+                ProjectState::Loaded(Box::new(project))
+            }
+            ProjectEvaluationOutcome::Failed { message } => {
+                self.project_files.remove(project_path);
+                ProjectState::Failed { message }
+            }
         };
         self.version = self.version.saturating_add(1);
         true
@@ -84,6 +99,7 @@ impl SolutionSession {
         let root_key = NodeKey::new(self.solution.path().to_string_lossy().into_owned());
         let mut tree =
             SolutionTree::with_root(SolutionNode::new(root_key.clone(), NodeKind::Solution, text, Some(self.solution.path().to_path_buf())), self.version);
+        tree.set_solution_files(SharedFiles::clone(&self.solution_files));
         let root = tree.root();
         self.add_entries(&mut tree, root, &root_key, self.solution.entries());
         tree
@@ -127,6 +143,9 @@ impl SolutionSession {
                     Some(path.to_path_buf()),
                 );
                 add_project_contents(tree, node, &key, path, project);
+                if let Some(files) = self.project_files.get(path) {
+                    tree.set_project_files(node, SharedFiles::clone(files));
+                }
             }
             Some(ProjectState::Failed { .. }) => {
                 tree.add_child(parent, key, NodeKind::FailedProject, format!("{name} (failed to load)"), Some(path.to_path_buf()));

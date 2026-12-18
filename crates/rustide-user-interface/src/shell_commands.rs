@@ -2,12 +2,15 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui::{App, Entity, PathPromptOptions};
+use gpui::{App, Entity, PathPromptOptions, SharedString};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, SolutionService, StatusMessage,
-    ToolbarButton, ToolbarItem, TopLevelMenu, document_commands::register_document_commands, navigation_commands::register_navigation_commands,
+    CommandDispatcher, CommandHandler, DocumentWell, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT, NEW_PROJECT_LIST,
+    NavigationService, OPEN_FILE, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem, TopLevelMenu,
+    document_commands::register_document_commands,
+    navigation_commands::register_navigation_commands,
+    new_project_commands::{NewProjectList, register_new_project_commands},
     save_prompt_commands::exit_or_prompt,
 };
 
@@ -80,7 +83,8 @@ const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
 pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
-    register_document_commands(app, documents)?;
+    register_new_project_commands(app)?;
+    register_document_commands(app, documents, solution)?;
     register_navigation_commands(app, documents)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -140,7 +144,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
     let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
     let submenu = |label: &'static str, items: Vec<MenuItem>| MenuItem::Submenu { label, items };
     let file = vec![
-        submenu("New", Vec::new()),
+        submenu("New", vec![MenuItem::Command(NEW_PROJECT)]),
         submenu(
             "Open",
             vec![
@@ -149,7 +153,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
                 command("file.open-workspace"),
                 command("file.open-web-site"),
                 MenuItem::Separator,
-                command("file.open-file"),
+                MenuItem::Command(OPEN_FILE),
             ],
         ),
         command("file.clone-repository"),
@@ -160,9 +164,9 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         command("file.close"),
         MenuItem::Command(CLOSE_SOLUTION),
         MenuItem::Separator,
-        MenuItem::DisabledCommand(CommandId::new("file.save")),
+        MenuItem::Command(SAVE),
         MenuItem::DisabledCommand(CommandId::new("file.save-as")),
-        command("file.save-all"),
+        MenuItem::Command(SAVE_ALL),
         MenuItem::Separator,
         command("file.page-setup"),
         command("file.print"),
@@ -187,14 +191,17 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
     menus
 }
 
-/// Returns the main window's toolbar row, left to right (MAINWIN-013): only its first group so far, Navigate Backward
-/// with its history list and Navigate Forward (NAVHIST-001, NAVHIST-006).
-pub fn main_toolbar() -> Vec<ToolbarItem> {
+/// Returns the main window's toolbar row as it is now, left to right (MAINWIN-013): its first two groups so far, Navigate
+/// Backward with its history list and Navigate Forward (NAVHIST-001, NAVHIST-006), then the file commands (FILECMD-001 to
+/// FILECMD-004).
+pub fn main_toolbar(app: &App) -> Vec<ToolbarItem> {
+    let is_history_list_open = NavigationService::global(app).is_some_and(|navigation| navigation.read(app).is_list_open());
     vec![
         ToolbarItem::Button(
             ToolbarButton::new(NAVIGATE_BACKWARD, "navigate-backward", "Navigate Backward (Ctrl+-)")
                 .with_disabled_icon("navigate-backward-disabled")
                 .with_drop_down_command(NAVIGATION_HISTORY_LIST)
+                .drop_down_open(is_history_list_open)
                 .with_row_height(),
         ),
         ToolbarItem::Button(
@@ -203,7 +210,27 @@ pub fn main_toolbar() -> Vec<ToolbarItem> {
                 .with_row_height(),
         ),
         ToolbarItem::Separator,
+        ToolbarItem::Button(
+            ToolbarButton::new(NEW_PROJECT, "new-project", "New Project (Ctrl+Shift+N)")
+                .with_drop_down_menu(NEW_PROJECT_LIST, NewProjectList::rows())
+                .drop_down_open(NewProjectList::is_open(app))
+                .with_row_height(),
+        ),
+        ToolbarItem::Button(ToolbarButton::new(OPEN_FILE, "open-file", "Open File (Ctrl+O)").with_row_height()),
+        ToolbarItem::Button(ToolbarButton::new(SAVE, "save", command_tooltip(SAVE, app)).with_disabled_icon("save-disabled").with_row_height()),
+        ToolbarItem::Button(ToolbarButton::new(SAVE_ALL, "save-all", command_tooltip(SAVE_ALL, app)).with_disabled_icon("save-all-disabled").with_row_height()),
+        ToolbarItem::Separator,
     ]
+}
+
+/// Returns the tooltip of a toolbar button named like its menu row: the label the command `id` has now, and its shortcut in
+/// parentheses when it has one (MAINWIN-042, FILECMD-004).
+fn command_tooltip(id: CommandId, app: &App) -> SharedString {
+    let label = CommandDispatcher::label(app, id);
+    match CommandDispatcher::command(app, id).and_then(|command| command.shortcut) {
+        Some(shortcut) => format!("{label} ({shortcut})").into(),
+        None => label,
+    }
 }
 
 /// Returns the View menu (MENUBAR-024).

@@ -71,6 +71,7 @@ pub(crate) fn render_group_frame(
     let colors = &theme.colors;
     let is_active = entry.focus_handle().contains_focused(window, app);
     let active_docking = docking.clone();
+    let content_focus = entry.focus_handle().clone();
     let frame = div()
         .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
         .flex()
@@ -79,9 +80,14 @@ pub(crate) fn render_group_frame(
         .border_1()
         .border_color(to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border }))
         .bg(to_color(colors.tool_window_background))
-        .on_mouse_down(MouseButton::Left, move |_, _, mouse_app| {
-            active_docking.update(mouse_app, |docking_service, context| docking_service.set_active(shown, context));
+        .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
             NavigationService::record_tool_window_activation(mouse_app, shown);
+            active_docking.update(mouse_app, |docking_service, context| docking_service.set_active(shown, context));
+            // A press on the title bar or the tab strip, where nothing takes the focus itself, focuses the content.
+            if !mouse_window.default_prevented() {
+                mouse_window.focus(&content_focus, mouse_app);
+                mouse_window.prevent_default();
+            }
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window))
         .child(div().flex_1().min_h_0().child(entry.view().clone()))

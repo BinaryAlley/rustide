@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, fmt, rc::Rc};
 
-use gpui::{App, Global};
+use gpui::{App, Global, SharedString};
 use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandRegistry, MenuItem};
 
 use crate::StatusMessage;
@@ -13,6 +13,9 @@ pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), S
 
 /// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
 pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
+
+/// Returns a command's label as it is now, such as "Save Customer.cs" while that document is the active one.
+pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 
 /// Runs commands by identifier. Every menu row, toolbar button, key binding and automation request goes through it.
 ///
@@ -30,6 +33,10 @@ pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
 /// it is drawn and draws itself disabled while the answer is no: menu rows are dimmed and toolbar buttons show their
 /// disabled glyph and ignore the pointer. Running a disabled command, from a key or a mouse button, does nothing and
 /// shows no message; only the outcome, which automation returns, says that it did not run (AGENTS.md rule 30).
+///
+/// And it is the one place that says what a command is called. A command whose label names what it applies to, such as
+/// Save Selected Items (FILECMD-025), gets a computed label with [`CommandDispatcher::set_label`]. Every menu row and
+/// tooltip that names the command asks [`CommandDispatcher::label`] when it is drawn.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -38,6 +45,8 @@ pub struct CommandDispatcher {
     handlers: HashMap<CommandId, CommandHandler>,
     /// The enablement of each command that can only run in some states.
     enablements: HashMap<CommandId, CommandEnablement>,
+    /// The label of each command whose label is computed when it is drawn.
+    labels: HashMap<CommandId, CommandLabel>,
 }
 
 impl fmt::Debug for CommandDispatcher {
@@ -47,6 +56,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("registry", &self.registry)
             .field("handler_count", &self.handlers.len())
             .field("enablement_count", &self.enablements.len())
+            .field("label_count", &self.labels.len())
             .finish()
     }
 }
@@ -79,6 +89,20 @@ impl CommandDispatcher {
     pub fn is_enabled(app: &App, id: CommandId) -> bool {
         let enablement = app.try_global::<Self>().and_then(|dispatcher| dispatcher.enablements.get(&id).map(Rc::clone));
         enablement.is_none_or(|enablement| enablement(app))
+    }
+
+    /// Makes `label` say what the command `id` is called, instead of the label it was registered with; it replaces an
+    /// earlier computed label of the same command. It is asked each time a control that names the command is drawn, so it
+    /// answers from what is in memory.
+    pub fn set_label(app: &mut App, id: CommandId, label: CommandLabel) {
+        app.default_global::<Self>().labels.insert(id, label);
+    }
+
+    /// Returns what the command `id` is called right now: its computed label when it has one, otherwise the label it was
+    /// registered with, or its identifier when it is not registered.
+    pub fn label(app: &App, id: CommandId) -> SharedString {
+        let label = app.try_global::<Self>().and_then(|dispatcher| dispatcher.labels.get(&id).map(Rc::clone));
+        label.map_or_else(|| Self::command(app, id).map_or_else(|| id.as_str(), |command| command.label).into(), |label| label(app))
     }
 
     /// Returns the command `id`, or `None` when it is not registered.

@@ -20,7 +20,8 @@ pub struct TopLevelMenu {
     pub items: Vec<MenuItem>,
 }
 
-/// The menu strip with the drop-down that is open, if any.
+/// The menu strip with the drop-down that is open, if any. A press on it leaves the focus where it is until a drop-down
+/// opens, so that the drop-down gives the focus back to what the user was working in.
 pub struct MenuStrip {
     /// The top-level menus, left to right.
     menus: Vec<TopLevelMenu>,
@@ -75,7 +76,13 @@ impl Render for MenuStrip {
         let metrics = &theme.metrics;
         let padding = metrics.menu_item_padding.get();
         let open_index = self.open_menu.as_ref().map(|(index, ..)| *index);
-        let mut strip = div().flex().flex_row().items_center().h_full().pl(px(metrics.frame_margin.get()));
+        let mut strip = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h_full()
+            .pl(px(metrics.frame_margin.get()))
+            .on_any_mouse_down(|_, strip_window, _| strip_window.prevent_default());
         let mut left = metrics.frame_margin.get();
         for (index, menu) in self.menus.iter().enumerate() {
             let item_left = left;

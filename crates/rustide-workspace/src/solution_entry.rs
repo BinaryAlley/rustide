@@ -44,6 +44,16 @@ impl SolutionEntry {
         }
     }
 
+    /// Adds the absolute paths of every project file and every file in `entries`, at any depth, to `file_paths`.
+    pub(crate) fn collect_file_paths(entries: &[Self], file_paths: &mut Vec<PathBuf>) {
+        for entry in entries {
+            match entry {
+                Self::Folder { entries: folder_entries, .. } => Self::collect_file_paths(folder_entries, file_paths),
+                Self::Project { path, .. } | Self::File { path } => file_paths.push(path.clone()),
+            }
+        }
+    }
+
     /// Adds the absolute paths of every project in `entries`, at any depth, to `project_paths`.
     pub(crate) fn collect_project_paths(entries: &[Self], project_paths: &mut Vec<PathBuf>) {
         for entry in entries {

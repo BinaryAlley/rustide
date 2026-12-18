@@ -550,7 +550,8 @@ fn navigate_backward_when_run_should_enable_and_disable_the_view_menu_rows_with_
     assert_eq!(after_back.1.get("shortcut"), Some(&json!("Ctrl+Shift+-")), "MENUBAR-024 row 28");
 }
 
-/// Covers NAVHIST-001, NAVHIST-006 and NOTDONE-006: the main toolbar row lists its first group in the shell's state.
+/// Covers NAVHIST-001, NAVHIST-003, NAVHIST-006, FILECMD-041 and NOTDONE-006: the main toolbar row lists its first group in
+/// the shell's state, each button with whether it is enabled.
 #[test]
 fn toolbar_state_when_read_should_list_navigate_backward_and_navigate_forward_then_a_separator() {
     // Arrange
@@ -566,8 +567,8 @@ fn toolbar_state_when_read_should_list_navigate_backward_and_navigate_forward_th
         entries.get(..3),
         Some(
             [
-                json!({ "kind": "button", "command": NAVIGATE_BACKWARD, "tooltip": "Navigate Backward (Ctrl+-)", "isImplemented": true }),
-                json!({ "kind": "button", "command": NAVIGATE_FORWARD, "tooltip": "Navigate Forward (Ctrl+Shift+-)", "isImplemented": true }),
+                json!({ "kind": "button", "command": NAVIGATE_BACKWARD, "tooltip": "Navigate Backward (Ctrl+-)", "isImplemented": true, "isEnabled": false }),
+                json!({ "kind": "button", "command": NAVIGATE_FORWARD, "tooltip": "Navigate Forward (Ctrl+Shift+-)", "isImplemented": true, "isEnabled": false }),
                 json!({ "kind": "separator" }),
             ]
             .as_slice()

@@ -109,9 +109,13 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   tooltip appears under it: one line of text, the command's label and, when it has one, its shortcut in parentheses,
   for example "Navigate Backward (Ctrl+-)" (capture; the pattern matches SETOOL-005). The tooltip is a light box with a
   1 px gray border and dark text, 25 px tall including the border at 100% display scaling, with 7 px between its inner
-  edges and the text on the left and right, and its top 4 px below the toolbar row (capture; colors THEMEDARK-105). Its
+  edges and the text on the left and right, and its top 4 px below the button, whose bottom is the toolbar row's bottom
+  in the main toolbar (capture; colors THEMEDARK-105; in a tool window's taller toolbar row it is measured from the
+  button too, inferred). Where on the button the pointer rests does not change how far down it opens (inferred). Its
   left edge is near the pointer (capture: 5 px right of the button's left edge; that it follows the pointer is
-  inferred). It disappears when the pointer leaves the button or presses it (inferred). The pause is the operating
+  inferred). It disappears when the pointer leaves the button or presses it, and a press also keeps a tooltip that is
+  still waiting from appearing; after a press it comes back only once the pointer has left the button and rested on it
+  again (inferred). The pause is the operating
   system's hover time where it has one, otherwise about half a second; tooltips for disabled buttons are inferred.
 - **MAINWIN-043** — **Ordinary button under the pointer.** An enabled button without a drop-down part takes the hover
   fill and 1 px border of MAINWIN-040 over its 22 × 24 px, without a divider (inferred from the split button). A

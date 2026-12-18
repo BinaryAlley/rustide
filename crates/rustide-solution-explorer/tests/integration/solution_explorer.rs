@@ -2,27 +2,31 @@
 
 use std::{
     cell::RefCell,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
 use gpui::{AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, point, px};
 use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome, CommandParameter, ParameterKind};
-use rustide_solution_explorer::SolutionExplorer;
+use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_testkit::Override;
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, OPEN_FILE, SolutionService,
-    StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
+    CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, OPEN_FILE, SelectedItems,
+    SolutionService, StateRegistry, StatusMessage, register_docking_commands, register_document_editor, register_shell_commands,
 };
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{SolutionFileFixture, SolutionFileOverrides},
+    fixtures::{FakeHostProgram, SolutionFileFixture, SolutionFileOverrides},
 };
 
-/// Returns a service that has loaded the solution at `path`.
+/// Returns a service that has loaded the solution at `path` with a language host that cannot start.
 fn loaded_service(context: &mut TestAppContext, path: PathBuf) -> Entity<SolutionService> {
-    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    service_loaded_with(context, path, HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll")))
+}
+
+/// Returns a service that has loaded the solution at `path` with the language host `options` start.
+fn service_loaded_with(context: &mut TestAppContext, path: PathBuf, options: HostLaunchOptions) -> Entity<SolutionService> {
     let service = context.update(|app| app.new(|_| SolutionService::new(options)));
     let (signal, done) = async_channel::bounded::<()>(1);
     let subscription = context.update(|app| {
@@ -453,4 +457,147 @@ fn open_when_a_file_is_opened_from_the_explorer_should_record_the_explorer_with_
     assert_eq!(kinds, [Some("document"), Some("toolWindow")], "history: {history}");
     assert_eq!(rows.get(1).and_then(|row| row.get("selectedItem")).and_then(serde_json::Value::as_str), readme_key.as_deref(), "history: {history}");
     assert_eq!(rows.get(1).and_then(|row| row.get("text")), Some(&serde_json::json!("Solution Explorer")));
+}
+
+/// Files of a solution on disk, by the names the test gives them: a solution folder with a file and a project in it, two
+/// projects that share a linked file, and a file outside the solution.
+struct SavedFiles {
+    /// The folder that holds them; removed when the value is dropped.
+    folder: tempfile::TempDir,
+    /// The language host that says which files the projects hold.
+    host: FakeHostProgram,
+}
+
+/// The files of [`SavedFiles`], relative to its folder. Only the last one does not belong to the solution.
+const SAVED_FILES: [&str; 9] =
+    ["Sample.slnx", "readme.md", "App/App.csproj", "App/notes.txt", "App/Models/order.txt", "Lib/Lib.csproj", "Lib/tool.txt", "shared.txt", "outside.txt"];
+
+/// Writes the solution file of a [`SavedFiles`] and the language host that loads it. The other files need not exist.
+fn saved_files() -> io::Result<SavedFiles> {
+    let folder = tempfile::tempdir()?;
+    let text = "<Solution><Folder Name=\"/docs/\"><File Path=\"readme.md\" /><Project Path=\"Lib/Lib.csproj\" /></Folder><Project Path=\"App/App.csproj\" /></Solution>";
+    fs::write(folder.path().join("Sample.slnx"), text)?;
+    let path = |relative: &str| relative.split('/').fold(folder.path().to_path_buf(), |joined, part| joined.join(part));
+    let (app, lib, shared) = (path("App/App.csproj"), path("Lib/Lib.csproj"), path("shared.txt"));
+    let host = FakeHostProgram::reporting(&[
+        (&app, vec![&path("App/notes.txt"), &path("App/Models/order.txt"), &shared]),
+        (&lib, vec![&path("Lib/tool.txt"), &shared]),
+    ])?;
+    Ok(SavedFiles { folder, host })
+}
+
+/// Covers FILECMD-022 and FILECMD-025: the selected node tells the shell its name and which files saving it saves: a file
+/// itself, a project its own file and its files, the solution everything in it, and any other node nothing.
+#[test]
+fn register_tool_window_when_a_node_is_selected_should_say_which_files_saving_it_saves() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = saved_files().expect("the solution and its host can be written");
+    let service = service_loaded_with(&mut context, files.folder.path().join("Sample.slnx"), files.host.launch_options());
+    let docking = context.update(|app| app.new(|_| DockingService::new(0.25)));
+    context
+        .update(|app| {
+            let explorer = SolutionExplorer::create(&service, app)?;
+            SolutionExplorer::register_tool_window(&explorer, &docking, app)
+        })
+        .expect("the explorer registers its commands once");
+    let saving = context.read(|app| docking.read(app).tool_window(SOLUTION_EXPLORER_WINDOW).and_then(|window| window.saving.clone()));
+    let saving = saving.expect("the Solution Explorer says what saving its selection saves");
+    let saved = |test_context: &TestAppContext| -> Vec<&str> {
+        let is_saved = |relative: &&str| {
+            let path = relative.split('/').fold(files.folder.path().to_path_buf(), |joined, part| joined.join(part));
+            test_context.read(|app| (saving.saves_file)(&path, app))
+        };
+        SAVED_FILES.into_iter().filter(is_saved).collect()
+    };
+    let nothing_selected = (context.read(|app| (saving.selected_items)(app)), saved(&context));
+    let cases = [
+        ("a file of a project", vec!["App", "notes.txt"], vec!["App/notes.txt"]),
+        ("a file of a solution folder", vec!["docs", "readme.md"], vec!["readme.md"]),
+        ("a file linked into two projects", vec!["App", "shared.txt"], vec!["shared.txt"]),
+        ("a project", vec!["App"], vec!["App/App.csproj", "App/notes.txt", "App/Models/order.txt", "shared.txt"]),
+        ("a project in a solution folder", vec!["docs", "Lib"], vec!["Lib/Lib.csproj", "Lib/tool.txt", "shared.txt"]),
+        ("the solution", vec!["Solution "], SAVED_FILES.into_iter().filter(|file| *file != "outside.txt").collect()),
+        ("a solution folder", vec!["docs"], Vec::new()),
+        ("a folder of a project", vec!["App", "Models"], Vec::new()),
+        ("the dependencies of a project", vec!["App", "Dependencies"], Vec::new()),
+    ];
+
+    for (case, rows, expected) in cases {
+        // Act
+        let selected_text = select_row(&context, &rows);
+
+        // Assert
+        let name = match context.read(|app| (saving.selected_items)(app)) {
+            SelectedItems::One { name } => Some(name.to_string()),
+            SelectedItems::Nothing | SelectedItems::Several => None,
+        };
+        assert!(name.is_some(), "case: {case}: one node is selected: {selected_text:?}");
+        if case.starts_with("a file") {
+            assert_eq!(name, selected_text, "case: {case}: the name the File menu shows");
+        }
+        assert_eq!(saved(&context), expected, "case: {case}");
+    }
+    assert_eq!(nothing_selected, (SelectedItems::Nothing, Vec::new()));
+}
+
+/// Selects the last of `rows`, the starts of the texts of a row of the tree, a row in it, and so on, collapsing every
+/// other row first. Returns the text of the row selected, or `None` when there is no such row.
+fn select_row(context: &TestAppContext, rows: &[&str]) -> Option<String> {
+    let run = |id: &'static str, arguments: &CommandArguments| context.update(|app| CommandDispatcher::run(CommandId::new(id), arguments, app));
+    run("solution-explorer.collapse-all", &CommandArguments::default());
+    let mut selected = None;
+    for start in rows {
+        let tree = context.read(|app| StateRegistry::read(app, "solution-explorer.tree")).unwrap_or_default();
+        let shown =
+            tree.get("rows")?.as_array()?.iter().find(|row| row.get("text").and_then(serde_json::Value::as_str).is_some_and(|text| text.starts_with(start)))?;
+        let key = shown.get("key")?.as_str()?.to_owned();
+        let node = CommandArguments::default().with("node", key);
+        run("solution-explorer.expand-node", &node);
+        if run("solution-explorer.select-node", &node) != CommandOutcome::Completed {
+            return None;
+        }
+        selected = shown.get("text")?.as_str().map(str::to_owned);
+    }
+    selected
+}
+
+/// Covers FILECMD-025: the command is named after a file, changed or not, and after the file of a project or the solution, but
+/// not after a node that is never saved, such as a folder.
+#[test]
+fn register_tool_window_when_a_node_is_selected_should_name_save_after_what_gets_written() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = saved_files().expect("the solution and its host can be written");
+    let service = service_loaded_with(&mut context, files.folder.path().join("Sample.slnx"), files.host.launch_options());
+    context
+        .update(|app| {
+            let documents = app.new(|_| DocumentWell::new());
+            let docking = app.new(|_| DockingService::new(0.25));
+            register_shell_commands(app, &service, &documents)?;
+            register_docking_commands(app, &docking)?;
+            let explorer = SolutionExplorer::create(&service, app)?;
+            SolutionExplorer::register_tool_window(&explorer, &docking, app)
+        })
+        .expect("the shell and the explorer register their commands once");
+    context.update(|app| CommandDispatcher::run(CommandId::new("view.solution-explorer"), &CommandArguments::default(), app));
+    let cases = [
+        ("a closed file", vec!["App", "notes.txt"], "Save notes.txt"),
+        ("a project", vec!["App"], "Save App.csproj"),
+        ("the solution", vec!["Solution "], "Save Sample.slnx"),
+        ("a solution folder", vec!["docs"], "Save Selected Items"),
+        ("a folder of a project", vec!["App", "Models"], "Save Selected Items"),
+        ("the dependencies of a project", vec!["App", "Dependencies"], "Save Selected Items"),
+    ];
+
+    for (case, rows, expected) in cases {
+        select_row(&context, &rows);
+
+        // Act
+        let label = context.read(|app| CommandDispatcher::label(app, CommandId::new("file.save")));
+
+        // Assert
+        assert_eq!(label.as_ref(), expected, "case: {case}");
+        assert!(!context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new("file.save"))), "case: {case}: nothing is changed");
+    }
 }

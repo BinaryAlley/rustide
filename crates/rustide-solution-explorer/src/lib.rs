@@ -3,6 +3,7 @@
 mod context_menu;
 mod explorer_commands;
 mod node_icon;
+mod selection_saving;
 mod solution_explorer;
 mod visible_rows;
 

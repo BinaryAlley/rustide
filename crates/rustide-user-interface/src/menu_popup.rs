@@ -361,6 +361,7 @@ fn render_panel_frame(depth: usize, width: f32, height: f32, theme: &Theme) -> S
     let shadow = theme.metrics.menu_shadow.get() / 2.0;
     div()
         .id(ElementId::Name(format!("menu-{depth}").into()))
+        .debug_selector(move || format!("menu-{depth}"))
         .relative()
         .w(px(width))
         .h(px(height))
@@ -427,7 +428,7 @@ fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
             let is_enabled = matches!(item, MenuItem::Command(_)) && CommandDispatcher::is_enabled(app, *id);
             ResolvedRow {
                 action: if is_enabled { RowAction::Run(*id) } else { RowAction::Disabled },
-                label: command.as_ref().map_or_else(|| id.as_str().into(), |command| command.label.into()),
+                label: CommandDispatcher::label(app, *id),
                 shortcut: command.as_ref().and_then(|command| command.shortcut).map(SharedString::from),
                 icon: command.as_ref().and_then(|command| command.icon),
                 is_implemented,

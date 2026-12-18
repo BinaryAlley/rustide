@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, RowExpansion,
-    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolbarButton, ToolbarItem, TreeRow, TreeView,
-    TreeViewEvent, icon, menu_rows_state, register_tool_window, to_color, tool_window, toolbar_state,
+    SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
+    ToolbarItem, TreeRow, TreeView, TreeViewEvent, icon, menu_rows_state, register_tool_window, to_color, tool_window, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionTree};
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use crate::{
         PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
     },
     node_icon::node_icon,
+    selection_saving::SelectionSaving,
     visible_rows::{VisibleNode, ancestors, subtree_keys, visible_nodes},
 };
 
@@ -37,6 +38,8 @@ pub struct SolutionExplorer {
     expanded: HashSet<NodeKey>,
     /// The key of the selected node.
     selected: Option<NodeKey>,
+    /// What saving the selected node saves; `None` while no node of the tree is selected.
+    selection_saving: Option<SelectionSaving>,
     /// The visible nodes, in display order.
     visible: Vec<VisibleNode>,
     /// The tree control.
@@ -69,6 +72,7 @@ impl SolutionExplorer {
                 tree: None,
                 expanded: HashSet::new(),
                 selected: None,
+                selection_saving: None,
                 visible: Vec::new(),
                 tree_view,
                 context_menu: None,
@@ -106,7 +110,16 @@ impl SolutionExplorer {
             self.selected = None;
         }
         self.tree = tree;
+        let selected_node = self.selected.as_ref().and_then(|key| self.tree.as_ref()?.find(key));
+        self.follow_selection(selected_node, context);
         self.refresh_rows(context);
+    }
+
+    /// Works out what saving the node `selected_node`, which is selected now, saves, and tells the shell that it changed
+    /// (FILECMD-037).
+    fn follow_selection(&mut self, selected_node: Option<NodeId>, context: &mut Context<'_, Self>) {
+        self.selection_saving = self.tree.clone().zip(selected_node).and_then(|(tree, node_id)| SelectionSaving::new(tree, node_id));
+        context.notify();
     }
 
     /// Rebuilds the visible rows from the tree and hands them to the tree control.
@@ -202,6 +215,7 @@ impl SolutionExplorer {
             }
         }
         self.selected = tree.node(node_id).map(|node| node.key().clone());
+        self.follow_selection(Some(node_id), context);
         self.refresh_rows(context);
         if let Some(index) = self.selected_index() {
             self.tree_view.update(context, |tree_view, _| tree_view.scroll_to_row(index));
@@ -430,7 +444,8 @@ const SHOW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 
 impl SolutionExplorer {
     /// Registers `explorer` as a tool window of `docking`, docked along the right edge at first, with the command
-    /// that shows it. It takes part in the navigation history with its selected node (NAVHIST-024).
+    /// that shows it. It takes part in the navigation history with its selected node (NAVHIST-024), and Save Selected
+    /// Items saves what that node stands for while the user works in it (FILECMD-022).
     ///
     /// # Errors
     ///
@@ -444,7 +459,21 @@ impl SolutionExplorer {
             selected_item: Rc::new(move |reader_app| selected_explorer.read(reader_app).selected.as_ref().map(|key| key.as_str().to_owned())),
             select_item: Rc::new(move |key, select_app| selecting_explorer.update(select_app, |this, context| this.select_node(key, context))),
         };
-        register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, tool_window(entry, DockSide::Right).with_navigation(navigation), show)
+        let (named, covering, checked) = (explorer.clone(), explorer.clone(), explorer.clone());
+        let saving = ToolWindowSaving {
+            selected_items: Rc::new(move |reader_app| match &named.read(reader_app).selection_saving {
+                Some(selection) => SelectedItems::One { name: selection.name().clone() },
+                None => SelectedItems::Nothing,
+            }),
+            saves_file: Rc::new(move |path, reader_app| {
+                covering.read(reader_app).selection_saving.as_ref().is_some_and(|selection| selection.saves_file(path))
+            }),
+        };
+        let registered = tool_window(entry, DockSide::Right)
+            .with_navigation(navigation)
+            .with_saving(saving)
+            .with_savable_check(Rc::new(move |reader_app| checked.read(reader_app).selection_saving.as_ref().is_some_and(SelectionSaving::is_savable)));
+        register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, registered, show)
     }
 }
 

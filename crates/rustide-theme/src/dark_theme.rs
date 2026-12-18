@@ -220,6 +220,8 @@ const fn dark_metrics() -> ThemeMetrics {
         dialog_button_bottom: LogicalPixels::new(20.0),
         toolbar_drop_down_width: LogicalPixels::new(10.0),
         toolbar_grip_gap: LogicalPixels::new(3.0),
+        toolbar_group_gap: LogicalPixels::new(4.0),
+        tooltip_gap: LogicalPixels::new(4.0),
         tooltip_height: LogicalPixels::new(25.0),
         tooltip_text_inset: LogicalPixels::new(7.0),
     }

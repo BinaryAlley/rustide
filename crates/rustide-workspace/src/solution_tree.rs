@@ -1,8 +1,15 @@
 //! The [`SolutionTree`] type.
 
-use std::path::PathBuf;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use crate::{NodeId, NodeKey, NodeKind, SolutionNode};
+use crate::{NodeId, NodeKey, NodeKind, SolutionNode, project_tree_builder::normalize_path};
+
+/// The normalized paths of files that belong together, shared by every tree built while they stay the same.
+pub(crate) type SharedFiles = Arc<HashSet<PathBuf>>;
 
 /// An immutable snapshot of what the Solution Explorer shows: the solution, its folders, projects, dependencies,
 /// folders and files, in display order. A new snapshot with a higher version replaces it whenever something changes.
@@ -12,12 +19,16 @@ pub struct SolutionTree {
     nodes: Vec<SolutionNode>,
     /// The version of this snapshot. Every rebuild of the same solution gives a higher version.
     version: u64,
+    /// The files the solution file itself names: the solution file, the projects' files and the files in solution folders.
+    solution_files: SharedFiles,
+    /// The files of each loaded project, by the project's node.
+    project_files: HashMap<NodeId, SharedFiles>,
 }
 
 impl SolutionTree {
     /// Creates a tree holding only its root.
     pub(crate) fn with_root(root: SolutionNode, version: u64) -> Self {
-        Self { nodes: vec![root], version }
+        Self { nodes: vec![root], version, solution_files: SharedFiles::default(), project_files: HashMap::new() }
     }
 
     /// Returns the root node's identifier.
@@ -44,6 +55,37 @@ impl SolutionTree {
     /// Returns the identifier of the node whose key is `key`, if this tree has one.
     pub fn find(&self, key: &NodeKey) -> Option<NodeId> {
         self.nodes.iter().position(|node| node.key() == key).map(NodeId::new)
+    }
+
+    /// Returns whether the file at `path` is the one the node `node_id` stands for, or belongs to it: to the project, as a
+    /// file of its own or a linked one, or to anything in the solution. Nothing belongs to a folder, a solution folder or a
+    /// dependency. The answer comes from the projects' shared sets of files, so it does not walk the tree.
+    pub fn contains_file(&self, node_id: NodeId, path: &Path) -> bool {
+        let Some(node) = self.node(node_id) else { return false };
+        let file = normalize_path(path);
+        match node.kind() {
+            NodeKind::Solution => self.solution_files.contains(&file) || self.project_files.values().any(|files| files.contains(&file)),
+            NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::File(_) => {
+                node.path().is_some_and(|own| normalize_path(own) == file) || self.project_files.get(&node_id).is_some_and(|files| files.contains(&file))
+            }
+            NodeKind::SolutionFolder
+            | NodeKind::Dependencies
+            | NodeKind::DependencyGroup(_)
+            | NodeKind::Dependency(_)
+            | NodeKind::PropertiesFolder
+            | NodeKind::WebRootFolder
+            | NodeKind::Folder => false,
+        }
+    }
+
+    /// Records `files` as the files the solution file itself names.
+    pub(crate) fn set_solution_files(&mut self, files: SharedFiles) {
+        self.solution_files = files;
+    }
+
+    /// Records `files` as the files of the project whose node is `project_node`.
+    pub(crate) fn set_project_files(&mut self, project_node: NodeId, files: SharedFiles) {
+        self.project_files.insert(project_node, files);
     }
 
     /// Adds a node under `parent` and returns its identifier. A `parent` this tree does not have adds the node to no

@@ -1,16 +1,22 @@
-//! Integration tests for [`Workbench`]: start-up, key bindings in the main window, opening a solution by command, and
-//! the navigation history across the Solution Explorer and the text editor.
+//! Integration tests for [`Workbench`]: start-up, key bindings in the main window, opening a solution by command,
+//! the navigation history across the Solution Explorer and the text editor, and what the save commands write to disk from
+//! either of them.
 
-use std::{env, fs, path::PathBuf};
+use std::{
+    env,
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui::{TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_testkit::Override;
-use rustide_user_interface::{SolutionService, StateRegistry, StatusMessage};
+use rustide_user_interface::{LanguageHost, SolutionService, StateRegistry, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{SolutionFileFixture, SolutionFileOverrides},
+    fixtures::{FakeHostProgram, FakeLanguageHost, SolutionFileFixture, SolutionFileOverrides},
 };
 
 /// Returns launch options whose language host cannot start, so loading a solution needs no .NET.
@@ -368,4 +374,302 @@ fn answer_request_when_a_solution_is_opened_should_empty_the_navigation_history(
     assert_eq!(rows_before, 2, "two places were recorded first: {before}");
     let after = read_state(&context, "shell.navigation-history");
     assert_eq!(after.get("rows"), Some(&serde_json::json!([])), "history: {after}");
+}
+
+/// The text every file of a [`SavingSolution`] holds on disk before anything is saved.
+const ORIGINAL: &str = "original\n";
+
+/// What [`change_files`] types at the start of a file.
+const TYPED: &str = "changed ";
+
+/// A solution on disk with a solution folder and two projects, open in a workbench.
+struct SavingSolution {
+    /// The solution file, `Sample.slnx`.
+    solution: PathBuf,
+    /// `readme.md`, in the solution folder `docs`.
+    readme: PathBuf,
+    /// `guide.md`, in the solution folder `docs`.
+    guide: PathBuf,
+    /// The project file `App/App.csproj`.
+    project: PathBuf,
+    /// `App/notes.txt`, a file of the project `App`.
+    notes: PathBuf,
+    /// `Lib/tool.txt`, a file of the project `Lib`.
+    tool: PathBuf,
+    /// `outside.txt`, which belongs to nothing in the solution.
+    outside: PathBuf,
+    /// The folder that holds the files; removed when the value is dropped.
+    _folder: tempfile::TempDir,
+    /// The program that tells which files the projects hold.
+    _host: FakeHostProgram,
+    /// The language host of the open documents, which answers nothing.
+    _language_host: FakeLanguageHost,
+}
+
+impl SavingSolution {
+    /// Returns every file of the solution that a test changes, and the one outside it.
+    const fn files(&self) -> [&PathBuf; 7] {
+        [&self.solution, &self.readme, &self.guide, &self.project, &self.notes, &self.tool, &self.outside]
+    }
+
+    /// Returns the names of the files that hold what [`change_files`] typed, read from the disk.
+    fn written(&self) -> Vec<String> {
+        self.files().into_iter().filter(|path| is_written(path)).filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).collect()
+    }
+}
+
+/// Writes a [`SavingSolution`], opens it in a new workbench and waits for it to load.
+fn open_saving_solution(context: &TestAppContext) -> Result<(Workbench, SavingSolution), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let path = |relative: &str| relative.split('/').fold(folder.path().to_path_buf(), |joined, part| joined.join(part));
+    let (solution, project, library) = (path("Sample.slnx"), path("App/App.csproj"), path("Lib/Lib.csproj"));
+    let (notes, tool) = (path("App/notes.txt"), path("Lib/tool.txt"));
+    let (readme, guide, outside) = (path("readme.md"), path("guide.md"), path("outside.txt"));
+    fs::create_dir_all(path("App"))?;
+    fs::create_dir_all(path("Lib"))?;
+    for file in [&project, &library, &notes, &tool, &readme, &guide, &outside] {
+        fs::write(file, ORIGINAL)?;
+    }
+    let folder_rows = "<Folder Name=\"/docs/\"><File Path=\"readme.md\" /><File Path=\"guide.md\" /></Folder>";
+    let project_rows = "<Project Path=\"App/App.csproj\" /><Project Path=\"Lib/Lib.csproj\" />";
+    fs::write(&solution, format!("<Solution>{folder_rows}{project_rows}</Solution>\n"))?;
+    let host = FakeHostProgram::reporting(&[(&project, vec![&notes]), (&library, vec![&tool])])?;
+    let language_host = FakeLanguageHost::default();
+    let workbench = context.update(|app| Workbench::create(app, host.launch_options()))?;
+    context.update(|app| LanguageHost::set(app, language_host.client()));
+    run_command(context, "file.open-project-solution", &[("path", &solution.display().to_string())]);
+    wait_until_loaded(context, &workbench);
+    let files = SavingSolution { solution, readme, guide, project, notes, tool, outside, _folder: folder, _host: host, _language_host: language_host };
+    Ok((workbench, files))
+}
+
+/// Opens each of `paths` in the text editor and types [`TYPED`] at its start; the last one is then the active document.
+fn change_files(context: &TestAppContext, paths: &[&PathBuf]) {
+    for path in paths {
+        run_command(context, "file.open-file", &[("path", &path.display().to_string())]);
+        run_command(context, "editor.insert-text", &[("text", TYPED)]);
+    }
+}
+
+/// Shows the Solution Explorer, which gives it the focus, and selects the row whose text starts with `text`, as clicking the
+/// row does. The rows of the solution folder `docs` are shown first. Returns the key of the row, empty when there is none.
+fn click_explorer_row(context: &TestAppContext, text: &str) -> String {
+    let docs = tree_row_key(&read_state(context, "solution-explorer.tree"), "docs");
+    run_command(context, "solution-explorer.expand-node", &[("node", &docs)]);
+    let tree = read_state(context, "solution-explorer.tree");
+    let rows = tree.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let row_text = rows.iter().filter_map(|row| row.get("text").and_then(serde_json::Value::as_str)).find(|shown| shown.starts_with(text)).unwrap_or_default();
+    let key = tree_row_key(&tree, row_text);
+    run_command(context, "view.solution-explorer", &[]);
+    run_command(context, "solution-explorer.select-node", &[("node", &key)]);
+    key
+}
+
+/// Returns whether the file at `path` holds what [`change_files`] typed, read from the disk.
+fn is_written(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| text.starts_with(TYPED))
+}
+
+/// Returns whether the open document at `path` has unsaved changes, or `None` when it is not open.
+fn has_unsaved_changes(context: &TestAppContext, path: &Path) -> Option<bool> {
+    let documents = read_state(context, "shell.documents");
+    let path = serde_json::json!(path.to_string_lossy());
+    documents.get("documents")?.as_array()?.iter().find(|document| document.get("path") == Some(&path))?.get("isDirty")?.as_bool()
+}
+
+/// Returns whether the toolbar button that runs `command` is enabled.
+fn is_button_enabled(context: &TestAppContext, command: &str) -> Option<bool> {
+    let toolbar = read_state(context, "shell.toolbar");
+    toolbar.as_array()?.iter().find(|entry| entry.get("command") == Some(&serde_json::json!(command)))?.get("isEnabled")?.as_bool()
+}
+
+/// Returns the paths of the open documents in tab order, and the active one's.
+fn tabs(context: &TestAppContext) -> (Vec<String>, Option<String>) {
+    let documents = read_state(context, "shell.documents");
+    let paths = documents
+        .get("documents")
+        .and_then(serde_json::Value::as_array)
+        .map_or_else(Vec::new, |open| open.iter().filter_map(|document| document.get("path").and_then(serde_json::Value::as_str).map(str::to_owned)).collect());
+    (paths, documents.get("active").and_then(serde_json::Value::as_str).map(str::to_owned))
+}
+
+/// Covers FILECMD-021 and EDITOR-080: in a document, Save Selected Items writes the active document only.
+#[test]
+fn answer_request_when_save_is_run_in_a_document_should_write_the_active_document_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    click_explorer_row(&context, "guide.md");
+    change_files(&context, &[&files.guide, &files.readme]);
+
+    // Act
+    let saved = run_command(&context, "file.save", &[]);
+
+    // Assert
+    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "saved: {saved:?}");
+    assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (true, Some(false)));
+    assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (false, Some(true)), "still selected, but the document is in use");
+}
+
+/// Covers FILECMD-020, FILECMD-022, FILECMD-025 and the edge case of another changed document being active: with the
+/// Solution Explorer focused, the selected file is written and named, and the tabs and the selection stay.
+#[test]
+fn answer_request_when_save_is_run_in_the_solution_explorer_should_write_the_selected_file_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    change_files(&context, &[&files.guide, &files.readme]);
+    let guide_key = click_explorer_row(&context, "guide.md");
+    let tabs_before = tabs(&context);
+    let menus = read_state(&context, "shell.menus");
+
+    // Act
+    let saved = run_command(&context, "file.save", &[]);
+
+    // Assert
+    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "saved: {saved:?}");
+    assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
+    assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (false, Some(true)));
+    assert_eq!(tabs(&context), tabs_before, "saving opens, closes and activates nothing");
+    assert_eq!(read_state(&context, "solution-explorer.tree").get("selectedNode"), Some(&serde_json::json!(guide_key)));
+    let file_rows = menus.pointer("/0/rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let save_row = file_rows.iter().find(|row| row.get("command") == Some(&serde_json::json!("file.save"))).cloned().unwrap_or_default();
+    assert_eq!(save_row.get("label"), Some(&serde_json::json!("Save guide.md")), "the File menu named it: {save_row}");
+}
+
+/// Covers FILECMD-022: a project saves its own file and its changed documents, and the solution those of everything in it;
+/// a changed document of another project, or outside the solution, is not saved.
+#[test]
+fn answer_request_when_a_project_or_the_solution_is_selected_should_save_the_changed_files_in_it_only() {
+    // Arrange
+    let cases = [
+        ("a project", "App", vec!["App.csproj", "notes.txt"]),
+        ("another project", "Lib", vec!["tool.txt"]),
+        ("the solution", "Solution ", vec!["Sample.slnx", "readme.md", "App.csproj", "notes.txt", "tool.txt"]),
+    ];
+
+    for (case, row, expected) in cases {
+        let context = TestAppContext::single();
+        let (_workbench, files) = open_saving_solution(&context).expect("the solution opens");
+        change_files(&context, &[&files.project, &files.solution, &files.notes, &files.tool, &files.readme, &files.outside]);
+        click_explorer_row(&context, row);
+
+        // Act
+        let saved = run_command(&context, "file.save", &[]);
+
+        // Assert
+        assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "case: {case}: {saved:?}");
+        assert_eq!(files.written(), expected, "case: {case}");
+        assert_eq!(has_unsaved_changes(&context, &files.outside), Some(true), "case: {case}");
+    }
+}
+
+/// Covers FILECMD-022 and FILECMD-023: with the Solution Explorer focused, the command is enabled, and runs, exactly when it
+/// would save at least one file. A solution folder saves nothing, whatever is changed in it.
+#[test]
+fn answer_request_when_the_selected_item_changes_should_enable_save_exactly_when_it_would_save_a_file() {
+    // Arrange
+    let cases: [(&str, &str, &[&str], bool); 7] = [
+        ("a solution folder with a changed file", "docs", &["readme.md"], false),
+        ("a project while only other files are changed", "App", &["readme.md", "tool.txt", "outside.txt", "Sample.slnx"], false),
+        ("a project with a changed file", "App", &["notes.txt"], true),
+        ("a project whose own file is changed", "App", &["App.csproj"], true),
+        ("the solution while only an outside file is changed", "Solution ", &["outside.txt"], false),
+        ("the solution with a changed file in a project", "Solution ", &["tool.txt"], true),
+        ("the solution with a changed file in a solution folder", "Solution ", &["readme.md"], true),
+    ];
+
+    for (case, row, changed, expected) in cases {
+        let context = TestAppContext::single();
+        let (_workbench, files) = open_saving_solution(&context).expect("the solution opens");
+        let changed_files: Vec<&PathBuf> =
+            files.files().into_iter().filter(|path| path.file_name().is_some_and(|name| changed.iter().any(|wanted| name == *wanted))).collect();
+        change_files(&context, &changed_files);
+        let key = click_explorer_row(&context, row);
+        let is_enabled = is_button_enabled(&context, "file.save");
+
+        // Act
+        let saved = run_command(&context, "file.save", &[]);
+
+        // Assert
+        assert_eq!(changed_files.len(), changed.len(), "case: {case}: every file is found");
+        assert_ne!(key, "", "case: {case}: the row is shown");
+        assert_eq!(is_enabled, Some(expected), "case: {case}");
+        assert_eq!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), expected, "case: {case}: {saved:?}");
+        assert_eq!(files.written().is_empty(), !expected, "case: {case}: written: {:?}", files.written());
+    }
+}
+
+/// Covers FILECMD-030 and EDITOR-080: Save All writes every changed document, the project and the solution file and
+/// one outside the solution included, and writes no unchanged one.
+#[test]
+fn answer_request_when_save_all_is_run_should_write_every_changed_document_and_no_unchanged_one() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    run_command(&context, "file.open-file", &[("path", &files.guide.display().to_string())]);
+    change_files(&context, &[&files.project, &files.solution, &files.notes, &files.outside]);
+    let written_by_another_program = "written by another program\n";
+    fs::write(&files.guide, written_by_another_program).expect("the file can be written");
+    click_explorer_row(&context, "docs");
+
+    // Act
+    let saved = run_command(&context, "file.save-all", &[]);
+
+    // Assert
+    assert!(matches!(saved, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "saved: {saved:?}");
+    for path in [&files.project, &files.solution, &files.notes, &files.outside] {
+        assert_eq!((is_written(path), has_unsaved_changes(&context, path)), (true, Some(false)), "{}", path.display());
+    }
+    assert_eq!(fs::read_to_string(&files.guide).ok().as_deref(), Some(written_by_another_program), "an unchanged document is not written");
+}
+
+/// Covers FILECMD-035 and FILECMD-040: a file that cannot be written keeps its unsaved changes, the status bar names it,
+/// and the other files are written.
+#[test]
+fn answer_request_when_a_file_cannot_be_written_should_keep_it_changed_name_it_and_write_the_others() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    change_files(&context, &[&files.guide, &files.readme, &files.notes]);
+    fs::remove_file(&files.readme).expect("the file can be removed");
+    fs::create_dir_all(&files.readme).expect("a folder can take its place, so the file cannot be written");
+
+    // Act
+    run_command(&context, "file.save-all", &[]);
+
+    // Assert
+    assert_eq!(has_unsaved_changes(&context, &files.readme), Some(true));
+    assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
+    assert_eq!((is_written(&files.notes), has_unsaved_changes(&context, &files.notes)), (true, Some(false)));
+    let status = read_state(&context, "shell.status-bar");
+    let text = status.get("text").and_then(serde_json::Value::as_str).unwrap_or_default();
+    assert!(text.contains("readme.md") && !text.contains("guide.md") && !text.contains("notes.txt"), "the one file not saved is named: {text}");
+}
+
+/// Covers FILECMD-005 and FILECMD-020: Ctrl+S, pressed after Ctrl+W, S gave the Solution Explorer the focus, saves the
+/// file selected there.
+#[test]
+fn simulate_keystrokes_when_ctrl_s_is_pressed_in_the_solution_explorer_should_write_the_selected_file_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    context.update(|app| {
+        let bounds = main_window_bounds(app, false);
+        open_main_window(app, &workbench, bounds);
+    });
+    context.run_until_parked();
+    let window_handle = context.windows().into_iter().next().expect("the main window is open");
+    let mut window = VisualTestContext::from_window(window_handle, &context);
+    click_explorer_row(&context, "guide.md");
+    change_files(&context, &[&files.guide, &files.readme]);
+
+    // Act
+    window.simulate_keystrokes("ctrl-w s");
+    window.simulate_keystrokes("ctrl-s");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
+    assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (false, Some(true)));
 }

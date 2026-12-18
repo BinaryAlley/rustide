@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyView, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, deferred,
-    div, point, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
@@ -25,6 +25,7 @@ use crate::{
     tab_list_popup::{TabListEvent, TabListPopup},
     tab_strip_layout::{StripRoom, TabSlot, TabStripLayout},
     to_color,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// The gear at the right end of the tab strip, which opens the tab well's options (DOCWELL-015, DOCWELL-018).
@@ -49,6 +50,8 @@ pub struct DocumentWellView {
     tab_list: Option<(Entity<TabListPopup>, Subscription)>,
     /// The hint about the mouse wheel, created the first time it shows.
     overflow_hint: Option<AnyView>,
+    /// The focus of the well as a whole, which holds the active document's.
+    focus_handle: FocusHandle,
     /// The subscriptions that keep the view up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -60,9 +63,12 @@ impl fmt::Debug for DocumentWellView {
 }
 
 impl DocumentWellView {
-    /// Creates the view of `documents`; a document that becomes active takes the focus.
+    /// Creates the view of `documents`; a document that becomes active takes the focus. While the focus is in the well,
+    /// the user works in the active document, not in a tool window.
     pub fn new(documents: Entity<DocumentWell>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        let focus_handle = context.focus_handle();
         let subscriptions = vec![
+            context.on_focus_in(&focus_handle, window, |_, _, context| ToolWindowInUse::leave(context)),
             context.observe_in(&documents, window, |this, _, window, context| {
                 this.sync_tab_list(window, context);
                 context.notify();
@@ -83,6 +89,7 @@ impl DocumentWellView {
             drag: None,
             tab_list: None,
             overflow_hint: None,
+            focus_handle,
             _subscriptions: subscriptions,
         }
     }
@@ -420,6 +427,9 @@ impl Render for DocumentWellView {
         let listener = is_dragging.then(|| Self::render_drag_listener(context));
         let popup = self.tab_list.as_ref().map(|(popup, _)| popup.clone());
         div()
+            .track_focus(&self.focus_handle)
+            // The editor under the pointer has handled the press by now, so it reported the caret's jump from the tool window.
+            .on_any_mouse_down(|_, _, press_app| ToolWindowInUse::leave(press_app))
             .relative()
             .flex()
             .flex_col()

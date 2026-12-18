@@ -7,6 +7,7 @@ use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Re
 use crate::{
     ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
+    tool_window_in_use::ToolWindowFocusWatch,
 };
 
 /// A floating tool window group, drawn in its own window. The window moves by its title bar; where it ends up is
@@ -18,6 +19,8 @@ pub struct FloatingToolWindow {
     group: GroupId,
     /// The open window position menu and its subscription.
     position_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Records which tool window gets the focus in this window.
+    focus_watch: ToolWindowFocusWatch,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -32,7 +35,10 @@ impl FloatingToolWindow {
     /// Creates the content of the window of the floating group `group`.
     pub fn new(docking: Entity<DockingService>, group: GroupId, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let subscriptions = vec![
-            context.observe(&docking, |_, _, context| context.notify()),
+            context.observe_in(&docking, window, |this, docking, window, context| {
+                this.focus_watch.watch(&docking, window, context);
+                context.notify();
+            }),
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| {
                 if let DockingEvent::PositionMenuRequested(id) = *event {
                     this.open_position_menu(id, window, context);
@@ -54,7 +60,9 @@ impl FloatingToolWindow {
                 }
             }),
         ];
-        Self { docking, group, position_menu: None, _subscriptions: subscriptions }
+        let mut focus_watch = ToolWindowFocusWatch::default();
+        focus_watch.watch(&docking, window, context);
+        Self { docking, group, position_menu: None, focus_watch, _subscriptions: subscriptions }
     }
 
     /// Opens the window position menu of `id` when it is in this window's group.

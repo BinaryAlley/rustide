@@ -94,7 +94,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
 - **FILECMD-020** — **What it applies to.** The documentation describes both the active document and the selected items
   as what Save works on. Rustide reads it so (inferred): while the keyboard focus is in Solution Explorer, the command
   applies to the items selected there; otherwise, in the editor or any other tool window, it applies to the active
-  document.
+  document. Selecting an item from automation does not move the focus, so an agent that wants to save what it selected
+  activates Solution Explorer first, as a person does by clicking into it (inferred).
 - **FILECMD-021** — **In a document.** The command saves the active document, as EDITOR-080 says.
 - **FILECMD-022** — **In Solution Explorer.** The command saves every selected item that has unsaved changes and leaves
   everything else alone (public documentation: each selected item that has changes is saved). For each kind of item:
@@ -105,6 +106,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     solution folder in it (operator, 2026-12-18). A changed document that does not belong to the solution is not
     saved (inferred);
   - any other item, such as a folder, a solution folder or a dependency: nothing (inferred).
+
+  The files of a project that failed to load are not known, so selecting it covers only its project file (inferred).
 
   Solution Explorer selects one item at a time until its own spec covers selecting several (tree.md, open question
   4); what is said here about several items applies from then on. An item selected in several places, such as a linked
@@ -130,7 +133,11 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   - the active document, or a single item selected in Solution Explorer: "Save " and its name, for example "Save
     Customer.cs" (capture for a document, MENUBAR-020; inferred for a selected item);
   - several selected items: "Save Selected Items" (inferred from the related product's question and answer page);
-  - nothing: "Save Selected Items", disabled (inferred).
+  - nothing, which includes a selected item the command never saves, such as a folder: "Save Selected Items", disabled
+    (inferred).
+
+  A project or the solution is named by its file, for example "Save Shop.csproj" or "Save Shop.slnx", since a file is
+  what gets written (inferred).
 
 ### Save All
 

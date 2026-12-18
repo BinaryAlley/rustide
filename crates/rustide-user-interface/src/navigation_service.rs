@@ -9,7 +9,10 @@ use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{NavigationHistory, NavigationPlace};
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation};
+use crate::{
+    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation,
+    tool_window_in_use::ToolWindowInUse,
+};
 
 /// The main window's navigation service, which the extension point functions find.
 struct MainNavigation(Entity<NavigationService>);
@@ -45,8 +48,8 @@ struct ParticipatingToolWindow {
     navigation: ToolWindowNavigation,
 }
 
-/// The navigation history of the main window, whether its list is open, and where the user is working: in the active
-/// document, or in a tool window that takes part in the history.
+/// The navigation history of the main window, and whether its list is open. Where the user is working, in the active
+/// document or in a tool window, is the shell's `ToolWindowInUse`.
 ///
 /// This is the navigation extension point. Its contract:
 ///
@@ -70,8 +73,6 @@ pub struct NavigationService {
     is_list_open: bool,
     /// Whether the service is going to a place, so that what that does is not recorded (NAVHIST-022).
     is_navigating: bool,
-    /// The participating tool window the user works in, or `None` while they work in the active document.
-    tool_window_in_use: Option<ToolWindowId>,
     /// The tool windows that take part, by identifier.
     tool_windows: BTreeMap<ToolWindowId, ParticipatingToolWindow>,
     /// The open documents.
@@ -105,11 +106,8 @@ impl NavigationService {
             return;
         }
         let reached = NavigationPlace::Document { path: path.to_path_buf(), position: to };
-        match this.tool_window_in_use.and_then(|id| this.tool_window_place(id, app)) {
-            Some(left) => Self::change(&service, app, |changed| {
-                changed.history.record_jump(Some(left), reached);
-                changed.tool_window_in_use = None;
-            }),
+        match this.tool_window_left(app) {
+            Some(left) => Self::change(&service, app, |changed| changed.history.record_jump(Some(left), reached)),
             None => Self::change(&service, app, |changed| {
                 changed.history.record_caret_movement(NavigationPlace::Document { path: path.to_path_buf(), position: from }, reached);
             }),
@@ -126,35 +124,22 @@ impl NavigationService {
             return;
         }
         let place = NavigationPlace::Document { path: path.to_path_buf(), position: caret };
-        let left = this.tool_window_in_use.and_then(|id| this.tool_window_place(id, app));
-        Self::change(&service, app, |changed| {
-            match left {
-                Some(left) => changed.history.record_jump(Some(left), place),
-                None => changed.history.record_edit(place),
-            }
-            changed.tool_window_in_use = None;
+        let left = this.tool_window_left(app);
+        Self::change(&service, app, |changed| match left {
+            Some(left) => changed.history.record_jump(Some(left), place),
+            None => changed.history.record_edit(place),
         });
     }
 
     /// Records that the user works in the tool window `id`, as showing it or clicking into it does (NAVHIST-024): a
     /// jump from where they were to the tool window with its selected item, or, when they were in it already, its
-    /// place updated to the item selected now. Tool windows that do not take part record nothing.
+    /// place updated to the item selected now. Tool windows that do not take part record nothing. Either way the user
+    /// works in the tool window from then on.
     pub fn record_tool_window_activation(app: &mut App, id: ToolWindowId) {
-        let Some(service) = Self::global(app) else { return };
-        let this = service.read(app);
-        if this.is_navigating {
-            return;
+        if let Some(service) = Self::global(app) {
+            Self::record_activation(&service, id, app);
         }
-        let Some(reached) = this.tool_window_place(id, app) else { return };
-        if this.tool_window_in_use == Some(id) {
-            Self::change(&service, app, |changed| changed.history.update_current(reached));
-            return;
-        }
-        let left = this.place_here(app);
-        Self::change(&service, app, |changed| {
-            changed.history.record_jump(left, reached);
-            changed.tool_window_in_use = Some(id);
-        });
+        ToolWindowInUse::enter(app, id);
     }
 
     /// Creates the service over `documents` and makes it the one the extension point functions find.
@@ -169,7 +154,6 @@ impl NavigationService {
                 history: NavigationHistory::new(),
                 is_list_open: false,
                 is_navigating: false,
-                tool_window_in_use: None,
                 tool_windows: BTreeMap::new(),
                 documents: documents.clone(),
                 _subscription: subscription,
@@ -186,11 +170,12 @@ impl NavigationService {
         }
     }
 
-    /// Returns where the user works now: the participating tool window they are in, with its selected item, or the
-    /// active document's caret; `None` when neither exists.
+    /// Returns where the user works now, as far as the history does not know it yet: the tool window they are in, with its
+    /// selected item, when its activation was recorded, or the active document's caret. Returns `None` when neither exists,
+    /// and when they went from a recorded tool window to one that does not take part, which adds nothing to the history.
     pub(crate) fn place_here(&self, app: &App) -> Option<NavigationPlace> {
-        if let Some(place) = self.tool_window_in_use.and_then(|id| self.tool_window_place(id, app)) {
-            return Some(place);
+        if ToolWindowInUse::current(app).is_some() && matches!(self.history.current(), Some(NavigationPlace::ToolWindow { .. })) {
+            return self.tool_window_left(app);
         }
         self.documents.read(app).active().map(|entry| document_place(entry, app))
     }
@@ -204,10 +189,7 @@ impl NavigationService {
             return;
         }
         let Some(reached) = this.documents.read(app).active().map(|entry| document_place(entry, app)) else { return };
-        Self::change(&service, app, |changed| {
-            changed.history.record_jump(left, reached);
-            changed.tool_window_in_use = None;
-        });
+        Self::change(&service, app, |changed| changed.history.record_jump(left, reached));
     }
 
     /// Empties the history and closes its list, as closing the solution or opening another one does (NAVHIST-037).
@@ -350,7 +332,6 @@ impl NavigationService {
         if let Some(entry) = documents.read(app).find(path).cloned() {
             entry.go_to_position(position, app);
         }
-        service.update(app, |this, _| this.tool_window_in_use = None);
         Ok(())
     }
 
@@ -364,12 +345,34 @@ impl NavigationService {
         {
             tracing::debug!(%id, item, %error, "the item selected at a tool window's place is gone");
         }
-        service.update(app, |this, _| this.tool_window_in_use = Some(id));
+    }
+
+    /// Records the activation of the tool window `id`, unless it does not take part or the service itself goes there.
+    fn record_activation(service: &Entity<Self>, id: ToolWindowId, app: &mut App) {
+        let this = service.read(app);
+        if this.is_navigating {
+            return;
+        }
+        let Some(reached) = this.tool_window_place(id, app) else { return };
+        if ToolWindowInUse::current(app) == Some(id) && this.tool_window_left(app).is_some() {
+            Self::change(service, app, |changed| changed.history.update_current(reached));
+            return;
+        }
+        let left = this.place_here(app);
+        Self::change(service, app, |changed| changed.history.record_jump(left, reached));
     }
 
     /// Returns whether the document at `path` is the active one.
     fn is_active_document(&self, path: &Path, app: &App) -> bool {
         self.documents.read(app).active().is_some_and(|entry| entry.path() == path)
+    }
+
+    /// Returns the place of the tool window the user works in, with the item selected in it now, when that tool window is
+    /// the current place of the history: the place they leave when they go to work in a document.
+    fn tool_window_left(&self, app: &App) -> Option<NavigationPlace> {
+        let id = ToolWindowInUse::current(app)?;
+        let is_current = matches!(self.history.current(), Some(NavigationPlace::ToolWindow { tool_window, .. }) if *tool_window == id.as_str());
+        if is_current { self.tool_window_place(id, app) } else { None }
     }
 
     /// Returns the place of the participating tool window `id`, with the item selected in it now.

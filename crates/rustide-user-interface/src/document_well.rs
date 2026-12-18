@@ -8,7 +8,7 @@ use std::{
 use gpui::{Context, EventEmitter, Subscription};
 use serde_json::{Value, json};
 
-use crate::{DocumentEntry, DocumentError, TabLayout, save_prompt::SavePrompt};
+use crate::{DocumentEntry, DocumentError, TabLayout, save_prompt::SavePrompt, tool_window_in_use::ToolWindowInUse};
 
 /// What the document well tells its view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,7 +157,7 @@ impl DocumentWell {
         self.is_tab_list_open &= !self.documents.is_empty();
         context.emit(DocumentWellEvent::Closed(path.to_path_buf()));
         if was_active && let Some(next) = self.recent.first().cloned() {
-            context.emit(DocumentWellEvent::Activated(next));
+            Self::request_focus(next, context);
         }
         context.notify();
         Ok(())
@@ -394,8 +394,15 @@ impl DocumentWell {
     fn make_active(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         self.recent.retain(|recent| *recent != path);
         self.recent.insert(0, path.clone());
-        context.emit(DocumentWellEvent::Activated(path));
+        Self::request_focus(path, context);
         context.notify();
+    }
+
+    /// Asks the view to focus the document at `path`, which became the active one; the user works in it from now on, with
+    /// or without a window.
+    fn request_focus(path: PathBuf, context: &mut Context<'_, Self>) {
+        ToolWindowInUse::leave(context);
+        context.emit(DocumentWellEvent::Activated(path));
     }
 
     /// Returns how many tabs are pinned; they come first.

@@ -373,3 +373,51 @@ fn run_when_the_command_is_disabled_should_fail_without_calling_its_handler_or_s
     assert_eq!(calls.get(), 0);
     assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY, "no message anywhere, not in the status bar either");
 }
+
+/// Covers FILECMD-025: a command's label is the one it was registered with, unless a label computed when it is drawn was
+/// set for it.
+#[test]
+fn label_when_a_command_has_a_computed_label_or_none_should_return_the_one_that_applies_now() {
+    // Arrange
+    let context = TestAppContext::single();
+    let plain = CommandId::new("test.plain");
+    let naming = CommandId::new("test.naming");
+    let unregistered = CommandId::new("test.unregistered");
+    let name = Rc::new(Cell::new("Customer.cs"));
+    let labelled_name = Rc::clone(&name);
+    context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(plain, "Save All"), None)?;
+            CommandDispatcher::register(app, Command::new(naming, "Save Selected Items"), None)
+        })
+        .expect("the ids are new");
+    let registered_label = context.read(|app| CommandDispatcher::label(app, naming));
+    context.update(|app| CommandDispatcher::set_label(app, naming, Rc::new(move |_| format!("Save {}", labelled_name.get()).into())));
+
+    // Act
+    let before = context.read(|app| CommandDispatcher::label(app, naming));
+    name.set("Order.cs");
+    let after = context.read(|app| CommandDispatcher::label(app, naming));
+
+    // Assert
+    assert_eq!(registered_label.as_ref(), "Save Selected Items");
+    assert_eq!(before.as_ref(), "Save Customer.cs");
+    assert_eq!(after.as_ref(), "Save Order.cs", "the label is computed each time it is asked for");
+    assert_eq!(context.read(|app| CommandDispatcher::label(app, plain)).as_ref(), "Save All", "other commands keep theirs");
+    assert_eq!(context.read(|app| CommandDispatcher::label(app, unregistered)).as_ref(), "test.unregistered", "as a menu row of it shows");
+}
+
+#[test]
+fn set_label_when_the_command_has_a_computed_label_already_should_replace_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let id = CommandId::new("test.relabelled");
+    context.update(|app| CommandDispatcher::register(app, Command::new(id, "Registered"), None)).expect("the id is new");
+    context.update(|app| CommandDispatcher::set_label(app, id, Rc::new(|_| "First".into())));
+
+    // Act
+    context.update(|app| CommandDispatcher::set_label(app, id, Rc::new(|_| "Second".into())));
+
+    // Assert
+    assert_eq!(context.read(|app| CommandDispatcher::label(app, id)).as_ref(), "Second");
+}

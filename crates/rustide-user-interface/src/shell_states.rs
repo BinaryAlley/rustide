@@ -43,8 +43,8 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.toolbar",
-        "The main window's toolbar row: its buttons and separators in order, each button with its command, its tooltip and whether its command is implemented.",
-        Rc::new(|reader_app| toolbar_state(&main_toolbar(), reader_app)),
+        "The main window's toolbar row: its buttons and separators in order, each button with its command, its tooltip and whether its command is implemented and enabled; a button whose drop-down part opens a menu also with that part's command, whether the menu is open and its rows.",
+        Rc::new(|reader_app| toolbar_state(&main_toolbar(reader_app), reader_app)),
     )?;
     let solution = solution.clone();
     StateRegistry::register(
@@ -67,7 +67,7 @@ pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
                     json!({
                         "kind": "command",
                         "command": id.as_str(),
-                        "label": command.as_ref().map_or(id.as_str(), |command| command.label),
+                        "label": CommandDispatcher::label(app, *id).as_ref(),
                         "shortcut": command.as_ref().and_then(|command| command.shortcut),
                         "isEnabled": matches!(item, MenuItem::Command(_)) && CommandDispatcher::is_enabled(app, *id),
                         "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),

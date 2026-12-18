@@ -9,14 +9,16 @@ use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentError, DocumentWell, NavigationService, StateRegistry, StatusMessage, TabLayout,
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, NavigationService, SolutionService, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
     save_prompt_commands::{close_or_prompt, register_save_prompt_commands},
+    save_service::SaveService,
 };
 
 /// File > Open > File... (Ctrl+O): opens a file in the editor registered for it.
 pub const OPEN_FILE: CommandId = CommandId::new("file.open-file");
-/// File > Save (Ctrl+S): saves the active document.
+/// File > Save Selected Items (Ctrl+S): saves the active document, or what is selected in the tool window the user works in when
+/// its items can be saved (FILECMD-020).
 pub const SAVE: CommandId = CommandId::new("file.save");
 /// File > Save All (Ctrl+Shift+S): saves every document with unsaved changes.
 pub const SAVE_ALL: CommandId = CommandId::new("file.save-all");
@@ -86,12 +88,13 @@ const MOVE_TAB_PARAMETERS: &[CommandParameter] = &[
 const TAB_LAYOUT_PARAMETERS: &[CommandParameter] =
     &[CommandParameter { name: "layout", description: "single-row or multiple-rows.", kind: ParameterKind::Text, is_required: true }];
 
-/// Registers the document commands, whose handlers act on `documents`, and the `shell.documents` state.
+/// Registers the document commands, whose handlers act on `documents`, and the `shell.documents` state. Save All is also
+/// enabled while `solution` has a solution open.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands or the state is already registered.
-pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<DocumentWell>, solution: &Entity<SolutionService>) -> Result<(), CommandError> {
     set_main_document_well(app, documents);
     let open_documents = documents.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -106,22 +109,32 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
         Command::new(OPEN_FILE, "File...").with_shortcut("Ctrl+O").with_icon("folder-open").with_parameters(OPEN_FILE_PARAMETERS),
         Some(open),
     )?;
-    let save_documents = documents.clone();
-    let save: CommandHandler = Rc::new(move |_, handler_app| {
-        let active = save_documents.read(handler_app).active().cloned().ok_or_else(|| DocumentError::NoDocument.to_string())?;
-        save_entries(&[active], handler_app);
-        Ok(())
-    });
-    CommandDispatcher::register(app, Command::new(SAVE, "Save").with_shortcut("Ctrl+S"), Some(save))?;
-    let save_all_documents = documents.clone();
-    let save_all: CommandHandler = Rc::new(move |_, handler_app| {
-        let well = save_all_documents.read(handler_app);
-        let dirty: Vec<_> = well.documents().into_iter().filter(|entry| entry.is_dirty(handler_app)).cloned().collect();
-        save_entries(&dirty, handler_app);
-        Ok(())
-    });
-    CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S"), Some(save_all))?;
+    register_save_commands(app, documents, solution)?;
     register_window_commands(app, documents)
+}
+
+/// Registers Save Selected Items, named after what it applies to (FILECMD-025), and Save All. Each is enabled as the
+/// [`SaveService`] says (FILECMD-023, FILECMD-031).
+fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solution: &Entity<SolutionService>) -> Result<(), CommandError> {
+    let service = SaveService::create(app, documents, solution);
+    let save_service = service.clone();
+    let save: CommandHandler = Rc::new(move |_, handler_app| {
+        save_entries(&save_service.read(handler_app).documents_to_save(handler_app), handler_app);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
+    let label_service = service.clone();
+    CommandDispatcher::set_label(app, SAVE, Rc::new(move |label_app| label_service.read(label_app).label(label_app)));
+    let save_enabled = service.clone();
+    CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| save_enabled.read(enabled_app).can_save(enabled_app)));
+    let save_all_service = service.clone();
+    let save_all: CommandHandler = Rc::new(move |_, handler_app| {
+        save_entries(&save_all_service.read(handler_app).all_documents_to_save(handler_app), handler_app);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))?;
+    CommandDispatcher::set_enablement(app, SAVE_ALL, Rc::new(move |enabled_app| service.read(enabled_app).can_save_all(enabled_app)));
+    Ok(())
 }
 
 /// Registers the commands that close, activate and pin documents, and the `shell.documents` state.
@@ -268,8 +281,12 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
     .detach();
 }
 
-/// Starts saving `entries`, and shows in the status bar when they are saved or why one could not be.
-fn save_entries(entries: &[crate::DocumentEntry], app: &mut App) {
+/// Starts saving `entries`, and shows in the status bar when they are saved, or which could not be and why (FILECMD-035).
+/// With nothing to save it shows nothing (FILECMD-024, FILECMD-031).
+fn save_entries(entries: &[DocumentEntry], app: &mut App) {
+    if entries.is_empty() {
+        return;
+    }
     let tasks: Vec<_> = entries.iter().map(|entry| (entry.path().to_path_buf(), entry.save(app))).collect();
     app.spawn(async move |task_app| {
         let mut failures = Vec::new();

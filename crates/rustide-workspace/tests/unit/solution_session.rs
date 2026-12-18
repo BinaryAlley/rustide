@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome};
+use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
 
 use crate::{NodeId, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree, solution_file::resolve_path};
 
@@ -115,4 +115,102 @@ fn fail_loading_projects_when_called_should_fail_only_the_projects_still_loading
     let tree = session.build_tree();
     assert_eq!(tree.node(tree.root()).map(SolutionNode::text), Some("Solution 'SampleSolution' (0 of 2 projects)"));
     assert_eq!(session.solution().name(), "SampleSolution");
+}
+
+/// Returns the evaluation of a project at `project_path` with the files `own.cs`, in a folder, and `Shared.cs`, linked from
+/// outside the project.
+fn project_with_a_linked_file(project_path: &Path) -> ProjectEvaluationOutcome {
+    let folder = project_path.parent().unwrap_or(project_path);
+    let item = |path: PathBuf, link: Option<&str>| ProjectItem {
+        item_type: "Compile".to_owned(),
+        path: path.to_string_lossy().into_owned(),
+        link: link.map(str::to_owned),
+        dependent_upon: None,
+    };
+    let project = EvaluatedProject {
+        is_web_project: false,
+        is_test_project: false,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: Vec::new(),
+        items: vec![item(folder.join("Models").join("own.cs"), None), item(Path::new("/solutions").join("Shared.cs"), Some("Links/Shared.cs"))],
+        package_references: Vec::new(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+    };
+    ProjectEvaluationOutcome::Evaluated { project }
+}
+
+/// Returns the node of `tree` whose text is `text`, at any depth.
+fn node_called(tree: &SolutionTree, text: &str) -> NodeId {
+    let mut pending = vec![tree.root()];
+    while let Some(node_id) = pending.pop() {
+        if let Some(node) = tree.node(node_id) {
+            if node.text() == text {
+                return node_id;
+            }
+            pending.extend_from_slice(node.children());
+        }
+    }
+    NodeId::new(usize::MAX)
+}
+
+#[test]
+fn contains_file_when_projects_are_loaded_should_find_a_files_projects_and_solution_but_no_folder() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let app_path = resolve_path(Path::new("/solutions"), "src/Sample.App/Sample.App.csproj");
+    for project_path in [&app_path, &library_path()] {
+        assert!(session.apply_project_outcome(project_path, project_with_a_linked_file(project_path)));
+    }
+    let tree = session.build_tree();
+    let solution = Path::new("/solutions");
+    let library_file = solution.join("Sample.Library").join("Models").join("own.cs");
+    let cases = [
+        ("a project's own file", library_file.clone(), [true, true, false, false]),
+        (
+            "the same file written with parent segments",
+            solution.join("src").join("..").join("Sample.Library").join("Models").join("own.cs"),
+            [true, true, false, false],
+        ),
+        ("a file linked into both projects", solution.join("Shared.cs"), [true, true, true, false]),
+        ("a project file", library_path(), [true, true, false, false]),
+        ("a file in a solution folder", solution.join("readme.md"), [true, false, false, false]),
+        ("the solution file", solution.join("SampleSolution.slnx"), [true, false, false, false]),
+        ("a file of no project", solution.join("Other.cs"), [false, false, false, false]),
+    ];
+
+    for (case, path, expected) in cases {
+        // Act
+        let nodes = ["Sample.Library", "Sample.App", "src"].map(|text| node_called(&tree, text));
+        let [library, app, folder] = nodes.map(|node_id| tree.contains_file(node_id, &path));
+
+        // Assert
+        assert_eq!([tree.contains_file(tree.root(), &path), library, app, folder], expected, "case: {case}");
+    }
+    assert!(tree.contains_file(node_called(&tree, "readme.md"), &solution.join("readme.md")));
+    assert!(!tree.contains_file(node_called(&tree, "readme.md"), &library_file));
+    assert!(!tree.contains_file(NodeId::new(usize::MAX), &library_file));
+}
+
+#[test]
+fn contains_file_when_a_loaded_project_fails_later_should_know_only_its_project_file() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let library_file = Path::new("/solutions").join("Sample.Library").join("Models").join("own.cs");
+    assert!(session.apply_project_outcome(&library_path(), project_with_a_linked_file(&library_path())));
+    let before = session.build_tree();
+
+    // Act
+    let is_known = session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
+
+    // Assert
+    let after = session.build_tree();
+    let failed = node_called(&after, "Sample.Library (failed to load)");
+    assert!(is_known);
+    assert!(before.contains_file(before.root(), &library_file), "an earlier tree keeps what it knew");
+    assert!(!after.contains_file(after.root(), &library_file));
+    assert!(!after.contains_file(failed, &library_file));
+    assert!(after.contains_file(failed, &library_path()));
 }

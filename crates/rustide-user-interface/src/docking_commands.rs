@@ -8,7 +8,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 
 use crate::{
     CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, StateRegistry,
-    ToolWindowEntry, ToolWindowId,
+    ToolWindowEntry, ToolWindowId, save_service::SaveService,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -210,7 +210,9 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
 /// layout, so showing or docking it again puts it back where it was. The feature never sees the layout; it shows up in
 /// the `shell.docking` state for automation like every other window. A tool window registered
 /// [`RegisteredToolWindow::with_navigation`] also takes part in the navigation history (see
-/// [`NavigationService`]): showing it or clicking into it records it as a place.
+/// [`NavigationService`]): showing it or clicking into it records it as a place. While the user works in a tool window
+/// registered [`RegisteredToolWindow::with_saving`], Save Selected Items applies to what is selected in it (see
+/// [`crate::ToolWindowSaving`]).
 ///
 /// # Errors
 ///
@@ -228,20 +230,20 @@ pub fn register_tool_window(
     if let Some(navigation) = tool_window.navigation.clone() {
         NavigationService::add_tool_window(app, id, tool_window.entry.title().clone(), navigation);
     }
+    SaveService::add_tool_window(app, id, &tool_window);
     docking.update(app, |service, context| service.register(id, tool_window, context));
     Ok(())
 }
 
-/// Shows the tool window `id` and records that the user works in it, for the navigation history (NAVHIST-024).
+/// Records that the user goes to the tool window `id`, for the navigation history (NAVHIST-024), and shows it.
 fn show_and_record(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) -> Result<(), String> {
-    docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())?;
     NavigationService::record_tool_window_activation(app, id);
-    Ok(())
+    docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())
 }
 
 /// Returns a registration for a tool window showing `entry`, docked along `default_side` at first.
 pub const fn tool_window(entry: ToolWindowEntry, default_side: DockSide) -> RegisteredToolWindow {
-    RegisteredToolWindow { entry, default_side, navigation: None }
+    RegisteredToolWindow { entry, default_side, navigation: None, saving: None, savable_check: None }
 }
 
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left

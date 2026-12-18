@@ -1,0 +1,98 @@
+//! The [`FakeHostProgram`] type.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use rustide_host_protocol::{
+    EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, MessageFromHost, PROTOCOL_VERSION, ProjectEvaluatedNotification,
+    ProjectEvaluationOutcome, ProjectItem, RequestId, encode_message_line,
+};
+use tempfile::TempDir;
+
+use crate::HostLaunchOptions;
+
+/// The file that holds the host's ready notification.
+const READY_FILE: &str = "ready.jsonl";
+
+/// The file that holds everything the host answers to its evaluation request.
+const ANSWER_FILE: &str = "answer.jsonl";
+
+/// The program on Windows: a batch file. It waits for the request before it answers, and for the client to hang up before
+/// it exits, so that the client never writes to a program that is gone.
+const BATCH_PROGRAM: &str = "@echo off\r\ntype \"%~dp0ready.jsonl\"\r\nset /p request=\r\ntype \"%~dp0answer.jsonl\"\r\nset /p hangup=\r\n";
+
+/// The same program for the shell of the other platforms.
+const SHELL_PROGRAM: &str = "folder=$(dirname \"$0\")\ncat \"$folder/ready.jsonl\"\nread -r request\ncat \"$folder/answer.jsonl\"\nread -r hangup\n";
+
+/// A language host program that reports projects the test chose, so that a test can load a solution whose projects hold files
+/// without .NET. It answers one evaluation request, the one [`crate::SolutionLoad`] sends; a test plays every other
+/// conversation with a host through [`crate::fixtures::FakeLanguageHost`]. The program lives as long as this value.
+#[derive(Debug)]
+pub struct FakeHostProgram {
+    /// The folder that holds the program and what it prints.
+    folder: TempDir,
+}
+
+impl FakeHostProgram {
+    /// Writes a program that reports each of `projects`, a project file with the files that belong to the project, as
+    /// evaluated. A file outside its project's folder is shown at the top of the project, as a linked file is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the program cannot be written.
+    pub fn reporting(projects: &[(&Path, Vec<&Path>)]) -> io::Result<Self> {
+        let request_id = RequestId::new(1);
+        let mut answer = String::new();
+        for (project_path, files) in projects {
+            let notification = ProjectEvaluatedNotification {
+                request_id,
+                project_path: project_path.to_string_lossy().into_owned(),
+                outcome: ProjectEvaluationOutcome::Evaluated { project: project_of(files) },
+            };
+            answer.push_str(&message_line(&MessageFromHost::ProjectEvaluatedNotification(notification))?);
+        }
+        let response = EvaluateProjectsResponse { request_id, completion: EvaluationCompletion::Completed };
+        answer.push_str(&message_line(&MessageFromHost::EvaluateProjectsResponse(response))?);
+        let ready = message_line(&MessageFromHost::HostReadyNotification(HostReadyNotification { protocol_version: PROTOCOL_VERSION }))?;
+        let folder = tempfile::tempdir()?;
+        fs::write(folder.path().join(READY_FILE), ready)?;
+        fs::write(folder.path().join(ANSWER_FILE), answer)?;
+        fs::write(folder.path().join("host.cmd"), BATCH_PROGRAM)?;
+        fs::write(folder.path().join("host.sh"), SHELL_PROGRAM)?;
+        Ok(Self { folder })
+    }
+
+    /// Returns the options that start the program.
+    pub fn launch_options(&self) -> HostLaunchOptions {
+        if cfg!(windows) {
+            HostLaunchOptions::new(self.folder.path().join("host.cmd"), PathBuf::from("host"))
+        } else {
+            HostLaunchOptions::new(PathBuf::from("sh"), self.folder.path().join("host.sh"))
+        }
+    }
+}
+
+/// Returns an SDK-style project, with a Dependencies node, that holds `files`.
+fn project_of(files: &[&Path]) -> EvaluatedProject {
+    let items =
+        files.iter().map(|file| ProjectItem { item_type: "None".to_owned(), path: file.to_string_lossy().into_owned(), link: None, dependent_upon: None });
+    EvaluatedProject {
+        is_web_project: false,
+        is_test_project: false,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: vec!["net10.0".to_owned()],
+        items: items.collect(),
+        package_references: Vec::new(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+    }
+}
+
+/// Returns `message` as the line a host writes.
+fn message_line(message: &MessageFromHost) -> io::Result<String> {
+    encode_message_line(message).map_err(io::Error::other)
+}
