@@ -167,7 +167,10 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   answers. The dialog's buttons run the same command (AGENTS.md rule 22).
 - **QUESTION-062** (stage 1) — **Permissions belong to the answers** (ADR 0006, points 2 and 4). For an agent, the way
   out never needs one. An answer that does something dangerous needs the permission of that, such as Discard Unsaved
-  Work for "Don't Save". Other answers, such as "Save", need none. The check comes first, at the place ADR 0006 names,
+  Work for "Don't Save". Other answers, such as "Save", need none. What
+  follows from the answer counts too: in the save prompt that comes before exiting, "Save" needs Exit Rustide, and "Don't
+  Save" needs both, so the prompt before exiting is a kind of its own, `documents.save-changes-before-exit`. The check
+  comes first, at the place ADR 0006 names,
   and a refused answer leaves the question open.
 - **QUESTION-063** (stage 1) — **Commands that ask.** A command that does something dangerous, such as deleting, needs
   its permission when it is run, so without it no question opens (GITBASE-087). A command that is harmless but can meet

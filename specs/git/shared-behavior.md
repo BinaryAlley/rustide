@@ -259,6 +259,27 @@ commit details reuse it.
 - **GITBASE-071** (stage 1) — Controls that need a service Rustide does not have, such as a code hosting account or a
   coding assistant, are not shown at all (decision).
 
+### Details settled while writing the tests
+
+All of this is a decision of 2026-12-18.
+
+- **GITBASE-090** (stage 1) — **File names that are not valid text** are shown with a replacement character for what
+  cannot be read. In states, and as arguments of commands, such a name has the quoted form Git itself prints, in double
+  quotes with the bytes as octal numbers, so that it can always be named exactly.
+- **GITBASE-091** (stage 1) — **What is taken out of addresses and messages** (GITBASE-036): everything between `://` and
+  `@`, and everything from a `?` or `#` on. The user name of the short form `git@server:path` is no secret and stays.
+- **GITBASE-092** (stage 1) — **A copied file**, which Git reports only when it is set up to look for copies, has the
+  letter A, and its tooltip names the file it was copied from.
+- **GITBASE-093** (stage 1) — **Paths as arguments** are absolute. A relative one is refused with a message that says so.
+- **GITBASE-094** (stage 1) — **Limits.** Of the text a failed operation printed, the last 64 KiB are kept, and the state
+  says when something was left out. The number of a state (GITBASE-081) grows only when what it describes has changed.
+- **GITBASE-095** (stage 1) — **Exiting while Git runs.** Reading is ended at once. An operation that changes the
+  repository is waited for up to ten seconds, and is then left to finish by itself; Rustide never ends it halfway. A
+  lock file that some program left behind is never deleted: the message names it and says that it may be removed when no
+  Git is running.
+- **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`).
+  For an agent it needs the permission Commit, because it decides in whose name commits are made.
+
 ### Agents
 
 - **GITBASE-080** (stage 1) — Everything in these specs that a person can do has a command, which works headless and
