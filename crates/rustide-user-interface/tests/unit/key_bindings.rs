@@ -24,6 +24,23 @@ impl Render for KeyTarget {
     }
 }
 
+/// A view whose focused element is in both the `Inner` and the `Narrow` key contexts.
+struct NarrowKeyTarget {
+    /// The focus of the inner element.
+    inner_focus: FocusHandle,
+}
+
+impl Render for NarrowKeyTarget {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_action(|action: &RunCommandAction, _, app| {
+                let _outcome = CommandDispatcher::run(action.command, &CommandArguments::default(), app);
+            })
+            .child(div().key_context("Inner Narrow").track_focus(&self.inner_focus).size_full())
+    }
+}
+
 /// Registers a command with `shortcut`, valid in `context` when given, that counts its runs in `calls`.
 fn register_counted(app: &mut gpui::App, id: CommandId, shortcut: &'static str, context: Option<&'static str>, calls: &Rc<Cell<u32>>) {
     let handler_calls = Rc::clone(calls);
@@ -67,4 +84,26 @@ fn install_key_bindings_when_keys_are_pressed_should_run_the_commands_in_their_c
     assert_eq!(bound, Ok(3));
     assert_eq!(unfocused_inner, 0);
     assert_eq!((global_calls.get(), chord_calls.get(), inner_calls.get()), (1, 1, 1));
+}
+
+#[test]
+fn install_key_bindings_when_two_contexts_hold_for_the_same_keys_should_run_the_command_of_the_narrower_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let narrow_calls = Rc::new(Cell::new(0));
+    let wide_calls = Rc::new(Cell::new(0));
+    context.update(|app| {
+        register_counted(app, CommandId::new("test.a-narrow"), "F3", Some("Inner && Narrow"), &narrow_calls);
+        register_counted(app, CommandId::new("test.b-wide"), "F3", Some("Inner"), &wide_calls);
+        install_key_bindings(app);
+    });
+    let (target, window) = context.add_window_view(|_, view_context| NarrowKeyTarget { inner_focus: view_context.focus_handle() });
+    let inner_focus = window.update(|_, app| target.read(app).inner_focus.clone());
+    window.update(|window, app| window.focus(&inner_focus, app));
+
+    // Act
+    window.simulate_keystrokes("f3");
+
+    // Assert
+    assert_eq!((narrow_calls.get(), wide_calls.get()), (1, 0), "the command bound in the narrower context wins, though bound by id first");
 }
