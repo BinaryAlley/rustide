@@ -1,20 +1,25 @@
 # Menu bar
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-17
+Observer: agent session, 2026-12-17; the Edit menu (MENUBAR-028 to MENUBAR-032) by an agent session, 2026-12-18, from
+an operator-provided capture
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
-https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio
+https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio;
+for the Edit menu's submenus, https://learn.microsoft.com/en-us/visualstudio/ide/outlining,
+https://learn.microsoft.com/en-us/visualstudio/ide/using-intellisense,
+https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text and
+https://learn.microsoft.com/en-us/visualstudio/ide/writing-code-in-the-code-and-text-editor
 
 ## Summary
 
 The menu bar is the strip of top-level menus at the top of the main window (File, Edit, View and so on). Clicking a
 menu name, or pressing Alt and its access key, opens a drop-down menu of commands; items with an arrow open a
-submenu to the side. This spec records the strip, its item states, the File menu with its Open submenu, and the View
-menu, exactly as captured. The View menu is where a user goes to show a tool window again after closing it, such as
-Solution Explorer. Where the menu bar sits in the window is in [main-window.md](main-window.md). Context menus
-elsewhere share the same drop-down look ([context-menu.md](context-menu.md)). How tool windows dock, close and come
-back is in [docking.md](docking.md).
+submenu to the side. This spec records the strip, its item states, the File menu with its Open submenu, the Edit menu
+and the View menu, exactly as captured. The View menu is where a user goes to show a tool window again after closing
+it, such as Solution Explorer. Where the menu bar sits in the window is in [main-window.md](main-window.md). Context
+menus elsewhere share the same drop-down look ([context-menu.md](context-menu.md)). How tool windows dock, close and
+come back is in [docking.md](docking.md).
 
 The File menu names the active document in some items; this spec writes it as Customer.cs.
 
@@ -188,6 +193,88 @@ The File menu names the active document in some items; this spec writes it as Cu
 - **MENUBAR-027** — Row 3, **Solution Explorer** (Ctrl+W, S), shows Solution Explorer. It is the way back to Solution
   Explorer after it has been closed with its close button, its window position menu or Shift+Esc (DOCK-025).
 
+### Edit menu
+
+- **MENUBAR-028** — The Edit menu contains, in this order (same notation as MENUBAR-020 and MENUBAR-024; labels in
+  brackets are MENUBAR-032's). The capture was taken with an edited C# document active and the pointer on no row.
+  "Command" is the command of Rustide that the row runs; "none yet" means that Rustide has no command for it:
+
+  | Row | Label | Shortcut | Icon | Command |
+  |---|---|---|---|---|
+  | 1 | Go To ▸ | | none | none yet |
+  | 2 | Find and Replace ▸ | | none | none yet |
+  | 3 | Go To Base | Alt+Home | none | none yet |
+  | — | | | | |
+  | 4 | Undo | Ctrl+Z | arrow curving over to the left, light gray | `edit.undo` |
+  | 5 | Redo (disabled) | Ctrl+Y | arrow curving over to the right | `edit.redo` |
+  | 6 | Undo Last Global Action (disabled) | | as Undo | none yet |
+  | 7 | Redo Last Global Action (disabled) | | as Redo | none yet |
+  | — | | | | |
+  | 8 | Cut | Ctrl+X | scissors, light gray | `edit.cut` |
+  | 9 | Copy | Ctrl+C | two overlapping pages, light gray | `edit.copy` |
+  | 10 | Paste (disabled) | Ctrl+V | clipboard with a page in front of it | `edit.paste` |
+  | 11 | Show Clipboard History | Ctrl+Shift+V | as Paste, light gray | none yet |
+  | 12 | Duplicate | Ctrl+E, V | as Copy | `edit.duplicate` |
+  | 13 | Delete | Del | diagonal cross, red | `edit.delete` |
+  | — | | | | |
+  | 14 | Select All | Ctrl+A | blue mouse pointer under an arc of light gray dots | `edit.select-all` |
+  | — | | | | |
+  | 15 | Insert File As Text... | | none | none yet |
+  | 16 | Advanced ▸ | | none | submenu, MENUBAR-031 |
+  | 17 | Bookmarks ▸ | | none | none yet |
+  | 18 | Outlining ▸ | | none | submenu, MENUBAR-031 |
+  | 19 | [Completion List] ▸ | | none | submenu, MENUBAR-031 |
+  | 20 | Multiple Carets ▸ | | none | submenu, MENUBAR-031 |
+  | 21 | Refactor ▸ | | none | none yet |
+  | 22 | [Repeated Edit Suggestions] ▸ | | none | none yet |
+  | — | | | | |
+  | 23 | Next Method | | none | none yet |
+  | 24 | Previous Method | | none | none yet |
+
+  The menu has the same row height, separators, padding, columns and arrows as the File menu (MENUBAR-009 to
+  MENUBAR-014). Its icons for Cut, Copy, Paste and Delete show the same things as those of the Solution Explorer context
+  menus, so Rustide uses one drawing for both.
+- **MENUBAR-029** — **What the rows do**:
+  - Every row marked "none yet" is listed, registered as not implemented and drawn in red (NOTDONE-001; a submenu with
+    nothing implemented, NOTDONE-002). What they do is not specified here. Rows 6 and 7 are in
+    [undo-redo.md](undo-redo.md) (UNDOREDO-045 to UNDOREDO-057, UNDOREDO-071).
+  - A row with a command shows the shortcut the command has in Rustide. Only Duplicate's differs from the capture:
+    Rustide has Ctrl+D (EDITOR-106, public documentation), the capture shows Ctrl+E, V. Rustide has both, and the row shows Ctrl+E, V, as the operator chose the captured
+    shortcuts for the View menu (open question 6).
+- **MENUBAR-030** — **When the rows are enabled.** Opening the menu does not count as moving the focus: the rows go by
+  where it was before (inferred).
+  - Undo and Redo: UNDOREDO-010 and UNDOREDO-013.
+  - Cut, Copy, Paste, Duplicate, Delete and Select All act on the document or text field that has the keyboard focus.
+    With the focus nowhere in particular, as when Rustide runs headless, they act on the active document (inferred).
+    With the focus elsewhere in a tool window they would mean the items selected there, which Rustide cannot do yet, so
+    there they are disabled rather than change a document the user is not working in (inferred). Duplicate is disabled
+    in a text field as well (inferred).
+  - Paste is also disabled when the clipboard holds no text (inferred; the capture shows it disabled, and what was on
+    the clipboard is not known). Cut and Copy are enabled with nothing selected, since they take the whole line
+    (EDITOR-071; capture: enabled, the selection is not visible). In a text field they need a selection (inferred).
+  - The rows of MENUBAR-031 are enabled while the active document is one the text editor shows (inferred).
+  - With no document open and no text field focused, all rows with a command are disabled (inferred).
+
+  An agent that names a document by its path runs these commands on that document, wherever the focus is.
+- **MENUBAR-031** — **Submenus.** None was captured open. The documentation names these rows in them, so Rustide lists
+  them, in this order (the order is the documentation's, not observed; shortcuts as the commands have them):
+
+  | Submenu | Rows with a command | Rows listed without one |
+  |---|---|---|
+  | Advanced | Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection` | before these: Format Document, Format Selection, Tabify Selected Lines, Untabify Selected Lines; after Delete Horizontal White Space: View White Space, Word Wrap; at the end: Increase Line Indent, Decrease Line Indent |
+  | Outlining | Toggle Outlining Expansion `edit.toggle-outlining-expansion`, Toggle All Outlining `edit.toggle-all-outlining`, Stop Outlining `edit.stop-outlining`, Start Automatic Outlining `edit.start-automatic-outlining` | first: Hide Selection; after Stop Outlining: Stop Hiding Current, Collapse to Definitions (`edit.collapse-to-definitions` is registered as not implemented) |
+  | [Completion List] | List Members `edit.list-members`, Complete Word `edit.complete-word`, Toggle Completion Mode `edit.toggle-completion-mode` | between the first two: Parameter Info, Quick Info |
+  | Multiple Carets | Insert Next Matching Caret `edit.insert-next-matching-caret`, Skip Next Matching Caret `edit.skip-next-matching-caret`, Insert Carets at All Matching `edit.insert-carets-at-all-matching` | none known |
+
+  The submenus of rows 1, 2, 17, 21 and 22 have no rows yet, so their labels are red. Rustide's other editing commands,
+  such as Line Cut, Line Transpose and Expand Selection, get a row when a capture shows where they belong (open question
+  7).
+- **MENUBAR-032** — **Names** (AGENTS.md rule 19). Two captured labels hold trademarks, which Rustide must not use:
+  - row 19, the submenu of the commands that open and steer the completion list and the code information boxes. Rustide
+    calls it "Completion List", the name recorded in `docs/feature-names.md`;
+  - row 22, the submenu of a feature that notices an edit the user repeats and offers it at the other places. It has no
+    recorded name. Until the operator chooses one, the row reads "Repeated Edit Suggestions" (inferred).
+
 ## Measurements
 
 The captures are at the same scale as the main window capture (1920 × 1040, likely 100% display scaling, inferred);
@@ -222,6 +309,11 @@ sizes are image pixels. Colors are single-pixel samples (System.Drawing GetPixel
 | Disabled row label and shortcut | brightest sample #5C5C5C (same as THEMEDARK-024) | pixel sample |
 | Disabled row icon | brightest samples #5B5B5B (All Windows) and #4C4C4C (Navigate Forward), against #E4E4E4 for the enabled Full Screen icon and #5DB9FF for the enabled Navigate Backward icon | pixel sample |
 | View menu separator line | #3D3D3D (THEMEDARK-022) | pixel sample |
+| Edit drop-down | 288 × 559 px including the border (a crop of the window's left end, same scale); 24 rows, 5 separators | pixel row and column; 24 × 22 + 5 × 5 + 2 × 2 padding + 2 border = 559 |
+| Edit menu columns | label 35 px from the left border; shortcuts 38 px after the longest label (Undo Last Global Action); right border 20 px after the longest shortcut (Ctrl+Shift+V); submenu arrow 4 × 7 px, right edge 11 px inside the border; all as in the File menu | glyph extents |
+| Edit menu icons | Undo and Redo 12 × 14 px, 9 px from the left border; Cut 10 × 14, Copy 14 × 14, Paste 13 × 16, Delete 13 × 13, Select All 9 × 13 px | pixel extents |
+| Edit menu disabled rows | label and shortcut #5C5C5C, icon #5B5B5B (THEMEDARK-024, THEMEDARK-141) | pixel sample |
+| Edit item box, menu open | 40 × 17 px above the menu, its left border the menu's left border | pixel row and column |
 
 ## Edge cases
 
@@ -237,9 +329,10 @@ sizes are image pixels. Colors are single-pixel samples (System.Drawing GetPixel
 ## Out of scope
 
 - The contents of every other top-level menu and of the New, Add, Recent Files, Recent Projects and Solutions,
-  Move into, Find Results, Other Windows and Toolbars submenus.
-- What each File menu command does, and what each View menu command does beyond showing a tool window
-  (MENUBAR-026).
+  Move into, Find Results, Other Windows and Toolbars submenus, and of the Edit menu's Go To, Find and Replace,
+  Bookmarks, Refactor and repeated edit submenus.
+- What each File menu command does, what each View menu command does beyond showing a tool window (MENUBAR-026), and
+  what the Edit menu rows without a command do.
 - Menu customization.
 
 Not visible in the captures: the other menus' contents; mouse hover on a top-level item while no menu is open;
@@ -264,4 +357,9 @@ access key underlines inside a drop-down; the View menu's submenus open.
 4. Please capture the Find Results, Other Windows and Toolbars submenus open.
 5. The capture shows the View menu with a code document active. Which rows change with no solution or no document
    open (for example Open and Open With...)?
-
+6. The Edit menu capture shows Ctrl+E, V for Duplicate; Rustide has Ctrl+D, from the public list of default shortcuts
+   (EDITOR-106). Which one should Rustide have, or both? Default: both, and the menu shows Ctrl+E, V
+   (MENUBAR-029).
+7. Please capture the Edit menu's submenus open, one by one: Advanced, Outlining, the completion submenu and Multiple
+   Carets first, since Rustide has commands for them (MENUBAR-031).
+8. Which name should the submenu of row 22 have? Default: "Repeated Edit Suggestions" (MENUBAR-032).

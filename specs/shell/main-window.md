@@ -126,6 +126,12 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   open (2026-12-18), has the same size and open look as Navigate Backward, which confirms MAINWIN-041 for a second
   button.
 
+- **MAINWIN-045** — The toolbar's third group, Undo and Redo, both split buttons, is specified in
+  [undo-redo.md](undo-redo.md) (UNDOREDO-001 to UNDOREDO-071). Its buttons have the sizes of MAINWIN-040 (capture).
+  Their lists are not plain menus: they select several rows at once and have a count line at the bottom (UNDOREDO-020
+  to UNDOREDO-029). A disabled split button's drop-down arrow is drawn in dark gray like its glyph (capture;
+  THEMEDARK-141).
+
 ### Dock area
 
 - **MAINWIN-016** — The dock area starts 13 px below the toolbar row. Its left edge is 6 px in from the window edge.
@@ -223,6 +229,7 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
 | Split button under the pointer (Navigate Backward) | x 20–54 (35 × 24 px) including a 1 px border; divider at x 43; glyph part 22 px and drop-down part 10 px inside the border | pixel row and column, 2026-12-18 capture |
 | Split button with its list open | same box, no divider; the list's top border on the button's bottom row (y 57), its left border at x 21 | pixel row and column, 2026-12-18 capture |
 | Toolbar tooltip | 158 × 25 px for "Navigate Backward (Ctrl+-)", including a 1 px border; top at y 62, 4 px below the toolbar row; text ink 7 px from the inner left and right edges, capitals 9 px tall, their tops 7 px below the inner top edge | pixel row and column, 2026-12-18 capture |
+| Undo and Redo split buttons | x 194–228 and x 229–263 (35 px each), between separators at x 189 and x 267 | glyph and arrow extents |
 | Configuration drop-down | x 275–339, y 35–56 (65 × 22 px) | pixel row and column |
 | Platform drop-down | x 346–455 (110 px wide), 6 px after the configuration box | pixel row |
 | Disabled empty drop-down | x 785–864 (80 px) | pixel row |
@@ -260,7 +267,7 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
   `specs/solution-explorer/`.
 - The behavior of each toolbar button (Navigate Backward and Navigate Forward are in
   [navigation-history.md](navigation-history.md); New Project, Open File and the save buttons are in
-  [file-commands.md](file-commands.md)).
+  [file-commands.md](file-commands.md); Undo and Redo are in [undo-redo.md](undo-redo.md)).
 - Tab coloring settings, tab pinning and tab overflow.
 
 Not visible in the captures: the main window at sizes other than maximized; the menu row with a native title bar;

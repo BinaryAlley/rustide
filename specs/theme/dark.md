@@ -8,7 +8,8 @@ sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to TH
 2026-12-18, from operator-provided captures; file command glyphs (THEMEDARK-110 to THEMEDARK-113) by the same session,
 2026-12-18, from operator-provided captures; search box states, search highlight and search options (THEMEDARK-114 to
 THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution; the
-Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captures
+Home glyph (THEMEDARK-123) by an agent session, 2026-12-18, from the same captures; Undo and Redo (THEMEDARK-140 to
+THEMEDARK-144) by an agent session, 2026-12-18, from operator-provided captures
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -336,6 +337,26 @@ file.
 - **THEMEDARK-123** — Home glyph of the Solution Explorer toolbar (SETOOL-015), for drawing our own (AGENTS.md rule 16):
   roof #D3D3D3, walls #B2B2B2, inside #2E2E2E. Back and Forward beside it use THEMEDARK-106 and THEMEDARK-107.
 
+### Undo and Redo
+
+The glyphs of the toolbar's third group and of the Edit menu ([../shell/undo-redo.md](../shell/undo-redo.md),
+[../shell/menu-bar.md](../shell/menu-bar.md)), for drawing our own icons (AGENTS.md rule 16), and the colors of the
+drop-down lists. No capture shows the lists in this theme, so THEMEDARK-142 and THEMEDARK-143 are inferred from the
+menus.
+
+- **THEMEDARK-140** — Undo and Redo glyphs: light gray, #E2E2E2 on the toolbar at rest and #E4E4E4 on the menu fill.
+  Their drop-down arrow is THEMEDARK-009.
+- **THEMEDARK-141** — Disabled Undo and Redo glyphs: #4F4F4F on the toolbar (THEMEDARK-043), #5B5B5B on the menu fill.
+  Disabled drop-down arrow of a toolbar button: #5C5C5C.
+- **THEMEDARK-142** — Undo and Redo lists: fill, border and shadow as for menus (THEMEDARK-020, THEMEDARK-021,
+  THEMEDARK-025), row text #D6D6D6 (THEMEDARK-023). The selected rows together: one block with fill #3D3D3D and a 1 px
+  border #707070 around the block, text #FAFAFA (the values of THEMEDARK-048) (inferred). Scroll bar as THEMEDARK-017.
+- **THEMEDARK-143** — Count line of these lists: the menu fill, text #D6D6D6, the 1 px line above it #3D3D3D
+  (THEMEDARK-022) (inferred).
+- **THEMEDARK-144** — Other Edit menu icons: the Delete cross red, sampled #E15460 on its thin strokes (the red of
+  THEMEDARK-034 drawn thin, inferred); the Select All pointer blue #5DB9FF and its dots #D5D5D5; the rest in the neutral
+  strokes of THEMEDARK-049.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -349,6 +370,7 @@ file.
 | File command glyphs, THEMEDARK-110 to THEMEDARK-113 | as listed | fully covered glyph pixels, operator's captures |
 | Solution Explorer search, THEMEDARK-114 to THEMEDARK-122 | as listed | pixel runs for fills and lines, per-channel maximum for text, our own captures |
 | Home glyph, THEMEDARK-123 | as listed | pixel samples of the glyph, our own captures |
+| Undo and Redo, THEMEDARK-140, THEMEDARK-141 and THEMEDARK-144 | as listed | most common color of the fully covered glyph pixels, operator's captures |
 
 ## Edge cases
 
