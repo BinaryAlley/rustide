@@ -200,6 +200,10 @@ commit details reuse it.
 - **GITBASE-050** (stage 1) — **Before an operation that reads files** (stage, commit all, stash): when open documents
   that it covers have unsaved changes, Rustide shows the save prompt (EDITOR-121) with those documents. Save saves them
   and goes on; Don't Save goes on with what is on disk; Cancel stops the operation (inferred, open question 2).
+- **GITBASE-053** (stage 1) — **The setting `git.ask-before-using-unsaved-files`**, on by default, decides about the
+  question of GITBASE-050 only. Off: the documents are saved without asking, and when one cannot be saved, the operation
+  does not start (decision, 2026-12-18; AGENTS.md rule 57). The question of GITBASE-051, where work could be lost, always
+  comes. The setting is for the user only, since it switches off a question (OPTIONS-081).
 - **GITBASE-051** (stage 2) — **Before an operation that can replace files** (undo changes, checkout, pull, merge,
   rebase, reset, applying a stash, abort), the same prompt is shown for every document with unsaved changes in the
   repository that the operation could change (inferred).
@@ -277,6 +281,11 @@ All of this is a decision of 2026-12-18.
   repository is waited for up to ten seconds, and is then left to finish by itself; Rustide never ends it halfway. A
   lock file that some program left behind is never deleted: the message names it and says that it may be removed when no
   Git is running.
+- **GITBASE-097** (stage 1) — **Reading, in detail** (decision, 2026-12-18). Refreshing without an open solution is
+  refused with a message. When the first read is ended before it has finished, the repository shows as not readable,
+  with the reason. The branch being merged is named after a branch at the incoming commit, otherwise by the commit's
+  short id. Reading never starts a program that the repository's configuration names, except the filters that Git needs
+  to compare files, and never contacts a server, also not for objects that are missing in a partial clone.
 - **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`).
   For an agent it needs the permission Commit, because it decides in whose name commits are made.
 

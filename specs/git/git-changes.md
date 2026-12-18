@@ -131,7 +131,10 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   message for the commit first." (inferred, open question 2).
 - **GITCHANGES-036** (stage 1) — **Commit All includes new files.** The documentation names `git commit -a` as the same
   thing, which leaves out files that Git does not know yet. The section lists files with the letter A and counts them,
-  so Rustide commits all that is listed (inferred, open question 1).
+  so Rustide commits all that is listed (inferred, open question 1). The setting `git.commit-all-includes-new-files`, on
+  by default, changes that. Off: new files stay as they are, the label and its menu are the same, and when there is
+  nothing but new files, the button is disabled and its tooltip says that new files have to be staged first (decision,
+  2026-12-18; AGENTS.md rule 57).
 - **GITCHANGES-037** (stage 1) — **Step by step**, pressing the button with a message:
   1. unsaved documents are dealt with (GITBASE-050);
   2. for Commit All, the files are staged and committed as one step: when the commit fails, nothing is staged that was
