@@ -277,7 +277,8 @@ commit details reuse it.
   turns to succeeded only when the state read afterwards is in place (decision).
 - **GITBASE-084** (stage 2) — **An agent gets the same questions as a person** (GITBASE-060). The command's result says
   that a question is open and the operation has not started. The question is read as state, with its text, its list and
-  its buttons, and answered by a command, as the save prompt is (`shell.save-prompt`, `window.answer-save-prompt`). A
+  its buttons, and answered by a command, as the save prompt is (`shell.save-prompt`, `window.answer-save-prompt`). An agent can always answer Cancel; any
+  answer that goes on needs the permission of the action (GITBASE-087). A
   command never takes an argument that skips the question. Rustide needs one such question for all features, not one
   for Git (AGENTS.md rule 58; UNDOREDO-065 needs it too) (decision).
 - **GITBASE-085** (stage 1) — **Folders an agent may use.** The repository's top folder can lie above the solution's
@@ -285,14 +286,15 @@ commit details reuse it.
   path outside the solution's folder and the folders passed on the command line is refused (AGENTS.md rule 63), and so
   is one that names a folder containing such a changed file. Commands on the whole repository, such as Stage All and
   checkout, are allowed, and Commit All and pull are once GITBASE-087 allows them (operator, 2026-12-18).
-- **GITBASE-087** (stage 1) — **Agents do not commit and do not push** unless the user has turned it on, which cannot be
-  done yet (operator, 2026-12-18; ADR 0006). An agent that runs a command that makes, changes or removes commits, or
-  sends something to a server, gets a result that says that it did not run, which permission is missing and that only
-  the user can turn it on; nothing changes and no question opens. The permission is checked before anything else, so the
-  result is the same whatever the repository's state. Agents can read everything, stage and unstage, and write the
+- **GITBASE-087** (stage 1) — **Dangerous Git actions are off for agents** unless the user has turned them on, which
+  cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). An agent that runs one gets a result that says
+  that it did not run, which permission is missing and that only the user can turn it on; nothing changes and no
+  question opens. The permission is checked before anything else, so the result is the same whatever the repository's
+  state. Agents can read everything, stage and unstage, and write the
   commit message, so that the person only has to press Commit. Under the permission **Commit**: `git.commit-all`,
-  `git.commit-staged`, and in later stages amend, merge, rebase, continuing or skipping in one, revert, cherry-pick,
-  reset and pull. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
+  `git.commit-staged`, and in later stages amend, merge, rebase, continuing, skipping or aborting one, revert, cherry-pick,
+  reset, pull and deleting a branch or tag. Under **Discard Unsaved Work**: undoing changes, replacing a conflicted file
+  that was edited, checking out over changed files, and dropping stashes. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
   both, such as Commit All and Push, needs both. People are not affected.
 - **GITBASE-086** (stage 1) — **Long lists** are long states
   ([../shell/reading-long-state.md](../shell/reading-long-state.md), LONGSTATE-001): the changed files, branches,
@@ -366,7 +368,7 @@ Git program. This list is for checking a candidate; a number in brackets is the 
 
 ## Open questions
 
-1. *Answered (operator, 2026-12-18):* an agent may answer a question of GITBASE-060 itself, for what it may do at all
+1. *Answered (operator, 2026-12-18):* only with the permission of the action, which is off by default; it can always cancel
    (GITBASE-087).
 2. With unsaved changes in an open file, should Stage and Commit ask as GITBASE-050 says, or save without asking?
    *Answered (operator, 2026-12-18):* ask. Please also try it in the product: change a file without saving, then press Commit All.
