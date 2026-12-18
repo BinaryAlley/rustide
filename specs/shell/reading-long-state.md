@@ -55,7 +55,9 @@ over 16 MiB are refused. An agent has to be able to read any row a human can scr
 - **LONGSTATE-040** — The list of states says which ones are long. The tool of a long state is generated with the
   optional arguments `start` and `count`, and its description says how many items an answer holds when `count` is left
   out and at most. The tools of other states have no arguments (AGENTS.md rule 62).
-- **LONGSTATE-041** — Both arguments can be given as JSON numbers or as text that holds a whole number.
+- **LONGSTATE-041** — Both arguments can be given as JSON numbers, where `5.0` counts as 5, or as text that holds only
+  the digits 0 to 9; leading zeros are ignored, and a sign or a space is refused. A number too large for the program to
+  hold is refused as LONGSTATE-014 says.
 
 ## Out of scope
 
