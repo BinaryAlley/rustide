@@ -17,7 +17,7 @@ use rustide_editor::{
     CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement, Selection, SelectionMode, StructureProvider,
     ZoomLevel, offset_at_visual_column, visual_column,
 };
-use rustide_syntax::DocumentClassifier;
+use rustide_syntax::{DocumentClassifier, SemanticClassifier, SemanticDocument};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, to_color};
 use rustide_workspace::{TextFile, TextFileError};
@@ -26,12 +26,16 @@ use serde_json::{Value, json};
 use crate::{
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
-    language_support::{classifier_for, line_comment_for, structure_provider_for},
+    language_support::{classifier_for, line_comment_for, semantic_classifier_for, structure_provider_for},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
 /// computation for every key.
 const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
+
+/// How long the text and the view must stay unchanged before the lines in view are classified by meaning, so typing
+/// and scrolling do not send the language service a request for every key or wheel notch.
+const SEMANTIC_DELAY: Duration = Duration::from_millis(300);
 
 /// The clipboard metadata that marks a whole line copied with nothing selected (EDITOR-071).
 pub(crate) const WHOLE_LINE_METADATA: &str = "rustide.whole-line";
@@ -65,6 +69,10 @@ pub struct EditorView {
     structure_task: Option<Task<()>>,
     /// Classifies the text for coloring; `None` for files no classifier serves.
     classification: Option<DocumentClassification>,
+    /// The language's semantic classifier, until the file is open; `None` for files none serves.
+    semantic_classifier: Option<Arc<dyn SemanticClassifier>>,
+    /// Classifies the text by meaning once the file is open; `None` for files no semantic classifier serves.
+    semantics: Option<DocumentSemantics>,
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// The open zoom list and the subscription to its events.
@@ -87,6 +95,18 @@ struct DocumentClassification {
     task: Option<Task<()>>,
     /// Whether the text changed while the classification ran, so it must run again.
     is_stale: bool,
+}
+
+/// The semantic pass of an open document's coloring: its semantic document and what it was last asked.
+struct DocumentSemantics {
+    /// The language service's view of the document.
+    document: Box<dyn SemanticDocument>,
+    /// The version of the text the document was last given.
+    given_version: TextVersion,
+    /// The version and range last asked about, or about to be; asked again only when either changes.
+    requested: Option<(TextVersion, Range<ByteOffset>)>,
+    /// The request waiting for its delay or its answer; dropping it cancels it.
+    task: Option<Task<()>>,
 }
 
 /// Whether the document's file is loading, failed to load, or is open.
@@ -132,6 +152,7 @@ impl EditorView {
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
+        let semantic_classifier = semantic_classifier_for(app, &path);
         let classification = classifier_for(app, &path).map(|classifier| DocumentClassification {
             document: Arc::new(Mutex::new(classifier.start_document())),
             classified_version: None,
@@ -162,6 +183,8 @@ impl EditorView {
                 line_comment,
                 structure_task: None,
                 classification,
+                semantic_classifier,
+                semantics: None,
                 load_task: None,
                 zoom_menu: None,
                 caret_blink: CaretBlink::default(),
@@ -229,7 +252,73 @@ impl EditorView {
         };
         self.schedule_structure(Duration::ZERO, context);
         self.schedule_classification(context);
+        if let (Some(classifier), Some(model)) = (self.semantic_classifier.take(), self.model()) {
+            let snapshot = model.snapshot();
+            let document = classifier.open_document(&self.path, &snapshot);
+            self.semantics = Some(DocumentSemantics { document, given_version: snapshot.version(), requested: None, task: None });
+        }
+        self.refresh_semantics(context);
         context.notify();
+    }
+
+    /// Gives the semantic document the current text when it changed, and asks for the lines in view to be classified by
+    /// meaning after [`SEMANTIC_DELAY`] when the text or the lines in view changed since they were last asked about,
+    /// dropping the request for the old ones.
+    pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        let version = snapshot.version();
+        let range = self.lines_in_view(model, &snapshot);
+        let Some(given_version) = self.semantics.as_ref().map(|semantics| semantics.given_version) else { return };
+        let change = (given_version != version).then(|| model.changed_since(given_version).ok().flatten());
+        let Some(semantics) = self.semantics.as_mut() else { return };
+        if let Some(change) = change {
+            semantics.document.update(&snapshot, change);
+            semantics.given_version = version;
+        }
+        let target = (version, range.clone());
+        if semantics.requested.as_ref() == Some(&target) {
+            return;
+        }
+        semantics.requested = Some(target);
+        let executor = context.background_executor().clone();
+        semantics.task = Some(context.spawn(async move |view, task_context| {
+            executor.timer(SEMANTIC_DELAY).await;
+            let Ok(Some(request)) = view.update(task_context, |this, _| this.semantics.as_mut().map(|current| current.document.classify(&snapshot, range)))
+            else {
+                return;
+            };
+            let answer = request.await;
+            let applied = view.update(task_context, |this, update_context| {
+                if let Some(current) = this.semantics.as_mut() {
+                    current.task = None;
+                }
+                match answer {
+                    Ok(update) => {
+                        if let Ok(open) = this.model_mut() {
+                            open.apply_semantic_update(update, version);
+                        }
+                        update_context.notify();
+                    }
+                    Err(error) => tracing::debug!(%error, "the text was not classified by meaning"),
+                }
+            });
+            if let Err(error) = applied {
+                tracing::debug!(%error, "an editor closed before its text was classified by meaning");
+            }
+        }));
+    }
+
+    /// Returns the bytes of the lines in view: from the start of the first to the end of the last.
+    fn lines_in_view(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Range<ByteOffset> {
+        let display = model.outlining().display_map();
+        let first_row = to_count(self.scroll_top).min(display.row_count().saturating_sub(1));
+        let last_row = first_row.saturating_add(self.page_rows()).min(display.row_count().saturating_sub(1));
+        let first_line = display.line_of_row(DisplayRow::new(first_row));
+        let last_line = display.line_of_row(DisplayRow::new(last_row));
+        let start = snapshot.line_start(first_line).unwrap_or_default();
+        let end = snapshot.line_end(last_line).unwrap_or_else(|| snapshot.length());
+        start..end.max(start)
     }
 
     /// Works out the text's regions on a background thread after `delay`, unless the text changes first.
@@ -358,6 +447,7 @@ impl EditorView {
             EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
             EditorAction::View(view) => {
                 self.apply_view(view, arguments)?;
+                self.refresh_semantics(context);
                 context.notify();
                 return Ok(());
             }
@@ -371,6 +461,7 @@ impl EditorView {
             Some((line, offset_from_top)) => self.keep_line_at(line, offset_from_top),
             None => self.reveal_caret(),
         }
+        self.refresh_semantics(context);
         self.restart_caret_blink(context);
         context.notify();
         Ok(())
@@ -546,7 +637,7 @@ impl EditorView {
         let rows = first_row..first_row.saturating_add(self.page_rows().saturating_add(1)).min(display.row_count());
         rows.map(|row| display.line_of_row(DisplayRow::new(row)))
             .filter_map(|line| {
-                let spans = model.classifications().spans_on_line(line);
+                let spans = model.colored_spans_on_line(line);
                 let text = snapshot.line_text(line)?;
                 let characters_before = |offset: usize| text.get(..offset.min(text.len())).map_or(0, |before| before.chars().count());
                 let reported: Vec<Value> = spans

@@ -14,6 +14,7 @@ use crate::{
     ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, Movement, Outlining, SavePoint, Selection, SelectionMode, Selections,
     StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
+    classification_map::overlay,
     selections::Caret,
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
     undo_history::{EditKind, UndoHistory, UndoStep},
@@ -44,6 +45,8 @@ pub struct EditorModel {
     outlining: Outlining,
     /// What each piece of the text is, which the editor colors it by.
     classifications: ClassificationMap,
+    /// The classifications of the semantic pass, which color over the syntax pass's.
+    semantic_classifications: ClassificationMap,
 }
 
 impl EditorModel {
@@ -63,6 +66,7 @@ impl EditorModel {
             history: UndoHistory::default(),
             outlining,
             classifications: ClassificationMap::default(),
+            semantic_classifications: ClassificationMap::default(),
         }
     }
 
@@ -859,14 +863,21 @@ impl EditorModel {
     /// version first when the text changed since (AGENTS.md rule 25).
     pub fn apply_classification_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
         let snapshot = self.buffer.snapshot();
-        if version == self.buffer.version() {
+        if let Some(update) = self.moved_to_current(update, version) {
             self.classifications.apply_update(&update, &snapshot);
-            return;
+        }
+    }
+
+    /// Returns `update`, worked out for the text at `version`, with its offsets moved to the current text; `None` when
+    /// the version is unknown.
+    fn moved_to_current(&self, update: ClassificationUpdate, version: TextVersion) -> Option<ClassificationUpdate> {
+        if version == self.buffer.version() {
+            return Some(update);
         }
         let map = |offset: ByteOffset, bias: Bias| self.buffer.map_offset(offset, version, bias);
         let (Ok(start), Ok(end)) = (map(update.range.start, Bias::Left), map(update.range.end, Bias::Right)) else {
             tracing::debug!(%version, "a classification update for an unknown version was dropped");
-            return;
+            return None;
         };
         let spans = update
             .spans
@@ -876,12 +887,33 @@ impl EditorModel {
                 (span_start < span_end).then_some(ClassifiedSpan { range: span_start..span_end, classification: span.classification })
             })
             .collect();
-        self.classifications.apply_update(&ClassificationUpdate { range: start..end, spans }, &snapshot);
+        Some(ClassificationUpdate { range: start..end, spans })
     }
 
     /// Returns the classifications of the current text, which the editor colors it by.
     pub const fn classifications(&self) -> &ClassificationMap {
         &self.classifications
+    }
+
+    /// Takes the semantic pass's classification update `update`, worked out for the text at `version`, moving it to the
+    /// current version first when the text changed since (AGENTS.md rule 25). Its spans color over the syntax pass's.
+    pub fn apply_semantic_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
+        let snapshot = self.buffer.snapshot();
+        if let Some(update) = self.moved_to_current(update, version) {
+            self.semantic_classifications.apply_update(&update, &snapshot);
+        }
+    }
+
+    /// Returns the semantic pass's classifications of the current text. An edit removes those of the lines it touches,
+    /// so the syntax pass's colors show there until the next semantic update.
+    pub const fn semantic_classifications(&self) -> &ClassificationMap {
+        &self.semantic_classifications
+    }
+
+    /// Returns the spans `line` is colored by, in order and not overlapping, with offsets counted from the line's
+    /// start: the semantic pass's spans, and the syntax pass's spans, or their parts, that no semantic span covers.
+    pub fn colored_spans_on_line(&self, line: LineIndex) -> Vec<ClassifiedSpan> {
+        overlay(self.classifications.spans_on_line(line), self.semantic_classifications.spans_on_line(line))
     }
 
     /// Returns how the current text differs from the text at `version`, or `None` when it does not.
@@ -1308,6 +1340,7 @@ impl EditorModel {
         let before = self.buffer.snapshot();
         let after = self.buffer.apply(edits)?;
         self.classifications.apply_edits(edits, &before, &after);
+        self.semantic_classifications.apply_edits_clearing_lines(edits, &before, &after);
         let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
         let edited: Vec<Range<ByteOffset>> = edits
             .iter()

@@ -48,9 +48,24 @@ fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, Tem
         app.set_global(StatusMessage::default());
         register_language(
             app,
-            LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(BraceStructureProvider)), line_comment: None, classifier: None },
+            LanguageSupport {
+                can_handle: is_brace_language,
+                structure_provider: Some(Arc::new(BraceStructureProvider)),
+                line_comment: None,
+                classifier: None,
+                semantic_classifier: None,
+            },
         );
-        register_language(app, LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//"), classifier: None });
+        register_language(
+            app,
+            LanguageSupport {
+                can_handle: has_slash_line_comments,
+                structure_provider: None,
+                line_comment: Some("//"),
+                classifier: None,
+                semantic_classifier: None,
+            },
+        );
         EditorView::open(path.clone(), app)
     });
     context.run_until_parked();

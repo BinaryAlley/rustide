@@ -1283,6 +1283,390 @@ fn undo_when_the_text_is_classified_should_move_the_classifications_back_with_th
     assert_eq!(classified_lines_of(&editor), [vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
 }
 
+/// The classification the semantic tests' syntax pass gives names.
+const NAME: Classification = Classification::new("variable");
+
+/// The classification the semantic tests' semantic pass gives local names.
+const LOCAL: Classification = Classification::new("variable.local");
+
+/// The classification the semantic tests' syntax pass gives strings.
+const STRING: Classification = Classification::new("string");
+
+/// The classification the semantic tests' semantic pass gives string escapes.
+const STRING_ESCAPE: Classification = Classification::new("string.escape");
+
+/// Returns the semantic pass's spans of each line of the model's text, as (start, end, classification name) counted
+/// from the line's start.
+fn semantic_lines_of(model: &EditorModel) -> Vec<Vec<(usize, usize, &'static str)>> {
+    let snapshot = model.snapshot();
+    (0..snapshot.line_count())
+        .map(|line| {
+            let spans = model.semantic_classifications().spans_on_line(LineIndex::new(line));
+            spans.iter().map(|span| (span.range.start.get(), span.range.end.get(), span.classification.name())).collect()
+        })
+        .collect()
+}
+
+/// Returns the spans each line of the model's text is colored by, as (start, end, classification name) counted from the
+/// line's start.
+fn colored_lines_of(model: &EditorModel) -> Vec<Vec<(usize, usize, &'static str)>> {
+    let snapshot = model.snapshot();
+    (0..snapshot.line_count())
+        .map(|line| {
+            let spans = model.colored_spans_on_line(LineIndex::new(line));
+            spans.iter().map(|span| (span.range.start.get(), span.range.end.get(), span.classification.name())).collect()
+        })
+        .collect()
+}
+
+/// Covers SYNTAX-003 and SYNTAX-006.
+#[test]
+fn colored_spans_on_line_when_a_semantic_span_covers_a_syntax_span_should_return_the_semantic_span_and_the_other_syntax_spans() {
+    // Arrange
+    let mut editor = model("int total = count;");
+    let syntax = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: vec![
+            ClassifiedSpan { range: ByteOffset::new(0)..ByteOffset::new(3), classification: KEYWORD },
+            ClassifiedSpan { range: ByteOffset::new(4)..ByteOffset::new(9), classification: NAME },
+            ClassifiedSpan { range: ByteOffset::new(12)..ByteOffset::new(17), classification: NAME },
+        ],
+    };
+    editor.apply_classification_update(syntax, editor.version());
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: vec![ClassifiedSpan { range: ByteOffset::new(4)..ByteOffset::new(9), classification: LOCAL }],
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+
+    // Act
+    let spans = editor.colored_spans_on_line(LineIndex::new(0));
+
+    // Assert
+    let colored: Vec<(usize, usize, &str)> = spans.iter().map(|span| (span.range.start.get(), span.range.end.get(), span.classification.name())).collect();
+    assert_eq!(
+        colored,
+        [(0, 3, "keyword"), (4, 9, "variable.local"), (12, 17, "variable")],
+        "a name the semantic pass leaves alone keeps the syntax pass's color"
+    );
+}
+
+/// Covers SYNTAX-003.
+#[test]
+fn colored_spans_on_line_when_semantic_spans_partly_cover_syntax_spans_should_return_the_uncovered_parts_of_the_syntax_spans() {
+    // Arrange
+    let cases = [
+        ("inside a syntax span", 4..6, vec![(2, 4, "string"), (4, 6, "string.escape"), (6, 10, "string"), (12, 16, "keyword")]),
+        ("over the start of a syntax span", 0..4, vec![(0, 4, "string.escape"), (4, 10, "string"), (12, 16, "keyword")]),
+        ("over the end of a syntax span", 8..11, vec![(2, 8, "string"), (8, 11, "string.escape"), (12, 16, "keyword")]),
+        ("across two syntax spans", 8..14, vec![(2, 8, "string"), (8, 14, "string.escape"), (14, 16, "keyword")]),
+        ("exactly over a syntax span", 12..16, vec![(2, 10, "string"), (12, 16, "string.escape")]),
+        ("over every syntax span", 0..20, vec![(0, 20, "string.escape")]),
+    ];
+    let prepared = cases.map(|(case, semantic_range, expected)| {
+        let mut editor = model("0123456789abcdefghij");
+        let syntax = ClassificationUpdate {
+            range: ByteOffset::new(0)..editor.snapshot().length(),
+            spans: vec![
+                ClassifiedSpan { range: ByteOffset::new(2)..ByteOffset::new(10), classification: STRING },
+                ClassifiedSpan { range: ByteOffset::new(12)..ByteOffset::new(16), classification: KEYWORD },
+            ],
+        };
+        editor.apply_classification_update(syntax, editor.version());
+        let semantic = ClassificationUpdate {
+            range: ByteOffset::new(0)..editor.snapshot().length(),
+            spans: vec![ClassifiedSpan { range: ByteOffset::new(semantic_range.start)..ByteOffset::new(semantic_range.end), classification: STRING_ESCAPE }],
+        };
+        editor.apply_semantic_update(semantic, editor.version());
+        (case, editor, expected)
+    });
+
+    for (case, editor, expected) in prepared {
+        // Act
+        let spans = editor.colored_spans_on_line(LineIndex::new(0));
+
+        // Assert
+        let colored: Vec<(usize, usize, &str)> = spans.iter().map(|span| (span.range.start.get(), span.range.end.get(), span.classification.name())).collect();
+        assert_eq!(colored, expected, "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-003.
+#[test]
+fn colored_spans_on_line_when_no_semantic_update_came_should_return_the_syntax_spans() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let syntax = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.apply_classification_update(syntax, editor.version());
+
+    // Act
+    let colored = colored_lines_of(&editor);
+
+    // Assert
+    assert_eq!(colored, classified_lines_of(&editor));
+}
+
+#[test]
+fn apply_semantic_update_when_the_update_is_for_the_current_version_should_keep_its_spans_apart_from_the_syntax_spans() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let syntax = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [0, 7].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification: KEYWORD }).to_vec(),
+    };
+    editor.apply_classification_update(syntax, editor.version());
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+
+    // Act
+    editor.apply_semantic_update(semantic, editor.version());
+
+    // Assert
+    assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![(4, 5, "variable.local")]]);
+    assert_eq!(classified_lines_of(&editor), [vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]], "the syntax pass's spans are kept as they were");
+}
+
+#[test]
+fn apply_semantic_update_when_text_was_typed_on_an_earlier_line_since_should_move_the_later_lines_spans_with_their_text() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let classified_version = editor.version();
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.set_selection(caret(0));
+    editor.insert_text("x").expect("the edit applies");
+    editor.insert_text("y").expect("the edit applies");
+
+    // Act
+    editor.apply_semantic_update(semantic, classified_version);
+
+    // Assert
+    assert_eq!(text_of(&editor), "xyint a;\nint b;");
+    assert_eq!(semantic_lines_of(&editor).get(1), Some(&vec![(4, 5, "variable.local")]), "the span stays on the `b` it was worked out for");
+}
+
+#[test]
+fn apply_semantic_update_when_lines_were_inserted_since_should_move_the_spans_to_their_new_lines() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let classified_version = editor.version();
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.set_selection(caret(6));
+    editor.insert_newline().expect("the edit applies");
+
+    // Act
+    editor.apply_semantic_update(semantic, classified_version);
+
+    // Assert
+    assert_eq!(text_of(&editor), "int a;\n\nint b;");
+    assert_eq!(semantic_lines_of(&editor).get(2), Some(&vec![(4, 5, "variable.local")]), "the span moved down a line with its text");
+}
+
+#[test]
+fn apply_semantic_update_when_the_version_is_newer_than_the_text_should_keep_the_semantic_spans_it_had() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+    let unknown_version = TextVersion::new(editor.version().get() + 5);
+    let unknown = ClassificationUpdate { range: ByteOffset::new(0)..editor.snapshot().length(), spans: Vec::new() };
+
+    // Act
+    editor.apply_semantic_update(unknown, unknown_version);
+
+    // Assert
+    assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![(4, 5, "variable.local")]]);
+}
+
+#[test]
+fn apply_semantic_update_when_the_update_has_no_spans_should_clear_its_range_so_the_syntax_spans_show() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let syntax = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: vec![
+            ClassifiedSpan { range: ByteOffset::new(0)..ByteOffset::new(3), classification: KEYWORD },
+            ClassifiedSpan { range: ByteOffset::new(4)..ByteOffset::new(5), classification: NAME },
+            ClassifiedSpan { range: ByteOffset::new(7)..ByteOffset::new(10), classification: KEYWORD },
+            ClassifiedSpan { range: ByteOffset::new(11)..ByteOffset::new(12), classification: NAME },
+        ],
+    };
+    editor.apply_classification_update(syntax, editor.version());
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+    let empty = ClassificationUpdate { range: ByteOffset::new(0)..ByteOffset::new(6), spans: Vec::new() };
+
+    // Act
+    editor.apply_semantic_update(empty, editor.version());
+
+    // Assert
+    assert_eq!(semantic_lines_of(&editor), [vec![], vec![(4, 5, "variable.local")]]);
+    assert_eq!(colored_lines_of(&editor), [vec![(0, 3, "keyword"), (4, 5, "variable")], vec![(0, 3, "keyword"), (4, 5, "variable.local")]]);
+}
+
+#[test]
+fn apply_semantic_update_when_the_range_is_empty_should_change_nothing() {
+    // Arrange
+    let text = "int a;\nint b;";
+    let cases = [("at the start", 0), ("inside a line", 3), ("at the end of the text", text.len())];
+    let prepared = cases.map(|(case, offset)| {
+        let mut editor = model(text);
+        let semantic = ClassificationUpdate {
+            range: ByteOffset::new(0)..editor.snapshot().length(),
+            spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+        };
+        editor.apply_semantic_update(semantic, editor.version());
+        (case, editor, ClassificationUpdate { range: ByteOffset::new(offset)..ByteOffset::new(offset), spans: Vec::new() })
+    });
+
+    for (case, mut editor, empty) in prepared {
+        // Act
+        editor.apply_semantic_update(empty, editor.version());
+
+        // Assert
+        assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![(4, 5, "variable.local")]], "case: {case}");
+    }
+}
+
+#[test]
+fn apply_semantic_update_when_a_span_ends_at_the_end_of_the_text_should_keep_it_to_the_last_byte() {
+    // Arrange
+    let mut editor = model("int a;\nint total");
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: vec![ClassifiedSpan { range: ByteOffset::new(11)..ByteOffset::new(16), classification: LOCAL }],
+    };
+
+    // Act
+    editor.apply_semantic_update(semantic, editor.version());
+
+    // Assert
+    assert_eq!(semantic_lines_of(&editor), [vec![], vec![(4, 9, "variable.local")]]);
+}
+
+#[test]
+fn apply_semantic_update_when_a_span_runs_over_a_line_break_should_split_it_per_line_before_the_break() {
+    // Arrange
+    let mut editor = model("s = @\"a\nb\";");
+    let verbatim = Classification::new("string.verbatim");
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: vec![ClassifiedSpan { range: ByteOffset::new(4)..ByteOffset::new(10), classification: verbatim }],
+    };
+
+    // Act
+    editor.apply_semantic_update(semantic, editor.version());
+
+    // Assert
+    assert_eq!(semantic_lines_of(&editor), [vec![(4, 7, "string.verbatim")], vec![(0, 2, "string.verbatim")]]);
+    assert_eq!(colored_lines_of(&editor), [vec![(4, 7, "string.verbatim")], vec![(0, 2, "string.verbatim")]]);
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_semantic_spans_are_shown_should_remove_those_of_the_edited_line_only() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let syntax = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: vec![
+            ClassifiedSpan { range: ByteOffset::new(0)..ByteOffset::new(3), classification: KEYWORD },
+            ClassifiedSpan { range: ByteOffset::new(4)..ByteOffset::new(5), classification: NAME },
+        ],
+    };
+    editor.apply_classification_update(syntax, editor.version());
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+    editor.set_selection(caret(6));
+
+    // Act
+    editor.insert_text("x").expect("the edit applies");
+
+    // Assert
+    assert_eq!(semantic_lines_of(&editor), [vec![], vec![(4, 5, "variable.local")]]);
+    assert_eq!(colored_lines_of(&editor).first(), Some(&vec![(0, 3, "keyword"), (4, 5, "variable")]), "the edited line shows the syntax pass's colors");
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_newline_when_semantic_spans_are_shown_should_move_the_untouched_lines_spans_with_their_lines() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+    editor.set_selection(caret(6));
+
+    // Act
+    editor.insert_newline().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "int a;\n\nint b;");
+    assert_eq!(semantic_lines_of(&editor), [vec![], vec![], vec![(4, 5, "variable.local")]]);
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn delete_backward_when_a_line_break_between_semantic_lines_is_deleted_should_remove_the_joined_lines_spans() {
+    // Arrange
+    let mut editor = model("int a;\nint b;\nint c;");
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11, 18].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+    editor.set_selection(caret(14));
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "int a;\nint b;int c;");
+    assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![]]);
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn undo_when_semantic_spans_are_shown_should_remove_those_of_the_lines_it_changes() {
+    // Arrange
+    let mut editor = model("int a;\nint b;");
+    editor.set_selection(caret(13));
+    editor.insert_text("x").expect("the edit applies");
+    let semantic = ClassificationUpdate {
+        range: ByteOffset::new(0)..editor.snapshot().length(),
+        spans: [4, 11].map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 1), classification: LOCAL }).to_vec(),
+    };
+    editor.apply_semantic_update(semantic, editor.version());
+
+    // Act
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "int a;\nint b;");
+    assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![]]);
+}
+
 #[test]
 fn changed_since_when_text_was_typed_should_return_the_typed_range() {
     // Arrange

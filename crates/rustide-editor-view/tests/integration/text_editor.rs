@@ -3,7 +3,10 @@
 use std::{fs, sync::Arc};
 
 use rustide_commands::CommandOutcome;
-use rustide_syntax::{Classification, fixtures::FakeClassifier};
+use rustide_syntax::{
+    Classification, SemanticError,
+    fixtures::{FakeClassifier, FakeSemanticClassifier},
+};
 use rustide_text::{ByteOffset, TextChange};
 use serde_json::{Value, json};
 
@@ -706,4 +709,457 @@ fn open_file_when_classified_lines_are_out_of_view_should_report_the_visible_lin
     assert_eq!(lines.first(), Some(&1), "the first line is in view and classified");
     assert!(lines.iter().all(|line| *line >= first_visible && *line < first_visible + visible_rows), "only visible lines are reported: {lines:?}");
     assert!(!lines.contains(&302), "the last line is out of view");
+}
+
+/// Returns a fake semantic classifier that gives two names of [`CLASSIFIED_SAMPLE`] classifications of their own.
+fn sample_semantic_classifier() -> Arc<FakeSemanticClassifier> {
+    let classifier = Arc::new(FakeSemanticClassifier::default());
+    classifier.classify_word("Shelf", Classification::new("type.record"));
+    classifier.classify_word("total", Classification::new("field"));
+    classifier
+}
+
+/// Returns the spans the state reports for the 1-based `line`, or `None` when it reports none.
+fn classified_line(fixture: &EditorFixture, line: u64) -> Option<Value> {
+    let state = fixture.state();
+    let lines = state.get("classifiedLines").and_then(Value::as_array).cloned().unwrap_or_default();
+    lines.iter().find(|found| found.get("line").and_then(Value::as_u64) == Some(line)).and_then(|found| found.get("spans")).cloned()
+}
+
+/// Returns the version of the active document's text, or `u64::MAX` when the state has none.
+fn version_of(fixture: &EditorFixture) -> u64 {
+    fixture.state().get("version").and_then(Value::as_u64).unwrap_or(u64::MAX)
+}
+
+/// Returns the version of the text each classify call was made for, oldest first.
+fn classify_call_versions(classifier: &FakeSemanticClassifier) -> Vec<u64> {
+    classifier.classify_calls().iter().map(|(_, snapshot, _)| snapshot.version().get()).collect()
+}
+
+#[test]
+fn open_file_when_a_semantic_classifier_serves_the_file_should_open_a_document_with_its_path_and_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+
+    // Assert
+    let path = fixture.state().get("path").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let opened: Vec<(String, String, u64)> = semantic
+        .opened_documents()
+        .into_iter()
+        .map(|(opened_path, snapshot)| (opened_path.display().to_string(), snapshot.to_text(), snapshot.version().get()))
+        .collect();
+    assert_eq!(opened, [(path, CLASSIFIED_SAMPLE.to_owned(), version_of(&fixture))]);
+}
+
+#[test]
+fn insert_text_when_a_semantic_classifier_serves_the_file_should_give_its_document_every_new_version_in_order() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    let offset = CLASSIFIED_SAMPLE.find("total").expect("the sample has the word");
+    fixture.run("editor.set-selection", &[("anchor", &offset.to_string())]);
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    let first_version = version_of(&fixture);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "y")]);
+
+    // Assert
+    let updates = semantic.updates(0);
+    let versions: Vec<(u64, Option<TextChange>)> = updates.iter().map(|(snapshot, change)| (snapshot.version().get(), *change)).collect();
+    let first_change = TextChange { start: ByteOffset::new(offset), old_end: ByteOffset::new(offset), new_end: ByteOffset::new(offset + 1) };
+    let second_change = TextChange { start: ByteOffset::new(offset + 1), old_end: ByteOffset::new(offset + 1), new_end: ByteOffset::new(offset + 2) };
+    assert_eq!(versions, [(first_version, Some(first_change)), (version_of(&fixture), Some(second_change))]);
+    assert_eq!(updates.last().map(|(snapshot, _)| snapshot.to_text()), Some(fixture.text()), "the document was given the current text");
+}
+
+#[test]
+fn close_document_when_a_semantic_classifier_serves_the_file_should_drop_its_document() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Act
+    let outcome = fixture.run("window.close-document", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(semantic.opened_documents().len(), 1, "the file had one document");
+    assert!(semantic.is_closed(0), "closing the file drops its document");
+}
+
+#[test]
+fn open_file_when_the_text_has_been_still_for_a_short_while_should_classify_the_lines_in_view() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let calls = semantic.classify_calls();
+    let (document, snapshot, range) = calls.last().cloned().expect("the editor asked for the semantic classification");
+    assert_eq!((document, snapshot.version().get()), (0, version_of(&fixture)), "the request is for the current text of the opened document");
+    let last_line_end = ByteOffset::new(CLASSIFIED_SAMPLE.trim_end().len());
+    assert!(range.start == ByteOffset::new(0) && range.end >= last_line_end, "every line of the sample is in view: {range:?}");
+}
+
+#[test]
+fn open_file_when_the_file_is_longer_than_the_view_should_classify_only_the_lines_in_view() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    let last_line_start = ByteOffset::new(text.len() - "class Last\n".len());
+
+    // Act
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let (_, _, range) = semantic.classify_calls().first().cloned().expect("the editor asked for the semantic classification");
+    assert!(range.start == ByteOffset::new(0) && range.end >= ByteOffset::new("class First".len()), "the first line is in view: {range:?}");
+    assert!(range.end <= last_line_start, "the last line is out of view: {range:?}");
+}
+
+#[test]
+fn insert_text_when_the_text_has_not_been_still_yet_should_not_ask_for_its_semantic_classification() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+    let still_version = version_of(&fixture);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+
+    // Assert
+    assert_eq!(classify_call_versions(&semantic), [still_version], "only the text that stayed still was classified");
+}
+
+#[test]
+fn insert_text_when_the_text_has_been_still_since_should_classify_the_new_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    assert_eq!(classify_call_versions(&semantic).last(), Some(&version_of(&fixture)));
+}
+
+#[test]
+fn open_file_when_the_answer_has_not_come_should_not_ask_again() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    assert_eq!(semantic.classify_calls().len(), 1, "one request at a time");
+    assert_eq!(semantic.pending_call_count(), 1, "the request is still waiting for its answer");
+}
+
+#[test]
+fn insert_text_when_a_request_is_pending_should_drop_it_and_ask_for_the_new_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    assert!(semantic.is_cancelled(0), "the request for the old text was dropped");
+    assert_eq!(classify_call_versions(&semantic).last(), Some(&version_of(&fixture)), "the new text was asked for");
+    assert_eq!(semantic.pending_call_count(), 1, "one request at a time");
+}
+
+#[test]
+fn scroll_line_down_when_a_request_is_pending_should_drop_it_and_ask_for_the_lines_now_in_view() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    let text = format!("class First\n{}class Last\n", "x;\n".repeat(300));
+    let last_line_start = ByteOffset::new(text.len() - "class Last\n".len());
+    fixture.open("Long.cs", &text).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Act
+    for _ in 0..295 {
+        fixture.run("editor.scroll-line-down", &[]);
+    }
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let first_visible = fixture.state().get("firstVisibleLine").and_then(Value::as_u64).unwrap_or_default();
+    assert!(first_visible > 1, "the view scrolled to the end of the file");
+    assert!(semantic.is_cancelled(0), "the request for the lines out of view was dropped");
+    let (_, _, range) = semantic.classify_calls().last().cloned().expect("the editor asked for the semantic classification");
+    assert!(range.end > last_line_start, "the lines now in view were asked for: {range:?}");
+    assert_eq!(semantic.pending_call_count(), 1, "one request at a time");
+}
+
+/// Covers SYNTAX-003.
+#[test]
+fn open_file_when_the_semantic_answer_comes_should_color_over_the_syntax_pass() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.classify_csharp_with(&sample_classifier());
+    fixture.classify_csharp_semantically_with(&sample_semantic_classifier());
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let expected = json!([
+        { "line": 1, "spans": [
+            { "character": 1, "length": 5, "classification": "keyword" },
+            { "character": 7, "length": 5, "classification": "type.record" },
+        ] },
+        { "line": 3, "spans": [
+            { "character": 9, "length": 4, "classification": "variable" },
+            { "character": 16, "length": 5, "classification": "field" },
+        ] },
+    ]);
+    assert_eq!(fixture.state().get("classifiedLines"), Some(&expected));
+}
+
+/// Covers SYNTAX-003.
+#[test]
+fn open_file_when_the_semantic_answer_has_not_come_should_show_the_syntax_pass_colors() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.classify_csharp_with(&sample_classifier());
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let expected = json!([
+        { "line": 1, "spans": [
+            { "character": 1, "length": 5, "classification": "keyword" },
+            { "character": 7, "length": 5, "classification": "type.class" },
+        ] },
+        { "line": 3, "spans": [
+            { "character": 9, "length": 4, "classification": "variable" },
+            { "character": 16, "length": 5, "classification": "variable" },
+        ] },
+    ]);
+    assert_eq!(fixture.state().get("classifiedLines"), Some(&expected));
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_the_line_has_semantic_colors_should_show_its_syntax_colors_until_the_next_answer() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.classify_csharp_with(&sample_classifier());
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+    semantic.answer(0);
+    fixture.settle();
+    let offset = CLASSIFIED_SAMPLE.find("total").expect("the sample has the word");
+    fixture.run("editor.set-selection", &[("anchor", &offset.to_string())]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let edited = json!([
+        { "character": 9, "length": 4, "classification": "variable" },
+        { "character": 17, "length": 5, "classification": "variable" },
+    ]);
+    assert_eq!(classified_line(&fixture, 3), Some(edited), "the edited line shows the syntax pass's colors");
+    let untouched = json!([
+        { "character": 1, "length": 5, "classification": "keyword" },
+        { "character": 7, "length": 5, "classification": "type.record" },
+    ]);
+    assert_eq!(classified_line(&fixture, 1), Some(untouched), "a line the edit did not touch keeps its semantic colors");
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_lines_below_have_semantic_colors_should_move_them_with_their_lines() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.classify_csharp_with(&sample_classifier());
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+    semantic.answer(0);
+    fixture.settle();
+    fixture.run("editor.set-selection", &[("anchor", "0")]);
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "// note\n")]);
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let moved = json!([
+        { "character": 9, "length": 4, "classification": "variable" },
+        { "character": 16, "length": 5, "classification": "field" },
+    ]);
+    assert_eq!(classified_line(&fixture, 4), Some(moved), "the line moved down with its semantic colors");
+}
+
+#[test]
+fn answer_with_when_the_language_service_fails_should_leave_the_semantic_colors_as_they_are() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.classify_csharp_with(&sample_classifier());
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+    semantic.answer(0);
+    fixture.settle();
+    let brace_end = CLASSIFIED_SAMPLE.find('{').expect("the sample has a brace") + 1;
+    fixture.run("editor.set-selection", &[("anchor", &brace_end.to_string())]);
+    fixture.run("editor.insert-text", &[("text", " ")]);
+    fixture.wait_for_classifications();
+    fixture.wait_for_semantic_classifications();
+    let before = fixture.state().get("classifiedLines").cloned();
+
+    // Act
+    semantic.answer_with(1, Err(SemanticError::Unavailable { reason: "the host stopped".to_owned() }));
+    fixture.settle();
+
+    // Assert
+    assert_eq!(semantic.classify_calls().len(), 2, "the edit was followed by a second request");
+    assert_eq!(fixture.state().get("classifiedLines").cloned(), before, "the failure changes no color");
+    let untouched = json!([
+        { "character": 9, "length": 4, "classification": "variable" },
+        { "character": 16, "length": 5, "classification": "field" },
+    ]);
+    assert_eq!(classified_line(&fixture, 3), Some(untouched), "the semantic colors of the first answer stay");
+}
+
+#[test]
+fn answer_with_when_the_language_service_fails_should_not_ask_again_until_the_text_changes() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Act
+    semantic.answer_with(0, Err(SemanticError::Failed { message: "no compilation".to_owned() }));
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    assert_eq!(semantic.classify_calls().len(), 1, "the failed request is not asked again while the text is unchanged");
+}
+
+#[test]
+fn insert_text_when_the_last_request_failed_should_ask_again_for_the_new_text() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    semantic.hold_answers();
+    fixture.classify_csharp_semantically_with(&semantic);
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+    semantic.answer_with(0, Err(SemanticError::Unavailable { reason: "the host stopped".to_owned() }));
+    fixture.settle();
+
+    // Act
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    let versions = classify_call_versions(&semantic);
+    assert_eq!(versions.len(), 2, "one request for the opened text and one after the change");
+    assert_eq!(versions.last(), Some(&version_of(&fixture)));
+}
+
+#[test]
+fn open_file_when_several_registrations_have_a_semantic_classifier_should_use_the_last_that_serves_the_file() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let earlier = sample_semantic_classifier();
+    let later = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&earlier);
+    fixture.classify_csharp_semantically_with(&later);
+    fixture.classify_csharp_with(&sample_classifier());
+
+    // Act
+    fixture.open("Shelf.cs", CLASSIFIED_SAMPLE).expect("the file opens");
+
+    // Assert
+    assert_eq!(later.opened_documents().len(), 1, "the last registration with a semantic classifier serves the file");
+    assert!(earlier.opened_documents().is_empty(), "an earlier registration is not used");
+}
+
+#[test]
+fn open_file_when_no_semantic_classifier_serves_the_file_should_open_no_document() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let semantic = sample_semantic_classifier();
+    fixture.classify_csharp_semantically_with(&semantic);
+
+    // Act
+    fixture.open("notes.txt", "class Shelf\n").expect("the file opens");
+    fixture.wait_for_semantic_classifications();
+
+    // Assert
+    assert!(semantic.opened_documents().is_empty(), "the semantic classifier serves C# files only");
+    assert_eq!(semantic.classify_calls().len(), 0, "no document, no request");
 }

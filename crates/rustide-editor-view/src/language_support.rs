@@ -4,7 +4,7 @@ use std::{fmt, path::Path, sync::Arc};
 
 use gpui::{App, Global};
 use rustide_editor::StructureProvider;
-use rustide_syntax::Classifier;
+use rustide_syntax::{Classifier, SemanticClassifier};
 
 /// The file extensions of languages written with braces, which the brace structure provider serves until a language
 /// service gives exact regions.
@@ -28,6 +28,9 @@ pub struct LanguageSupport {
     /// Tells what each piece of a file's text is, for coloring it; `None` leaves it to another registration, and a file
     /// no registration classifies is drawn in the plain text color.
     pub classifier: Option<Arc<dyn Classifier>>,
+    /// Tells what each piece of a file's text means, from a language service, for the second pass of coloring; `None`
+    /// leaves it to another registration, and a file without one keeps the syntax pass's colors.
+    pub semantic_classifier: Option<Arc<dyn SemanticClassifier>>,
 }
 
 impl fmt::Debug for LanguageSupport {
@@ -54,6 +57,13 @@ impl Global for Languages {}
 /// new version of the text on a background thread, one call at a time, soon after the text changes; until an answer
 /// comes, the text keeps the colors it had, moved along with the edits. An answer for a text that has changed since is
 /// moved to the current text (AGENTS.md rule 25). A file without a classifier is drawn in the plain text color.
+///
+/// For the semantic pass, the editor opens a document with the [`SemanticClassifier`] when it opens the file, gives it
+/// every new version of the text in order, and drops it when the file closes. Once the text has been still for a short
+/// while, the editor asks it to classify the lines in view, one request at a time; a request whose answer is no longer
+/// needed, because the text or the view changed, is dropped, which cancels it. An answer's spans color over the syntax
+/// pass's, after being moved to the current text; the lines an edit touches lose their semantic colors until the next
+/// answer. A failed request leaves the colors as they are and is asked again after the next change.
 pub fn register_language(app: &mut App, language: LanguageSupport) {
     app.default_global::<Languages>().0.push(language);
 }
@@ -68,6 +78,12 @@ pub(crate) fn structure_provider_for(app: &App, path: &Path) -> Option<Arc<dyn S
 pub(crate) fn classifier_for(app: &App, path: &Path) -> Option<Arc<dyn Classifier>> {
     let languages = app.try_global::<Languages>()?;
     languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.classifier.as_ref().map(Arc::clone))
+}
+
+/// Returns the semantic classifier for the file at `path`: the last registered one that serves it.
+pub(crate) fn semantic_classifier_for(app: &App, path: &Path) -> Option<Arc<dyn SemanticClassifier>> {
+    let languages = app.try_global::<Languages>()?;
+    languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.semantic_classifier.as_ref().map(Arc::clone))
 }
 
 /// Returns the line comment marker for the file at `path`: the last registered one that serves it.

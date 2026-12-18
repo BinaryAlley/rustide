@@ -171,6 +171,8 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        // The view may have scrolled by the wheel or the scroll bar since the lines in view were last classified.
+        self.refresh_semantics(context);
         let theme = ActiveTheme::of(context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));

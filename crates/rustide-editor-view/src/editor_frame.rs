@@ -150,7 +150,7 @@ impl EditorFrame {
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
         let shown = ShownColumns { first: first_column, count: geometry.columns_in(viewport.width).saturating_add(2), tab_size };
-        let (visible, visible_start, runs) = visible_columns(&text, model.classifications().spans_on_line(line), shown);
+        let (visible, visible_start, runs) = visible_columns(&text, &model.colored_spans_on_line(line), shown);
         let collapsed = collapsed_region_at(model.outlining(), snapshot, line, tab_size);
         let collapsed_box = collapsed.as_ref().map(|(_, replacement)| CollapsedBox {
             rectangle: FrameRectangle {

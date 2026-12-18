@@ -63,6 +63,23 @@ impl ClassificationMap {
         self.lines.resize_with(after.line_count(), Vec::new);
     }
 
+    /// Moves the classifications along with `edits` as [`ClassificationMap::apply_edits`] does, then removes those of
+    /// every line of `after` that an edit's new text touches.
+    pub(crate) fn apply_edits_clearing_lines(&mut self, edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot) {
+        self.apply_edits(edits, before, after);
+        let mut growth = 0_isize;
+        for edit in edits {
+            let start = shifted(edit.range.start, growth);
+            let end = ByteOffset::new(start.get().saturating_add(edit.text.len()));
+            for line in after.line_of(start).get()..=after.line_of(end).get() {
+                if let Some(spans) = self.lines.get_mut(line) {
+                    spans.clear();
+                }
+            }
+            growth = growth.saturating_add(to_signed(edit.text.len())).saturating_sub(to_signed(edit.range.end.get().saturating_sub(edit.range.start.get())));
+        }
+    }
+
     /// Returns the spans of `lines`, with offsets counted from the start of `snapshot`.
     fn absolute_spans(&self, lines: Range<usize>, snapshot: &TextSnapshot) -> Vec<ClassifiedSpan> {
         let mut spans = Vec::new();
@@ -76,6 +93,21 @@ impl ClassificationMap {
         }
         spans
     }
+}
+
+/// Returns `top`'s spans and the parts of `base`'s spans that no span of `top` covers, in order; both lists are in order
+/// and without overlaps.
+pub(crate) fn overlay(base: &[ClassifiedSpan], top: &[ClassifiedSpan]) -> Vec<ClassifiedSpan> {
+    let mut spans: Vec<ClassifiedSpan> = top.to_vec();
+    for span in base {
+        let mut pieces = vec![span.clone()];
+        for cover in top.iter().filter(|cover| cover.range.start < span.range.end && cover.range.end > span.range.start) {
+            pieces = pieces.iter().flat_map(|piece| outside(piece, &cover.range)).collect();
+        }
+        spans.extend(pieces);
+    }
+    spans.sort_by_key(|span| span.range.start);
+    spans
 }
 
 /// Returns the parts of `span` outside `range`.

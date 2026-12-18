@@ -21,7 +21,13 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
     let classifier = CSharpClassifier::new()?;
     register_language(
         app,
-        LanguageSupport { can_handle: is_csharp_file, structure_provider: None, line_comment: None, classifier: Some(Arc::new(classifier)) },
+        LanguageSupport {
+            can_handle: is_csharp_file,
+            structure_provider: None,
+            line_comment: None,
+            classifier: Some(Arc::new(classifier)),
+            semantic_classifier: None,
+        },
     );
     Ok(())
 }

@@ -28,9 +28,24 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_editor_commands(app)?;
     register_language(
         app,
-        LanguageSupport { can_handle: is_brace_language, structure_provider: Some(Arc::new(BraceStructureProvider)), line_comment: None, classifier: None },
+        LanguageSupport {
+            can_handle: is_brace_language,
+            structure_provider: Some(Arc::new(BraceStructureProvider)),
+            line_comment: None,
+            classifier: None,
+            semantic_classifier: None,
+        },
     );
-    register_language(app, LanguageSupport { can_handle: has_slash_line_comments, structure_provider: None, line_comment: Some("//"), classifier: None });
+    register_language(
+        app,
+        LanguageSupport {
+            can_handle: has_slash_line_comments,
+            structure_provider: None,
+            line_comment: Some("//"),
+            classifier: None,
+            semantic_classifier: None,
+        },
+    );
     register_document_editor(
         app,
         DocumentEditorFactory {

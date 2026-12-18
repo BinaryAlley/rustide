@@ -5,7 +5,10 @@ use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
-use rustide_syntax::{Classifier, fixtures::FakeClassifier};
+use rustide_syntax::{
+    Classifier, SemanticClassifier,
+    fixtures::{FakeClassifier, FakeSemanticClassifier},
+};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, register_shell_commands};
 use rustide_workspace::HostLaunchOptions;
@@ -17,6 +20,10 @@ const STRUCTURE_WAIT: Duration = Duration::from_millis(500);
 
 /// How long the tests wait for the editor to classify the text after it was opened or changed.
 const CLASSIFICATION_WAIT: Duration = Duration::from_millis(500);
+
+/// How long the tests let the text stay still, so that the editor asks for the semantic classification of the lines in
+/// view: longer than any "short while" the semantic pass waits for.
+const SEMANTIC_WAIT: Duration = Duration::from_secs(2);
 
 /// A shell with the text editor registered, the test's application, and a temporary folder for its files.
 pub(crate) struct EditorFixture {
@@ -94,9 +101,39 @@ impl EditorFixture {
                     structure_provider: None,
                     line_comment: None,
                     classifier: Some(registered),
+                    semantic_classifier: None,
                 },
             );
         });
+    }
+
+    /// Registers `classifier` as the semantic classifier of C# files (`.cs`), after the text editor's own registrations.
+    pub(crate) fn classify_csharp_semantically_with(&self, classifier: &Arc<FakeSemanticClassifier>) {
+        let registered: Arc<dyn SemanticClassifier> = Arc::<FakeSemanticClassifier>::clone(classifier);
+        self.context.update(|app| {
+            register_language(
+                app,
+                LanguageSupport {
+                    can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                    structure_provider: None,
+                    line_comment: None,
+                    classifier: None,
+                    semantic_classifier: Some(registered),
+                },
+            );
+        });
+    }
+
+    /// Lets the text stay still long enough for the editor to ask for its semantic classification, and lets an answer
+    /// that is ready be taken.
+    pub(crate) fn wait_for_semantic_classifications(&self) {
+        self.context.executor().advance_clock(SEMANTIC_WAIT);
+        self.context.run_until_parked();
+    }
+
+    /// Runs whatever is ready to run, such as taking an answer that just arrived, without letting any time pass.
+    pub(crate) fn settle(&self) {
+        self.context.run_until_parked();
     }
 
     /// Lets the text be classified after it was opened or changed.
