@@ -68,7 +68,7 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 - **SESEARCH-009** — **The button at the right end** is a magnifier until a search starts, and a cross from then until
   the search is cleared (observed). The magnifier stays while the user types the first text, and the cross stays while
   the text is changed (observed).
-  - Clicking the magnifier starts the search, also with one or two characters (observed; SESEARCH-030). With an empty box
+  - Clicking the magnifier starts the search, whatever the length of the text (observed; SESEARCH-030). With an empty box
     it only focuses the box (inferred).
   - Clicking the cross clears the search (SESEARCH-060) and leaves the focus in the box (observed). During a running
     search it does the same: the search stops and the full tree returns (inferred).
@@ -140,7 +140,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 
   Each change starts the second again, and the length after the change decides. Until the search starts the tree does not
   change: it goes on showing the full tree or the previous results. Characters are counted in the search text, so white
-  space at its ends does not count and white space inside does (inferred). This departs from the product, which waits about one second whatever the length (observed).
+  space at its ends does not count and white space inside does (inferred). This departs from the product, which waits about one second
+  whatever the length (observed).
 - **SESEARCH-031** — Deleting all the text clears the search at once (*revised, 2026-12-18:* the product waits one second
   here too). Text that is only white space counts as empty (observed). White space at the ends is ignored, but stays in
   the box (observed).
