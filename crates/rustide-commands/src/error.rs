@@ -11,6 +11,12 @@ pub enum CommandError {
         /// The identifier.
         id: CommandId,
     },
+    /// Another permission already has this name.
+    #[error("a permission with the name {name} is already registered")]
+    DuplicatePermission {
+        /// The name.
+        name: &'static str,
+    },
     /// An argument names no parameter of the command.
     #[error("the command {id} takes no argument named {name}")]
     UnknownArgument {

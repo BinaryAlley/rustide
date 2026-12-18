@@ -4,11 +4,11 @@
 use std::{path::Path, rc::Rc};
 
 use gpui::{App, Entity};
-use rustide_commands::{Command, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use serde_json::Value;
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, StateRegistry, StatusMessage,
+    CommandDispatcher, CommandHandler, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, StateRegistry, StatusMessage,
     document_commands::{SAVED_MESSAGE, save_failure_message},
     save_prompt::{SavePrompt, SavePromptAnswer, SavePromptPurpose},
 };
@@ -24,6 +24,10 @@ const ANSWER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// What agents need for the answer that throws unsaved changes away.
+const ANSWER_ACCESS: AgentAccess =
+    AgentAccess::NeedsPermissions(&[PermissionNeed::ForArgument { permission: &DISCARD_UNSAVED_WORK, parameter: "answer", values: &["dont-save"] }]);
+
 /// Registers the command that answers the save prompt of `documents`, and the `shell.save-prompt` state.
 ///
 /// # Errors
@@ -35,7 +39,8 @@ pub(crate) fn register_save_prompt_commands(app: &mut App, documents: &Entity<Do
         let answer = SavePromptAnswer::from_name(arguments.get("answer").unwrap_or_default()).map_err(|error| error.to_string())?;
         answer_save_prompt(&answer_documents, answer, handler_app).map_err(|error| error.to_string())
     });
-    CommandDispatcher::register(app, Command::new(ANSWER_SAVE_PROMPT, "Answer Save Prompt").with_parameters(ANSWER_PARAMETERS), Some(answer))?;
+    let command = Command::new(ANSWER_SAVE_PROMPT, "Answer Save Prompt").with_parameters(ANSWER_PARAMETERS).with_agent_access(ANSWER_ACCESS);
+    CommandDispatcher::register(app, command, Some(answer))?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,

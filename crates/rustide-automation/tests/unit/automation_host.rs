@@ -3,11 +3,14 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{Command, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{CommandDispatcher, CommandHandler, StatePart, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
-use crate::{AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription, answer_request};
+use crate::{
+    AgentAccessDescription, ArgumentValues, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType,
+    PermissionDescription, RunOutcome, StateDescription, answer_request, automation_host::answer_request_with,
+};
 
 /// The parameters of the test command: an optional path.
 const PATH_PARAMETERS: &[CommandParameter] = &[CommandParameter { name: "path", description: "A path.", kind: ParameterKind::Path, is_required: false }];
@@ -42,7 +45,14 @@ fn answer_request_when_listing_should_describe_commands_and_states() {
         commands,
         AutomationResponse::Commands {
             commands: vec![
-                CommandDescription { id: "test.later".to_owned(), label: "Later".to_owned(), shortcut: None, is_implemented: false, parameters: Vec::new() },
+                CommandDescription {
+                    id: "test.later".to_owned(),
+                    label: "Later".to_owned(),
+                    shortcut: None,
+                    is_implemented: false,
+                    parameters: Vec::new(),
+                    agent_access: AgentAccessDescription::Harmless
+                },
                 CommandDescription {
                     id: "test.run".to_owned(),
                     label: "Run".to_owned(),
@@ -54,6 +64,7 @@ fn answer_request_when_listing_should_describe_commands_and_states() {
                         parameter_type: ParameterType::Path,
                         is_required: false
                     }],
+                    agent_access: AgentAccessDescription::Harmless,
                 },
             ],
         }
@@ -236,4 +247,316 @@ fn answer_request_when_the_list_became_shorter_should_answer_for_the_new_list() 
     // Assert
     assert_eq!(before, shown(json!({ "items": [4, 5, 6, 7], "itemCount": 10, "firstItem": 4 })));
     assert_eq!(after, shown(json!({ "items": [], "itemCount": 3, "firstItem": 4 })));
+}
+
+/// The arguments of a request, as pairs of names and values.
+type ArgumentPairs = &'static [(&'static str, &'static str)];
+
+/// A permission of the tests.
+const COMMIT: AgentPermission = AgentPermission { name: "Commit", description: "Changes the history." };
+
+/// Another permission of the tests.
+const PUSH: AgentPermission = AgentPermission { name: "Push", description: "Sends commits to others." };
+
+/// A third permission of the tests.
+const DISCARD: AgentPermission = AgentPermission { name: "Discard Unsaved Work", description: "Loses what was not saved." };
+
+/// The parameters of the test command that is dangerous for one of its answers only.
+const ANSWER_PARAMETERS: &[CommandParameter] = &[CommandParameter { name: "answer", description: "The answer.", kind: ParameterKind::Text, is_required: true }];
+
+/// Why no agent may run the test command that is for the user only.
+const ENABLE_ALL_REASON: &str = "Only the user can change what AI agents may do.";
+
+/// The commands the permission tests run: identifier, parameters and whether agents may run them.
+const LIMITED_COMMANDS: [(&str, &[CommandParameter], AgentAccess); 5] = [
+    ("test.harmless", &[], AgentAccess::Harmless),
+    ("test.commit", &[], AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT)])),
+    ("test.commit-and-push", &[], AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), PermissionNeed::Always(&PUSH)])),
+    (
+        "test.answer",
+        ANSWER_PARAMETERS,
+        AgentAccess::NeedsPermissions(&[PermissionNeed::ForArgument { permission: &DISCARD, parameter: "answer", values: &["dont-save"] }]),
+    ),
+    ("test.enable-all", &[], AgentAccess::UserOnly { reason: ENABLE_ALL_REASON }),
+];
+
+/// The status bar message before each request of the permission tests.
+const UNTOUCHED: &str = "nothing has changed this message";
+
+/// Registers [`LIMITED_COMMANDS`] and the permissions they name, and `test.later`, which needs [`COMMIT`] and does nothing yet. Returns the identifiers of the
+/// commands that ran.
+fn register_limited_commands(app: &mut gpui::App) -> Rc<RefCell<Vec<&'static str>>> {
+    let ran: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    for permission in [COMMIT, PUSH, DISCARD] {
+        CommandDispatcher::add_permission(app, permission).expect("the name is new");
+    }
+    for (id, parameters, access) in LIMITED_COMMANDS {
+        let handler_ran = Rc::clone(&ran);
+        let handler: CommandHandler = Rc::new(move |_, handler_app| {
+            handler_ran.borrow_mut().push(id);
+            StatusMessage::set(handler_app, "Done");
+            Ok(())
+        });
+        let command = Command::new(CommandId::new(id), id).with_parameters(parameters).with_agent_access(access);
+        CommandDispatcher::register(app, command, Some(handler)).expect("the id is new");
+    }
+    let later = Command::new(CommandId::new("test.later"), "Later")
+        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT)]))
+        .not_implemented();
+    CommandDispatcher::register(app, later, None).expect("the id is new");
+    StatusMessage::set(app, UNTOUCHED);
+    ran
+}
+
+/// Returns the request to run `command` with `arguments`.
+fn run_request(command: &str, arguments: &[(&str, &str)]) -> AutomationRequest {
+    let arguments = arguments.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+    AutomationRequest::RunCommand { command: command.to_owned(), arguments }
+}
+
+/// Returns why the command did not run, or `None` when `response` says anything else.
+fn refusal(response: &AutomationResponse) -> Option<&str> {
+    match response {
+        AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } => Some(message),
+        AutomationResponse::Commands { .. }
+        | AutomationResponse::CommandRun { .. }
+        | AutomationResponse::States { .. }
+        | AutomationResponse::State { .. }
+        | AutomationResponse::Error { .. } => None,
+    }
+}
+
+/// Covers ADR 0006, points 2 and 3, and GITBASE-087: the result says that the command did not run, names every permission that is missing and says who can
+/// turn it on.
+#[test]
+fn answer_request_when_a_command_needs_permissions_should_refuse_it_and_change_nothing() {
+    // Arrange
+    let context = TestAppContext::single();
+    let ran = context.update(register_limited_commands);
+    let cases: [(&str, ArgumentPairs, &[&str]); 3] = [
+        ("test.commit", &[], &["Commit"]),
+        ("test.commit-and-push", &[], &["Commit", "Push"]),
+        ("test.answer", &[("answer", "dont-save")], &["Discard Unsaved Work"]),
+    ];
+
+    for (command, arguments, names) in cases {
+        // Act
+        let response = context.update(|app| answer_request(run_request(command, arguments), app));
+
+        // Assert
+        let message = refusal(&response).unwrap_or_default();
+        assert!(names.iter().all(|name| message.contains(name)), "{command}: {response:?}");
+        assert!(message.contains("did not run") && message.contains("Only the user can turn"), "{command}: {response:?}");
+        assert_eq!(*ran.borrow(), Vec::<&str>::new(), "{command}");
+        assert_eq!(context.read(StatusMessage::text).as_ref(), UNTOUCHED, "{command}");
+    }
+}
+
+/// Covers ADR 0006, points 2 and 4.
+#[test]
+fn answer_request_when_a_command_or_its_argument_needs_no_permission_should_run_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let ran = context.update(register_limited_commands);
+    let cases: [(&str, ArgumentPairs); 3] = [("test.harmless", &[]), ("test.answer", &[("answer", "save")]), ("test.answer", &[("answer", "cancel")])];
+
+    for (command, arguments) in cases {
+        // Act
+        let response = context.update(|app| answer_request(run_request(command, arguments), app));
+
+        // Assert
+        let completed = AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Done".to_owned() } };
+        assert_eq!(response, completed, "{command} {arguments:?}");
+    }
+    assert_eq!(*ran.borrow(), ["test.harmless", "test.answer", "test.answer"]);
+}
+
+/// Covers ADR 0006, point 3, and GITBASE-087: the refusal is the same whatever else would keep the command from running.
+#[test]
+fn answer_request_when_a_dangerous_command_could_not_run_anyway_should_give_the_same_refusal() {
+    // Arrange
+    let context = TestAppContext::single();
+    let ran = context.update(register_limited_commands);
+    let commit = CommandId::new("test.commit");
+    let refused = context.update(|app| answer_request(run_request("test.commit", &[]), app));
+    let asked = Rc::new(RefCell::new(0));
+    let enablement_asked = Rc::clone(&asked);
+    context.update(|app| {
+        let enablement = Rc::new(move |_: &gpui::App| {
+            *enablement_asked.borrow_mut() += 1;
+            false
+        });
+        CommandDispatcher::set_enablement(app, commit, enablement);
+    });
+
+    // Act
+    let disabled = context.update(|app| answer_request(run_request("test.commit", &[]), app));
+    let with_unknown_argument = context.update(|app| answer_request(run_request("test.commit", &[("colour", "red")]), app));
+    let not_implemented = context.update(|app| answer_request(run_request("test.later", &[]), app));
+
+    // Assert
+    assert!(refusal(&refused).is_some_and(|message| message.contains("Only the user can turn")), "{refused:?}");
+    assert_eq!((&disabled, &with_unknown_argument), (&refused, &refused));
+    assert!(refusal(&not_implemented).is_some_and(|message| message.contains("Commit") && message.contains("Only the user can turn")), "{not_implemented:?}");
+    assert_eq!((*asked.borrow(), ran.borrow().len()), (0, 0));
+}
+
+/// Covers ADR 0006, point 7: whatever an agent adds to a request, the command stays refused, and no request turns a permission on.
+#[test]
+fn answer_request_when_an_agent_claims_to_have_the_permission_should_still_refuse() {
+    // Arrange
+    let context = TestAppContext::single();
+    let ran = context.update(register_limited_commands);
+    let claims: [ArgumentPairs; 5] =
+        [&[("permission", "Commit")], &[("permissions", "Commit")], &[("isOn", "true")], &[("confirmed", "true")], &[("force", "true"), ("Commit", "true")]];
+
+    for claim in claims {
+        // Act
+        let response = context.update(|app| answer_request(run_request("test.commit", claim), app));
+
+        // Assert
+        assert!(refusal(&response).is_some_and(|message| message.contains("Only the user can turn")), "{claim:?}: {response:?}");
+    }
+    let in_the_request = r#"{"type":"runCommand","body":{"command":"test.commit","arguments":{},"permissions":["Commit"]}}"#;
+    let parsed = serde_json::from_str::<AutomationRequest>(in_the_request);
+    assert!(matches!(&parsed, Err(error) if error.to_string().contains("permissions")), "{parsed:?}");
+    let after = context.update(|app| answer_request(run_request("test.commit", &[]), app));
+    assert!(refusal(&after).is_some(), "{after:?}");
+    assert_eq!(*ran.borrow(), Vec::<&str>::new());
+}
+
+/// Covers ADR 0006, point 2, and GITBASE-087: a person runs the same command through the menus, keys and buttons.
+#[test]
+fn run_when_a_person_runs_a_command_that_is_refused_to_agents_should_run_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let ran = context.update(register_limited_commands);
+    let refused = context.update(|app| answer_request(run_request("test.commit", &[]), app));
+
+    // Act
+    let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("test.commit"), &CommandArguments::default(), app));
+
+    // Assert
+    assert!(refusal(&refused).is_some(), "{refused:?}");
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(*ran.borrow(), ["test.commit"]);
+}
+
+/// What a request with some permissions on leads to: the command runs, or the refusal names the first permission and not the second.
+type Expected = Result<(), (&'static str, &'static str)>;
+
+/// Covers ADR 0006, points 3 and 9: the permissions become settings, so the check works with some of them on. Only code inside this crate can say which are.
+#[test]
+fn answer_request_with_when_permissions_are_on_should_run_what_they_cover_and_name_only_the_missing_ones() {
+    // Arrange
+    let cases: [(&str, &[&str], ArgumentPairs, Expected); 7] = [
+        ("test.commit", &["Commit"], &[], Ok(())),
+        ("test.commit", &["Push"], &[], Err(("Commit", "Push"))),
+        ("test.commit-and-push", &["Commit", "Push"], &[], Ok(())),
+        ("test.commit-and-push", &["Commit"], &[], Err(("Push", "Commit"))),
+        ("test.commit-and-push", &["Push"], &[], Err(("Commit", "Push"))),
+        ("test.answer", &["Discard Unsaved Work"], &[("answer", "dont-save")], Ok(())),
+        ("test.answer", &["Commit"], &[("answer", "dont-save")], Err(("Discard Unsaved Work", "Commit"))),
+    ];
+
+    for (command, names_on, arguments, expected) in cases {
+        let context = TestAppContext::single();
+        let ran = context.update(register_limited_commands);
+        let is_on = |permission: &AgentPermission| names_on.contains(&permission.name);
+
+        // Act
+        let response = context.update(|app| answer_request_with(run_request(command, arguments), &is_on, app));
+
+        // Assert
+        match expected {
+            Ok(()) => assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{command}: {response:?}"),
+            Err((missing, not_named)) => {
+                let names_the_missing_one = refusal(&response).is_some_and(|message| message.contains(missing) && !message.contains(not_named));
+                assert!(names_the_missing_one, "{command} with {names_on:?}: {response:?}");
+            }
+        }
+        assert_eq!(ran.borrow().len(), usize::from(expected.is_ok()), "{command} with {names_on:?}");
+    }
+}
+
+/// Covers ADR 0006, point 6: agents see the permissions of a command, for which arguments it needs them and whether they are on.
+#[test]
+fn answer_request_with_when_listing_commands_should_describe_their_permissions() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(register_limited_commands);
+    let is_on = |permission: &AgentPermission| permission.name == "Push";
+    let described = |permission: AgentPermission, is_expected_on: bool, for_argument: Option<ArgumentValues>| PermissionDescription {
+        name: permission.name.to_owned(),
+        description: permission.description.to_owned(),
+        is_on: is_expected_on,
+        for_argument,
+    };
+    let needs = |permissions: Vec<PermissionDescription>| AgentAccessDescription::NeedsPermissions { permissions };
+    let answer = ArgumentValues { parameter: "answer".to_owned(), values: vec!["dont-save".to_owned()] };
+
+    // Act
+    let response = context.update(|app| answer_request_with(AutomationRequest::ListCommands, &is_on, app));
+
+    // Assert
+    let AutomationResponse::Commands { commands } = response else { panic!("unexpected response: {response:?}") };
+    let access: Vec<(&str, AgentAccessDescription)> = commands.iter().map(|command| (command.id.as_str(), command.agent_access.clone())).collect();
+    assert_eq!(
+        access,
+        [
+            ("test.answer", needs(vec![described(DISCARD, false, Some(answer))])),
+            ("test.commit", needs(vec![described(COMMIT, false, None)])),
+            ("test.commit-and-push", needs(vec![described(COMMIT, false, None), described(PUSH, true, None)])),
+            ("test.enable-all", AgentAccessDescription::UserOnly { reason: ENABLE_ALL_REASON.to_owned() }),
+            ("test.harmless", AgentAccessDescription::Harmless),
+            ("test.later", needs(vec![described(COMMIT, false, None)])),
+        ]
+    );
+}
+
+/// Covers ADR 0006, point 7, and the form of the refusals of OPTIONS-080 and MCPOPTIONS-053: no permission allows a command that is for the user only, so its
+/// refusal names none and gives the reason of the command. A person still runs it.
+#[test]
+fn answer_request_with_when_the_command_is_for_the_user_only_should_refuse_it_whatever_is_on() {
+    for is_everything_on in [false, true] {
+        // Arrange
+        let context = TestAppContext::single();
+        let ran = context.update(register_limited_commands);
+        let is_on = |_: &AgentPermission| is_everything_on;
+
+        // Act
+        let response = context.update(|app| answer_request_with(run_request("test.enable-all", &[]), &is_on, app));
+        let with_claim = context.update(|app| answer_request_with(run_request("test.enable-all", &[("permission", "Commit")]), &is_on, app));
+
+        // Assert
+        assert_eq!(refusal(&response), Some("This did not run. Only the user can change what AI agents may do."));
+        assert_eq!(with_claim, response);
+        assert_eq!(context.read(StatusMessage::text).as_ref(), UNTOUCHED);
+        assert_eq!(*ran.borrow(), Vec::<&str>::new());
+        let by_a_person = context.update(|app| CommandDispatcher::run(CommandId::new("test.enable-all"), &CommandArguments::default(), app));
+        assert_eq!(by_a_person, CommandOutcome::Completed);
+    }
+}
+
+/// Covers ADR 0006, points 3 and 9: until there are settings, every permission is off, whatever the features add.
+#[test]
+fn answer_request_when_listing_commands_should_say_that_every_permission_is_off() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(register_limited_commands);
+
+    // Act
+    let response = context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+
+    // Assert
+    let AutomationResponse::Commands { commands } = response else { panic!("unexpected response: {response:?}") };
+    let permissions: Vec<PermissionDescription> = commands
+        .into_iter()
+        .flat_map(|command| match command.agent_access {
+            AgentAccessDescription::NeedsPermissions { permissions } => permissions,
+            AgentAccessDescription::Harmless | AgentAccessDescription::UserOnly { .. } => Vec::new(),
+        })
+        .collect();
+    assert_eq!(permissions.len(), 5);
+    assert!(permissions.iter().all(|permission| !permission.is_on), "{permissions:?}");
 }

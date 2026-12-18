@@ -56,7 +56,7 @@ The first permissions. More come with the features that need them:
 | Rename and Move Files | renaming and moving files, folders and projects, taking files out of a project |
 | Commit | making, changing or removing commits: commit, amend, merge, rebase, revert, cherry-pick, pull, reset, deleting a branch |
 | Push | sending anything to a server: push, sync, force push, pushed tags, deleting a branch on a server |
-| Open Solutions | opening and closing a solution, project, folder or workspace, and loading projects, also again or with their dependencies |
+| Open Solutions | opening and closing a solution, project, folder or workspace, and loading projects, also again or with their dependencies, and unloading them |
 | Run Programs | building, running, testing and debugging, restoring or installing packages, opening a terminal, opening a web address that a package or project chose |
 
 Editing open documents and saving them are harmless in this sense: both can be taken back with Undo.

@@ -1,15 +1,21 @@
-//! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
+//! The behavior tests of AGENTS.md rule 62: an agent drives the Solution Explorer with a solution that a person opened, types with
 //! the completion list, answers the save prompt, navigates backward through the navigation history, saves a changed
 //! file, searches in the Solution Explorer, reads a tree of more than 1,000 rows in parts, and uses what a feature contributed
 //! to the menus, the main toolbar and the status bar, through MCP alone, against a real workbench.
 
-use std::{fs, path::PathBuf, rc::Rc, sync::Arc, thread};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    thread,
+};
 
 use gpui::{App, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_cli::serve_mcp;
-use rustide_commands::{Command, CommandId, MenuItem};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, MenuItem};
 use rustide_editor_view::{LanguageSupport, register_language};
 use rustide_language::{
     CompletionItemKind, LanguageService,
@@ -28,7 +34,7 @@ use serde_json::{Value, json};
 
 /// Serves the MCP messages `messages` to `client` on another thread while `context` answers, and returns the
 /// responses.
-fn mcp_session(context: &TestAppContext, client: &ChannelAutomationClient, allowed_folders: Vec<PathBuf>, messages: &[Value]) -> Vec<Value> {
+pub(crate) fn mcp_session(context: &TestAppContext, client: &ChannelAutomationClient, allowed_folders: Vec<PathBuf>, messages: &[Value]) -> Vec<Value> {
     let mut input = messages.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
     input.push('\n');
     let session_client = client.clone();
@@ -45,20 +51,36 @@ fn mcp_session(context: &TestAppContext, client: &ChannelAutomationClient, allow
 }
 
 /// Returns a JSON-RPC request calling the tool `name` with `arguments`.
-fn tool_call(id: u32, name: &str, arguments: &Value) -> Value {
+pub(crate) fn tool_call(id: u32, name: &str, arguments: &Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
 }
 
 /// Returns the parsed text of the tool result in `response`, and whether it is an error.
-fn tool_result(response: Option<&Value>) -> (Value, bool) {
+pub(crate) fn tool_result(response: Option<&Value>) -> (Value, bool) {
     let result = response.and_then(|value| value.get("result"));
     let text = result.and_then(|value| value.pointer("/content/0/text")).and_then(Value::as_str).unwrap_or_default();
     (serde_json::from_str(text).unwrap_or(Value::Null), result.and_then(|value| value.get("isError")).and_then(Value::as_bool).unwrap_or(true))
 }
 
 /// Returns the key of the row whose text is `text` in the Solution Explorer state `tree`.
-fn row_key(tree: &Value, text: &str) -> Option<String> {
+pub(crate) fn row_key(tree: &Value, text: &str) -> Option<String> {
     tree.get("rows")?.as_array()?.iter().find(|row| row.get("text") == Some(&json!(text)))?.get("key")?.as_str().map(str::to_owned)
+}
+
+/// Opens the solution at `path` in `workbench` as a person does with File > Open, which needs no permission (ADR 0006, point 2), and waits until it has
+/// loaded.
+///
+/// # Errors
+///
+/// Returns the outcome of the command when it did not open the solution.
+pub(crate) fn open_solution_as_a_person(context: &TestAppContext, workbench: &Workbench, path: &Path) -> Result<(), CommandOutcome> {
+    let arguments = CommandArguments::default().with("path", path.to_string_lossy());
+    let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("file.open-project-solution"), &arguments, app));
+    if outcome != CommandOutcome::Completed {
+        return Err(outcome);
+    }
+    wait_until_loaded(context, workbench);
+    Ok(())
 }
 
 /// Waits until the solution of `workbench` has loaded: its tree exists and nothing is loading.
@@ -80,7 +102,7 @@ fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
 }
 
 #[test]
-fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_solution_explorer() {
+fn serve_mcp_when_a_person_opened_a_solution_should_let_an_agent_read_and_drive_the_solution_explorer() {
     // Arrange
     let context = TestAppContext::single();
     let mut solution_fixture = SolutionFileFixture::default();
@@ -95,22 +117,15 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_sol
     let allowed = vec![solution_file.folder().to_path_buf()];
     let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
     let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-    let path = solution_file.path().display().to_string();
 
     // Act
-    let opening = mcp_session(
+    let opened = open_solution_as_a_person(&context, &workbench, solution_file.path());
+    let listing = mcp_session(
         &context,
         &client,
         allowed.clone(),
-        &[
-            initialize.clone(),
-            initialized.clone(),
-            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
-            tool_call(3, "command_file_open-project-solution", &json!({ "path": path })),
-            tool_call(4, "command_file_open-project-solution", &json!({ "path": "/outside/Other.slnx" })),
-        ],
+        &[initialize.clone(), initialized.clone(), json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })],
     );
-    wait_until_loaded(&context, &workbench);
     let reading =
         mcp_session(&context, &client, allowed.clone(), &[initialize.clone(), initialized.clone(), tool_call(5, "state_solution-explorer_tree", &json!({}))]);
     let (tree, _) = tool_result(reading.get(1));
@@ -129,21 +144,51 @@ fn serve_mcp_when_an_agent_opens_a_solution_should_let_it_read_and_drive_the_sol
     );
 
     // Assert
-    let tool_names: Vec<&str> = opening
+    let tool_names: Vec<&str> = listing
         .get(1)
         .and_then(|response| response.pointer("/result/tools"))
         .and_then(Value::as_array)
         .map_or_else(Vec::new, |tools| tools.iter().filter_map(|tool| tool.get("name").and_then(Value::as_str)).collect());
     assert!(tool_names.contains(&"command_solution-explorer_select-node"), "tools: {tool_names:?}");
     assert!(tool_names.contains(&"state_workspace_solution"), "tools: {tool_names:?}");
-    assert!(!tool_result(opening.get(2)).1, "open: {:?}", opening.get(2));
-    assert!(tool_result(opening.get(3)).1, "a path outside the allowed folders is refused: {:?}", opening.get(3));
+    assert_eq!(opened, Ok(()));
     assert_ne!(docs, "", "tree: {tree}");
     assert!(!tool_result(driving.get(1)).1, "expand: {:?}", driving.get(1));
     let (expanded_tree, _) = tool_result(driving.get(2));
     assert!(row_key(&expanded_tree, "readme.md").is_some(), "tree: {expanded_tree}");
     let (properties, properties_is_error) = tool_result(driving.get(3));
     assert!(properties_is_error, "a command that does nothing yet must not look like it worked: {properties}");
+}
+
+/// Covers AGENTS.md rule 63: with a solution open, an agent still cannot name a path outside its folder and the folders the server was given. Opening a file
+/// needs no permission, so only the folder check refuses it.
+#[test]
+fn serve_mcp_when_an_agent_opens_a_file_outside_the_allowed_folders_should_refuse_the_path_and_open_nothing() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
+    let outside_folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let outside_file = outside_folder.path().join("Other.txt");
+    fs::write(&outside_file, "not for agents\n").expect("the file can be written");
+    let path = outside_file.display().to_string();
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let calls = [tool_call(2, "command_file_open-file", &json!({ "path": path })), tool_call(3, "state_shell_documents", &json!({}))];
+
+    // Act
+    let responses = mcp_session(&context, &client, vec![solution_file.folder().to_path_buf()], &[&[initialize, initialized], &calls[..]].concat());
+
+    // Assert
+    assert!(tool_result(responses.get(1)).1, "a path outside the allowed folders is refused: {responses:?}");
+    let refusal = responses.get(1).and_then(|response| response.pointer("/result/content/0/text")).and_then(Value::as_str).unwrap_or_default();
+    assert!(refusal.contains("refused the path") && refusal.contains(&path), "the refusal is about the folder: {refusal}");
+    assert_eq!(tool_result(responses.get(2)).0.get("documents"), Some(&json!([])), "nothing opened: {responses:?}");
 }
 
 /// Returns the rows of the Solution Explorer state `tree`: the text of each, whether it matches the search, and its highlighted parts.
@@ -183,8 +228,7 @@ fn serve_mcp_when_an_agent_searches_the_solution_explorer_should_let_it_read_ope
         responses
     };
     let read_tree = || tool_result(session(&[tool_call(2, "state_solution-explorer_tree", &json!({}))]).get(1)).0;
-    session(&[tool_call(2, "command_file_open-project-solution", &json!({ "path": solution_file.path().display().to_string() }))]);
-    wait_until_loaded(&context, &workbench);
+    open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
     let full_tree = read_tree();
 
     // Act
@@ -234,8 +278,7 @@ fn serve_mcp_when_an_agent_goes_back_forward_and_home_should_let_it_read_where_i
         context.run_until_parked();
         result
     };
-    call("command_file_open-project-solution", &json!({ "path": solution_file.path().display().to_string() }));
-    wait_until_loaded(&context, &workbench);
+    open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
     let (full_tree, customer) = (json!({ "kind": "fullTree" }), json!({ "kind": "search", "text": "customer" }));
     let steps = [
         ("command_solution-explorer_back", json!({}), false, None, (Value::Null, Value::Null)),
@@ -408,18 +451,18 @@ fn serve_mcp_when_an_agent_closes_a_changed_document_should_let_it_read_and_answ
     let closing = mcp_session(
         &context,
         &client,
-        allowed,
+        allowed.clone(),
         &[
-            initialize,
-            initialized,
+            initialize.clone(),
+            initialized.clone(),
             tool_call(6, "command_window_close-document", &json!({ "path": path })),
             tool_call(7, "state_shell_save-prompt", &json!({})),
-            tool_call(8, "command_window_answer-save-prompt", &json!({ "answer": "dont-save" })),
-            tool_call(9, "state_shell_documents", &json!({})),
-            tool_call(10, "state_shell_save-prompt", &json!({})),
+            tool_call(8, "command_window_answer-save-prompt", &json!({ "answer": "save" })),
+            tool_call(9, "state_shell_save-prompt", &json!({})),
         ],
     );
     context.run_until_parked();
+    let closed = mcp_session(&context, &client, allowed, &[initialize, initialized, tool_call(10, "state_shell_documents", &json!({}))]);
 
     // Assert
     assert!(changing.iter().skip(1).all(|response| !tool_result(Some(response)).1), "changing: {changing:?}");
@@ -434,12 +477,12 @@ fn serve_mcp_when_an_agent_closes_a_changed_document_should_let_it_read_and_answ
     assert_eq!(prompt.pointer("/items/0/path"), Some(&json!(path)), "the prompt lists the changed document: {prompt}");
     assert_eq!(prompt.pointer("/items/0/label"), Some(&json!("Notes.txt*")), "{prompt}");
     assert!(!tool_result(closing.get(3)).1, "answer: {:?}", closing.get(3));
-    let (documents, _) = tool_result(closing.get(4));
+    let (documents, _) = tool_result(closed.get(1));
     let is_closed =
         documents.get("documents").and_then(Value::as_array).is_some_and(|open| open.iter().all(|document| document.get("path") != Some(&json!(path))));
     assert!(is_closed, "the document closed: {documents}");
-    assert_eq!(tool_result(closing.get(5)), (Value::Null, false), "the prompt is gone");
-    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("first line\n"), "Don't Save leaves the file as it was");
+    assert_eq!(tool_result(closing.get(4)), (Value::Null, false), "the prompt is gone");
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("changed first line\n"), "Save writes the changes");
 }
 
 /// Covers NAVHIST-040 and NAVHIST-041 through MCP (AGENTS.md rules 61 and 62).
@@ -608,12 +651,10 @@ impl LongSolution {
         let (client, answering) = context.update(start_automation);
         answering.detach();
         let long_solution = Self { context, client, solution_file, _solution_fixture: solution_fixture };
-        let path = long_solution.solution_file.path().display().to_string();
-        let opened = long_solution.call("command_file_open-project-solution", &json!({ "path": path }));
-        wait_until_loaded(&long_solution.context, &workbench);
+        let opened = open_solution_as_a_person(&long_solution.context, &workbench, long_solution.solution_file.path());
         let docs = row_key(&long_solution.call("state_solution-explorer_tree", &json!({})).0, "docs").unwrap_or_default();
         let expanded = long_solution.call("command_solution-explorer_expand-node", &json!({ "node": docs }));
-        if opened.1 || expanded.1 { Err(format!("open: {opened:?}, expand: {expanded:?}")) } else { Ok(long_solution) }
+        if opened.is_err() || expanded.1 { Err(format!("open: {opened:?}, expand: {expanded:?}")) } else { Ok(long_solution) }
     }
 
     /// Returns the names of the files in `docs`, in the order the tree shows them.

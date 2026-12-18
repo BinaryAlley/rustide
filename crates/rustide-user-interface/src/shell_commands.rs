@@ -3,11 +3,12 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, Entity, PathPromptOptions, SharedString};
-use rustide_commands::{Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT, NEW_PROJECT_LIST,
-    NavigationService, OPEN_FILE, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem, TopLevelMenu,
+    CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT, NEW_PROJECT_LIST,
+    NavigationService, OPEN_FILE, OPEN_SOLUTIONS, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem, TopLevelMenu,
+    agent_permissions::add_agent_permissions,
     document_commands::register_document_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
@@ -26,6 +27,12 @@ pub(crate) const EXIT: CommandId = CommandId::new("file.exit");
 /// The inputs of File > Open > Project/Solution...: without a path it asks for one with the platform's dialog.
 const OPEN_PARAMETERS: &[CommandParameter] =
     &[CommandParameter { name: "path", description: "The absolute path of the .sln or .slnx file to open.", kind: ParameterKind::Path, is_required: false }];
+
+/// What agents need to open a solution, a folder or anything else that can run commands when it is opened, and to close it.
+const OPEN_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]);
+
+/// What agents need to close the program.
+const EXIT_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&EXIT_RUSTIDE)]);
 
 /// The shell's commands that do nothing yet: identifier, label, shortcut text and icon.
 const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
@@ -78,15 +85,18 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 27] = [
 /// View > Solution Explorer: registered by the Solution Explorer with its tool window (MENUBAR-027).
 const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer");
 
-/// Registers the shell's commands, whose handlers act on `solution` and on the open `documents`.
+/// Registers the shell's commands, whose handlers act on `solution` and on the open `documents`, and the permissions that agents need for
+/// dangerous commands.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
+/// Returns [`CommandError::DuplicateId`] when one of the commands is already registered, and [`CommandError::DuplicatePermission`] when one of the
+/// permissions is.
 pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     register_new_project_commands(app)?;
     register_document_commands(app, documents, solution)?;
     register_navigation_commands(app, documents)?;
+    add_agent_permissions(app)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {
@@ -121,13 +131,17 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     let exit: CommandHandler = Rc::new(move |_, handler_app| exit_or_prompt(&exit_documents, handler_app));
     CommandDispatcher::register(
         app,
-        Command::new(OPEN_PROJECT_SOLUTION, "Project/Solution...").with_shortcut("Ctrl+Shift+O").with_icon("solution").with_parameters(OPEN_PARAMETERS),
+        Command::new(OPEN_PROJECT_SOLUTION, "Project/Solution...")
+            .with_shortcut("Ctrl+Shift+O")
+            .with_icon("solution")
+            .with_parameters(OPEN_PARAMETERS)
+            .with_agent_access(OPEN_ACCESS),
         Some(open),
     )?;
-    CommandDispatcher::register(app, Command::new(CLOSE_SOLUTION, "Close Solution"), Some(close))?;
-    CommandDispatcher::register(app, Command::new(EXIT, "Exit").with_shortcut("Alt+F4"), Some(exit))?;
+    CommandDispatcher::register(app, Command::new(CLOSE_SOLUTION, "Close Solution").with_agent_access(OPEN_ACCESS), Some(close))?;
+    CommandDispatcher::register(app, Command::new(EXIT, "Exit").with_shortcut("Alt+F4").with_agent_access(EXIT_ACCESS), Some(exit))?;
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED.into_iter().chain(VIEW_NOT_IMPLEMENTED) {
-        let mut command = Command::new(CommandId::new(id), label);
+        let mut command = Command::new(CommandId::new(id), label).with_agent_access(placeholder_access(id));
         if let Some(shortcut) = shortcut {
             command = command.with_shortcut(shortcut);
         }
@@ -138,6 +152,15 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     }
     StatusMessage::set(app, StatusMessage::READY);
     Ok(())
+}
+
+/// Returns what agents need for the shell's placeholder `id` (ADR 0006).
+fn placeholder_access(id: &str) -> AgentAccess {
+    match id {
+        "file.open-folder" | "file.open-workspace" | "file.open-web-site" => OPEN_ACCESS,
+        "view.terminal" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        _ => AgentAccess::Harmless,
+    }
 }
 
 /// Returns the menu strip's menus with the shell's own rows. A menu with no rows here is filled by features ([`crate::MenuGroup`]).

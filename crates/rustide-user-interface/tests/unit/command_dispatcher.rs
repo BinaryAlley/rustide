@@ -3,7 +3,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{App, TestAppContext};
-use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, MenuItem};
+use rustide_commands::{
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, MenuItem, PermissionNeed,
+};
 
 use crate::{
     CommandDispatcher, CommandHandler, StatusMessage,
@@ -559,5 +561,49 @@ fn register_when_two_features_or_two_placeholders_have_the_id_should_fail_in_any
         assert_eq!(results, expected, "case: {case}");
         assert_eq!(context.read(|app| CommandDispatcher::command(app, id)).map(|command| command.label), Some("Feature"), "case: {case}: the first one stays");
         assert!(context.read(|app| CommandDispatcher::is_implemented(app, id)), "case: {case}");
+    }
+}
+
+/// Covers ADR 0006, point 5.
+#[test]
+fn add_permission_when_features_add_theirs_should_keep_one_list_without_duplicates() {
+    // Arrange
+    let context = TestAppContext::single();
+    let before = context.read(CommandDispatcher::permissions);
+    let run = AgentPermission { name: "Run Programs", description: "Runs code of the solution." };
+    let commit = AgentPermission { name: "Commit", description: "Changes the history." };
+
+    // Act
+    let results = context.update(|app| [run, commit, run].map(|permission| CommandDispatcher::add_permission(app, permission)));
+
+    // Assert
+    assert_eq!(before, []);
+    assert_eq!(results, [Ok(()), Ok(()), Err(CommandError::DuplicatePermission { name: "Run Programs" })]);
+    assert_eq!(context.read(CommandDispatcher::permissions), [run, commit]);
+}
+
+/// Covers ADR 0006, points 2 and 7: people are never asked for a permission, so menus, keys and buttons run these commands as any other.
+#[test]
+fn run_when_agents_may_not_run_the_command_should_run_it() {
+    // Arrange
+    const COMMIT: AgentPermission = AgentPermission { name: "Commit", description: "Changes the history." };
+    let id = CommandId::new("test.commit");
+
+    for access in [AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT)]), AgentAccess::UserOnly { reason: "Only the user can do this." }] {
+        let context = TestAppContext::single();
+        let runs = Rc::new(Cell::new(0));
+        let handler_runs = Rc::clone(&runs);
+        let handler: CommandHandler = Rc::new(move |_, _| {
+            handler_runs.set(handler_runs.get() + 1);
+            Ok(())
+        });
+        context.update(|app| CommandDispatcher::register(app, Command::new(id, "Commit").with_agent_access(access), Some(handler))).expect("the id is new");
+
+        // Act
+        let outcome = context.update(|app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+        // Assert
+        assert_eq!((outcome, runs.get()), (CommandOutcome::Completed, 1), "access: {access:?}");
+        assert!(context.read(|app| CommandDispatcher::is_enabled(app, id) && CommandDispatcher::is_implemented(app, id)), "access: {access:?}");
     }
 }

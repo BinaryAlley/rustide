@@ -2,13 +2,15 @@
 
 use std::collections::HashMap;
 
-use crate::{Command, CommandAvailability, CommandError, CommandId};
+use crate::{AgentPermission, Command, CommandAvailability, CommandError, CommandId};
 
 /// Every command the application knows, by identifier. Built-in features and extensions register theirs the same way.
 #[derive(Debug, Clone, Default)]
 pub struct CommandRegistry {
     /// The commands, by identifier.
     commands: HashMap<CommandId, Command>,
+    /// The permissions that commands can need when an agent runs them, in the order they were added.
+    permissions: Vec<AgentPermission>,
 }
 
 impl CommandRegistry {
@@ -33,6 +35,25 @@ impl CommandRegistry {
     /// Returns the error of the first command that cannot be registered; the commands before it stay registered.
     pub fn register_all(&mut self, commands: impl IntoIterator<Item = Command>) -> Result<(), CommandError> {
         commands.into_iter().try_for_each(|command| self.register(command))
+    }
+
+    /// Adds `permission` to the one list of what the user can allow agents to do. A feature adds its own before its commands name them in their
+    /// [`crate::AgentAccess`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicatePermission`] when a permission with the same name is already in the list, which then stays as it is.
+    pub fn add_permission(&mut self, permission: AgentPermission) -> Result<(), CommandError> {
+        if self.permissions.iter().any(|listed| listed.name == permission.name) {
+            return Err(CommandError::DuplicatePermission { name: permission.name });
+        }
+        self.permissions.push(permission);
+        Ok(())
+    }
+
+    /// Returns every permission, in the order they were added.
+    pub fn permissions(&self) -> &[AgentPermission] {
+        &self.permissions
     }
 
     /// Returns the command `id`, or `None` when no such command is registered.

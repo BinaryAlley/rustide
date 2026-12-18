@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fmt, rc::Rc};
 
 use gpui::{App, Global, SharedString};
-use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandRegistry, MenuItem};
+use rustide_commands::{AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandRegistry, MenuItem};
 
 use crate::StatusMessage;
 
@@ -137,6 +137,21 @@ impl CommandDispatcher {
         }
         placeholders.insert(command.id, command.not_implemented());
         Ok(())
+    }
+
+    /// Adds `permission` to the one list of what the user can allow AI agents to do (ADR 0006). A feature adds its own, and its commands name them in their
+    /// [`rustide_commands::AgentAccess`]. Permissions only limit agents: [`CommandDispatcher::run`] runs a command for a person whatever it needs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicatePermission`] when a permission with the same name is already in the list.
+    pub fn add_permission(app: &mut App, permission: AgentPermission) -> Result<(), CommandError> {
+        app.default_global::<Self>().registry.add_permission(permission)
+    }
+
+    /// Returns every permission, in the order they were added.
+    pub fn permissions(app: &App) -> Vec<AgentPermission> {
+        app.try_global::<Self>().map_or_default(|dispatcher| dispatcher.registry.permissions().to_vec())
     }
 
     /// Makes the command `id` run only while `enablement` says it can; it replaces an earlier enablement of the same

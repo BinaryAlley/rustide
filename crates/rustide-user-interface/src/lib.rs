@@ -1,6 +1,7 @@
 //! The gpui shell: the main window, menus, tool window frames, the tree view and the services features build on.
 
 mod active_theme;
+mod agent_permissions;
 mod asset_folder_source;
 mod background_drop;
 mod caret_blink;
@@ -79,6 +80,7 @@ mod tree_view;
 mod vertical_label;
 
 pub use active_theme::ActiveTheme;
+pub use agent_permissions::{DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;

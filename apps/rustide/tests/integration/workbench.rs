@@ -12,8 +12,9 @@ use std::{
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_testkit::Override;
-use rustide_user_interface::{LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SolutionFileFixture, SolutionFileOverrides},
@@ -50,6 +51,14 @@ fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
     });
     context.executor().allow_parking();
     let _closed = context.foreground_executor().block_test(done.recv());
+}
+
+/// Opens the solution at `path` as a person does with File > Open, which needs no permission (ADR 0006, point 2), and lets what it started settle.
+fn open_solution_as_a_person(context: &TestAppContext, path: &Path) -> CommandOutcome {
+    let arguments = CommandArguments::default().with("path", path.to_string_lossy());
+    let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("file.open-project-solution"), &arguments, app));
+    context.run_until_parked();
+    outcome
 }
 
 #[test]
@@ -125,19 +134,15 @@ fn answer_request_when_a_solution_is_opened_by_path_should_show_it_in_the_states
     });
     let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
     let path = solution_file.path().display().to_string();
-    let request = AutomationRequest::RunCommand {
-        command: "file.open-project-solution".to_owned(),
-        arguments: [("path".to_owned(), path.clone())].into_iter().collect(),
-    };
 
     // Act
-    let response = context.update(|app| answer_request(request, app));
+    let opened = open_solution_as_a_person(&context, solution_file.path());
     wait_until_loaded(&context, &workbench);
     let solution = context.update(|app| answer_request(AutomationRequest::ReadState { state: "workspace.solution".to_owned(), start: None, count: None }, app));
     let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: None, count: None }, app));
 
     // Assert
-    assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "response: {response:?}");
+    assert_eq!(opened, CommandOutcome::Completed);
     let solution_value = state_value(solution).expect("the solution state is registered");
     assert_eq!(solution_value.get("name").and_then(serde_json::Value::as_str), Some("Sample"));
     assert_eq!(solution_value.get("path").and_then(serde_json::Value::as_str), Some(path.as_str()));
@@ -197,11 +202,7 @@ fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_
     let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
-    let open = AutomationRequest::RunCommand {
-        command: "file.open-project-solution".to_owned(),
-        arguments: [("path".to_owned(), solution_file.path().display().to_string())].into_iter().collect(),
-    };
-    let opened = context.update(|app| answer_request(open, app));
+    let opened = open_solution_as_a_person(&context, solution_file.path());
     wait_until_loaded(&context, &workbench);
     let before = state_value(
         context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: None, count: None }, app)),
@@ -224,7 +225,7 @@ fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_
     let tree = context.update(|app| answer_request(AutomationRequest::ReadState { state: "solution-explorer.tree".to_owned(), start: None, count: None }, app));
 
     // Assert
-    assert!(matches!(opened, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "opened: {opened:?}");
+    assert_eq!(opened, CommandOutcome::Completed);
     assert!(matches!(selected, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "selected: {selected:?}");
     let tree_value = state_value(tree).unwrap_or_default();
     let build_solution = tree_value
@@ -268,12 +269,99 @@ fn open_solution_with_a_readme(context: &TestAppContext, workbench: &Workbench, 
         solution_folders: Override::Fixed(vec![("docs".to_owned(), vec!["readme.md".to_owned()])]),
         ..SolutionFileOverrides::default()
     });
-    run_command(context, "file.open-project-solution", &[("path", &solution_file.path().display().to_string())]);
+    assert_eq!(open_solution_as_a_person(context, solution_file.path()), CommandOutcome::Completed);
     wait_until_loaded(context, workbench);
     let docs = tree_row_key(&read_state(context, "solution-explorer.tree"), "docs");
     run_command(context, "solution-explorer.expand-node", &[("node", &docs)]);
     let readme = tree_row_key(&read_state(context, "solution-explorer.tree"), "readme.md");
     (docs, readme)
+}
+
+/// Covers ADR 0006, points 1 to 3, and MCPOPTIONS-022 (operator, 2026-12-18): an agent can neither open nor close a solution, nor load projects, whether a
+/// solution is open or not. Nothing opens, the open one stays, and the person is not asked for a file.
+#[test]
+fn answer_request_when_an_agent_opens_or_closes_a_solution_should_refuse_and_leave_everything_as_it_was() {
+    // Arrange
+    let mut solution_fixture = SolutionFileFixture::default();
+    let person_solution = solution_fixture.create();
+    let agent_solution = solution_fixture.create();
+    let (person_path, agent_path) = (person_solution.path().display().to_string(), agent_solution.path().display().to_string());
+    let by_path = |path: &str| vec![("path".to_owned(), path.to_owned())];
+    let requests = [
+        ("file.open-project-solution", by_path(&agent_path)),
+        ("file.open-project-solution", by_path(&person_path)),
+        ("file.open-project-solution", Vec::new()),
+        ("file.open-folder", Vec::new()),
+        ("file.open-workspace", Vec::new()),
+        ("file.open-web-site", Vec::new()),
+        ("file.close-solution", Vec::new()),
+        ("solution-explorer.reload-project", Vec::new()),
+        ("solution-explorer.load-direct-dependencies", Vec::new()),
+        ("solution-explorer.load-entire-dependency-tree", Vec::new()),
+    ];
+
+    for is_open in [false, true] {
+        let context = TestAppContext::single();
+        let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+        if is_open {
+            assert_eq!(open_solution_as_a_person(&context, person_solution.path()), CommandOutcome::Completed);
+            wait_until_loaded(&context, &workbench);
+            context.run_until_parked();
+        }
+        let everything = || {
+            let states = ["workspace.solution", "solution-explorer.tree", "shell.documents"].map(|state| read_state(&context, state));
+            (states, context.read(|app| workbench.solution.read(app).is_loading()))
+        };
+        let before = everything();
+
+        for (command, arguments) in &requests {
+            // Act
+            let request = AutomationRequest::RunCommand { command: (*command).to_owned(), arguments: arguments.iter().cloned().collect() };
+            let status = context.read(StatusMessage::text);
+            let response = context.update(|app| answer_request(request, app));
+            let (at_once, status_after) = (everything(), context.read(StatusMessage::text));
+            context.run_until_parked();
+
+            // Assert
+            let AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } = &response else {
+                panic!("{command} {arguments:?} with a solution open: {is_open}: {response:?}")
+            };
+            assert!(
+                message.contains("did not run") && message.contains("Open Solutions") && message.contains("Only the user can turn"),
+                "{command}: {message}"
+            );
+            // Only compared at once: later the language host, which cannot start here, reports that in the status bar at a time of its own.
+            assert_eq!(status_after, status, "{command} {arguments:?}");
+            assert_eq!(at_once, before, "{command} {arguments:?}");
+            assert_eq!(everything(), before, "{command} {arguments:?}, later");
+        }
+        let open_path = before.0.first().and_then(|solution| solution.get("path")).and_then(serde_json::Value::as_str);
+        assert_eq!(open_path, is_open.then_some(person_path.as_str()));
+        assert!(!context.did_prompt_for_paths());
+    }
+}
+
+/// Covers ADR 0006, point 1: File > Open > File shows a solution or a project file as text, so it is no way around the permission to open solutions.
+#[test]
+fn answer_request_when_an_agent_opens_a_solution_or_project_file_as_a_file_should_show_its_text_and_load_nothing() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+
+    for name in ["Other.slnx", "Other.sln", "Other.slnf", "Other.csproj"] {
+        let context = TestAppContext::single();
+        let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+        let path = folder.path().join(name);
+        fs::write(&path, "<Solution />\n").expect("the file can be written");
+
+        // Act
+        let opened = run_command(&context, "file.open-file", &[("path", &path.display().to_string())]);
+
+        // Assert
+        assert!(matches!(opened, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{name}: {opened:?}");
+        assert_eq!(read_state(&context, "shell.documents").get("active"), Some(&serde_json::json!(path.display().to_string())), "{name}");
+        assert_eq!(read_state(&context, "workspace.solution"), serde_json::Value::Null, "{name}");
+        assert!(!context.read(|app| workbench.solution.read(app).is_loading()), "{name}");
+    }
 }
 
 /// Covers NAVHIST-024 (operator, 2026-12-18): opening a file from the Solution Explorer records the Solution Explorer
@@ -440,7 +528,10 @@ fn open_saving_solution(context: &TestAppContext) -> Result<(Workbench, SavingSo
     let language_host = FakeLanguageHost::default();
     let workbench = context.update(|app| Workbench::create(app, host.launch_options()))?;
     context.update(|app| LanguageHost::set(app, language_host.client()));
-    run_command(context, "file.open-project-solution", &[("path", &solution.display().to_string())]);
+    let opened = open_solution_as_a_person(context, &solution);
+    if opened != CommandOutcome::Completed {
+        return Err(format!("the solution did not open: {opened:?}").into());
+    }
     wait_until_loaded(context, &workbench);
     let files = SavingSolution { solution, readme, guide, project, notes, tool, outside, _folder: folder, _host: host, _language_host: language_host };
     Ok((workbench, files))

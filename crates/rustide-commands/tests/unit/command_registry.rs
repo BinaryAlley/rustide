@@ -1,6 +1,6 @@
 //! Unit tests for [`CommandRegistry`].
 
-use crate::{Command, CommandError, CommandId, CommandRegistry};
+use crate::{AgentPermission, Command, CommandError, CommandId, CommandRegistry};
 
 #[test]
 fn register_when_id_is_new_should_make_the_command_available_by_id() {
@@ -107,4 +107,39 @@ fn is_implemented_when_an_unregistered_command_is_then_registered_as_available_s
     // Assert
     assert!(!before, "a command that is not registered counts as not implemented");
     assert!(after, "registering it as available removes the mark with no change to the control");
+}
+
+/// Covers ADR 0006, point 5: every feature adds its own permissions to the one list.
+#[test]
+fn add_permission_when_names_are_new_should_list_them_in_the_order_they_were_added() {
+    // Arrange
+    let mut registry = CommandRegistry::default();
+    let run = AgentPermission { name: "Run Programs", description: "Runs code of the solution." };
+    let commit = AgentPermission { name: "Commit", description: "Changes the history." };
+
+    // Act
+    let results = [registry.add_permission(run), registry.add_permission(commit)];
+
+    // Assert
+    assert_eq!(results, [Ok(()), Ok(())]);
+    assert_eq!(registry.permissions(), [run, commit]);
+}
+
+/// Covers ADR 0006, point 5.
+#[test]
+fn add_permission_when_the_name_is_taken_should_fail_and_keep_the_first_one() {
+    // Arrange
+    let mut registry = CommandRegistry::default();
+    let first = AgentPermission { name: "Commit", description: "Changes the history." };
+    registry.add_permission(first).expect("the name is new");
+
+    for description in ["Changes the history.", "Something else."] {
+        // Act
+        let result = registry.add_permission(AgentPermission { name: "Commit", description });
+
+        // Assert
+        assert_eq!(result, Err(CommandError::DuplicatePermission { name: "Commit" }), "description: {description}");
+        assert!(result.is_err_and(|error| error.to_string().contains("Commit")));
+    }
+    assert_eq!(registry.permissions(), [first]);
 }

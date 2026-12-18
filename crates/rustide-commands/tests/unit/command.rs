@@ -1,6 +1,8 @@
 //! Unit tests for [`Command`].
 
-use crate::{Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandParameter, ParameterKind};
+use crate::{
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed,
+};
 
 #[test]
 fn new_when_called_should_create_an_available_command_without_shortcut_or_icon() {
@@ -60,4 +62,31 @@ fn check_arguments_when_arguments_do_not_fit_should_name_the_problem() {
     assert_eq!(missing, Err(CommandError::MissingArgument { id: CommandId::new("test.open"), name: "path" }));
     assert_eq!(unknown, Err(CommandError::UnknownArgument { id: CommandId::new("test.open"), name: "color".to_owned() }));
     assert!(missing.is_err_and(|error| error.to_string().contains("path")));
+}
+
+/// Covers ADR 0006, points 2 and 7: a command is harmless unless it says otherwise.
+#[test]
+fn new_when_called_should_create_a_command_agents_may_run() {
+    // Act
+    let command = Command::new(CommandId::new("edit.find"), "Find");
+
+    // Assert
+    assert_eq!(command.agent_access, AgentAccess::Harmless);
+}
+
+/// Covers ADR 0006, points 2 and 7: a command that does two dangerous things names both permissions, and one for the user only names none.
+#[test]
+fn with_agent_access_when_called_should_keep_what_the_command_says() {
+    // Arrange
+    const COMMIT: AgentPermission = AgentPermission { name: "Commit", description: "Changes the history." };
+    const PUSH: AgentPermission = AgentPermission { name: "Push", description: "Sends commits to others." };
+    const COMMIT_AND_PUSH: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), PermissionNeed::Always(&PUSH)]);
+
+    for access in [COMMIT_AND_PUSH, AgentAccess::UserOnly { reason: "Only the user can do this." }, AgentAccess::Harmless] {
+        // Act
+        let command = Command::new(CommandId::new("test.command"), "Command").with_agent_access(access).not_implemented();
+
+        // Assert
+        assert_eq!(command.agent_access, access);
+    }
 }

@@ -89,6 +89,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Command**: a user action with a stable identifier; menus, keys and automation all run commands.
 - **Placeholder**: a command that the shell lists as not implemented until a feature registers the real one, which takes
   its place (`CommandDispatcher::register_placeholder`).
+- **Agent access**: whether AI agents may run a command (`AgentAccess`): a **harmless** command always, a **dangerous** one
+  only with the permissions it needs, and a **user only** one never. People may always run all of them.
+- **Permission**: something dangerous that the user can allow AI agents to do, such as Run Programs (`AgentPermission`).
+  All are off until the user turns them on by hand.
+- **Permission need**: a permission that a command names, for any arguments or only for some values of one argument, such
+  as the answer Don't Save of the save prompt (`PermissionNeed`).
 - **Group**: the rows of a menu, the buttons of the main toolbar or the items of the status bar that one feature adds
   together (`MenuGroup`, `ToolbarGroup`, `StatusBarGroup`). The shell's own rows and buttons form groups too, split by
   separators.

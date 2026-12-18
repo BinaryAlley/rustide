@@ -1,6 +1,6 @@
 //! The [`Command`] type.
 
-use crate::{CommandArguments, CommandAvailability, CommandError, CommandId, CommandParameter};
+use crate::{AgentAccess, CommandArguments, CommandAvailability, CommandError, CommandId, CommandParameter};
 
 /// A user action that menus, toolbars and keybindings can run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,12 +21,23 @@ pub struct Command {
     pub icon: Option<&'static str>,
     /// Whether the command does something yet.
     pub availability: CommandAvailability,
+    /// Whether AI agents may run the command. People always may.
+    pub agent_access: AgentAccess,
 }
 
 impl Command {
-    /// Creates an available command with no shortcut and no icon.
+    /// Creates an available command with no shortcut and no icon, which agents may run.
     pub const fn new(id: CommandId, label: &'static str) -> Self {
-        Self { id, label, shortcut: None, shortcut_context: None, parameters: &[], icon: None, availability: CommandAvailability::Available }
+        Self {
+            id,
+            label,
+            shortcut: None,
+            shortcut_context: None,
+            parameters: &[],
+            icon: None,
+            availability: CommandAvailability::Available,
+            agent_access: AgentAccess::Harmless,
+        }
     }
 
     /// Returns the command with the keyboard shortcut `shortcut`.
@@ -70,6 +81,13 @@ impl Command {
     #[must_use]
     pub const fn with_icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Returns the command that agents may run only as `agent_access` says.
+    #[must_use]
+    pub const fn with_agent_access(mut self, agent_access: AgentAccess) -> Self {
+        self.agent_access = agent_access;
         self
     }
 

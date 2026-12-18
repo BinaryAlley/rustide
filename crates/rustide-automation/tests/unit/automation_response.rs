@@ -1,6 +1,8 @@
 //! Unit tests for the wire format of [`AutomationResponse`].
 
-use crate::{AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription};
+use crate::{
+    AgentAccessDescription, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, PermissionDescription, RunOutcome, StateDescription,
+};
 
 #[test]
 fn serialize_when_called_should_write_the_documented_wire_format() {
@@ -43,9 +45,17 @@ fn serialize_when_called_should_write_the_documented_wire_format() {
                         parameter_type: ParameterType::Path,
                         is_required: false,
                     }],
+                    agent_access: AgentAccessDescription::NeedsPermissions {
+                        permissions: vec![PermissionDescription {
+                            name: "Run Programs".to_owned(),
+                            description: "d".to_owned(),
+                            is_on: false,
+                            for_argument: None,
+                        }],
+                    },
                 }],
             },
-            r#"{"type":"commands","body":{"commands":[{"id":"file.open-project-solution","label":"Project/Solution...","shortcut":"Ctrl+Shift+O","isImplemented":true,"parameters":[{"name":"path","description":"d","type":"path","isRequired":false}]}]}}"#,
+            r#"{"type":"commands","body":{"commands":[{"id":"file.open-project-solution","label":"Project/Solution...","shortcut":"Ctrl+Shift+O","isImplemented":true,"parameters":[{"name":"path","description":"d","type":"path","isRequired":false}],"agentAccess":{"kind":"needsPermissions","permissions":[{"name":"Run Programs","description":"d","isOn":false,"forArgument":null}]}}]}}"#,
         ),
     ];
 

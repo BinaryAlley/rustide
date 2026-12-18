@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ParameterDescription;
+use crate::{AgentAccessDescription, ParameterDescription};
 
 /// A registered command, as automation shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,4 +19,6 @@ pub struct CommandDescription {
     pub is_implemented: bool,
     /// The inputs the command takes.
     pub parameters: Vec<ParameterDescription>,
+    /// Whether agents may run the command.
+    pub agent_access: AgentAccessDescription,
 }

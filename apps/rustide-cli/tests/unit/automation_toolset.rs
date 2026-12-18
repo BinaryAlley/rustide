@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, slice};
 
 use rustide_automation::{
-    AutomationError, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription,
-    fixtures::FakeAutomationClient,
+    AgentAccessDescription, AutomationError, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType,
+    PermissionDescription, RunOutcome, StateDescription, fixtures::FakeAutomationClient,
 };
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
@@ -22,6 +22,7 @@ fn list_when_commands_and_states_are_registered_should_return_one_tool_each_comm
             shortcut: None,
             is_implemented: true,
             parameters: Vec::new(),
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
@@ -49,6 +50,7 @@ fn list_when_an_identifier_cannot_be_a_tool_name_should_leave_it_out() {
             shortcut: None,
             is_implemented: true,
             parameters: Vec::new(),
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
@@ -145,6 +147,7 @@ fn call_when_command_completes_should_return_its_outcome_and_send_the_arguments(
                 parameter_type: ParameterType::Text,
                 is_required: true,
             }],
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
@@ -201,6 +204,7 @@ fn call_when_arguments_do_not_match_the_parameters_should_return_invalid_params_
                     parameter_type: ParameterType::Text,
                     is_required: true,
                 }],
+                agent_access: AgentAccessDescription::Harmless,
             }],
         }));
         let toolset = AutomationToolset::new(&client, &[]);
@@ -236,6 +240,7 @@ fn call_when_command_does_not_do_its_work_should_return_an_error_result() {
                 shortcut: None,
                 is_implemented: true,
                 parameters: Vec::new(),
+                agent_access: AgentAccessDescription::Harmless,
             }],
         }));
         client.push_response(run_response);
@@ -282,6 +287,7 @@ fn call_when_path_is_inside_an_allowed_folder_should_run_without_reading_the_sol
                 parameter_type: ParameterType::Path,
                 is_required: true,
             }],
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
@@ -321,6 +327,7 @@ fn call_when_path_is_inside_the_solution_folder_should_read_the_solution_and_run
                 parameter_type: ParameterType::Path,
                 is_required: true,
             }],
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::State {
@@ -383,6 +390,7 @@ fn call_when_path_is_not_accessible_should_return_an_error_result_without_runnin
                     parameter_type: ParameterType::Path,
                     is_required: true,
                 }],
+                agent_access: AgentAccessDescription::Harmless,
             }],
         }));
         client.push_response(solution_response);
@@ -396,6 +404,54 @@ fn call_when_path_is_not_accessible_should_return_an_error_result_without_runnin
         // Assert
         assert_eq!(result.to_json()["isError"], true, "case: {case}");
         assert!(!client.requests().iter().any(|request| matches!(request, AutomationRequest::RunCommand { .. })), "case: {case}");
+    }
+}
+
+/// Covers ADR 0006, point 5, and AGENTS.md rule 63: the permission to open solutions does not reach beyond the folders the agent may use.
+#[test]
+fn call_when_a_solution_outside_the_folders_is_opened_with_the_permission_on_should_refuse_it_without_running_the_command() {
+    // Arrange
+    let allowed_folder = TempDir::new().expect("a temporary folder can be created");
+    let outside_folder = TempDir::new().expect("a temporary folder can be created");
+    let cases = [
+        ("inside", allowed_folder.path().join("App.slnx"), false),
+        ("outside", outside_folder.path().join("App.slnx"), true),
+        ("climbing out", allowed_folder.path().join("..").join("App.slnx"), true),
+    ];
+
+    for (case, path, is_refused) in cases {
+        let client = FakeAutomationClient::default();
+        let permission =
+            PermissionDescription { name: "Open Solutions".to_owned(), description: "Agents may open solutions.".to_owned(), is_on: true, for_argument: None };
+        client.push_response(Ok(AutomationResponse::Commands {
+            commands: vec![CommandDescription {
+                id: "file.open-project-solution".to_owned(),
+                label: "Project/Solution...".to_owned(),
+                shortcut: None,
+                is_implemented: true,
+                parameters: vec![ParameterDescription {
+                    name: "path".to_owned(),
+                    description: "The solution to open.".to_owned(),
+                    parameter_type: ParameterType::Path,
+                    is_required: false,
+                }],
+                agent_access: AgentAccessDescription::NeedsPermissions { permissions: vec![permission] },
+            }],
+        }));
+        if is_refused {
+            client.push_response(Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null }));
+        }
+        client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
+        let toolset = AutomationToolset::new(&client, slice::from_ref(&allowed_folder.path().to_path_buf()));
+        let mut arguments = Map::new();
+        arguments.insert("path".to_owned(), json!(path.to_string_lossy()));
+
+        // Act
+        let result = toolset.call("command_file_open-project-solution", &arguments).expect("the tool exists and the arguments match");
+
+        // Assert
+        let has_run = client.requests().iter().any(|request| matches!(request, AutomationRequest::RunCommand { .. }));
+        assert_eq!((result.to_json()["isError"] == true, has_run), (is_refused, !is_refused), "case: {case}");
     }
 }
 
@@ -416,6 +472,7 @@ fn call_when_a_text_argument_looks_like_a_path_outside_should_not_check_it() {
                 parameter_type: ParameterType::Text,
                 is_required: true,
             }],
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));

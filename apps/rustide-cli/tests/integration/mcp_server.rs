@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, io::BufReader, slice};
 
 use rustide_automation::{
-    AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription,
+    AgentAccessDescription, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType, RunOutcome, StateDescription,
     fixtures::FakeAutomationClient,
 };
 use rustide_cli::{McpServerError, fixtures::FakeBrokenStream, serve_mcp};
@@ -27,6 +27,7 @@ fn serve_mcp_when_an_agent_initializes_lists_and_calls_tools_should_drive_a_comm
             parameter_type: ParameterType::Path,
             is_required: true,
         }],
+        agent_access: AgentAccessDescription::Harmless,
     };
     client.push_response(Ok(AutomationResponse::Commands { commands: vec![open_command.clone()] }));
     client.push_response(Ok(AutomationResponse::States {
@@ -94,6 +95,7 @@ fn serve_mcp_when_a_path_is_outside_every_accessible_folder_should_answer_an_err
                 parameter_type: ParameterType::Path,
                 is_required: true,
             }],
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::State { state: "workspace.solution".to_owned(), value: Value::Null }));

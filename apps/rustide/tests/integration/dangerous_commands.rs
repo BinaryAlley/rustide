@@ -1,0 +1,444 @@
+//! The decision about every command of the [`Workbench`] whether agents may run it (AGENTS.md rule 63, ADR 0006).
+//!
+//! A new command fails the first test until it is added to one of the four lists here. Whoever adds it decides by ADR 0006, point 1: a command is dangerous
+//! when what it does cannot be undone, can cause harm or asks the user first, and when in doubt.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use gpui::{App, TestAppContext};
+use rustide::Workbench;
+use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, answer_request};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, PermissionNeed};
+use rustide_user_interface::{CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
+use rustide_workspace::HostLaunchOptions;
+
+/// The commands agents may always run: what they change is shown only, or can be taken back.
+const HARMLESS: &[&str] = &[
+    "completion.close",
+    "completion.commit",
+    "completion.commit-item",
+    "completion.commit-or-new-line",
+    "completion.filter-classes",
+    "completion.filter-constants",
+    "completion.filter-delegates",
+    "completion.filter-enum-members",
+    "completion.filter-enums",
+    "completion.filter-events",
+    "completion.filter-extension-methods",
+    "completion.filter-fields",
+    "completion.filter-interfaces",
+    "completion.filter-keywords",
+    "completion.filter-locals-and-parameters",
+    "completion.filter-methods",
+    "completion.filter-namespaces",
+    "completion.filter-properties",
+    "completion.filter-snippets",
+    "completion.filter-structures",
+    "completion.scroll",
+    "completion.select-item",
+    "completion.select-next",
+    "completion.select-next-page",
+    "completion.select-previous",
+    "completion.select-previous-page",
+    "completion.toggle-expander",
+    "edit.collapse-to-definitions",
+    "edit.comment-selection",
+    "edit.complete-word",
+    "edit.contract-selection",
+    "edit.copy",
+    "edit.cut",
+    "edit.delete",
+    "edit.delete-horizontal-white-space",
+    "edit.duplicate",
+    "edit.expand-selection",
+    "edit.expand-selection-to-containing-block",
+    "edit.go-to-brace",
+    "edit.go-to-brace-extend",
+    "edit.insert-caret",
+    "edit.insert-carets-at-all-matching",
+    "edit.insert-next-matching-caret",
+    "edit.line-cut",
+    "edit.line-delete",
+    "edit.line-open-above",
+    "edit.line-open-below",
+    "edit.line-transpose",
+    "edit.list-members",
+    "edit.make-lowercase",
+    "edit.make-uppercase",
+    "edit.move-selected-lines-down",
+    "edit.move-selected-lines-up",
+    "edit.paste",
+    "edit.redo",
+    "edit.select-all",
+    "edit.skip-next-matching-caret",
+    "edit.start-automatic-outlining",
+    "edit.stop-outlining",
+    "edit.swap-anchor",
+    "edit.toggle-all-outlining",
+    "edit.toggle-completion-mode",
+    "edit.toggle-line-comment",
+    "edit.toggle-outlining-expansion",
+    "edit.uncomment-selection",
+    "edit.undo",
+    "edit.word-transpose",
+    "editor.caret-document-end",
+    "editor.caret-document-start",
+    "editor.caret-down",
+    "editor.caret-left",
+    "editor.caret-line-end",
+    "editor.caret-line-start",
+    "editor.caret-page-down",
+    "editor.caret-page-up",
+    "editor.caret-right",
+    "editor.caret-up",
+    "editor.caret-view-bottom",
+    "editor.caret-view-top",
+    "editor.caret-word-left",
+    "editor.caret-word-right",
+    "editor.clear-selection",
+    "editor.column-extend-down",
+    "editor.column-extend-left",
+    "editor.column-extend-line-end",
+    "editor.column-extend-line-start",
+    "editor.column-extend-right",
+    "editor.column-extend-up",
+    "editor.column-extend-word-left",
+    "editor.column-extend-word-right",
+    "editor.delete-backward",
+    "editor.delete-word-backward",
+    "editor.delete-word-forward",
+    "editor.indent",
+    "editor.insert-text",
+    "editor.new-line",
+    "editor.outdent",
+    "editor.scroll-line-down",
+    "editor.scroll-line-up",
+    "editor.select-column-rectangle",
+    "editor.select-document-end",
+    "editor.select-document-start",
+    "editor.select-down",
+    "editor.select-left",
+    "editor.select-line-end",
+    "editor.select-line-start",
+    "editor.select-page-down",
+    "editor.select-page-up",
+    "editor.select-right",
+    "editor.select-up",
+    "editor.select-view-bottom",
+    "editor.select-view-top",
+    "editor.select-word-left",
+    "editor.select-word-right",
+    "editor.set-primary-selection",
+    "editor.set-selection",
+    "editor.set-zoom",
+    "editor.toggle-outlining-at-line",
+    "editor.zoom-100",
+    "editor.zoom-150",
+    "editor.zoom-20",
+    "editor.zoom-200",
+    "editor.zoom-400",
+    "editor.zoom-50",
+    "editor.zoom-70",
+    "file.close",
+    "file.close-new-project-list",
+    "file.new-project-list",
+    "file.open-file",
+    "file.page-setup",
+    "file.save",
+    "file.save-all",
+    "file.start-window",
+    "solution-explorer.back",
+    "solution-explorer.clear-search",
+    "solution-explorer.close-search-options",
+    "solution-explorer.collapse-all",
+    "solution-explorer.collapse-all-descendants",
+    "solution-explorer.collapse-node",
+    "solution-explorer.compare-with",
+    "solution-explorer.configuration-manager",
+    "solution-explorer.copy",
+    "solution-explorer.copy-full-path",
+    "solution-explorer.edit-project-file",
+    "solution-explorer.expand-node",
+    "solution-explorer.file-nesting",
+    "solution-explorer.forward",
+    "solution-explorer.hide-folder",
+    "solution-explorer.hide-unloaded-projects",
+    "solution-explorer.home",
+    "solution-explorer.manage-packages",
+    "solution-explorer.manage-packages-for-solution",
+    "solution-explorer.new-view",
+    "solution-explorer.open",
+    "solution-explorer.overview",
+    "solution-explorer.pending-changes-filter",
+    "solution-explorer.preview-selected-items",
+    "solution-explorer.project-build-order",
+    "solution-explorer.project-dependencies",
+    "solution-explorer.properties",
+    "solution-explorer.scope-to-this",
+    "solution-explorer.search",
+    "solution-explorer.search-for",
+    "solution-explorer.search-options",
+    "solution-explorer.search-within-external-items",
+    "solution-explorer.search-within-file-contents",
+    "solution-explorer.select-node",
+    "solution-explorer.show-all-files",
+    "solution-explorer.show-in-test-explorer",
+    "solution-explorer.switch-views",
+    "solution-explorer.sync-with-active-document",
+    "solution-explorer.task-runner-explorer",
+    "solution-explorer.unhide-folders",
+    "view.all-windows",
+    "view.bookmark-window",
+    "view.call-hierarchy",
+    "view.choose-from-navigation-history",
+    "view.class-view",
+    "view.close-navigation-history-list",
+    "view.code-definition-window",
+    "view.database-object-explorer",
+    "view.error-list",
+    "view.full-screen",
+    "view.git-changes",
+    "view.git-repository",
+    "view.navigate-backward",
+    "view.navigate-forward",
+    "view.navigation-history-list",
+    "view.next-task",
+    "view.notifications",
+    "view.object-browser",
+    "view.open",
+    "view.output",
+    "view.previous-task",
+    "view.properties-window",
+    "view.property-pages",
+    "view.server-explorer",
+    "view.solution-explorer",
+    "view.task-list",
+    "view.team-explorer",
+    "view.test-explorer",
+    "view.toolbox",
+    "view.zoom-in",
+    "view.zoom-out",
+    "window.activate-document",
+    "window.auto-hide",
+    "window.choose-from-tab-list",
+    "window.close-document",
+    "window.close-tab-list",
+    "window.close-tool-window",
+    "window.dismiss-tab-overflow-hint",
+    "window.dock",
+    "window.dock-as-tabbed-document",
+    "window.dock-tool-window",
+    "window.float",
+    "window.move-tab",
+    "window.next-document",
+    "window.pin-tab",
+    "window.position-menu",
+    "window.previous-document",
+    "window.reset-window-layout",
+    "window.resize-pane",
+    "window.search",
+    "window.set-tab-layout",
+    "window.show-tool-window",
+    "window.slide-in",
+    "window.tab-list",
+    "window.tab-well-options",
+];
+
+/// The commands agents may run only with a permission, with the permissions each is registered with.
+const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
+    ("file.close-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("file.exit", &[PermissionNeed::Always(&EXIT_RUSTIDE)]),
+    ("file.open-folder", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("file.open-project-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("file.open-web-site", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("file.open-workspace", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.batch-build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.build-docker-image", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.build-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.clean", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.clean-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.debug-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.delete", &[PermissionNeed::Always(&DELETE_FILES)]),
+    ("solution-explorer.load-direct-dependencies", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.load-entire-dependency-tree", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.open-in-terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.pack", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.publish", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
+    ("solution-explorer.rebuild", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.reload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.unload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("solution-explorer.remove", &[PermissionNeed::Always(&DELETE_FILES)]),
+    ("solution-explorer.restore-packages", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.run-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.update-packages", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.view-in-browser", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("view.terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("window.answer-save-prompt", &[PermissionNeed::ForArgument { permission: &DISCARD_UNSAVED_WORK, parameter: "answer", values: &["dont-save"] }]),
+];
+
+/// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist.
+const USER_ONLY: &[&str] = &[];
+
+/// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. A command leaves
+/// this list at the latest when it is implemented.
+const UNDECIDED: &[(&str, &str)] = &[
+    ("file.account-settings", "what accounts Rustide will have is open"),
+    ("file.clone-repository", "contacts a server and writes many files; it also needs Open Solutions if it opens what it cloned"),
+    ("file.new-project", "it writes files and can run the program of a template; it also needs Open Solutions if it opens what it made"),
+    ("file.print", "paper cannot be taken back"),
+    ("file.save-as", "it can replace another file"),
+    ("solution-explorer.add-com-reference", "changes a project file"),
+    ("solution-explorer.add-project-reference", "changes a project file"),
+    ("solution-explorer.add-shared-project-reference", "changes a project file"),
+    ("solution-explorer.browse-with", "it can start a program"),
+    ("solution-explorer.configure-application-insights", "what it does is not specified"),
+    ("solution-explorer.configure-external-tools", "it decides which programs run later"),
+    ("solution-explorer.configure-startup-projects", "it decides which programs run later"),
+    ("solution-explorer.cut", "moves files together with Paste"),
+    ("solution-explorer.exclude-from-project", "changes a project file"),
+    ("solution-explorer.manage-client-side-libraries", "it can download files"),
+    ("solution-explorer.manage-user-secrets", "it opens the secrets of the user"),
+    ("solution-explorer.modernize", "what it does is not specified"),
+    ("solution-explorer.open-containing-folder", "starts another program"),
+    ("solution-explorer.open-folder-in-file-explorer", "starts another program"),
+    ("solution-explorer.open-with", "it can start another program"),
+    ("solution-explorer.paste", "writes files"),
+    ("solution-explorer.remove-unused-references", "changes a project file"),
+    ("solution-explorer.rename", "renames files"),
+    ("solution-explorer.save-as-solution-filter", "it can replace another file"),
+    ("solution-explorer.set-as-startup-project", "it decides which program runs later"),
+    ("solution-explorer.sync-namespaces", "changes many files at once"),
+    ("view.assistant-chat", "what it will be is open"),
+    ("view.open-with", "it can start another program"),
+];
+
+/// Sets up the workbench as both apps do and returns what `read` returns.
+///
+/// # Errors
+///
+/// Returns why the workbench could not be created.
+fn with_workbench<T>(read: impl FnOnce(&mut App) -> T) -> Result<T, String> {
+    let options = HostLaunchOptions::new("this-program-does-not-exist-anywhere".into(), "Rustide.Host.dll".into());
+    let context = TestAppContext::single();
+    context.update(|app| {
+        let _workbench = Workbench::create(app, options).map_err(|error| error.to_string())?;
+        Ok(read(app))
+    })
+}
+
+/// Returns what is wrong with how `command` is registered, compared with the lists above, or `None` when it is as decided.
+fn difference(command: &Command) -> Option<String> {
+    let id = command.id.as_str();
+    let access = command.agent_access;
+    if let Some((_, decided)) = DANGEROUS.iter().find(|(dangerous, _)| *dangerous == id) {
+        return (access != AgentAccess::NeedsPermissions(decided)).then(|| format!("{id} is registered as {access:?}, but needs {decided:?}"));
+    }
+    if USER_ONLY.contains(&id) {
+        return (!matches!(access, AgentAccess::UserOnly { .. })).then(|| format!("{id} is registered as {access:?}, but is for the user only"));
+    }
+    if access != AgentAccess::Harmless {
+        return Some(format!("{id} is registered as {access:?}, but is in neither the list of dangerous commands nor that of those for the user only"));
+    }
+    if UNDECIDED.iter().any(|(undecided, _)| *undecided == id) {
+        return (command.availability == CommandAvailability::Available)
+            .then(|| format!("{id} is implemented, but nobody has decided whether it is dangerous"));
+    }
+    (!HARMLESS.contains(&id)).then(|| format!("{id} is in none of the lists: decide whether it is dangerous"))
+}
+
+/// Covers ADR 0006, point 8.
+#[test]
+fn create_when_called_should_register_every_command_with_the_permissions_decided_for_it() {
+    // Act
+    let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
+
+    // Assert
+    let differences: Vec<String> = commands.iter().filter_map(difference).collect();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// Covers ADR 0006, point 8: each command is decided once, and no decision is left over from a command that is gone.
+#[test]
+fn create_when_called_should_register_exactly_the_commands_that_are_decided() {
+    // Arrange
+    let decided: Vec<&str> =
+        HARMLESS.iter().chain(USER_ONLY).copied().chain(DANGEROUS.iter().map(|(id, _)| *id)).chain(UNDECIDED.iter().map(|(id, _)| *id)).collect();
+
+    // Act
+    let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
+
+    // Assert
+    let registered: BTreeSet<&str> = commands.iter().map(|command| command.id.as_str()).collect();
+    let unique: BTreeSet<&str> = decided.iter().copied().collect();
+    let left_over: Vec<&str> = unique.difference(&registered).copied().collect();
+    assert_eq!(left_over, Vec::<&str>::new(), "these commands are not registered any more");
+    assert_eq!(unique.len(), decided.len(), "a command is in more than one list");
+}
+
+/// Returns the permissions `command` names when it is registered.
+const fn needs_of(command: &Command) -> &'static [PermissionNeed] {
+    match command.agent_access {
+        AgentAccess::NeedsPermissions(needs) => needs,
+        AgentAccess::Harmless | AgentAccess::UserOnly { .. } => &[],
+    }
+}
+
+/// Covers ADR 0006, point 5: each permission a command names is in the one list, says what the risk is, and is the same wherever it is named.
+#[test]
+fn create_when_called_should_list_every_permission_a_command_names() {
+    // Act
+    let (commands, permissions) =
+        with_workbench(|app| (CommandDispatcher::commands(app), CommandDispatcher::permissions(app))).expect("the workbench is created once");
+
+    // Assert
+    let listed: BTreeMap<&str, AgentPermission> = permissions.iter().map(|permission| (permission.name, *permission)).collect();
+    for command in &commands {
+        for need in needs_of(command) {
+            let permission = need.permission();
+            assert_eq!(listed.get(permission.name), Some(permission), "{} names a permission that is not in the list", command.id);
+        }
+    }
+    let shared: Vec<&str> =
+        [DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, DELETE_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS, PUSH].iter().map(|permission| permission.name).collect();
+    assert_eq!(shared, ["Discard Unsaved Work", "Exit Rustide", "Delete Files", "Open Solutions", "Run Programs", "Push"]);
+    assert!(shared.iter().all(|name| listed.contains_key(name)), "listed: {listed:?}");
+    assert!(permissions.iter().all(|permission| !permission.description.trim().is_empty()), "permissions: {permissions:?}");
+    assert!(OPEN_SOLUTIONS.description.contains("open and close solutions"), "MCPOPTIONS-022: {}", OPEN_SOLUTIONS.description);
+}
+
+/// Covers ADR 0006, point 2: a permission for some values of an argument names an argument that the command takes, so a typing error cannot open a gap.
+#[test]
+fn create_when_called_should_tie_permissions_only_to_arguments_the_commands_take() {
+    // Act
+    let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
+
+    // Assert
+    for command in &commands {
+        for need in needs_of(command) {
+            if let PermissionNeed::ForArgument { parameter, values, .. } = need {
+                assert!(command.parameters.iter().any(|taken| taken.name == *parameter), "{} takes no {parameter}", command.id);
+                assert!(!values.is_empty(), "{} names no value of {parameter}", command.id);
+            }
+        }
+    }
+}
+
+/// Covers ADR 0006, points 3 and 9.
+#[test]
+fn answer_request_when_listing_the_commands_of_the_workbench_should_say_that_every_permission_is_off() {
+    // Act
+    let response = with_workbench(|app| answer_request(AutomationRequest::ListCommands, app)).expect("the workbench is created once");
+
+    // Assert
+    let AutomationResponse::Commands { commands } = response else { panic!("unexpected response: {response:?}") };
+    let mut dangerous = BTreeSet::new();
+    for command in &commands {
+        if let AgentAccessDescription::NeedsPermissions { permissions } = &command.agent_access {
+            assert!(permissions.iter().all(|permission| !permission.is_on), "{}: {permissions:?}", command.id);
+            dangerous.insert(command.id.as_str());
+        }
+    }
+    assert_eq!(dangerous, DANGEROUS.iter().map(|(id, _)| *id).collect());
+}

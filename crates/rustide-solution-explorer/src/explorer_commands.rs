@@ -1,6 +1,7 @@
 //! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-022).
 
-use rustide_commands::{Command, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -199,7 +200,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(HOME, "Home").with_icon("home"),
     ];
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
-        let mut command = Command::new(CommandId::new(id), label).not_implemented();
+        let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
         if let Some(shortcut) = shortcut {
             command = command.with_shortcut(shortcut);
         }
@@ -212,6 +213,34 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .into_iter()
         .map(|command| if FOCUSED_SHORTCUTS.contains(&command.id.as_str()) { command.with_shortcut_context(TREE_CONTEXT) } else { command })
         .collect()
+}
+
+/// Returns what agents need for the command `id` (ADR 0006).
+fn agent_access(id: &str) -> AgentAccess {
+    match id {
+        "solution-explorer.build"
+        | "solution-explorer.rebuild"
+        | "solution-explorer.clean"
+        | "solution-explorer.build-solution"
+        | "solution-explorer.rebuild-solution"
+        | "solution-explorer.clean-solution"
+        | "solution-explorer.batch-build"
+        | "solution-explorer.build-docker-image"
+        | "solution-explorer.pack"
+        | "solution-explorer.run-tests"
+        | "solution-explorer.debug-tests"
+        | "solution-explorer.restore-packages"
+        | "solution-explorer.update-packages"
+        | "solution-explorer.open-in-terminal"
+        | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
+        "solution-explorer.remove" | "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
+        "solution-explorer.reload-project"
+        | "solution-explorer.unload-project"
+        | "solution-explorer.load-direct-dependencies"
+        | "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+        _ => AgentAccess::Harmless,
+    }
 }
 
 #[cfg(test)]

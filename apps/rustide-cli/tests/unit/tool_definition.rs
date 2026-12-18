@@ -1,6 +1,8 @@
 //! Unit tests for [`ToolDefinition`].
 
-use rustide_automation::{CommandDescription, ParameterDescription, ParameterType, StateDescription};
+use rustide_automation::{
+    AgentAccessDescription, ArgumentValues, CommandDescription, ParameterDescription, ParameterType, PermissionDescription, StateDescription,
+};
 use serde_json::{Map, json};
 
 use crate::tool_definition::ToolDefinition;
@@ -27,6 +29,7 @@ fn from_command_when_command_has_parameters_should_give_one_string_property_each
                 is_required: false,
             },
         ],
+        agent_access: AgentAccessDescription::Harmless,
     };
 
     // Act
@@ -54,6 +57,7 @@ fn from_command_when_command_has_a_label_and_a_shortcut_should_describe_both() {
         shortcut: Some("Alt+F4".to_owned()),
         is_implemented: true,
         parameters: Vec::new(),
+        agent_access: AgentAccessDescription::Harmless,
     };
 
     // Act
@@ -68,7 +72,14 @@ fn from_command_when_command_has_a_label_and_a_shortcut_should_describe_both() {
 #[test]
 fn from_command_when_command_is_not_implemented_should_say_so() {
     // Arrange
-    let command = CommandDescription { id: "edit.find".to_owned(), label: "Find".to_owned(), shortcut: None, is_implemented: false, parameters: Vec::new() };
+    let command = CommandDescription {
+        id: "edit.find".to_owned(),
+        label: "Find".to_owned(),
+        shortcut: None,
+        is_implemented: false,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::Harmless,
+    };
 
     // Act
     let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
@@ -80,7 +91,14 @@ fn from_command_when_command_is_not_implemented_should_say_so() {
 #[test]
 fn from_command_when_command_has_no_parameters_should_take_an_empty_object_and_require_nothing() {
     // Arrange
-    let command = CommandDescription { id: "file.exit".to_owned(), label: "Exit".to_owned(), shortcut: None, is_implemented: true, parameters: Vec::new() };
+    let command = CommandDescription {
+        id: "file.exit".to_owned(),
+        label: "Exit".to_owned(),
+        shortcut: None,
+        is_implemented: true,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::Harmless,
+    };
 
     // Act
     let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
@@ -89,10 +107,93 @@ fn from_command_when_command_has_no_parameters_should_take_an_empty_object_and_r
     assert_eq!(tool.input_schema, json!({ "type": "object", "properties": {}, "additionalProperties": false }));
 }
 
+/// Covers ADR 0006, point 6: the tool says which permissions it needs, for which arguments, and whether they are on.
+#[test]
+fn from_command_when_the_command_needs_permissions_should_say_so_in_the_description() {
+    // Arrange
+    let permission = |is_on: bool, for_argument: Option<ArgumentValues>| PermissionDescription {
+        name: "Discard Unsaved Work".to_owned(),
+        description: "Loses what was not saved.".to_owned(),
+        is_on,
+        for_argument,
+    };
+    let dont_save = ArgumentValues { parameter: "answer".to_owned(), values: vec!["dont-save".to_owned()] };
+    let cases = [
+        ("off", vec![permission(false, None)], ["Discard Unsaved Work", "is off", "Only the user can turn"].as_slice()),
+        ("on", vec![permission(true, None)], &["Discard Unsaved Work", "is on"]),
+        ("for an argument", vec![permission(false, Some(dont_save))], &["Discard Unsaved Work", "is off", "answer", "dont-save", "Only the user can turn"]),
+    ];
+
+    for (case, permissions, expected) in cases {
+        let command = CommandDescription {
+            id: "window.answer-save-prompt".to_owned(),
+            label: "Reply".to_owned(),
+            shortcut: None,
+            is_implemented: true,
+            parameters: Vec::new(),
+            agent_access: AgentAccessDescription::NeedsPermissions { permissions },
+        };
+
+        // Act
+        let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
+
+        // Assert
+        assert!(expected.iter().all(|text| tool.description.contains(text)), "case: {case}, description: {}", tool.description);
+    }
+}
+
+/// Covers ADR 0006, points 6 and 7: the tool says that the command never runs for an agent, and does not speak of a permission that would change it.
+#[test]
+fn from_command_when_the_command_is_for_the_user_only_should_say_so_in_the_description() {
+    // Arrange
+    let command = CommandDescription {
+        id: "options.enable-all".to_owned(),
+        label: "Enable All".to_owned(),
+        shortcut: None,
+        is_implemented: true,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::UserOnly { reason: "Only the user can change what AI agents may do.".to_owned() },
+    };
+
+    // Act
+    let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
+
+    // Assert
+    assert!(tool.description.contains("Only the user can change what AI agents may do."), "unexpected description: {}", tool.description);
+    assert!(!tool.description.contains("permission"), "unexpected description: {}", tool.description);
+}
+
+#[test]
+fn from_command_when_the_command_needs_no_permission_should_not_speak_of_any() {
+    // Arrange
+    let command = CommandDescription {
+        id: "edit.find".to_owned(),
+        label: "Find".to_owned(),
+        shortcut: None,
+        is_implemented: true,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::Harmless,
+    };
+
+    // Act
+    let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
+
+    // Assert
+    let speaks_of_limits = ["permission", "Only the user"].iter().any(|text| tool.description.contains(text));
+    assert!(!speaks_of_limits, "unexpected description: {}", tool.description);
+}
+
 #[test]
 fn from_command_when_id_cannot_be_a_tool_name_should_return_none() {
     // Arrange
-    let command = CommandDescription { id: "File.Exit".to_owned(), label: "Exit".to_owned(), shortcut: None, is_implemented: true, parameters: Vec::new() };
+    let command = CommandDescription {
+        id: "File.Exit".to_owned(),
+        label: "Exit".to_owned(),
+        shortcut: None,
+        is_implemented: true,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::Harmless,
+    };
 
     // Act
     let tool = ToolDefinition::from_command(&command);

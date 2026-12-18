@@ -1,6 +1,6 @@
 //! The [`ToolDefinition`] type.
 
-use rustide_automation::{CommandDescription, ParameterType, StateDescription};
+use rustide_automation::{AgentAccessDescription, CommandDescription, ParameterType, PermissionDescription, StateDescription};
 use rustide_user_interface::StatePart;
 use serde_json::{Map, Value, json};
 
@@ -32,7 +32,12 @@ impl ToolDefinition {
         let shortcut_sentence = command.shortcut.as_ref().map_or_default(|shortcut| format!(" Its keyboard shortcut is {shortcut}."));
         let implementation_sentence =
             if command.is_implemented { "" } else { " This command does nothing yet: running it reports that it is not implemented." };
-        let description = format!("Runs the command \"{}\".{shortcut_sentence}{implementation_sentence}", command.label);
+        let access_sentences = match &command.agent_access {
+            AgentAccessDescription::Harmless => String::new(),
+            AgentAccessDescription::NeedsPermissions { permissions } => permissions.iter().map(permission_sentences).collect(),
+            AgentAccessDescription::UserOnly { reason } => format!(" It never runs for an AI agent. {reason}"),
+        };
+        let description = format!("Runs the command \"{}\".{shortcut_sentence}{implementation_sentence}{access_sentences}", command.label);
         let mut properties = Map::new();
         for parameter in &command.parameters {
             let parameter_description = match parameter.parameter_type {
@@ -77,6 +82,16 @@ impl ToolDefinition {
     pub(crate) fn to_json(&self) -> Value {
         json!({ "name": self.name, "description": self.description, "inputSchema": self.input_schema })
     }
+}
+
+/// Returns the sentences that say that a command needs `permission`, for which argument values, and whether it is on.
+fn permission_sentences(permission: &PermissionDescription) -> String {
+    let subject = match &permission.for_argument {
+        Some(argument) => format!("With {} set to {}, it", argument.parameter, argument.values.join(" or ")),
+        None => "It".to_owned(),
+    };
+    let state = if permission.is_on { "on." } else { "off for AI agents. Only the user can turn it on." };
+    format!(" {subject} needs the permission {}, which is {state}", permission.name)
 }
 
 /// Returns the JSON Schema of the arguments that ask for a part of a long state.

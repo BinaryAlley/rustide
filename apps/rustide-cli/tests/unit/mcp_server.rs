@@ -1,6 +1,6 @@
 //! Unit tests for [`McpServer`].
 
-use rustide_automation::{AutomationRequest, AutomationResponse, CommandDescription, StateDescription, fixtures::FakeAutomationClient};
+use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, CommandDescription, StateDescription, fixtures::FakeAutomationClient};
 use serde_json::{Value, json};
 
 use crate::{McpServerError, fixtures::FakeBrokenStream, mcp_server::McpServer};
@@ -268,6 +268,7 @@ fn answer_line_when_tools_list_succeeds_should_list_every_generated_tool() {
             shortcut: None,
             is_implemented: true,
             parameters: Vec::new(),
+            agent_access: AgentAccessDescription::Harmless,
         }],
     }));
     client.push_response(Ok(AutomationResponse::States {
