@@ -83,7 +83,8 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   all other items in alphabetical order (observed with `greetin` and `plo`). Command label and key from the public
   documentation.
 - **COMPLETION-012** — Deleting a character while the list is closed does not open it (observed). The product has an
-  option to change this, off by default (public documentation); options are out of scope.
+  option to change this, off by default (public documentation). Rustide gets it as a setting (AGENTS.md rule 57; see
+  ../options/settings-index.md).
 
 ### What the list contains
 

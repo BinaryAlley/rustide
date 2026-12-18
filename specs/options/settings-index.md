@@ -1,0 +1,284 @@
+# Settings by feature
+
+Observed in: nothing of its own; the values seen are from the specs of the pages
+Observer: agent session, 2026-12-18
+Sources: the specs in [pages/](pages/) and the specs of the features; no captures beyond theirs.
+
+## Summary
+
+This table says which settings belong to a feature, so that whoever builds the feature builds them with it (AGENTS.md
+rule 57). It lists the settings on the pages of the options window that change something Rustide does today or will do
+by a spec that is being built. Look up the feature, then read the requirement and the page. The table decides nothing:
+the requirement and the page's spec do. When a feature's spec or the state of a setting changes, its row changes too.
+
+## How to read it
+
+- **Setting**: the label on the page, or our own words where the label was a sentence or held a product name.
+- **Page**: the place in the options window and the id of its spec. "For each language" means that every language has
+  the setting on its own pages, and All Languages sets it for all (OPTEDITOR-007 to OPTEDITOR-009); the page named is
+  the one whose spec describes the setting.
+- **Requirement**: what describes the behavior the setting changes.
+- **Default per spec**: what the feature does by its spec, and so the default of the setting. "Not given" means that the
+  spec has the behavior but leaves this point open: ask, do not guess (AGENTS.md rule 5).
+- **Seen**: the value in the captures. It can be the operator's own choice. A difference from the spec is marked, not
+  copied (AGENTS.md rule 57).
+- **State**: "setting exists": registered with the settings registry. "Fixed in the spec": a spec describes the behavior
+  in one way only; with the setting, the other ways come too. For some the spec asks for the setting itself, which the
+  note says. "Behavior missing": no spec has the behavior; it needs one first.
+
+A setting that depends on one whose behavior is missing has no row of its own; it is on the page.
+
+## The settings
+
+| Feature | Setting | Page | Requirement | Default per spec | Seen | State | Note |
+|---|---|---|---|---|---|---|---|
+| Editor | Font | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | Cascadia Mono | Cascadia Mono | fixed in the spec | — |
+| Editor | Font size | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | 10 | 10 | fixed in the spec | — |
+| Editor | Drag and drop text editing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
+| Editor | Select subword on double click | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-060 | off | off | fixed in the spec | — |
+| Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | fixed in the spec | — |
+| Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
+| Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
+| Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | fixed in the spec | — |
+| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | compared with the saved file | Git changes | fixed in the spec | **differs from the value seen**; comparing with Git needs the Git feature |
+| Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | text-editor.md puts detecting encodings out of scope |
+| Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |
+| Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | out of scope in text-editor.md |
+| Editor | View whitespace | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | MENUBAR-031 | — | off | behavior missing | the menu row exists and is red |
+| Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | protects against code that looks like something else |
+| Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | — |
+| Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | fixed in the spec | — |
+| Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | fixed in the spec | — |
+| Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | fixed in the spec | — |
+| Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | fixed in the spec | — |
+| Editor | Show structure guide lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-020 | on | on | fixed in the spec | — |
+| Editor | Show guides for declaration level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
+| Editor | Show guides for code level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
+| Editor | Show guides for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | off | off | fixed in the spec | — |
+| Editor | Show selection matches | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
+| Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
+| Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-026 | 1.0 | 1.0 | fixed in the spec | other values are out of scope in text-editor.md |
+| Editor | Show editing context in the editor | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-041 | on | on | fixed in the spec | — |
+| Editor | Line/Col | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-046 | on | on | fixed in the spec | — |
+| Editor | Selections | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
+| Editor | Insert/Overwrite | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
+| Editor | Tab/Space | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-047 | on | on | fixed in the spec | — |
+| Editor | Line endings | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-048 | on | on | fixed in the spec | — |
+| Editor | Use box selection | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-103 | off | off | fixed in the spec | what it does when on was not observed |
+| Editor | Use adaptive formatting | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-067 | on | on | fixed in the spec | the file's own kind of indentation is used |
+| Editor | Copy rich text on copy/cut | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | on | behavior missing | — |
+| Editor | Vertical scrolling sensitivity (lines per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | not given | 3 | fixed in the spec | the spec gives no number |
+| Editor | Horizontal scrolling sensitivity (characters per scroll) | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-040 | not given | 10 | fixed in the spec | the spec gives no number |
+| Editor | Editor horizontal scrollbar location | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-039 | in the bottom bar | Adjust according to available space | fixed in the spec | **differs from the value seen** |
+| Editor | Text rendering method | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | — | — | Automatic | behavior missing | — |
+| Editor | Enable virtual space | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-059 | off | off | fixed in the spec | for each language; column carets are apart from it (EDITOR-116) |
+| Editor | Word wrap | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language; out of scope in text-editor.md |
+| Editor | Line numbers | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-004 | on | on for C# | fixed in the spec | for each language; the editor model already has the switch, but nothing sets it |
+| Editor | Enable single-click URL navigation | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on for C# | behavior missing | SYNTAX-069 only colors addresses |
+| Editor | Navigation bar | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | DOCWELL-020 | on for code | on for C# | fixed in the spec | for each language |
+| Editor | Automatic brace completion | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-124 | on | on for C# | fixed in the spec | for each language |
+| Editor | Show horizontal scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-039 | on | on | fixed in the spec | for each language |
+| Editor | Show vertical scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-036 | on | on | fixed in the spec | for each language |
+| Editor | Show annotations over vertical scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-037, EDITOR-038 | on | on | fixed in the spec | for each language |
+| Editor | Show changes | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-038 | on | on | fixed in the spec | for each language |
+| Editor | Show caret position | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-037 | on | on | fixed in the spec | for each language |
+| Editor | Show marks | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | — | — | on | behavior missing | breakpoints and bookmarks |
+| Editor | Show errors | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | — | — | on | behavior missing | needs diagnostics (ERRORLIST-050) |
+| Editor | Bar mode or map mode for the vertical scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-036 | bar mode | bar mode for C# | fixed in the spec | map mode is out of scope in text-editor.md |
+| Editor | Indenting: None, Block or Smart | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-129 | Smart for C#, Block without a language | Smart | fixed in the spec | for each language |
+| Editor | Tab size | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-030 | 4 | 4 | fixed in the spec | for each language; the editor model already has the value, but nothing sets it |
+| Editor | Indent size | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-030 | 4 | 4 | fixed in the spec | as above |
+| Editor | Insert spaces or Keep tabs | [Text Editor > C# > Tabs](pages/text-editor-csharp.md), OPTCSHARP-003 | EDITOR-067, EDITOR-118 | spaces, unless the file uses tabs | Insert spaces | fixed in the spec | for each language |
+| Editor | Enter outlining mode when files open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013 | on | on | fixed in the spec | — |
+| Editor | Collapse #regions on file open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-089 | not given | on | behavior missing | the spec does not say whether regions start collapsed |
+| Editor | Collapse usings on file open | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013 | not given | off | behavior missing | — |
+| Editor | Show outlining for declaration level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013 | on | on | fixed in the spec | — |
+| Editor | Show outlining for code level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-088 | on | on | fixed in the spec | — |
+| Editor | Show outlining for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-013, EDITOR-089, EDITOR-090 | on | on | fixed in the spec | — |
+| Editor | Collapse #regions when collapsing to definitions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-075 | not given | off | behavior missing | — |
+| Editor | Collapse local functions when collapsing to definitions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-075 | not given | off | behavior missing | — |
+| Editor | Show procedure line separators | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | off | behavior missing | — |
+| Editor | Automatically format when typing | [Text Editor > C# > Code Style > Formatting > General](pages/text-editor-csharp.md), OPTCSHARP-006 | — | — | on | behavior missing | — |
+| Editor | Automatically format statement on ; | [Text Editor > C# > Code Style > Formatting > General](pages/text-editor-csharp.md), OPTCSHARP-006 | COMPLETION-066 | not given | on | behavior missing | what the typed key then does is "ordinary editing", which says nothing about formatting |
+| Editor | Automatically format block on } | [Text Editor > C# > Code Style > Formatting > General](pages/text-editor-csharp.md), OPTCSHARP-006 | — | — | on | behavior missing | EDITOR-129 only indents the line |
+| Editor | Automatically format on return | [Text Editor > C# > Code Style > Formatting > General](pages/text-editor-csharp.md), OPTCSHARP-006 | — | — | on | behavior missing | EDITOR-129 only indents the line |
+| Editor | Automatically format on paste | [Text Editor > C# > Code Style > Formatting > General](pages/text-editor-csharp.md), OPTCSHARP-006 | — | — | on | behavior missing | — |
+| Editor | Run Code Cleanup profile on Save | [Text Editor > Code Cleanup](pages/text-editor.md), OPTEDITOR-003 | — | — | off | behavior missing | the button is out of scope in EDITOR-045 |
+| Completion list | Auto list members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | COMPLETION-001 | on | on | fixed in the spec | for each language |
+| Completion list | Hide advanced members | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language |
+| Completion list | Parameter information | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on | behavior missing | a feature of its own, out of scope in completion-list.md |
+| Completion list | Default completion mode | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | COMPLETION-080 | the mode used last | Automatic | fixed in the spec | **differs from the value seen**: Automatic starts every session in completion mode |
+| Completion list | Show completion list after a character is typed | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-001 | on | on | fixed in the spec | — |
+| Completion list | Show completion list after a character is deleted | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-012 | off | off | fixed in the spec | — |
+| Completion list | Automatically show completion list in argument lists | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-005 | on | on | fixed in the spec | — |
+| Completion list | Highlight matching portions of completion list items | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-041 | on | on | fixed in the spec | — |
+| Completion list | Show completion item filters | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-160 | on | on | fixed in the spec | — |
+| Completion list | Automatically complete statement on semicolon | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-066 | not given | on | fixed in the spec | the spec lets `;` commit the item and leaves the rest to the editor |
+| Completion list | Snippets behavior | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-024 | always | Always include snippets | fixed in the spec | — |
+| Completion list | Enter key behavior | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-067 | Never add new line on enter | Never add new line on enter | fixed in the spec | — |
+| Completion list | Show name suggestions | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-009 | on | on | fixed in the spec | — |
+| Completion list | Show items from unimported namespaces | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | COMPLETION-023, COMPLETION-162 | on | on | fixed in the spec | the expander button changes it for the open list |
+| Completion list | Tab twice to insert arguments (experimental) | [Text Editor > C# > Completion List](pages/text-editor-csharp.md), OPTCSHARP-012 | — | — | off | behavior missing | — |
+| Completion list | Show completion list (in regular expressions) | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | COMPLETION-008 | no list inside strings | on | fixed in the spec | **differs from the value seen** |
+| Coloring | Color Theme | [Environment > General](pages/environment.md), OPTENV-001 | OPTIONS-075 | Dark | Dark | fixed in the spec | only one theme exists |
+| Coloring | Item foreground, item background, Bold (for each display item) | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | SYNTAX-001 | from the theme | from the theme | fixed in the spec | — |
+| Coloring | Enable brace pair colorization | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | THEMEDARK-069 | off | off | fixed in the spec | — |
+| Coloring | Colorize regular expressions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-070 | on | on | fixed in the spec | — |
+| Coloring | Colorize JSON strings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-071 | on | on | fixed in the spec | — |
+| Coloring | Strike out obsolete symbols | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-001 | no line through text | on | fixed in the spec | **differs from the value seen**: SYNTAX-001 allows no decoration but the underline of links |
+| Coloring | Fade out unused usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | syntax-coloring.md asks for a capture |
+| Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
+| Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
+| Tabs | Set tab layout | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-001 | Top | Top | fixed in the spec | tabs at the left or right are out of scope |
+| Tabs | Insert new tabs to the right of existing tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-004 | not given | off | fixed in the spec | answers question 1 of document-well.md if confirmed |
+| Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | off, then as chosen last | off | fixed in the spec | the spec asks for it to be remembered (OPTIONS-079) |
+| Tabs | Toggle multiple rows with mouse wheel | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | on | on | fixed in the spec | — |
+| Tabs | Bold text on selected tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-024 | on | on | fixed in the spec | the operator's choice; the product's default is off |
+| Tabs | Minimum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | none | 60 | fixed in the spec | **differs from the value seen** |
+| Tabs | Maximum tab width | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-008 | about 205 px | 215 | fixed in the spec | **differs from the value seen**; helps with question 2 of document-well.md |
+| Tabs | Show Close button on document tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-010 | on | on | fixed in the spec | — |
+| Tabs | Show Close button in the document well | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-015 | off | off | fixed in the spec | — |
+| Tabs | Show invisible tabs in italic in tab dropdown menu | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-031 | off | off | fixed in the spec | — |
+| Tabs | Dirty indicator | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-009 | "\*" | Default (\*) | fixed in the spec | — |
+| Tabs | Colorize document tabs by | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-013 | one color for all | on, File extension | fixed in the spec | **differs from the value seen** |
+| Tabs | Show pinned tabs in a separate row | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-027 | on while there are several rows | off | fixed in the spec | **differs from the value seen** |
+| Tabs | Show Pin button on unpinned tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-011 | on | on | fixed in the spec | — |
+| Tabs | Allow new files to be opened in the preview tab | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-023 | not given | on | fixed in the spec | not built yet |
+| Docking | Close button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-001 | DOCK-025 | on | on | fixed in the spec | — |
+| Docking | Auto Hide button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-001 | DOCK-041 | off | off | fixed in the spec | — |
+| Docking | Show auto-hidden windows on mouse over | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | on | off | fixed in the spec | **differs from the value seen** |
+| Docking | Keep the auto-hide flyout open when it loses focus | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | — |
+| Docking | Floating tool windows always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-031 | on | on | fixed in the spec | — |
+| Docking | Floating tab wells always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-014 | not given | off | behavior missing | documents can float, but no spec says what stays in front |
+| Main window | Apply title case styling to menu bar | [Environment > General](pages/environment.md), OPTENV-001 | MENUBAR-001 | on | on | fixed in the spec | — |
+| Main window | Use compact menu and search bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-005, MAINWIN-009 | on | on | fixed in the spec | after a restart |
+| Main window | Show status bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-033 | on | on | fixed in the spec | after a restart in the product |
+| Main window | Items to show in Window menu | [Environment > General](pages/environment.md), OPTENV-001 | — | — | 10 | behavior missing | — |
+| Main window | Items to show in recently used files list | [Environment > General](pages/environment.md), OPTENV-001 | MENUBAR-020 | — | 10 | behavior missing | the menu rows exist and are red |
+| Main window | On startup, open | [Environment > General](pages/environment.md), OPTENV-001 | — | — | Start window | behavior missing | — |
+| Main window | Light or dark tooltips | [Environment > General](pages/environment.md), OPTENV-001 | GITBASE-064 | light | not on the page | fixed in the spec | added by us (OPTIONS-079) |
+| Navigation history | none found | — | NAVHIST-001 | — | — | — | the captured pages have no setting for it |
+| Undo | Display warning when global undo will modify edited files | [Environment > Documents](pages/environment.md), OPTENV-004 | UNDOREDO-050 | on | on | fixed in the spec | switches off a question, so for the user only (OPTIONS-081) |
+| Documents and changes from outside | Detect when file is changed outside the environment | [Environment > Documents](pages/environment.md), OPTENV-004 | OUTSIDE-090 | on | on | fixed in the spec | the spec asks for the setting |
+| Documents and changes from outside | Reload modified files unless there are unsaved changes | [Environment > Documents](pages/environment.md), OPTENV-004 | OUTSIDE-010, OUTSIDE-090 | on | on | fixed in the spec | the spec asks for the setting |
+| Documents and changes from outside | Allow editing of read-only files; warn when attempting to save | [Environment > Documents](pages/environment.md), OPTENV-004 | OUTSIDE-043, OUTSIDE-090 | on | on | fixed in the spec | the spec asks for the setting |
+| Documents and changes from outside | Open file using directory of currently active document | [Environment > Documents](pages/environment.md), OPTENV-004 | FILECMD-015 | not given | on | fixed in the spec | the spec does not say in which folder the picker opens |
+| Documents and changes from outside | Check for consistent line endings on load | [Environment > Documents](pages/environment.md), OPTENV-004 | — | — | off | behavior missing | — |
+| Documents and changes from outside | Save documents as Unicode when data cannot be saved in codepage | [Environment > Documents](pages/environment.md), OPTENV-004 | — | — | off | behavior missing | — |
+| Documents and changes from outside | Automatically save files when Rustide is in the background | [Environment > Documents](pages/environment.md), OPTENV-004 | — | — | off | behavior missing | — |
+| Documents and changes from outside | Save files with a specific encoding | [Environment > Documents](pages/environment.md), OPTENV-004 | OUTSIDE-016 | off: a file keeps its encoding | off | fixed in the spec | — |
+| Documents and changes from outside | Save AutoRecover information every (minutes) | [Environment > AutoRecover](pages/environment.md), OPTENV-003 | — | — | on, 5 | behavior missing | — |
+| Documents and changes from outside | Keep AutoRecover information for (days) | [Environment > AutoRecover](pages/environment.md), OPTENV-003 | — | — | 7 | behavior missing | — |
+| Documents and changes from outside | Reopen documents on solution load | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | — | — | on | behavior missing | — |
+| Solution Explorer | Track Active Item in Solution Explorer | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | SETOOL-012 | off | off | fixed in the spec | the toolbar button does it on request |
+| Solution Explorer | Restore Solution Explorer project hierarchy state on solution load | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | — | — | on | behavior missing | question 8 of tree.md |
+| Solution Explorer | Open project files with double-click or the Enter key when supported | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | SETREE-033 | off: Enter expands or collapses | on | fixed in the spec | **differs from the value seen** |
+| Solution Explorer | Preview selected files in Solution Explorer | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | SETOOL-014 | not given | off | fixed in the spec | the toolbar button exists and is red |
+| Solution Explorer | Show Miscellaneous files in Solution Explorer | [Environment > Documents](pages/environment.md), OPTENV-004 | — | — | off | behavior missing | — |
+| Solution Explorer | Show "Remove Unused References" command in Solution Explorer | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SECTX-012, SECTX-015 | on | on | fixed in the spec | the row is in the menu and is red |
+| Solution Explorer | Ignore solution and project settings (for file nesting) | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | SENEST-008 | off | off | fixed in the spec | — |
+| Solution Explorer search | Search within external items | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | SESEARCH-017, SESEARCH-071 | off | not on the page | setting exists | added by us (OPTIONS-078); `solution-explorer.search-within-external-items` |
+| File operations | Prompt before moving files to a new location | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-126 | off | off | fixed in the spec | the spec asks for the option |
+| File operations | Enable symbolic renaming when renaming files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-081 | on | on | fixed in the spec | — |
+| File operations | Prompt for symbolic renaming when renaming files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-081 | off | off | fixed in the spec | — |
+| File operations | Enable namespace update when moving files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-128 | on | on | fixed in the spec | — |
+| File operations | Prompt to update namespace when moving files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-128 | off | off | fixed in the spec | — |
+| File operations | Namespace declarations | [Text Editor > C# > Code Style > General](pages/text-editor-csharp.md), OPTCSHARP-005 | FILEOP-029 | file-scoped | Block scoped | fixed in the spec | **differs from the value seen**; file-scoped is the operator's decision |
+| Language services | Show error squiggles | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | ERRORLIST-050 | — | on | behavior missing | — |
+| Language services | Run background code analysis for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Current document | behavior missing | — |
+| Language services | Show compiler errors and warnings for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Open documents | behavior missing | — |
+| Language services | Source generator execution | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | Balanced | behavior missing | decides when code of the solution's generators runs |
+| Language services | Show Quick Info on hover | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on | behavior missing | for each language |
+| Language services | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on, with Ctrl | behavior missing | — |
+| Language services | Highlight references to symbol under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Language services | Highlight related keywords under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Language services | Enable reference hints | [Text Editor > Reference Hints](pages/text-editor.md), OPTEDITOR-006 | — | — | on | behavior missing | — |
+| Language services | Show Inlay hints | [Text Editor > Inlay Hints](pages/text-editor.md), OPTEDITOR-005 | — | — | While Pressing Alt+F1 | behavior missing | — |
+| Language services | Place 'System' directives first when sorting usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | off | behavior missing | — |
+| Language services | Add missing using directives on paste | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | off | behavior missing | — |
+| Language services | Generate XML documentation comments for `///` | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Language services | Insert `//` at the start of new lines when writing `//` comments | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Language services | Insert `*` at the start of new lines when writing `/* */` comments | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Language services | Split string literals on enter | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Git | User name; Email | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITBASE-044 | Git's configuration | left out: private | fixed in the spec | two settings, kept by Git; for one repository on OPTSOURCE-003 |
+| Git | Default location | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITMENU-004 | — | left out: private | behavior missing | cloning needs its own spec |
+| Git | Default branch name | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITMENU-004 | — | empty | behavior missing | as above |
+| Git | Prune remote branches during fetch | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITREMOTE-030 | Git's configuration | Unset | fixed in the spec | kept by Git; for one repository on OPTSOURCE-003 |
+| Git | Rebase local branch when pulling | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITREMOTE-032 | Git's configuration, unset means merging | Unset | fixed in the spec | kept by Git; for one repository on OPTSOURCE-003 |
+| Git | Cryptographic network provider | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITBASE-044 | Git's configuration | Unset | fixed in the spec | kept by Git |
+| Git | Credential helper | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITBASE-040, GITBASE-044 | Git's configuration | Unset | fixed in the spec | kept by Git |
+| Git | Automatically activate multiple repositories | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITBASE-007 | one repository until stage 7 | Yes | fixed in the spec | **differs from the value seen** |
+| Git | Enable download of author images from 3rd party source | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITHISTORY-035 | off | off | fixed in the spec | for the user only |
+| Git | Commit changes after merge by default | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITBRANCH-060 | on | on | fixed in the spec | the spec names the setting |
+| Git | Enable push --force-with-lease | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITREMOTE-043 | off | off | fixed in the spec | the spec names it `git.allow-force-push`; for the user only |
+| Git | Open folder in Solution Explorer when opening a Git repository | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | — | — | on | behavior missing | — |
+| Git | Automatically load the solution when opening a Git repository | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | — | — | on | behavior missing | opening a solution can run commands, so for the user only |
+| Git | Automatically check out branches with double-click or Enter key | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITHISTORY-013 | on | off | fixed in the spec | **differs from the value seen**; question 4 of git-repository-window.md |
+| Git | Restore the Git Repository window on restart | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITHISTORY-004 | off | off | fixed in the spec | the spec names the setting |
+| Git | Diff Tool; Merge Tool | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | — | — | None | behavior missing | two settings, kept by Git; for one repository on OPTSOURCE-003 |
+| Git | Enable commit graph for better Git performance | [Source Control > Git Repository Settings > General](pages/source-control.md), OPTSOURCE-003 | — | — | True | behavior missing | for one repository |
+| Git | Commit All includes new files | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITCHANGES-036 | on | not on the page | fixed in the spec | added by us (OPTIONS-079); the spec names it `git.commit-all-includes-new-files` |
+| Git | Ask before staging or committing unsaved files | [Source Control > Git Global Settings](pages/source-control.md), OPTSOURCE-002 | GITBASE-050, GITBASE-053 | on | not on the page | fixed in the spec | added by us (OPTIONS-079); the spec names it `git.ask-before-using-unsaved-files`; for the user only |
+| Build | Maximum number of parallel project builds | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | BUILD-016 | the number of processors, at most 32 | 27 | fixed in the spec | the value seen is the operator's |
+| Build | Only build startup projects and dependencies on Run | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | STARTBAR-020 | not given | on | fixed in the spec | the spec says "what is out of date", not of which projects |
+| Build | On Run, when projects are out of date | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | STARTBAR-020 | Always build | Always build | fixed in the spec | the documentation says: for C++ projects only |
+| Build | On Run, when build or deployment errors occur | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | — | — | Do not launch | behavior missing | as above |
+| Build | Build output verbosity | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | BUILD-047 | Minimal | Minimal | fixed in the spec | open question 6 of building.md |
+| Build | Build log file verbosity | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | — | — | Minimal | behavior missing | no log file; out of scope in building.md |
+| Build | Run build at low process priority | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | — | — | off | behavior missing | — |
+| Build | Don't call MSBuild if a project appears to be up to date | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | BUILD-012 | on | on | fixed in the spec | — |
+| Build | Logging Level (of the up to date check) | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | — | — | None | behavior missing | — |
+| Build | Skip analyzers for implicitly triggered builds | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
+| Build | Allow NuGet to download missing packages | [NuGet Package Manager > General](pages/nuget-package-manager.md), OPTNUGET-001 | BUILD-023 | on | on | fixed in the spec | for the user only |
+| Build | Automatically check for missing packages during build | [NuGet Package Manager > General](pages/nuget-package-manager.md), OPTNUGET-001 | BUILD-023 | on | on | fixed in the spec | for the user only |
+| Output and Error List | Show Output window when build starts | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-050 | on | on | fixed in the spec | OPTIONS-079 |
+| Output and Error List | Always show Error List if build finishes with errors | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-051 | on | on | fixed in the spec | OPTIONS-079 |
+
+## Differences between the specs and the values seen
+
+Each one is for the operator to decide: is the value seen their own choice, or is the spec wrong? Until then the spec
+holds.
+
+- **Tracking mode** (OPTEDITOR-001): EDITOR-007 gives "compared with the saved file", seen is "Git changes".
+- **Editor horizontal scrollbar location** (OPTEDITOR-002): EDITOR-039 gives "in the bottom bar", seen is "Adjust
+  according to available space".
+- **Default completion mode** (OPTEDITOR-002): COMPLETION-080 gives "the mode used last", seen is "Automatic".
+- **Show completion list (in regular expressions)** (OPTCSHARP-004): COMPLETION-008 gives "no list inside strings", seen
+  is "on".
+- **Strike out obsolete symbols** (OPTCSHARP-004): SYNTAX-001 gives "no line through text", seen is "on".
+- **Minimum tab width** (OPTENV-014): DOCWELL-008 gives "none", seen is "60".
+- **Maximum tab width** (OPTENV-014): DOCWELL-008 gives "about 205 px", seen is "215".
+- **Colorize document tabs by** (OPTENV-014): DOCWELL-013 gives "one color for all", seen is "on, File extension".
+- **Show pinned tabs in a separate row** (OPTENV-014): DOCWELL-027 gives "on while there are several rows", seen is
+  "off".
+- **Show auto-hidden windows on mouse over** (OPTENV-014): DOCK-033 gives "on", seen is "off".
+- **Open project files with double-click or the Enter key when supported** (OPTPROJ-001): SETREE-033 gives "off: Enter
+  expands or collapses", seen is "on".
+- **Automatically check out branches with double-click or Enter key** (OPTSOURCE-002): GITHISTORY-013 gives "on", seen
+  is "off".
+
+Two further differences are decided: new files get a file-scoped namespace (operator, FILEOP-029), and several
+repositories at once come with stage 7 of Git (GITBASE-007).
+
+## Settings that are on no page
+
+They are changed where they are used, and are settings like all others (ADR 0004):
+
+| Feature | Setting | Requirement |
+|---|---|---|
+| Solution Explorer search | Search within file contents | SESEARCH-017, SESEARCH-072 |
+| Error List | `error-list.show-errors`, `error-list.show-warnings`, `error-list.show-messages` | ERRORLIST-012 |
+| Error List | the columns shown, their widths and order | ERRORLIST-018 |
+| Output | `output.word-wrap` | OUTPUT-033 |
+| Git Changes | the default action, list or tree | GITCHANGES-080 |
+
+## Out of scope
+
+- The pages of features no spec describes yet: debugging, tests, containers, databases, designers, the terminal, the
+  task list, templates, package sources, and languages other than C#. Their settings are in [pages/](pages/) and get
+  rows here when such a feature gets its spec.
+- The preferences for code style, naming and formatting (OPTCSHARP-005 to OPTCSHARP-011), except the two behaviors that
+  a spec touches today: namespace declarations and formatting while typing. They come with the feature that checks or
+  formats code.
+- The MCP pages, whose settings are in [mcp-page.md](mcp-page.md).
+- Keyboard shortcuts (OPTENV-010): they belong to the command registry (AGENTS.md rule 22).

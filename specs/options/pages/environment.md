@@ -1,0 +1,364 @@
+# Options: Environment
+
+Observed in: Visual Studio 2022 (version not recorded), Windows; the options dialog is drawn light whatever the theme
+Observer: agent session, 2026-12-18
+Sources: operator-provided captures of every page of the section (not kept in the repository). Public documentation, as
+of December 2026, under https://learn.microsoft.com/en-us/visualstudio/ide/: general-environment-options-dialog-box,
+autorecover-environment-options-dialog-box, fonts-and-colors-environment-options-dialog-box, trust-settings,
+customizing-window-layouts-in-visual-studio and finding-and-using-visual-studio-extensions; for the page Documents the
+one about an older version,
+https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-studio-2019/ide/reference/documents-environment-options-dialog-box
+
+## Summary
+
+The section Environment holds what concerns Rustide as a whole: its looks, windows and tabs, documents, fonts, keyboard,
+updates and security. This file is a catalog: it records what the captured pages contain and what Rustide should do with
+each. It decides no behavior beyond that. Each page is built in a round of its own, which turns its entry into
+requirements of its own.
+
+**How to read the tables.** Rows are in the order of the page, from top to bottom. "Value seen" is the value in the
+captures; it is the operator's, and not always the product's default. "—" means that nothing is known. Choices of a list
+are given only where a capture shows them or the public documentation names them (marked "documentation"). The kinds of
+controls are those of OPTIONS-041; a kind marked "new" is described under "New kinds of controls". Labels that were
+sentences or held a product name are in our own words. "↳" marks a setting that is indented below the one above it.
+
+**Proposal:** keep, with the changes named at the pages.
+
+## Requirements
+
+### Environment > General
+
+**Proposal:** keep; without the option about the assistant's badge, because agents work through MCP.
+
+- **OPTENV-001** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | Visual Experience | Color Theme: | list | Dark | documentation: Blue, Blue (Extra Contrast), Dark, Light, the system's setting | — | OPTIONS-075; only Dark exists ([../../theme/dark.md](../../theme/dark.md)) |
+  | Visual Experience | Separate font settings from color theme selection | check box | on | — | choosing a theme leaves the fonts as they are | not decided |
+  | Visual Experience | Use Windows High Contrast settings (requires restart) | check box | on | — | follows the system's high contrast mode | not decided; the label should say "the system's", since Rustide runs on three systems |
+  | Visual Experience | Apply title case styling to menu bar | check box | on | — | off shows the menu titles in capitals | as on (MENUBAR-001) |
+  | Visual Experience | Use compact menu and search bar (requires restart) | check box | on | — | menu strip and search share one row | as on (MAINWIN-005, MAINWIN-009) |
+  | Visual Experience | left out: about the product's coding assistant | check box | off | — | — | — |
+  | Visual Experience | Optimize rendering for screens with different pixel densities (requires restart) | check box | on | — | sharp on every screen, also with several screens of different scaling | not decided |
+  | Visual Experience | Automatically adjust visual experience based on client performance | check box | on | — | chooses by itself between full and reduced effects | not decided |
+  | Visual Experience | ↳ Enable rich client visual experience | check box | on, disabled | disabled while the one above is on (documentation) | gradients and animations | not decided |
+  | Visual Experience | ↳ Use hardware graphics acceleration if available | check box | off, disabled | disabled while the one above is on | — | not decided |
+  | Visual Experience | a line that says how the program is drawing at the moment, and that this follows the computer | text | — | changes with the state | — | — |
+  | none | Items to show in Window menu: | number | 10 | 1 to 24 (documentation) | how many open windows the Window menu lists | not decided |
+  | none | Items to show in recently used files list: | number | 10 | 1 to 24 (documentation) | length of the lists of recent projects and files in the File menu | not decided; the menu rows exist (MENUBAR-020) |
+  | none | Show status bar (requires restart) | check box | on | — | — | always shown (MAINWIN-033) |
+  | none | Close button affects active tool window only | check box | on | — | off closes the whole tab group | as on (DOCK-025) |
+  | none | Auto Hide button affects active tool window only | check box | off | — | off hides the whole tab group | as off (DOCK-041) |
+  | none | On startup, open: | list | Start window | documentation: start window, most recent solution, empty environment | — | not decided; the start window is only a row of the File menu (MENUBAR-020) |
+
+  The choice of light or dark tooltips is to be added here (OPTIONS-079).
+
+### Environment > Accounts
+
+**Proposal:** leave out, because it is about signing in with one vendor's account and registering that vendor's clouds.
+
+- **OPTENV-002** (stage: none) — The page holds how to sign in, whether settings are synchronized through that account,
+  and a list of the vendor's clouds; Rustide has no accounts.
+
+### Environment > AutoRecover
+
+**Proposal:** keep.
+
+- **OPTENV-003** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Save AutoRecover information every: | check box | on | — | copies of unsaved files are written at this interval, to get them back after a crash | not decided |
+  | none | ↳ (no label), unit "minutes" after the box | number with arrows (new) | 5 | stands under the check box | — | not decided |
+  | none | ↳ Keep AutoRecover information for: | number with arrows (new), unit "days" | 7 | stands under the check box | copies older than this are deleted | not decided |
+
+### Environment > Documents
+
+**Proposal:** keep.
+
+- **OPTENV-004** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Detect when file is changed outside the environment | check box | on | — | tells the user when another program changed an open file | as on (OUTSIDE-090) |
+  | none | ↳ Reload modified files unless there are unsaved changes | check box | on | depends on the one above | loads such a file without asking | as on (OUTSIDE-010, OUTSIDE-090) |
+  | none | Allow editing of read-only files; warn when attempting to save | check box | on | — | — | as on (OUTSIDE-043, OUTSIDE-090) |
+  | none | Open file using directory of currently active document | check box | on | — | off starts the open dialog in the folder used last | not decided by FILECMD-015 |
+  | none | Check for consistent line endings on load | check box | off | — | looks for different kinds of line breaks in one file and says so | not decided |
+  | none | Display warning when global undo will modify edited files | check box | on | — | asks before an undo over several files drops later edits in them | as on (UNDOREDO-050) |
+  | none | Show Miscellaneous files in Solution Explorer | check box | off | — | a node for open files that belong to no project | not decided |
+  | none | ↳ Items saved in the Miscellaneous files project: | number | label disabled, its box not visible | 0 to 99 (documentation); depends on the one above | how many of these files stay listed after they are closed | not decided |
+  | none | Save documents as Unicode when data cannot be saved in codepage | check box | off | — | — | not decided |
+  | none | Automatically save files when Rustide is in the background | check box | off | — | — | not decided |
+  | none | Save files with a specific encoding | check box | off | — | — | Rustide keeps a file's encoding (OUTSIDE-016) |
+  | none | ↳ (no label) | list | a Western European code page, disabled | depends on the one above | — | not decided |
+
+### Environment > Extensions
+
+**Proposal:** keep for extensions of Rustide, once it can load them from outside; leave out the list of registries of
+MCP servers, because in Rustide MCP is the other way round: Rustide is the server.
+
+- **OPTENV-005** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | Extension Updates | Install updates automatically (may require administrator privileges) | check box | on | — | — | not decided |
+  | frame without heading | Extensions excluded from automatic updates: | list that fills another one (new) | left out: extension | the installed extensions | these extensions are only updated by hand | not decided |
+  | same frame | (the list below it) | list to edit (new) | empty | buttons Add, Remove (disabled without a selection) | — | not decided |
+  | frame without heading | Additional Extension Galleries: | list to edit (new) | empty | buttons Add, Delete, Move Up, Move Down; all but Add disabled without a selection | further places to find extensions | not decided |
+  | same frame | Name: | text box | empty, disabled | belongs to the selected entry | — | — |
+  | same frame | URL: | text box | empty, disabled | belongs to the selected entry | — | — |
+  | same frame | Apply | button | disabled | takes over Name and URL for the selected entry (inferred) | — | — |
+  | none | Load per user extensions when running as administrator (requires restart) | check box | on | — | — | not decided |
+  | none | Allow synchronous autoload of extensions (not recommended, requires restart) | check box | off | — | — | leave out: the UI thread never waits (AGENTS.md rule 24) |
+  | frame without heading | left out: the registries of MCP servers | list to edit (new), as for the galleries | empty | — | — | — |
+
+### Environment > Find and Replace
+
+**Proposal:** keep.
+
+- **OPTENV-006** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Display informational messages | check box | on | — | — | not decided |
+  | none | Display warning messages | check box | on | — | — | not decided |
+  | none | Automatically populate Find What with text from the editor | check box | on | — | — | not decided |
+  | none | Automatically limit search to selection | check box | on | — | — | not decided |
+  | none | Use editor background in the Find All References tool window | check box | off | — | — | not decided |
+  | none | Keep search results by default | check box | off | — | — | not decided |
+
+### Environment > Fonts and Colors
+
+**Proposal:** keep.
+
+- **OPTENV-007** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Show settings for: | list | Text Editor | documentation, among others: the text editor, printing, the completion list, editor tooltips, the environment, all tool windows with text | the part of the program the rest of the page is about | not decided |
+  | none | Use Defaults | button | enabled | — | puts fonts and colors of that part back | not decided |
+  | none | Font (bold type indicates fixed-width fonts): | list, its entries bold for fixed-width fonts (new) | Cascadia Mono | the installed fonts (documentation) | — | as seen (EDITOR-026) |
+  | none | Size: | list that also takes typing (new) | 10 | — | in points, for all display items of that part | as seen (EDITOR-026) |
+  | none | Display items: | list of names to choose one from (new) | Plain Text | see below | the settings at the right belong to the chosen item | — |
+  | none | Item foreground: | list of colors, each with a sample (new) | Default | — | — | the colors are theme tokens ([../../theme/dark.md](../../theme/dark.md)) |
+  | none | Custom... (beside the foreground) | button | enabled | what it opens was not captured | — | — |
+  | none | Item background: | list of colors, each with a sample (new) | Default | — | — | as above |
+  | none | Custom... (beside the background) | button | enabled | as above | — | — |
+  | none | Bold | check box | off | — | — | not decided |
+  | none | Strikethrough | check box | off | stands right of Bold | — | not decided |
+  | none | Italic | check box | off | below Bold | — | not decided |
+  | none | Underline | check box | off | stands right of Italic | — | not decided |
+  | none | Sample: | preview (new) | a short line of code in the chosen font and colors | — | — | — |
+
+  **Display items of the text editor**, in the captured order: Plain Text, Selected Text, Inactive Selected Text,
+  Indicator Margin, Line Number, Visible White Space, and from there by name: Active Statement, API Usage Examples
+  Highlight, Auto Completed Brace, Bidirectional Text Control Character, Bookmark, Bookmark (Disabled), Bookmark (Scroll
+  Bar), Brace Matching, Brace Matching - Level 1, 2 and 3, Brace Matching (Highlight), Brace Matching (Rectangle),
+  Breakpoint - Advanced and Breakpoint - Mapped (each with Disabled, Enabled, Error and Warning), Breakpoint - Selected,
+  Breakpoint (Disabled, Enabled, Error, Scroll Bar, Warning), Breakpoint Group - Dependent (Disabled, Enabled),
+  Breakpoint Group (Disabled, Enabled), Call Return, Call Return (Historical Debugging), Call Return New Context, Caret
+  (Primary), Caret (Secondary), Code Analysis Key Line, Code Analysis Selected Key Line, Code Analysis Trace, Code
+  Analysis Warning, Code Review - Selected Comment Anchor Point, Code Review - Unselected Comment Anchor Point, Code
+  Review Comments, Code Review Comments (filtered), Code Snippet Dependent Field, Code Snippet Field.
+
+  **Incomplete:** the scroll bar shows that the list is several times longer, and no capture shows the rest. Rustide's
+  list comes from its own theme tokens in any case.
+
+### Environment > Import and Export Settings
+
+**Proposal:** keep.
+
+- **OPTENV-008** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Automatically save my settings to this file: | text box | left out: private (a file in the user's own settings folder) | — | — | ADR 0004 decides where the settings file is; that the user can move it is not decided |
+  | none | Browse... | button | enabled | opens the operating system's picker (OPTIONS-041) | — | — |
+
+  An import must not change what agents may do (MCPOPTIONS-050).
+
+### Environment > International Settings
+
+**Proposal:** keep, once Rustide is translated.
+
+- **OPTENV-009** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Language: | list | English | — | — | Rustide is in English only |
+  | none | a sentence that says how to add further languages | text | — | — | — | — |
+
+### Environment > Keyboard
+
+**Proposal:** keep.
+
+- **OPTENV-010** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Apply the following additional keyboard mapping scheme: | list | a scheme for C# of an older version | — | — | not decided; Rustide has one scheme |
+  | none | Reset | button | enabled | — | — | — |
+  | none | Show commands containing: | text box | empty | narrows the list below (inferred) | — | — |
+  | none | (the list of commands) | list of names to choose one from (new) | the first command | all commands by name, written as "Menu.Command" | — | commands come from the command registry (AGENTS.md rule 22) |
+  | none | Shortcuts for selected command: | list | "Shift+F2 (Global)" | the shortcuts of the chosen command, each with the place where it holds | — | — |
+  | none | Remove | button | enabled | takes the shown shortcut away (inferred) | — | — |
+  | none | Use new shortcut in: | list | Global | — | — | — |
+  | none | Press shortcut keys: | box that takes a key combination (new) | empty | stands right of the one above | — | — |
+  | none | Assign | button | disabled | enabled once keys were pressed (inferred) | — | — |
+  | none | Shortcut currently used by: | list | empty, disabled | the commands that have the pressed keys already (inferred) | — | — |
+
+  The names of the commands are not recorded: Rustide shows its own.
+
+### Environment > Preview Features
+
+**Proposal:** keep the page for Rustide's own unfinished features; leave out most of its present entries, which are
+about that product's development.
+
+- **OPTENV-011** (stage: its own round) — The page starts with two sentences about what preview features are and that
+  the search box finds them. Below is one entry for each feature (a new kind of control): a check box with a bold label,
+  "(requires restart)" where it applies, under it a description that is cut off after one line, and, where it was cut, a
+  link "Expand Description"; one entry has a link "Give Feedback" as well. Sixteen entries were captured, twelve of them
+  on. The features register their entries (OPTIONS-070).
+
+  These of the captured entries name something Rustide may want, as an ordinary feature:
+
+  | Label | Kind | Value seen | What its description says, in short | Rustide today |
+  |---|---|---|---|---|
+  | Enable Build Acceleration by default | check box | on | makes repeated builds faster | BUILD-012 is close to it |
+  | Enable Multi-Project Launch Profiles | check box | on | profiles that start several projects | [../../build/start-toolbar.md](../../build/start-toolbar.md) |
+  | Load projects faster (some features may be delayed) | check box | on | the user can work while the language services still start | always so (AGENTS.md rule 24) |
+  | Pull Request Comments (requires restart) | check box | on | comments of a pull request in the editor | not decided |
+  | Solution Load Cancellation | check box | on | loading a solution can be cancelled | not decided |
+  | Support for Multi-root Workspaces | check box | on | opens several folders at once | not decided |
+  | Use previews of the .NET SDK (requires restart) | check box | on | preview versions of the SDK are used too | not decided |
+  | Use the project cache to speed up solution load | check box | on | projects are read from a cache where possible | not decided |
+
+  The other eight are about faults, editors, designers and debuggers of that product under development; they are not
+  listed.
+
+### Environment > Product Updates
+
+**Proposal:** keep, for updates of Rustide itself.
+
+- **OPTENV-012** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (from the page) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | Update settings | Automatically download updates | check box | on | — | only over connections without a data limit, and while the computer is idle | not decided; Rustide does not update itself |
+  | Update settings | Always update on close | check box | off | — | an update is installed when the program closes | not decided |
+  | Update settings | Installation mode: | list | Install while downloading | the note below names a second one: Download all, then install | — | not decided |
+  | Update settings | a note: the second mode has to be completed in another program | text | — | — | — | not needed |
+  | Update settings | Change update settings | link | — | what it opens was not captured | — | — |
+
+### Environment > Security
+
+**Proposal:** keep; it fits ADR 0006, because opening a solution can run commands.
+
+- **OPTENV-013** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | Trust Policies | Require a trust decision: | check box with a list in the same row (new) | on, "When opening content from the web" | documentation: also always, for everything that is not trusted yet | asks before files from a doubtful source are opened | not decided for the user; for agents see ADR 0006 |
+  | Trust Policies | Skip trust checks for temporary locations Rustide creates automatically | check box | off | only matters when the question always comes (documentation) | — | not decided |
+  | Trust Policies | Trusted locations: | table (new) with the columns Type, Location, Trusted By | left out: private | Trusted By says whether the user or the program added it (documentation) | — | not decided |
+  | Trust Policies | Add a Folder | button | enabled | opens the operating system's folder picker (documentation) | — | — |
+  | Trust Policies | Remove | button | disabled without a selection | several at once (documentation) | — | — |
+
+  These settings protect the user, so an agent can never change them (OPTIONS-081).
+
+### Environment > Tabs and Windows
+
+**Proposal:** keep.
+
+- **OPTENV-014** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | Document Tabs | Set tab layout: | list | Top | — | — | as seen (DOCWELL-001) |
+  | Document Tabs | Tab sorting | radio buttons (new) | Alphabetical, disabled | Alphabetical, Most recently opened tabs first, Most recently opened tabs last; likely disabled because the tabs are at the top (inferred) | — | not decided |
+  | Document Tabs | Group tabs by project/path | check box | on, disabled | as above | — | not decided |
+  | Document Tabs | Insert new tabs to the right of existing tabs | check box | off | — | — | not decided: question 1 of [../../shell/document-well.md](../../shell/document-well.md). The value seen suggests that new tabs go to the left |
+  | Document Tabs | Show tabs in multiple rows | check box | off | — | — | DOCWELL-034, OPTIONS-079 |
+  | Document Tabs | Toggle multiple rows with mouse wheel | check box | on | — | — | as on (DOCWELL-034) |
+  | Document Tabs | Bold text on selected tabs | check box | on | — | — | as on (DOCWELL-024) |
+  | Document Tabs | Minimum tab width: | number | 60 | — | — | **differs**: DOCWELL-008 has no minimum |
+  | Document Tabs | Maximum tab width: | number | 215 | — | — | **differs**: DOCWELL-008 measured about 205 px; the value helps with its question 2 |
+  | Document Tabs | Show Close button on document tabs | check box | on | — | — | as on (DOCWELL-010) |
+  | Document Tabs | Show Close button in the document well | check box | off | — | — | as off (DOCWELL-015) |
+  | Document Tabs | Show invisible tabs in italic in tab dropdown menu | check box | off | — | — | as off (DOCWELL-031) |
+  | Document Tabs | Dirty indicator: | list | Default (*) | a larger dot as well (DOCWELL-009) | the mark of a document with unsaved changes | as seen (DOCWELL-009) |
+  | Document Tabs | Colorize document tabs by: | check box with a list in the same row (new) | on, File extension | project, file extension, regular expression (DOCWELL-013) | — | **differs**: one color for all tabs (DOCWELL-013) |
+  | Pinned Tabs | Show pinned tabs in a separate row | check box | off | — | — | **differs** while there are several rows: DOCWELL-027 gives pinned tabs a row of their own |
+  | Pinned Tabs | Show Pin button on unpinned tabs | check box | on | — | — | as on (DOCWELL-011) |
+  | Pinned Tabs | Maintain pin status if document is removed from well | check box | off | — | — | not decided |
+  | Preview Tab | Allow new files to be opened in the preview tab | check box | on | — | — | planned (DOCWELL-023) |
+  | Preview Tab | ↳ Preview selected files in Solution Explorer (Alt+click to avoid previewing) | check box | off | depends on the one above | — | not decided; SETOOL-014 is a button for it |
+  | Preview Tab | ↳ Preview selected files in Find Results | check box | on | as above | — | not decided |
+  | Preview Tab | ↳ Preview selected files in Navigate To | check box | on | as above | — | not decided |
+  | Tool Windows | Show auto-hidden windows on mouse over | check box | off | — | — | **differs**: DOCK-033 slides the window out when the pointer is over its tab |
+  | Tool Windows | Keep the auto-hide flyout open when it loses focus | check box | off | — | — | as off (DOCK-033) |
+  | Tool Windows | Show sidebar tabs after changing window layouts | check box | on | — | — | not decided |
+  | Tool Windows | Confirm before applying custom window layout | check box | on | — | — | not decided |
+  | Floating Windows | Floating tab wells always stay on top of the main window | check box | off | — | — | not decided |
+  | Floating Windows | ↳ Floating tool windows always stay on top of the main window | check box | on | indented below the one above, but enabled while that one is off | — | as on (DOCK-031) |
+
+### Environment > Task List
+
+**Proposal:** keep.
+
+- **OPTENV-015** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | Task List Tokens | Token list: | list to edit (new) | HACK, TODO, UNDONE, UnresolvedMergeConflict; the last with a red exclamation mark before it | — | — | not decided; Rustide has no Task List |
+  | Task List Tokens | Priority: | list | Normal | stands right of the list, as does Name | — | — |
+  | Task List Tokens | Name: | text box | empty | — | — | — |
+  | Task List Tokens | Add, Delete, Change | three buttons below the list | disabled | — | — | — |
+
+### Environment > Terminal
+
+**Proposal:** keep.
+
+- **OPTENV-016** (stage: its own round) — The page holds these settings:
+
+  | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
+  |---|---|---|---|---|---|---|
+  | none | Profiles: | list to edit (new), each entry two lines: the name in bold, below it the command line | two entries, one for each of the system's two shells, set up for development; the first marked "(Default)" | long lines are cut off, and the list scrolls sideways | — | not decided; Rustide has no terminal |
+  | none | Add | button | enabled | — | — | — |
+  | none | Remove | button | disabled | needs a selection (inferred) | — | — |
+  | none | Set as Default | button | disabled | needs a selection (inferred) | — | — |
+  | none | Restore | button, at the right | enabled | — | — | — |
+  | none | Name: | text box | empty, disabled | belongs to the selected entry (inferred) | — | — |
+  | none | Shell Location: | text box with a "..." button | empty, disabled | as above | — | — |
+  | none | Arguments: | text box | empty, disabled | as above | — | — |
+  | none | Apply | button | disabled | takes over the three texts for the selected entry (inferred) | — | — |
+
+  A profile is a command that runs on the user's computer, so an agent must not be able to change one (OPTIONS-081).
+
+## New kinds of controls
+
+Not in OPTIONS-041. Sizes in image pixels at what is likely 100% display scaling, read from the captures by eye, so to
+within 2 px.
+
+| Kind | Pages | Look |
+|---|---|---|
+| Number with arrows | AutoRecover | a number box, 55 × 23 px, the digits left-aligned, with two small arrow buttons above each other at its right end, 17 px wide; the unit stands after the box |
+| List to edit | Extensions, Task List, Terminal | a framed list, one entry per row, with buttons beside it (86 × 23 px, 29 px apart) or below it; boxes for the parts of the selected entry, and an Apply button where it has several parts |
+| List that fills another one | Extensions | a drop-down box over a list to edit; its Add button puts the chosen entry into the list |
+| List of names to choose one from | Fonts and Colors, Keyboard | a framed list with scroll bars, rows 15 px tall, one row selected over the whole width; the controls beside or below belong to the selected row |
+| List of colors | Fonts and Colors | a drop-down box, 128 × 23 px, with a 13 px square in the color before its name; a "Custom..." button beside it |
+| List that also takes typing | Fonts and Colors (size) | looks like a drop-down box with a white field; that it takes typing is inferred |
+| List with entries in different weights | Fonts and Colors (font) | fixed-width fonts are bold |
+| Preview | Fonts and Colors | a framed area, 231 × 54 px, that shows a sample with the settings of the page |
+| Box that takes a key combination | Keyboard | looks like a text box |
+| Feature entry | Preview Features | a check box with a bold label, a description below it at the label's start, cut off after one line, and a link below that; entries 45 px apart, 62 px with a link |
+| Check box with a list in the same row | Security, Tabs and Windows | the check box and its label, then the drop-down box right after the label |
+| Radio buttons | Tabs and Windows | a label without a control, below it one round button for each choice, 13 px wide, rows 19 px apart, indented |
+| Table | Security | a framed table with column headings, rows 20 px tall, an icon before the first column, buttons at its right |
+
+## Out of scope
+
+- What the settings do beyond the short sentences in the tables; the round of each page decides it.
+- The dialogs that buttons and links of these pages open.

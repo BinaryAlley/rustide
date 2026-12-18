@@ -155,7 +155,8 @@ documents' names in them are the operator's and are not repeated here.
 - **DOCWELL-031** — The list holds every open document, visible tabs and hidden ones alike, sorted alphabetically by
   name, ignoring case, independent of the order of the tabs in the strip (capture: 24 rows in alphabetical order
   while the strip's order is not alphabetical). Hidden documents look the same as visible ones (capture; the product
-  can show them in italics as an option, public documentation; out of scope).
+  can show them in italics as an option, public documentation; Rustide gets it as a setting, see
+  ../options/settings-index.md).
 - **DOCWELL-032** — The active document's row is highlighted: filled with the tab color from the stripe to 2 px
   before the list's right border, its name in black, in the regular weight (capture). Moving the pointer over a row
   highlights that row instead, the same way (inferred). The Up and Down keys move the highlight, Enter chooses the highlighted row, and

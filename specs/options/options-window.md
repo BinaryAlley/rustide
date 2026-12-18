@@ -2,9 +2,9 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-18
-Sources: six operator-provided captures of the product (not kept in the repository): the Tools menu, the options dialog
-with its first page, the same dialog with all sections collapsed, and, in a third size, with Text Editor, Projects and
-Solutions, and Source Control expanded. Public documentation, as of December 2026:
+Sources: operator-provided captures of the product (not kept in the repository): the Tools menu, the options dialog in
+three sizes, with all sections collapsed and with some expanded, and one or more captures of nearly every page, whose
+contents are in the specs in [pages/](pages/). Public documentation, as of December 2026:
 https://learn.microsoft.com/en-us/visualstudio/ide/general-environment-options-dialog-box,
 https://learn.microsoft.com/en-us/visualstudio/ide/how-to-change-fonts-and-colors-in-visual-studio,
 https://learn.microsoft.com/en-us/visualstudio/ide/personalizing-the-visual-studio-ide and
@@ -16,7 +16,7 @@ https://learn.microsoft.com/en-us/archive/blogs/zainnab/visual-studio-2013-previ
 https://learn.microsoft.com/en-us/visualstudio/extensibility/ux-guidelines/application-patterns-for-visual-studio,
 https://learn.microsoft.com/en-us/visualstudio/extensibility/ux-guidelines/layout-for-visual-studio and
 https://learn.microsoft.com/en-us/visualstudio/extensibility/ux-guidelines/common-control-patterns-for-visual-studio.
-The pages that name single option pages are listed in OPTIONS-030.
+The documentation of single pages is named in the specs of the pages.
 
 ## Summary
 
@@ -24,7 +24,8 @@ The options window is where a user changes how Rustide behaves. On the left is a
 search box above it, on the right the settings of the selected page. OK keeps the changes of all pages, Cancel drops
 them. This spec covers the window, its tree, the kinds of controls on its pages, and what a feature hands over to get a
 page of its own. Each page has its own spec; the first is [mcp-page.md](mcp-page.md), the MCP section that decides what
-AI agents may do. The settings themselves are stored as ADR 0004 says.
+AI agents may do. The settings themselves are stored as ADR 0004 says. Which settings belong to a feature is in
+[settings-index.md](settings-index.md).
 
 Each requirement names its **stage** in brackets after its id, and its source: **capture**, **public documentation**,
 **operator**, **inferred** (a reading of the evidence that a capture or the operator should confirm) or **decision** (a
@@ -36,7 +37,7 @@ choice of this project).
 |---|---|---|
 | 1 | The window with MCP | open the window, see all sections, choose on the MCP pages what agents may do, change the settings that already work |
 | 2 | Find and fill in | search, controls for choices from a list, numbers and texts, a size that outlasts a restart, settings changed by agents |
-| 3 | Section by section | each further section, after its own spec; the window itself no longer changes |
+| 3 | Section by section | each further section, after its own spec; the window gets only the kinds of controls of OPTIONS-044 that a page needs |
 
 ## Requirements
 
@@ -84,16 +85,18 @@ choice of this project).
 
 ### The tree
 
-- **OPTIONS-019** (stage 1) — **The product's sections are a reference, not a list to copy** (operator, 2026-12-18). What
-  only makes sense with a Microsoft service, account or product is left out, such as the section for its coding
+- **OPTIONS-019** (stage 1) — **The product's sections are a reference, not a list to copy** (operator, 2026-12-18).
+  What only makes sense with a Microsoft service, account or product is left out, such as the section for its coding
   assistant, since agents work through MCP. What is useful but tied to one vendor gets a general form and name, such as
-  "Cloud" for its cloud service. What belongs to C# and .NET stays. A section that is left out is not in the tree at all,
-  not even in red. Which is which is in the specs of the pages (`specs/options/pages/`).
+  one section for the databases of all vendors. What belongs to C# and .NET stays. A section, group or page that is left
+  out is not in the tree at all, not even in red. **What is planned is visible, what was decided against is absent**: a
+  section, group or page that Rustide will only fill once something needs it stands in the tree from the start, in red,
+  also while it does nothing and has no settings (operator, 2026-12-18). Which is which is said in the line "Proposal"
+  of each page's spec ([pages/](pages/)); the result is OPTIONS-030 and OPTIONS-036.
 - **OPTIONS-020** (stage 1) — **Sections, groups and pages.** The tree lists sections; inside them are pages and groups
-  of pages, which can hold groups again: the captures show groups inside sections, and the public documentation names up
-  to three further levels (Text Editor > C# > Code Style > Formatting > Indentation). An entry with something inside
-  shows a chevron. Pages and groups of one level start at the same place, the group's chevron standing before its name
-  (capture). Rows are 18 px tall, without icons (capture).
+  of pages, which can hold groups again (capture: up to three levels of groups, as in Text Editor > C# > Code Style >
+  Formatting > Indentation). An entry with something inside shows a chevron. Pages and groups of one level start at the
+  same place, the group's chevron standing before its name (capture). Rows are 18 px tall, without icons (capture).
 - **OPTIONS-025** (stage 1) — **The selected row** is filled over the tree's whole width, up to the scroll bar
   (capture). It looks different with and without the keyboard focus in the tree (capture; the colors are ours,
   THEMEDARK-241).
@@ -102,9 +105,9 @@ choice of this project).
   remembered like the page (OPTIONS-003).
 - **OPTIONS-022** (stage 1) — **Selecting** a page shows it at the right. Selecting a section shows its first page,
   while the section stays the selected row (capture: Environment, Projects and Solutions, and Text Editor show their
-  page General, as the public documentation describes these pages, and Source Control shows Plug-in Selection, its first
-  page). A group does the same with its first page (inferred). A click on the chevron, or a double click on the row,
-  expands and collapses without changing the page (inferred).
+  page General, as the public documentation describes these pages, and Source Control shows its first page). A group
+  does the same with its first page (capture), which can be in a group inside it (inferred). A click on the chevron, or
+  a double click on the row, expands and collapses without changing the page (inferred).
 - **OPTIONS-023** (stage 1) — Going to another page keeps what was changed on the one before (public documentation: OK
   and Cancel apply to all pages).
 - **OPTIONS-024** (stage 1) — When the rows do not fit, the tree has the scroll bar of other trees (capture for the
@@ -112,73 +115,103 @@ choice of this project).
 
 ### Sections to come
 
-- **OPTIONS-030** (stage 1) — **All sections of the product are planned**, one by one, each with a spec of its own
-  (operator). Until then they stand in the tree in the captured order, below MCP. Their names and order are from the
-  captures. Four sections were captured expanded; ▸ marks a group, whose own pages were not captured.
+- **OPTIONS-030** (stage 1) — **The tree** holds these sections, in this order (operator for planning all sections, for
+  the place of MCP and for what is left out; capture for the order of the rest). Each page is built in a round of its
+  own, from its spec. ▸ marks a group; its pages follow in parentheses. Order, groups and pages are from the captures,
+  the names are ours where OPTIONS-037 says so.
 
-  | # | Section (capture) | Name in Rustide | Pages |
+  | # | Section | Groups and pages, in their order | Specs |
   |---|---|---|---|
-  | 0 | none; first by the operator's decision | MCP | General, Dangerous Actions ([mcp-page.md](mcp-page.md)) |
-  | 1 | Environment | same | capture, in this order: General, Accounts, AutoRecover, Documents, Extensions, Find and Replace, Fonts and Colors, Import and Export Settings, International Settings, Keyboard, Preview Features, Product Updates, Security, Tabs and Windows, Task List, Terminal |
-  | 2 | Projects and Solutions | same | capture, in this order: General, ASP.NET Core, [serverless functions of a cloud service], Build And Run, Locations, Modernization, SDK-Style Projects, Service Dependencies ▸, VB Defaults, Web Package Management ▸, Web Projects |
-  | 3 | Source Control | same | capture, in this order: Plug-in Selection, Git Global Settings, Git Repository Settings ▸; public documentation for the group: General, Remotes |
-  | 4 | Work Items | same | none known |
-  | 5 | Text Editor | same | capture, in this order: General, Advanced, Code Cleanup, File Extension, Inlay Hints, [notes above the code], All Languages ▸, ASP.NET Web Forms ▸, C# ▸, CSS ▸, Dockerfile ▸, F# ▸, HTML ▸, JavaScript/TypeScript ▸, JSON ▸, LESS ▸, Plain Text ▸, Razor (ASP.NET Core) ▸, Rest ▸, SCSS ▸, [the editor of a database server product] ▸, [that product's SQL dialect] ▸, Visual Basic ▸, XAML ▸, XML ▸, YAML ▸; public documentation for the groups: OPTIONS-034 |
-  | 6 | Debugging | same | public documentation: General, Symbols, .NET/C++ Hot Reload |
-  | 7 | [debugging .NET programs in the Linux system inside Windows] | Linux Debugging | none known |
-  | 8 | [signing in to a cloud service] | Cloud Sign-In | none known |
-  | 9 | Container Tools | same | public documentation: General, Single Project, Docker Compose |
-  | 10 | Cross Platform | same | none known |
-  | 11 | Database Tools | same | none known |
-  | 12 | F# Tools | same | none known |
-  | 13 | [a code hosting service] | Code Hosting | none known |
-  | 14 | [coding suggestions] | Coding Suggestions | none known |
-  | 15 | NuGet Package Manager | same | public documentation: General, Configuration Files, Package Sources, Package Source Mapping |
-  | 16 | [tools for a database server product] | Database Server Tools | none known |
-  | 17 | Test | same | public documentation: General |
-  | 18 | Text Templating | same | none known |
-  | 19 | Web Forms Designer | same | none known |
-  | 20 | Web Live Preview | same | none known |
-  | 21 | Web Performance Test Tools | same | none known |
-  | 22 | Windows Forms Designer | same | public documentation: General |
-  | 23 | XAML Designer | same | none known |
+  | 1 | MCP | General, Dangerous Actions | [mcp-page.md](mcp-page.md) |
+  | 2 | Environment | General, AutoRecover, Documents, Extensions, Find and Replace, Fonts and Colors, Import and Export Settings, International Settings, Keyboard, Preview Features, Product Updates, Security, Tabs and Windows, Task List, Terminal | [environment.md](pages/environment.md) |
+  | 3 | Projects and Solutions | General, ASP.NET Core, Cloud Functions, Build And Run, Locations, SDK-Style Projects, Service Dependencies ▸ (General), VB Defaults, Web Package Management ▸ (External Web Tools, Package Restore), Web Projects | [projects-and-solutions.md](pages/projects-and-solutions.md) |
+  | 4 | Source Control | Git Global Settings, Git Repository Settings ▸ (General, Remotes) | [source-control.md](pages/source-control.md) |
+  | 5 | Text Editor | OPTIONS-034 | there |
+  | 6 | Debugging | General, .NET Hot Reload, Value Views, Crashed Programs, Output Window, Symbols, XAML Hot Reload | [debugging.md](pages/debugging.md) |
+  | 7 | Linux Debugging | General | [linux-debugging.md](pages/linux-debugging.md) |
+  | 8 | Cloud | Accounts | [cloud.md](pages/cloud.md) |
+  | 9 | Container Tools | General, Single Project, Containers Window, Compose | [container-tools.md](pages/container-tools.md) |
+  | 10 | Cross Platform | Connection Manager, Logging and Diagnostics | [cross-platform.md](pages/cross-platform.md) |
+  | 11 | Database Tools | General, Data Connections, Query and View Designers, Table and Database Designers ▸ (Table and Diagram Options, Column Options), SQL Editor ▸ (General, Query Execution ▸ (General, Advanced), Query Results ▸ (General, Results To Grid, Results To Text), Editor Tab and Status Bar), Data Compare | [database-tools.md](pages/database-tools.md), [database-server-tools.md](pages/database-server-tools.md) |
+  | 12 | F# Tools | F# Interactive | [fsharp-tools.md](pages/fsharp-tools.md) |
+  | 13 | NuGet Package Manager | General, Configuration Files, Package Sources, Package Source Mapping | [nuget-package-manager.md](pages/nuget-package-manager.md) |
+  | 14 | Test | General | [test.md](pages/test.md), [web-performance-test-tools.md](pages/web-performance-test-tools.md) |
+  | 15 | Text Templating | General | [text-templating.md](pages/text-templating.md) |
+  | 16 | Web Live Preview | General | [web-live-preview.md](pages/web-live-preview.md) |
+  | 17 | Windows Forms Designer | General, Data UI Customization | [windows-forms-designer.md](pages/windows-forms-designer.md) |
+  | 18 | XAML Designer | General | [xaml-designer.md](pages/xaml-designer.md) |
 
-  A name in square brackets stands for one with a product name that Rustide must not use (AGENTS.md rule 19). For
-  sections, the third column is what Rustide shows. For pages it is: "Cloud Functions" for the serverless functions,
-  "Reference Hints" for the notes above the code, "Database Server Tools" for the database editor, as for section 16,
-  and "SQL" for the dialect (decision, open questions 2 and 6). Names of languages, file types and frameworks stay as
-  they are, because they say what the page is about (decision).
+  All of this is confirmed (operator, 2026-12-18), in particular:
+  - The database tools of all vendors are one section, red until Rustide has any. The pages of the product's second
+    database section stand after those of the first.
+  - Cloud, Cloud Functions and Service Dependencies are in general form, for any vendor, and red and empty
+    (OPTIONS-031, OPTIONS-032) until something uses them.
+  - Linux Debugging and Crashed Programs are red until Rustide can do it.
 
-  What installed extensions added is left out: two sections, and two languages in Text Editor. The sections after
-  Debugging are in the order of their names, extensions included, and so are the languages after All Languages
-  (capture). Rustide keeps the captured places for its own names (decision).
+  A section with a single page, such as Test, still shows the page below it, as the product does (capture).
 
-  Sources for the pages that were not captured: options-text-editor-all-languages,
-  options-text-editor-all-languages-tabs, options-text-editor-csharp-advanced, options-text-editor-csharp-intellisense,
-  reference/options-text-editor-csharp-formatting, create-portable-custom-editor-options and
-  configure-windows-forms-designer-options under https://learn.microsoft.com/en-us/visualstudio/ide/;
-  version-control/git-settings,
-  debugger/general-debugging-options-dialog-box, debugger/hot-reload, containers/container-tools-configure and
-  test/test-explorer-faq under https://learn.microsoft.com/en-us/visualstudio/;
-  https://learn.microsoft.com/en-us/aspnet/core/test/http-files; and
-  https://learn.microsoft.com/en-us/nuget/consume-packages/nuget-visual-studio-options. They name the pages, not their
-  order in the tree, and may leave some out.
+- **OPTIONS-034** (stage 1) — **Text Editor** holds these entries, in this order (capture; names as in OPTIONS-037):
 
-- **OPTIONS-034** (stage 1) — **Pages inside the groups of Text Editor** that the public documentation names, order not
-  seen: All Languages has General and Tabs; C# has Tabs, Advanced, a page for the completion list and the group Code
-  Style with General, Naming and the group Formatting, which has Indentation, New Lines, Spacing and Wrapping; Rest, for
-  files with HTTP requests, has Advanced. The tree lists these. A group of the table without a known page is listed
-  without a chevron until its pages are known (OPTIONS-031).
+  | Entry | Pages inside | Spec |
+  |---|---|---|
+  | General, Advanced, Code Cleanup, File Extension, Inlay Hints, Reference Hints | six pages | [text-editor.md](pages/text-editor.md) |
+  | All Languages ▸ | General, Scroll Bars, Tabs | [text-editor.md](pages/text-editor.md) |
+  | C# ▸ | General, Scroll Bars, Tabs, Advanced, Code Style ▸ (General, Formatting ▸ (General, Indentation, New Lines, Spacing, Wrapping), Naming), Completion List | [text-editor-csharp.md](pages/text-editor-csharp.md) |
+  | CSS ▸ | General, Scroll Bars, Tabs, Advanced | [text-editor-css.md](pages/text-editor-css.md) |
+  | Dockerfile ▸ | General, Scroll Bars, Tabs | [text-editor-dockerfile.md](pages/text-editor-dockerfile.md) |
+  | F# ▸ | General, Scroll Bars, Tabs, Advanced, Code Fixes, Formatting, Completion List, Performance, Quick Info | [text-editor-fsharp.md](pages/text-editor-fsharp.md) |
+  | HTML ▸ | General, Scroll Bars, Tabs, Advanced | [text-editor-html.md](pages/text-editor-html.md) |
+  | JavaScript/TypeScript ▸ | General, Scroll Bars, Tabs, Advanced ▸ (General), Code Validation ▸ (JavaScript Errors), Formatting ▸ (General, New Lines, Spacing), Completion List ▸ (General), Language Service ▸ (General), Linting ▸ (General), Project ▸ (General) | [text-editor-javascript-typescript.md](pages/text-editor-javascript-typescript.md) |
+  | JSON ▸ | General, Scroll Bars, Tabs, Advanced, Schema | [text-editor-json.md](pages/text-editor-json.md) |
+  | LESS ▸ | General, Scroll Bars, Tabs, Advanced | [text-editor-less.md](pages/text-editor-less.md) |
+  | Plain Text ▸ | General, Scroll Bars, Tabs | [text-editor-plain-text.md](pages/text-editor-plain-text.md) |
+  | Razor (ASP.NET Core) ▸ | General, Scroll Bars, Tabs, Advanced | [text-editor-razor.md](pages/text-editor-razor.md) |
+  | Rest ▸ | General, Scroll Bars, Tabs, Advanced | [text-editor-rest.md](pages/text-editor-rest.md) |
+  | SCSS ▸ | General, Scroll Bars, Tabs, Advanced | [text-editor-scss.md](pages/text-editor-scss.md) |
+  | SQL ▸ | General, Scroll Bars, Tabs, Completion List | [text-editor-sql.md](pages/text-editor-sql.md) |
+  | Visual Basic ▸ | General, Scroll Bars, Tabs, Advanced, Code Style ▸ (General, Naming), Completion List | [text-editor-visual-basic.md](pages/text-editor-visual-basic.md), [text-editor-visual-basic-code-style.md](pages/text-editor-visual-basic-code-style.md) |
+  | XAML ▸ | General, Scroll Bars, Tabs, Formatting ▸ (General, Spacing), Miscellaneous | [text-editor-xaml.md](pages/text-editor-xaml.md) |
+  | XML ▸ | General, Scroll Bars, Tabs, Formatting, Miscellaneous | [text-editor-xml.md](pages/text-editor-xml.md) |
+  | YAML ▸ | General | [text-editor-yaml.md](pages/text-editor-yaml.md) |
+
+  There is one group SQL for all databases, and Visual Basic stays in the tree; both are red until Rustide serves these
+  files (operator, 2026-12-18). Of the product's section for coding suggestions only the repeated edits stay
+  (OPTSUGGEST-001; operator, 2026-12-18), as a group on Text Editor > C# > Advanced with the heading "Repeated Edit
+  Suggestions" (decision).
+- **OPTIONS-036** (stage 1) — **Left out of the tree** (OPTIONS-019; operator, 2026-12-18), each with the reason in its
+  spec:
+  - because they serve one vendor's account, service or product: Accounts in Environment
+    ([environment.md](pages/environment.md)), Modernization in Projects and Solutions
+    ([projects-and-solutions.md](pages/projects-and-solutions.md)), the section Work Items
+    ([work-items.md](pages/work-items.md)), the section for a code hosting service, which only holds a coding assistant
+    ([code-hosting.md](pages/code-hosting.md)), Coding Suggestions except its repeated edits
+    ([coding-suggestions.md](pages/coding-suggestions.md)), C++ Dynamic Debugging in Debugging
+    ([debugging.md](pages/debugging.md)), and the pages General, ANSI and Online Editing of the second database section
+    ([database-server-tools.md](pages/database-server-tools.md));
+  - because ASP.NET Web Forms exists only in the old .NET Framework: its group in Text Editor
+    ([text-editor-asp-net-web-forms.md](pages/text-editor-asp-net-web-forms.md)) and the section Web Forms Designer
+    ([web-forms-designer.md](pages/web-forms-designer.md));
+  - because Git is the only system for source control: Plug-in Selection ([source-control.md](pages/source-control.md));
+  - because three of its options fit on Test > General and the rest belongs to one kind of project: the section Web
+    Performance Test Tools ([web-performance-test-tools.md](pages/web-performance-test-tools.md));
+  - what installed extensions added.
+- **OPTIONS-037** (stage 1) — **Our own names** (AGENTS.md rule 19; decision): "Reference Hints" for the notes above the
+  code, "Completion List" for the pages about completion, "SQL" for the two groups of SQL scripts, "Linux Debugging" for
+  debugging .NET programs in the Linux system inside Windows, ".NET Hot Reload" (shorter, while there is no C++), "Value
+  Views" for the views the debugger has of a type's values, "Crashed Programs" for debugging a program after it crashed,
+  "Compose" for running several containers together, and "Repeated Edit Suggestions". Names of languages, file types,
+  frameworks and open tools stay as they are, because they say what the page is about.
 - **OPTIONS-035** (stage 1) — **Languages.** An entry of a language belongs to the feature that brings the language. A
-  language that Rustide gets and the table does not have, such as Rust or C++, is sorted in by name after All Languages
-  (capture for the order; decision).
+  language that Rustide gets and OPTIONS-034 does not have, such as Rust or C++, is sorted in by name after All
+  Languages (capture for the order; decision).
 - **OPTIONS-031** (stage 1) — **Marked in red.** A page on which nothing works yet has its name in the not-implemented
   red (THEMEDARK-108), and so has a section or group in which no page works; the chevron takes the red too (operator;
-  AGENTS.md rule 30, as NOTDONE-002). The pages of the table are in the tree in the same way. A section or group
-  without a known page has no chevron.
+  AGENTS.md rule 30, as NOTDONE-002). A section or group that was announced without a page, such as one of an
+  extension, has no chevron.
 - **OPTIONS-032** (stage 1) — **Selecting a red entry** shows its name as a heading and one sentence: "These settings
-  are not available in Rustide yet." There are no controls, not even disabled ones (decision). A red section shows this
-  for itself, not for its first page.
+  are not available in Rustide yet." There are no controls, not even disabled ones (decision). An
+  entry that has no settings at all yet, such as Cloud, shows the same (OPTIONS-019). A red section shows this for
+  itself, not for its first page.
 - **OPTIONS-033** (stage 1) — **The red goes by itself** as soon as a feature registers the page with a setting that
   works (NOTDONE-005). On a page where some settings work and others do not yet, the labels of the others are red and
   their controls disabled (NOTDONE-004).
@@ -189,9 +222,10 @@ choice of this project).
   (OPTIONS-070). A page is a column of settings and groups. A group is a thin frame around its settings, with a heading
   in its top line or without one, and can hold further groups (capture: "Sticky scroll" inside "Settings"). Settings
   outside any group stand above, between or below the frames (capture). Where the product sets a heading with a line
-  beside it instead of a frame (capture, Source Control), Rustide uses the frame, so that all pages look alike
-  (decision). Controls and texts are the window's, so no feature draws its own (AGENTS.md rule 58; decision).
-- **OPTIONS-041** (stages 1 and 2) — **The kinds of controls.** The captures show the first six:
+  beside it instead of a frame (capture, Source Control and others), and where it uses a grid of names and values
+  (OPTIONS-045), Rustide uses the frame, so that all pages look alike (decision). Controls and texts are the window's,
+  so no feature draws its own (AGENTS.md rule 58; decision).
+- **OPTIONS-041** (stages 1 and 2) — **The kinds of controls** the window starts with:
 
   | Kind | Stage | Look and behavior |
   |---|---|---|
@@ -206,11 +240,62 @@ choice of this project).
   | Link | 1 | opens something to read, such as a part of the manual (public documentation) |
   | Description | 1 | one to three sentences under a label, dimmer than the label (THEMEDARK-243; decision) |
 
-  Another kind, such as a list of colors or of shortcuts, is added to the window when a page needs it, for all pages
-  (decision).
+  The kinds that some later page needs are in OPTIONS-044. There are no others: a page that seems to need one changes
+  this spec first (AGENTS.md rule 58; decision).
+- **OPTIONS-044** (stage: with the first page that needs it) — **Further kinds**, which together with OPTIONS-041 are
+  enough for every page in the tree. Each is added to the window, for all pages, in the work on the first page that
+  needs it, and not before (AGENTS.md rule 35; decision). "First needed by" is the first such page in the tree's order;
+  if another one is built earlier, the kind comes with that one. Sizes are in the specs of the pages, under "New kinds
+  of controls".
+
+  | Kind | First needed by | Look and behavior |
+  |---|---|---|
+  | Number, with more | Environment > AutoRecover (OPTENV-003) | the number of OPTIONS-041 with two small arrow buttons above each other at its right end, which add and take away one step, as do Up and Down (capture for the arrows, the rest inferred); a unit after the box (capture); may be empty, where empty has a meaning the page names, first on Text Editor > F# > Quick Info (OPTFSHARP-009) |
+  | Setting behind another | Environment > Security (OPTENV-013) | a drop-down or number box in the same row as the check box or radio button it depends on, right after the label; disabled while that is off (capture) |
+  | Radio buttons | Environment > Tabs and Windows (OPTENV-014) | one choice of a few that are all visible: a label or group heading, below it a round button with a label for each; arrow keys move the choice (capture for the look, the keys inferred). With a number box behind one of them: Text Editor > Advanced (OPTEDITOR-002) |
+  | List | Environment > Extensions (OPTENV-005) | OPTIONS-046 |
+  | Color | Environment > Fonts and Colors (OPTENV-007) | a drop-down box whose entries show a small square in the color before its name, and a "Custom..." button (capture). Where a page only shows a color field with its name, it is this kind too |
+  | List for fonts and sizes | Environment > Fonts and Colors (OPTENV-007) | the drop-down box of OPTIONS-041 with two additions: an entry can be drawn bold, as the fixed-width fonts are (capture), and a value can be typed as well, such as a size (inferred); wrong input as OPTIONS-054 |
+  | Example | Environment > Fonts and Colors (OPTENV-007) | a framed area that shows what the settings of the page do: there a line of sample text, on the pages of C# code style a read-only editor with code for the selected row, first Text Editor > C# > Code Style > General (OPTCSHARP-005) (capture). It follows the choices on the page at once, also before OK (inferred). It is Rustide's own editor (AGENTS.md rule 58) |
+  | Key combination | Environment > Keyboard (OPTENV-010) | looks like a text box; takes the keys pressed in it, chords included, and shows them by name instead of acting on them (inferred). Tab and Esc keep their meaning in the window |
+  | Text with a link to change it | Source Control > Git Global Settings (OPTSOURCE-002) | one row: label, present value dimmed, a thin vertical line, a link (capture) |
+  | Check box with three states | Text Editor > All Languages > General (OPTEDITOR-007) | a filled square in the box when the languages differ; a click sets it on for all, the next one off; the third state cannot be chosen (capture for the look, the rest inferred). Other kinds show differing values as empty |
+  | Link that opens a window | Text Editor > Code Cleanup (OPTEDITOR-003) | the link of OPTIONS-041, which opens a dialog of the feature in front of this window; what is chosen there waits for OK here (decision). A link to another page of this window was captured only on a page that is left out, so it is not built |
+
+- **OPTIONS-045** (stage: with the first page that needs it) — **No property grids** (decision). Where the product shows
+  a grid of names and values, its categories become groups, its sentence for the selected row becomes the description of
+  the setting, and its values become the controls of OPTIONS-041 and OPTIONS-044: "True" and "False" a check box, two
+  numbers in one row two numbers, a list of entries a list. The same holds for long lists of check boxes in a frame,
+  such as Debugging > General: they are ordinary check boxes on the page. A number whose label stands after it, as on
+  Projects and Solutions > Build And Run, gets its label at the left like every other.
+- **OPTIONS-046** (stage: with the first page that needs it) — **List.** All lists, checklists and tables of the pages
+  are one kind of control with the parts a page asks for (decision; AGENTS.md rule 58). It is a frame with a scroll bar
+  and rows that can be selected with the mouse and the arrow keys, and it draws only its visible rows. Each part is
+  added when the page named here, or an earlier built one, needs it:
+
+  | Part | First needed by | Look and behavior |
+  |---|---|---|
+  | Adding, changing and removing rows | Environment > Extensions (OPTENV-005) | buttons at the right of the list or below it, such as "Add" and "Remove", and boxes for the parts of the selected row; buttons that need a row are disabled without one (capture). What is added can also come from a drop-down box above the list (capture) |
+  | Controls that belong to the selected row | Environment > Fonts and Colors (OPTENV-007) | the list holds names; selecting one fills the controls beside or below it, and they change that entry only (capture) |
+  | Columns | Environment > Security (OPTENV-013) | headings above the rows; a row can have an icon (capture) |
+  | Check box in each row | Projects and Solutions > Web Package Management > External Web Tools (OPTPROJ-010) | before the row's text; Space switches it (capture for the look, the key inferred). Without adding rows it is a checklist, as on Debugging > Crashed Programs (OPTDEBUG-005). Where only one row can be chosen, the list has radio buttons instead, as on Cross Platform > Connection Manager (OPTCROSS-001) |
+  | Order | Environment > Extensions (OPTENV-005) | buttons that move the selected row up and down, also with Ctrl+Up and Ctrl+Down (capture; public documentation for the keys). Where the buttons have glyphs instead of words, they stand above the list at the right |
+  | Choices in the cells | Text Editor > C# > Code Style > General (OPTCSHARP-005) | a drop-down list in a cell, such as a preference and its severity; rows under headings that fold; the example below belongs to the selected row (capture). With the part Order it is the table of naming rules (OPTCSHARP-011) |
+
+  What is added, changed, removed or moved waits for OK like everything else (OPTIONS-052).
+- **OPTIONS-047** (stage: with the first page that needs it) — **Use Defaults** is a button that puts the settings of
+  its page, or of the part of it that its place shows, back to their defaults (capture for the button, first on
+  Environment > Fonts and Colors, OPTENV-007; what it covers inferred). The product also says "Reset to Default";
+  Rustide uses one name. The change is visible at once on the page and waits for OK. There is no such button for all
+  pages together.
 - **OPTIONS-042** (stage 1) — **Restart.** A setting that only works after a restart says so after its label, "(requires
   restart)" (capture). When OK changed such a setting, the status bar says "Some changes take effect after Rustide is
   restarted." Rustide does not restart by itself (decision).
+- **OPTIONS-048** (stage: with the first page that needs it) — **Opening the solution again.** A setting that only works
+  once the solution is opened again says "(requires solution reload)" after its label (capture; first on Source Control
+  > Git Global Settings, OPTSOURCE-002). When OK changed such a setting while a solution is open, the status bar says
+  "Some changes take effect when the solution is opened again." Rustide does not open it again by itself (decision). It
+  is the mechanism of OPTIONS-042 with another condition.
 - **OPTIONS-043** (stage 1) — **What a setting shows** when the window opens is its value in force. If a setting the
   user has not touched in this window changes meanwhile, such as by an agent, the window shows the new value. A setting
   the user has touched keeps the user's choice (decision).
@@ -270,8 +355,10 @@ choice of this project).
   as everywhere in the window except in the search box, in an open list and on another focused button or link
   (decision).
 - **OPTIONS-067** (stage 1) — The focused control has a visible outline (THEMEDARK-245; decision).
-- **OPTIONS-068** (stage 2) — **Letters.** Labels can have an underlined letter (capture: on the pages of Projects and
-  Solutions and of Source Control, not on those of Environment and Text Editor). Alt with the letter moves the focus to
+- **OPTIONS-068** (stage 2) — **Letters.** Labels can have an underlined letter (capture: on many pages of
+  all sections that were captured, such as Environment, Projects and Solutions, Source Control and Text Editor, though
+  not on every page and not on every label). Two labels of one page never have the same letter (decision). Alt with the
+  letter moves the focus to
   the control and switches a check box (inferred, as BUILDBASE-012). The underlines show while Alt is held (decision).
 
 ### What a feature hands over
@@ -293,8 +380,7 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   id, it fills the entry in, which keeps its place. Two pages with contents under one id are an error at start-up, which
   a test finds.
 - **OPTIONS-072** (stage 1) — **Order.** Entries stand in the order of their places. A section that names no place, such
-  as one of an extension, is sorted in by name after Debugging, and a language after All Languages (capture,
-  OPTIONS-030).
+  as one of an extension, is sorted in by name after Debugging, and a language after All Languages (capture).
 - **OPTIONS-073** (stage 1) — **Removing a feature** removes its settings from the window. An entry that OPTIONS-030
   announces stays and is red again.
 - **OPTIONS-074** (stage 2) — Choices that take time to find, such as the installed fonts, may arrive later: the control
@@ -313,16 +399,19 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   search box's list is the same. The captured page does not have it, only other check boxes about Solution Explorer, in
   a list without a heading; it is the page where a user looks for it (decision). When the page gets its spec, it goes to
   the end of that list.
-- **OPTIONS-079** (stage 3) — **Other choices that Rustide remembers** get a place when the page named here is
-  specified. Until then they are not in the window (decision). The setting itself is built together with its feature and
-  kept in the settings file, also while its page is missing (operator, 2026-12-18; AGENTS.md rule 57):
+- **OPTIONS-079** (stage 3) — **Other choices that Rustide remembers** get a place when the page named here is built.
+  Until then they are not in the window (decision). All settings of the features are in
+  [settings-index.md](settings-index.md); these are the ones a spec already asks for. The setting itself is built
+  together with its feature and kept in the settings file, also while its page is missing (operator, 2026-12-18;
+  AGENTS.md rule 57):
 
   | Choice | Spec | Page |
   |---|---|---|
-  | Completion mode or suggestion mode | COMPLETION-080 | Text Editor > C#, the page for the completion list (decision) |
-  | Tabs in several rows | DOCWELL-034 | Environment > Tabs and Windows (decision) |
+  | Completion mode or suggestion mode | COMPLETION-080 | Text Editor > Advanced (capture: "Default completion mode:") |
+  | Tabs in several rows | DOCWELL-034 | Environment > Tabs and Windows (capture) |
   | Force push allowed | GITREMOTE-043 | Source Control > Git Global Settings (public documentation) |
-  | Commit All includes new files; ask before staging or committing unsaved files; check the server for new commits | the Git specs | Source Control > Git Global Settings (decision) |
+  | Commit All includes new files: `git.commit-all-includes-new-files` | GITCHANGES-036 | Source Control > Git Global Settings (decision) |
+  | Ask before staging or committing unsaved files: `git.ask-before-using-unsaved-files`, for the user only | GITBASE-053 | Source Control > Git Global Settings (decision) |
   | Show the Output window when a build starts; show the Error List when a build fails. Both are on by default | BUILD-050, BUILD-051 | Projects and Solutions > General (capture) |
   | Light or dark tooltips | GITBASE-064 | Environment > General (decision) |
 
@@ -404,27 +493,23 @@ the measured sizes otherwise (decision).
 
 ## Out of scope
 
-- The contents of all pages except the two of [mcp-page.md](mcp-page.md) and OPTIONS-078.
-- Putting a page back to its defaults, importing, exporting and synchronizing settings. Whatever comes of it must not
-  let an agent or a file from elsewhere change the MCP section (MCPOPTIONS-050).
+- The contents of the pages: they are in [mcp-page.md](mcp-page.md) and [pages/](pages/). In this spec is only
+  OPTIONS-078.
+- Importing, exporting and synchronizing settings. Whatever comes of it, as of the button of OPTIONS-047, must not let
+  an agent or a file from elsewhere change the MCP section (MCPOPTIONS-050).
 - Opening a page from the Search box in the menu strip (public documentation), until Rustide has that search.
 
 ## Open questions
 
-1. *Partly answered (capture, 2026-12-18):* Text Editor, Projects and Solutions, and Source Control are in OPTIONS-030.
-   Still missing, in this order: the group C# in Text Editor with Code Style and Formatting expanded; All Languages, and
-   one other language; Git Repository Settings; Debugging; NuGet Package Manager; Test; the groups Service Dependencies
-   and Web Package Management; and the remaining sections. Default until then: the tree lists the pages that the public
-   documentation names.
-2. Five sections have product names in their names. May Rustide call them "Linux Debugging", "Cloud Sign-In", "Code
-   Hosting", "Coding Suggestions" and "Database Server Tools"? Default: yes, and they are listed like all others. The
-   names then go into `docs/feature-names.md`.
+1. *Answered (capture, 2026-12-18):* all sections were captured; the tree is in OPTIONS-030 and OPTIONS-034. Not seen:
+   Text Editor > All Languages > Tabs (OPTEDITOR-009).
+2. Which of the product's sections and pages belong in the tree? *Answered (operator, 2026-12-18):* those of OPTIONS-030
+   and OPTIONS-034, not those of OPTIONS-036; what is planned stands there in red, also while it is empty (OPTIONS-019).
 3. May AI agents change ordinary settings, such as those of the editor, by themselves? *Answered (operator,
    2026-12-18):* yes, since they can be set back, but never settings that protect the user, and never the MCP section.
 4. Please open the options, go to another page, close them with OK, and open them again: which page is shown? And after
    a restart? Default: the last page, until Rustide is closed.
 5. Please type a word into the search box of the options, such as "tab", and capture the window. Default: the tree shows
    only the pages that match.
-6. Four entries inside the captured sections have product names in their names. May Rustide call them "Cloud Functions"
-   (Projects and Solutions), "Reference Hints", "Database Server Tools" and "SQL" (Text Editor)? Default: yes. The names
-   then go into `docs/feature-names.md`.
+6. *Replaced (2026-12-18)* by question 2 and OPTIONS-037. Are the names in OPTIONS-037 good? Default: yes; those that
+   other parts of Rustide use as well then go into `docs/feature-names.md`.

@@ -722,7 +722,7 @@ submenu; its exact items are inferred from the command names).
 - **EDITOR-103** — **Column carets from the keyboard**: Shift+Alt+Up and Shift+Alt+Down extend the selection to a
   rectangle and give it one caret per line, in the caret's column (public documentation: in Visual Studio 2022 these
   keys and Shift+Alt+drag "select with multiple carets"; an option switches them back to box selection, which Rustide
-  does not offer, question 23). Shift+Alt+Left and Shift+Alt+Right widen or narrow the rectangle by one character,
+  gets as a setting, see ../options/settings-index.md, question 23). Shift+Alt+Left and Shift+Alt+Right widen or narrow the rectangle by one character,
   Ctrl+Shift+Alt+Left and Ctrl+Shift+Alt+Right by one word, Shift+Alt+Home and Shift+Alt+End to the start and the end
   of each line (public documentation for the keys). Every line of the rectangle gets its caret in the same column (the
   column of the caret the rectangle grew from, or the column Shift+Alt+Left or Right moved it to), whatever the line's
