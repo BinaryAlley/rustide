@@ -6,7 +6,8 @@ Observer: agent session, 2026-12-17; code coloring values (THEMEDARK-066 to THEM
 completion list values (THEMEDARK-092 to THEMEDARK-102) by an agent session, 2026-12-18, same product, on our own
 sample project; toolbar button states and navigation glyphs (THEMEDARK-103 to THEMEDARK-107) by an agent session,
 2026-12-18, from operator-provided captures; file command glyphs (THEMEDARK-110 to THEMEDARK-113) by the same session,
-2026-12-18, from operator-provided captures
+2026-12-18, from operator-provided captures; search box states, search highlight and search options (THEMEDARK-114 to
+THEMEDARK-122) by an agent session, 2026-12-18, in the product (version not recorded), on our own sample solution
 Sources: operator-provided captures of the product (not kept in the repository); our own captures of our own sample
 files (not kept in the repository)
 
@@ -44,10 +45,12 @@ captures were taken at 100%.
 
 ### Search box
 
-- **THEMEDARK-011** — Search box fill: #383838.
+- **THEMEDARK-011** — Search box fill: #383838. *Refined (2026-12-18):* while it is empty, not focused and not under the
+  pointer; the other states are THEMEDARK-114 and THEMEDARK-115.
 - **THEMEDARK-012** — Search box border: #424242.
 - **THEMEDARK-013** — Search box placeholder text and magnifier glyph: brightest sample #D6D6D6.
-- **THEMEDARK-014** — Search options arrow: #919191.
+- **THEMEDARK-014** — Search options arrow: #919191. *Corrected (2026-12-18):* #D6D6D6 in every state of the box; the
+  first value was a half-covered edge pixel.
 
 ### Tree
 
@@ -306,6 +309,30 @@ The glyphs of the toolbar's second group ([../shell/file-commands.md](../shell/f
   #222222. The outline and inside are the values of the disabled navigation glyphs (THEMEDARK-107), so blue toolbar
   glyphs share one disabled look; light gray ones, such as Undo, are the lighter gray of THEMEDARK-043.
 
+### Solution Explorer search
+
+The states of the search box, its option list and the searched tree
+([../solution-explorer/search.md](../solution-explorer/search.md)), measured on our own captures of the product with our
+own sample solution and on an operator-provided capture of the open option list, 2026-12-18. Fills and lines are
+single-color pixel runs and exact. Where a requirement names several roles, each role is its own token in the theme
+file.
+
+- **THEMEDARK-114** — Focused search box: fill #1F1F1F, the value of the tool window background (THEMEDARK-001), border
+  #999999. Search box with text, without focus: the same fill, border #424242 (THEMEDARK-012).
+- **THEMEDARK-115** — Search box under the pointer, or with its option list open, focused or not: fill #3D3D3D, border
+  #424242.
+- **THEMEDARK-116** — Search box typed text and caret: #FAFAFA. Selected text: fill #006CBE, text #FAFAFA.
+- **THEMEDARK-117** — Search box clear button (cross): #D6D6D6, the value of the magnifier (THEMEDARK-013).
+- **THEMEDARK-118** — Highlight behind the matching letters of a tree row: fill #006CBE; the letters keep the tree's
+  text color, #FAFAFA.
+- **THEMEDARK-119** — Search option list: fill, border and shadow as for menus (THEMEDARK-020, THEMEDARK-021,
+  THEMEDARK-025); heading #D6D6D6; option labels #FAFAFA; highlighted row fill #3D3D3D, border #707070 (THEMEDARK-048).
+- **THEMEDARK-120** — Check box in that list: fill #FFFFFF, border #707070, check mark #212121. Under the pointer: fill
+  #F3F9FF, border #5593FF.
+- **THEMEDARK-121** — Search progress line: the accent color, #7160E8 (THEMEDARK-003).
+- **THEMEDARK-122** — Selected tree row while the tree does not have the keyboard focus: fill #383838, no border, text
+  #FAFAFA. With the focus it has the look of THEMEDARK-016.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -317,6 +344,7 @@ The glyphs of the toolbar's second group ([../shell/file-commands.md](../shell/f
 | Completion list, THEMEDARK-092 to THEMEDARK-102 | as listed | pixel runs for fills and lines, per-channel maximum for text, most common pixels for icons, our own captures at 100% |
 | Toolbar states and navigation glyphs, THEMEDARK-103 to THEMEDARK-107 | as listed | pixel runs for fills and lines, fully covered glyph pixels for the blue, darkest sample for tooltip text, operator's captures |
 | File command glyphs, THEMEDARK-110 to THEMEDARK-113 | as listed | fully covered glyph pixels, operator's captures |
+| Solution Explorer search, THEMEDARK-114 to THEMEDARK-122 | as listed | pixel runs for fills and lines, per-channel maximum for text, our own captures |
 
 ## Edge cases
 
@@ -332,8 +360,8 @@ The glyphs of the toolbar's second group ([../shell/file-commands.md](../shell/f
 1. Please capture the hover and pressed states of a toolbar button, a menu item, a tree row and a tab, so their colors
    can be measured. *Partly answered (2026-12-18):* a toolbar button under the pointer and with its drop-down open,
    THEMEDARK-103 and THEMEDARK-104; a toolbar button held down with the mouse is still not captured.
-2. Please capture a selected tree row with focus in Solution Explorer and with focus elsewhere.
-3. Please capture the focused search box, and the search box with text in it.
+2. Answered (2026-12-18): THEMEDARK-016 with focus, THEMEDARK-122 without.
+3. Answered (2026-12-18): THEMEDARK-114 to THEMEDARK-116.
 4. Please give the UI font name and size (Tools > Options shows the environment font; the OS shows the system font),
    since the font name cannot be measured from a capture. Rustide will bundle an OFL font and use the OS font when
    present (AGENTS.md rule 18).

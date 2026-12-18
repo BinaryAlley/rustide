@@ -71,4 +71,4 @@ None specific to nesting; the parent and children keep their own file icons.
 4. Is the chosen set remembered per solution, or for the whole IDE?
 5. Can the user still rename, delete or drag a nested file on its own, and does it move with its parent when the parent
    is moved?
-6. With file nesting on and a search active, are nested matches shown under their parent?
+6. *Answered (2026-12-18):* yes, also when the parent itself does not match (SESEARCH-042 in [search.md](search.md)).

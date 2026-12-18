@@ -215,7 +215,8 @@ appearance is recorded here.
    area, so the tree has lost focus; and a hovered row with no selection. For comparison, a capture of another tool
    window's tree (the source control changes window), taken while that window's title bar was not highlighted, draws
    its selected row with a #383838 fill spanning the tree's width, no border and near-white text. Whether Solution
-   Explorer's unfocused selection looks like that is not known.
+   Explorer's unfocused selection looks like that is not known. *Answered (2026-12-18), except for hover:* with focus the
+   row looks as in SETREE-031; without it, it is filled #383838 with no border (THEMEDARK-122), like the other tree.
 4. How does multiple selection look (Ctrl+click, Shift+click)?
 5. Which mouse actions expand and collapse a node: single click on the chevron, double-click on the row? Does
    double-click on a file open it instead?

@@ -119,7 +119,9 @@ the PNG captures.
 ## Open questions
 
 1. Public documentation lists Back, Forward and Home buttons before Switch Views. They are not in the captures. Do
-   they appear only after **Scope to This**? Please capture the toolbar after Scope to This on a folder.
+   they appear only after **Scope to This**? Please capture the toolbar after Scope to This on a folder. *Partly answered
+   (2026-12-18):* they are missing after a start and appear, before Switch Views, with the first search, and then stay
+   ([search.md](search.md), Out of scope and open question 2). Scope to This was not tried.
 2. Which buttons are disabled (rather than hidden) with no solution open, with no selection, and with several nodes
    selected? How does a disabled button look?
 3. How do buttons look on hover and while pressed? Please capture a hovered button and a hovered checked button.
