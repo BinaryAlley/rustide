@@ -88,8 +88,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   chosen, and two check boxes with their labels, "Search within file contents" and "Search within external items".
   There are no icons, no separators and no list of earlier searches (observed).
 - **SESEARCH-013** — The check box or its label can be clicked anywhere on the row. A click turns the option on or off
-  and **leaves the list open** (observed). If a search is shown, it runs again at once, with the list still
-  open (observed, after a pause in the product).
+  and **leaves the list open** (observed). If a search is shown, it runs again at once, with the list still open (observed, after a pause
+  in the product).
 - **SESEARCH-014** — The row under the pointer is highlighted and stays so after the pointer leaves the list (observed).
   When the list opens, no row is highlighted (observed).
 - **SESEARCH-015** — **Keyboard.** Alt+Down Arrow in the box opens the list (observed). While it is open, Down and Up
@@ -110,11 +110,10 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   the old search (observed). If the box already has the focus, it changes nothing: the caret and selection stay
   (observed).
 - **SESEARCH-021** — **Enter** in the box:
-  - if the text has changed since the last search, which is the case with one or two characters (SESEARCH-030),
-    starts the search (observed);
+  - if the text has changed since the last search, starts the search without waiting (observed; SESEARCH-030);
   - if the search for this text has finished, does to the selected item what Enter does in the tree: opens a file, which
-    gets the focus, or expands or collapses a folder or project (observed for a file and a folder). So typing three or more
-    characters of a name and pressing Enter opens the first match;
+    gets the focus, or expands or collapses a folder or project (observed for a file and a folder). So typing five or more characters of a name and
+    pressing Enter opens the first match, and with a shorter text Enter is pressed twice;
   - while the search is still running, or with no results, does nothing (inferred).
 - **SESEARCH-022** — **Esc** in the box with text clears the search at once and leaves the focus in the box (observed).
   With the box empty, it moves the focus to the active document, or to the tree when no document is open (observed;
@@ -131,12 +130,18 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
 
 ### When it searches
 
-- **SESEARCH-030** — *Revised (operator, 2026-12-18):* **with three or more characters the search starts by itself, at
-  every change to the text**, so the results follow the typing. **With one or two characters it waits for Enter**, or
-  for a click on the magnifier while there is one. Until then the tree does not change: it goes on showing the full tree
-  or the previous results. Characters are counted in the search text, so white space at its ends does not count and
-  white space inside does (inferred); exactly three is enough (inferred from "less than three"). This departs from the
-  product, which waits about one second after the last change, whatever the length (observed).
+- **SESEARCH-030** — *Revised (operator, 2026-12-18):* when a changed text is searched depends on its length:
+
+  | Characters in the search text | The search starts |
+  |---|---|
+  | one or two | only on Enter, or a click on the magnifier while there is one |
+  | three or four | by itself, one second after the last change; Enter or the magnifier skips the wait |
+  | five or more | at once, at every change |
+
+  Each change starts the second again, and the length after the change decides. Until the search starts the tree does not
+  change: it goes on showing the full tree or the previous results. Characters are counted in the search text, so white
+  space at its ends does not count and white space inside does (inferred); exactly five is searched at once (inferred
+  from "less than five"). This departs from the product, which waits about one second whatever the length (observed).
 - **SESEARCH-031** — Deleting all the text clears the search at once (*revised, 2026-12-18:* the product waits one second
   here too). Text that is only white space counts as empty (observed). White space at the ends is ignored, but stays in
   the box (observed).
@@ -285,8 +290,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   off, and opening and closing the option list. Their ids are Rustide's own. Searching by command starts at once, whatever the length of the text, puts the text in the box as typing would, and returns before the search has finished. Searching for
   empty text clears the search.
 - **SESEARCH-081** — Solution Explorer's state includes the search (AGENTS.md rule 61; not an observation): the text in
-  the box; the text the shown results belong to, if any; whether a search is waiting for Enter, running or finished (with one or two
-  characters that were not searched for yet it is waiting, whatever else runs or is shown);
+  the box; the text the shown results belong to, if any; whether a search is waiting for the second to pass, waiting for Enter, running or finished (a changed text
+  that was not searched for yet is waiting, whatever else runs or is shown);
   the number of matches; both options with their label, whether they are on and `isImplemented` (NOTDONE-006); and
   whether the option list is open, with its highlighted row.
 - **SESEARCH-082** — While a search is shown, the tree in the state is the searched tree, as a person sees it, and each
@@ -366,8 +371,8 @@ single-pixel samples. *x* counts from the box's left border, *y* from its top bo
    decide it is planned for later, and its row is red (SESEARCH-072).
 2. After a search, Visual Studio shows three more buttons at the left of the Solution Explorer toolbar: Back, Forward
    and Home. Back and Forward switch between the last search and the full tree. Do you want them?
-3. *Answered (operator, 2026-12-18):* no pause. Three or more characters are searched as they are typed, fewer wait for
-   Enter (SESEARCH-030).
+3. *Answered (operator, 2026-12-18):* it depends on the length: Enter for one or two characters, one second for three or
+   four, at once from five on (SESEARCH-030).
 
 The ten questions of the first version are answered: how the focused box looks (SESEARCH-007), when it filters
 (SESEARCH-030), what matches (SESEARCH-035 to SESEARCH-039), how matches look (SESEARCH-040 to SESEARCH-044), no matches
