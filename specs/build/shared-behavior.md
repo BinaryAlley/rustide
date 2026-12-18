@@ -24,6 +24,7 @@ built, what agents can do and read, and what the .NET host has to deliver.
 | [building.md](building.md) | BUILD | the Build menu and its commands, what is built, progress, cancelling, results, the status bar |
 | [configurations.md](configurations.md) | BUILDCONFIG | configurations and platforms: the toolbar boxes and the Configuration Manager |
 | [output-window.md](output-window.md) | OUTPUT | the Output window |
+| [output-coloring.md](output-coloring.md) | OUTCOLOR | colors and time stamps in the Output window, stopping after the first failure, the list of projects at the end; has stages of its own |
 | [error-list.md](error-list.md) | ERRORLIST | the Error List |
 | [start-toolbar.md](start-toolbar.md) | STARTBAR | the toolbar's start controls: startup item, Start, and what follows |
 
@@ -64,7 +65,8 @@ A and R belong to other features. They are named here so that their place is kep
   "Output" (public documentation for both being tabs of one window below the editor; the order is that of the
   auto-hidden tabs in MAINWIN-031, inferred). The pane takes 30% of the dock area's height, and Error List is selected
   (decision). A layout saved before Rustide had these windows gets them auto-hidden at the bottom, in the same order, so
-  that nothing the user arranged moves (decision).
+  that nothing the user arranged moves (decision). Code Coverage, once it exists, stands between the two
+  (COVERAGE-051).
 - **BUILDBASE-003** (stage 1) — **View > Error List** (Ctrl+W, E) and **View > Output** (Ctrl+W, O) show and activate
   them (capture, MENUBAR-024). The shortcuts of the public list, Ctrl+\, E and Ctrl+Alt+O, work too (public
   documentation; that both work is a decision).

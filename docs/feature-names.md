@@ -10,3 +10,5 @@ Solution Explorer, Error List or Output are used as they are and are not listed.
 | Repeated Edit Suggestions | The submenu and feature that notice an edit the user repeats and offer it at the other places. |
 | Linked Browsers | The connection that refreshes the browsers showing a running web project when its files change. |
 | Live Analysis | The source of Error List entries found while the user types, as opposed to a build. |
+| Output Coloring | The colors of the lines in the Output window, with the user's own patterns, and the time stamps and build actions that come with them. |
+| Code Coverage | The marks, the tool window and the options that show which lines ran in the last test run. |

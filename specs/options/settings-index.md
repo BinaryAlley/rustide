@@ -231,14 +231,85 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Build | Skip analyzers for implicitly triggered builds | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
 | Build | Allow NuGet to download missing packages | [NuGet Package Manager > General](pages/nuget-package-manager.md), OPTNUGET-001 | BUILD-023 | on | on | fixed in the spec | for the user only |
 | Build | Automatically check for missing packages during build | [NuGet Package Manager > General](pages/nuget-package-manager.md), OPTNUGET-001 | BUILD-023 | on | on | fixed in the spec | for the user only |
+| Build | Stop the build after the first failed project | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-040 | off | off | fixed in the spec | `build.stop-after-first-failed-project` |
+| Build | Show a list of the projects at the end of a build | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-043 | off | off | fixed in the spec | `build.show-report` |
+| Build | Show when a build ended and how long it took | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-042 | off | off | fixed in the spec | `build.show-end-time` |
 | Output and Error List | Show Output window when build starts | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-050 | on | on | fixed in the spec | OPTIONS-079 |
 | Output and Error List | Always show Error List if build finishes with errors | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | BUILD-051 | on | on | fixed in the spec | OPTIONS-079 |
+| Output Coloring | Color the lines of the output | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-006 | on | not on the page | fixed in the spec | `output.color-lines` |
+| Output Coloring | Patterns | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-010 | the list of OUTCOLOR-012 | a list, not opened | fixed in the spec | `output.color-patterns` |
+| Output Coloring | Color: Build Message | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | Green | fixed in the spec | `output.color-build-message`; OUTCOLOR-072 |
+| Output Coloring | Color: Build Text | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | Gray | fixed in the spec | `output.color-build-text`; OUTCOLOR-072 |
+| Output Coloring | Color: Error | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | Red | fixed in the spec | `output.color-error`; OUTCOLOR-072 |
+| Output Coloring | Color: Warning | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | Olive | fixed in the spec | `output.color-warning`; OUTCOLOR-072 |
+| Output Coloring | Color: Information | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | DarkBlue | fixed in the spec | `output.color-information`; OUTCOLOR-072 |
+| Output Coloring | Color: Custom 1 | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | DarkOrange | fixed in the spec | `output.color-custom-1`; OUTCOLOR-072 |
+| Output Coloring | Color: Custom 2 | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | DarkSalmon | fixed in the spec | `output.color-custom-2`; OUTCOLOR-072 |
+| Output Coloring | Color: Custom 3 | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | Purple | fixed in the spec | `output.color-custom-3`; OUTCOLOR-072 |
+| Output Coloring | Color: Custom 4 | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-220) | Brown | fixed in the spec | `output.color-custom-4`; OUTCOLOR-072 |
+| Output Coloring | Show time stamps | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-050 | off | off | fixed in the spec | `output.time-stamps` |
+| Output Coloring | Time stamps on every line | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-053 | off | off | fixed in the spec | `output.time-stamps-on-every-line` |
+| Output Coloring | Show hours in time stamps | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-054 | off | off | fixed in the spec | `output.time-stamps-show-hours` |
+| Output Coloring | Use the system's time format | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-054 | off | off | fixed in the spec | `output.time-stamps-use-system-format` |
+| Output Coloring | Format of the time since the start | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-052 | `mm:ss:fff` | the same | fixed in the spec | `output.time-stamp-elapsed-format` |
+| Output Coloring | Format of the time since the line before | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-052 | `mm:ss:fff` | the same | fixed in the spec | `output.time-stamp-difference-format` |
+| Output Coloring | Color of time stamps | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-221) | CornflowerBlue | fixed in the spec | `output.color-time-stamp` |
+| Output Coloring | Show the program's output when debugging starts | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-060 | off | off | fixed in the spec | `debug.show-output-when-debugging-starts`; needs the debugger |
+| Output Coloring | Color find results | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-061 | off | off | fixed in the spec | `find.color-results`; needs find results |
+| Output Coloring | Color: file name in find results | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-222) | Gray | fixed in the spec | `find.color-file-name`; needs find results |
+| Output Coloring | Color: found text in find results | [Output Coloring > General](pages/output-coloring.md), OPTOUTCOLOR-001 | OUTCOLOR-071 | of the theme (THEMEDARK-222) | Green | fixed in the spec | `find.color-found-text`; needs find results |
+| Code Coverage | Take code coverage when tests run | [Code Coverage > General](pages/code-coverage.md), OPTCOVERAGE-001 | COVERAGE-004 | on | on | fixed in the spec | `code-coverage.enabled` |
+| Code Coverage | Also when tests fail | [Code Coverage > General](pages/code-coverage.md), OPTCOVERAGE-001 | COVERAGE-007 | on | on | fixed in the spec | `code-coverage.collect-when-tests-fail` |
+| Code Coverage | Only for runs with more tests than | [Code Coverage > General](pages/code-coverage.md), OPTCOVERAGE-001 | COVERAGE-008 | 0 | 0 | fixed in the spec | `code-coverage.run-above-test-count` |
+| Code Coverage | Folder for results in the solution's folder | [Code Coverage > General](pages/code-coverage.md), OPTCOVERAGE-001 | COVERAGE-081 | empty | empty | fixed in the spec | `code-coverage.results-folder` |
+| Code Coverage | Folder with another version of the collector | [Code Coverage > General](pages/code-coverage.md), OPTCOVERAGE-001 | COVERAGE-111 | empty | empty | fixed in the spec | `code-coverage.collector-folder`; for the user only |
+| Code Coverage | Show the toolbar of the Code Coverage window | [Code Coverage > General](pages/code-coverage.md), OPTCOVERAGE-001 | COVERAGE-052 | on | on | fixed in the spec | `code-coverage.show-toolbar` |
+| Code Coverage | Show coverage in the editor | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.show-in-editor` |
+| Code Coverage | After an edit, find the code that is affected | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-042 | with the language services | with the language services | fixed in the spec | `code-coverage.follow-edits` |
+| Code Coverage | In Razor files, mark only code written there | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-046 | off | off | fixed in the spec | `code-coverage.razor-code-only`; needs the language services for Razor |
+| Code Coverage | Show in the indicator margin | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.show-in-margin` |
+| Code Coverage | Indicator margin: covered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.margin-covered` |
+| Code Coverage | Indicator margin: partially covered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.margin-partially-covered` |
+| Code Coverage | Indicator margin: uncovered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.margin-uncovered` |
+| Code Coverage | Indicator margin: changed code | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.margin-changed` |
+| Code Coverage | Indicator margin: new code | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.margin-new` |
+| Code Coverage | Indicator margin: code that is not included | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.margin-not-included` |
+| Code Coverage | Show in the scroll bar | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.show-in-scroll-bar` |
+| Code Coverage | Scroll bar: covered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.scroll-bar-covered` |
+| Code Coverage | Scroll bar: partially covered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.scroll-bar-partially-covered` |
+| Code Coverage | Scroll bar: uncovered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-024 | on | on | fixed in the spec | `code-coverage.scroll-bar-uncovered` |
+| Code Coverage | Scroll bar: changed code | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.scroll-bar-changed` |
+| Code Coverage | Scroll bar: new code | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.scroll-bar-new` |
+| Code Coverage | Scroll bar: code that is not included | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.scroll-bar-not-included` |
+| Code Coverage | Color the lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-027 | off | off | fixed in the spec | `code-coverage.highlight-lines` |
+| Code Coverage | Colored lines: covered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-027 | on | on | fixed in the spec | `code-coverage.highlight-covered` |
+| Code Coverage | Colored lines: partially covered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-027 | on | on | fixed in the spec | `code-coverage.highlight-partially-covered` |
+| Code Coverage | Colored lines: uncovered lines | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-027 | on | on | fixed in the spec | `code-coverage.highlight-uncovered` |
+| Code Coverage | Colored lines: changed code | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.highlight-changed` |
+| Code Coverage | Colored lines: new code | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.highlight-new` |
+| Code Coverage | Colored lines: code that is not included | [Code Coverage > Editor Marks](pages/code-coverage.md), OPTCOVERAGE-002 | COVERAGE-045 | off | off | fixed in the spec | `code-coverage.highlight-not-included` |
+| Code Coverage | Include | [Code Coverage > Included Code](pages/code-coverage.md), OPTCOVERAGE-003 | COVERAGE-062 | empty | empty | fixed in the spec | `code-coverage.include` |
+| Code Coverage | Exclude | [Code Coverage > Included Code](pages/code-coverage.md), OPTCOVERAGE-003 | COVERAGE-061, COVERAGE-062 | the two entries of COVERAGE-061 | two lists, not opened | fixed in the spec | `code-coverage.exclude` |
+| Code Coverage | Include the test projects | [Code Coverage > Included Code](pages/code-coverage.md), OPTCOVERAGE-003 | COVERAGE-063 | on | on | fixed in the spec | `code-coverage.include-test-assembly` |
+| Code Coverage | Include only projects that the test projects refer to | [Code Coverage > Included Code](pages/code-coverage.md), OPTCOVERAGE-003 | COVERAGE-064 | off | off | fixed in the spec | `code-coverage.include-referenced-projects` |
+| Code Coverage | If a test project has run settings for coverage, use only those | [Code Coverage > Included Code](pages/code-coverage.md), OPTCOVERAGE-003 | COVERAGE-066 | on | on | fixed in the spec | `code-coverage.run-settings-only` |
+| Code Coverage | Hide what has no code that can run | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-058 | on | on | fixed in the spec | `code-coverage.hide-not-coverable` |
+| Code Coverage | Hide what is not covered at all | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-058 | off | off | fixed in the spec | `code-coverage.hide-uncovered` |
+| Code Coverage | Hide what is fully covered | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-058 | off | off | fixed in the spec | `code-coverage.hide-fully-covered` |
+| Code Coverage | Show classes with their namespace | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-059 | on | on | fixed in the spec | `code-coverage.types-with-namespace` |
+| Code Coverage | Namespace | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-059 | always in full | always in full | fixed in the spec | `code-coverage.namespace-display` |
+| Code Coverage | Cyclomatic complexity above | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-071 | 30 | 30 | fixed in the spec | `code-coverage.cyclomatic-complexity-limit` |
+| Code Coverage | Crap score above | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-071 | 15 | 15 | fixed in the spec | `code-coverage.crap-score-limit` |
+| Code Coverage | NPath complexity above | [Code Coverage > Report](pages/code-coverage.md), OPTCOVERAGE-004 | COVERAGE-071 | 200 | 200 | fixed in the spec | `code-coverage.npath-complexity-limit` |
 
 ## Differences between the specs and the values seen
 
 The operator decided on 2026-12-18 that the values seen are Rustide's defaults, and the specs follow them. Two
 differences remain, both decided: new files get a file-scoped namespace (operator, FILEOP-029), and several repositories
 at once come with stage 7 of Git (GITBASE-007).
+
+A third holds until the operator answers: the colors of Output Coloring are those of the theme, because seven of the
+colors seen are hard to read on the Dark theme (decision, operator asked; OUTCOLOR-072).
 
 ## Settings that are on no page
 
@@ -255,9 +326,9 @@ They are changed where they are used, and are settings like all others (ADR 0004
 
 ## Out of scope
 
-- The pages of features no spec describes yet: debugging, tests, containers, databases, designers, the terminal, the
-  task list, templates, package sources, and languages other than C#. Their settings are in [pages/](pages/) and get
-  rows here when such a feature gets its spec.
+- The pages of features no spec describes yet: debugging, tests except code coverage, containers, databases,
+  designers, the terminal, the task list, templates, package sources, and languages other than C#. Their settings are in
+  [pages/](pages/) and get rows here when such a feature gets its spec.
 - The preferences for code style, naming and formatting (OPTCSHARP-005 to OPTCSHARP-011), except the two behaviors that
   a spec touches today: namespace declarations and formatting while typing. They come with the feature that checks or
   formats code.

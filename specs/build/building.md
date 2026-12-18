@@ -105,7 +105,7 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-017** (stage 1) — **After a failure** the build goes on with every project that does not need the failed one
   (public documentation: stopping at the first failure is an option that is off by default). A project that needs a
   failed one is not built and counts as skipped, and the output names the project that failed (inferred, open question
-  4).
+  4). A setting stops the build instead (OUTCOLOR-040).
 - **BUILD-018** (stage 1) — Projects that take no part in the configuration count as skipped (inferred). A project whose
   kind Rustide cannot build, or that cannot be read, counts as failed, with the reason as an error entry, never as
   succeeded (AGENTS.md rule 30; decision).
@@ -144,7 +144,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   (decision).
 - **BUILD-042** (stage 1) — A cancelled build ends as **cancelled**, neither succeeded nor failed (public documentation:
   it is told apart from a failure). Projects that had ended keep their result, the others count as skipped. Output and
-  entries that arrived stay (inferred).
+  entries that arrived stay (inferred). A build that Rustide stopped because a project failed is not a cancelled one
+  (OUTCOLOR-041).
 - **BUILD-043** (stage 1) — **Closing the solution or Rustide** during a build cancels it without a question. The window
   closes at once; BUILD-041's limit applies in the background (decision, open question 5).
 
@@ -163,7 +164,7 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | it is cancelled | `=== Build cancelled after 3.1 seconds: 1 succeeded, 0 failed, 0 up to date, 2 skipped ===` |
 
   For Rebuild and Clean the words are "Rebuilding", "rebuilding", "Rebuild finished", "Cleaning" and so on. Building one
-  project says "Building project Shop.Core".
+  project says "Building project Shop.Core". Settings add further lines (OUTCOLOR-041 to OUTCOLOR-044).
 - **BUILD-046** (stage 1) — **Project numbers.** Every line that belongs to a project starts with the project's number
   in this build and ">", as in `1>` (public documentation: published output). Numbers are given in the order in which
   the projects start or are found to need nothing (inferred). Lines that belong to no project, such as those of the
@@ -240,7 +241,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   its number, kind (build, rebuild, clean), scope (the solution or the projects asked for), configuration and platform,
   state (running, cancelling, succeeded, failed, cancelled), start time and duration, numbers of projects in total,
   succeeded, failed, up to date and skipped, numbers of errors and warnings, and the project started last. It also holds
-  number, kind, state and duration of the last 20 builds (AGENTS.md rule 61).
+  number, kind, state and duration of the last 20 builds (AGENTS.md rule 61). OUTCOLOR-091 adds whether a build was
+  stopped after a failure.
 - **BUILD-071** (stage 1) — **State `build.projects`**, a long state (LONGSTATE-001): the projects of the running or
   last build in the order of their numbers, each with number, name, path, configuration, platform, result and duration.
 - **BUILD-072** (stage 2) — `build.build-project`, `build.rebuild-project` and `build.clean-project` take one or more

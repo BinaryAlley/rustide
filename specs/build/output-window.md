@@ -41,8 +41,10 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   Solution Explorer toolbar (SETOOL) (inferred).
 - **OUTPUT-003** (stage 1) — **The text** is drawn in the editor's font at the editor's normal size (inferred from the
   published screenshots: a font with equal widths), near-white on a background slightly lighter than the toolbar's
-  (public documentation: published screenshots; THEMEDARK-210). All of it has one color: errors and warnings are not
-  colored (public documentation: a published screenshot with warnings; open question 2).
+  (public documentation: published screenshots; THEMEDARK-210). *Revised (operator, 2026-12-18):* lines have colors by
+  their kind, such as errors and warnings ([output-coloring.md](output-coloring.md), OUTCOLOR-001 to OUTCOLOR-007);
+  with that switched off, all text has this one color, as in the product without an extension (public documentation: a
+  published screenshot with warnings).
 - **OUTPUT-004** (stage 1) — There are no line numbers, no margins other than 13 px at the left, no outlining and no
   caret line box (public documentation for the first; inferred). Scroll bars are those of the editor (THEMEDARK-017).
 - **OUTPUT-005** (stage 1) — **Empty**: the text area stays blank, and the box shows the chosen output. With no output
@@ -144,7 +146,8 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
 ### Automation
 
 - **OUTPUT-060** (stage 1) — **State `output.text`**, a long state (LONGSTATE-001) whose list is the lines of the chosen
-  output: each with its text, the number of its project, and for a message its severity and place. Other fields: the
+  output: each with its text, the number of its project, and for a message its severity and place; OUTCOLOR-090 adds its
+  kind and its time. Other fields: the
   names of all outputs, the chosen one, `lineCount`, the position of the first line returned, how many older lines were
   removed, whether it follows the end, whether wrapping is on, and the first visible line. A line longer than 10,000
   characters is cut there, and says so.
@@ -185,7 +188,8 @@ left border. Colors are pixel samples of these screenshots; see THEMEDARK-210 an
 ## Out of scope
 
 - Outputs of other features, such as Git (GITBASE-035) and the debugger. They register their own.
-- Showing time stamps and colors that a tool asks for.
+- Colors that a tool asks for (OUTPUT-045). Rustide's own colors and time stamps are in
+  [output-coloring.md](output-coloring.md).
 - Typing input for a running program.
 
 ## Open questions
@@ -196,6 +200,7 @@ product is still open.
 1. Please capture the whole Output window during and after a build with one error and one warning, with the box's list
    open in a second capture (OUTPUT-002, OUTPUT-010).
 2. Should errors and warnings in the text be colored? The published screenshots show plain text. Default: plain, as in
-   the product (OUTPUT-003).
+   the product (OUTPUT-003). *Replaced (operator, 2026-12-18):* yes, output coloring is a built-in feature
+   ([output-coloring.md](output-coloring.md)).
 3. Please capture the context menu of the text (OUTPUT-031).
 4. Please capture the window right after double-clicking an error in it, so that the mark can be seen (OUTPUT-053).

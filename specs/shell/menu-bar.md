@@ -318,6 +318,21 @@ The File menu names the active document in some items; this spec writes it as Cu
   cannot run it (OPTIONS-080). All other rows are listed, registered as not implemented and drawn in red (NOTDONE-001,
   NOTDONE-002); what they do is not specified here.
 
+### Rows for code coverage
+
+- **MENUBAR-050** — Code coverage ([../test/code-coverage.md](../test/code-coverage.md)), which the product gets from an
+  extension, adds these rows:
+
+  | Menu | Label | Shortcut | Icon | Command |
+  |---|---|---|---|---|
+  | View > Other Windows | Code Coverage | | as in that spec | `view.code-coverage` |
+  | Test | Toggle Coverage Marks, with a check mark while they are on | | as in that spec | `code-coverage.toggle-marks` |
+  | Test | Clear Coverage Results | | as in that spec | `code-coverage.clear` |
+
+  The first stands in its alphabetical place among the rows of that submenu (decision). The other two are a group of
+  their own at the end of the Test menu (decision, operator asked; the extension has them in the Tools menu, capture).
+  The other rows of both menus are not captured.
+
 ## Measurements
 
 The captures are at the same scale as the main window capture (1920 × 1040, likely 100% display scaling, inferred);

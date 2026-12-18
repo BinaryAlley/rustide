@@ -470,6 +470,26 @@ requirement names several roles, each is its own token.
 - **THEMEDARK-219** — Build progress in the status bar (THEMEDARK-047): filled part #FAFAFA, the rest #5C5C5C; animated
   glyph and cross #E5E5E5, the status glyphs' color (inferred; the accent color is hard to see on this fill).
 
+### Output coloring
+
+For [../build/output-coloring.md](../build/output-coloring.md), on the text area of THEMEDARK-210. Nothing is measured:
+the hues are those of the colors named on a captured options page, made lighter where they were hard to read (decision,
+operator asked; OUTCOLOR-072). Each kind is its own token. All have a contrast of at least 4.5 to 1 (OUTCOLOR-070).
+
+- **THEMEDARK-220** — Text of a line, by its kind (OUTCOLOR-001):
+
+  | Kind | Value | Kind | Value |
+  |---|---|---|---|
+  | Build Message | #7EE07E | Custom 1 | #FF8C00 |
+  | Build Text | #999999 | Custom 2 | #E9967A |
+  | Error | #F9737B | Custom 3 | #C77DDB |
+  | Warning | #FFDE91 | Custom 4 | #B5835A |
+  | Information | #51B4FF | | |
+
+  With coloring switched off, all text is that of THEMEDARK-210 (OUTCOLOR-006).
+- **THEMEDARK-221** — Time stamps: #6495ED.
+- **THEMEDARK-222** — Find results: file name #999999, found text #7EE07E.
+
 ### Options window
 
 The options window and its MCP pages ([../options/options-window.md](../options/options-window.md),
@@ -532,6 +552,18 @@ controls they name. The question dialog and the New Item dialog have no values o
   added green #55B155 and deleted red #FF6666 (published screenshots); changed blue #0078D4, its dark stripes #1C262D
   (capture). Hollow marks have an outline of 1 px in the same color.
 
+### Code coverage
+
+For [../test/code-coverage.md](../test/code-coverage.md). Covered and partially covered are measured in a published
+picture of the extension that the feature follows; the others are ours (decision, operator asked; COVERAGE-090). Each
+kind is its own token.
+
+- **THEMEDARK-260** — Marks in the margin and the scroll bar, by kind of line: covered #108718, partially covered
+  #FFA500, uncovered #F44B56, changed #B5835A, new #C77DDB, not included #999999.
+- **THEMEDARK-261** — Fill of colored lines (COVERAGE-027): the six colors of THEMEDARK-260 at 25% opacity over the
+  editor's background.
+- **THEMEDARK-262** — Bars for line and branch coverage in the window: filled part #108718, the rest #F44B56.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -549,10 +581,12 @@ controls they name. The question dialog and the New Item dialog have no values o
 | Git, THEMEDARK-160 to THEMEDARK-185 | as listed | pixel runs for fills and lines, brightest sample for text, most common glyph pixels for icons, operator's captures; most common pixels of published screenshots where marked |
 | Build system, THEMEDARK-200 to THEMEDARK-203, THEMEDARK-210 and THEMEDARK-211 | as listed | pixel runs for fills and lines, fully covered glyph pixels, operator's captures; most common pixels of published screenshots where marked |
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
+| Output coloring, THEMEDARK-220 to THEMEDARK-222 | as listed | not measured; contrast calculated with the formula for web pages (WCAG 2) |
 | Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | not measured; taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
 | Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
+| Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 
 ## Edge cases
 

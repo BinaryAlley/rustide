@@ -130,16 +130,18 @@ choice of this project).
   | 6 | Debugging | General, .NET Hot Reload, Value Views, Crashed Programs, Output Window, Symbols, XAML Hot Reload | [debugging.md](pages/debugging.md) |
   | 7 | Linux Debugging | General | [linux-debugging.md](pages/linux-debugging.md) |
   | 8 | Cloud | Accounts | [cloud.md](pages/cloud.md) |
-  | 9 | Container Tools | General, Single Project, Containers Window, Compose | [container-tools.md](pages/container-tools.md) |
-  | 10 | Cross Platform | Connection Manager, Logging and Diagnostics | [cross-platform.md](pages/cross-platform.md) |
-  | 11 | Database Tools | General, Data Connections, Query and View Designers, Table and Database Designers ▸ (Table and Diagram Options, Column Options), SQL Editor ▸ (General, Query Execution ▸ (General, Advanced), Query Results ▸ (General, Results To Grid, Results To Text), Editor Tab and Status Bar), Data Compare | [database-tools.md](pages/database-tools.md), [database-server-tools.md](pages/database-server-tools.md) |
-  | 12 | F# Tools | F# Interactive | [fsharp-tools.md](pages/fsharp-tools.md) |
-  | 13 | NuGet Package Manager | General, Configuration Files, Package Sources, Package Source Mapping | [nuget-package-manager.md](pages/nuget-package-manager.md) |
-  | 14 | Test | General | [test.md](pages/test.md), [web-performance-test-tools.md](pages/web-performance-test-tools.md) |
-  | 15 | Text Templating | General | [text-templating.md](pages/text-templating.md) |
-  | 16 | Web Live Preview | General | [web-live-preview.md](pages/web-live-preview.md) |
-  | 17 | Windows Forms Designer | General, Data UI Customization | [windows-forms-designer.md](pages/windows-forms-designer.md) |
-  | 18 | XAML Designer | General | [xaml-designer.md](pages/xaml-designer.md) |
+  | 9 | Code Coverage | General, Editor Marks, Included Code, Report | [code-coverage.md](pages/code-coverage.md) |
+  | 10 | Container Tools | General, Single Project, Containers Window, Compose | [container-tools.md](pages/container-tools.md) |
+  | 11 | Cross Platform | Connection Manager, Logging and Diagnostics | [cross-platform.md](pages/cross-platform.md) |
+  | 12 | Database Tools | General, Data Connections, Query and View Designers, Table and Database Designers ▸ (Table and Diagram Options, Column Options), SQL Editor ▸ (General, Query Execution ▸ (General, Advanced), Query Results ▸ (General, Results To Grid, Results To Text), Editor Tab and Status Bar), Data Compare | [database-tools.md](pages/database-tools.md), [database-server-tools.md](pages/database-server-tools.md) |
+  | 13 | F# Tools | F# Interactive | [fsharp-tools.md](pages/fsharp-tools.md) |
+  | 14 | NuGet Package Manager | General, Configuration Files, Package Sources, Package Source Mapping | [nuget-package-manager.md](pages/nuget-package-manager.md) |
+  | 15 | Output Coloring | General | [output-coloring.md](pages/output-coloring.md) |
+  | 16 | Test | General | [test.md](pages/test.md), [web-performance-test-tools.md](pages/web-performance-test-tools.md) |
+  | 17 | Text Templating | General | [text-templating.md](pages/text-templating.md) |
+  | 18 | Web Live Preview | General | [web-live-preview.md](pages/web-live-preview.md) |
+  | 19 | Windows Forms Designer | General, Data UI Customization | [windows-forms-designer.md](pages/windows-forms-designer.md) |
+  | 20 | XAML Designer | General | [xaml-designer.md](pages/xaml-designer.md) |
 
   All of this is confirmed (operator, 2026-12-18), in particular:
   - The database tools of all vendors are one section, red until Rustide has any. The pages of the product's second
@@ -147,6 +149,9 @@ choice of this project).
   - Cloud, Cloud Functions and Service Dependencies are in general form, for any vendor, and red and empty
     (OPTIONS-031, OPTIONS-032) until something uses them.
   - Linux Debugging and Crashed Programs are red until Rustide can do it.
+
+  Code Coverage and Output Coloring come from extensions in the product and are built-in features of Rustide (operator,
+  2026-12-18). Their place is the one their names have in the alphabet, as for the sections around them (decision).
 
   A section with a single page, such as Test, still shows the page below it, as the product does (capture).
 
@@ -194,7 +199,8 @@ choice of this project).
   - because Git is the only system for source control: Plug-in Selection ([source-control.md](pages/source-control.md));
   - because three of its options fit on Test > General and the rest belongs to one kind of project: the section Web
     Performance Test Tools ([web-performance-test-tools.md](pages/web-performance-test-tools.md));
-  - what installed extensions added.
+  - what installed extensions added, except the two that became built-in features: Code Coverage and Output Coloring
+    (OPTIONS-030).
 - **OPTIONS-037** (stage 1) — **Our own names** (AGENTS.md rule 19; decision): "Reference Hints" for the notes above the
   code, "Completion List" for the pages about completion, "SQL" for the two groups of SQL scripts, "Linux Debugging" for
   debugging .NET programs in the Linux system inside Windows, ".NET Hot Reload" (shorter, while there is no C++), "Value
