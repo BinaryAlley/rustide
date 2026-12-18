@@ -1,7 +1,13 @@
-//! The Solution Explorer's commands (SETOOL-002 to SETOOL-014, SECTX-006 and the menus of SECTX-010 to SECTX-022).
+//! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-022).
 
 use rustide_commands::{Command, CommandId, CommandParameter, ParameterKind};
 
+/// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
+pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
+/// Toolbar: Forward, to the place after the current one in the search history (SETOOL-018).
+pub(crate) const FORWARD: CommandId = CommandId::new("solution-explorer.forward");
+/// Toolbar: Home, to the full tree (SETOOL-018).
+pub(crate) const HOME: CommandId = CommandId::new("solution-explorer.home");
 /// Toolbar: Switch Views.
 pub(crate) const SWITCH_VIEWS: CommandId = CommandId::new("solution-explorer.switch-views");
 /// Toolbar: Pending Changes Filter.
@@ -91,7 +97,7 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 68] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 67] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.pending-changes-filter", "Pending Changes Filter", Some("Ctrl+[, P"), Some("pending-changes-filter")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -100,7 +106,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 68] = [
     ("solution-explorer.properties", "Properties", Some("Alt+Enter"), Some("wrench")),
     ("solution-explorer.preview-selected-items", "Preview Selected Items", None, Some("preview-selected-items")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
-    ("solution-explorer.search-within-external-items", "Search within external items", None, None),
     ("solution-explorer.build-solution", "Build Solution", Some("F6"), Some("build")),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
@@ -188,6 +193,10 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(CLEAR_SEARCH, "Clear Search"),
         Command::new(SEARCH_OPTIONS, "Search Options"),
         Command::new(CLOSE_SEARCH_OPTIONS, "Close Search Options"),
+        Command::new(SEARCH_WITHIN_EXTERNAL_ITEMS, "Search within external items"),
+        Command::new(BACK, "Back").with_icon("navigate-backward"),
+        Command::new(FORWARD, "Forward").with_icon("navigate-forward"),
+        Command::new(HOME, "Home").with_icon("home"),
     ];
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).not_implemented();

@@ -9,8 +9,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems,
-    SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
-    ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
+    ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -18,12 +18,13 @@ use serde_json::{Value, json};
 use crate::{
     context_menu::context_menu,
     explorer_commands::{
-        CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, KEY_CONTEXT,
-        OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS,
-        SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
+        BACK, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, FORWARD,
+        HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS,
+        SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
     },
-    explorer_search::ExplorerSearch,
+    explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::ExplorerTree,
+    search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
 };
 
@@ -58,6 +59,9 @@ impl SolutionExplorer {
     ///
     /// Returns [`CommandError::DuplicateId`] when one of its commands is already registered.
     pub fn create(solution: &Entity<SolutionService>, app: &mut App) -> Result<Entity<Self>, CommandError> {
+        if let Err(name) = SettingsRegistry::register(app, &SEARCHES_EXTERNAL_ITEMS) {
+            tracing::warn!(name, "the Solution Explorer's setting is already registered");
+        }
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
             let tree_view = context.new(|_| TreeView::new().with_focus_handle(focus_handle.clone()));
@@ -83,6 +87,7 @@ impl SolutionExplorer {
             let handler = handler_for(command.id, &explorer);
             CommandDispatcher::register(app, command, handler)?;
         }
+        Self::limit_commands(&explorer, app);
         let state_explorer = explorer.clone();
         let state_reader = Rc::new(move |reader_app: &App, part: StatePart| state_explorer.read(reader_app).state(part, reader_app));
         if let Err(id) = StateRegistry::register_long(
@@ -94,6 +99,16 @@ impl SolutionExplorer {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
         }
         Ok(explorer)
+    }
+
+    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020).
+    fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
+        for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
+            let enabled = explorer.clone();
+            CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| enabled.read(enabled_app).search.history().neighbor(direction).is_some()));
+        }
+        let checked = explorer.clone();
+        CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
     }
 
     /// Returns the tree shown: the results of a search, or else the full tree, if a solution is open.
@@ -116,6 +131,7 @@ impl SolutionExplorer {
             (None, full_tree) => {
                 let closed = full_tree.take();
                 self.clear_search(context);
+                self.search.forget_history();
                 self.follow_selection(context);
                 self.refresh_rows(context);
                 drop_in_background(closed, context);
@@ -263,7 +279,7 @@ impl SolutionExplorer {
         let tree = self.shown_tree();
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
         json!({
-            "toolbar": toolbar_state(&toolbar_items(), app),
+            "toolbar": toolbar_state(&self.toolbar_items(), app),
             "search": self.search_state(app),
             "rows": tree.map_or_default(|shown| shown.rows_state(part)),
             "firstRow": part.start(),
@@ -344,14 +360,30 @@ impl SolutionExplorer {
     }
 
     /// Returns the toolbar (SETOOL-001 to SETOOL-005).
-    fn render_toolbar(context: &Context<'_, Self>) -> impl IntoElement {
+    fn render_toolbar(&self, context: &Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
-        div().flex().flex_row().items_center().h(px(theme.metrics.tool_window_toolbar_height.get())).flex_none().px(px(3.0)).children(toolbar_items())
+        div().flex().flex_row().items_center().h(px(theme.metrics.tool_window_toolbar_height.get())).flex_none().px(px(3.0)).children(self.toolbar_items())
+    }
+
+    /// Returns the toolbar's buttons and separators, in the order they are drawn: the buttons of the search history from the first search on, in one group with
+    /// Switch Views, then the others (SETOOL-002, SETOOL-015, SETOOL-016).
+    fn toolbar_items(&self) -> Vec<ToolbarItem> {
+        let mut items = Vec::new();
+        if self.search.history().has_searches() {
+            let buttons = [
+                ToolbarButton::new(BACK, "navigate-backward", "Back to the previous view").with_disabled_icon("navigate-backward-disabled"),
+                ToolbarButton::new(FORWARD, "navigate-forward", "Forward to the next view").with_disabled_icon("navigate-forward-disabled"),
+                ToolbarButton::new(HOME, "home", "Show the whole solution"),
+            ];
+            items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
+        }
+        items.extend(usual_toolbar_items());
+        items
     }
 }
 
-/// Returns the toolbar's buttons and separators, in the order they are drawn (SETOOL-001 to SETOOL-005).
-fn toolbar_items() -> [ToolbarItem; 11] {
+/// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005).
+fn usual_toolbar_items() -> [ToolbarItem; 11] {
     [
         ToolbarItem::Button(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
         ToolbarItem::Separator,
@@ -411,6 +443,17 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         }),
         CLOSE_SEARCH_OPTIONS => Rc::new(move |_, app| {
             explorer.update(app, SolutionExplorer::close_search_options);
+            Ok(())
+        }),
+        SEARCH_WITHIN_EXTERNAL_ITEMS => Rc::new(|_, app| {
+            let is_on = SettingsRegistry::get(app, &SEARCHES_EXTERNAL_ITEMS);
+            SettingsRegistry::set(app, &SEARCHES_EXTERNAL_ITEMS, !is_on);
+            Ok(())
+        }),
+        BACK => Rc::new(move |_, app| explorer.update(app, |this, context| this.go_in_search_history(SearchHistoryDirection::Back, context))),
+        FORWARD => Rc::new(move |_, app| explorer.update(app, |this, context| this.go_in_search_history(SearchHistoryDirection::Forward, context))),
+        HOME => Rc::new(move |_, app| {
+            explorer.update(app, SolutionExplorer::go_home);
             Ok(())
         }),
         _ => return None,
@@ -522,7 +565,7 @@ impl Render for SolutionExplorer {
                 }
             })
             .on_key_down(context.listener(Self::tree_key_down))
-            .child(Self::render_toolbar(context))
+            .child(self.render_toolbar(context))
             .child(self.render_search_box(window, context))
             .child(div().flex_1().min_h_0().mt(px(2.0)).child(tree))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))

@@ -1,4 +1,4 @@
-//! The [`WorkspaceError`] and [`TextFileError`] types.
+//! The [`WorkspaceError`], [`TextFileError`] and [`SettingsFileError`] types.
 
 use std::path::PathBuf;
 
@@ -66,6 +66,37 @@ pub enum TextFileError {
     #[error("cannot save {path:?}: {reason}")]
     Unwritable {
         /// The file.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+}
+
+/// Why reading or writing the settings file failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsFileError {
+    /// The file exists and could not be read from disk.
+    #[error("cannot read {path:?}: {reason}")]
+    Unreadable {
+        /// The settings file.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The file is not a JSON object, and was kept under another name.
+    #[error("{path:?} does not hold settings and was kept as {kept_as:?}: {reason}")]
+    Broken {
+        /// The settings file, which no longer exists.
+        path: PathBuf,
+        /// What the file is called now.
+        kept_as: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The file, or what is needed to write it, could not be written.
+    #[error("cannot write {path:?}: {reason}")]
+    Unwritable {
+        /// The file or folder that could not be written.
         path: PathBuf,
         /// The operating system's reason.
         reason: String,

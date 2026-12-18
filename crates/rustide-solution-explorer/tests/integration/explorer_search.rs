@@ -1,8 +1,10 @@
 //! Integration tests for the search of [`rustide_solution_explorer::SolutionExplorer`], run by command: what the tree shows, what stays, and what changes while
 //! a search is shown.
 
+use std::fs;
+
 use rustide_commands::{CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, SelectedItems, SolutionService, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, SelectedItems, SettingsRegistry, SolutionService, StateRegistry};
 use rustide_workspace::fixtures::SampleSolutionLoad;
 use serde_json::{Value, json};
 
@@ -676,32 +678,111 @@ fn search_for_when_no_solution_is_open_should_keep_the_text_and_search_nothing()
 
 /// Covers SESEARCH-072, SESEARCH-080, SESEARCH-081 and NOTDONE-006.
 #[test]
-fn search_option_when_chosen_should_say_that_it_is_not_implemented_and_search_nothing_again() {
-    let cases = [(SEARCH_FILE_CONTENTS, "Search within file contents"), (SEARCH_EXTERNAL_ITEMS, "Search within external items")];
+fn search_within_file_contents_when_chosen_should_say_that_it_is_not_implemented_and_search_nothing_again() {
+    // Arrange
+    let label = "Search within file contents";
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+    shell.run_on("solution-explorer.collapse-node", "Models");
+    let before = shell.state();
 
-    for (command, label) in cases {
-        // Arrange
-        let shell = SearchShell::with_solution().expect("the shell can be set up");
-        shell.search_for("customer");
+    // Act
+    let outcome = shell.run(SEARCH_FILE_CONTENTS, &[]);
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::NotImplemented { message } if message.contains(label)), "{outcome:?}");
+    assert!(shell.status().contains(label), "the status bar says so: {}", shell.status());
+    shell.context.executor().advance_clock(PAUSE * 2);
+    shell.context.run_until_parked();
+    assert_eq!(shell.state(), before, "it stays off, and no new search expanded the collapsed node");
+    assert_eq!(shell.expansion("Models").as_deref(), Some("collapsed"));
+}
+
+/// Covers SESEARCH-013, SESEARCH-071 and SESEARCH-080: the option is turned on and off, and each time the shown search runs again at once, with the same text
+/// and, in a solution without external files, the same results. Nothing is reported.
+#[test]
+fn search_within_external_items_when_chosen_should_change_and_run_the_shown_search_again() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+    let status = shell.status();
+
+    for is_on in [true, false, true] {
         shell.run_on("solution-explorer.collapse-node", "Models");
-        let before = shell.state();
+        let rows = shell.rows();
 
         // Act
-        let outcome = shell.run(command, &[]);
+        let outcome = shell.start(SEARCH_EXTERNAL_ITEMS, &[]);
 
         // Assert
-        assert!(matches!(&outcome, CommandOutcome::NotImplemented { message } if message.contains(label)), "{label}: {outcome:?}");
-        assert!(shell.status().contains(label), "{label}: the status bar says so: {}", shell.status());
-        shell.context.executor().advance_clock(PAUSE * 2);
+        let started = shell.state();
         shell.context.run_until_parked();
-        assert_eq!(shell.state(), before, "{label}: it stays off, and no new search expanded the collapsed node");
-        assert_eq!(shell.expansion("Models").as_deref(), Some("collapsed"), "{label}");
+        let finished = shell.state();
+        assert_eq!(outcome, CommandOutcome::Completed, "on: {is_on}");
+        assert_eq!(started.pointer("/search/options/1/isOn"), Some(&json!(is_on)), "on: {is_on}: {started}");
+        assert_eq!(started.pointer("/search/options/0/isOn"), Some(&json!(false)), "on: {is_on}: {started}");
+        assert_eq!(search_field(&started, "status"), Some(&json!("running")), "on: {is_on}: {started}");
+        assert_eq!((outline(&started), rows.len()), (rows, CUSTOMER_ROWS.len() - 2), "on: {is_on}: SESEARCH-067: the rows stay until there are new ones");
+        assert_eq!(outline(&finished), CUSTOMER_ROWS, "on: {is_on}: it ran again, so everything is expanded");
+        assert_eq!(search_field(&finished, "text"), Some(&json!("customer")), "on: {is_on}: {finished}");
+        assert_eq!(search_field(&finished, "status"), Some(&json!("finished")), "on: {is_on}: {finished}");
+        assert_eq!(finished.pointer("/search/options/1/isOn"), Some(&json!(is_on)), "on: {is_on}: {finished}");
+        assert_eq!(shell.status(), status, "on: {is_on}");
     }
 }
 
-/// Covers SESEARCH-012, SESEARCH-017, SESEARCH-072, SESEARCH-081 and NOTDONE-006: the options as automation reads them.
+/// Covers SESEARCH-013 and SESEARCH-071: without a search shown there is nothing to run again.
 #[test]
-fn state_when_the_search_is_at_rest_should_list_both_options_off_and_not_implemented() {
+fn search_within_external_items_when_nothing_is_searched_should_only_change() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    let rows = shell.rows();
+
+    // Act
+    let outcome = shell.start(SEARCH_EXTERNAL_ITEMS, &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    shell.at_each_step(|state| {
+        assert_eq!(search_field(state, "status"), Some(&json!("idle")), "state: {state}");
+        assert_eq!(search_field(state, "resultsFor"), Some(&Value::Null), "state: {state}");
+        assert_eq!(state.pointer("/search/options/1/isOn"), Some(&json!(true)), "state: {state}");
+    });
+    assert_eq!(shell.rows(), rows);
+}
+
+/// Covers SESEARCH-017 and ADR 0004: the option is kept after a restart, for the whole IDE, and its value is in the settings file under its command's id.
+#[test]
+fn search_within_external_items_when_rustide_starts_again_should_be_as_it_was_left() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let start = || {
+        let shell = SearchShell::with_solution().expect("the shell can be set up");
+        shell.context.update(|app| SettingsRegistry::start(app, Some(folder.path().to_path_buf())));
+        shell.context.run_until_parked();
+        shell
+    };
+    let saved = || fs::read(folder.path().join("settings.json")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let is_on = |shell: &SearchShell| shell.state().pointer("/search/options/1/isOn").cloned();
+    let mut seen = Vec::new();
+
+    for _ in 0..3 {
+        // Act
+        let shell = start();
+
+        // Assert
+        seen.push((is_on(&shell), saved()));
+        shell.run(SEARCH_EXTERNAL_ITEMS, &[]);
+        shell.context.executor().set_block_on_ticks(10_000..=10_000);
+        shell.context.quit();
+    }
+    let file = |value: bool| Some(json!({ SEARCH_EXTERNAL_ITEMS: value }));
+    assert_eq!(seen, [(Some(json!(false)), None), (Some(json!(true)), file(true)), (Some(json!(false)), file(false))]);
+}
+
+/// Covers SESEARCH-012, SESEARCH-017, SESEARCH-071, SESEARCH-072, SESEARCH-081 and NOTDONE-006: the options as automation reads them.
+#[test]
+fn state_when_the_search_is_at_rest_should_list_both_options_off_and_one_not_implemented() {
     // Arrange
     let shell = SearchShell::new().expect("the shell can be set up");
 
@@ -713,7 +794,7 @@ fn state_when_the_search_is_at_rest_should_list_both_options_off_and_not_impleme
         search.get("options"),
         Some(&json!([
             { "command": SEARCH_FILE_CONTENTS, "label": "Search within file contents", "isOn": false, "isImplemented": false },
-            { "command": SEARCH_EXTERNAL_ITEMS, "label": "Search within external items", "isOn": false, "isImplemented": false },
+            { "command": SEARCH_EXTERNAL_ITEMS, "label": "Search within external items", "isOn": false, "isImplemented": true },
         ])),
         "search: {search}"
     );
@@ -749,9 +830,9 @@ fn search_options_when_run_should_open_the_option_list_and_close_it_again() {
     }
 }
 
-/// Covers SESEARCH-072, SESEARCH-073, SESEARCH-080 and NOTDONE-005: only the two options are marked as not implemented.
+/// Covers SESEARCH-071 to SESEARCH-073, SESEARCH-080 and NOTDONE-005: only the search within file contents is marked as not implemented.
 #[test]
-fn create_when_called_should_register_the_search_commands_and_mark_only_the_options_as_not_implemented() {
+fn create_when_called_should_register_the_search_commands_and_mark_only_file_contents_as_not_implemented() {
     // Arrange
     let shell = SearchShell::new().expect("the shell can be set up");
     let cases = [
@@ -761,7 +842,7 @@ fn create_when_called_should_register_the_search_commands_and_mark_only_the_opti
         (SEARCH_OPTIONS, true),
         (CLOSE_SEARCH_OPTIONS, true),
         (SEARCH_FILE_CONTENTS, false),
-        (SEARCH_EXTERNAL_ITEMS, false),
+        (SEARCH_EXTERNAL_ITEMS, true),
     ];
 
     for (id, expected) in cases {
@@ -793,4 +874,102 @@ fn search_when_the_solution_explorer_is_closed_should_show_and_activate_it() {
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_ne!(while_closed, Some(json!("solution-explorer")));
     assert_eq!(active(), Some(json!("solution-explorer")));
+}
+
+/// Covers SESEARCH-096: a row that is only a parent of matches is selected again too, after Back and after an option was turned on.
+#[test]
+fn back_when_a_parent_of_matches_was_selected_should_select_it_again() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+    shell.run_on("solution-explorer.select-node", "Models");
+
+    for (case, commands) in [("Home and Back", ["solution-explorer.home", "solution-explorer.back"]), ("an option", [SEARCH_EXTERNAL_ITEMS; 2])] {
+        // Act
+        let outcomes = commands.map(|command| shell.run(command, &[]));
+
+        // Assert
+        assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed], "case: {case}");
+        assert_eq!(shell.rows(), CUSTOMER_ROWS, "case: {case}");
+        assert_eq!(shell.selected().as_deref(), Some("Models"), "case: {case}");
+    }
+}
+
+/// Covers SESEARCH-096: what the user selects in the rows shown while the search runs again counts, not what was selected when it started.
+#[test]
+fn search_within_external_items_when_another_row_is_selected_meanwhile_should_keep_that_one() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+    shell.run_on("solution-explorer.select-node", "Models");
+    let key = shell.key("customer.json");
+    shell.start(SEARCH_EXTERNAL_ITEMS, &[]);
+
+    // Act
+    let outcome = shell.start("solution-explorer.select-node", &[("node", &key)]);
+
+    // Assert
+    shell.context.run_until_parked();
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shell.selected().as_deref(), Some("customer.json"));
+}
+
+/// Covers SESEARCH-046 and SESEARCH-096: while a new search runs, the rows shown are those of the one before it, and what is selected there is not remembered
+/// for the new one.
+#[test]
+fn back_when_the_search_was_left_before_it_showed_anything_should_select_its_first_match() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+    shell.run_on("solution-explorer.select-node", "CUSTOMERUPPER.txt");
+    shell.start(SEARCH_FOR, &[("text", "customerupper")]);
+    shell.start(SEARCH_FOR, &[("text", "customer")]);
+    shell.run("solution-explorer.home", &[]);
+
+    // Act
+    let outcome = shell.run("solution-explorer.back", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shell.rows(), CUSTOMER_ROWS);
+    assert_eq!(shell.selected().as_deref(), Some("Big Customer Notes.txt"));
+}
+
+/// Covers SESEARCH-098 and SETOOL-020 with no solution open: Home empties the box, and then has nothing to do.
+#[test]
+fn home_when_no_solution_is_open_should_empty_the_box() {
+    // Arrange
+    let shell = SearchShell::new().expect("the shell can be set up");
+    shell.search_for("customer");
+    let text = || shell.search().get("text").cloned();
+    let before = text();
+
+    // Act
+    let outcome = shell.run("solution-explorer.home", &[]);
+
+    // Assert
+    let after = text();
+    let again = shell.run("solution-explorer.home", &[]);
+    assert_eq!((before, after), (Some(json!("customer")), Some(json!(""))));
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(matches!(again, CommandOutcome::Failed { .. }), "{again:?}");
+}
+
+/// Covers SESEARCH-017: an option that is read from the settings file while a search is shown runs it again, as turning it on does.
+#[test]
+fn start_when_the_option_is_on_in_the_settings_file_should_run_the_shown_search_again() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    fs::write(folder.path().join("settings.json"), json!({ SEARCH_EXTERNAL_ITEMS: true }).to_string()).expect("the file can be written");
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+    shell.run_on("solution-explorer.collapse-node", "Models");
+
+    // Act
+    shell.context.update(|app| SettingsRegistry::start(app, Some(folder.path().to_path_buf())));
+
+    // Assert
+    shell.context.run_until_parked();
+    assert_eq!(shell.state().pointer("/search/options/1/isOn"), Some(&json!(true)));
+    assert_eq!(shell.rows(), CUSTOMER_ROWS);
 }

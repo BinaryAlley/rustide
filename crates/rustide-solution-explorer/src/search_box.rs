@@ -28,6 +28,9 @@ const PROGRESS_RUN: Duration = Duration::from_millis(1_500);
 /// The debug selectors of the options, in their order.
 const OPTION_SELECTORS: [&str; SEARCH_OPTION_COMMANDS.len()] = ["solution-explorer-search-option-0", "solution-explorer-search-option-1"];
 
+/// The check mark of an option that is on.
+const CHECK_MARK_ICON: &str = "check-box-check";
+
 impl SolutionExplorer {
     /// Returns the search box with its option list when that is open (SESEARCH-001 to SESEARCH-014).
     pub(crate) fn render_search_box(&self, window: &Window, context: &mut Context<'_, Self>) -> impl IntoElement {
@@ -66,7 +69,7 @@ impl SolutionExplorer {
         let progress_line = self.search.takes_long().then(|| render_progress_line(context));
         div().relative().flex_none().mx(to_pixels(metrics.search_box_inset)).child(search_box).children(progress_line).when(is_open, |area| {
             let backdrop = popup_backdrop(window, |_, _, app| run(CLOSE_SEARCH_OPTIONS, app));
-            area.child(backdrop).child(self.render_option_list(context))
+            area.child(backdrop).child(self.render_option_list(window, context))
         })
     }
 
@@ -153,7 +156,7 @@ impl SolutionExplorer {
     }
 
     /// Returns the open option list, right under the box and over the tree (SESEARCH-011, SESEARCH-012).
-    fn render_option_list(&self, context: &mut Context<'_, Self>) -> AnyElement {
+    fn render_option_list(&self, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let heading = div()
@@ -170,7 +173,7 @@ impl SolutionExplorer {
             .iter()
             .zip(OPTION_SELECTORS)
             .enumerate()
-            .map(|(index, (command, selector))| self.render_option(index, *command, selector, context));
+            .map(|(index, (command, selector))| self.render_option(index, *command, selector, window, context));
         let list = popup_panel(&theme)
             .debug_selector(|| "solution-explorer-search-options".to_owned())
             .occlude()
@@ -187,13 +190,16 @@ impl SolutionExplorer {
     }
 
     /// Returns the option `command` at `index` of the list: its check box and its label, in the not-implemented red while the command is not implemented
-    /// (SESEARCH-072).
-    fn render_option(&self, index: usize, command: CommandId, selector: &'static str, context: &mut Context<'_, Self>) -> AnyElement {
+    /// (SESEARCH-072). The check box has a check mark while the option is on.
+    fn render_option(&self, index: usize, command: CommandId, selector: &'static str, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let theme = ActiveTheme::of(context);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let is_highlighted = self.search.highlighted_option == Some(index);
         let label_color = if CommandDispatcher::is_implemented(context, command) { colors.search_option_text } else { colors.not_implemented_text };
         let (hover_fill, hover_border) = (to_color(colors.check_box_hover_fill), to_color(colors.check_box_hover_border));
+        let check_mark = self
+            .is_search_option_on(command)
+            .then(|| div().debug_selector(move || format!("{selector}-check")).flex_none().child(icon(CHECK_MARK_ICON, window)));
         let check_box = div()
             .w(to_pixels(metrics.check_box_width))
             .h(to_pixels(metrics.check_box_height))
@@ -201,7 +207,11 @@ impl SolutionExplorer {
             .bg(to_color(colors.check_box_fill))
             .border_1()
             .border_color(to_color(colors.check_box_border))
-            .group_hover(selector, move |style| style.bg(hover_fill).border_color(hover_border));
+            .group_hover(selector, move |style| style.bg(hover_fill).border_color(hover_border))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(check_mark);
         div()
             .id(selector)
             .debug_selector(move || selector.to_owned())

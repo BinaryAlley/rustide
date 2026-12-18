@@ -25,6 +25,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 rustide.workspace = true
 rustide-automation.workspace = true
+rustide-platform.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
 serde.workspace = true

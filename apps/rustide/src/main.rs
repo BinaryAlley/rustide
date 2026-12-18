@@ -13,11 +13,13 @@ use std::{env, path::PathBuf};
 use gpui::App;
 use rustide::{assets_folder, main_window_bounds, start_desktop};
 use rustide_automation::AutomationEndpoint;
-use rustide_user_interface::AssetFolderSource;
+use rustide_platform::configuration_folder;
+use rustide_user_interface::{AssetFolderSource, SettingsRegistry};
 
 fn main() {
     let solution_path = env::args_os().nth(1).map(PathBuf::from);
     gpui_platform::application().with_assets(AssetFolderSource::new(assets_folder())).run(move |app: &mut App| {
+        SettingsRegistry::start(app, configuration_folder());
         let bounds = main_window_bounds(app, true);
         match start_desktop(app, solution_path, &AutomationEndpoint::default_file(), bounds) {
             Ok(_) => app.activate(true),

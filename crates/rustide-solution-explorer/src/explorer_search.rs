@@ -8,8 +8,8 @@ use std::{mem, sync::Arc, time::Duration};
 use gpui::{AnyWindowHandle, App, AppContext as _, BackgroundExecutor, Context, Entity, Focusable as _, Pixels, Point, Subscription, Task, Window};
 use rustide_commands::CommandId;
 use rustide_user_interface::{
-    ActiveTheme, BackgroundDrop, CommandDispatcher, TextField, TextFieldEvent, TextFieldStyle, ToolbarButtonBounds, TooltipMemory, drop_in_background,
-    to_color, to_pixels,
+    ActiveTheme, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButtonBounds, TooltipMemory,
+    drop_in_background, to_color, to_pixels,
 };
 use rustide_workspace::{NodeKey, SearchQuery, SearchedTree};
 use serde_json::{Value, json};
@@ -19,6 +19,7 @@ use crate::{
     expansion::Expansion,
     explorer_commands::{SEARCH_WITHIN_EXTERNAL_ITEMS, SEARCH_WITHIN_FILE_CONTENTS},
     explorer_tree::ExplorerTree,
+    search_history::{SearchHistory, SearchHistoryDirection, SearchPlace},
     shown_tree::ShownTree,
     visible_rows::VisibleRows,
 };
@@ -44,7 +45,14 @@ const NO_MATCHES_MESSAGE: &str = "No matching items";
 /// The options in the search box's list, in their order (SESEARCH-012).
 pub(crate) const SEARCH_OPTION_COMMANDS: [CommandId; 2] = [SEARCH_WITHIN_FILE_CONTENTS, SEARCH_WITHIN_EXTERNAL_ITEMS];
 
-/// The search of one Solution Explorer: the search box, the search that runs and the results shown.
+/// Whether "Search within external items" is on (SESEARCH-017).
+pub(crate) const SEARCHES_EXTERNAL_ITEMS: Setting<bool> = Setting {
+    name: "solution-explorer.search-within-external-items",
+    default: false,
+    description: "Whether a search in the Solution Explorer also covers the files that projects use without containing them.",
+};
+
+/// The search of one Solution Explorer: the search box, the search that runs, the results shown and the searches before.
 #[derive(Debug)]
 pub(crate) struct ExplorerSearch {
     /// The text field of the search box.
@@ -67,12 +75,23 @@ pub(crate) struct ExplorerSearch {
     results: Option<ExplorerTree>,
     /// The search that brings the results up to date with the solution, while one runs.
     update: Option<Task<()>>,
+    /// The full trees and searches that Back, Forward and Home move through.
+    history: SearchHistory,
+    /// What a search covers, as the settings said last.
+    scope: SearchScope,
     /// How far the full tree was scrolled when results took its place.
     full_tree_scroll: Point<Pixels>,
     /// What keeps the tooltips of the box away once the user has used it (SESEARCH-010).
     pub(crate) tooltips: Entity<TooltipMemory>,
-    /// The subscriptions to the text field and the tooltips.
-    _subscriptions: [Subscription; 2],
+    /// The subscriptions to the text field, the tooltips and the settings.
+    _subscriptions: [Subscription; 3],
+}
+
+/// What a search covers besides the items of the solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SearchScope {
+    /// Whether it covers the files that projects use without containing them (SESEARCH-071).
+    has_external_items: bool,
 }
 
 /// What starts the search for a changed text (SESEARCH-030).
@@ -94,6 +113,8 @@ struct RunningSearch {
     query: SearchQuery,
     /// Whether the results shown are its own rather than those of the search before it.
     is_shown: bool,
+    /// Whether the results shown until it has its own are those of the same search, which is run again because an option changed.
+    is_repeated: bool,
     /// Whether it has run long enough for the progress line.
     takes_long: bool,
     /// The search itself.
@@ -119,6 +140,7 @@ impl ExplorerSearch {
         });
         let tooltips = context.new(|_| TooltipMemory::new(ToolbarButtonBounds::default()));
         let tooltip_subscription = context.observe(&tooltips, |_, _, tooltip_context| tooltip_context.notify());
+        let settings_subscription = context.observe_global::<SettingsRegistry>(SolutionExplorer::search_settings_changed);
         Self {
             field,
             is_focused: false,
@@ -130,9 +152,11 @@ impl ExplorerSearch {
             running: None,
             results: None,
             update: None,
+            history: SearchHistory::new(),
+            scope: SearchScope::from_settings(context),
             full_tree_scroll: Point::default(),
             tooltips,
-            _subscriptions: [field_subscription, tooltip_subscription],
+            _subscriptions: [field_subscription, tooltip_subscription, settings_subscription],
         }
     }
 
@@ -161,12 +185,37 @@ impl ExplorerSearch {
         self.running.is_some() || self.results.is_some()
     }
 
+    /// Returns the history of the searches.
+    pub(crate) const fn history(&self) -> &SearchHistory {
+        &self.history
+    }
+
+    /// Forgets every search, as closing the solution does (SESEARCH-099).
+    pub(crate) fn forget_history(&mut self) {
+        self.history = SearchHistory::new();
+    }
+
+    /// Remembers which node is selected in the results as that of the current place, unless the results shown are still those of another search.
+    fn remember_selected(&mut self) {
+        let are_current = self.running.as_ref().is_none_or(|running| running.is_shown || running.is_repeated);
+        if let Some(selected) = self.results.as_ref().filter(|_| are_current).and_then(ExplorerTree::selected_key) {
+            self.history.remember_selected(selected);
+        }
+    }
+
     /// Returns what was searched for last, unless it was cleared.
     fn query(&self) -> Option<&SearchQuery> {
         match &self.running {
             Some(running) => Some(&running.query),
             None => self.results.as_ref().and_then(ExplorerTree::searched).map(SearchedTree::query),
         }
+    }
+}
+
+impl SearchScope {
+    /// Returns what a search covers as the user's settings are now.
+    fn from_settings(app: &App) -> Self {
+        Self { has_external_items: SettingsRegistry::get(app, &SEARCHES_EXTERNAL_ITEMS) }
     }
 }
 
@@ -216,8 +265,13 @@ impl SolutionExplorer {
         let query = SearchQuery::parse(self.search_text(context));
         if query.as_ref() != self.search.query() {
             match query {
-                Some(query) => self.start_search(query, context),
-                None => self.show_full_tree(context),
+                // Without a solution nothing is searched, so there is nothing to go back to either.
+                Some(query) if self.full_tree.is_some() => {
+                    self.search.history.record_search(query.clone());
+                    self.run_search(query, false, context);
+                }
+                Some(_) => {}
+                None => self.end_search(context),
             }
         }
         context.notify();
@@ -241,8 +295,77 @@ impl SolutionExplorer {
     pub(crate) fn clear_search(&mut self, context: &mut Context<'_, Self>) {
         self.search.waiting = None;
         self.search.field.update(context, |field, field_context| field.set_text("", field_context));
-        self.show_full_tree(context);
+        self.end_search(context);
         context.notify();
+    }
+
+    /// Goes to the place before or after the current one in the search history (SESEARCH-093).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened: there is no place that way.
+    pub(crate) fn go_in_search_history(&mut self, direction: SearchHistoryDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.search.remember_selected();
+        let place = self.search.history.go(direction).cloned().ok_or_else(|| "The search history has no place to go to that way.".to_owned())?;
+        self.show_place(place, context);
+        Ok(())
+    }
+
+    /// Shows the full tree as a new place after the search shown, or only drops the text in the search box when the full tree is shown already (SESEARCH-094,
+    /// SESEARCH-098).
+    pub(crate) fn go_home(&mut self, context: &mut Context<'_, Self>) {
+        self.search.remember_selected();
+        self.search.history.record_home();
+        self.show_place(SearchPlace::FullTree, context);
+    }
+
+    /// Returns why going home does nothing, when the full tree is shown and the search box is empty (SETOOL-020).
+    pub(crate) fn check_can_go_home(&self, app: &App) -> Result<(), String> {
+        if self.search.history.is_at_search() || !self.search_text(app).is_empty() { Ok(()) } else { Err("The whole solution is shown already.".to_owned()) }
+    }
+
+    /// Shows `place`, which is the current one of the search history. Text that was not searched for yet gives way to the text of the place (SESEARCH-096 to
+    /// SESEARCH-098).
+    fn show_place(&mut self, place: SearchPlace, context: &mut Context<'_, Self>) {
+        self.search.waiting = None;
+        let text = match &place {
+            SearchPlace::FullTree => "",
+            SearchPlace::Search { query, .. } => query.text(),
+        };
+        self.search.field.update(context, |field, field_context| field.set_text(text, field_context));
+        match place {
+            SearchPlace::FullTree => self.show_full_tree(context),
+            SearchPlace::Search { query, .. } => self.run_search(query, false, context),
+        }
+        context.notify();
+    }
+
+    /// Leaves the search, if there is one, for the full tree it was started from, and keeps it ahead in the search history (SESEARCH-095).
+    fn end_search(&mut self, context: &mut Context<'_, Self>) {
+        if self.search.history.is_at_search() {
+            self.search.remember_selected();
+            self.search.history.go(SearchHistoryDirection::Back);
+        }
+        self.show_full_tree(context);
+    }
+
+    /// Runs the shown search again when one of its options was turned on or off (SESEARCH-013). Its results are the same as long as no project has external
+    /// files (SESEARCH-071, SESEARCH-074).
+    fn search_settings_changed(&mut self, context: &mut Context<'_, Self>) {
+        let scope = SearchScope::from_settings(context);
+        if scope == self.search.scope {
+            return;
+        }
+        self.search.scope = scope;
+        if let Some(query) = self.search.query().cloned() {
+            self.run_search(query, true, context);
+        }
+        context.notify();
+    }
+
+    /// Returns whether the search option `command` is on (SESEARCH-017).
+    pub(crate) fn is_search_option_on(&self, command: CommandId) -> bool {
+        command == SEARCH_WITHIN_EXTERNAL_ITEMS && self.search.scope.has_external_items
     }
 
     /// Opens the option list with nothing highlighted, or closes it when it is open.
@@ -318,7 +441,7 @@ impl SolutionExplorer {
             json!({
                 "command": command.as_str(),
                 "label": search_option_label(command, app),
-                "isOn": false,
+                "isOn": self.is_search_option_on(command),
                 "isImplemented": CommandDispatcher::is_implemented(app, command),
             })
         });
@@ -331,6 +454,8 @@ impl SolutionExplorer {
             "options": options,
             "isOptionListOpen": self.search.is_option_list_open,
             "highlightedOption": self.search.highlighted_option,
+            "back": self.search.history.neighbor(SearchHistoryDirection::Back).map(SearchPlace::to_json),
+            "forward": self.search.history.neighbor(SearchHistoryDirection::Forward).map(SearchPlace::to_json),
         })
     }
 
@@ -352,10 +477,12 @@ impl SolutionExplorer {
         self.search.is_focused = focus_handle.is_focused(window);
     }
 
-    /// Starts a search for `query`, stopping the one that runs. What is shown stays until it has found something or has finished (SESEARCH-067).
-    fn start_search(&mut self, query: SearchQuery, context: &mut Context<'_, Self>) {
+    /// Starts a search for `query`, stopping the one that runs. What is shown stays until it has found something or has finished (SESEARCH-067). It
+    /// `is_again` when the same search is shown or running already.
+    fn run_search(&mut self, query: SearchQuery, is_again: bool, context: &mut Context<'_, Self>) {
+        let stopped = self.search.running.take();
+        let is_repeated = is_again && stopped.is_none_or(|running| running.is_shown || running.is_repeated);
         self.search.update = None;
-        self.search.running = None;
         let Some(tree) = self.full_tree.as_ref().map(ExplorerTree::solution_tree) else { return };
         let mut searched = SearchedTree::new(Arc::clone(tree), query.clone());
         let executor = context.background_executor().clone();
@@ -382,12 +509,13 @@ impl SolutionExplorer {
                 tracing::debug!("the Solution Explorer was gone before its search took long");
             }
         });
-        self.search.running = Some(RunningSearch { query, is_shown: false, takes_long: false, _search: search, _delay: slow });
+        self.search.running = Some(RunningSearch { query, is_shown: false, is_repeated, takes_long: false, _search: search, _delay: slow });
     }
 
     /// Shows `rows`, what the running search has found so far, or all of it when it `is_finished`. The first time they replace what was shown, from the top;
     /// then they are added to it.
     fn show_results(&mut self, rows: VisibleRows, is_finished: bool, context: &mut Context<'_, Self>) {
+        self.search.remember_selected();
         let Some(running) = &mut self.search.running else { return };
         let is_first = !mem::replace(&mut running.is_shown, true);
         match &mut self.search.results {
@@ -406,7 +534,7 @@ impl SolutionExplorer {
         }
         if is_finished {
             self.search.running = None;
-            self.select_first_match();
+            self.select_result();
         }
         self.follow_selection(context);
         self.refresh_rows(context);
@@ -420,7 +548,7 @@ impl SolutionExplorer {
         let had_matches = results.rows().row_count() > 0;
         let replaced = results.replace_rows(rows, expansion);
         if !had_matches {
-            self.select_first_match();
+            self.select_result();
         }
         self.follow_selection(context);
         self.refresh_rows(context);
@@ -428,11 +556,13 @@ impl SolutionExplorer {
         self.update_results(context);
     }
 
-    /// Selects the topmost match, unless the user has selected a node of the results already (SESEARCH-046).
-    fn select_first_match(&mut self) {
-        let Some(results) = self.search.results_mut().filter(|results| results.selected().is_none()) else { return };
-        if let Some(first_match) = results.searched().and_then(SearchedTree::first_match) {
-            results.select(first_match);
+    /// Selects the node that was selected when this search was shown before, if the results have it, or else the topmost match (SESEARCH-046, SESEARCH-096).
+    /// What the user has selected in the results already stays.
+    fn select_result(&mut self) {
+        let Some(results) = self.search.results.as_mut().filter(|results| results.selected().is_none()) else { return };
+        let selected_before = self.search.history.selected().and_then(|key| results.find(key));
+        if let Some(node_id) = selected_before.or_else(|| results.searched().and_then(SearchedTree::first_match)) {
+            results.select(node_id);
         }
     }
 

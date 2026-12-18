@@ -4,6 +4,7 @@ mod fake_host_program;
 mod fake_solution_load;
 mod hostile_input;
 mod navigation_history;
+mod settings_file;
 mod solution_file;
 mod solution_file_fixture;
 mod solution_load;

@@ -1,5 +1,6 @@
-//! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`] and
-//! [`rustide_workspace::SearchQuery`]: solution files, host output, places and search texts that no well-behaved tool, editor or user produces.
+//! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
+//! [`rustide_workspace::SearchQuery`] and [`rustide_workspace::SettingsFile`]: solution files, host output, places, search texts and settings files that no
+//! well-behaved tool, editor or user produces.
 
 use std::{
     fmt::Write,
@@ -11,9 +12,10 @@ use std::{
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
-    LanguageHostEvent, NavigationHistory, NavigationPlace, SearchQuery, SearchedTree, SolutionFile, WorkspaceError,
+    LanguageHostEvent, NavigationHistory, NavigationPlace, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, SolutionFile, WorkspaceError,
     fixtures::{FakeLanguageHost, SampleSolutionLoad},
 };
+use serde_json::{Map, Value, json};
 
 #[test]
 fn parse_when_slnx_is_hostile_should_return_an_error_or_a_defined_result_without_panicking() {
@@ -369,4 +371,109 @@ fn advance_when_a_match_is_1000_folders_deep_should_show_every_folder_above_it()
     }
     assert_eq!((depth, searched.match_count()), (1_002, 1), "the project, the folders and the file");
     assert_eq!(searched.first_match(), Some(node_id));
+}
+
+#[test]
+fn read_when_the_settings_file_is_not_an_object_should_keep_it_aside_byte_for_byte() {
+    // Arrange
+    let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("{\"explorer.is-on\": true}".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    let cases: [(&str, Vec<u8>); 12] = [
+        ("an array", b"[true]".to_vec()),
+        ("a number", b"1".to_vec()),
+        ("null", b"null".to_vec()),
+        ("NUL characters", vec![0; 4_096]),
+        ("invalid UTF-8 in a name", b"{\"explorer.\xFF\": true}".to_vec()),
+        ("invalid UTF-8 in a value", b"{\"explorer.name\": \"\xC3\x28\"}".to_vec()),
+        ("cut off inside a character", b"{\"explorer.name\": \"\xE2\x82".to_vec()),
+        ("UTF-16", utf16),
+        ("cut off after a name", b"{\"explorer.is-on\"".to_vec()),
+        ("cut off after a value", b"{\"explorer.is-on\": true".to_vec()),
+        ("two objects", b"{\"explorer.is-on\": true}{\"explorer.is-on\": false}".to_vec()),
+        ("100,000 levels that never end", b"{\"a\":".repeat(100_000)),
+    ];
+
+    for (case, bytes) in cases {
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let file = SettingsFile::new(folder.path());
+        fs::write(file.path(), &bytes).expect("the file can be written");
+
+        // Act
+        let read = file.read();
+
+        // Assert
+        assert!(matches!(read, Err(SettingsFileError::Broken { .. })), "case: {case}: {:?}", read.map(|values| values.len()));
+        assert!(fs::read(folder.path().join("settings.broken.json")).is_ok_and(|kept| kept == bytes), "case: {case}: it is kept as it was");
+        assert!(!file.path().exists(), "case: {case}");
+    }
+}
+
+/// Whether these are understood or kept aside is open, but a setting in them is either read or still in the file that was kept.
+#[test]
+fn read_when_the_settings_file_is_odd_should_read_it_or_keep_it_aside_and_lose_nothing() {
+    // Arrange
+    let deep = format!("{{\"unknown.deep\": {}{}, \"explorer.is-on\": true}}", "[".repeat(1_000), "]".repeat(1_000));
+    let cases = [
+        ("a byte order mark", "\u{feff}{\"explorer.is-on\": true}".to_owned()),
+        ("a name twice", "{\"explorer.is-on\": true, \"explorer.is-on\": true}".to_owned()),
+        ("1,000 levels", deep),
+        ("a comma at the end", "{\"explorer.is-on\": true,}".to_owned()),
+        ("a comment", "{\"explorer.is-on\": true} // mine".to_owned()),
+        ("CR line endings", "{\r\"explorer.is-on\": true\r}\r".to_owned()),
+    ];
+
+    for (case, text) in cases {
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let file = SettingsFile::new(folder.path());
+        fs::write(file.path(), &text).expect("the file can be written");
+
+        // Act
+        let read = file.read();
+
+        // Assert
+        let kept = fs::read_to_string(folder.path().join("settings.broken.json")).ok();
+        match read {
+            Ok(values) => assert_eq!((values.get("explorer.is-on"), kept), (Some(&json!(true)), None), "case: {case}"),
+            Err(SettingsFileError::Broken { .. }) => assert_eq!(kept, Some(text), "case: {case}"),
+            Err(error) => panic!("case: {case}: {error}"),
+        }
+    }
+}
+
+#[test]
+fn write_when_the_settings_file_is_huge_should_change_one_name_and_keep_every_other() {
+    // Arrange
+    const NAME_COUNT: usize = 100_000;
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = SettingsFile::new(folder.path());
+    let mut before: Map<String, Value> = (0..NAME_COUNT).map(|index| (format!("unknown.number-{index}"), json!(index))).collect();
+    before.insert("unknown.text".to_owned(), json!("\u{1f600}\"\\\0".repeat(150_000)));
+    before.insert("n".repeat(1_048_576), json!(null));
+    fs::write(file.path(), Value::Object(before.clone()).to_string()).expect("the file can be written");
+    let changes: Map<String, Value> = [("explorer.is-on".to_owned(), json!(true))].into_iter().collect();
+
+    // Act
+    let written = file.write(&changes);
+
+    // Assert
+    before.extend(changes);
+    assert_eq!(written, Ok(()));
+    assert!(file.read() == Ok(before), "every other name is as it was");
+}
+
+#[test]
+fn write_when_the_settings_file_is_empty_should_start_with_the_changes() {
+    for text in ["", " \r\n\t"] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let file = SettingsFile::new(folder.path());
+        fs::write(file.path(), text).expect("the file can be written");
+        let changes: Map<String, Value> = [("explorer.is-on".to_owned(), json!(true))].into_iter().collect();
+
+        // Act
+        let written = file.write(&changes);
+
+        // Assert
+        assert_eq!(written, Ok(()), "{text:?}");
+        assert_eq!(file.read(), Ok(changes), "{text:?}");
+    }
 }

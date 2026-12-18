@@ -11,6 +11,7 @@ mod main_window;
 mod menu_popup;
 mod navigation_commands;
 mod navigation_service;
+mod settings_registry;
 mod shell_commands;
 mod shell_states;
 mod solution_service;

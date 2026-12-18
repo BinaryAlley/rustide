@@ -91,11 +91,18 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and
   Navigate Forward walk through (`NavigationHistory`, kept by `NavigationService`); it has no size limit.
 - **Place**: one entry of the navigation history (`NavigationPlace`): a position in a document, or a tool window with
-  the item selected in it. Places of a document move with its text as it is edited.
+  the item selected in it. Places of a document move with its text as it is edited. The search history has places of its
+  own.
 - **Jump**: a move that records a place: opening or activating a document or a tool window, or moving the caret 11
   lines or more at once.
 - **Enablement**: whether a registered command can run right now (`CommandEnablement`); a disabled command draws
   disabled and does nothing when its shortcut is pressed.
+- **Run check**: whether an enabled command has something to do right now (`CommandRunCheck`); one that has not draws as
+  usual, does nothing and shows no message, and only its outcome says why, such as Home in the Solution Explorer while
+  the whole solution is shown.
+- **Setting**: something the user chooses and Rustide keeps from one run to the next (`Setting`), registered by the
+  feature it belongs to (`SettingsRegistry`). Only chosen values are in the settings file (`SettingsFile`).
+- **Configuration folder**: the folder of the user's account that holds the settings file (`configuration_folder`).
 - **Command label**: what a command is called right now (`CommandLabel`); menus and tooltips ask for it when they are
   drawn, because some commands are named after what they apply to, such as "Save Customer.cs".
 - **Tool window in use**: the tool window the user works in, the one that last took the keyboard focus, or none while
@@ -112,5 +119,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Match**: a node whose text a search query finds. The parts of its text that the query found are highlighted.
 - **Searched tree**: the matches of a search query with the parents that lead to them (`SearchedTree`). It is found in
   steps, so that it can be shown while the search still runs.
+- **Search history**: the full trees and searches that Back, Forward and Home of the Solution Explorer's toolbar move
+  through (`SearchHistory`). Each is a place (`SearchPlace`); it is separate from the navigation history.
 - **Expansion**: which nodes of a tree are expanded (`Expansion`); the full tree and the results of a search each have
   their own.

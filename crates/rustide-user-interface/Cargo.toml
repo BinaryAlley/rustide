@@ -10,18 +10,20 @@ autotests = false
 
 [dependencies]
 anyhow.workspace = true
+async-channel.workspace = true
+futures-channel.workspace = true
 gpui.workspace = true
 rustide-commands.workspace = true
 rustide-platform.workspace = true
 rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-workspace.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-async-channel.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-host-protocol.workspace = true
 rustide-workspace = { workspace = true, features = ["fixtures"] }

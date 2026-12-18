@@ -2,6 +2,7 @@
 
 mod explorer_search;
 mod search_box;
+mod search_history;
 mod search_shell;
 mod solution_explorer;
 mod state_parts;

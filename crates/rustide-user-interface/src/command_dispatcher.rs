@@ -14,6 +14,9 @@ pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), S
 /// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
 pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
 
+/// Says whether a command has something to do right now, and if it does not, why. It is asked when the command is run.
+pub type CommandRunCheck = Rc<dyn Fn(&App) -> Result<(), String>>;
+
 /// Returns a command's label as it is now, such as "Save Customer.cs" while that document is the active one.
 pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 
@@ -34,6 +37,10 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 /// disabled glyph and ignore the pointer. Running a disabled command, from a key or a mouse button, does nothing and
 /// shows no message; only the outcome, which automation returns, says that it did not run (AGENTS.md rule 30).
 ///
+/// A command that is always enabled may have nothing to do all the same, such as Home while Solution Explorer shows the whole solution (SETOOL-020). A feature
+/// gives it a check with [`CommandDispatcher::set_run_check`]. Its controls are drawn as usual. Running it when the check says no ends as for a disabled
+/// command, without a message, and the outcome has the check's reason.
+///
 /// And it is the one place that says what a command is called. A command whose label names what it applies to, such as
 /// Save Selected Items (FILECMD-025), gets a computed label with [`CommandDispatcher::set_label`]. Every menu row and
 /// tooltip that names the command asks [`CommandDispatcher::label`] when it is drawn.
@@ -45,6 +52,8 @@ pub struct CommandDispatcher {
     handlers: HashMap<CommandId, CommandHandler>,
     /// The enablement of each command that can only run in some states.
     enablements: HashMap<CommandId, CommandEnablement>,
+    /// The check of each command that can be enabled and have nothing to do.
+    run_checks: HashMap<CommandId, CommandRunCheck>,
     /// The label of each command whose label is computed when it is drawn.
     labels: HashMap<CommandId, CommandLabel>,
 }
@@ -56,6 +65,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("registry", &self.registry)
             .field("handler_count", &self.handlers.len())
             .field("enablement_count", &self.enablements.len())
+            .field("run_check_count", &self.run_checks.len())
             .field("label_count", &self.labels.len())
             .finish()
     }
@@ -89,6 +99,12 @@ impl CommandDispatcher {
     pub fn is_enabled(app: &App, id: CommandId) -> bool {
         let enablement = app.try_global::<Self>().and_then(|dispatcher| dispatcher.enablements.get(&id).map(Rc::clone));
         enablement.is_none_or(|enablement| enablement(app))
+    }
+
+    /// Makes the command `id` do nothing, silently, whenever `check` says that it has nothing to do; it replaces an earlier check of the same command. Unlike
+    /// an enablement it does not change how the command's controls are drawn.
+    pub fn set_run_check(app: &mut App, id: CommandId, check: CommandRunCheck) {
+        app.default_global::<Self>().run_checks.insert(id, check);
     }
 
     /// Makes `label` say what the command `id` is called, instead of the label it was registered with; it replaces an
@@ -135,29 +151,40 @@ impl CommandDispatcher {
     }
 
     /// Runs the command `id` with `arguments`. A command that is not implemented, has no handler, or cannot run shows
-    /// a status bar message saying so, and the outcome says the same. A command that is disabled right now does
-    /// nothing and shows no message; only its outcome says it did not run.
+    /// a status bar message saying so, and the outcome says the same. A command that is disabled right now, or whose
+    /// check says that it has nothing to do, does nothing and shows no message; only its outcome says it did not run.
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
         let Some(command) = Self::command(app, id) else {
             tracing::warn!(%id, "a command that is not registered was run");
             return CommandOutcome::Unknown;
         };
         let handler = app.try_global::<Self>().and_then(|dispatcher| dispatcher.handlers.get(&id).map(Rc::clone));
-        let outcome = match handler {
-            Some(_) if command.availability == CommandAvailability::Available && !Self::is_enabled(app, id) => {
-                return CommandOutcome::Failed { message: not_enabled_message(command.label) };
+        let outcome = match handler.filter(|_| command.availability == CommandAvailability::Available) {
+            Some(handler) => {
+                if let Err(message) = Self::check_can_run(app, &command) {
+                    return CommandOutcome::Failed { message };
+                }
+                match command.check_arguments(arguments) {
+                    Ok(()) => handler(arguments, app).map_or_else(|message| CommandOutcome::Failed { message }, |()| CommandOutcome::Completed),
+                    Err(error) => CommandOutcome::Failed { message: error.to_string() },
+                }
             }
-            Some(handler) if command.availability == CommandAvailability::Available => match command.check_arguments(arguments) {
-                Ok(()) => handler(arguments, app).map_or_else(|message| CommandOutcome::Failed { message }, |()| CommandOutcome::Completed),
-                Err(error) => CommandOutcome::Failed { message: error.to_string() },
-            },
-            Some(_) | None => CommandOutcome::NotImplemented { message: not_available_message(command.label) },
+            None => CommandOutcome::NotImplemented { message: not_available_message(command.label) },
         };
         match &outcome {
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => StatusMessage::set(app, message.clone()),
             CommandOutcome::Completed | CommandOutcome::Unknown => {}
         }
         outcome
+    }
+
+    /// Returns why running `command` does nothing right now, if it does not: it is disabled, or it has nothing to do.
+    fn check_can_run(app: &App, command: &Command) -> Result<(), String> {
+        if !Self::is_enabled(app, command.id) {
+            return Err(not_enabled_message(command.label));
+        }
+        let check = app.try_global::<Self>().and_then(|dispatcher| dispatcher.run_checks.get(&command.id).map(Rc::clone));
+        check.map_or(Ok(()), |check| check(app))
     }
 }
 

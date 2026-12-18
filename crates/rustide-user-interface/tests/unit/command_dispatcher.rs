@@ -374,6 +374,42 @@ fn run_when_the_command_is_disabled_should_fail_without_calling_its_handler_or_s
     assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY, "no message anywhere, not in the status bar either");
 }
 
+/// Covers SETOOL-020: a command that has nothing to do is enabled, fails with the reason and shows no message. It runs again as soon as there is something to
+/// do.
+#[test]
+fn run_when_the_run_check_says_no_should_fail_silently_with_its_reason_and_stay_enabled() {
+    // Arrange
+    let context = TestAppContext::single();
+    let calls = Rc::new(Cell::new(0));
+    let handler_calls = Rc::clone(&calls);
+    let handler: CommandHandler = Rc::new(move |_, _| {
+        handler_calls.set(handler_calls.get() + 1);
+        Ok(())
+    });
+    let id = CommandId::new("test.home");
+    let has_work = Rc::new(Cell::new(false));
+    let checked_work = Rc::clone(&has_work);
+    context.update(|app| {
+        StatusMessage::set(app, StatusMessage::READY);
+        CommandDispatcher::register(app, Command::new(id, "Home"), Some(handler)).expect("the id is new");
+        CommandDispatcher::set_run_check(app, id, Rc::new(move |_| if checked_work.get() { Ok(()) } else { Err("at home already".to_owned()) }));
+    });
+    let run = || context.update(|app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+    // Act
+    let refused = run();
+
+    // Assert
+    let calls_when_refused = calls.get();
+    let is_enabled = context.read(|app| CommandDispatcher::is_enabled(app, id));
+    has_work.set(true);
+    let completed = run();
+    assert_eq!((refused, calls_when_refused), (CommandOutcome::Failed { message: "at home already".to_owned() }, 0));
+    assert!(is_enabled, "its controls are drawn as usual");
+    assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY);
+    assert_eq!((completed, calls.get()), (CommandOutcome::Completed, 1));
+}
+
 /// Covers FILECMD-025: a command's label is the one it was registered with, unless a label computed when it is drawn was
 /// set for it.
 #[test]

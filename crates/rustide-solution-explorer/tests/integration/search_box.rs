@@ -39,6 +39,9 @@ const OPTION_HEADING: &str = "solution-explorer-search-options-heading";
 /// The debug selectors of the two options.
 const OPTIONS: [&str; 2] = ["solution-explorer-search-option-0", "solution-explorer-search-option-1"];
 
+/// The debug selector of the tick in the check box of the second option while it is on. The first option cannot be turned on yet.
+const EXTERNAL_ITEMS_TICK: &str = "solution-explorer-search-option-1-check";
+
 /// The debug selector of the text shown when nothing matches.
 const MESSAGE: &str = "solution-explorer-search-message";
 
@@ -823,16 +826,19 @@ fn triangle_when_clicked_should_open_the_option_list_under_the_box_without_movin
     assert_eq!((field(&shell, "isOptionListOpen"), field(&shell, "highlightedOption")), (json!(true), Value::Null));
 }
 
-/// Covers SESEARCH-013, SESEARCH-014, SESEARCH-072 and THEMEDARK-119: choosing an option reports that it is not implemented and leaves the list open.
+/// Covers SESEARCH-013, SESEARCH-014, SESEARCH-071, SESEARCH-072 and THEMEDARK-119: choosing an option leaves the list open. The first reports that it is not
+/// implemented, the second is turned on.
 #[test]
-fn option_when_clicked_should_stay_highlighted_and_report_that_it_is_not_implemented() {
+fn option_when_clicked_should_stay_highlighted_and_turn_on_or_report_that_it_is_not_implemented() {
     for (index, label) in ["Search within file contents", "Search within external items"].into_iter().enumerate() {
         // Arrange
         let colors = Theme::dark().colors;
         let (shell, mut window) = open_shell().expect("the shell can be set up");
         search_by_typing(&mut window, "customer");
+        let every_row = shell.rows();
         shell.run_on("solution-explorer.collapse-node", "Models");
-        let rows = shell.rows();
+        let collapsed_rows = shell.rows();
+        let status = shell.status();
         click(&mut window, TRIANGLE);
 
         // Act
@@ -842,39 +848,93 @@ fn option_when_clicked_should_stay_highlighted_and_report_that_it_is_not_impleme
         wait(&window, PAUSE * 2);
 
         // Assert
-        assert!(shell.status().contains(label), "{label}: {}", shell.status());
+        let is_external_items = index == 1;
+        let is_on = shell.search().pointer(&format!("/options/{index}/isOn")).cloned();
         assert_eq!((field(&shell, "isOptionListOpen"), field(&shell, "highlightedOption")), (json!(true), json!(index)), "{label}");
         assert_eq!(look_of(&mut window, OPTIONS[index]), look(colors.highlight_fill, colors.highlight_border), "{label}");
         assert_ne!(look_of(&mut window, OPTIONS[1 - index]).fill, Some(to_color(colors.highlight_fill)), "{label}: the other one is not highlighted");
-        assert_eq!(shell.rows(), rows, "{label}: nothing is searched again");
-        let is_on = shell.search().get("options").and_then(|options| options.get(index)).and_then(|option| option.get("isOn").cloned());
-        assert_eq!(is_on, Some(json!(false)), "{label}");
+        assert_eq!(is_on, Some(json!(is_external_items)), "{label}");
+        assert_eq!(shell.rows(), if is_external_items { every_row } else { collapsed_rows }, "{label}: only an option that changed searches again");
+        assert_eq!(shell.status().contains(label), !is_external_items, "{label}: {}", shell.status());
+        assert_eq!(shell.status() == status, is_external_items, "{label}: {}", shell.status());
     }
 }
 
-/// Covers SESEARCH-015.
+/// Covers SESEARCH-013, SESEARCH-071 and the check mark of the icons: the check box shows the tick exactly while the option is on, and a click anywhere on the
+/// row changes it.
+#[test]
+fn external_items_option_when_clicked_again_and_again_should_show_its_tick_only_while_it_is_on() {
+    // Arrange
+    let (shell, mut window) = open_shell().expect("the shell can be set up");
+    click(&mut window, TRIANGLE);
+    let row = bounds_of(&mut window, OPTIONS[1]);
+    let drawn_at_first = window.debug_bounds(EXTERNAL_ITEMS_TICK).is_some();
+    let cases = [("the check box", px(12.0), true), ("the label", px(60.0), false), ("the end of the row", row.size.width - px(6.0), true)];
+
+    for (case, distance, is_on) in cases {
+        // Act
+        window.simulate_click(point(row.left() + distance, row.center().y), Modifiers::none());
+        window.run_until_parked();
+
+        // Assert
+        let tick = window.debug_bounds(EXTERNAL_ITEMS_TICK);
+        assert_eq!(shell.search().pointer("/options/1/isOn"), Some(&json!(is_on)), "case: {case}");
+        assert_eq!(tick.is_some(), is_on, "case: {case}");
+        assert!(tick.is_none_or(|drawn| row.contains(&drawn.center()) && drawn.center().x < row.left() + px(25.0)), "case: {case}: it is left of the label");
+        assert_eq!(field(&shell, "isOptionListOpen"), json!(true), "case: {case}");
+    }
+    assert!(!drawn_at_first, "the option is off until the user turns it on");
+}
+
+/// Covers SESEARCH-013 and SESEARCH-030: the shown search runs again with its own text, not with the one that waits in the box, which goes on waiting.
+#[test]
+fn external_items_option_when_other_text_waits_should_run_the_shown_search_again() {
+    // Arrange
+    let (shell, mut window) = open_shell().expect("the shell can be set up");
+    search_by_typing(&mut window, "customer");
+    let every_row = shell.rows();
+    shell.run_on("solution-explorer.collapse-node", "Models");
+    window.simulate_keystrokes("ctrl-a");
+    window.simulate_input("hel");
+    click(&mut window, TRIANGLE);
+
+    // Act
+    click(&mut window, OPTIONS[1]);
+
+    // Assert
+    assert_eq!(shell.rows(), every_row);
+    assert_eq!((field(&shell, "text"), progress(&shell)), (json!("hel"), (json!("waitingForEnter"), json!("customer"))));
+    assert_eq!(shell.search().pointer("/options/1/isOn"), Some(&json!(true)));
+}
+
+/// Covers SESEARCH-015 and SESEARCH-071.
 #[test]
 fn option_list_when_used_with_the_keyboard_should_move_the_highlight_and_choose_the_highlighted_option() {
     // Arrange
     let (shell, mut window) = open_shell().expect("the shell can be set up");
+    let file_contents = "Search within file contents";
     window.simulate_keystrokes("ctrl-;");
     let steps = [
-        ("opening", "alt-down", Value::Null, ""),
-        ("down", "down", json!(0), ""),
-        ("down again", "down", json!(1), ""),
-        ("choosing with Space", "space", json!(1), "Search within external items"),
-        ("up", "up", json!(0), "Search within external items"),
-        ("choosing with Enter", "enter", json!(0), "Search within file contents"),
+        ("opening", "alt-down", Value::Null, false, false),
+        ("down", "down", json!(0), false, false),
+        ("down again", "down", json!(1), false, false),
+        ("turning on with Space", "space", json!(1), true, false),
+        ("turning off with Enter", "enter", json!(1), false, false),
+        ("turning on with Enter", "enter", json!(1), true, false),
+        ("up", "up", json!(0), true, false),
+        ("choosing with Enter", "enter", json!(0), true, true),
     ];
 
-    for (case, keys, highlighted, reported) in steps {
+    for (case, keys, highlighted, is_on, is_reported) in steps {
         // Act
         window.simulate_keystrokes(keys);
 
         // Assert
         assert_eq!(field(&shell, "isOptionListOpen"), json!(true), "case: {case}");
         assert_eq!(field(&shell, "highlightedOption"), highlighted, "case: {case}");
-        assert!(shell.status().contains(reported), "case: {case}: {}", shell.status());
+        assert_eq!(shell.search().pointer("/options/1/isOn"), Some(&json!(is_on)), "case: {case}");
+        assert_eq!(shell.search().pointer("/options/0/isOn"), Some(&json!(false)), "case: {case}");
+        assert_eq!(shell.status().contains(file_contents), is_reported, "case: {case}: {}", shell.status());
         assert_eq!(field(&shell, "text"), json!(""), "case: {case}: the keys are not typed");
         assert_eq!(shell.focus(&mut window), Focus::SearchBox, "case: {case}");
     }

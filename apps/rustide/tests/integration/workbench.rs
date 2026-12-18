@@ -9,11 +9,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_testkit::Override;
-use rustide_user_interface::{LanguageHost, SolutionService, StateRegistry, StatusMessage};
+use rustide_user_interface::{LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SolutionFileFixture, SolutionFileOverrides},
@@ -784,6 +784,101 @@ fn simulate_keystrokes_when_ctrl_s_is_pressed_in_the_search_box_should_write_the
     assert_eq!((is_written(&files.guide), has_unsaved_changes(&context, &files.guide)), (true, Some(false)));
     assert_eq!((is_written(&files.readme), has_unsaved_changes(&context, &files.readme)), (false, Some(true)));
     assert_eq!(search_state(&context, "text"), serde_json::json!("guide"));
+}
+
+/// Covers SETOOL-018, SESEARCH-094 and SESEARCH-096 in the main window: Home and Back are clicked while the user types in the editor, which keeps the focus.
+#[test]
+fn simulate_click_when_home_and_back_are_clicked_from_the_editor_should_change_the_tree_and_leave_the_focus_in_the_editor() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (workbench, files) = open_saving_solution(&context).expect("the solution opens");
+    let mut window = open_window(&context, &workbench).expect("the main window opens");
+    window.simulate_keystrokes("ctrl-;");
+    window.simulate_input("guide");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    let places_before = read_state(&context, "shell.navigation-history");
+    let mut click_button = |selector: &'static str| {
+        let button = window.debug_bounds(selector).expect("the button is drawn");
+        window.simulate_click(button.center(), Modifiers::none());
+        window.run_until_parked();
+    };
+
+    // Act
+    click_button("solution-explorer.home-button");
+    let at_home = (search_state(&context, "text"), search_state(&context, "resultsFor"));
+    click_button("solution-explorer.back-button");
+
+    // Assert
+    let after_back = (search_state(&context, "text"), search_state(&context, "resultsFor"));
+    let places_after = read_state(&context, "shell.navigation-history");
+    window.simulate_input("x");
+    assert_eq!(at_home, (serde_json::json!(""), serde_json::Value::Null));
+    assert_eq!(after_back, (serde_json::json!("guide"), serde_json::json!("guide")));
+    assert_eq!(places_after, places_before, "nothing is recorded in the navigation history");
+    assert_eq!(has_unsaved_changes(&context, &files.guide), Some(true), "the letter was typed in the editor");
+    assert_eq!(search_state(&context, "text"), serde_json::json!("guide"), "and not in the search box");
+}
+
+/// Covers SESEARCH-095 and SESEARCH-055: a search that Navigate Backward clears is ahead in the search history, and Forward shows it without moving through
+/// the navigation history.
+#[test]
+fn answer_request_when_navigating_back_cleared_the_search_should_let_forward_show_it_again() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_workbench, _files) = open_saving_solution(&context).expect("the solution opens");
+    click_explorer_row(&context, "guide.md");
+    run_command(&context, "solution-explorer.open", &[]);
+    run_command(&context, "solution-explorer.search-for", &[("text", "notes")]);
+    run_command(&context, "view.navigate-backward", &[]);
+    let cleared = ["resultsFor", "back", "forward"].map(|field| search_state(&context, field));
+    let places_before = read_state(&context, "shell.navigation-history");
+
+    // Act
+    let response = run_command(&context, "solution-explorer.forward", &[]);
+
+    // Assert
+    let notes = serde_json::json!({ "kind": "search", "text": "notes" });
+    assert_eq!(cleared, [serde_json::Value::Null, serde_json::Value::Null, notes]);
+    assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "response: {response:?}");
+    assert_eq!(search_state(&context, "resultsFor"), serde_json::json!("notes"));
+    assert_eq!(search_state(&context, "back"), serde_json::json!({ "kind": "fullTree" }));
+    assert_eq!(read_state(&context, "shell.navigation-history"), places_before);
+}
+
+/// Covers SESEARCH-017 and ADR 0004 in the application: an option turned on right before Rustide exits is on when it starts again.
+#[test]
+fn create_when_the_settings_were_started_should_remember_the_search_option_from_one_run_to_the_next() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let settings_folder = folder.path().join("Rustide");
+    let start = || {
+        let context = TestAppContext::single();
+        let created = context.update(|app| {
+            SettingsRegistry::start(app, Some(settings_folder.clone()));
+            Workbench::create(app, host_that_cannot_start()).map(|_| ())
+        });
+        context.run_until_parked();
+        (context, created)
+    };
+    let is_on = |context: &TestAppContext| search_state(context, "options/1/isOn");
+    let (first, first_created) = start();
+    let at_first = is_on(&first);
+    let response = run_command(&first, "solution-explorer.search-within-external-items", &[]);
+    first.executor().set_block_on_ticks(10_000..=10_000);
+    first.quit();
+
+    // Act
+    let (second, second_created) = start();
+
+    // Assert
+    let names: Vec<&str> = second.read(SettingsRegistry::settings).into_iter().map(|(name, _)| name).collect();
+    assert!(first_created.is_ok() && second_created.is_ok(), "{first_created:?}, {second_created:?}");
+    assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "response: {response:?}");
+    assert_eq!((at_first, is_on(&second)), (serde_json::json!(false), serde_json::json!(true)));
+    assert!(names.contains(&"solution-explorer.search-within-external-items"), "names: {names:?}");
 }
 
 /// Covers SESEARCH-055 and NAVHIST-024: going back to an item that the results do not show clears the search first, and to one that they show does not.

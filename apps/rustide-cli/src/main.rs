@@ -11,6 +11,8 @@ use std::{
 use gpui::App;
 use rustide_automation::AutomationEndpoint;
 use rustide_cli::{CliArguments, USAGE, serve_attached_mcp, start_headless_mcp};
+use rustide_platform::configuration_folder;
+use rustide_user_interface::SettingsRegistry;
 
 fn main() -> ExitCode {
     let arguments = match CliArguments::parse(env::args_os().skip(1)) {
@@ -24,6 +26,7 @@ fn main() -> ExitCode {
         };
     }
     gpui_platform::headless().run(move |app: &mut App| {
+        SettingsRegistry::start(app, configuration_folder());
         if let Err(message) = start_headless_mcp(app, arguments, BufReader::new(io::stdin()), io::stdout()) {
             let _code = fail(&message);
             app.quit();

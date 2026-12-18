@@ -8,6 +8,7 @@ mod explorer_tree;
 mod node_icon;
 mod open_children;
 mod search_box;
+mod search_history;
 mod selection_saving;
 mod shown_tree;
 mod solution_explorer;

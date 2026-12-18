@@ -1,6 +1,6 @@
 //! Unit tests for the Solution Explorer's commands.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use rustide_commands::CommandAvailability;
 
@@ -29,9 +29,10 @@ fn command_id_when_suffix_is_known_should_return_its_identifier_and_otherwise_un
     assert_eq!(unknown.as_str(), "solution-explorer.unknown");
 }
 
-/// Covers SESEARCH-070 to SESEARCH-073 and SESEARCH-080: searching works, and its two options say that they do not yet.
+/// Covers SESEARCH-070 to SESEARCH-073, SESEARCH-080 and SETOOL-020: searching works, with its history and one of its options; the other says that it does not
+/// yet.
 #[test]
-fn explorer_commands_when_called_should_leave_only_the_two_search_options_not_implemented_among_the_search_commands() {
+fn explorer_commands_when_called_should_leave_only_file_contents_not_implemented_among_the_search_commands() {
     // Arrange
     let cases = [
         ("solution-explorer.search", true),
@@ -40,7 +41,10 @@ fn explorer_commands_when_called_should_leave_only_the_two_search_options_not_im
         ("solution-explorer.search-options", true),
         ("solution-explorer.close-search-options", true),
         ("solution-explorer.search-within-file-contents", false),
-        ("solution-explorer.search-within-external-items", false),
+        ("solution-explorer.search-within-external-items", true),
+        ("solution-explorer.back", true),
+        ("solution-explorer.forward", true),
+        ("solution-explorer.home", true),
     ];
     let commands = explorer_commands();
 
@@ -50,5 +54,23 @@ fn explorer_commands_when_called_should_leave_only_the_two_search_options_not_im
 
         // Assert
         assert_eq!(availability, Some(expected), "{id}");
+    }
+}
+
+/// Covers the icons of Back, Forward and Home (specs/solution-explorer/toolbar.md): the first two are those of the navigation history.
+#[test]
+fn explorer_commands_when_called_should_give_back_forward_and_home_icons_we_drew() {
+    // Arrange
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+    let cases = [("solution-explorer.back", "navigate-backward"), ("solution-explorer.forward", "navigate-forward"), ("solution-explorer.home", "home")];
+    let commands = explorer_commands();
+
+    for (id, expected) in cases {
+        // Act
+        let icon = commands.iter().find(|command| command.id.as_str() == id).and_then(|command| command.icon);
+
+        // Assert
+        assert_eq!(icon, Some(expected), "{id}");
+        assert!(sources.join(format!("{expected}.pcraft")).is_file(), "{id}: {expected} was drawn");
     }
 }

@@ -210,6 +210,58 @@ fn serve_mcp_when_an_agent_searches_the_solution_explorer_should_let_it_read_ope
     assert_eq!(texts(&full_tree).len() + 2, texts(&cleared).len(), "only docs was expanded, to show the selected file: {cleared}");
 }
 
+/// Covers SETOOL-020, SESEARCH-071, SESEARCH-080 and SESEARCH-081 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_goes_back_forward_and_home_should_let_it_read_where_it_can_go() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let folders = vec![("docs".to_owned(), ["Customer Notes.txt", "readme.md"].map(str::to_owned).to_vec())];
+    let solution_file = solution_fixture.create_with(SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() });
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let call = |name: &str, arguments: &Value| {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let messages = [initialize, initialized, tool_call(2, name, arguments)];
+        let result = tool_result(mcp_session(&context, &client, vec![solution_file.folder().to_path_buf()], &messages).get(1));
+        context.run_until_parked();
+        result
+    };
+    call("command_file_open-project-solution", &json!({ "path": solution_file.path().display().to_string() }));
+    wait_until_loaded(&context, &workbench);
+    let (full_tree, customer) = (json!({ "kind": "fullTree" }), json!({ "kind": "search", "text": "customer" }));
+    let steps = [
+        ("command_solution-explorer_back", json!({}), false, None, (Value::Null, Value::Null)),
+        ("command_solution-explorer_home", json!({}), false, None, (Value::Null, Value::Null)),
+        ("command_solution-explorer_search-for", json!({ "text": "customer" }), true, Some("customer"), (full_tree.clone(), Value::Null)),
+        ("command_solution-explorer_search-within-external-items", json!({}), true, Some("customer"), (full_tree.clone(), Value::Null)),
+        ("command_solution-explorer_forward", json!({}), false, Some("customer"), (full_tree.clone(), Value::Null)),
+        ("command_solution-explorer_home", json!({}), true, None, (customer.clone(), Value::Null)),
+        ("command_solution-explorer_back", json!({}), true, Some("customer"), (full_tree.clone(), full_tree.clone())),
+        ("command_solution-explorer_back", json!({}), true, None, (Value::Null, customer)),
+        ("command_solution-explorer_forward", json!({}), true, Some("customer"), (full_tree.clone(), full_tree)),
+    ];
+
+    for (step, (tool, arguments, has_run, results_for, places)) in steps.into_iter().enumerate() {
+        // Act
+        let (result, is_error) = call(tool, &arguments);
+
+        // Assert
+        let (tree, _) = call("state_solution-explorer_tree", &json!({}));
+        let is_enabled = |command: &str| entry_of(tree.get("toolbar").unwrap_or(&Value::Null), command).get("isEnabled").cloned();
+        assert_eq!(is_error, !has_run, "step {step}, {tool}: {result}");
+        assert_eq!(tree.pointer("/search/resultsFor"), Some(&json!(results_for)), "step {step}, {tool}: {tree}");
+        assert_eq!((tree.pointer("/search/back"), tree.pointer("/search/forward")), (Some(&places.0), Some(&places.1)), "step {step}, {tool}: {tree}");
+        assert_eq!(is_enabled("solution-explorer.back"), (step >= 2).then(|| json!(!places.0.is_null())), "step {step}, {tool}: {tree}");
+        assert_eq!(is_enabled("solution-explorer.forward"), (step >= 2).then(|| json!(!places.1.is_null())), "step {step}, {tool}: {tree}");
+        assert_eq!(is_enabled("solution-explorer.home"), (step >= 2).then(|| json!(true)), "step {step}, {tool}: {tree}");
+        assert_eq!(tree.pointer("/search/options/1/isOn"), Some(&json!(step >= 3)), "step {step}, {tool}: {tree}");
+    }
+}
+
 /// Returns the state of the document at `path` in the documents state `documents`.
 fn document_state<'state>(documents: &'state Value, path: &str) -> Option<&'state Value> {
     documents.get("documents")?.as_array()?.iter().find(|document| document.get("path") == Some(&json!(path)))?.get("state")

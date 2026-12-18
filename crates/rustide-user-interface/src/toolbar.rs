@@ -4,7 +4,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, Stateful,
+    AnyElement, App, Bounds, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
@@ -52,6 +52,8 @@ pub struct ToolbarButton {
     bounds: Option<ToolbarButtonBounds>,
     /// Whether the button is drawn in its checked state.
     is_checked: bool,
+    /// What is told of a press on the button.
+    press_reach: PressReach,
 }
 
 impl ToolbarButton {
@@ -68,6 +70,7 @@ impl ToolbarButton {
             is_row_height: false,
             bounds: None,
             is_checked: false,
+            press_reach: PressReach::Surroundings,
         }
     }
 
@@ -125,6 +128,14 @@ impl ToolbarButton {
     #[must_use]
     pub const fn checked(mut self, is_checked: bool) -> Self {
         self.is_checked = is_checked;
+        self
+    }
+
+    /// Returns the button leaving the user where they work when it is clicked: the press does not reach the tool window the button is in, so it neither takes
+    /// the focus nor is recorded in the navigation history (SETOOL-018). The button itself works as usual.
+    #[must_use]
+    pub const fn keeping_focus(mut self) -> Self {
+        self.press_reach = PressReach::Button;
         self
     }
 
@@ -245,6 +256,9 @@ impl RenderOnce for ToolbarButton {
         if let Some(drop_down_command) = self.drop_down_command() {
             button = button.child(self.render_drop_down_part(drop_down_command, &group, &theme, window, app));
         }
+        if self.press_reach == PressReach::Button {
+            button = button.on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation());
+        }
         if self.is_drop_down_open {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();
         } else {
@@ -272,6 +286,15 @@ enum DropDown {
     Arrow,
     /// A drop-down part after a divider, running this command (MAINWIN-040).
     Split(CommandId),
+}
+
+/// How far a press on a toolbar button goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PressReach {
+    /// The button and everything it is in, as the tool window that takes the focus then.
+    Surroundings,
+    /// The button alone.
+    Button,
 }
 
 /// One entry of a toolbar, in the order the toolbar draws it.
