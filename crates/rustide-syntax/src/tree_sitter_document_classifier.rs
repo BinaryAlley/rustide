@@ -22,6 +22,11 @@ pub(crate) struct TreeSitterDocumentClassifier {
     extension_start: Option<ByteOffset>,
 }
 
+/// The largest text, in bytes, that is parsed again from scratch when its incrementally parsed tree has a syntax error:
+/// about 6,000 lines of code, which parse in a few tens of milliseconds. Larger texts keep the incremental tree, whose
+/// error recovery may differ from a fresh parse's.
+const FRESH_PARSE_LIMIT: usize = 256 * 1024;
+
 impl TreeSitterDocumentClassifier {
     /// Creates a document classifier that has parsed nothing yet.
     pub(crate) fn new(grammar: Arc<ClassifierGrammar>) -> Self {
@@ -45,6 +50,13 @@ impl TreeSitterDocumentClassifier {
     fn reparse(&mut self, previous_text: &TextSnapshot, mut old_tree: Tree, snapshot: &TextSnapshot, change: TextChange) -> Option<(Tree, Range<ByteOffset>)> {
         old_tree.edit(&input_edit(previous_text, snapshot, change));
         let tree = self.parse(snapshot, Some(&old_tree))?;
+        // Where the text does not parse, a tree reused from before can recover from the error differently than a
+        // fresh parse, so the colors would depend on the edits that led to the text. A text small enough to parse
+        // again quickly is, so it is colored the same however it was typed.
+        if tree.root_node().has_error() && snapshot.length().get() <= FRESH_PARSE_LIMIT {
+            let fresh = self.parse(snapshot, None)?;
+            return Some((fresh, ByteOffset::default()..snapshot.length()));
+        }
         // The trees' changed ranges miss a token that grew or shrank (an opened block comment now runs to the next
         // `*/`), so the reach of every token on the edited lines, before and after, is added.
         let edited = whole_lines(snapshot, change.start..change.new_end);

@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 741c8d2ce90ea385eb3793e4ccf7e2766f0b659fb211de08be2bf9f3acd165d9 # shrinks to edits = [(0, 0, "x")]
 cc 1fbe9248391b840db4d7d38f247b021200e13e02d86476f64b6ff4d63aedb292 # shrinks to edits = [(482, 0, "/*")]
+cc 97932d66b517ff8eaaf1fdc5aa0d5e091065b151434c8ce2bf79283aafdf02e4 # shrinks to edits = [(435, 4, "\n"), (987, 3, "}"), (3901, 4, ""), (374, 0, " ")]

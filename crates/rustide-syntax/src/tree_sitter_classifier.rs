@@ -8,7 +8,9 @@ use tree_sitter_language::LanguageFn;
 use crate::{Classification, Classifier, DocumentClassifier, SyntaxError, SyntaxExtension, tree_sitter_document_classifier::TreeSitterDocumentClassifier};
 
 /// A [`Classifier`] for any language with a tree-sitter grammar: it parses the text with the grammar, incrementally
-/// after each edit, and classifies the nodes a highlight query captures.
+/// after each edit, and classifies the nodes a highlight query captures. Where the text does not parse, a text of up to
+/// 256 KiB is parsed again from scratch, so its colors do not depend on the edits that led to it; a larger one keeps
+/// the incremental parse, whose recovery from the error may differ.
 ///
 /// Each capture in the query is named after the classification it gives, with a leading `@` (`@keyword.control`). A
 /// capture whose name starts with `_` (`@_modifier`) classifies nothing: it only names a node for a predicate.
