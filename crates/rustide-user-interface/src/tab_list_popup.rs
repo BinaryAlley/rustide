@@ -73,11 +73,7 @@ impl TabListPopup {
             .read(app)
             .tab_list_entries(app)
             .into_iter()
-            .map(|entry| {
-                let title = entry.title(app);
-                let name = if entry.is_dirty(app) { format!("{title}*").into() } else { title };
-                TabListRow { path: entry.path().to_path_buf(), name }
-            })
+            .map(|entry| TabListRow { path: entry.path().to_path_buf(), name: entry.label(app) })
             .collect()
     }
 

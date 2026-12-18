@@ -1,5 +1,5 @@
-//! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, and types with
-//! the completion list, through MCP alone, against a real workbench.
+//! The behavior tests of AGENTS.md rule 62: an agent opens a solution and drives the Solution Explorer, types with
+//! the completion list, and answers the save prompt, through MCP alone, against a real workbench.
 
 use std::{fs, path::PathBuf, sync::Arc, thread};
 
@@ -242,4 +242,73 @@ fn serve_mcp_when_an_agent_types_in_a_csharp_file_should_let_it_read_and_commit_
     let state = document_state(&after, &path).cloned().unwrap_or(Value::Null);
     assert_eq!(state.get("completionList"), Some(&Value::Null), "the list closed");
     assert!(state.get("text").and_then(Value::as_str).is_some_and(|text| text.contains("        plots\n")), "the item was written: {state}");
+}
+
+/// Covers EDITOR-081 and EDITOR-121 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_closes_a_changed_document_should_let_it_read_and_answer_the_save_prompt() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let file = folder.path().join("Notes.txt");
+    fs::write(&file, "first line\n").expect("the file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let allowed = vec![folder.path().to_path_buf()];
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let path = file.display().to_string();
+    let changing = mcp_session(
+        &context,
+        &client,
+        allowed.clone(),
+        &[
+            initialize.clone(),
+            initialized.clone(),
+            tool_call(2, "command_file_open-file", &json!({ "path": path })),
+            tool_call(3, "command_editor_set-selection", &json!({ "anchor": "0" })),
+            tool_call(4, "command_editor_insert-text", &json!({ "text": "changed " })),
+            tool_call(5, "state_shell_documents", &json!({})),
+        ],
+    );
+    context.run_until_parked();
+
+    // Act
+    let closing = mcp_session(
+        &context,
+        &client,
+        allowed,
+        &[
+            initialize,
+            initialized,
+            tool_call(6, "command_window_close-document", &json!({ "path": path })),
+            tool_call(7, "state_shell_save-prompt", &json!({})),
+            tool_call(8, "command_window_answer-save-prompt", &json!({ "answer": "dont-save" })),
+            tool_call(9, "state_shell_documents", &json!({})),
+            tool_call(10, "state_shell_save-prompt", &json!({})),
+        ],
+    );
+    context.run_until_parked();
+
+    // Assert
+    assert!(changing.iter().skip(1).all(|response| !tool_result(Some(response)).1), "changing: {changing:?}");
+    let (changed, _) = tool_result(changing.get(4));
+    let is_changed = changed
+        .get("documents")
+        .and_then(Value::as_array)
+        .is_some_and(|open| open.iter().any(|document| document.get("path") == Some(&json!(path)) && document.get("isDirty") == Some(&json!(true))));
+    assert!(is_changed, "the document has unsaved changes before it is closed: {changed}");
+    let (prompt, prompt_is_error) = tool_result(closing.get(2));
+    assert!(!prompt_is_error, "the agent reads the prompt: {:?}", closing.get(2));
+    assert_eq!(prompt.pointer("/items/0/path"), Some(&json!(path)), "the prompt lists the changed document: {prompt}");
+    assert_eq!(prompt.pointer("/items/0/label"), Some(&json!("Notes.txt*")), "{prompt}");
+    assert!(!tool_result(closing.get(3)).1, "answer: {:?}", closing.get(3));
+    let (documents, _) = tool_result(closing.get(4));
+    let is_closed =
+        documents.get("documents").and_then(Value::as_array).is_some_and(|open| open.iter().all(|document| document.get("path") != Some(&json!(path))));
+    assert!(is_closed, "the document closed: {documents}");
+    assert_eq!(tool_result(closing.get(5)), (Value::Null, false), "the prompt is gone");
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("first line\n"), "Don't Save leaves the file as it was");
 }

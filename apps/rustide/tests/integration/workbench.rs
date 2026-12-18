@@ -58,7 +58,10 @@ fn create_when_called_should_register_the_built_in_features_once() {
     assert!(first.is_ok(), "first: {first:?}");
     assert!(second.is_err());
     let states: Vec<&str> = context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
-    assert_eq!(states, ["shell.docking", "shell.documents", "shell.menus", "shell.status-bar", "solution-explorer.tree", "workspace.solution"]);
+    assert_eq!(
+        states,
+        ["shell.docking", "shell.documents", "shell.menus", "shell.save-prompt", "shell.status-bar", "solution-explorer.tree", "workspace.solution"]
+    );
     assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY);
 }
 

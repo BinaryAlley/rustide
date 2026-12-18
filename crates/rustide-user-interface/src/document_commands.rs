@@ -1,6 +1,9 @@
 //! The commands that open, save, close and switch documents, and the `shell.documents` state.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
@@ -8,6 +11,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use crate::{
     CommandDispatcher, CommandHandler, DocumentError, DocumentWell, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
+    save_prompt_commands::{close_or_prompt, register_save_prompt_commands},
 };
 
 /// File > Open > File... (Ctrl+O): opens a file in the editor registered for it.
@@ -38,6 +42,9 @@ pub const CHOOSE_FROM_TAB_LIST: CommandId = CommandId::new("window.choose-from-t
 pub const SET_TAB_LAYOUT: CommandId = CommandId::new("window.set-tab-layout");
 /// Hides the hint that the mouse wheel switches the tab layout: a click on the hint (DOCWELL-037).
 pub const DISMISS_TAB_OVERFLOW_HINT: CommandId = CommandId::new("window.dismiss-tab-overflow-hint");
+
+/// The status bar message once documents are saved.
+pub(crate) const SAVED_MESSAGE: &str = "Item(s) Saved";
 
 /// The input of File > Open > File...: without a path it asks for one with the platform's dialog.
 const OPEN_FILE_PARAMETERS: &[CommandParameter] =
@@ -122,7 +129,7 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     let close_documents = documents.clone();
     let close: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = document_path(&close_documents, arguments, handler_app)?;
-        close_documents.update(handler_app, |well, context| well.close(&path, context)).map_err(|error| error.to_string())
+        close_or_prompt(&close_documents, &path, handler_app)
     });
     CommandDispatcher::register(
         app,
@@ -151,6 +158,7 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     });
     CommandDispatcher::register(app, Command::new(PIN_TAB, "Pin Tab").with_icon("pin").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(pin))?;
     register_tab_strip_commands(app, documents)?;
+    register_save_prompt_commands(app, documents)?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,
@@ -242,20 +250,25 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
 
 /// Starts saving `entries`, and shows in the status bar when they are saved or why one could not be.
 fn save_entries(entries: &[crate::DocumentEntry], app: &mut App) {
-    let tasks: Vec<_> = entries.iter().map(|entry| (entry.path().display().to_string(), entry.save(app))).collect();
+    let tasks: Vec<_> = entries.iter().map(|entry| (entry.path().to_path_buf(), entry.save(app))).collect();
     app.spawn(async move |task_app| {
         let mut failures = Vec::new();
         for (path, task) in tasks {
             if let Err(error) = task.await {
-                failures.push(format!("{path} could not be saved: {error}"));
+                failures.push(save_failure_message(&path, &error));
             }
         }
         task_app.update(|status_app| {
-            let message = if failures.is_empty() { "Item(s) Saved".to_owned() } else { failures.join("; ") };
+            let message = if failures.is_empty() { SAVED_MESSAGE.to_owned() } else { failures.join("; ") };
             StatusMessage::set(status_app, message);
         });
     })
     .detach();
+}
+
+/// Returns the status bar message saying that the document at `path` could not be saved, and why: `error`.
+pub(crate) fn save_failure_message(path: &Path, error: &str) -> String {
+    format!("{} could not be saved: {error}", path.display())
 }
 
 /// Returns the path the `path` argument names, or the active document's when it is left out.

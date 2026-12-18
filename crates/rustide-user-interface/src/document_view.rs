@@ -13,7 +13,8 @@ pub trait DocumentView: Render + Focusable {
     /// Returns the path of the document's file.
     fn path(&self) -> &Path;
 
-    /// Returns whether the document has changes that are not saved; the tab then shows the modified marker.
+    /// Returns whether the document has changes that are not saved; the tab then shows the modified marker, and
+    /// closing the document or quitting asks first, with the save prompt, whether to save it (EDITOR-121).
     fn is_dirty(&self) -> bool;
 
     /// Starts saving the document, and returns the task that ends with the outcome, or why it failed.

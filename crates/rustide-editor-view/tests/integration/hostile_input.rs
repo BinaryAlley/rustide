@@ -105,6 +105,8 @@ fn answer_completion_when_the_document_was_closed_should_drop_the_answer() {
     open_garden(&fixture, &service).expect("the file opens");
     fixture.type_text("p");
     fixture.run("window.close-document", &[]);
+    // EDITOR-081: the typed character left unsaved changes, so closing asks first; not saving closes the document.
+    fixture.run("window.answer-save-prompt", &[("answer", "dont-save")]);
 
     // Act
     service.answer_completion(0);

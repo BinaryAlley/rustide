@@ -1058,6 +1058,8 @@ fn close_document_when_a_list_has_not_arrived_should_cancel_the_request() {
 
     // Act
     let outcome = fixture.run("window.close-document", &[]);
+    // EDITOR-081: the typed character left unsaved changes, so closing asks first; not saving closes the document.
+    fixture.run("window.answer-save-prompt", &[("answer", "dont-save")]);
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);

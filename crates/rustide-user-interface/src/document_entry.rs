@@ -87,6 +87,12 @@ impl DocumentEntry {
         (self.title)(app)
     }
 
+    /// Returns the name lists show for the document: its title, followed by "*" when it has unsaved changes.
+    pub fn label(&self, app: &App) -> SharedString {
+        let title = self.title(app);
+        if self.is_dirty(app) { format!("{title}*").into() } else { title }
+    }
+
     /// Returns whether the document has unsaved changes.
     pub fn is_dirty(&self, app: &App) -> bool {
         (self.is_dirty)(app)

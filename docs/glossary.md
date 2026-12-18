@@ -65,6 +65,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 ## Shell
 
 - **Document well**: the area holding the open documents, with a tab for each.
+- **Save prompt**: the modal dialog that asks whether to save documents with unsaved changes before they close or
+  Rustide quits (`SavePrompt`); headless, it is state that a command answers.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
 - **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc

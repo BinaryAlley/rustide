@@ -63,4 +63,16 @@ pub enum DocumentError {
         /// How many documents are open.
         count: usize,
     },
+    /// The save prompt is open, so nothing else may close until it is answered (EDITOR-121).
+    #[error("the save prompt is open; answer it first")]
+    SavePromptOpen,
+    /// The save prompt was answered while it was not open.
+    #[error("no save prompt is open")]
+    NoSavePrompt,
+    /// The answer is not one the save prompt takes.
+    #[error("{answer} is not an answer to the save prompt; write save, dont-save or cancel")]
+    UnknownSaveAnswer {
+        /// The rejected answer.
+        answer: String,
+    },
 }

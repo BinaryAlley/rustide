@@ -1,18 +1,23 @@
-//! Integration tests for [`MainWindow`] with a docked tool window, drawn in a headless window.
+//! Integration tests for [`MainWindow`] with a docked tool window, drawn in a headless window, and for the save
+//! prompt it shows in a dialog window.
 
-use std::{fs, path::PathBuf};
+use std::{env, fs, path::PathBuf, rc::Rc};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, Window,
-    div, point, px,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, ParentElement as _, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DockSide, DockingService, DocumentWell, MainWindow, SolutionService, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton,
-    main_menus, register_docking_commands, register_shell_commands, register_tool_window, tool_window as tool_window_registration, toolbar_separator,
+    ActiveTheme, CLOSE_DOCUMENT, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OPEN_FILE,
+    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolbarButton, main_menus, register_docking_commands,
+    register_document_editor, register_shell_commands, register_tool_window, tool_window as tool_window_registration, toolbar_separator,
 };
 use rustide_workspace::HostLaunchOptions;
+use serde_json::{Value, json};
+
+use crate::fake_document_view::FakeDocumentView;
 
 /// The test tool window's identifier.
 const TOOLS: ToolWindowId = ToolWindowId::new("tools");
@@ -138,4 +143,177 @@ fn render_when_close_solution_runs_should_forget_the_solution() {
 
     // Assert
     assert!(window.update(|_, app| solution.read(app).session().is_none()));
+}
+
+/// A main window showing one open document with unsaved changes, and what the tests look at.
+struct ChangedDocumentWindow {
+    /// The main window.
+    window: VisualTestContext,
+    /// The document's view.
+    view: Entity<FakeDocumentView>,
+    /// The document's path.
+    path: PathBuf,
+}
+
+/// Opens a main window over a new document well with a fake editor for `.txt` files, opens `name` in it and gives it
+/// unsaved changes; `None` when the shell's commands cannot be registered or the document does not open.
+fn changed_document_window(context: &mut TestAppContext, name: &str) -> Option<ChangedDocumentWindow> {
+    let document_path = env::temp_dir().join(name);
+    let (documents, docking, solution) = context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+        (app.new(|_| DocumentWell::new()), app.new(|_| DockingService::new(0.25)), app.new(|_| SolutionService::new(HostLaunchOptions::from_environment())))
+    });
+    context.update(|app| register_shell_commands(app, &solution, &documents)).ok()?;
+    context.update(|app| {
+        register_document_editor(
+            app,
+            DocumentEditorFactory {
+                id: "fake",
+                can_open: |path| path.extension().is_some_and(|extension| extension == "txt"),
+                open: Rc::new(|path, open_app| {
+                    let view = open_app.new(|view_context| FakeDocumentView::new(&path, view_context));
+                    DocumentEntry::new(&view, open_app)
+                }),
+            },
+        );
+    });
+    let (_main_window, added) = context.add_window_view(|window, window_context| MainWindow::new(solution, docking, documents.clone(), window, window_context));
+    let mut window = added.clone();
+    window.update(|_, app| CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", document_path.to_string_lossy()), app));
+    window.run_until_parked();
+    let view = window.update(|_, app| documents.read(app).find(&document_path).map(|entry| entry.view().clone()))?.downcast::<FakeDocumentView>().ok()?;
+    window.update(|_, app| view.update(app, |fake, _| fake.is_dirty = true));
+    Some(ChangedDocumentWindow { window, view, path: document_path })
+}
+
+/// Closes the changed document, which opens the save prompt, and returns the prompt's dialog window, if it opened.
+fn open_save_prompt(context: &TestAppContext, opened: &mut ChangedDocumentWindow) -> Option<VisualTestContext> {
+    let main_handle = opened.window.update(|window, _| window.window_handle());
+    opened.window.update(|_, app| CommandDispatcher::run(CLOSE_DOCUMENT, &CommandArguments::default(), app));
+    opened.window.run_until_parked();
+    let dialog: AnyWindowHandle = context.windows().into_iter().find(|handle| *handle != main_handle)?;
+    let dialog = VisualTestContext::from_window(dialog, context);
+    dialog.run_until_parked();
+    Some(dialog)
+}
+
+/// Returns the `shell.save-prompt` state.
+fn save_prompt(context: &TestAppContext) -> Value {
+    context.read(|app| StateRegistry::read(app, "shell.save-prompt")).unwrap_or_default()
+}
+
+/// Returns whether the document of `opened` is still open, and how many times it was saved.
+fn is_open_and_saves(context: &TestAppContext, opened: &ChangedDocumentWindow) -> (bool, usize) {
+    context.read(|app| {
+        let is_open = StateRegistry::read(app, "shell.documents")
+            .and_then(|state| state.get("documents").and_then(Value::as_array).cloned())
+            .is_some_and(|open| open.iter().any(|document| document.get("path") == Some(&json!(opened.path.to_string_lossy()))));
+        (is_open, opened.view.read(app).saves)
+    })
+}
+
+#[test]
+fn simulate_close_when_a_document_has_unsaved_changes_should_keep_the_main_window_and_open_the_save_prompt_window() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "unsaved.txt").expect("the shell is set up and the document opens");
+
+    // Act
+    let is_closed = opened.window.simulate_close();
+    opened.window.run_until_parked();
+
+    // Assert
+    assert!(!is_closed, "EDITOR-121: the save prompt decides whether the main window closes");
+    let prompt = save_prompt(&context);
+    assert_eq!(prompt.pointer("/items/0/path"), Some(&json!(opened.path.to_string_lossy())), "{prompt}");
+    assert_eq!(context.windows().len(), 2, "the prompt shows in a window of its own");
+}
+
+#[test]
+fn simulate_close_when_no_document_has_unsaved_changes_should_let_the_main_window_close() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "clean.txt").expect("the shell is set up and the document opens");
+    opened.window.update(|_, app| opened.view.update(app, |fake, _| fake.is_dirty = false));
+
+    // Act
+    let is_closed = opened.window.simulate_close();
+
+    // Assert
+    assert!(is_closed, "nothing is unsaved, so Rustide quits");
+    assert_eq!(save_prompt(&context), Value::Null);
+}
+
+#[test]
+fn simulate_keystrokes_when_the_save_prompt_window_gets_escape_should_cancel_and_close_the_window() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "escape.txt").expect("the shell is set up and the document opens");
+    let mut dialog = open_save_prompt(&context, &mut opened).expect("the save prompt opened its window");
+
+    // Act
+    dialog.simulate_keystrokes("escape");
+    opened.window.run_until_parked();
+
+    // Assert
+    assert_eq!(save_prompt(&context), Value::Null, "the prompt is gone");
+    assert_eq!(is_open_and_saves(&context, &opened), (true, 0), "the document stays open, unsaved");
+    assert_eq!(context.windows().len(), 1, "the prompt's window closed");
+}
+
+#[test]
+fn simulate_keystrokes_when_the_save_prompt_window_gets_enter_should_save_and_close_the_document() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "enter.txt").expect("the shell is set up and the document opens");
+    let mut dialog = open_save_prompt(&context, &mut opened).expect("the save prompt opened its window");
+
+    // Act
+    dialog.simulate_keystrokes("enter");
+    opened.window.run_until_parked();
+
+    // Assert
+    assert_eq!(save_prompt(&context), Value::Null, "the prompt is gone");
+    assert_eq!(is_open_and_saves(&context, &opened), (false, 1), "Enter presses Save, the default button");
+    assert_eq!(context.windows().len(), 1, "the prompt's window closed");
+}
+
+#[test]
+fn simulate_close_when_the_save_prompt_window_is_closed_by_its_title_bar_should_cancel() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "title-bar.txt").expect("the shell is set up and the document opens");
+    let mut dialog = open_save_prompt(&context, &mut opened).expect("the save prompt opened its window");
+
+    // Act
+    let is_closed = dialog.simulate_close();
+    opened.window.run_until_parked();
+
+    // Assert
+    assert!(!is_closed, "the window closes when the prompt does, not on its own");
+    assert_eq!(save_prompt(&context), Value::Null, "the close button cancels");
+    assert_eq!(is_open_and_saves(&context, &opened), (true, 0), "the document stays open, unsaved");
+    assert_eq!(context.windows().len(), 1, "the prompt's window closed");
+}
+
+#[test]
+fn simulate_click_when_dont_save_is_clicked_in_the_save_prompt_window_should_close_the_document_unsaved() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut opened = changed_document_window(&mut context, "dont-save.txt").expect("the shell is set up and the document opens");
+    let mut dialog = open_save_prompt(&context, &mut opened).expect("the save prompt opened its window");
+    let save = dialog.debug_bounds("dialog-button-Save").expect("the Save button is drawn");
+    let dont_save = dialog.debug_bounds("dialog-button-Don't Save").expect("the Don't Save button is drawn");
+    let cancel = dialog.debug_bounds("dialog-button-Cancel").expect("the Cancel button is drawn");
+
+    // Act
+    dialog.simulate_click(dont_save.center(), Modifiers::none());
+    opened.window.run_until_parked();
+
+    // Assert
+    assert!(save.right() < dont_save.left() && dont_save.right() < cancel.left(), "EDITOR-121: Save, Don't Save and Cancel, left to right");
+    assert_eq!(save_prompt(&context), Value::Null, "the prompt is gone");
+    assert_eq!(is_open_and_saves(&context, &opened), (false, 0), "the document closed without being saved");
+    assert_eq!(context.windows().len(), 1, "the prompt's window closed");
 }

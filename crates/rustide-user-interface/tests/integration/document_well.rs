@@ -1,5 +1,6 @@
 //! Integration tests for the document well: the document commands run as automation runs them, the
-//! `shell.documents` state, and the tab strip drawn in a headless window.
+//! `shell.documents` state, the save prompt and its `shell.save-prompt` state, and the tab strip drawn in a headless
+//! window.
 
 use std::{
     cell::RefCell,
@@ -22,6 +23,12 @@ use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
 
 use crate::fake_document_view::FakeDocumentView;
+
+/// The command that answers the save prompt (EDITOR-121), named by its identifier.
+const ANSWER_SAVE_PROMPT: CommandId = CommandId::new("window.answer-save-prompt");
+
+/// File > Exit, named by its identifier.
+const EXIT: CommandId = CommandId::new("file.exit");
 
 /// The views the fake editor created, in the order it created them.
 type CreatedViews = Rc<RefCell<Vec<Entity<FakeDocumentView>>>>;
@@ -140,6 +147,43 @@ fn bounds_of(window: &mut VisualTestContext, selector: String) -> Option<Bounds<
 /// Returns where the tab of the document called `name` is drawn, if it is.
 fn tab_bounds(window: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
     bounds_of(window, format!("document-tab-{name}"))
+}
+
+/// Returns the `shell.save-prompt` state, or `None` when no such state is registered.
+fn save_prompt(context: &TestAppContext) -> Option<Value> {
+    context.read(|app| StateRegistry::read(app, "shell.save-prompt"))
+}
+
+/// Returns the paths and the labels of the items the save prompt state `prompt` lists, in its order.
+fn prompt_items(prompt: &Value) -> Vec<(PathBuf, String)> {
+    prompt.get("items").and_then(Value::as_array).map_or_else(Vec::new, |items| {
+        items
+            .iter()
+            .map(|item| {
+                let path = item.get("path").and_then(Value::as_str).map_or_else(PathBuf::new, PathBuf::from);
+                (path, item.get("label").and_then(Value::as_str).unwrap_or_default().to_owned())
+            })
+            .collect()
+    })
+}
+
+/// Returns the view the fake editor created for the document called `name`, if it created one.
+fn view_named(context: &TestAppContext, created: &CreatedViews, name: &str) -> Option<Entity<FakeDocumentView>> {
+    let path = file(name);
+    context.read(|app| created.borrow().iter().find(|view| view.read(app).path == path).cloned())
+}
+
+/// Gives the open document called `name` unsaved changes.
+fn change(context: &TestAppContext, created: &CreatedViews, name: &str) {
+    if let Some(view) = view_named(context, created, name) {
+        context.update(|app| view.update(app, |fake, _| fake.is_dirty = true));
+    }
+}
+
+/// Returns how many times the document called `name` was saved, and whether it still has unsaved changes.
+fn saves_and_dirty(context: &TestAppContext, created: &CreatedViews, name: &str) -> Option<(usize, bool)> {
+    let view = view_named(context, created, name)?;
+    Some(context.read(|app| (view.read(app).saves, view.read(app).is_dirty)))
 }
 
 /// Returns the paths of the open documents in tab order, and the active one.
@@ -309,6 +353,286 @@ fn save_and_save_all_when_run_should_save_the_documents_and_say_so() {
     assert_eq!(after_save, vec![0, 0, 1], "Save saves the active document");
     assert_eq!(after_save_all, vec![1, 1, 1], "Save All saves the dirty ones only");
     assert!(message.contains("the disk is full"), "the status bar says what failed: {message}");
+}
+
+/// Covers EDITOR-081 and EDITOR-121.
+#[test]
+fn close_document_when_the_document_has_no_unsaved_changes_should_close_it_without_a_prompt() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+
+    // Act
+    let outcome = run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(tabs(&context, &documents).0, vec![file("b.txt")], "a document without unsaved changes closes at once");
+    assert_eq!(save_prompt(&context), Some(Value::Null), "no save prompt opens");
+}
+
+/// Covers EDITOR-081 and EDITOR-121.
+#[test]
+fn close_document_when_the_document_has_unsaved_changes_should_keep_it_open_and_open_the_save_prompt() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+
+    // Act
+    let outcome = run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+
+    // Assert
+    assert!(!matches!(outcome, CommandOutcome::Unknown | CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "the document closed although it had unsaved changes");
+    let prompt = save_prompt(&context).unwrap_or_default();
+    assert_eq!(prompt_items(&prompt), vec![(file("a.txt"), "a.txt*".to_owned())], "the prompt lists the changed document, its name followed by *: {prompt}");
+    assert_eq!(prompt["defaultAnswer"], "save", "Save is the default button: {prompt}");
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((0, true)), "nothing is saved before the answer");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_the_answer_is_save_should_save_the_document_and_close_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+
+    // Act
+    let outcome = run_with(&context, ANSWER_SAVE_PROMPT, &[("answer", "save")]);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((1, false)), "the document is saved once");
+    assert_eq!(tabs(&context, &documents).0, vec![file("b.txt")], "then it closes");
+    assert_eq!(save_prompt(&context), Some(Value::Null), "the prompt is gone");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_the_answer_is_dont_save_should_close_the_document_without_saving() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+
+    // Act
+    let outcome = run_with(&context, ANSWER_SAVE_PROMPT, &[("answer", "dont-save")]);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt").map(|(saves, _)| saves), Some(0), "nothing is saved");
+    assert_eq!(tabs(&context, &documents).0, vec![file("b.txt")], "the document closes");
+    assert_eq!(save_prompt(&context), Some(Value::Null), "the prompt is gone");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_the_answer_is_cancel_should_keep_the_document_open_and_changed() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+
+    // Act
+    let outcome = run_with(&context, ANSWER_SAVE_PROMPT, &[("answer", "cancel")]);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "the document stays open");
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((0, true)), "unsaved and still changed");
+    assert_eq!(save_prompt(&context), Some(Value::Null), "the prompt is gone");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_no_prompt_is_open_should_fail_and_change_nothing() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    let before = tabs(&context, &documents);
+
+    // Act
+    let outcome = run_with(&context, ANSWER_SAVE_PROMPT, &[("answer", "save")]);
+    context.run_until_parked();
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "no prompt is open: {outcome:?}");
+    assert_eq!(tabs(&context, &documents), before, "nothing closes");
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((0, true)), "nothing is saved");
+    assert_eq!(save_prompt(&context), Some(Value::Null), "no prompt opens");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_the_answer_is_unknown_should_fail_and_keep_the_prompt() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+    let prompt_before = save_prompt(&context);
+    let cases: [(&str, &[(&str, &str)]); 4] = [
+        ("an answer that is not one of the three", &[("answer", "maybe")]),
+        ("an empty answer", &[("answer", "")]),
+        ("an answer in capitals", &[("answer", "SAVE")]),
+        ("no answer", &[]),
+    ];
+
+    for (case, arguments) in cases {
+        // Act
+        let outcome = run_with(&context, ANSWER_SAVE_PROMPT, arguments);
+        context.run_until_parked();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{case}: {outcome:?}");
+        assert!(prompt_before.as_ref().is_some_and(|prompt| !prompt.is_null()), "{case}: a prompt was open before: {prompt_before:?}");
+        assert_eq!(save_prompt(&context), prompt_before, "{case}: the prompt stays as it was");
+        assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "{case}: nothing closes");
+        assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((0, true)), "{case}: nothing is saved");
+    }
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn close_document_and_exit_when_the_save_prompt_is_open_should_fail_and_keep_the_prompt() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+    let prompt_before = save_prompt(&context);
+    let a_text = file("a.txt").to_string_lossy().into_owned();
+    let b_text = file("b.txt").to_string_lossy().into_owned();
+    let cases = [
+        ("closing another document, which has no unsaved changes", CLOSE_DOCUMENT, vec![("path", b_text.as_str())]),
+        ("closing the listed document again", CLOSE_DOCUMENT, vec![("path", a_text.as_str())]),
+        ("exiting", EXIT, Vec::new()),
+    ];
+
+    for (case, command, arguments) in cases {
+        // Act
+        let outcome = run_with(&context, command, &arguments);
+        context.run_until_parked();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{case}: the prompt is modal: {outcome:?}");
+        assert!(prompt_before.as_ref().is_some_and(|prompt| !prompt.is_null()), "{case}: a prompt was open before: {prompt_before:?}");
+        assert_eq!(save_prompt(&context), prompt_before, "{case}: the prompt stays as it was");
+        assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "{case}: nothing closes");
+    }
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn exit_when_two_documents_have_unsaved_changes_should_open_the_prompt_listing_both_in_tab_order() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    run(&context, PIN_TAB, Some(&file("c.txt")));
+    run(&context, ACTIVATE_DOCUMENT, Some(&file("b.txt")));
+    change(&context, &created, "a.txt");
+    change(&context, &created, "c.txt");
+
+    // Act
+    let outcome = run(&context, EXIT, None);
+
+    // Assert
+    assert!(!matches!(outcome, CommandOutcome::Unknown | CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    let prompt = save_prompt(&context).unwrap_or_default();
+    assert_eq!(
+        prompt_items(&prompt),
+        vec![(file("c.txt"), "c.txt*".to_owned()), (file("a.txt"), "a.txt*".to_owned())],
+        "the changed documents, in tab order (the pinned c.txt first): {prompt}"
+    );
+    assert_eq!(prompt["defaultAnswer"], "save", "{prompt}");
+    assert_eq!(tabs(&context, &documents).0, vec![file("c.txt"), file("a.txt"), file("b.txt")], "nothing closes before the answer");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn exit_when_no_document_has_unsaved_changes_should_open_no_prompt() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (_documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+
+    // Act
+    let outcome = run(&context, EXIT, None);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(save_prompt(&context), Some(Value::Null), "the application quits at once, without a prompt");
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_exit_is_cancelled_should_keep_every_document_open_and_changed() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    change(&context, &created, "b.txt");
+    run(&context, EXIT, None);
+    let prompt_before = save_prompt(&context).unwrap_or_default();
+
+    // Act
+    let outcome = run_with(&context, ANSWER_SAVE_PROMPT, &[("answer", "cancel")]);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(prompt_items(&prompt_before).len(), 2, "the prompt listed both documents: {prompt_before}");
+    assert_eq!(save_prompt(&context), Some(Value::Null), "the prompt is gone");
+    assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "both documents stay open");
+    for name in ["a.txt", "b.txt"] {
+        assert_eq!(saves_and_dirty(&context, &created, name), Some((0, true)), "{name} is unsaved and still changed");
+    }
+}
+
+/// Covers EDITOR-121.
+#[test]
+fn answer_save_prompt_when_the_save_fails_should_keep_the_document_open_and_changed_and_say_why() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    change(&context, &created, "a.txt");
+    if let Some(view) = view_named(&context, &created, "a.txt") {
+        context.update(|app| view.update(app, |fake, _| fake.save_outcome = Err("the disk is full".to_owned())));
+    }
+    run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
+    let message_before = context.read(StatusMessage::text);
+
+    // Act
+    let outcome = run_with(&context, ANSWER_SAVE_PROMPT, &[("answer", "save")]);
+    context.run_until_parked();
+
+    // Assert
+    assert!(!matches!(outcome, CommandOutcome::Unknown | CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt")], "the document closed although its save failed");
+    assert_eq!(saves_and_dirty(&context, &created, "a.txt"), Some((1, true)), "the save was tried and the document is still changed");
+    let message = context.read(StatusMessage::text);
+    assert_ne!(message, message_before, "the status bar changed");
+    assert!(message.contains("the disk is full"), "the status bar says why: {message}");
 }
 
 #[test]

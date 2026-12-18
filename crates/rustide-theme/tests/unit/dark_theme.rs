@@ -344,3 +344,34 @@ fn dark_theme_when_called_should_fit_the_completion_list_parts_inside_each_other
     let name_start = metrics.completion_border_width.get() + metrics.completion_icon_column_width.get() + metrics.completion_text_inset.get();
     assert!((name_start - 22.0).abs() < f32::EPSILON, "COMPLETION-101: names start 22 px right of the list's outer edge, not {name_start}");
 }
+
+#[test]
+fn dark_theme_when_called_should_fit_the_save_prompt_list_and_buttons_inside_the_dialog() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    let content_width = metrics.save_prompt_width.get() - 2.0 * metrics.dialog_content_inset.get();
+    let buttons_width = 3.0 * metrics.dialog_button_width.get() + 2.0 * metrics.dialog_button_gap.get();
+    assert!(buttons_width < content_width, "EDITOR-121: the three buttons end at the list box's right edge, inside the dialog");
+    let list_bottom =
+        metrics.dialog_question_top.get() + metrics.dialog_question_line_height.get() + metrics.dialog_list_gap.get() + metrics.save_prompt_list_height.get();
+    let buttons_top = metrics.save_prompt_height.get() - metrics.dialog_button_bottom.get() - metrics.dialog_button_height.get();
+    assert!(list_bottom < buttons_top, "EDITOR-121: the buttons sit below the list box");
+    assert!(metrics.dialog_list_text_inset < metrics.dialog_content_inset);
+}
+
+#[test]
+fn dark_theme_when_called_should_set_the_dialog_text_and_default_button_apart_from_the_dialog() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = &theme.colors;
+    assert!(colors.text_primary.brightness() > colors.dialog_default_button_border.brightness(), "EDITOR-121: near-white text");
+    assert!(colors.dialog_default_button_border.brightness() > colors.dialog_button_fill.brightness(), "EDITOR-121: the light border of the default button");
+    assert!(colors.dialog_button_fill.brightness() > colors.dialog_default_button_fill.brightness(), "EDITOR-121");
+    assert!(colors.dialog_default_button_fill.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the buttons stand out from the body");
+    assert!(colors.dialog_list_border.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the list box's border shows");
+}

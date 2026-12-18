@@ -175,4 +175,29 @@ pub struct ThemeMetrics {
     pub completion_description_padding_right: LogicalPixels,
     /// The distance between lines of the description box (COMPLETION-142).
     pub completion_description_line_height: LogicalPixels,
+    /// The width of the save prompt (EDITOR-121).
+    pub save_prompt_width: LogicalPixels,
+    /// The height of the save prompt, its title bar included (EDITOR-121).
+    pub save_prompt_height: LogicalPixels,
+    /// The space between a dialog's left and right edges and its content: the question and the list box (EDITOR-121).
+    pub dialog_content_inset: LogicalPixels,
+    /// The space between the top of a dialog's body and the top of its question's line, which puts the capitals'
+    /// tops 24 px below the title bar (EDITOR-121).
+    pub dialog_question_top: LogicalPixels,
+    /// The height of a dialog's question line.
+    pub dialog_question_line_height: LogicalPixels,
+    /// The space between a dialog's question and the list box under it (EDITOR-121).
+    pub dialog_list_gap: LogicalPixels,
+    /// The height of the save prompt's list box (EDITOR-121).
+    pub save_prompt_list_height: LogicalPixels,
+    /// The space between a dialog list box's left border and its rows' text (EDITOR-121).
+    pub dialog_list_text_inset: LogicalPixels,
+    /// The width of a dialog button (EDITOR-121).
+    pub dialog_button_width: LogicalPixels,
+    /// The height of a dialog button (EDITOR-121).
+    pub dialog_button_height: LogicalPixels,
+    /// The space between neighbouring dialog buttons (EDITOR-121).
+    pub dialog_button_gap: LogicalPixels,
+    /// The space between a dialog's buttons and its bottom edge (EDITOR-121).
+    pub dialog_button_bottom: LogicalPixels,
 }

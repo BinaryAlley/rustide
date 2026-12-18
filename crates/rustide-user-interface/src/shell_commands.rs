@@ -5,7 +5,10 @@ use std::{path::PathBuf, rc::Rc};
 use gpui::{App, Entity, PathPromptOptions};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 
-use crate::{CommandDispatcher, CommandHandler, DocumentWell, SolutionService, StatusMessage, TopLevelMenu, document_commands::register_document_commands};
+use crate::{
+    CommandDispatcher, CommandHandler, DocumentWell, SolutionService, StatusMessage, TopLevelMenu, document_commands::register_document_commands,
+    save_prompt_commands::exit_or_prompt,
+};
 
 /// File > Open > Project/Solution...
 pub const OPEN_PROJECT_SOLUTION: CommandId = CommandId::new("file.open-project-solution");
@@ -13,8 +16,8 @@ pub const OPEN_PROJECT_SOLUTION: CommandId = CommandId::new("file.open-project-s
 /// File > Close Solution.
 const CLOSE_SOLUTION: CommandId = CommandId::new("file.close-solution");
 
-/// File > Exit.
-const EXIT: CommandId = CommandId::new("file.exit");
+/// File > Exit: quits, asking first whether to save documents with unsaved changes (EDITOR-121).
+pub(crate) const EXIT: CommandId = CommandId::new("file.exit");
 
 /// The inputs of File > Open > Project/Solution...: without a path it asks for one with the platform's dialog.
 const OPEN_PARAMETERS: &[CommandParameter] =
@@ -109,10 +112,8 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
         close_solution.update(handler_app, SolutionService::close);
         Ok(())
     });
-    let exit: CommandHandler = Rc::new(|_, handler_app| {
-        handler_app.quit();
-        Ok(())
-    });
+    let exit_documents = documents.clone();
+    let exit: CommandHandler = Rc::new(move |_, handler_app| exit_or_prompt(&exit_documents, handler_app));
     CommandDispatcher::register(
         app,
         Command::new(OPEN_PROJECT_SOLUTION, "Project/Solution...").with_shortcut("Ctrl+Shift+O").with_icon("solution").with_parameters(OPEN_PARAMETERS),

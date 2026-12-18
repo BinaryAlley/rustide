@@ -162,4 +162,15 @@ pub struct ThemeColors {
     pub completion_description_border: ThemeColor,
     /// The plain text of the completion item's description box (THEMEDARK-101).
     pub completion_description_text: ThemeColor,
+    /// The body of a dialog, below the title bar the operating system draws, and the fill of its list box
+    /// (EDITOR-121).
+    pub dialog_fill: ThemeColor,
+    /// The 1 px border of a dialog's list box (EDITOR-121).
+    pub dialog_list_border: ThemeColor,
+    /// The fill of a dialog button other than the default one (EDITOR-121).
+    pub dialog_button_fill: ThemeColor,
+    /// The fill of a dialog's default button, the one Enter presses (EDITOR-121).
+    pub dialog_default_button_fill: ThemeColor,
+    /// The 1 px border of a dialog's default button (EDITOR-121).
+    pub dialog_default_button_border: ThemeColor,
 }
