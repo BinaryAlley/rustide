@@ -43,6 +43,15 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
 - **MAINWIN-006** — The product logo (16 × 20 px area at the far left, 12 px from the window edge) is a third-party
   mark. Rustide shows its own icon there or omits it; with the native title bar the window icon already appears in
   the title bar, so Rustide starts the row with the menu strip (inferred).
+- **MAINWIN-037** — **Program icon** (operator, 2026-12-18): Rustide has its own icon, a purple half gear read as a
+  letter R: a vertical bar on the left, where the gear is split, running from tooth tip to tooth tip, and a
+  semicircular ring to its right with four teeth spread over the arc, every stroke and tooth the same width. It
+  appears wherever the operating system shows a program's icon: the native title bar (MAINWIN-004), the taskbar, the
+  window switcher and the executable file itself. The icon is our own drawing (AGENTS.md rule 16), made in several
+  sizes so it stays legible from 16 px up.
+- **MAINWIN-038** — **No console window** (operator, 2026-12-18): starting the desktop app opens only its main window.
+  No console or terminal window opens with it, and none opens for the background processes it starts, such as the
+  language host.
 - **MAINWIN-007** — The account picture near the right end of the row is out of scope; Rustide leaves it out.
 - **MAINWIN-008** — After the last top-level menu ("Help") comes a 1 px vertical separator line, 20 px tall,
   vertically centered in the row, about 16 px after the end of the "Help" label.

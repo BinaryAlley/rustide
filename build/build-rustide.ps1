@@ -28,6 +28,13 @@ $architecture = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSA
 $configurationName = $Configuration.ToLowerInvariant()
 $outputFolder = Join-Path $repositoryRoot "bin/$operatingSystem-$architecture/$configurationName"
 
+# The icons are checked before building, because the desktop app's build script embeds the program icon
+# (MAINWIN-037) in the Windows executable, and builds it without one when it is missing.
+$exportedIcons = Join-Path $repositoryRoot 'assets/icons/exported'
+if (-not (Test-Path (Join-Path $exportedIcons 'application/rustide.ico'))) {
+    throw 'The icons are not exported yet: run .\build\export-icons.ps1 first.'
+}
+
 $cargoArguments = @('build', '--package', 'rustide', '--package', 'rustide-cli')
 if ($Configuration -eq 'Release') {
     $cargoArguments += '--release'
@@ -43,10 +50,6 @@ foreach ($program in 'rustide', 'rustide-cli') {
     Copy-Item (Join-Path $repositoryRoot "target/$configurationName/$program$executableSuffix") $outputFolder -Force
 }
 
-$exportedIcons = Join-Path $repositoryRoot 'assets/icons/exported'
-if (-not (Test-Path $exportedIcons)) {
-    throw 'The icons are not exported yet: run .\build\export-icons.ps1 first.'
-}
 $iconsFolder = Join-Path $outputFolder 'assets/icons'
 if (Test-Path $iconsFolder) {
     Remove-Item -Recurse -Force $iconsFolder

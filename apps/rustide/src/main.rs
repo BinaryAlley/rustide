@@ -2,6 +2,11 @@
 //!
 //! While it runs, an agent can attach to it with `rustide-cli mcp --attach`: it listens for automation on the
 //! loopback interface and publishes where in [`AutomationEndpoint::default_file`].
+//!
+//! On Windows it is a windowed program, so starting it opens no console window (MAINWIN-038); other platforms ignore
+//! the attribute below.
+
+#![windows_subsystem = "windows"]
 
 use std::{env, path::PathBuf};
 
