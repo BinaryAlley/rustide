@@ -328,7 +328,7 @@ None; no capture shows any of this. The times are decisions.
 For the operator to decide:
 
 1. After a file was loaded again from disk, Ctrl+Z brings the old text back as an unsaved change (OUTSIDE-013). Is that
-   wanted? Default: yes, so that nothing can be lost.
+   wanted? *Answered (operator, 2026-12-18):* yes, so that nothing can be lost.
 
 For a session that may use the product, on our own sample solution, with a copy of it that can be thrown away:
 

@@ -91,6 +91,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   |---|---|---|---|
   | Your Files | Discard Unsaved Work | "Agents may throw away work that is not saved or not committed: close documents without saving them, undo changes to files, delete stashes, and clear text such as the build output. Nothing brings it back." | `mcp.allow-discard-unsaved-work` |
   | Your Files | Delete Files | "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back." | `mcp.allow-delete-files` |
+  | Your Files | Rename and Move Files | "Agents may rename and move files, folders and projects, and take files out of a project. Nothing is deleted, but Rustide cannot undo it, and code that uses the old names may stop working." | `mcp.allow-rename-and-move-files` |
   | Git | Commit | "Agents may make, change and remove commits in your name. This includes merging, rebasing, resetting, pulling from a server, and deleting branches and tags on this computer. A removed commit is hard to get back." | `mcp.allow-commit` |
   | Git | Push | "Agents may send commits, branches and tags to a server, and replace or delete what is there. Other people can see it at once, and you may not be able to take it back." | `mcp.allow-push` |
   | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-programs` |
@@ -118,6 +119,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | List | one line for each permission that can be switched on, in the order of the page, its name and its risk: |
   | Discard Unsaved Work | "throw away work you have not saved or committed" |
   | Delete Files | "delete and replace files and projects" |
+  | Rename and Move Files | "rename and move files and projects" |
   | Commit | "make, change and remove commits in your name" |
   | Push | "send your work to a server, where others see it, and delete what is there" |
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |

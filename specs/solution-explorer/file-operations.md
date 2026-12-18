@@ -178,6 +178,11 @@ operations must look and work the same.
   form with braces is used when the project's language version does not know the short one. The class is named after the
   file up to its first dot, with characters that a name cannot have left out; if nothing usable is left, the file holds
   the namespace only. New files are UTF-8 without a byte order mark and have the system's line breaks (decision).
+- **FILEOP-029** (stage 1) — **C# files use a file-scoped namespace**, `namespace Sample.Library.Models;`, without braces
+  and without indenting what follows. This holds for every kind of type Rustide ever creates a file for: class, struct,
+  record, enum, interface and any other, also from the templates of stage 10 (operator, 2026-12-18). Only in a project
+  whose C# version does not know this form, below C# 10, the namespace has braces, because the new file would not
+  compile otherwise (decision).
 - **FILEOP-027** (stage 1) — The contents come from the language that owns the extension, through an extension point, so
   that a later language brings its own (AGENTS.md rule 57).
 - **FILEOP-028** (stage 10) — **Show All Templates**: a window with a list of templates by category, a search box, a
@@ -516,15 +521,14 @@ operations must look and work the same.
   Remove needs its permission also for items that ask no question, so that one command has one rule (decision).
 - **FILEOP-211** (stage 1) — **Why these permissions** (ADR 0006; decision). Making something new is harmless: it
   replaces nothing, and what was there stays. Renaming, moving and taking out of a project lose no contents, but Rustide
-  cannot undo them and other files may depend on the old name; in doubt they are dangerous. No permission covers them
-  yet, and the description of Delete Files does not name them, so they need one of their own (MCPOPTIONS-037):
+  cannot undo them and other files may depend on the old name; in doubt they are dangerous. The description of Delete Files does not name them, so they have one of their own (MCPOPTIONS-037):
 
   | Group | Permission | Description | Setting |
   |---|---|---|---|
   | Your Files | Rename and Move Files | "Agents may rename and move files, folders and projects, and take files out of a project. Nothing is deleted, but Rustide cannot undo it, and code that uses the old names may stop working." | `mcp.allow-rename-and-move-files` |
 
-  In the question of Enable All: "rename and move files and projects". It joins the list of ADR 0006 and the page of
-  MCPOPTIONS-022, after Delete Files, with stage 3.
+  In the question of Enable All: "rename and move files and projects". It stands in the list of ADR 0006 and on the page of MCPOPTIONS-022, after
+  Delete Files, and is first needed with stage 3 (operator, 2026-12-18).
 - **FILEOP-212** (stage 1) — **Folders an agent may use** (AGENTS.md rule 63): every file an agent's command reads,
   makes, changes or deletes has to lie in them, the target and the project or solution file it changes included; if
   one does not, nothing happens. Rustide's configuration folder stays closed (MCPOPTIONS-054), and so is Git's own data
@@ -605,11 +609,12 @@ A link's arrow on a file's icon: a small light arrow on a dark square at the low
 
 For the operator to decide:
 
-1. Deleting a file moves it to the recycle bin. In the question before that, should Enter delete or cancel? Default:
+1. Deleting a file moves it to the recycle bin. In the question before that, should Enter delete or cancel? *Answered (operator, 2026-12-18):*
    cancel (FILEOP-050).
-2. May AI agents rename and move files without a permission, since nothing is deleted? Default: no, a new permission
+2. May AI agents rename and move files without a permission, since nothing is deleted? *Answered (operator, 2026-12-18):*
+   no, a new permission
    "Rename and Move Files", off like the others (FILEOP-211).
-3. Dragging a file into another project: copy or move? Default: copy (FILEOP-152), unless the product is seen to move.
+3. Dragging a file into another project: copy or move? *Answered (operator, 2026-12-18):* copy (FILEOP-152), unless the product is seen to move.
 
 For a session that may use the product, on a copy of our own sample solution that can be thrown away. Please capture
 each dialog and menu:

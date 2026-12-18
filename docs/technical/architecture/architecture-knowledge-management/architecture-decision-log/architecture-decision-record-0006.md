@@ -53,6 +53,7 @@ The first permissions. More come with the features that need them:
 | Discard Unsaved Work | Don't Save in the save prompt, undoing uncommitted changes, dropping a stash, clearing text that cannot be brought back, such as the build output |
 | Exit Rustide | closing the program the user works in |
 | Delete Files | deleting files and folders, replacing a file that exists with another, removing projects, removing build configurations |
+| Rename and Move Files | renaming and moving files, folders and projects, taking files out of a project |
 | Commit | making, changing or removing commits: commit, amend, merge, rebase, revert, cherry-pick, pull, reset, deleting a branch |
 | Push | sending anything to a server: push, sync, force push, pushed tags, deleting a branch on a server |
 | Run Programs | building, running, testing and debugging, restoring or installing packages, opening a terminal, opening a web address that a package or project chose |

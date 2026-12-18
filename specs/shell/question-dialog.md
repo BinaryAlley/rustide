@@ -235,7 +235,8 @@ the UI font.
 
 ## Open questions
 
-1. When an agent has caused a question, should the dialog say so? Default: yes (QUESTION-065).
+1. When an agent has caused a question, should the dialog say so? *Answered (operator, 2026-12-18):* yes
+   (QUESTION-065).
 
 For a session that may use the product, on our own sample solution:
 
