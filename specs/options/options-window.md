@@ -58,7 +58,9 @@ choice of this project).
   operations and agents keep working (AGENTS.md rule 24; decision). An agent's command that would open another dialog,
   such as the save prompt, is refused with a message that says which window is open (decision).
 - **OPTIONS-006** (stage 1) — When Rustide has to close while the window is open, for example because the computer shuts
-  down, the window's changes are dropped as with Cancel (decision).
+  down, the window's changes are dropped as with Cancel (decision). A wish to close it that can wait, such as the close
+  row of the taskbar button, closes nothing while the window is open and brings the window to the front, as with any
+  dialog that waits for the user (decision, 2026-12-19).
 
 ### Look and size
 
@@ -212,7 +214,8 @@ choice of this project).
   Languages (capture for the order; decision).
 - **OPTIONS-031** (stage 1) — **Marked in red.** A page on which nothing works yet has its name in the not-implemented
   red (THEMEDARK-108), and so has a section or group in which no page works; the chevron takes the red too (operator;
-  AGENTS.md rule 30, as NOTDONE-002). A section or group that was announced without a page, such as one of an
+  AGENTS.md rule 30, as NOTDONE-002). A page works when one of its settings, buttons or links does, and also
+  when it only has texts (decision, 2026-12-19). A section or group that was announced without a page, such as one of an
   extension, has no chevron.
 - **OPTIONS-032** (stage 1) — **Selecting a red entry** shows its name as a heading and one sentence: "These settings
   are not available in Rustide yet." There are no controls, not even disabled ones (decision). An
@@ -384,9 +387,15 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
 - **OPTIONS-071** (stage 1) — **Announced entries.** A section, group or page can be registered with its name and place
   only. That is how the entries of OPTIONS-030 get into the tree. When a feature later registers its page under the same
   id, it fills the entry in, which keeps its place. Two pages with contents under one id are an error at start-up, which
-  a test finds.
+  a test finds. Entries may arrive in any order: one whose parent is missing is kept and shown as soon as the parent is
+  there. An entry may have contents and entries inside; selecting it shows its contents. A page that names a setting that
+  is not registered is refused, with the setting's name (decision, 2026-12-19).
 - **OPTIONS-072** (stage 1) — **Order.** Entries stand in the order of their places. A section that names no place, such
-  as one of an extension, is sorted in by name after Debugging, and a language after All Languages (capture).
+  as one of an extension, is sorted in by name after Debugging, and a language after All Languages (capture). It is
+  compared with the names of all sections there, also those with a place (decision, 2026-12-19).
+- **OPTIONS-076** (stage 1) — **Ids** are the English names from the top to the entry, in small letters, joined by a dot,
+  with a hyphen for each space: `mcp.dangerous-actions`, `text-editor.c-sharp.tabs`. They stay when a name changes
+  (decision, 2026-12-19).
 - **OPTIONS-073** (stage 1) — **Removing a feature** removes its settings from the window. An entry that OPTIONS-030
   announces stays and is red again.
 - **OPTIONS-074** (stage 2) — Choices that take time to find, such as the installed fonts, may arrive later: the control
@@ -430,7 +439,9 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   its permissions: not opening it, not changing, searching or selecting in it, not OK and not Cancel. If an agent could
   open it, keys the user is typing at that moment could switch something on; if it could press OK, it could confirm what
   the user is still thinking about. An agent that tries gets the result "This did not run. Only the user can use the
-  Options window.", and nothing else happens (decision; ADR 0006, point 7).
+  Options window.", and nothing else happens (decision; ADR 0006, point 7). The text of MCPOPTIONS-053 is for the
+  commands `mcp.*` and, from stage 2 on, for `options.change-setting` with a setting of the section MCP (decision, 2026-12-19).
+  This holds for every command that is for the user only, also when a harmless command runs it inside.
 - **OPTIONS-081** (stage 2) — **Agents change single settings without the window**, with `options.change-setting`, which
   takes a setting's name and its new value, checks it as the window does, takes effect at once and returns the old
   value. It works only for settings declared as harmless for agents. A setting is **for the user only** when it decides
@@ -445,7 +456,8 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
     changed and not yet confirmed, whether it is enabled, and any message about wrong input;
   - `options.settings`, also while the window is closed: each registered setting with its name, page, label,
     description, value in force, default, what is allowed, whether it requires a restart, and whether an agent may
-    change it.
+    change it. `allowed` has a `kind`: `boolean`, `number` with `minimum` and `maximum`, `choice` with `values`, or
+    `text` (decision, 2026-12-19).
 - **OPTIONS-084** (stage 1) — **What each command needs** when an agent runs it (ADR 0006):
 
   | Commands | For an agent |
@@ -495,6 +507,11 @@ the measured sizes otherwise (decision).
   (MCPOPTIONS-045).
 - **Another Rustide is running**: it keeps its values until it is started again (ADR 0004). For permissions see
   MCPOPTIONS-044.
+- **The settings file is edited by hand while Rustide runs**: the window shows the values in force, which are those from
+  the start and from this window; what is in the file counts from the next start (ADR 0004). For permissions see
+  MCPOPTIONS-044 (decision, 2026-12-19).
+- **The focus moves to a control out of view**, with Tab: the page scrolls until it is in view. Red controls, the search
+  box too while it does nothing, are left out by Tab (decision, 2026-12-19).
 - **A screen smaller than the smallest size**: the window takes the size of the screen, and the page scrolls.
 
 ## Out of scope
