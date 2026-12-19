@@ -50,7 +50,7 @@ const SEARCH_PARAMETERS: [CommandParameter; 7] = {
     let [text, match_case, match_whole_word, use_regular_expressions] = SharedSearch::PARAMETERS;
     let look_in = CommandParameter {
         name: "lookIn",
-        description: "Where to search: entire-solution, current-project, current-directory, all-open-documents or current-document; as the user chose last when left out. The state find-in-files.search says which of them there are.",
+        description: "Where to search: entire-solution, current-project, current-directory, all-open-documents or current-document, or the whole paths of one or more folders, separated by ;, where a path with a ; in it stands in double quotes; as the user chose last when left out. The state find-in-files.search says which of the places there are.",
         kind: ParameterKind::Text,
         is_required: false,
     };
@@ -193,7 +193,7 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
     let needs: CommandAgentNeeds = Rc::new(|arguments, needs_app| {
         let look_in = arguments.get("lookIn").map_or_else(|| Ok(SearchChoices::chosen_last(needs_app).look_in), LookIn::from_argument);
         // A place that does not exist is refused by the command itself.
-        Ok(if look_in.is_ok_and(LookIn::has_closed_files) { vec![&CHANGE_CLOSED_FILES] } else { Vec::new() })
+        Ok(if look_in.is_ok_and(|place| place.has_closed_files()) { vec![&CHANGE_CLOSED_FILES] } else { Vec::new() })
     });
     CommandDispatcher::set_agent_needs(app, REPLACE_ALL, needs);
     let replaced = service.clone();

@@ -3,6 +3,7 @@
 use std::{
     collections::{HashMap, hash_map::Entry},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
     vec,
@@ -17,6 +18,7 @@ use crate::{
     file_type_filter::FileTypeFilter,
     file_types::FileTypes,
     folder_walk::FolderWalk,
+    merged_walks::MergedWalks,
     path_key::PathKey,
     search_access::{FOLDER_REFUSAL, SearchAccess},
 };
@@ -48,6 +50,8 @@ pub(crate) enum FileListing {
     },
     /// In a folder and below it.
     Folder(PathBuf),
+    /// In folders that somebody named, and below them.
+    Folders(Vec<PathBuf>),
     /// They are these.
     Files(Vec<PathBuf>),
 }
@@ -67,7 +71,7 @@ enum FileSequence {
     /// They are known.
     Known(vec::IntoIter<FileToSearch>),
     /// They are found on the way.
-    Walk(FolderWalk),
+    Walk(MergedWalks),
 }
 
 impl FilesToSearch {
@@ -76,10 +80,13 @@ impl FilesToSearch {
     ///
     /// # Errors
     ///
-    /// Returns that the folder is closed.
+    /// Returns that a folder is closed, or that one that somebody named is not there (FINDFILES-081).
     pub(crate) fn check(&self, access: &SearchAccess) -> Result<(), String> {
         match &self.listing {
             FileListing::Folder(folder) => access.follow(folder).map(drop).map_err(|_| FOLDER_REFUSAL.to_owned()),
+            // That a folder is closed comes before everything else, because it must not tell whether the others are there.
+            FileListing::Folders(folders) if folders.iter().any(|folder| access.follow(folder).is_err()) => Err(FOLDER_REFUSAL.to_owned()),
+            FileListing::Folders(folders) => folders.iter().try_for_each(|folder| check_is_folder(folder)),
             FileListing::Tree { .. } | FileListing::Files(_) => Ok(()),
         }
     }
@@ -89,6 +96,10 @@ impl FilesToSearch {
     pub(crate) fn into_ordered(self, is_stopped: &Arc<AtomicBool>) -> OrderedFiles {
         let Self { listing, file_types, solution_folder, documents } = self;
         let folder_key = |folder: &Path| PathKey::new(&normalize_lexically(folder));
+        let walk = |folder: PathBuf| {
+            let types = FileTypeFilter::new(&file_types, Some(folder_key(&folder)));
+            FolderWalk::new(folder, types, Arc::clone(is_stopped))
+        };
         let files = match listing {
             FileListing::Tree { tree, node_id, has_miscellaneous_files } => {
                 let own_folder = tree.node(node_id).and_then(|node| node.path()).and_then(|path| path.parent());
@@ -101,10 +112,8 @@ impl FilesToSearch {
                 }
                 FileSequence::Known(in_order(files, &types).into_iter())
             }
-            FileListing::Folder(folder) => {
-                let types = FileTypeFilter::new(&file_types, Some(folder_key(&folder)));
-                FileSequence::Walk(FolderWalk::new(folder, types, Arc::clone(is_stopped)))
-            }
+            FileListing::Folder(folder) => FileSequence::Walk(MergedWalks::new(vec![walk(folder)])),
+            FileListing::Folders(folders) => FileSequence::Walk(MergedWalks::new(folders.into_iter().map(walk).collect())),
             FileListing::Files(files) => {
                 let types = FileTypeFilter::new(&file_types, solution_folder.as_deref().map(folder_key));
                 FileSequence::Known(in_order(files.iter().map(|path| FileToSearch::new(path, TextSource::Disk)).collect(), &types).into_iter())
@@ -175,6 +184,20 @@ impl<'folder> SolutionFileFilter<'folder> {
             Entry::Occupied(known) => *known.get(),
             Entry::Vacant(unknown) => *unknown.insert(fs::symlink_metadata(folder).is_ok_and(|metadata| is_hidden_folder(folder, &metadata))),
         }
+    }
+}
+
+/// Checks that `folder` is there.
+///
+/// # Errors
+///
+/// Returns that it is not, or that it is a file.
+fn check_is_folder(folder: &Path) -> Result<(), String> {
+    match fs::metadata(folder) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(format!("{} is not a folder, so nothing was searched.", folder.display())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Err(format!("The folder {} does not exist, so nothing was searched.", folder.display())),
+        Err(error) => Err(format!("The folder {} cannot be searched: {error}.", folder.display())),
     }
 }
 

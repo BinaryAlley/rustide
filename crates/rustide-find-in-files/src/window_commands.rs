@@ -1,19 +1,22 @@
 //! The commands that Find in Files has with its windows only (FINDFILES-001, FINDFILES-032, FINDFILES-061).
 
-use std::rc::Rc;
+use std::{path::Path, rc::Rc};
 
-use gpui::{App, Context, Entity};
+use gpui::{App, Context, Entity, PathPromptOptions};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, SettingsRegistry};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, SettingsRegistry, StatusMessage};
 
 use crate::{
     FindInFiles,
+    chosen_folders::ChosenFolders,
     file_filter::FileFilter,
     find_choice::FindChoice,
     find_commands::{NEXT_RESULT, PREVIOUS_RESULT, enable_while},
     grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
+    look_in::LookIn,
     result_columns::{CODE, COLUMNS, COLUMNS_SETTING},
     result_set::ResultSet,
+    search_choices::SearchChoices,
 };
 
 /// Edit > Find and Replace > Find in Files: opens the window (FINDFILES-001).
@@ -53,6 +56,9 @@ pub(crate) const RESULTS_KEY_CONTEXT: &str = "FindResults";
 /// Why no agent runs [`SET_CHOICE`].
 const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the window Find and Replace. A search takes its own options.";
 
+/// Why no agent runs [`CHOOSE_FOLDERS`].
+const FOLDERS_ARE_ASKED_FOR: &str = "It opens a dialog in which the user chooses a folder. A search takes the paths of its folders as lookIn.";
+
 /// The input of [`SET_CHOICE`].
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
@@ -63,7 +69,7 @@ const CHOICE_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter {
         name: "value",
-        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document, and the number of a window with results for appendWindow.",
+        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document or the paths of folders, and the number of a window with results for appendWindow.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -152,8 +158,53 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
     register_filter_commands(app, service)?;
     register_column_commands(app, service)?;
-    // Choosing folders comes later (FINDFILES-076).
-    CommandDispatcher::register(app, Command::new(CHOOSE_FOLDERS, "Choose Search Folders...").not_implemented(), None)
+    let choose_folders: CommandHandler = Rc::new(|_, handler_app| {
+        ask_for_folder(handler_app);
+        Ok(())
+    });
+    let choose_command = Command::new(CHOOSE_FOLDERS, "Choose Search Folders...").with_agent_access(AgentAccess::UserOnly { reason: FOLDERS_ARE_ASKED_FOR });
+    CommandDispatcher::register(app, choose_command, Some(choose_folders))
+}
+
+/// Opens the operating system's dialog for a folder. The one that the user chooses there joins the folders to look in, or takes the place of another place
+/// (FINDFILES-081). Nothing is searched.
+fn ask_for_folder(app: &mut App) {
+    let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Look in".into()) };
+    let receiver = app.prompt_for_paths(options);
+    app.spawn(async move |task_app| {
+        let folder = match receiver.await {
+            Ok(Ok(Some(mut paths))) => paths.pop(),
+            Ok(Ok(None)) | Err(_) => None,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the dialog for a folder failed");
+                None
+            }
+        };
+        if let Some(path) = folder {
+            task_app.update(|chosen_app| {
+                if let Err(message) = add_folder(&path, chosen_app) {
+                    StatusMessage::set(chosen_app, message);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// Adds `folder` to the folders to look in.
+///
+/// # Errors
+///
+/// Returns why it cannot be one of them.
+fn add_folder(folder: &Path, app: &mut App) -> Result<(), String> {
+    let folders = match SearchChoices::chosen_last(app).look_in {
+        LookIn::Folders(chosen) => chosen.with(folder)?,
+        LookIn::EntireSolution | LookIn::CurrentProject | LookIn::CurrentDirectory | LookIn::AllOpenDocuments | LookIn::CurrentDocument => {
+            ChosenFolders::of_folder(folder)?
+        }
+    };
+    SearchChoices::keep_look_in(app, LookIn::Folders(folders));
+    Ok(())
 }
 
 /// Registers the commands that decide which results are shown, and how (FINDFILES-072), and whether they are kept (FINDFILES-073).

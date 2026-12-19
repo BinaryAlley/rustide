@@ -136,7 +136,7 @@ fn window_when_opened_should_list_the_controls_of_the_spec() {
         json!(["checkBox", "matchWholeWord", "Match whole word", true]),
         json!(["checkBox", "useRegularExpressions", "Use regular expressions", true]),
         json!(["dropDownBox", "lookIn", "Look in", true]),
-        json!(["button", "find-in-files.choose-folders", "...", false]),
+        json!(["button", "find-in-files.choose-folders", "...", true]),
         json!(["checkBox", "includeExternalItems", "Include external items", false]),
         json!(["checkBox", "includeMiscellaneousFiles", "Include miscellaneous files", true]),
         json!(["dropDownBox", "fileTypes", "File types", true]),

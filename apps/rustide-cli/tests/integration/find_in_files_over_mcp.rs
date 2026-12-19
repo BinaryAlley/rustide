@@ -600,3 +600,30 @@ fn toggle_column_when_an_agent_runs_it_should_hide_the_column() {
     let (window, _) = shared.agent_call("state_find-in-files_results-window", json!({}));
     assert_eq!(window["contextMenu"][0]["label"], "Show Columns", "{window}");
 }
+
+/// Covers FINDFILES-064, FINDFILES-076 and AGENTS.md rules 62 and 63: an agent names folders to search. One outside its own is refused in the words that it
+/// gets for the current directory there, and no results are left of it.
+#[test]
+fn find_all_when_an_agent_names_folders_should_search_only_those_it_may() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    for name in ["Shop/App/Cart.cs", "Shop/Library/Price.cs", "Shop/docs/readme.md", "Outside/Secret.cs"] {
+        files.write(name, "one Total here\n");
+    }
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let folders = |names: &[&str]| names.iter().map(|name| files.path(name).display().to_string()).collect::<Vec<_>>().join(";");
+    let (before, _) = shared.agent_call("state_find-in-files_search", json!({}));
+
+    // Act
+    let (answer, has_failed) = shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": folders(&["Shop/Library", "Shop/docs"]) }));
+    let found = shared.found_files();
+    let (refusal, is_refused) = shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": folders(&["Shop/Library", "Outside"]) }));
+
+    // Assert
+    assert_eq!((has_failed, found), (false, vec!["Price.cs".to_owned(), "readme.md".to_owned()]), "{answer}");
+    assert!(is_refused && refusal.to_string().contains("AI agents cannot search that folder."), "{refusal}");
+    assert_eq!(shared.found_files(), ["Price.cs", "readme.md"], "the refused search took away the results");
+    let (after, _) = shared.agent_call("state_find-in-files_search", json!({}));
+    assert_eq!((&after["lookIn"], &after["lookInChoices"]), (&before["lookIn"], &before["lookInChoices"]));
+}

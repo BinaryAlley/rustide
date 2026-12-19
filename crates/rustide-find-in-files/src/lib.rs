@@ -3,6 +3,7 @@
 mod active_search;
 mod active_step;
 mod block_list;
+mod chosen_folders;
 mod edited_files;
 mod file_filter;
 mod file_text;
@@ -26,6 +27,7 @@ mod grouping;
 mod line_cursor;
 mod look_in;
 mod matching_lines;
+mod merged_walks;
 mod path_key;
 mod places_to_look_in;
 mod replaced_files;

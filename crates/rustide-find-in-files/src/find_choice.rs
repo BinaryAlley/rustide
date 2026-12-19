@@ -144,7 +144,7 @@ impl FindChoice {
     }
 
     /// Returns whether the choice counts while the search looks in `look_in`: miscellaneous files come only with the whole solution (FINDFILES-071).
-    pub(crate) fn is_enabled(self, look_in: LookIn) -> bool {
-        self != Self::IncludeMiscellaneousFiles || look_in == LookIn::EntireSolution
+    pub(crate) fn is_enabled(self, look_in: &LookIn) -> bool {
+        self != Self::IncludeMiscellaneousFiles || *look_in == LookIn::EntireSolution
     }
 }

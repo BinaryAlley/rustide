@@ -422,8 +422,8 @@ fn modify_find_when_the_results_are_of_a_search_should_open_the_page_for_finding
     assert_eq!((windows.find_window("page"), windows.find_window("text")), (json!("find"), json!("Total")));
 }
 
-/// Covers FINDFILES-079: a click on a check box or a button that can be used gives it the focus, one that is disabled or not implemented leaves the focus
-/// where it is, and Enter in a box with a text does not send it back to where it was before.
+/// Covers FINDFILES-079: a click on a check box or a button that can be used gives it the focus, one that is disabled leaves the focus where it is, and
+/// Enter in a box with a text does not send it back to where it was before.
 #[test]
 fn control_when_clicked_should_have_the_focus_only_if_it_can_be_used() {
     // Arrange
@@ -432,7 +432,7 @@ fn control_when_clicked_should_have_the_focus_only_if_it_can_be_used() {
         (check_box("matchCase"), "matchCase"),
         (check_box("appendResults"), "matchCase"),
         (button(FIND_NEXT), FIND_NEXT),
-        (button("find-in-files.choose-folders"), FIND_NEXT),
+        (button("find-in-files.choose-folders"), "find-in-files.choose-folders"),
         (NEW_TEXT_BOX, "newText"),
         ("find-window-text-list-button", "text"),
     ];

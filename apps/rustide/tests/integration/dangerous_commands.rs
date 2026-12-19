@@ -461,6 +461,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// and what changes a choice that is the user's own (FINDFILES-061).
 const USER_ONLY: &[&str] = &[
+    "find-in-files.choose-folders",
     "find-in-files.set-choice",
     "mcp.disable-all-permissions",
     "mcp.enable-all-permissions",
@@ -494,7 +495,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("file.new-project", "it writes files and can run the program of a template; it also needs Open Solutions if it opens what it made"),
     ("file.print", "paper cannot be taken back"),
     ("file.save-as", "it can replace another file"),
-    ("find-in-files.choose-folders", "it opens a dialog of the system in front of the user"),
     ("solution-explorer.add-com-reference", "changes a project file"),
     ("solution-explorer.add-existing-project", "it loads a project, which runs what its files say, so it may need Open Solutions"),
     ("solution-explorer.add-existing-web-site", "it loads a project, which runs what its files say, so it may need Open Solutions"),

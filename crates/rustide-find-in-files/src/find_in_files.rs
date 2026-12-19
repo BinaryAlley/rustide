@@ -250,7 +250,7 @@ impl FindInFiles {
     pub(crate) fn find_all(&mut self, choices: SearchChoices, append_to: Option<&Entity<ResultSet>>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
         choices.file_types.check()?;
-        let place = self.places.place(choices.look_in, context)?;
+        let place = self.places.place(&choices.look_in, context)?;
         self.keep(&choices, &place, context);
         self.start_search((PlannedSearch { choices, place }, pattern), append_to, context)
     }
@@ -275,7 +275,7 @@ impl FindInFiles {
     pub(crate) fn find_match(&mut self, choices: SearchChoices, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
         choices.file_types.check()?;
-        let place = self.places.place(choices.look_in, context)?;
+        let place = self.places.place(&choices.look_in, context)?;
         self.keep(&choices, &place, context);
         self.start_step(choices, pattern, (&place, direction), context)
     }
@@ -289,7 +289,7 @@ impl FindInFiles {
         let pattern = TextPattern::new(&choices.query)?;
         choices.file_types.check()?;
         new_text.check()?;
-        let place = self.places.place(choices.look_in, context)?;
+        let place = self.places.place(&choices.look_in, context)?;
         let request = ReplacementRequest {
             pattern,
             new_text: new_text.for_query(&choices.query),
@@ -321,7 +321,7 @@ impl FindInFiles {
         let pattern = TextPattern::new(&choices.query)?;
         choices.file_types.check()?;
         new_text.check()?;
-        let place = self.places.place(choices.look_in, context)?;
+        let place = self.places.place(&choices.look_in, context)?;
         let files = self.places.files_in(&place, &choices, context)?;
         let access = self.places.access(&place, context)?;
         let description = describe(&choices, new_text);

@@ -1,6 +1,6 @@
 //! The [`SearchPlace`] type.
 
-use std::path::{Path, PathBuf};
+use std::{path::PathBuf, slice};
 
 use rustide_workspace::NodeKey;
 
@@ -14,6 +14,8 @@ pub(crate) enum SearchPlace {
     Project(NodeKey),
     /// The files in this folder and below it.
     Folder(PathBuf),
+    /// The files in these folders, which somebody named, and below them.
+    Folders(Vec<PathBuf>),
     /// Every document that is open when the search begins.
     OpenDocuments,
     /// The document of this file, or the file when it is closed.
@@ -21,11 +23,12 @@ pub(crate) enum SearchPlace {
 }
 
 impl SearchPlace {
-    /// Returns the folder that is searched, if it is one.
-    pub(crate) fn folder(&self) -> Option<&Path> {
+    /// Returns the folders that are searched, if it is folders.
+    pub(crate) fn folders(&self) -> &[PathBuf] {
         match self {
-            Self::Folder(folder) => Some(folder),
-            Self::Solution | Self::Project(_) | Self::OpenDocuments | Self::Document(_) => None,
+            Self::Folder(folder) => slice::from_ref(folder),
+            Self::Folders(folders) => folders,
+            Self::Solution | Self::Project(_) | Self::OpenDocuments | Self::Document(_) => &[],
         }
     }
 }

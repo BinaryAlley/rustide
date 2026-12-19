@@ -168,7 +168,7 @@ impl FindWindow {
 
     /// Returns what the box Look in shows.
     pub(crate) fn look_in_label(&self, app: &App) -> String {
-        self.service.read(app).places.label(self.choices(app).look_in, app)
+        self.service.read(app).places.label(&self.choices(app).look_in, app)
     }
 
     /// Returns the title of the window that results are added to, or nothing while there is none (FINDFILES-073).
@@ -185,14 +185,14 @@ impl FindWindow {
     pub(crate) fn is_enabled(&self, choice: FindChoice, app: &App) -> bool {
         let find = self.service.read(app);
         if !matches!(choice, FindChoice::AppendResults | FindChoice::AppendWindow) {
-            return choice.is_enabled(self.choices(app).look_in);
+            return choice.is_enabled(&self.choices(app).look_in);
         }
         find.window_to_append_to(app).is_some() && (choice == FindChoice::AppendResults || find.should_append)
     }
 
     /// Returns whether the button that runs `command` is enabled (FINDFILES-004, FINDFILES-017).
     pub(crate) fn can_run(&self, command: CommandId, app: &App) -> bool {
-        if command == STOP { CommandDispatcher::is_enabled(app, STOP) } else { self.can_search() }
+        if matches!(command, STOP | CHOOSE_FOLDERS) { CommandDispatcher::is_enabled(app, command) } else { self.can_search() }
     }
 
     /// Returns whether there is something to search for.
@@ -256,7 +256,7 @@ impl FindWindow {
         let closes = command == FIND_ALL && this.docking.read(app).layout().is_floating(FIND_WINDOW);
         let with_text = || CommandArguments::default().with("text", this.text_box.shown_text.clone());
         let arguments = match command {
-            STOP => CommandArguments::default(),
+            STOP | CHOOSE_FOLDERS => CommandArguments::default(),
             REPLACE_NEXT | REPLACE_ALL => with_text().with("newText", this.new_text_box.shown_text.clone()),
             _ => with_text(),
         };
@@ -316,7 +316,6 @@ impl FindWindow {
         match control {
             FindControl::Page(_) | FindControl::Expressions(_) => (true, true),
             FindControl::Choice(choice) => (choice.is_implemented(), self.is_enabled(choice, app)),
-            FindControl::Button(CHOOSE_FOLDERS) => (CommandDispatcher::is_implemented(app, CHOOSE_FOLDERS), CommandDispatcher::is_enabled(app, CHOOSE_FOLDERS)),
             FindControl::Button(command) => (CommandDispatcher::is_implemented(app, command), self.can_run(command, app)),
         }
     }
@@ -385,7 +384,7 @@ impl FindWindow {
             return earlier.texts().iter().map(|text| row(text, text, false)).collect();
         }
         let places = &self.service.read(app).places;
-        places.available(app).into_iter().map(|place| row(place.name(), &places.label(place, app), place == chosen.look_in)).collect()
+        places.available(app).into_iter().map(|place| row(place.name(), &places.label(&place, app), place == chosen.look_in)).collect()
     }
 
     /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the file types,

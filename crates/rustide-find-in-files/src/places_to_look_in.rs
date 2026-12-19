@@ -13,6 +13,7 @@ use rustide_workspace::{NodeId, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
+    chosen_folders::ChosenFolders,
     file_types::FileTypes,
     files_to_search::{FileListing, FilesToSearch},
     find_step::StepStart,
@@ -52,8 +53,8 @@ impl PlacesToLookIn {
 
     /// Remembers that the user searched `place`.
     pub(crate) fn remember(&mut self, place: &SearchPlace) {
-        if let Some(folder) = place.folder() {
-            self.last_folder = Some(folder.to_path_buf());
+        if let SearchPlace::Folder(folder) = place {
+            self.last_folder = Some(folder.clone());
         }
     }
 
@@ -62,7 +63,7 @@ impl PlacesToLookIn {
     /// # Errors
     ///
     /// Returns why there is none.
-    pub(crate) fn place(&self, look_in: LookIn, app: &App) -> Result<SearchPlace, String> {
+    pub(crate) fn place(&self, look_in: &LookIn, app: &App) -> Result<SearchPlace, String> {
         let active_path = self.documents.read(app).active().map(DocumentEntry::path);
         let no_document = || "No document is open.".to_owned();
         match look_in {
@@ -75,6 +76,7 @@ impl PlacesToLookIn {
             LookIn::CurrentDirectory => self.current_directory(app).map(|folder| SearchPlace::Folder(folder.to_path_buf())).ok_or_else(no_document),
             LookIn::AllOpenDocuments => active_path.map(|_| SearchPlace::OpenDocuments).ok_or_else(no_document),
             LookIn::CurrentDocument => active_path.map(|path| SearchPlace::Document(path.to_path_buf())).ok_or_else(no_document),
+            LookIn::Folders(folders) => Ok(SearchPlace::Folders(folders.paths())),
         }
     }
 
@@ -98,6 +100,7 @@ impl PlacesToLookIn {
                 FileListing::Tree { tree, node_id, has_miscellaneous_files: false }
             }
             SearchPlace::Folder(folder) => FileListing::Folder(folder.clone()),
+            SearchPlace::Folders(folders) => FileListing::Folders(folders.clone()),
             SearchPlace::OpenDocuments => FileListing::Files(well.documents().into_iter().map(|entry| entry.path().to_path_buf()).collect()),
             SearchPlace::Document(path) => FileListing::Files(vec![path.clone()]),
         };
@@ -115,11 +118,11 @@ impl PlacesToLookIn {
     /// closed folder by it. [`FilesToSearch::check`] finds out the rest.
     pub(crate) fn access(&self, place: &SearchPlace, app: &App) -> Result<Arc<SearchAccess>, String> {
         let access = SearchAccess::new(FileAccess::now(app));
-        let is_closed = |folder| {
+        let is_closed = |folder: &PathBuf| {
             let destination = self.known_destination(folder, app);
             access.check_folder(folder).is_err() || destination.is_some_and(|known| SearchAccess::check_for(&FileAccess::now(app), folder, &known).is_err())
         };
-        if place.folder().is_some_and(is_closed) { Err(FOLDER_REFUSAL.to_owned()) } else { Ok(Arc::new(access)) }
+        if place.folders().iter().any(is_closed) { Err(FOLDER_REFUSAL.to_owned()) } else { Ok(Arc::new(access)) }
     }
 
     /// Returns where `folder` leads if an open document in it tells: where its own path was found to lead, without the name of the file. A file with another
@@ -155,18 +158,23 @@ impl PlacesToLookIn {
 
     /// Returns the list of the places as automation shows it: each with its name, its label and whether it is there now (FINDFILES-010).
     pub(crate) fn to_json(&self, app: &App) -> Vec<Value> {
-        let choice = |look_in: LookIn| json!({ "id": look_in.name(), "label": self.label(look_in, app), "isAvailable": self.place(look_in, app).is_ok() });
-        LookIn::ALL.into_iter().map(choice).collect()
+        let choice = |look_in: LookIn| json!({ "id": look_in.name(), "label": self.label(&look_in, app), "isAvailable": self.place(&look_in, app).is_ok() });
+        Self::all(app).map(choice).collect()
     }
 
     /// Returns the places that are there now, in the order of the list.
     pub(crate) fn available(&self, app: &App) -> Vec<LookIn> {
-        LookIn::ALL.into_iter().filter(|look_in| self.place(*look_in, app).is_ok()).collect()
+        Self::all(app).filter(|look_in| self.place(look_in, app).is_ok()).collect()
+    }
+
+    /// Returns everything in the list: the places that are always there, and the folders that were searched last (FINDFILES-081).
+    fn all(app: &App) -> impl Iterator<Item = LookIn> {
+        LookIn::PLACES.into_iter().chain(ChosenFolders::earlier(app).into_iter().map(LookIn::Folders))
     }
 
     /// Returns what the list calls `look_in` now: the current directory has its path behind it.
-    pub(crate) fn label(&self, look_in: LookIn, app: &App) -> String {
-        let folder = self.current_directory(app).filter(|_| look_in == LookIn::CurrentDirectory);
+    pub(crate) fn label(&self, look_in: &LookIn, app: &App) -> String {
+        let folder = self.current_directory(app).filter(|_| *look_in == LookIn::CurrentDirectory);
         folder.map_or_else(|| look_in.label().to_owned(), |path| format!("{} ({})", look_in.label(), path.display()))
     }
 

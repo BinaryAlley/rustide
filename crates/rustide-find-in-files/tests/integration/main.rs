@@ -12,6 +12,8 @@ mod find_in_files;
 mod find_next;
 mod find_shell;
 mod find_window;
+mod folders;
+mod folders_and_agents;
 mod hostile_input;
 mod kept_results;
 mod list_view;

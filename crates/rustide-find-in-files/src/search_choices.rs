@@ -4,13 +4,13 @@ use gpui::App;
 use rustide_text_search::TextQuery;
 use rustide_user_interface::{NewText, Setting, SettingsRegistry, SharedSearch};
 
-use crate::{file_types::FileTypes, look_in::LookIn};
+use crate::{chosen_folders::ChosenFolders, file_types::FileTypes, look_in::LookIn};
 
 /// Where the next search looks.
 const LOOK_IN: Setting<LookIn> = Setting {
     name: "find-in-files.look-in",
     default: LookIn::EntireSolution,
-    description: "Where Find in Files looks: entire-solution, current-project, current-directory, all-open-documents or current-document.",
+    description: "Where Find in Files looks: entire-solution, current-project, current-directory, all-open-documents, current-document, or the whole paths of folders separated by ;.",
 };
 
 /// Whether the next search of the whole solution looks into open documents that belong to no project (FINDFILES-014).
@@ -43,6 +43,7 @@ impl SearchChoices {
         SharedSearch::register(app)?;
         NewText::register(app)?;
         FileTypes::register_settings(app)?;
+        ChosenFolders::register_settings(app)?;
         SettingsRegistry::register(app, &LOOK_IN)?;
         SettingsRegistry::register(app, &INCLUDE_MISCELLANEOUS_FILES)
     }
@@ -67,9 +68,9 @@ impl SearchChoices {
         SettingsRegistry::set(app, &INCLUDE_MISCELLANEOUS_FILES, is_on);
     }
 
-    /// Keeps where to look and the options as the user's last choices. The text and the file types stay out of the earlier ones.
+    /// Keeps where to look and the options as the user's last choices. The text, the folders and the file types stay out of the earlier ones.
     pub(crate) fn keep_all_but_text(&self, app: &mut App) {
-        Self::keep_look_in(app, self.look_in);
+        Self::keep_look_in(app, self.look_in.clone());
         Self::keep_include_miscellaneous_files(app, self.should_include_miscellaneous_files);
         self.file_types.keep_choice(app);
         SharedSearch::keep_options(app, &self.query);
@@ -79,6 +80,9 @@ impl SearchChoices {
     pub(crate) fn keep(&self, app: &mut App) {
         SharedSearch::keep_text(app, &self.query.text);
         self.file_types.keep(app);
+        if let LookIn::Folders(folders) = &self.look_in {
+            folders.keep(app);
+        }
         self.keep_all_but_text(app);
     }
 }
