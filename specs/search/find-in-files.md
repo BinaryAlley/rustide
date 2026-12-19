@@ -264,9 +264,14 @@ All of this is decision, 2026-12-19, except where marked.
   `find-in-files.group-by`, `find-in-files.list-view`, `find-in-files.keep-results-by-default`.
 - **FINDFILES-079** (stage 2) — **The window with the keyboard.** Tab goes to the next control and Shift+Tab to the one before,
   in the order in which they are shown, and from the last to the first. Controls that are disabled or not implemented are
-  passed over. Space switches a check box and presses a button, and Enter presses the button that has the focus. Arrow
+  passed over. The names of the two pages are controls too. Space switches a check box, presses a button and chooses a
+  page. Enter presses the button or chooses the page that has the focus, and anywhere else it presses the default
+  button, as in the options window. The state `find-in-files.window` has `focusedControl`, the `id` of the entry in
+  `controls` that has the focus, or null. Arrow
   down in the search text, the new text, Look in and File types opens the list, as QUICKFIND-056 says. The control with
   the focus has the outline of THEMEDARK-245. A tab character is looked for with `\t` in a regular expression.
+- **FINDFILES-080** (stage 2) — **Modify Find after a replacement** opens the page for replacing, with the new text and the
+  choices of that replacement.
 
 ### Replacing
 
