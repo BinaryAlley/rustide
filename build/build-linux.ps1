@@ -54,6 +54,17 @@ if ($null -eq (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw 'docker is not on the PATH. Install Docker Desktop and start it, then run this script again.'
 }
 
+# Without a running engine every docker command fails with a message about a pipe or socket that nobody understands. The
+# query is sent through cmd or sh, because Windows PowerShell turns the error output of a native command into an error.
+$engineQuery = 'docker version --format "{{.Server.Os}}"'
+$engineSystem = if ($env:OS -eq 'Windows_NT') { & cmd /c "$engineQuery 2>nul" } else { & sh -c "$engineQuery 2>/dev/null" }
+if ($LASTEXITCODE -ne 0) {
+    throw 'Docker is not running, so nothing was built. Start Docker Desktop, wait until it says that it is running, and run this script again.'
+}
+if ($engineSystem -ne 'linux') {
+    throw "Docker runs $engineSystem containers, so nothing was built. Switch Docker Desktop to Linux containers and run this script again."
+}
+
 $toolchainComponents = (Read-PinnedValue 'rust-toolchain.toml' '^components\s*=\s*\[([^\]]*)\]') -replace '[\s"]', ''
 $buildArguments = [ordered]@{
     RUST_TOOLCHAIN         = Read-PinnedValue 'rust-toolchain.toml' '^channel\s*=\s*"([^"]+)"'
