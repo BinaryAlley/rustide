@@ -39,6 +39,13 @@ internal sealed class LanguageWorkspace : IDisposable
     }
 
     /// <summary>
+    /// Raised when the workspace knows more or something else than before, so that earlier answers may be different when
+    /// asked for again (SYNTAX-083): a solution was loaded or closed, or source files were added. Every open document is
+    /// where it belongs by then, and no lock is held.
+    /// </summary>
+    public event Action? KnowledgeChanged;
+
+    /// <summary>
     /// Loads the solution at <paramref name="solutionPath"/>, replacing the one loaded before. Open documents keep the
     /// text the frontend gave them, in whichever project they now belong to, and are prepared for completion there
     /// (COMPLETION-181).
@@ -81,6 +88,7 @@ internal sealed class LanguageWorkspace : IDisposable
                     StartWarmUpLocked(path, placed);
                 }
             }
+            KnowledgeChanged?.Invoke();
             return new EvaluationCompletion.Completed();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -117,6 +125,7 @@ internal sealed class LanguageWorkspace : IDisposable
     public void AddSourceFiles(string projectPath, IReadOnlyList<string> paths)
     {
         string[] existing = [.. paths.Where(File.Exists)];
+        bool hasChanged = false;
         lock (_lock)
         {
             foreach (string path in existing)
@@ -125,7 +134,12 @@ internal sealed class LanguageWorkspace : IDisposable
                 {
                     _addedWhileLoading.Add((projectPath, path));
                 }
-                if (AddSourceFileLocked(projectPath, path) && _documents.TryGetValue(path, out MirroredDocument? document))
+                if (!AddSourceFileLocked(projectPath, path))
+                {
+                    continue;
+                }
+                hasChanged = true;
+                if (_documents.TryGetValue(path, out MirroredDocument? document))
                 {
                     MirroredDocument placed = Place(path, document.Version, document.Text, document);
                     _documents[path] = placed;
@@ -133,18 +147,28 @@ internal sealed class LanguageWorkspace : IDisposable
                 }
             }
         }
+        if (hasChanged)
+        {
+            KnowledgeChanged?.Invoke();
+        }
     }
 
     /// <summary>Unloads the open solution, if any: every open document becomes a loose file.</summary>
     public void CloseSolution()
     {
+        bool hadSolution;
         lock (_lock)
         {
+            hadSolution = _solution is not null;
             CloseSolutionLocked();
             foreach ((string path, MirroredDocument document) in _documents.ToArray())
             {
                 _documents[path] = Place(path, document.Version, document.Text, document);
             }
+        }
+        if (hadSolution)
+        {
+            KnowledgeChanged?.Invoke();
         }
     }
 

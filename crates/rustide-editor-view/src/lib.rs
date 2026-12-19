@@ -15,6 +15,7 @@ mod editor_pointer;
 mod editor_render;
 mod editor_undo;
 mod editor_view;
+mod failed_requests;
 mod focused_commands;
 mod horizontal_scroll_bar;
 mod language_support;

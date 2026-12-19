@@ -18,6 +18,7 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         MessageFromHost::ProjectEvaluatedNotification(_)
         | MessageFromHost::EvaluateProjectsResponse(_)
         | MessageFromHost::OpenWorkspaceResponse(_)
+        | MessageFromHost::LanguageKnowledgeChangedNotification(_)
         | MessageFromHost::ClassifyResponse(_)
         | MessageFromHost::CompletionResponse(_)
         | MessageFromHost::CompletionDescriptionResponse(_)

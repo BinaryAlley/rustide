@@ -83,6 +83,10 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn service_run(&self) -> u64 {
+        self.host.start_count()
+    }
+
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
         let path = self.path.to_string_lossy().into_owned();
         let version = snapshot.version().get();

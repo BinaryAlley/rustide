@@ -92,9 +92,12 @@ impl Global for Languages {}
 /// is still being classified, scrolling to text neither classified nor asked about drops the request under way, which
 /// cancels it, and asks for the lines then in view after the same short while; once the whole text is classified,
 /// scrolling asks nothing. An answer's spans color over the syntax pass's, after being moved to the current text; the
-/// lines an edit touches lose their semantic colors until the next answer. A failed request leaves the colors as they
-/// are and stops the classification of that text until the text changes or the view shows text outside the failed
-/// range.
+/// lines an edit touches lose their semantic colors until the next answer. When
+/// the language services know something else than before ([`rustide_user_interface::LanguageKnowledge`]), the editor asks
+/// for the whole text again while the old colors stay, at once when the document is on screen and otherwise when it is
+/// shown. A failed request leaves the colors as they are. Its range is asked for again after a pause while the document is
+/// on screen, and after several failures in a row only once the text, that knowledge or the language
+/// service's run ([`rustide_language::LanguageDocument::service_run`]) is another one (SYNTAX-083).
 ///
 /// For indentation, the editor asks the [`IndentationProvider`] on the user interface thread, with the current
 /// snapshot, how deep a line must be indented: each time a single caret is placed on a line that is empty or holds

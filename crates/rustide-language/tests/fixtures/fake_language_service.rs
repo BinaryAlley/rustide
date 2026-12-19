@@ -49,6 +49,13 @@ impl FakeLanguageService {
         self.shared.lock().words.push((word.to_owned(), classification));
     }
 
+    /// Makes the service one that was started anew, which the documents report with [`LanguageDocument::service_run`](crate::LanguageDocument::service_run).
+    /// It tells nobody, and keeps what the test chose.
+    pub fn restart(&self) {
+        let mut shared = self.shared.lock();
+        shared.run = shared.run.saturating_add(1);
+    }
+
     /// Makes every later classify call wait until the test answers it.
     pub fn hold_answers(&self) {
         self.shared.lock().held_kinds.push(FakeCallKind::Classify);
@@ -269,6 +276,8 @@ impl LanguageService for FakeLanguageService {
 /// What a [`FakeLanguageService`] shares with its documents.
 #[derive(Debug, Default)]
 pub(crate) struct FakeLanguageServiceShared {
+    /// How often the service was started anew.
+    pub(crate) run: u64,
     /// The words to classify, with the classification of each.
     pub(crate) words: Vec<(String, Classification)>,
     /// The kinds of call that wait for the test to answer them.

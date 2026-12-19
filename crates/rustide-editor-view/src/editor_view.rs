@@ -23,7 +23,8 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, FileAccess, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, UndoDirection, to_color,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, LanguageKnowledge, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle,
+    UndoDirection, to_color,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -33,6 +34,7 @@ use crate::{
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
+    failed_requests::FailedRequests,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
@@ -95,6 +97,10 @@ pub struct EditorView {
     language_service: Option<Arc<dyn LanguageService>>,
     /// Classifies the text by meaning once the file is open; `None` for files no language service serves.
     semantics: Option<DocumentSemantics>,
+    /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
+    visibility: DocumentVisibility,
+    /// Asks again when the language services know something else, while the document is on screen.
+    _knowledge_subscription: Subscription,
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
@@ -139,13 +145,27 @@ struct DocumentSemantics {
     given_version: TextVersion,
     /// The version of the text being classified, or `None` before the first request.
     classified_version: Option<TextVersion>,
+    /// What [`LanguageKnowledge`] the answers in `classified` are from, by its number of changes.
+    knowledge: u64,
     /// The parts of the text at `classified_version` whose classification has been applied.
     classified: ClassifiedRanges,
-    /// The range of that text last asked about and not classified yet: waiting for its delay or its answer, or failed,
-    /// in which case it is not asked again until the text changes or the view shows text outside it.
+    /// The range of that text asked about and not classified yet: waiting for its delay or its answer.
     requested: Option<Range<ByteOffset>>,
+    /// Whether `requested` was sent, so that it waits for its answer.
+    is_sent: bool,
+    /// The requests that failed since the last answer, for that text and knowledge.
+    failed: FailedRequests,
     /// The request waiting for its delay or its answer; dropping it cancels it.
     task: Option<Task<()>>,
+}
+
+impl DocumentSemantics {
+    /// Forgets the request under way, if any, which cancels it.
+    fn drop_request(&mut self) {
+        self.requested = None;
+        self.is_sent = false;
+        self.task = None;
+    }
 }
 
 /// Whether the document's file is loading, failed to load, or is open.
@@ -232,6 +252,8 @@ impl EditorView {
                 classification,
                 language_service,
                 semantics: None,
+                visibility: DocumentVisibility::Hidden,
+                _knowledge_subscription: Self::follow_knowledge(context),
                 load_task: None,
                 destination: None,
                 is_refused: false,
@@ -343,8 +365,11 @@ impl EditorView {
                 document,
                 given_version: snapshot.version(),
                 classified_version: None,
+                knowledge: LanguageKnowledge::change_count(context),
                 classified: ClassifiedRanges::default(),
                 requested: None,
+                is_sent: false,
+                failed: FailedRequests::default(),
                 task: None,
             });
         }
@@ -353,40 +378,67 @@ impl EditorView {
         context.notify();
     }
 
+    /// Asks again when the language services know something else, while the document is on screen and the returned subscription is kept (SYNTAX-083).
+    fn follow_knowledge(context: &mut Context<'_, Self>) -> Subscription {
+        context.observe_global::<LanguageKnowledge>(|this, knowledge_context| {
+            if this.visibility == DocumentVisibility::Shown {
+                this.refresh_semantics(knowledge_context);
+            }
+        })
+    }
+
     /// Gives the language document the current text when it changed, and keeps the semantic pass classifying the whole
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
-    /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`].
+    /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
+    /// know something else than for the last answers, it asks at once (SYNTAX-083).
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.request_semantics(SEMANTIC_DELAY, context);
     }
 
     /// Asks, after `delay`, for the next part of the text to classify by meaning, one request at a time: the
     /// unclassified lines in view first, then the rest of the text in pieces. A new version of the text starts over,
-    /// dropping the request for the old one. Asks nothing while the request under way covers what the view lacks, nor
-    /// once the whole current text is classified, so scrolling over classified text costs nothing.
+    /// dropping the request for the old one, and so does a change of what the language services know, without `delay`; a
+    /// request that waits for the text to stay still is answered from the new knowledge and stays. The colors stay until
+    /// the answer is there. Asks nothing while the request under way covers what the view lacks, nor once the whole
+    /// current text is classified, so scrolling over classified text costs nothing. After a failure it waits as
+    /// [`FailedRequests`] says.
     fn request_semantics(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
         self.update_language_document();
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();
         let in_view = self.lines_in_view(model, &snapshot);
+        let knowledge = LanguageKnowledge::change_count(context);
+        let executor = context.background_executor().clone();
         let Some(semantics) = self.semantics.as_mut() else { return };
-        if semantics.classified_version != Some(version) {
+        let has_new_text = semantics.classified_version != Some(version);
+        let has_new_knowledge = semantics.knowledge != knowledge;
+        if has_new_text || has_new_knowledge {
             semantics.classified_version = Some(version);
+            semantics.knowledge = knowledge;
             semantics.classified = ClassifiedRanges::default();
-            semantics.requested = None;
-            semantics.task = None;
-        } else if semantics.requested.is_some() && semantics.classified.covers(&in_view, semantics.requested.as_ref()) {
+            if has_new_text || semantics.is_sent || semantics.failed.are_there() {
+                semantics.drop_request();
+            }
+            semantics.failed = FailedRequests::default();
+        }
+        if semantics.requested.is_some() && semantics.classified.covers(&in_view, semantics.requested.as_ref()) {
             return;
         }
         let Some(range) = semantics.classified.next_request(&in_view, &snapshot) else { return };
+        let Some(pause) = semantics.failed.pause(executor.now(), semantics.document.service_run()) else { return };
+        let delay = if has_new_knowledge && !has_new_text { Duration::ZERO } else { delay.max(pause) };
         semantics.requested = Some(range.clone());
-        let executor = context.background_executor().clone();
+        semantics.is_sent = false;
         semantics.task = Some(context.spawn(async move |view, task_context| {
             if !delay.is_zero() {
                 executor.timer(delay).await;
             }
-            let asked = view.update(task_context, |this, _| this.semantics.as_mut().map(|current| current.document.classify(&snapshot, range.clone())));
+            let asked = view.update(task_context, |this, _| {
+                let current = this.semantics.as_mut()?;
+                current.is_sent = true;
+                Some(current.document.classify(&snapshot, range.clone()))
+            });
             let Ok(Some(request)) = asked else { return };
             let answer = request.await;
             if let Err(error) = view.update(task_context, |this, update_context| this.finish_semantic_request(answer, version, range, update_context)) {
@@ -396,7 +448,9 @@ impl EditorView {
     }
 
     /// Applies `answer`, the classification of `range` of the text at `version`, and asks at once for the next part of
-    /// that text, which has stayed still since. A failure changes no color and leaves `range` asked about.
+    /// that text, which has stayed still since. Without an answer no color changes. After a failure a document
+    /// on screen asks again by itself, when [`FailedRequests`] allows it; a hidden one, and any after a request that was
+    /// cancelled or came too late, when the editor next looks at what its view lacks (SYNTAX-083).
     fn finish_semantic_request(
         &mut self,
         answer: Result<ClassificationUpdate, LanguageServiceError>,
@@ -405,12 +459,19 @@ impl EditorView {
         context: &mut Context<'_, Self>,
     ) {
         if let Some(semantics) = self.semantics.as_mut() {
-            semantics.task = None;
+            semantics.drop_request();
         }
         let update = match answer {
             Ok(update) => update,
             Err(error) => {
                 tracing::debug!(%error, "the text was not classified by meaning");
+                let is_failure = matches!(error, LanguageServiceError::Failed { .. } | LanguageServiceError::Unavailable { .. });
+                if let Some(semantics) = self.semantics.as_mut().filter(|_| is_failure) {
+                    semantics.failed.add(context.background_executor().now(), semantics.document.service_run());
+                }
+                if is_failure && self.visibility == DocumentVisibility::Shown {
+                    self.request_semantics(Duration::ZERO, context);
+                }
                 return;
             }
         };
@@ -420,7 +481,7 @@ impl EditorView {
         let current = self.semantics.as_mut().filter(|semantics| semantics.classified_version == Some(version));
         if let Some(semantics) = current {
             semantics.classified.add(range);
-            semantics.requested = None;
+            semantics.failed = FailedRequests::default();
             self.request_semantics(Duration::ZERO, context);
         }
         context.notify();
@@ -1204,6 +1265,19 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn state(&self, app: &App) -> Value {
         self.document_state(app)
+    }
+
+    fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
+        self.visibility = visibility;
+        match visibility {
+            DocumentVisibility::Shown => self.refresh_semantics(context),
+            DocumentVisibility::Hidden => {
+                // A request that waits to be repeated after a failure can wait until the document is shown.
+                if let Some(semantics) = self.semantics.as_mut().filter(|semantics| !semantics.is_sent && semantics.failed.are_there()) {
+                    semantics.drop_request();
+                }
+            }
+        }
     }
 
     fn is_loading(&self) -> bool {

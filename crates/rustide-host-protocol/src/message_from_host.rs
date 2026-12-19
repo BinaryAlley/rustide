@@ -2,8 +2,8 @@
 
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
-    CompletionResponse, EvaluateProjectsResponse, HostReadyNotification, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
-    ProjectBuildStartedNotification, ProjectEvaluatedNotification,
+    CompletionResponse, EvaluateProjectsResponse, HostReadyNotification, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse,
+    ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectEvaluatedNotification,
 };
 
 /// Any message the host sends to the frontend.
@@ -18,6 +18,8 @@ pub enum MessageFromHost {
     EvaluateProjectsResponse(EvaluateProjectsResponse),
     /// See [`OpenWorkspaceResponse`].
     OpenWorkspaceResponse(OpenWorkspaceResponse),
+    /// See [`LanguageKnowledgeChangedNotification`].
+    LanguageKnowledgeChangedNotification(LanguageKnowledgeChangedNotification),
     /// See [`ClassifyResponse`].
     ClassifyResponse(ClassifyResponse),
     /// See [`CompletionResponse`].

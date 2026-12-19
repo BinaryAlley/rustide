@@ -26,6 +26,7 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     /// <returns>A task that ends with the session.</returns>
     public async Task RunAsync()
     {
+        _workspace.KnowledgeChanged += () => output.Write(new LanguageKnowledgeChangedNotification());
         output.Write(new HostReadyNotification(ProtocolVersion.Current));
         while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
         {

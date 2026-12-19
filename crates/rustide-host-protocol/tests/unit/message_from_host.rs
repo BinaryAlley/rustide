@@ -4,8 +4,8 @@ use crate::{
     BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
     CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
     CompletionOutcome, CompletionResponse, DescriptionPart, DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion,
-    HostReadyNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification,
-    ProjectNumber, RequestId, Utf16Offset,
+    HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome,
+    ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
 };
 
 #[test]
@@ -51,6 +51,10 @@ fn serialize_when_message_answers_a_workspace_or_classify_request_should_name_it
         (
             MessageFromHost::OpenWorkspaceResponse(OpenWorkspaceResponse { request_id: RequestId::new(1), completion: EvaluationCompletion::Completed }),
             r#"{"type":"openWorkspaceResponse","body":{"requestId":1,"completion":{"kind":"completed"}}}"#,
+        ),
+        (
+            MessageFromHost::LanguageKnowledgeChangedNotification(LanguageKnowledgeChangedNotification {}),
+            r#"{"type":"languageKnowledgeChangedNotification","body":{}}"#,
         ),
         (
             MessageFromHost::ClassifyResponse(ClassifyResponse {

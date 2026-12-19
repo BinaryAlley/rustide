@@ -7,7 +7,7 @@ use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::UndoDirection;
+use crate::{DocumentVisibility, UndoDirection};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -51,6 +51,11 @@ pub trait DocumentView: Render + Focusable {
 
     /// Returns what automation shows about the document.
     fn state(&self, app: &App) -> Value;
+
+    /// Tells whether the document is on screen from now on; until the first call it is not. The shell may say again what it said before. An editor that shows
+    /// what a language service answered brings it up to date when the document is shown, and whenever [`crate::LanguageKnowledge`] changes until it is hidden
+    /// (SYNTAX-083). Others keep the default.
+    fn set_visibility(&mut self, _visibility: DocumentVisibility, _context: &mut Context<'_, Self>) {}
 
     /// Returns whether the document is still being read. An editor that reads its file in the background returns `true` until it has read it or failed
     /// to, and notifies its observers then: whoever opened the document to show a place in it waits for that, and shows the place when there is a caret.

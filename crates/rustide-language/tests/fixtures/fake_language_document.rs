@@ -56,6 +56,10 @@ impl LanguageDocument for FakeLanguageDocument {
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::classify_calls_mut, call })
     }
 
+    fn service_run(&self) -> u64 {
+        self.shared.lock().run
+    }
+
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
         let mut shared = self.shared.lock();
         let answer = (!shared.is_held(FakeCallKind::Complete)).then(|| shared.offered_list(snapshot, caret));

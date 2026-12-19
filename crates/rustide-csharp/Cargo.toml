@@ -24,6 +24,8 @@ tree-sitter-c-sharp.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+parking_lot.workspace = true
+rustide-commands.workspace = true
 rustide-host-protocol.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true

@@ -164,6 +164,7 @@ impl BuildRun {
             | MessageFromHost::ProjectEvaluatedNotification(_)
             | MessageFromHost::EvaluateProjectsResponse(_)
             | MessageFromHost::OpenWorkspaceResponse(_)
+            | MessageFromHost::LanguageKnowledgeChangedNotification(_)
             | MessageFromHost::ClassifyResponse(_)
             | MessageFromHost::CompletionResponse(_)
             | MessageFromHost::CompletionDescriptionResponse(_)

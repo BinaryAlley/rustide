@@ -17,7 +17,7 @@ public sealed class HostSessionTests
         await new HostSession(new StringReader(""), output.Writer, TextWriter.Null).RunAsync();
 
         // Assert
-        Assert.Equal(["""{"type":"hostReadyNotification","body":{"protocolVersion":5}}"""], output.Lines);
+        Assert.Equal([$$$"""{"type":"hostReadyNotification","body":{"protocolVersion":{{{ProtocolVersion.Current}}}}}"""], output.Lines);
     }
 
     [Fact]
@@ -242,7 +242,8 @@ public sealed class HostSessionTests
         await new HostSession(new StringReader(requestLine + "\n"), output.Writer, TextWriter.Null).RunAsync();
 
         // Assert
-        Assert.Equal(["hostReadyNotification", "openWorkspaceResponse"], output.MessageTypes);
+        Assert.Equal("hostReadyNotification", output.MessageTypes[0]);
+        Assert.Equal(["languageKnowledgeChangedNotification", "openWorkspaceResponse"], output.MessageTypes.Skip(1).Order(StringComparer.Ordinal));
         Assert.Equal(new OpenWorkspaceResponse(3, new EvaluationCompletion.Completed()), Assert.Single(output.OpenWorkspaceResponses));
     }
 
@@ -496,6 +497,120 @@ public sealed class HostSessionTests
         ClassifyResponse response = Assert.Single(output.ClassifyResponses);
         Assert.Equal("type.class", ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(response.Outcome), SampleCode.ShelfAndUse, "Shelf s;", "Shelf"));
     }
+
+    /// <summary>
+    /// Covers SYNTAX-083: the notification comes once the open documents are in their projects, so what is asked right after
+    /// it is answered with the solution's types. Before it, the document is a loose file.
+    /// </summary>
+    [Fact]
+    public async Task RunAsync_WhenASolutionIsLoaded_ShouldSayThatMoreIsKnownOnceItAnswersFromIt()
+    {
+        // Arrange
+        using SampleSolution solution = new();
+        await using HostConversation host = new();
+        await host.SendAsync(DocumentOpenedLine(solution.UseDocumentPath, 1, SampleSolution.UseDocumentText));
+        string? before = await ClassificationOfStoredAsync(host, solution, 1);
+
+        // Act
+        await host.SendAsync(OpenWorkspaceLine(2, solution.SolutionPath));
+
+        // Assert
+        await host.ReceiveUntilAsync("languageKnowledgeChangedNotification");
+        Assert.Null(before);
+        Assert.Equal("type.class", await ClassificationOfStoredAsync(host, solution, 3));
+    }
+
+    /// <summary>Covers SYNTAX-083: a closed solution is something else than before too.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheSolutionIsClosed_ShouldSayThatSomethingElseIsKnownOnceItAnswersWithoutIt()
+    {
+        // Arrange
+        using SampleSolution solution = new();
+        await using HostConversation host = new();
+        await host.SendAsync(DocumentOpenedLine(solution.UseDocumentPath, 1, SampleSolution.UseDocumentText));
+        await host.SendAsync(OpenWorkspaceLine(1, solution.SolutionPath));
+        await host.ReceiveAllAsync("languageKnowledgeChangedNotification", "openWorkspaceResponse");
+
+        // Act
+        await host.SendAsync("""{"type":"workspaceClosedNotification","body":{}}""");
+
+        // Assert
+        await host.ReceiveUntilAsync("languageKnowledgeChangedNotification");
+        Assert.Null(await ClassificationOfStoredAsync(host, solution, 2));
+    }
+
+    /// <summary>Covers SYNTAX-083: code in other files can use the types of a new one.</summary>
+    [Fact]
+    public async Task RunAsync_WhenSourceFilesAreAdded_ShouldSayThatMoreIsKnownOnceItKnowsThem()
+    {
+        // Arrange
+        const string UseOfLamp = "using Models;\n\nnamespace App;\n\ninternal sealed class Use\n{\n    public Lamp Stored { get; } = new Lamp();\n}\n";
+        using SampleSolution solution = new();
+        await using HostConversation host = new();
+        await host.SendAsync(DocumentOpenedLine(solution.UseDocumentPath, 1, UseOfLamp));
+        await host.SendAsync(OpenWorkspaceLine(1, solution.SolutionPath));
+        await host.ReceiveAllAsync("languageKnowledgeChangedNotification", "openWorkspaceResponse");
+        string lampPath = solution.PathOf("Models/Lamp.cs");
+        await File.WriteAllTextAsync(lampPath, "namespace Models;\n\npublic class Lamp;\n", TestContext.Current.CancellationToken);
+
+        // Act
+        await host.SendAsync(JsonSerializer.Serialize(new
+        {
+            type = "sourceFilesAddedNotification",
+            body = new { projectPath = solution.PathOf("Models/Models.csproj"), paths = new[] { lampPath } },
+        }));
+
+        // Assert
+        await host.ReceiveUntilAsync("languageKnowledgeChangedNotification");
+        await host.SendAsync(ClassifyLine(2, solution.UseDocumentPath, 1, 0, (uint)UseOfLamp.Length));
+        ClassifyResponse response = await host.ReceiveAsync("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse);
+        Assert.Equal("type.class", ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(response.Outcome), UseOfLamp, "public Lamp Stored", "Lamp"));
+    }
+
+    /// <summary>Covers SYNTAX-083: a load that brought nothing makes nobody ask again.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheSolutionCannotBeLoaded_ShouldNotSayThatMoreIsKnown()
+    {
+        // Arrange
+        using SampleSolution solution = new();
+        HostOutput output = new();
+        string[] lines = [DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse), OpenWorkspaceLine(2, solution.PathOf("Missing.slnx"))];
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        Assert.Equal(["hostReadyNotification", "openWorkspaceResponse"], output.MessageTypes);
+    }
+
+    /// <summary>Covers SYNTAX-083: a cancelled load says nothing either, unless it had ended before the cancellation came.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheLoadIsCancelled_ShouldSayThatMoreIsKnownOnlyIfItWasLoaded()
+    {
+        // Arrange
+        using SampleSolution solution = new();
+        HostOutput output = new();
+        string[] lines = [OpenWorkspaceLine(2, solution.SolutionPath), """{"type":"cancelRequestNotification","body":{"requestId":2}}"""];
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        bool isLoaded = Assert.Single(output.OpenWorkspaceResponses).Completion is EvaluationCompletion.Completed;
+        Assert.Equal(isLoaded, output.MessageTypes.Contains("languageKnowledgeChangedNotification"));
+    }
+
+    // Asks for the classification of the type of the property `Stored`, a class of the project that the document's project references.
+    private static async Task<string?> ClassificationOfStoredAsync(HostConversation host, SampleSolution solution, ulong requestId)
+    {
+        string text = SampleSolution.UseDocumentText;
+        await host.SendAsync(ClassifyLine(requestId, solution.UseDocumentPath, 1, 0, (uint)text.Length));
+        ClassifyResponse response = await host.ReceiveAsync("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse);
+        return ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(response.Outcome), text, "public Shelf Stored", "Shelf");
+    }
+
+    private static string OpenWorkspaceLine(ulong requestId, string solutionPath) =>
+        JsonSerializer.Serialize(new { type = "openWorkspaceRequest", body = new { requestId, solutionPath } });
 
     private static string DocumentOpenedLine(string path, ulong version, string text) =>
         JsonSerializer.Serialize(new { type = "documentOpenedNotification", body = new { path, version, text } });

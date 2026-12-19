@@ -40,6 +40,12 @@ pub trait LanguageDocument: Send {
     /// The request runs while the returned future is kept; it does not need to be polled on any particular thread.
     fn classify(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>) -> SemanticClassification;
 
+    /// Returns a number that differs each time the service behind the document was started anew, so that what failed can be asked for again (SYNTAX-083). A
+    /// service that never stops leaves the default.
+    fn service_run(&self) -> u64 {
+        0
+    }
+
     /// Asks for the completion list at `caret` in `snapshot`, the version last given, because of `trigger`
     /// (specs/editor/completion-list.md). The language decides whether the list opens: it answers `None` where nothing
     /// is offered, such as in a comment or after a typed character that opens no list (COMPLETION-001 to COMPLETION-009).

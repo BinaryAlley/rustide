@@ -1,8 +1,10 @@
 //! Integration tests for `rustide-editor-view`.
 
+mod changed_knowledge;
 mod closed_documents;
 mod completion_list_view;
 mod editor_fixture;
+mod failed_classification;
 mod hostile_input;
 mod language_support;
 mod new_file_contents;

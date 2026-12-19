@@ -23,6 +23,7 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(CancelRequestNotification))]
 [JsonSerializable(typeof(OpenWorkspaceRequest))]
 [JsonSerializable(typeof(OpenWorkspaceResponse))]
+[JsonSerializable(typeof(LanguageKnowledgeChangedNotification))]
 [JsonSerializable(typeof(WorkspaceClosedNotification))]
 [JsonSerializable(typeof(DocumentOpenedNotification))]
 [JsonSerializable(typeof(DocumentChangedNotification))]

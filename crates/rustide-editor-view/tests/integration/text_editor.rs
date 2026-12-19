@@ -1306,8 +1306,9 @@ fn answer_with_when_the_language_service_fails_should_leave_the_semantic_colors_
     assert_eq!(classified_line(&fixture, 3), Some(untouched), "the semantic colors of the first answer stay");
 }
 
+/// Covers SYNTAX-083; what happens later is in `failed_classification`.
 #[test]
-fn answer_with_when_the_language_service_fails_should_not_ask_again_until_the_text_changes() {
+fn answer_with_when_the_language_service_fails_should_not_ask_again_at_once() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
     let semantic = sample_language_service();
@@ -1318,10 +1319,10 @@ fn answer_with_when_the_language_service_fails_should_not_ask_again_until_the_te
 
     // Act
     semantic.answer_with(0, Err(LanguageServiceError::Failed { message: "no compilation".to_owned() }));
-    fixture.wait_for_semantic_classifications();
+    fixture.wait_for_classifications();
 
     // Assert
-    assert_eq!(semantic.classify_calls().len(), 1, "the failed request is not asked again while the text is unchanged");
+    assert_eq!(semantic.classify_calls().len(), 1, "the failed request is asked again at the earliest a second later");
 }
 
 #[test]

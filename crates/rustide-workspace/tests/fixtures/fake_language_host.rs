@@ -49,7 +49,7 @@ impl FakeLanguageHost {
 
     /// Returns a function whose every call starts a host of this fake, for whatever starts hosts other than a
     /// [`LanguageHostClient`], such as a build.
-    pub fn connector(&self) -> impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + 'static {
+    pub fn connector(&self) -> impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + use<> + 'static {
         let started_sender = self.started_sender.clone();
         let failing_start_count = Arc::clone(&self.failing_start_count);
         let wait_limit = self.wait_limit;
@@ -79,7 +79,7 @@ impl FakeLanguageHost {
             loop {
                 match events.recv().await {
                     Ok(event @ LanguageHostEvent::Stopped { .. }) => break Some(event),
-                    Ok(LanguageHostEvent::Started) => {}
+                    Ok(LanguageHostEvent::Started | LanguageHostEvent::KnowledgeChanged) => {}
                     Err(_) => break None,
                 }
             }

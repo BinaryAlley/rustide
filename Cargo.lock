@@ -4773,6 +4773,8 @@ name = "rustide-csharp"
 version = "0.0.0"
 dependencies = [
  "gpui",
+ "parking_lot",
+ "rustide-commands",
  "rustide-editor",
  "rustide-editor-view",
  "rustide-host-protocol",

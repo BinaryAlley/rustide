@@ -101,6 +101,7 @@ fn language_services_when_a_build_hangs_and_is_stopped_should_go_on_answering() 
         assert!(matches!(answer, Some(Ok(MessageFromHost::OpenWorkspaceResponse(_)))), "{moment} the build: {answer:?}");
     }
     let events: Vec<_> = iter::from_fn(|| client.events().try_recv().ok()).collect();
-    assert_eq!(events, [LanguageHostEvent::Started], "the language host stopped");
+    assert!(events.contains(&LanguageHostEvent::Started), "the language host did not start: {events:?}");
+    assert!(!events.iter().any(|event| matches!(event, LanguageHostEvent::Stopped { .. })), "the language host stopped: {events:?}");
     assert!(fs::remove_dir_all(shell.path_of("Endless")).is_ok(), "a process of the build still uses the project's folder");
 }

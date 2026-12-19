@@ -3,7 +3,7 @@
 use gpui::{App, Global};
 use rustide_workspace::{LanguageHostClient, LanguageHostEvent};
 
-use crate::StatusMessage;
+use crate::{LanguageKnowledge, StatusMessage};
 
 /// The application's language host, which language services send their requests to. The shell sets it at start;
 /// [`crate::SolutionService`] opens and closes the host's workspace with the solution, and the status bar shows when the
@@ -15,13 +15,20 @@ impl Global for LanguageHost {}
 
 impl LanguageHost {
     /// Makes `client` the application's language host, and shows in the status bar each time it stops: that it will be
-    /// started again when needed, or that the client gave up starting it.
+    /// started again when needed, or that the client gave up starting it. Each time the host says that it knows more, [`LanguageKnowledge`] changes.
     pub fn set(app: &mut App, client: LanguageHostClient) {
         let events = client.events();
         app.set_global(Self(client));
         app.spawn(async move |task_app| {
             while let Ok(event) = events.recv().await {
-                let LanguageHostEvent::Stopped { reason, is_given_up } = event else { continue };
+                let (reason, is_given_up) = match event {
+                    LanguageHostEvent::Started => continue,
+                    LanguageHostEvent::KnowledgeChanged => {
+                        task_app.update(LanguageKnowledge::mark_changed);
+                        continue;
+                    }
+                    LanguageHostEvent::Stopped { reason, is_given_up } => (reason, is_given_up),
+                };
                 let text = if is_given_up {
                     format!("The language host stopped too often and is no longer started; code coloring by meaning is off. {reason}")
                 } else {

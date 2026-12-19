@@ -28,6 +28,7 @@ mod evaluate_projects_response;
 mod evaluated_project;
 mod host_ready_notification;
 mod item_pattern;
+mod language_knowledge_changed_notification;
 mod message_codec;
 mod message_from_host;
 mod message_to_host;
@@ -69,6 +70,7 @@ pub use evaluate_projects_response::{EvaluateProjectsResponse, EvaluationComplet
 pub use evaluated_project::EvaluatedProject;
 pub use host_ready_notification::HostReadyNotification;
 pub use item_pattern::ItemPattern;
+pub use language_knowledge_changed_notification::LanguageKnowledgeChangedNotification;
 pub use message_codec::{decode_message_from_host, encode_message_line};
 pub use message_from_host::MessageFromHost;
 pub use message_to_host::MessageToHost;

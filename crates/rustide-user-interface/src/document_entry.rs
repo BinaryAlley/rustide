@@ -12,7 +12,7 @@ use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentEdits, DocumentView, FileAccess, UndoDirection, WorkInProgress};
+use crate::{DocumentEdits, DocumentView, DocumentVisibility, FileAccess, UndoDirection, WorkInProgress};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -22,6 +22,9 @@ type DocumentSaver = Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>;
 
 /// Puts the document's caret at a position.
 type DocumentPositioner = Rc<dyn Fn(TextPosition, &mut App)>;
+
+/// Tells the document's view whether it is on screen.
+type DocumentVisibilitySetter = Rc<dyn Fn(DocumentVisibility, &mut App)>;
 
 /// Selects a range of the document's text.
 type DocumentSelector = Rc<dyn Fn(Range<TextPosition>, &mut App)>;
@@ -64,6 +67,8 @@ pub struct DocumentEntry {
     state: DocumentReader<Value>,
     /// Starts saving.
     save: DocumentSaver,
+    /// Tells the view whether it is on screen.
+    set_visibility: DocumentVisibilitySetter,
     /// Reads whether the document is still being read.
     is_loading: DocumentReader<bool>,
     /// Reads where the document's path leads.
@@ -107,6 +112,7 @@ impl DocumentEntry {
         let dirty_view = view.clone();
         let state_view = view.clone();
         let save_view = view.clone();
+        let visible_view = view.clone();
         let loading_view = view.clone();
         let followed_view = view.clone();
         let refused_view = view.clone();
@@ -129,6 +135,9 @@ impl DocumentEntry {
             is_dirty: Rc::new(move |reader_app| dirty_view.read(reader_app).is_dirty()),
             state: Rc::new(move |reader_app| state_view.read(reader_app).state(reader_app)),
             save: Rc::new(move |save_app| save_view.update(save_app, V::save)),
+            set_visibility: Rc::new(move |visibility, setter_app| {
+                visible_view.update(setter_app, |visible, context| visible.set_visibility(visibility, context));
+            }),
             is_loading: Rc::new(move |reader_app| loading_view.read(reader_app).is_loading()),
             destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
             is_refused: Rc::new(move |reader_app| refused_view.read(reader_app).is_refused()),
@@ -224,6 +233,11 @@ impl DocumentEntry {
     /// Returns the saves of all documents, for whoever has to wait until those that are under way have ended.
     pub fn saves(app: &mut App) -> WorkInProgress {
         app.default_global::<DocumentSaves>().0.clone()
+    }
+
+    /// Tells the document whether it is on screen.
+    pub(crate) fn set_visibility(&self, visibility: DocumentVisibility, app: &mut App) {
+        (self.set_visibility)(visibility, app);
     }
 
     /// Returns whether the document is still being read.

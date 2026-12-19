@@ -28,6 +28,7 @@ mod floating_by_default;
 mod floating_tool_window;
 mod focus_after_closing;
 mod language_host;
+mod language_knowledge;
 mod list_scroll_bar;
 mod loading_document_view;
 mod log_lines;

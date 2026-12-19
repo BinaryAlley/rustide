@@ -1,13 +1,13 @@
 //! Unit tests for [`LanguageHostClient`].
 
-use std::{env, path::Path, slice, thread};
+use std::{env, iter, path::Path, slice, thread};
 
 use rustide_host_protocol::{
     CancelRequestNotification, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest, CompletionCommitResponse,
     CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionOutcome, CompletionRequest, CompletionResponse,
     CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsResponse,
-    EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION, ProjectEvaluatedNotification,
-    ProjectEvaluationOutcome, RequestId, SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
+    EvaluationCompletion, LanguageKnowledgeChangedNotification, MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION,
+    ProjectEvaluatedNotification, ProjectEvaluationOutcome, RequestId, SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
 };
 use rustide_text::{TextSnapshot, TextVersion};
 
@@ -385,6 +385,30 @@ fn events_when_host_announces_this_protocol_version_should_send_started() {
     assert_eq!(event, Some(Ok(LanguageHostEvent::Started)));
 }
 
+/// Covers SYNTAX-083: the notification is told each time it comes, and answers nothing that is waiting.
+#[test]
+fn events_when_host_says_that_it_knows_more_should_send_knowledge_changed_each_time() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let events = client.events();
+    let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let notification = MessageFromHost::LanguageKnowledgeChangedNotification(LanguageKnowledgeChangedNotification {});
+    let response = OpenWorkspaceResponse { request_id: pending.request_id(), completion: EvaluationCompletion::Completed };
+
+    // Act
+    for message in [notification.clone(), MessageFromHost::OpenWorkspaceResponse(response.clone()), notification] {
+        host.send(&message).expect("the client reads the host's messages");
+    }
+
+    // Assert
+    assert_eq!(fake_host.wait_for(pending), Some(Ok(MessageFromHost::OpenWorkspaceResponse(response))));
+    let received: Vec<_> = iter::from_fn(|| fake_host.wait_for(events.recv()).and_then(Result::ok)).take(3).collect();
+    assert_eq!(received, [LanguageHostEvent::Started, LanguageHostEvent::KnowledgeChanged, LanguageHostEvent::KnowledgeChanged]);
+}
+
 #[test]
 fn events_when_host_exits_should_send_stopped_without_giving_up() {
     // Arrange
@@ -614,7 +638,7 @@ fn events_when_host_stops_three_times_without_answering_should_say_the_client_ga
         .iter()
         .map(|stop| match stop {
             Some(LanguageHostEvent::Stopped { is_given_up, .. }) => Some(*is_given_up),
-            Some(LanguageHostEvent::Started) | None => None,
+            Some(LanguageHostEvent::Started | LanguageHostEvent::KnowledgeChanged) | None => None,
         })
         .collect();
     assert_eq!(given_up, [Some(false), Some(false), Some(true)]);

@@ -138,6 +138,11 @@ impl LanguageHostClient {
         self.events.clone()
     }
 
+    /// Returns how many hosts were started until now, so the number differs each time a new one runs.
+    pub fn start_count(&self) -> u64 {
+        self.state.lock().connection
+    }
+
     /// Asks the host to load the solution at `solution_path` for its language services, replacing any workspace opened
     /// before; every new host gets it too. The response is an [`rustide_host_protocol::OpenWorkspaceResponse`].
     pub fn open_workspace(&self, solution_path: &Path) -> PendingResponse {
@@ -381,6 +386,12 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::CompletionCommitResponse(response) => response.request_id,
             MessageFromHost::BuildSolutionResponse(response) => response.request_id,
             MessageFromHost::ProjectEvaluatedNotification(notification) => notification.request_id,
+            MessageFromHost::LanguageKnowledgeChangedNotification(_) => {
+                if events.try_send(LanguageHostEvent::KnowledgeChanged).is_err() {
+                    tracing::debug!("nobody listens to the language host's events");
+                }
+                continue;
+            }
             MessageFromHost::HostReadyNotification(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)

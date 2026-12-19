@@ -40,6 +40,16 @@ public sealed class MessageCodecEncodeTests
     }
 
     [Fact]
+    public void EncodeLine_WhenMessageIsLanguageKnowledgeChangedNotification_ShouldProduceTheWireFormat()
+    {
+        // Act
+        string line = Encode(new LanguageKnowledgeChangedNotification());
+
+        // Assert
+        Assert.Equal("""{"type":"languageKnowledgeChangedNotification","body":{}}""" + "\n", line);
+    }
+
+    [Fact]
     public void EncodeLine_WhenEvaluationFailed_ShouldProduceTheWireFormat()
     {
         // Arrange

@@ -10,7 +10,7 @@ use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEntry, DocumentError, SettingsRegistry, SolutionService, TabLayout,
+    DocumentEntry, DocumentError, DocumentVisibility, SettingsRegistry, SolutionService, TabLayout,
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
@@ -202,6 +202,7 @@ impl DocumentWell {
         context.emit(DocumentWellEvent::Closed(own_path));
         if was_active && let Some(next) = self.recent.first().cloned() {
             Self::request_focus(next, context);
+            self.tell_active(DocumentVisibility::Shown, context);
         }
         context.notify();
         Ok(())
@@ -444,10 +445,21 @@ impl DocumentWell {
 
     /// Makes the document at `path` the active one and asks the view to focus it.
     fn make_active(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+        if self.recent.first().is_some_and(|active| *active != path) {
+            self.tell_active(DocumentVisibility::Hidden, context);
+        }
         self.recent.retain(|recent| *recent != path);
         self.recent.insert(0, path.clone());
         Self::request_focus(path, context);
+        self.tell_active(DocumentVisibility::Shown, context);
         context.notify();
+    }
+
+    /// Tells the active document whether it is on screen, once whatever happens now is over: the document's own view may be the one that asked for it.
+    fn tell_active(&self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
+        if let Some(entry) = self.active().cloned() {
+            context.defer(move |app| entry.set_visibility(visibility, app));
+        }
     }
 
     /// Asks the view to focus the document at `path`, which became the active one; the user works in it from now on, with

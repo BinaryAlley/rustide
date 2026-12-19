@@ -29,6 +29,7 @@ internal static class MessageCodec
             ProjectEvaluatedNotification => ("projectEvaluatedNotification", ProtocolJsonContext.Default.ProjectEvaluatedNotification),
             EvaluateProjectsResponse => ("evaluateProjectsResponse", ProtocolJsonContext.Default.EvaluateProjectsResponse),
             OpenWorkspaceResponse => ("openWorkspaceResponse", ProtocolJsonContext.Default.OpenWorkspaceResponse),
+            LanguageKnowledgeChangedNotification => ("languageKnowledgeChangedNotification", ProtocolJsonContext.Default.LanguageKnowledgeChangedNotification),
             ClassifyResponse => ("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse),
             CompletionResponse => ("completionResponse", ProtocolJsonContext.Default.CompletionResponse),
             CompletionDescriptionResponse => ("completionDescriptionResponse", ProtocolJsonContext.Default.CompletionDescriptionResponse),
