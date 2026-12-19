@@ -1,7 +1,7 @@
 # Find in Files
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
-Observer: agent session, 2026-12-19, on a small solution of our own; a second one on the same day from five
+Observer: agent session, 2026-12-19, on a small solution of our own; a second one on the same day from seven
 operator-provided captures of the window and its results (not kept in the repository)
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/find-in-files (page dated 2026-10-08: scopes, file types,
 results as they are found, kept results, cancelling); operator-provided captures of the options pages
@@ -302,6 +302,9 @@ Colors of the window, in the Dark theme, with letters and glyphs as the brightes
 | Results: title, line that repeats the search, last line | #FAFAFA | brightest sample |
 | Results: headings, group rows, text, names on the toolbar | #D6D6D6 | brightest sample |
 | Results: lines at the headings | #3D3D3D | pixel runs |
+| Results: selected row while the window is active | 19 px high, fill #3D3D3D over the whole width, no border; its text #FAFAFA; the fill of a match in it stays #006CBE | pixel runs, brightest sample |
+| Results: list without a row while the window is active | a dashed outline around headings and list, 1 px, #0F0F0F, 2 px on and 1 px off; not seen around a list with rows | pixel runs |
+| In the document after a double click on a row | no selection and no mark of a match; the whole name that holds the match has the product's highlight of a declaration, fill #406F11, border #7D9369 | pixel runs, search for the known fills |
 | Results: disabled Stop and Clear All Filters | #363636; #4E4E4E | brightest sample |
 
 ## Edge cases
