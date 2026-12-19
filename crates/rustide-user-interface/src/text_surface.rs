@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Context, Focusable, Render};
-use rustide_editor::TextMarks;
+use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
 use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus};
@@ -66,6 +66,12 @@ pub trait TextSurface: Render + Focusable {
 
     /// Shows `marks` as those of `kind`, in place of the ones before; `None` takes them away. This costs the same however many there are.
     fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>);
+
+    /// Returns how large the text is drawn, which is as it is at first for a view without a zoom. The box over it may draw itself as large, and may ask for
+    /// this while it is drawn itself, as the view is done by then. When the zoom changes, the box is drawn again with the text.
+    fn zoom(&self) -> ZoomLevel {
+        ZoomLevel::default()
+    }
 
     /// Puts `corner_box` over the upper right corner of the text, left of the vertical scroll bar, or takes the one that is there away. The text does not move.
     /// There is one place, so another box replaces the one before.

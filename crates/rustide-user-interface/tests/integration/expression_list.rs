@@ -3,6 +3,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{AppContext as _, Bounds, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, black, point, px, size, white};
+use rustide_editor::ZoomLevel;
 use rustide_user_interface::{ExpressionList, ExpressionTarget, MenuPopupEvent, TextField, TextFieldStyle};
 use serde_json::json;
 
@@ -27,11 +28,16 @@ impl ShownList<'_> {
 
 /// Opens the list for `target` below a button in `context`, called "expression", with a field that has no text.
 fn opened(context: &mut TestAppContext, target: ExpressionTarget) -> ShownList<'_> {
+    opened_at(context, target, ZoomLevel::default())
+}
+
+/// Opens the same list as large as a text at `zoom`.
+fn opened_at(context: &mut TestAppContext, target: ExpressionTarget, zoom: ZoomLevel) -> ShownList<'_> {
     let button = Bounds::new(point(px(400.0), px(10.0)), size(px(28.0), px(25.0)));
     let style = TextFieldStyle { caret: white(), caret_width: px(1.0), selection: black() };
     let field = context.new(|field_context| TextField::new("", style, field_context));
     let typed = (target, field.clone());
-    let (list, window) = context.add_window_view(|window, list_context| ExpressionList::new(typed, button, "expression", window, list_context));
+    let (list, window) = context.add_window_view(|window, list_context| ExpressionList::new(typed, button, "expression", window, list_context).at_zoom(zoom));
     let events = Rc::new(RefCell::new(Vec::new()));
     let recorded = Rc::clone(&events);
     window.update(|_, app| app.subscribe(&list, move |_, event: &MenuPopupEvent, _| recorded.borrow_mut().push(*event)).detach());
@@ -109,6 +115,25 @@ fn render_when_the_window_is_low_should_scroll_to_the_highlighted_row() {
     let after = window.debug_bounds(last).expect("the last row is laid out");
     assert!(before.top() >= window_size.height, "the list is not too high: {before:?}");
     assert!(after.top() >= px(0.0) && after.bottom() <= window_size.height, "{after:?}");
+}
+
+/// Covers QUICKFIND-039: the list of a box over a zoomed text is as much larger.
+#[test]
+fn render_when_the_text_is_zoomed_should_draw_larger_rows() {
+    // Arrange
+    let row_size = |zoom| {
+        let mut context = TestAppContext::single();
+        let shown = opened_at(&mut context, ExpressionTarget::Text, zoom);
+        shown.window.debug_bounds("expression-row-0").expect("the list has a first row").size
+    };
+    let plain = row_size(ZoomLevel::default());
+
+    // Act
+    let zoomed = row_size(ZoomLevel::new(200));
+
+    // Assert
+    assert!((zoomed.height - plain.height * 2.0).abs() <= px(1.0), "{zoomed:?} beside {plain:?}");
+    assert!(zoomed.width > plain.width * 1.5, "{zoomed:?} beside {plain:?}");
 }
 
 /// When expressions are not offered any more, the list closes without putting anything in, and the focus is in the field.

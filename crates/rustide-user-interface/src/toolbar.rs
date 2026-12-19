@@ -8,10 +8,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
+use rustide_editor::ZoomLevel;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, icon, menu_rows_state, to_color};
+use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, icon, icon_of_size, menu_rows_state, to_color};
 
 /// The width the drop-down arrow of a button takes.
 const DROP_DOWN_WIDTH: f32 = 8.0;
@@ -61,6 +62,8 @@ pub struct ToolbarButton {
     press_reach: PressReach,
     /// The tool window whose toolbar it is in, if its command acts on that one of several.
     tool_window: Option<ToolWindowId>,
+    /// How large it is drawn.
+    zoom: ZoomLevel,
 }
 
 impl ToolbarButton {
@@ -80,6 +83,7 @@ impl ToolbarButton {
             is_checked: None,
             press_reach: PressReach::Surroundings,
             tool_window: None,
+            zoom: ZoomLevel::default(),
         }
     }
 
@@ -148,6 +152,13 @@ impl ToolbarButton {
         self
     }
 
+    /// Returns the button as large as a text at `zoom`, for a box that lies over it ([`Theme::over_text_at`]). Its tooltip keeps its size.
+    #[must_use]
+    pub const fn at_zoom(mut self, zoom: ZoomLevel) -> Self {
+        self.zoom = zoom;
+        self
+    }
+
     /// Returns the button leaving the user where they work when it is clicked: the press does not reach the tool window the button is in, so it neither takes
     /// the focus nor is recorded in the navigation history (SETOOL-018). The button itself works as usual.
     #[must_use]
@@ -194,9 +205,9 @@ impl ToolbarButton {
     /// when the command is not implemented (NOTDONE-003).
     fn render_glyph(&self, is_enabled: bool, theme: &Theme, window: &Window, app: &App) -> Div {
         let glyph = match (is_enabled, self.disabled_icon) {
-            (true, _) => icon(self.icon, window),
-            (false, Some(disabled)) => icon(disabled, window),
-            (false, None) => icon(self.icon, window).opacity(DISABLED_ICON_OPACITY),
+            (true, _) => icon_of_size(self.icon, theme.metrics.icon_size, window),
+            (false, Some(disabled)) => icon_of_size(disabled, theme.metrics.icon_size, window),
+            (false, None) => icon_of_size(self.icon, theme.metrics.icon_size, window).opacity(DISABLED_ICON_OPACITY),
         };
         let mut content = div().relative().flex().flex_row().items_center().child(glyph);
         if self.drop_down == DropDown::Arrow {
@@ -260,7 +271,7 @@ impl ToolbarButton {
 
 impl RenderOnce for ToolbarButton {
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
-        let theme = ActiveTheme::of(app);
+        let theme = ActiveTheme::of(app).over_text_at(self.zoom.factor());
         let colors = &theme.colors;
         let command = self.command;
         let is_enabled = self.is_enabled(app);
@@ -269,7 +280,7 @@ impl RenderOnce for ToolbarButton {
         let mut glyph_part = div().id(ElementId::Name(command.as_str().into())).h_full().flex().items_center().justify_center();
         glyph_part = match (self.drop_down_command(), &self.text) {
             (Some(_), _) => glyph_part.w(px(theme.metrics.toolbar_button_width.get())),
-            (None, None) => glyph_part.px(px(2.0)),
+            (None, None) => glyph_part.px(px(2.0 * self.zoom.factor())),
             // The insets are those of the whole button, whose border is 1 px wide.
             (None, Some(_)) => glyph_part.pl(px(theme.metrics.toolbar_text_button_start.get() - 1.0)).pr(px(theme.metrics.toolbar_text_button_end.get() - 1.0)),
         };

@@ -8,6 +8,7 @@ use gpui::{AnyView, FocusHandle};
 ///
 /// - It decides its own size, also while the user drags it wider, and the surface never moves it from the corner. It is laid out in the room of the text area,
 ///   so its full width (`max_w_full`) is that of the text area, also when that becomes narrower.
+/// - Whether it grows with the zoom of the text is up to it ([`crate::TextSurface::zoom`]).
 /// - The surface cuts nothing off: lists that the box opens lie over the text and reach beyond the editor.
 /// - The mouse does not reach the text through it.
 /// - Keys pressed in it do not reach the text: it is outside the key context of the text, and has one of its own.

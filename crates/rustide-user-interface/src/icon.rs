@@ -1,7 +1,10 @@
 //! Icons.
 
-use gpui::{Img, InteractiveElement as _, SharedString, Styled, Window, img, px};
+use gpui::{Img, InteractiveElement as _, SharedString, Styled, Window, img};
+use rustide_theme::LogicalPixels;
 use rustide_workspace::{FileKind, Severity};
+
+use crate::to_pixels;
 
 /// The pixel sizes icons are exported at, smallest first.
 const EXPORTED_SIZES: [u16; 5] = [16, 20, 24, 32, 48];
@@ -19,7 +22,13 @@ pub fn icon_asset_path(name: &str, scale_factor: f32) -> String {
 
 /// Returns the icon `name`, 16 logical pixels square, at the resolution of `window`'s display. Tests find where it is drawn as `icon-` and its name.
 pub fn icon(name: &str, window: &Window) -> Img {
-    img(SharedString::from(icon_asset_path(name, window.scale_factor()))).debug_selector(|| format!("icon-{name}")).size(px(ICON_SIZE)).flex_none()
+    icon_of_size(name, LogicalPixels::new(ICON_SIZE), window)
+}
+
+/// Returns the icon `name` as [`icon`] does, but with sides of `size`, for what is zoomed.
+pub fn icon_of_size(name: &str, size: LogicalPixels, window: &Window) -> Img {
+    let path = icon_asset_path(name, window.scale_factor() * size.get() / ICON_SIZE);
+    img(SharedString::from(path)).debug_selector(|| format!("icon-{name}")).size(to_pixels(size)).flex_none()
 }
 
 /// Returns the name of the icon a file of `kind` shows, in lists of files such as the tab list (DOCWELL-030).

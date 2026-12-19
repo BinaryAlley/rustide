@@ -4,6 +4,7 @@ mod agent_steps;
 mod agents;
 mod box_layout;
 mod box_width;
+mod box_zoom;
 mod buttons;
 mod changed_text;
 mod closing;

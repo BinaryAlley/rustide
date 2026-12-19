@@ -42,3 +42,27 @@ fn dark_when_called_should_color_tooltips_light_with_dark_text() {
     assert!(colors.tooltip_fill.brightness() > colors.tooltip_border.brightness());
     assert!(colors.tooltip_border.brightness() > colors.tooltip_text.brightness());
 }
+
+/// Covers QUICKFIND-039: what a box over a text is drawn with grows and shrinks with the text, but its kept width and everything else stay as they are.
+#[test]
+fn over_text_at_when_given_a_factor_should_scale_only_what_the_box_is_drawn_with() {
+    // Arrange
+    let plain = Theme::dark();
+
+    for factor in [0.5, 2.0] {
+        // Act
+        let zoomed = Theme::dark().over_text_at(factor);
+
+        // Assert
+        let scaled =
+            |theme: &Theme| [theme.metrics.find_box_text_height, theme.metrics.icon_size, theme.metrics.menu_row_height, theme.fonts.user_interface_size];
+        assert_eq!(scaled(&zoomed), scaled(&plain).map(|size| LogicalPixels::new(size.get() * factor)), "{factor}");
+        assert_eq!(
+            (zoomed.metrics.find_box_width, zoomed.metrics.toolbar_row_height),
+            (plain.metrics.find_box_width, plain.metrics.toolbar_row_height),
+            "{factor}"
+        );
+        assert_eq!(zoomed.colors, plain.colors, "{factor}");
+    }
+    assert_eq!(Theme::dark().over_text_at(1.0), plain);
+}

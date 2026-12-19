@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Context, Window};
-use rustide_editor::{EditorModel, Selection, TextMarks};
+use rustide_editor::{EditorModel, Selection, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
 
@@ -51,6 +51,10 @@ impl TextSurface for EditorView {
     fn visible_range(&self) -> Option<Range<ByteOffset>> {
         let model = self.model()?;
         (self.geometry.is_some() && self.text_bounds.get().is_some()).then(|| self.lines_in_view(model, &model.snapshot()))
+    }
+
+    fn zoom(&self) -> ZoomLevel {
+        self.model().map_or_default(EditorModel::zoom)
     }
 
     fn select_range(&mut self, range: Range<ByteOffset>, context: &mut Context<'_, Self>) {

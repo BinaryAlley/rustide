@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, Task};
-use rustide_editor::TextMarks;
+use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
 use rustide_user_interface::{
@@ -128,6 +128,11 @@ impl DocumentSearch {
     /// Returns what the state calls the open list of the box, or `None` when none is open.
     pub(crate) fn open_list_name(&self, app: &App) -> Option<&'static str> {
         self.open.as_ref()?.view.read(app).open_list_name(app)
+    }
+
+    /// Returns how large the text is drawn that the box lies over (QUICKFIND-039).
+    pub(crate) fn zoom(&self, app: &App) -> ZoomLevel {
+        self.surface.zoom(app).unwrap_or_default()
     }
 
     /// Returns what the open list of the box offers, if it is one of expressions (FINDFILES-075).

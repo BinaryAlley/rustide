@@ -55,8 +55,8 @@ impl FindBox {
         let Some(button) = self.expressions_button_bounds.get() else { return };
         let is_in_new_text = self.new_text.is_focused(window, context);
         let (target, typed_in) = if is_in_new_text { (ExpressionTarget::NewText, &self.new_text) } else { (ExpressionTarget::Text, &self.text) };
-        let typed = (target, typed_in.field.clone());
-        let list = context.new(|list_context| ExpressionList::new(typed, button, LIST, window, list_context));
+        let (typed, zoom) = ((target, typed_in.field.clone()), self.zoom(context));
+        let list = context.new(|list_context| ExpressionList::new(typed, button, LIST, window, list_context).at_zoom(zoom));
         let subscription = context.subscribe(&list, |this, _, event: &MenuPopupEvent, list_context| match event {
             MenuPopupEvent::Dismissed => {
                 this.expressions = None;

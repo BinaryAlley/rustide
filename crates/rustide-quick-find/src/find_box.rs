@@ -4,6 +4,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, point,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
+use rustide_editor::ZoomLevel;
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, ExpressionList, ExpressionTarget, MenuPopup, MenuPopupEvent, NewText, RowHighlight, SharedSearch, TextField,
@@ -107,7 +108,7 @@ pub(crate) enum ListRow {
 pub(crate) struct GripDrag {
     /// Where it began, from the left edge of the window.
     start: Pixels,
-    /// How wide the box was then, in logical pixels.
+    /// How wide the box was then, in logical pixels at 100%.
     width_at_start: f32,
     /// How wide it is now.
     width: f32,
@@ -174,7 +175,12 @@ impl FindBox {
         self.text.field.update(context, TextField::select_all);
     }
 
-    /// Returns how wide the box is where there is room, in logical pixels.
+    /// Returns how large the box is drawn: as the text that it lies over (QUICKFIND-039).
+    pub(crate) fn zoom(&self, app: &App) -> ZoomLevel {
+        self.search.upgrade().map_or_default(|search| search.read(app).zoom(app))
+    }
+
+    /// Returns how wide the box is at 100% where there is room, in logical pixels.
     pub(crate) fn width(&self, app: &App) -> f32 {
         self.drag.map_or_else(|| box_width(app), |drag| drag.width)
     }
@@ -371,16 +377,16 @@ impl FindBox {
     /// Begins to drag the grip.
     pub(crate) fn start_drag(&mut self, event: &MouseDownEvent, context: &mut Context<'_, Self>) {
         let Some(bounds) = self.bounds.get() else { return };
-        let width = f32::from(bounds.size.width);
+        let width = f32::from(bounds.size.width) / self.zoom(context).factor();
         self.drag = Some(GripDrag { start: event.position.x, width_at_start: width, width });
         context.notify();
     }
 
     /// Makes the box as wide as the grip at `position`, from the left edge of the window, says. How wide it can be is seen when it is drawn.
     pub(crate) fn drag_to(&mut self, position: Pixels, context: &mut Context<'_, Self>) {
-        let narrowest = ActiveTheme::of(context).metrics.find_box_width.get();
+        let (narrowest, factor) = (ActiveTheme::of(context).metrics.find_box_width.get(), self.zoom(context).factor());
         if let Some(drag) = &mut self.drag {
-            drag.width = (drag.width_at_start + f32::from(drag.start - position)).max(narrowest);
+            drag.width = (drag.width_at_start + f32::from(drag.start - position) / factor).max(narrowest);
             context.notify();
         }
     }
@@ -388,7 +394,7 @@ impl FindBox {
     /// Ends the drag of the grip and keeps the width that the box was drawn with, which is never more than there is room for.
     pub(crate) fn end_drag(&mut self, _: &MouseUpEvent, context: &mut Context<'_, Self>) {
         let Some(drag) = self.drag.take() else { return };
-        let drawn = self.bounds.get().map_or(drag.width, |bounds| f32::from(bounds.size.width));
+        let drawn = self.bounds.get().map_or(drag.width, |bounds| f32::from(bounds.size.width) / self.zoom(context).factor());
         if (drag.width - drag.width_at_start).abs() > f32::EPSILON {
             set_choice_later(BoxChoice::WIDTH, drag.width.min(drawn).to_string(), context);
         }

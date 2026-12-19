@@ -3,7 +3,7 @@
 use std::{fmt, ops::Range, rc::Rc};
 
 use gpui::{App, Context, Entity, EntityId, Subscription, WeakEntity};
-use rustide_editor::TextMarks;
+use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
 use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
@@ -68,6 +68,11 @@ impl TextSurfaceHandle {
         self.surface.scroll_place(app)
     }
 
+    /// Returns how large the text is drawn ([`TextSurface::zoom`]).
+    pub fn zoom(&self, app: &App) -> Option<ZoomLevel> {
+        self.surface.zoom(app)
+    }
+
     /// Selects `range` and shows it ([`TextSurface::select_range`]).
     pub fn select_range(&self, range: Range<ByteOffset>, app: &mut App) {
         self.surface.select_range(range, app);
@@ -125,6 +130,9 @@ trait AnySurface {
     /// [`TextSurface::scroll_place`].
     fn scroll_place(&self, app: &App) -> Option<ScrollPlace>;
 
+    /// [`TextSurface::zoom`].
+    fn zoom(&self, app: &App) -> Option<ZoomLevel>;
+
     /// [`TextSurface::select_range`].
     fn select_range(&self, range: Range<ByteOffset>, app: &mut App);
 
@@ -175,6 +183,10 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
 
     fn scroll_place(&self, app: &App) -> Option<ScrollPlace> {
         Some(self.upgrade()?.read(app).scroll_place())
+    }
+
+    fn zoom(&self, app: &App) -> Option<ZoomLevel> {
+        Some(self.upgrade()?.read(app).zoom())
     }
 
     fn select_range(&self, range: Range<ByteOffset>, app: &mut App) {

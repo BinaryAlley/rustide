@@ -5,6 +5,7 @@ use gpui::{
     ParentElement as _, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div,
     prelude::FluentBuilder as _, px, transparent_black,
 };
+use rustide_editor::ZoomLevel;
 use rustide_theme::Theme;
 
 use crate::{
@@ -35,6 +36,8 @@ pub struct ExpressionList {
     focus: PopupFocus,
     /// How far the rows are scrolled in a window that is too low for them.
     scroll: ScrollHandle,
+    /// How large it is drawn.
+    zoom: ZoomLevel,
     /// The window that the list is in.
     window: AnyWindowHandle,
 }
@@ -53,7 +56,14 @@ impl ExpressionList {
     ) -> Self {
         let focus = PopupFocus::take(window, context);
         let (highlight, scroll, window) = (RowHighlight::default(), ScrollHandle::new(), window.window_handle());
-        Self { target, field, button, name, highlight, focus, scroll, window }
+        Self { target, field, button, name, highlight, focus, scroll, zoom: ZoomLevel::default(), window }
+    }
+
+    /// Returns the list as large as a text at `zoom`, for a box that lies over it ([`Theme::over_text_at`]).
+    #[must_use]
+    pub const fn at_zoom(mut self, zoom: ZoomLevel) -> Self {
+        self.zoom = zoom;
+        self
     }
 
     /// Returns the text that the expressions are for.
@@ -150,7 +160,7 @@ impl ExpressionList {
 
 impl Render for ExpressionList {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
+        let theme = ActiveTheme::of(context).over_text_at(self.zoom.factor());
         let list = context.entity().downgrade();
         let backdrop = popup_backdrop(window, move |_, press_window, app| {
             if list.update(app, |this, list_context| this.dismiss(press_window, list_context)).is_err() {

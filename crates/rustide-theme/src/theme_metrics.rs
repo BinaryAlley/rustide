@@ -511,3 +511,42 @@ pub struct ThemeMetrics {
     /// A row in the list of places.
     pub find_box_place_row_height: LogicalPixels,
 }
+
+impl ThemeMetrics {
+    /// Returns the metrics with everything `factor` times as large that the box over the editor and its lists are drawn with (QUICKFIND-039). How wide the box
+    /// is stays the width at 100%.
+    pub(crate) fn over_text_at(mut self, factor: f32) -> Self {
+        for size in [
+            &mut self.find_box_gap,
+            &mut self.find_box_line_height,
+            &mut self.find_box_text_left,
+            &mut self.find_box_text_height,
+            &mut self.find_box_text_inset,
+            &mut self.find_box_buttons_width,
+            &mut self.find_box_new_text_gap,
+            &mut self.find_box_caret_height,
+            &mut self.find_box_text_button_width,
+            &mut self.find_box_arrow_width,
+            &mut self.find_box_switch_size,
+            &mut self.find_box_button_gap,
+            &mut self.find_box_menu_button_width,
+            &mut self.find_box_option_size,
+            &mut self.find_box_expressions_width,
+            &mut self.find_box_place_right,
+            &mut self.find_box_place_inset,
+            &mut self.find_box_grip_size,
+            &mut self.find_box_grip_area,
+            &mut self.find_box_text_list_difference,
+            &mut self.find_box_text_row_height,
+            &mut self.find_box_place_row_height,
+            &mut self.toolbar_button_width,
+            &mut self.icon_size,
+            &mut self.menu_row_height,
+            &mut self.menu_shortcut_gap,
+            &mut self.dialog_text_box_text_inset,
+        ] {
+            *size = LogicalPixels::new(size.get() * factor);
+        }
+        self
+    }
+}

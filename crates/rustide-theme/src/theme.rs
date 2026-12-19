@@ -1,6 +1,6 @@
 //! The [`Theme`] type.
 
-use crate::{ClassificationStyles, ThemeColors, ThemeFonts, ThemeMetrics, dark_theme};
+use crate::{ClassificationStyles, LogicalPixels, ThemeColors, ThemeFonts, ThemeMetrics, dark_theme};
 
 /// A complete set of theme tokens.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,5 +21,14 @@ impl Theme {
     /// Returns the Dark theme, Rustide's default.
     pub fn dark() -> Self {
         dark_theme::dark_theme()
+    }
+
+    /// Returns the theme for a box that lies over a text whose zoom makes it `factor` times as large, and for the lists of that box: they grow and shrink with
+    /// the text (QUICKFIND-039). Borders keep their width.
+    #[must_use]
+    pub fn over_text_at(mut self, factor: f32) -> Self {
+        self.metrics = self.metrics.over_text_at(factor);
+        self.fonts.user_interface_size = LogicalPixels::new(self.fonts.user_interface_size.get() * factor);
+        self
     }
 }
