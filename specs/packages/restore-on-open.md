@@ -1,0 +1,94 @@
+# Packages are restored when a solution is opened
+
+Observed in: not operated for this spec; the operator, who uses the product daily, says that it restores on opening
+Observer: none; the coordinating session wrote it from the operator's report and decisions of 2026-12-19
+Sources: the operator; [../options/pages/nuget-package-manager.md](../options/pages/nuget-package-manager.md) (from
+operator-provided captures); [../build/building.md](../build/building.md), BUILD-023
+
+## Summary
+
+Someone who clones a repository and opens its solution has none of the packages it needs. Without them Rustide cannot
+know the types, so colors by meaning and completion are missing (reported by the operator on Linux, where `dotnet
+restore` helped). So Rustide restores the packages by itself after it has opened a solution. The tree comes first,
+because seeing the projects at once is what makes opening feel quick (operator).
+
+Everything here is stage 1 unless marked otherwise. Sources: **operator** or **decision** (a choice of this project),
+both of 2026-12-19.
+
+## Requirements
+
+### When
+
+- **RESTORE-001** — **After a solution is opened, its packages are restored by themselves** when some are missing or out
+  of date (operator). Nobody has to ask for it or to know the command.
+- **RESTORE-002** — **The tree comes first.** The restore starts only when the tree shows all projects and the documents
+  on screen can be used (operator). It takes nothing away from them: it runs in a process of its own with a lower
+  priority, so typing, scrolling and expanding nodes stay as quick as ever (decision; AGENTS.md rule 24).
+- **RESTORE-003** — **Only if it is needed.** Rustide looks first, in the background. Nothing is started, and nothing
+  shown, if for every project the last restore succeeded, what it wrote is there, none of the files it depends on is
+  newer, and the packages it names are in the package folder. In doubt it is started, since a restore for nothing costs
+  only time (decision). Once the records of builds exist, UPTODATE-040 decides instead.
+- **RESTORE-004** (stage 2) — The same happens when a project file or one it imports has changed on disk and names other
+  packages (OUTSIDE-070) (decision).
+
+### What the user sees
+
+- **RESTORE-010** — **While it runs** the status bar shows "Restoring packages..." in the place for what runs
+  (MAINWIN-046), with a cross that cancels it. The bar has no known end and says so by moving (decision).
+- **RESTORE-011** — What NuGet says goes to the Output window, with a source of its own named "Packages". The window does
+  not come forward for it (decision).
+- **RESTORE-012** — **Colors and completion come by themselves** as soon as the packages are there: the projects concerned
+  are loaded again for the language services, and every open document gets its colors without being opened again
+  (operator: today it had to be). Text, caret, selection, scroll position and the steps of Undo stay as they are.
+- **RESTORE-013** — **What works without packages works from the start.** The solution's own types and those of .NET have
+  their colors as far as they can be known before the restore has ended. One project without packages takes nothing away
+  from the others (decision).
+- **RESTORE-014** — **If it fails**, the errors are in the Error List as NuGet words them, each with its project, and the
+  status bar says "The packages of 3 projects could not be restored." or names the one project. The solution stays open
+  and usable. It is not tried again by itself until the solution is opened again or built (decision).
+- **RESTORE-015** — Without a connection the same holds. Packages that are on this computer already are used (decision).
+
+### Together with other things
+
+- **RESTORE-020** — **A build that is started meanwhile** waits until the restore has ended; its status says "Restoring
+  packages..." until then. It does not restore a second time for nothing. Cancelling the build does not cancel the
+  restore (decision).
+- **RESTORE-021** — **Closing the solution, opening another one and exiting** end the restore at once, without a question.
+  Nothing half-finished is believed later (RESTORE-003) (decision).
+- **RESTORE-022** — **The command** `packages.restore`, "Restore NuGet Packages", does the same when the user asks for it,
+  whether it seems needed or not. It is disabled without a solution and while a restore or a build runs (decision).
+
+### Settings
+
+- **RESTORE-030** — `packages.download-missing` ("Allow NuGet to download missing packages"), on by default as captured.
+  Off, nothing is restored by itself, neither here nor before a build, and the command is disabled. If packages are
+  missing then, the status bar says once "Packages are missing, and restoring them is switched off in Tools > Options."
+  (decision; AGENTS.md rule 57).
+
+### Automation
+
+- **RESTORE-040** — State `packages.restore`: whether one runs, what started it, how the last one ended, and the
+  projects that failed with their reasons (AGENTS.md rule 61).
+- **RESTORE-041** — **For an agent**, opening a solution needs the permission Open Solutions, whose text covers what
+  opening runs; the restore that follows needs no other. The command `packages.restore` needs Run Programs (ADR 0006).
+  Cancelling needs none, as for a build.
+- **RESTORE-042** — A Rustide without a window does the same, in the same order.
+
+## Measurements
+
+None on the product. Reported by the operator, on Linux, for a solution of 77 projects: the build after the restore took
+23.3 seconds in Rustide. Target (decision): the time until the tree is complete is the same with and without a restore.
+
+## Edge cases
+
+- **A solution without packages at all**: its projects still need the file a restore writes, so it is restored once.
+- **Two Rustides open the same solution**, or a terminal restores at the same time: NuGet itself keeps them apart.
+- **A source that asks for a password**: the restore fails with NuGet's message; Rustide never asks for one here.
+- **A very large solution**: one restore for all projects together, not one for each.
+- **Packages deleted while the solution is open**: noticed at the next build or opening.
+
+## Out of scope
+
+- The window for managing packages ([nuget-window.md](nuget-window.md)).
+- Projects in the old format with `packages.config`.
+- Sources and their credentials.
