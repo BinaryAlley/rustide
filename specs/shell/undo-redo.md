@@ -91,7 +91,7 @@ of which can be undone and some redone. A **global action** is one action that c
   With no document open and no text field focused, there is nothing to act on.
 - **UNDOREDO-011** — Both commands never touch a document other than the active one, except through a global action
   (UNDOREDO-046) (inferred).
-- **UNDOREDO-012** — In a text field the commands do for its one line of text what they do for a document: Undo takes
+- **UNDOREDO-012** — In a text field the commands do for its text, one line or several, what they do for a document: Undo takes
   back the last change and restores the selection there was before it, and Redo, with all its keys, makes the change
   again (inferred). The drop-down lists show the field's steps. Undoing in the search box is a change of its text, so
   the search follows it (SESEARCH-030) (inferred).
