@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
-the operator's decision on the defaults (DOCK-033)
+the operator's decision on the defaults (DOCK-033), and 2026-12-19, from an operator-provided capture of a floating
+"Find and Replace" window while it is dragged
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
@@ -85,19 +86,21 @@ questions.
 
 - **DOCK-013** — While a tool window is dragged, a cross of dock targets appears centered over the pane under the
   pointer. The cross has nine square targets: one in the center and two on each of the four arms (an inner and an
-  outer target), all on a dark plate.
+  outer target), all on a dark plate (observed, also for a floating window dragged over the document area).
 - **DOCK-014** — Each target shows a glyph of a small window that says where the dragged window would go:
   - center: a whole window with a title strip (join the pane as a tab);
-  - inner targets: a window split in two, with a dotted dividing line, on that side (split the pane);
+  - inner targets: a window split in two by a dotted line near its middle, the half on that side being the new one (split
+    the pane);
   - outer targets: a narrow window with a small arrow pointing outward (dock along that side, outside the pane's
     group).
-- **DOCK-015** — At the same time, four single edge targets appear near the four edges of the main window, each
-  centered along its edge, with a narrow-window-and-arrow glyph pointing to that edge (dock along the main window's
-  edge).
+- **DOCK-015** — At the same time, four single edge targets appear at the four edges of the area that holds the panes,
+  below the toolbars and between the strips of hidden windows, each centered along its edge, with a
+  narrow-window-and-arrow glyph pointing to that edge (dock along the main window's edge). *Corrected (2026-12-19):* it
+  said the edges of the main window (observed).
 - **DOCK-016** — While the pointer is over a target, a drop preview shows the area the window would take: a rectangle
   filled with the accent color, semi-transparent, with a gray border, drawn over the IDE. In the capture, hovering the
   right edge target showed the preview over the right part of the main window, full height.
-- **DOCK-017** — The dragged window stays visible while it is dragged.
+- **DOCK-017** — The dragged window stays visible while it is dragged (observed).
 
 ### Inactive title bar and splitters
 
@@ -137,8 +140,8 @@ questions.
 ### Dragging, double-click and floating
 
 - **DOCK-026** — A tool window is dragged by its title bar; a document by its tab (public documentation). Dragging
-  shows the dock guides (DOCK-013 to DOCK-016); releasing over a guide docks the window in the shaded area (public
-  documentation).
+  shows the dock guides (DOCK-013 to DOCK-016; the targets observed, also for a window that floats already); releasing
+  over a guide docks the window in the shaded area (public documentation).
 - **DOCK-027** — Holding Ctrl while dragging moves the window without docking it at a guide (public documentation).
 - **DOCK-043** — A tool window dropped away from every dock target floats where it was dropped, in its own window, at
   the size its pane had (operator, 2026-12-17).
@@ -281,7 +284,17 @@ scale (100%, MAINWIN measurements; inferred).
 | Dock target glyph, Dark | #A0A0A0 | pixel sample |
 | Cross plate fill and border, Dark | #1E1E1E, border #333333 | pixel sample |
 | Edge target border and plate border, Dark | #343434 and #2D2D2D | pixel sample |
-| Edge target distance from the main window edge | about 15 px | pixel row |
+| Edge target distance from the edge of the area that holds the panes | plate 4 px, its target 8 px (corrected 2026-12-19; before: about 15 px from the main window edge) | pixel runs, the right side calculated |
+| Where the cross stands | its middle is exactly the middle of the whole pane with its border; for the document area that includes the tab row and the row below the text | pixel row and column, capture of a dragged floating window |
+| Cross plate shape | each arm is 40 px wide; the four inner corners are cut off by a diagonal of about 9 px; the plate has square outer corners, the targets slightly rounded ones | enlarged capture |
+| Cross, opacity, Dark | the plate lets about 40% of what is below shine through, a target on it about 12%; over plain background the plate measures #1F1F1F | samples over the green of a highlighted name (#406F11 becomes #2D3F1A; #487719 under a target becomes #252A1F); shares calculated |
+| Glyph of the center and the inner targets | 24 × 24 px, 1 px outline, 3 px title strip, 4 px from the outer edge of the target; inner ones with a line of single pixels, every second one, in the middle (1 px nearer to the side of the target) | pixel rows and columns |
+| Glyph of the outer and the edge targets | window of 12 × 24 px (left, right) or 24 × 12 px (top, bottom) with a 3 px title strip, at the outer side of the target; an arrow of 4 × 8 px on its inner side, pointing outward | pixel rows and columns |
+| Edge target size | plate 40 × 40 px, on it one target of 32 × 32 px, both including a 1 px border | pixel row and column |
+| Edge target place | plate 4 px inside the outer border of the area that holds the panes (below the toolbars, above the strip of hidden windows at the bottom), centered along the sides of that area | pixel rows and columns; the right side is calculated, the capture is cut there |
+| Edge target, opacity, Dark | the plate lets about 60% of what is below shine through, the target on it about 30%; over plain background #1F1F1F | samples over a #333333 margin (#2B2B2B and #252525) and a #2AA0A4 line (#234648 under the target); shares calculated |
+| Dragged floating window, Dark | opaque, fill #1F1F1F, border 1 px #7160E8 on all sides; title bar as when it is not dragged (DOCK-010) | pixel rows and columns |
+| Shadow of the dragged window, Dark | over #1E1E1E from #171717 to #1D1D1D, 16 px wide on the right and 17 px below; from #191919 to #1D1D1D, 12 px on the left and 11 px above | pixel rows and columns |
 | Drop preview, Dark | over a #1E1E1E background it measures #3F386F; estimated as the accent color at roughly 35–40% opacity | pixel samples over two known backgrounds |
 | Drop preview border, Dark | #3F3F3F to #404040, about 5 px | pixel row |
 | Splitter between panes, Dark | 6 px of frame background (MAINWIN-018, main window capture) | pixel row |
