@@ -43,10 +43,11 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   (FINDFILES-005; inferred). Ctrl+F while the box is open does the same again. The setting
   `find.fill-from-editor` ("Automatically populate Find What with text from the editor", on) switches the filling off.
 - **QUICKFIND-004** (stage 1) — **Esc** in the box or in the editor closes it and puts the focus into the editor, with the
-  match that the view went to selected, also if Find Next was never used (decision). If nothing was found, caret and scroll
-  position are again where they were when the box was opened. The marks go away with it. Each press does one thing: it
-  closes an open list or menu or the completion list, then the box, then it leaves one caret (EDITOR-102), then no
-  selection (EDITOR-058) (decision). In the zoom box Esc belongs to that.
+  caret where it was (operator, 2026-12-19): typing in the box does not move it, and Esc does not either. The view goes
+  back to the caret if it is out of view. After Find Next or Find Previous the caret is at the match they selected, and
+  that stays selected (inferred). The marks go away with the box. Each press does one thing: it closes an open list or
+  menu or the completion list, then the box, then it leaves one caret (EDITOR-102), then no selection (EDITOR-058)
+  (decision). In the zoom box Esc belongs to that.
 - **QUICKFIND-005** (stage 1) — Text and options are shared with Find in Files (observed) and kept for the next time,
   also over a restart (decision; FINDFILES-007). Since no feature may need another, they are kept in a place that both
   share. A text joins the earlier ones when it is used (Find Next, Find Previous, Find All, Ctrl+F3) or when the box
@@ -115,8 +116,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 
 - **QUICKFIND-010** (stage 1) — **While the user types**, every match in the document is marked at once (public
   documentation), and the view goes to the first one at or after the place where the caret was when the box was opened
-  (inferred). Deleting letters goes back accordingly. The caret itself moves only with Find Next, Find Previous or Esc
-  (decision).
+  (inferred). Deleting letters goes back accordingly. The caret itself moves only with Find Next and Find Previous
+  (decision; operator for Esc).
 - **QUICKFIND-011** (stage 1) — **Find Next** (F3, Enter in the box) and **Find Previous** (Shift+F3, Shift+Enter in the box)
   select the next or previous match and scroll it into view (public documentation for the commands and F3; Enter
   inferred). Right after typing, Find Next selects the match that the view already shows. They begin again at the other
@@ -132,7 +133,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   (decision). Nothing found gives the text box the look of a wrong field; after a command the status bar says it too.
 - **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (decision for
   the scroll bar). They follow every edit. A collapsed region with a match is opened only when the user goes to that
-  match with Find Next, Find Previous or Esc, and stays open then; while the user types, the view goes to its first line
+  match with Find Next or Find Previous, and stays open then; while the user types, the view goes to its first line
   (decision).
 - **QUICKFIND-015** (stage 1) — **Expressions**: the same syntax and the same look of a wrong one as in Find in Files
   (FINDFILES-015, FINDFILES-017). One mechanism finds for both (AGENTS.md rule 58). The button "(a)+" of FINDFILES-016 is
@@ -267,8 +268,7 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
    document: the marks behind the matches, the selected match, marks in the scroll bar, the look when nothing is found,
    and the tooltips. Wanted: captures of the box with "Current document" chosen, once with a text that the document has
    several times, and once with one that it does not have.
-2. What becomes of the caret while the user types in the box, and where does Esc put it? Default: QUICKFIND-004 and
-   QUICKFIND-010. A capture shows only that the caret's place in the editor stays marked while the focus is in the
-   still empty box; none was taken after typing a text that the document has.
+2. Answered (operator, 2026-12-19): Esc leaves the caret where it was (QUICKFIND-004). That it stays at the match after
+   Find Next is inferred.
 3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to
    QUICKFIND-055.
