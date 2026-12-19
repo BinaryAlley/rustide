@@ -219,6 +219,13 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the
   command-line program or directly. The check is in the Rustide that carries the command out, at the one place that
   answers agents (ADR 0006, point 5), not in a program the agent starts itself (decision).
+- **MCPOPTIONS-059** (stage 1) — **The folders an agent may use belong to its connection** (AGENTS.md rule 63; decision,
+  2026-12-19). Whoever speaks for the agent says once, when it connects, which folders were given on the command line;
+  Rustide adds the folder of the open solution, whichever is open at that moment. Nothing an agent sends later changes
+  them. Rustide looks at them where it opens, changes or saves a file for an agent, at the same place as MCPOPTIONS-054,
+  so it does not matter how the file was named: a path, a node of the Solution Explorer that links to a file elsewhere,
+  an entry of the Error List, a line of the output, a search result. An agent that connects without saying anything may
+  use the solution's folder only. The result says "This did not run. The file is outside the folders AI agents may use."
 - **MCPOPTIONS-056** (stage 1) — **What agents can read:**
   - `mcp.permissions`: each permission with its name, group, description, whether it is in force, and whether any
     working command needs it (`isImplemented`). Boxes that are ticked but not confirmed are not in force and say so in
