@@ -230,7 +230,14 @@ All of this is decision, 2026-12-19, except where marked.
     window can always be given up, also while there are five.
   - After appending, the title and the line that repeats the search are those of the latest one, the filters stay, and the
     last line counts what is listed, without duplicates. Append Results is off again after a restart.
-  - Kept windows keep their results when the window layout is reset.
+  - Kept windows keep their results when the window layout is reset. Closing a window gives its results up, also when they
+    were not kept; when the navigation history shows it again, it is empty.
+  - **The buttons of each window show what that window can do**, also while another one was used last, and one click on them
+    is enough.
+  - The numbers of searched and unread files are those of the latest search, also after appending. Results that are appended
+    to those of a replacement leave the new texts in the list, but its number of replacements is not shown any more.
+  - The window that was chosen for appending is forgotten when it is closed. Without `appendResults`, `appendWindow` has no
+    effect.
   - Find All takes `appendResults` and `appendWindow`, the number of the window, by default the one that was used last.
     `find-in-files.results-windows` is `{ windows: [{ window, toolWindow, title, isKept, isUsedLast }] }`, and the other
     states of the results show the window that was used last.
