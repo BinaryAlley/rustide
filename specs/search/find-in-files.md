@@ -239,8 +239,9 @@ All of this is decision, 2026-12-19, except where marked.
   - The window that was chosen for appending is forgotten when it is closed. Without `appendResults`, `appendWindow` has no
     effect.
   - Find All takes `appendResults` and `appendWindow`, the number of the window, by default the one that was used last.
-    `find-in-files.results-windows` is `{ windows: [{ window, toolWindow, title, isKept, isUsedLast }] }`, and the other
-    states of the results show the window that was used last.
+    `find-in-files.results-windows` is `{ windows: [{ window, toolWindow, title, isKept, isUsedLast, toolbar }] }`, where
+    `toolbar` is that of `find-in-files.results-window` for each window, since a person sees all of them at once (AGENTS.md
+    rule 61). The other states of the results show the window that was used last.
 - **FINDFILES-074** (stage 2) — **List View** shows the lines that Copy writes, and everything else works as in the list. It is
   kept over a restart. **Context menu**: Show Columns has the four columns with check marks, of which Code cannot be
   hidden; with Lock column widths they cannot be dragged; both are kept. A right click selects the row under the pointer
