@@ -293,6 +293,24 @@ All of this is decision, 2026-12-19, except where marked.
   - The folders that were searched last stand after the five places, the latest first, at most 20, under the setting
     `find-in-files.earlier-folders`. Those that an agent names do not join them.
   - An agent that names a folder it may not search gets the same answer whether that folder exists or not.
+- **FINDFILES-082** (stage 2) — **Typing into Look in** (decision, 2026-12-20, until it is observed):
+  - Look in is a box with a text, like File types: paths can be typed, changed and deleted in it, and its list still opens
+    with its arrow and with Alt+Down. When it shows a place, the text is the label of that place, and a click or Tab into
+    the box selects it as a whole.
+  - The label of a place, in any case and without the path behind "Current directory", stands for that place. Everything
+    else is taken as folders.
+  - A text that is neither has the look and the line of FINDFILES-017, and the buttons are disabled. Whether a folder exists
+    is not asked while typing, only when the search begins. An empty box is refused in the same way.
+  - What is typed is the choice for the next search at once, as with File types. The state `find-in-files.window` keeps
+    `lookIn` with the name of the place or the paths, and gets `lookInText` with the text in the box.
+- **FINDFILES-083** (stage 2) — **A search that was refused before it began** says "Nothing was searched." behind the numbers,
+  not that it was stopped; the status bar has the reason (decision, 2026-12-20).
+- **FINDFILES-084** (stage 2) — **An open list keeps Tab.** In every list that opens from a box or a button of the windows of Find
+  in Files and Quick Find, Tab and Shift+Tab do nothing while it is open, so the focus cannot leave it (decision,
+  2026-12-20).
+- **FINDFILES-085** (stage 2) — **When the operating system's dialog cannot be opened**, for example because a Linux desktop has
+  none for programs, the status bar says so and why. That holds for the dialog of "..." and for those of File > Open
+  alike; nothing else changes (decision, 2026-12-20; AGENTS.md rule 30).
 - **FINDFILES-076** (stage 2) — **Folders.** "..." opens the operating system's dialog for folders and adds the chosen one to
   those in the box, separated by ";"; it is for the user only. Each is searched with everything below it. One that is
   named twice or lies in another is searched once, and one that does not exist is refused by name. Agents may name only
