@@ -625,10 +625,12 @@ are there.
   (THEMEDARK-066) with and without the mark.
 - **THEMEDARK-325** — Mark of a match in the vertical scroll bar: #773800, opaque, over the thumb, and over the
   track the same (inferred).
-- **THEMEDARK-326** — Not measured yet, decisions until a capture shows them (open question 1 of the spec of the box): the
-  selected match has the fill of the selection, #264F78 (THEMEDARK-056), in place of the mark, as a token of its own, and
-  the same mark in the scroll bar as the others. When nothing is found, the search text has the border of a box with
-  wrong input (THEMEDARK-244).
+- **THEMEDARK-326** — Selected match: the fill of the selection, #264F78 (THEMEDARK-056), in place of the mark, as a token
+  of its own (decision). The product showed #4F5F73 with the focus in the box, but that is a mixture with its highlight
+  of equal words ("Measurements" in the spec of the box). Letters as without the selection; mark in the scroll bar as
+  THEMEDARK-325, with the caret's mark (THEMEDARK-061) on top (observed).
+- **THEMEDARK-327** — Nothing found: the search text looks as always, THEMEDARK-322 (observed). "No matches" has the color of
+  the number, #D6D6D6 (decision).
 
 ## Measurements
 
@@ -652,7 +654,7 @@ are there.
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | THEMEDARK-280 and THEMEDARK-281: pixels of our own captures; the others taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
 | Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
-| Search box in the editor, THEMEDARK-324 and THEMEDARK-325 | as listed | pixel runs, operator's capture; the opacity calculated from the two values, which agree in all three channels |
+| Search box in the editor, THEMEDARK-324 to THEMEDARK-327 | as listed | pixel runs, operator's captures; the opacity of THEMEDARK-324 calculated from the two values, which agree in all three channels |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 
 ## Edge cases

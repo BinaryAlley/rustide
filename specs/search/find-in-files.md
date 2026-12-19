@@ -223,13 +223,15 @@ Examples use the solution `Shop`.
     ends with the number, as in "Replacements: 7", and the action is called `Replace 'old' with 'new'`.
 - **FINDFILES-058** (stage 3) — **The new text** (public documentation for `$1` and `${name}`; the rest decision, after
   .NET). With regular expressions `$1` followed by letters is group 1, `$0` the whole match and `$$` a `$`; a group that
-  does not exist stays as written, and one that took no part is empty. `\n` is a line break as the file has it, `\t` a tab
+  does not exist stays as written, and one that took no part is empty. Groups without a name are numbered first, then
+  those with one, each from left to right, so that in `(?<a>x)(y)` `$1` is the `y`. `\n` is a line break as the file has it, `\t` a tab
   and `\\` a backslash. Without regular expressions everything stands for itself; a line break in the new text becomes
   the file's own in both cases. **Preserve case**: a match in capitals gives capitals; otherwise the first letter
   follows that of the match, and the rest stays as typed.
 - **FINDFILES-059** (stage 3) — **Replacing for agents** (FINDFILES-063; decision). Entire solution, Current project and
   Current directory always need the permission Change Closed Files; without it the command is refused before anything is
-  read. All open documents and Current document need none, and a document that is closed meanwhile is then not written
+  read. A command that leaves out the new text is refused, for everybody, since an empty one would delete every match; an
+  empty text that is given is allowed. All open documents and Current document need none, and a document that is closed meanwhile is then not written
   on disk. Taking back or repeating such an action needs the same permission if it writes a closed file, with plain Undo
   too, and is refused if a file lies outside the agent's folders.
 

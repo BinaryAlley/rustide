@@ -1,8 +1,8 @@
 # Quick Find and Quick Replace
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling (inferred from the
-sizes); no capture shows a selected match or a text that is not found (open question 1)
-Observer: agent session, 2026-12-19, from twelve operator-provided captures, eight of them of the
+sizes); the status bar is on none of the captures of a search in the document
+Observer: agent session, 2026-12-19, from fourteen operator-provided captures, ten of them of the
 box, the others of Find in Files (not kept in the repository)
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=vs-2022;
@@ -130,7 +130,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   the options, but never takes the text for an expression. An open box then shows the text (decision).
 - **QUICKFIND-013** (stage 1) — **How many**: the box shows which match is selected and how many there are, such as
   "3 of 17", or "17 matches" while none is exactly the selection, and "..." until the whole text has been searched
-  (decision). Nothing found gives the text box the look of a wrong field; after a command the status bar says it too.
+  (decision; the product shows no number, observed). When nothing is found, "No matches" stands in its place and the text
+  box looks as always (observed for the box), so that the look of a wrong field means a wrong expression only; after a
+  command the status bar says it too (decision). The selection in the editor stays as it was (observed).
 - **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (observed).
   They follow every edit. A collapsed region with a match is opened only when the user goes to that match with Find Next
   or Find Previous, and stays open then; while the user types, the view goes to its first line (decision).
@@ -230,6 +232,8 @@ Sizes are screen pixels at 100%, measured on captures. Places inside the box cou
 | Menu of Find Next | 206 × 72 px, rows 22 px, 2 px above and below them, border 1 px; icons 8 px, names 39 px, shortcuts 139 px from the left edge | pixel runs, glyph and text extent |
 | Mark behind a match | as wide as its letters and as high as the line, here 46 × 17 px for six letters, so marks in two lines one above the other touch; a thin dark edge all around, about half a pixel | pixel runs of two marks |
 | Mark of a match in the scroll bar | 5 × 6 px, 12 px from the left edge of the scroll bar, which is 23 px wide; drawn over the thumb | pixel runs of two marks |
+| Selected match | the same place and size as a mark; its mark in the scroll bar too, with the caret's mark of 2 px across it, on top | pixel runs |
+| Tooltip of the search text | 77 × 26 px with "Search term", directly below the search text, from its left edge | pixel runs |
 | List of places | 162 × 74 px with four entries, rows 18 px, border 1 px | pixel runs |
 
 Colors, in the Dark theme. Letters and glyphs are the brightest sample:
@@ -254,7 +258,19 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 | Mark behind a match; its edge | #653306, which is #773800 at 80% over the editor's background; #4C2604 inside and #161616 outside | pixel runs |
 | Letters of a match | as without the mark: a keyword has #569CD6 in both | fully covered pixels |
 | Mark in the scroll bar | #773800 | pixel runs |
+| Selected match after F3, with the focus still in the box: fill; edge | #4F5F73; #314860 at the top, #354455 at the left. The product's highlight of equal words is mixed in (note below) | pixel runs |
+| The other match then | #453C35, which is #773800 at 25% over #343D47, the highlight of equal words | pixel runs, the share calculated |
+| Letters of the selected match; its mark in the scroll bar | #569CD6 and #773800, both as without the selection | fully covered pixels, pixel runs |
+| Nothing found: search text | as always: fill #1F1F1F, no border, letters #FFFFFF on #006CBE while selected; no message, icon or number in the box | pixel runs |
+| Tooltip: fill, border, letters | #F1F2F7, #767676, #575757, as every tooltip (THEMEDARK-105) | pixel runs, most common letter pixel |
 | In the editor while the focus is in the box: frame of the current line; mark of the caret in the scroll bar | #464646, 2 px; #DCDCDC, both still there | pixel runs |
+
+**The highlight of equal words.** Once a match is selected, the product also highlights the other places with the same
+name, a feature of its own ([../editor/syntax-coloring.md](../editor/syntax-coloring.md) names it). The capture with a
+text that is not found shows it alone, because no match is marked there: #343D47 with a lighter edge, #1E62A9 for the
+place that is still selected from the search before, and #B2B2B2 in the scroll bar. So the two fills after F3 are
+mixtures. How a selected match looks without that feature is not known, nor whether the mark shows through it, nor why
+the mark beside it is weaker than the 80% measured before F3.
 
 ## Edge cases
 
@@ -268,11 +284,11 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 ## Open questions
 
 1. Answered from captures (2026-12-19): where the box is, how big its parts are with and without Replace, its icons and
-   its lists (QUICKFIND-050 to QUICKFIND-052), the marks behind the matches and in the scroll bar ("Measurements"). On
-   the capture with two matches the caret stands in another line, no match is selected, and both marks look the same.
-   Still open: how a match looks that Find Next has selected, the look when nothing is found, and the tooltips. Wanted: a
-   capture after pressing F3 with the box open, one with a text that is found nowhere, and one with the pointer resting
-   on a button of the box.
+   its lists (QUICKFIND-050 to QUICKFIND-052), the marks, the selected match and the look when nothing is found
+   ("Measurements"). After F3 the first match after the caret is selected, the caret's line is that of the match, and
+   the focus stays in the box, whose text is selected as a whole. After a text that is not found the selection in the editor
+   stays as it was. Still open, with the defaults of this spec: what the status bar says then, and the tooltips of the
+   buttons. Only that of the search text was seen, "Search term".
 2. Answered (operator, 2026-12-19): Esc leaves the caret where it was (QUICKFIND-004). That it stays at the match after
    Find Next is inferred.
 3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to
