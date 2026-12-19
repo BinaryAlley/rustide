@@ -78,6 +78,11 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// And it knows on whose behalf a command runs (QUESTION-065). A command that a window or a key runs comes from the user; automation runs an agent's commands
 /// inside [`CommandDispatcher::run_for`]. Commands that a command runs have the same origin. A feature that may have to ask reads
 /// [`CommandDispatcher::origin`] when its command starts and keeps it, since nothing that runs later knows it any more.
+///
+/// So it is also the place that keeps from agents what is for the user only (ADR 0006, point 7; OPTIONS-080). A command whose access is
+/// [`AgentAccess::UserOnly`], or whose needs say so at the moment, does not run while an agent is behind it, also when a command that the agent may run runs it
+/// inside. The outcome of that one says why too, so that it does not look as if all of it had been done. Permissions are not checked here: automation, which
+/// knows what is on, checks them for the command that the agent names.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -98,6 +103,10 @@ pub struct CommandDispatcher {
     agent_needs: HashMap<CommandId, CommandAgentNeeds>,
     /// On whose behalf commands run now; `None` while none does.
     origin: Option<CommandOrigin>,
+    /// How many commands were kept from agents so far.
+    refusal_count: u64,
+    /// Why the last of them did not run.
+    last_refusal: String,
 }
 
 impl fmt::Debug for CommandDispatcher {
@@ -113,6 +122,8 @@ impl fmt::Debug for CommandDispatcher {
             .field("label_count", &self.labels.len())
             .field("agent_needs_count", &self.agent_needs.len())
             .field("origin", &self.origin)
+            .field("refusal_count", &self.refusal_count)
+            .field("last_refusal", &self.last_refusal)
             .finish()
     }
 }
@@ -317,9 +328,38 @@ impl CommandDispatcher {
     ///
     /// The command runs for the user, unless something runs it on behalf of somebody else ([`CommandDispatcher::run_for`]). When it ended well and a question
     /// opened meanwhile, the outcome is [`CommandOutcome::Asked`] (QUESTION-064).
+    ///
+    /// While an agent is behind it, a command that is for the user only does not run, and the status bar stays as it is. Its outcome, and that of the command
+    /// that ran it, is [`CommandOutcome::Failed`] with the reason.
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
         let origin = app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin).unwrap_or(CommandOrigin::User);
-        Self::run_for(app, origin, |origin_app| Self::run_now(id, arguments, origin_app))
+        Self::run_for(app, origin, |origin_app| {
+            if let Err(message) = Self::check_is_allowed(origin, id, arguments, origin_app) {
+                let dispatcher = origin_app.default_global::<Self>();
+                dispatcher.refusal_count += 1;
+                dispatcher.last_refusal.clone_from(&message);
+                return CommandOutcome::Failed { message };
+            }
+            let refusal_count = origin_app.default_global::<Self>().refusal_count;
+            let outcome = Self::run_now(id, arguments, origin_app);
+            let dispatcher = origin_app.default_global::<Self>();
+            let looks_done = matches!(outcome, CommandOutcome::Completed | CommandOutcome::Failed { .. });
+            if looks_done && dispatcher.refusal_count > refusal_count { CommandOutcome::Failed { message: dispatcher.last_refusal.clone() } } else { outcome }
+        })
+    }
+
+    /// Checks that `origin` may run the command `id` with `arguments` at all. Only an agent may not, when the command is for the user only.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, as the sentences that the agent gets.
+    fn check_is_allowed(origin: CommandOrigin, id: CommandId, arguments: &CommandArguments, app: &App) -> Result<(), String> {
+        match origin {
+            CommandOrigin::Agent(_) => {
+                Self::command(app, id).map_or(Ok(()), |command| Self::agent_needs(app, &command, arguments).map(drop).map_err(agent_refusal))
+            }
+            CommandOrigin::User | CommandOrigin::Rustide => Ok(()),
+        }
     }
 
     /// Runs the command `id` with `arguments`, once the origin is set.
@@ -367,6 +407,11 @@ impl CommandDispatcher {
         check.map_or(Ok(()), |check| check(app))?;
         if !arguments.is_empty() || Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.label)) }
     }
+}
+
+/// Returns what an agent is told about a command that is for the user only, for `reason` ([`CommandDispatcher::agent_needs`]).
+pub fn agent_refusal(reason: &str) -> String {
+    format!("This did not run. {reason}")
 }
 
 /// Returns the outcome message of a command labelled `label` that is disabled right now. It is not shown in the status

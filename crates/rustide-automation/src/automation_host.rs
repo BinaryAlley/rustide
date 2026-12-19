@@ -5,7 +5,7 @@ use rustide_commands::{
     AgentAccess, AgentConnectionId, AgentPermission, Command, CommandArguments, CommandAvailability, CommandOrigin, CommandOutcome, ParameterKind,
     PermissionNeed,
 };
-use rustide_user_interface::{ANSWER_QUESTION, CommandDispatcher, StatePart, StateRegistry, StatusMessage};
+use rustide_user_interface::{ANSWER_QUESTION, CommandDispatcher, StatePart, StateRegistry, StatusMessage, agent_refusal};
 
 use crate::{
     AgentAccessDescription, ArgumentValues, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType,
@@ -82,7 +82,7 @@ fn read_state(state: String, start: Option<usize>, count: Option<usize>, app: &A
 ///
 /// Returns why it may not. The message names only the permissions that are missing (MCPOPTIONS-043).
 fn check_access(needs: Result<Vec<&'static AgentPermission>, &'static str>, is_on: &dyn Fn(&AgentPermission) -> bool) -> Result<(), String> {
-    let needs = needs.map_err(|reason| format!("This did not run. {reason}"))?;
+    let needs = needs.map_err(agent_refusal)?;
     let missing: Vec<&str> = needs.into_iter().filter(|permission| !is_on(permission)).map(|permission| permission.name).collect();
     match missing.as_slice() {
         [] => Ok(()),

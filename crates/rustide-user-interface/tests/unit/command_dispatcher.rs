@@ -771,3 +771,116 @@ fn origin_when_commands_run_should_name_the_one_who_ran_the_first() {
     assert_eq!(by_a_person, (CommandOutcome::Completed, Some(CommandOrigin::User), CommandOrigin::Rustide));
     assert_eq!(by_an_agent, (CommandOutcome::Completed, Some(agent), CommandOrigin::Rustide), "nobody has caused what happens after the command");
 }
+
+/// Who runs a command in the tests of what is for the user only: an agent with a connection of its own, and one whose connection is not known.
+const AGENTS: [CommandOrigin; 2] = [CommandOrigin::Agent(Some(AgentConnectionId::new(7))), CommandOrigin::Agent(None)];
+
+/// Why no agent may run [`PROTECTED`].
+const USER_ONLY_REASON: &str = "Only the user can do this.";
+
+/// A command for the user only.
+const PROTECTED: CommandId = CommandId::new("test.protected");
+
+/// A command that agents may run and that runs [`PROTECTED`] and then [`AFTERWARDS`].
+const DETOUR: CommandId = CommandId::new("test.detour");
+
+/// A harmless command.
+const AFTERWARDS: CommandId = CommandId::new("test.afterwards");
+
+/// Registers [`PROTECTED`] with `access`, [`DETOUR`] and [`AFTERWARDS`]. Returns how often the first and the last ran.
+fn register_detour(app: &mut App, access: AgentAccess) -> [Rc<Cell<u32>>; 2] {
+    let counts: [Rc<Cell<u32>>; 2] = Default::default();
+    let [protected, afterwards] = counts.clone().map(|count| -> CommandHandler {
+        Rc::new(move |_, _| {
+            count.set(count.get() + 1);
+            Ok(())
+        })
+    });
+    let detour: CommandHandler = Rc::new(|_, handler_app| {
+        CommandDispatcher::run(PROTECTED, &CommandArguments::default(), handler_app);
+        CommandDispatcher::run(AFTERWARDS, &CommandArguments::default(), handler_app);
+        Ok(())
+    });
+    for (command, handler) in [
+        (Command::new(PROTECTED, "Protected").with_agent_access(access), protected),
+        (Command::new(DETOUR, "Detour"), detour),
+        (Command::new(AFTERWARDS, "Afterwards"), afterwards),
+    ] {
+        CommandDispatcher::register(app, command, Some(handler)).expect("the id is new");
+    }
+    StatusMessage::set(app, "untouched");
+    counts
+}
+
+/// Covers OPTIONS-080 and ADR 0006, point 7: what is for the user only does not run for an agent, whichever way it is run, the agent hears why, and nothing
+/// else shows that it tried.
+#[test]
+fn run_when_an_agent_is_behind_it_should_refuse_what_is_for_the_user_only() {
+    let depends = AgentAccess::DependsOnState { explanation: "It depends." };
+    for agent in AGENTS {
+        for access in [AgentAccess::UserOnly { reason: USER_ONLY_REASON }, depends] {
+            // Arrange
+            let context = TestAppContext::single();
+            let [protected, _] = context.update(|app| register_detour(app, access));
+            context.update(|app| CommandDispatcher::set_agent_needs(app, PROTECTED, Rc::new(|_, _| Err(USER_ONLY_REASON))));
+
+            // Act
+            let outcomes = context.update(|app| {
+                CommandDispatcher::run_for(app, agent, |agent_app| {
+                    [CommandArguments::default(), CommandArguments::default().with("unknown", "1")]
+                        .map(|arguments| CommandDispatcher::run(PROTECTED, &arguments, agent_app))
+                })
+            });
+
+            // Assert
+            let refused = CommandOutcome::Failed { message: format!("This did not run. {USER_ONLY_REASON}") };
+            assert_eq!(outcomes, [refused.clone(), refused.clone()], "{agent:?}, {access:?}");
+            let detour = context
+                .update(|app| CommandDispatcher::run_for(app, agent, |agent_app| CommandDispatcher::run(DETOUR, &CommandArguments::default(), agent_app)));
+            assert_eq!(detour, refused, "a command must not look as if all of it had run: {agent:?}, {access:?}");
+            assert_eq!(protected.get(), 0, "{agent:?}, {access:?}");
+        }
+    }
+}
+
+/// Covers OPTIONS-080: a refusal belongs to the command that led to it. The next one goes on as usual, and the user's status bar says nothing.
+#[test]
+fn run_when_an_agent_was_refused_before_should_run_the_next_command() {
+    // Arrange
+    let context = TestAppContext::single();
+    let [protected, afterwards] = context.update(|app| register_detour(app, AgentAccess::UserOnly { reason: USER_ONLY_REASON }));
+    let run = |id: CommandId| {
+        let [agent, _] = AGENTS;
+        context.update(|app| CommandDispatcher::run_for(app, agent, |agent_app| CommandDispatcher::run(id, &CommandArguments::default(), agent_app)))
+    };
+
+    // Act
+    let detour = run(DETOUR);
+    let next = run(AFTERWARDS);
+
+    // Assert
+    assert!(matches!(detour, CommandOutcome::Failed { .. }), "{detour:?}");
+    assert_eq!(next, CommandOutcome::Completed);
+    assert_eq!((protected.get(), afterwards.get()), (0, 2), "what the detour does besides is harmless");
+    assert_eq!(context.read(StatusMessage::text).as_ref(), "untouched");
+}
+
+/// Covers OPTIONS-085 and ADR 0006, point 2: for a person and for Rustide itself the same commands run.
+#[test]
+fn run_when_no_agent_is_behind_it_should_run_what_is_for_the_user_only() {
+    for origin in [None, Some(CommandOrigin::User), Some(CommandOrigin::Rustide)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let [protected, _] = context.update(|app| register_detour(app, AgentAccess::UserOnly { reason: USER_ONLY_REASON }));
+        let run = |app: &mut App| [PROTECTED, DETOUR].map(|id| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+        // Act
+        let outcomes = context.update(|app| match origin {
+            Some(origin) => CommandDispatcher::run_for(app, origin, run),
+            None => run(app),
+        });
+
+        // Assert
+        assert_eq!((outcomes, protected.get()), ([CommandOutcome::Completed, CommandOutcome::Completed], 2), "{origin:?}");
+    }
+}
