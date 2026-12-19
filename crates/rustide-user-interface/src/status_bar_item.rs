@@ -3,14 +3,14 @@
 use std::{fmt, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, TooltipMemory, icon, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY};
+use crate::{CommandDispatcher, TooltipMemory, icon, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY, triangle::triangle};
 
 /// The steps in which a progress bar fills.
 const PROGRESS_STEPS: u16 = 10_000;
@@ -303,24 +303,11 @@ fn share(completed: usize, total: usize) -> f32 {
     f32::from(u16::try_from(steps).unwrap_or(PROGRESS_STEPS)) / f32::from(PROGRESS_STEPS)
 }
 
-/// Returns the triangle at the end of an item, in `color`. When the item is not `is_implemented`, the wash fills the box of the triangle as it does for the
-/// arrow of a submenu row (NOTDONE-004).
+/// Returns the triangle at the end of an item, in `color`. When the item is not `is_implemented`, the wash fills the box of the triangle
+/// (NOTDONE-004).
 fn render_triangle(color: Hsla, is_implemented: bool, key: &SharedString, theme: &Theme) -> Div {
     let metrics = &theme.metrics;
-    let shape = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let mut builder = PathBuilder::fill();
-            builder.move_to(bounds.bottom_left());
-            builder.line_to(point(bounds.center().x, bounds.top()));
-            builder.line_to(bounds.bottom_right());
-            builder.close();
-            match builder.build() {
-                Ok(path) => window.paint_path(path, color),
-                Err(error) => tracing::debug!(%error, "the triangle of a status bar item could not be built"),
-            }
-        },
-    );
+    let shape = triangle(|bounds| [bounds.bottom_left(), point(bounds.center().x, bounds.top()), bounds.bottom_right()], color);
     div()
         .debug_selector(|| format!("{key}-status-bar-triangle"))
         .relative()

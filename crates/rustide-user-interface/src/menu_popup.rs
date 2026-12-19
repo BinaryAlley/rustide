@@ -4,9 +4,9 @@
 use std::{cmp::Reverse, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
+    AnyElement, Bounds, Context, Div, ElementId, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point, Render,
     ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred, div, point, px,
-    transparent_black, uniform_list,
+    size, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
@@ -14,9 +14,11 @@ use rustide_theme::Theme;
 use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, icon,
     menu_group::visible_rows,
+    menu_place::{menu_place, submenu_place},
     popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color,
+    triangle::triangle,
 };
 
 /// The inset of a highlighted row's box from the menu's sides.
@@ -25,9 +27,6 @@ const HIGHLIGHT_INSET: f32 = 3.0;
 /// The space between the submenu arrow and the menu's right border.
 const ARROW_RIGHT: f32 = 11.0;
 
-/// How far a submenu overlaps its parent menu's right border.
-const SUBMENU_OVERLAP: f32 = 2.0;
-
 /// The icon's left edge from the menu's left border.
 const ICON_LEFT: f32 = 7.0;
 
@@ -35,7 +34,7 @@ const ICON_LEFT: f32 = 7.0;
 const ICON_SIZE: f32 = 16.0;
 
 /// The left edge, top edge, width and height of the triangle the submenu arrow icon draws inside its 16 px square.
-/// Icons cannot be tinted, so a not-implemented row lays the icon wash over just this box to turn the arrow red.
+/// Icons cannot be tinted, so a not-implemented row draws a triangle of its own in this box.
 const ARROW_GLYPH_BOX: (f32, f32, f32, f32) = (6.0, 5.0, 3.0, 6.0);
 
 /// The opacity of a disabled row's icon, which turns the light gray of neutral icons on the menu fill into #5B5B5B (THEMEDARK-141).
@@ -214,15 +213,15 @@ impl MenuPopup {
         context.notify();
     }
 
-    /// Returns the panel of the menu at `depth`, at `origin`, and the origin of its open submenu, if any.
+    /// Returns the menu at `depth`. For a submenu, `parent` is the place of its parent menu and the top of its row in there.
     fn render_panel(
         &self,
         depth: usize,
-        origin: Point<Pixels>,
+        parent: Option<(Bounds<Pixels>, Pixels)>,
         theme: &Theme,
         window: &Window,
         context: &Context<'_, Self>,
-    ) -> Option<(AnyElement, Option<Point<Pixels>>)> {
+    ) -> Option<PlacedMenu> {
         let items = self.items_at_depth(depth)?;
         let rows: Vec<ResolvedRow> = items.iter().map(|item| resolve_row(item, depth > 0, context)).collect();
         let shapes: Vec<MenuRowShape> =
@@ -232,8 +231,12 @@ impl MenuPopup {
             rows.iter().filter_map(|row| row.shortcut.as_ref()).map(|shortcut| f32::from(text_width(window, theme, shortcut))).fold(0.0, f32::max);
         let geometry = MenuGeometry::new(&shapes, longest_label, longest_shortcut, &theme.metrics);
         let open_index = self.open_path.get(depth).copied();
-        let submenu_origin =
-            open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| point(origin.x + px(geometry.width - SUBMENU_OVERLAP), origin.y + px(*top)));
+        let (panel_size, window_size) = (size(px(geometry.width), px(geometry.height)), window.viewport_size());
+        let place = match parent {
+            Some((parent_place, row_top)) => submenu_place(parent_place, row_top, panel_size, window_size),
+            None => menu_place(self.origin, panel_size, window_size),
+        };
+        let open_row_top = open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| px(*top));
         let mut panel = render_panel_frame(depth, geometry.width, geometry.height, theme);
         for (index, (row, top)) in rows.iter().zip(geometry.row_tops.iter().copied()).enumerate() {
             let placement = RowPlacement { depth, index, top, is_open: open_index == Some(index) };
@@ -244,7 +247,7 @@ impl MenuPopup {
             };
             panel = panel.child(row_element);
         }
-        Some((panel.into_any_element(), submenu_origin))
+        Some(PlacedMenu { panel: panel.into_any_element(), place, open_row_top })
     }
 
     /// Returns the panel of a list of choices, at the menu's origin: no taller than the room below it, scrolling past
@@ -366,6 +369,16 @@ impl MenuPopup {
     }
 }
 
+/// A menu along the open path, ready to be drawn.
+struct PlacedMenu {
+    /// Its panel.
+    panel: AnyElement,
+    /// Where the panel goes in the window.
+    place: Bounds<Pixels>,
+    /// The top of the row whose submenu is open, from the top of the panel.
+    open_row_top: Option<Pixels>,
+}
+
 /// Where a row goes and how it is drawn.
 #[derive(Debug, Clone, Copy)]
 struct RowPlacement {
@@ -423,15 +436,17 @@ fn render_row_icon(name: &str, is_enabled: bool, is_implemented: bool, theme: &T
     square
 }
 
-/// Returns the arrow of a submenu row, for its caller to place. When the row is not `is_implemented`, the icon wash
-/// covers the arrow's triangle, so the arrow takes the red of the label (NOTDONE-002).
+/// Returns the arrow of a submenu row, for its caller to place. When the row is not `is_implemented`, the arrow
+/// has the red of the label (NOTDONE-002).
 fn render_submenu_arrow(is_implemented: bool, theme: &Theme, window: &Window) -> Div {
-    let mut arrow = div().absolute().size(px(ICON_SIZE)).child(icon("submenu-arrow", window));
-    if !is_implemented {
-        let (left, top, width, height) = ARROW_GLYPH_BOX;
-        arrow = arrow.child(div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height)).bg(to_color(theme.colors.not_implemented_icon_wash)));
+    let square = div().absolute().size(px(ICON_SIZE));
+    if is_implemented {
+        return square.child(icon("submenu-arrow", window));
     }
-    arrow
+    let (left, top, width, height) = ARROW_GLYPH_BOX;
+    let shape = triangle(|bounds| [bounds.origin, point(bounds.right(), bounds.center().y), bounds.bottom_left()], to_color(theme.colors.not_implemented_text));
+    let glyph = div().debug_selector(|| "submenu-arrow-not-implemented".to_owned()).absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height));
+    square.child(glyph.child(shape.size_full()))
 }
 
 /// Returns `item`, which `is_in_submenu` or in the menu itself, resolved against the registered commands.
@@ -476,12 +491,13 @@ impl Render for MenuPopup {
         if let Some(panel) = self.render_choice_panel(&theme, window, context) {
             return root.child(deferred(anchored().position(self.origin).snap_to_window().child(panel)).with_priority(2));
         }
-        let mut origin = Some(self.origin);
+        let mut parent = None;
         let mut depth = 0;
-        while let Some(panel_origin) = origin {
-            let Some((panel, submenu_origin)) = self.render_panel(depth, panel_origin, &theme, window, context) else { break };
-            root = root.child(deferred(anchored().position(panel_origin).snap_to_window().child(panel)).with_priority(2 + depth));
-            origin = submenu_origin;
+        while let Some(PlacedMenu { panel, place, open_row_top }) = self.render_panel(depth, parent, &theme, window, context) {
+            // The place is inside the window already, so there is nothing left to snap; without it, gpui may turn a panel over that ends at the window's edge.
+            root = root.child(deferred(anchored().position(place.origin).snap_to_window().child(panel)).with_priority(2 + depth));
+            let Some(row_top) = open_row_top else { break };
+            parent = Some((place, row_top));
             depth += 1;
         }
         root

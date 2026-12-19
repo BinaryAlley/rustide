@@ -36,6 +36,7 @@ mod loading_document_view;
 mod log_lines;
 mod main_window;
 mod menu_groups;
+mod menu_places;
 mod menu_popup;
 mod message_place;
 mod modal_dialog;
