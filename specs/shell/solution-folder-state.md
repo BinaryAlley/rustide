@@ -44,7 +44,8 @@ project, 2026-12-19).
 - **SOLSTATE-006** (stage 1) — **Agents cannot reach it**, whatever their permissions: it is closed like Rustide's settings
   folder (MCPOPTIONS-054), and so is the secret (decision). That holds for every folder with the name `.rt`, whatever
   solution it belongs to, as for `.git`. The text of a file in it stays closed to them also while the user has it open
-  as a document, and the refusal says that they can neither read nor change it (decision, 2026-12-19).
+  as a document, and the refusal says that they can neither read nor change it (decision, 2026-12-19). What an unfinished
+  save holds is shown to them only in the state of its question, and only when they may read its file (FILECMD-043).
 - **SOLSTATE-007** (stage 1) — **Where Rustide may not write**, for example on a read-only drive, nothing is remembered.
   There is no message; the log says it once (decision).
 - **SOLSTATE-009** (stage 1) — **Links are not followed.** A solution from somebody else could bring `.rt` as a link to

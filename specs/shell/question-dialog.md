@@ -52,6 +52,8 @@ Each requirement names its **stage** in brackets after its id, and its source: *
   1. the title bar with the title and a close button;
   2. the question: one to three sentences in our own words, wrapped at the dialog's width;
   3. if the question is about several things, or about one that has to be named in full, a list box;
+     A question about two versions of one file has a comparison in its place (FILECMD-043). Such a dialog takes 80% of the
+     main window in both directions, and its size can be changed by dragging its edges (decision, 2026-12-20);
   4. if needed, a note below the list: one or two sentences, for example what happens to open documents;
   5. the buttons, at the bottom right.
 - **QUESTION-011** (stage 1) — **The title** names the action without a question mark, for example "Delete Files". The
@@ -143,7 +145,8 @@ Most questions answer something the user just did. Some come from outside, such 
   open, no drag is going on, and the user has pressed no key or mouse button for one second. Nobody then answers by
   accident what they have not read (decision).
 - **QUESTION-041** (stage 2) — **They gather.** Questions of the same kind that wait are one question with one list. If
-  the reason goes away while a question waits, it is not asked (decision).
+  the reason goes away while a question waits, it is not asked (decision). The exception is `files.choose-version`, of
+  which each file has its own question (FILECMD-043).
 - **QUESTION-042** (stage 2) — While one is open, more of the same kind do not change it: they form the next one. After
   an answer, the next one waits for a second again, so a stream of changes cannot lock the user out (decision).
 - **QUESTION-043** (stage 2) — They are never asked while Rustide runs without a window. The state says what is

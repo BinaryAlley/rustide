@@ -234,6 +234,30 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   - It is drawn by Rustide and follows the theme. The solution opens meanwhile with the file as it is now, and takes the
     chosen version over afterwards. Several such files come one after the other, with their number (decision).
   - Only the user can answer it, no agent, because one of the two versions is given up by it (ADR 0006; decision).
+  - The rest is decision, 2026-12-20. It is a question of the one dialog (QUESTION-001), of the kind
+    `files.choose-version`, for the user only, and comes by itself when QUESTION-040 allows it. Questions of this kind are
+    not gathered into one list (QUESTION-041): each file has its own, with a line such as "File 2 of 3" above the question.
+  - **Texts:** the title "Unfinished Save"; "Shelf.cs was being saved when Rustide was interrupted, and the file has been
+    changed since. Which version do you want to keep?"; the headings "The file as it is now" and "The text that was being
+    saved", each with its date and time; the buttons "Keep the File as It Is", "Use the Text That Was Being Saved" and
+    "Decide Later". The last one is the default and the way out, so a key pressed too early loses nothing.
+  - **The version that is not chosen goes to the recycle bin**, under a name that a person understands, such as "Shelf (not
+    chosen).cs", and the note says so. At every moment both versions are on the disk until the chosen one is the file and
+    the other one is in the recycle bin. When it cannot be put there, the chosen one still becomes the file, the other one
+    stays where it was with its temporary name, and the pane "Files" names it; it does not ask again. Where there is no
+    recycle bin at all, that is so too, and the note says it before. So nothing is ever deleted for good.
+  - **Comparison:** whole lines, with a gap where the other side has none, so that equal lines are beside each other. Lines
+    that differ have the theme's colors for added and removed lines and a sign at the edge. Both sides scroll together, and
+    their text can be selected and copied, not changed. F8 and Shift+F8, and buttons for them, go to the next and the
+    previous difference; it opens at the first one. When only the encoding, the byte order mark or the kind of line ends
+    differs, the headings say so.
+  - What is no text, or larger than the editor's limit for large files, is shown by its size, date and the reason. The
+    comparison is computed in the background, and the buttons work before it is there.
+  - When one of the two has changed while the dialog was open, nothing is done and it is shown anew with what is true now
+    (QUESTION-022). When both are equal by then, the save counts as finished without a question. When the file is open with
+    unsaved edits, the chosen version goes to the disk, and the document asks as after any change from outside.
+  - Agents read in the state of the question which file it is and how many follow, and both texts, in parts, as far as they
+    may read the file itself. Without a window nothing is asked, and `files.unfinished-saves` goes on saying `changed`.
 
 ### Automation
 
