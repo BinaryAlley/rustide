@@ -10,12 +10,12 @@ use rustide_theme::{Theme, ThemeMetrics};
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, StatusBarSide, StatusMessage,
+    CommandDispatcher, StatusBarSide, StatusMessage, TooltipMemory,
     running_place::{RunningPlace, RunningRoom},
     single_line,
     single_line::CUT_OFF_MARK,
     status_bar_group::{PlacedItem, status_bar_items},
-    status_bar_item::{present_fields, run_clicked, with_status_bar_tooltip},
+    status_bar_item::{present_fields, run_clicked},
     text_measure::text_width,
     to_color,
 };
@@ -180,7 +180,7 @@ fn render_message(theme: &Theme, room: Pixels, window: &mut Window, app: &mut Ap
     let mut message = div().id("status-bar-message").debug_selector(|| "status-bar-message".to_owned()).relative().flex_none().whitespace_nowrap().child(text);
     if is_cut_off {
         message = message.w(room).overflow_hidden().text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
-        message = with_status_bar_tooltip(message, "status-bar-message", move |_| full_text.clone(), true, window, app);
+        message = TooltipMemory::attach(message, "status-bar-message", move |_| full_text.clone(), true, window, app);
     }
     let Some(command) = StatusMessage::command(app) else { return message };
     message = message.on_any_mouse_down(|_, press_window, _| press_window.prevent_default());

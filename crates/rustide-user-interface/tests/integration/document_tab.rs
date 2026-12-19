@@ -4,6 +4,7 @@
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use async_channel::{Receiver, Sender};
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     chosen_settings::{choose, not_registered, start_with_file},
     document_well::{bounds_of, file, many_names, open_window, paths_in, run, run_with, shell, state, tab_bounds, window_state},
+    main_window::tooltip_after_resting_at,
 };
 
 /// The setting of how narrow a tab may be (DOCWELL-008).
@@ -797,5 +799,39 @@ fn render_when_another_document_becomes_active_should_show_the_pin_of_that_one()
 
         // Assert
         assert_eq!(pins_of(&mut window, name), [expected], "{name}");
+    }
+}
+
+/// Covers DOCWELL-011 and MAINWIN-042: a press on the pin takes its tooltip away, which names what the press has just done, also when it was still waiting. No
+/// other one takes its place. Once the pointer has left and rests on the pin again, the tooltip names what a press does now.
+#[test]
+fn render_when_the_pin_was_pressed_should_not_show_its_old_tooltip() {
+    for is_shown_before in [false, true] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (_solution, documents, _created) = shell(&context, |_| true).expect("the commands are new");
+        run(&context, OPEN_FILE, Some(&file(SHORT)));
+        let mut window = open_window(&mut context, &documents);
+        let pin = bounds_of(&mut window, format!("document-tab-pin-{SHORT}")).expect("the active tab has a pin button").center();
+        let away = pin + point(px(0.0), px(300.0));
+        let to_pin = tooltip_after_resting_at(&mut window, pin).expect("the pin has a tooltip");
+        if !is_shown_before {
+            assert_eq!(tooltip_after_resting_at(&mut window, away), None, "no tooltip shows away from the tab");
+            window.simulate_mouse_move(pin, None, Modifiers::none());
+        }
+
+        // Act
+        window.simulate_click(pin, Modifiers::none());
+        window.executor().advance_clock(Duration::from_secs(1));
+        window.run_until_parked();
+
+        // Assert
+        let case = format!("shown before the press: {is_shown_before}, to pin: {to_pin:?}");
+        assert_eq!(pins_of(&mut window, SHORT), [PIN], "{case}");
+        assert_eq!(window.debug_bounds("tooltip"), None, "{case}: after the press");
+        assert_eq!(tooltip_after_resting_at(&mut window, pin + point(px(1.0), px(0.0))), None, "{case}: the pointer moved on the pin");
+        assert_eq!(tooltip_after_resting_at(&mut window, away), None, "{case}: the pointer left");
+        let to_unpin = tooltip_after_resting_at(&mut window, pin).expect("the pin has a tooltip");
+        assert!(to_unpin.size.width > to_pin.size.width, "{case}: the longer text to unpin, {to_unpin:?}");
     }
 }

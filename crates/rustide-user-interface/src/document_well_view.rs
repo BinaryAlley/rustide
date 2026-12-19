@@ -18,7 +18,7 @@ use rustide_theme::{Theme, ThemeColor};
 use crate::{
     ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentEntry, DocumentWell,
     DocumentWellEvent, MOVE_TAB, SET_TAB_LAYOUT, SettingsRegistry, TAB_LIST, TabLayout, TooltipView,
-    document_tab::{DocumentTab, TabBounds, TabPress, TabState, run_with_path},
+    document_tab::{DocumentTab, TabBounds, TabPlace, TabPress, TabState, run_with_path},
     document_well::OpenTab,
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
     icon,
@@ -248,8 +248,8 @@ impl DocumentWellView {
         tabs: &[DocumentTab],
         layout: &TabStripLayout,
         end_buttons: Option<AnyElement>,
-        window: &Window,
-        context: &Context<'_, Self>,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
@@ -261,13 +261,14 @@ impl DocumentWellView {
             .map(|row_index| {
                 let is_last = row_index + 1 == row_count;
                 let height = if is_last { strip_height } else { strip_height - metrics.document_tab_row_gap.get() };
+                let place = TabPlace { height, on_press: &on_press, drawn: &self.tab_bounds };
                 let row_tabs: Vec<AnyElement> = layout
                     .rows
                     .get(row_index)
                     .into_iter()
                     .flatten()
                     .filter_map(|index| tabs.get(*index))
-                    .map(|tab| tab.render(height, &theme, window, &on_press, &self.tab_bounds))
+                    .map(|tab| tab.render(&place, &theme, window, context))
                     .collect();
                 let row = div().flex().flex_row().flex_none().h(px(strip_height)).pl(px(1.0)).gap(px(metrics.document_tab_gap.get())).children(row_tabs);
                 if is_last { row.child(div().flex_1()).children(end_buttons.take()).into_any_element() } else { row.into_any_element() }

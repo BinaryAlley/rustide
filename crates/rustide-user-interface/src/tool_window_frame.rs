@@ -12,7 +12,7 @@ use rustide_theme::Theme;
 
 use crate::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, NavigationService, POSITION_MENU, SHOW_TOOL_WINDOW,
-    ToolWindowGroup, ToolWindowId, TooltipView, dot_grip, icon, pin::Pin, to_color,
+    ToolWindowGroup, ToolWindowId, TooltipMemory, dot_grip, icon, pin::Pin, to_color,
 };
 
 /// The width of the title bar buttons of a tool window.
@@ -91,7 +91,7 @@ pub(crate) fn render_group_frame(
                 mouse_window.prevent_default();
             }
         })
-        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window))
+        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window, app))
         .child(div().flex_1().min_h_0().child(entry.view().clone()))
         .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
     Some(frame.into_any_element())
@@ -110,12 +110,12 @@ struct TitleBar {
 }
 
 /// Returns the title bar of a group (DOCK-002, DOCK-003, DOCK-010, DOCK-018).
-fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, window: &Window) -> AnyElement {
+fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
     let TitleBar { id, title, is_active, place } = bar;
     let colors = &theme.colors;
     let metrics = &theme.metrics;
     let title_color = if is_active { colors.text_primary } else { colors.text_dim };
-    let button = |name, icon_name, tooltip, command| title_button(id, name, icon_name, tooltip, command, window);
+    let mut button = |name, icon_name, tooltip, command| render_title_button(&TitleButton { id, name, icon_name, tooltip, command }, window, app);
     let middle_button = match place {
         FramePlace::Docked => button("title-pin", Pin::Upright.icon_name(), "Auto Hide", AUTO_HIDE),
         FramePlace::SlidOut => button("title-pin", Pin::Lying.icon_name(), "Dock", AUTO_HIDE),
@@ -161,17 +161,26 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
         .into_any_element()
 }
 
-/// Returns the button `name` of the title bar of the window `id`, which runs `command` for that window.
-fn title_button(
+/// A button of a title bar.
+struct TitleButton {
+    /// The window in whose title bar it is.
     id: ToolWindowId,
+    /// Its name, which no other button of the title bar has.
     name: &'static str,
+    /// The name of its icon.
     icon_name: &'static str,
+    /// Its tooltip.
     tooltip: &'static str,
+    /// The command it runs for the window.
     command: CommandId,
-    window: &Window,
-) -> impl IntoElement + use<> {
-    div()
+}
+
+/// Returns `title_button`.
+fn render_title_button(title_button: &TitleButton, window: &mut Window, app: &mut App) -> impl IntoElement + use<> {
+    let TitleButton { id, name, icon_name, tooltip, command } = *title_button;
+    let button = div()
         .id(name)
+        .relative()
         .flex_none()
         .w(px(TITLE_BUTTON_WIDTH))
         .h_full()
@@ -180,9 +189,9 @@ fn title_button(
         .justify_center()
         .overflow_hidden()
         .child(icon(icon_name, window))
-        .tooltip(TooltipView::builder(tooltip))
-        .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-        .on_click(move |_, _, app| run_for(command, id, app))
+        .on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation())
+        .on_click(move |_, _, click_app| run_for(command, id, click_app));
+    TooltipMemory::attach(button, &format!("{name}-{id}"), move |_| tooltip.into(), false, window, app)
 }
 
 /// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007).

@@ -1,7 +1,7 @@
 //! Integration tests for tool windows that are auto-hidden, alone and in groups: the pin in the title bar shows whether a window is docked (DOCK-002,
 //! DOCK-034), and one that is slid into view is alone in its pane (DOCK-048).
 
-use std::{cmp::Ordering, error::Error, path::Path};
+use std::{cmp::Ordering, error::Error, path::Path, time::Duration};
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, Pixels, Point, Render, Styled as _,
@@ -15,7 +15,7 @@ use rustide_user_interface::{
 };
 use serde_json::{Value, json};
 
-use crate::docking::run_for;
+use crate::{docking::run_for, main_window::tooltip_after_resting_at};
 
 /// Where the icon of an upright pin is drawn: every icon can be found by `icon-` and its name.
 const PIN: &str = "icon-pin";
@@ -301,5 +301,39 @@ fn render_when_a_hidden_group_is_docked_again_should_show_its_tabs_with_the_wind
                 assert_eq!(shell.in_front(), Some(FIRST), "{case}: the first tab can be clicked");
             }
         }
+    }
+}
+
+/// Covers DOCK-034 and MAINWIN-042: a press on the pin of a window that is slid into view takes its tooltip away. Once the pointer rests on the pin of the
+/// window, which is docked now, the tooltip names what a press does now.
+#[test]
+fn render_when_the_pin_has_docked_the_window_should_not_show_its_old_tooltip() {
+    let sides = [DockSide::Right, DockSide::Bottom, DockSide::Left];
+    for (side, is_shown_before) in sides.into_iter().flat_map(|side| [(side, false), (side, true)]) {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut shell = GroupShell::new(&mut context, side, 1).expect("the windows can be docked");
+        for command in [AUTO_HIDE, SHOW_TOOL_WINDOW] {
+            shell.run(command, FIRST);
+        }
+        let lying = shell.window.debug_bounds(PIN_LYING).expect("the pin lies").center();
+        let to_dock = tooltip_after_resting_at(&mut shell.window, lying).expect("the pin has a tooltip");
+        if !is_shown_before {
+            assert_eq!(tooltip_after_resting_at(&mut shell.window, point(px(1.0), px(1.0))), None, "no tooltip shows away from the pin");
+            shell.window.simulate_mouse_move(lying, None, Modifiers::none());
+        }
+
+        // Act
+        shell.click(lying);
+        shell.window.executor().advance_clock(Duration::from_secs(1));
+        shell.window.run_until_parked();
+
+        // Assert
+        let case = format!("{side:?}, shown before the press: {is_shown_before}, to dock: {to_dock:?}");
+        assert_eq!(shell.window.debug_bounds("tooltip"), None, "{case}: after the press");
+        assert_eq!(tooltip_after_resting_at(&mut shell.window, point(px(1.0), px(1.0))), None, "{case}: the pointer left");
+        let upright = shell.window.debug_bounds(PIN).expect("the pin stands").center();
+        let to_hide = tooltip_after_resting_at(&mut shell.window, upright).expect("the pin has a tooltip");
+        assert!(to_hide.size.width > to_dock.size.width, "{case}: the longer text to hide, {to_hide:?}");
     }
 }

@@ -3,14 +3,14 @@
 use std::{fmt, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, Stateful,
+    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, ToolbarButtonBounds, TooltipMemory, icon, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY};
+use crate::{CommandDispatcher, TooltipMemory, icon, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY};
 
 /// The steps in which a progress bar fills.
 const PROGRESS_STEPS: u16 = 10_000;
@@ -214,7 +214,7 @@ impl StatusBarItem {
             item = item.hover(move |style| style.bg(hover_fill)).on_click(move |_, _, click_app| run_clicked(command, click_app));
         }
         if let Some(text) = self.tooltip.clone() {
-            item = with_status_bar_tooltip(item, key, move |tooltip_app| text(tooltip_app), false, window, app);
+            item = TooltipMemory::attach(item, key, move |tooltip_app| text(tooltip_app), false, window, app);
         }
         item.into_any_element()
     }
@@ -287,27 +287,6 @@ impl ItemValue {
 pub(crate) fn run_clicked(command: CommandId, app: &mut App) {
     let outcome = CommandDispatcher::run(command, &CommandArguments::default(), app);
     tracing::debug!(%command, ?outcome, "status bar clicked");
-}
-
-/// Returns `element`, the part of the status bar known by `key`, with the tooltip that `text` words when it shows. A press on the element keeps the tooltip
-/// away (MAINWIN-042). `is_wrapped` says whether a line that is too long goes on in the next one.
-pub(crate) fn with_status_bar_tooltip(
-    element: Stateful<Div>,
-    key: &str,
-    text: impl Fn(&App) -> SharedString + 'static,
-    is_wrapped: bool,
-    window: &mut Window,
-    app: &mut App,
-) -> Stateful<Div> {
-    let memory = window.use_keyed_state(format!("{key}-status-bar-memory"), app, |_, _| TooltipMemory::new(ToolbarButtonBounds::default()));
-    let pressed = memory.clone();
-    // The recorder reaches 1 px out of what holds it, for a border that the parts of the status bar do not have.
-    let recorder = div().absolute().inset(px(1.0)).child(TooltipMemory::render_recorder(&memory, app));
-    let remembering = element.capture_any_mouse_down(move |_, _, press_app| TooltipMemory::press(&pressed, press_app)).child(recorder);
-    match memory.read(app).tooltip_from(text, is_wrapped) {
-        Some(tooltip) => remembering.tooltip(tooltip),
-        None => remembering,
-    }
 }
 
 /// Returns the JSON object `state` without the fields that are null.

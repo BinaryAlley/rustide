@@ -2,7 +2,10 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyView, App, Entity, IntoElement, MouseExitEvent, MouseMoveEvent, SharedString, Styled as _, Window, canvas, px};
+use gpui::{
+    AnyView, App, Div, Entity, InteractiveElement as _, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
+};
 
 use crate::{ToolbarButtonBounds, TooltipView};
 
@@ -41,6 +44,27 @@ impl TooltipMemory {
         is_wrapped: bool,
     ) -> Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static> {
         (!self.is_kept_away).then(|| TooltipView::builder_below(text, Rc::clone(&self.bounds), is_wrapped))
+    }
+
+    /// Returns `element`, a control without a border that is known by `key` in its view, with the tooltip that `text` words when it shows. A press on the
+    /// element keeps the tooltip away. `is_wrapped` says whether a line that is too long goes on in the next one. The element has to be a `relative` one.
+    pub(crate) fn attach(
+        element: Stateful<Div>,
+        key: &str,
+        text: impl Fn(&App) -> SharedString + 'static,
+        is_wrapped: bool,
+        window: &mut Window,
+        app: &mut App,
+    ) -> Stateful<Div> {
+        let memory = window.use_keyed_state(format!("{key}-tooltip-memory"), app, |_, _| Self::new(ToolbarButtonBounds::default()));
+        let pressed = memory.clone();
+        // The recorder reaches 1 px out of what holds it, for a border that this control does not have.
+        let recorder = div().absolute().inset(px(1.0)).child(Self::render_recorder(&memory, app));
+        let remembering = element.capture_any_mouse_down(move |_, _, press_app| Self::press(&pressed, press_app)).child(recorder);
+        match memory.read(app).tooltip_from(text, is_wrapped) {
+            Some(tooltip) => remembering.tooltip(tooltip),
+            None => remembering,
+        }
     }
 
     /// Takes the tooltip of the control of `memory` away after a press on it.

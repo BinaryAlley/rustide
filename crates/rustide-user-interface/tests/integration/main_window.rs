@@ -642,7 +642,7 @@ fn render_when_the_new_project_list_is_open_should_not_show_the_buttons_tooltip_
 
 /// Moves the pointer to `position`, lets it rest there for longer than the pause before a tooltip, and returns where the
 /// tooltip is drawn, or `None` when none shows.
-fn tooltip_after_resting_at(window: &mut VisualTestContext, position: Point<Pixels>) -> Option<Bounds<Pixels>> {
+pub(crate) fn tooltip_after_resting_at(window: &mut VisualTestContext, position: Point<Pixels>) -> Option<Bounds<Pixels>> {
     window.simulate_mouse_move(position, None, Modifiers::none());
     window.executor().advance_clock(Duration::from_secs(1));
     window.run_until_parked();
