@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use gpui::{Context, EventEmitter};
+use gpui::{Context, EventEmitter, SharedString};
 use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
@@ -162,6 +162,21 @@ impl DockingService {
         self.tool_windows.insert(id, tool_window);
         self.layout.add(id, place);
         context.notify();
+    }
+
+    /// Makes `title` what the title bar of the tool window `id` shows, until it is called again (DOCK-047). The tab and the name on the edge of the main window
+    /// keep the short title that the window was registered with, so that they do not change their width. Nothing else changes: not the layout, and not the
+    /// focus.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
+    pub fn set_title(&mut self, id: ToolWindowId, title: impl Into<SharedString>, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let registered = self.tool_windows.get_mut(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?;
+        if registered.entry.set_title(title.into()) {
+            context.notify();
+        }
+        Ok(())
     }
 
     /// Shows `id` where it was, selects it in its group, slides it out when its group is auto-hidden, and asks for the
@@ -355,6 +370,7 @@ impl DockingService {
             "toolWindows": self.tool_windows.iter().map(|(id, tool_window)| json!({
                 "id": id.as_str(),
                 "title": tool_window.entry.title().as_ref(),
+                "tabTitle": tool_window.entry.tab_title().as_ref(),
                 "isOpen": self.layout.is_open(*id),
             })).collect::<Vec<_>>(),
             "active": self.active.map(ToolWindowId::as_str),

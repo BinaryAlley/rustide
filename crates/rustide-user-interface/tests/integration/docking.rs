@@ -17,9 +17,16 @@ pub(crate) const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
 pub(crate) const OUTPUT: ToolWindowId = ToolWindowId::new("output");
 
 /// A tool window with nothing in it.
-struct BlankToolWindow {
+pub(crate) struct BlankToolWindow {
     /// Its focus handle.
     focus_handle: FocusHandle,
+}
+
+impl BlankToolWindow {
+    /// Creates the content of a tool window.
+    pub(crate) fn new(context: &Context<'_, Self>) -> Self {
+        Self { focus_handle: context.focus_handle() }
+    }
 }
 
 impl Focusable for BlankToolWindow {
@@ -44,7 +51,7 @@ pub(crate) fn docked_tool_windows(context: &TestAppContext) -> Result<Entity<Doc
         register_docking_commands(app, &docking)?;
         for (id, title, side, show) in [(EXPLORER, "Explorer", DockSide::Right, "test.show-explorer"), (OUTPUT, "Output", DockSide::Bottom, "test.show-output")]
         {
-            let view = app.new(|view_context| BlankToolWindow { focus_handle: view_context.focus_handle() });
+            let view = app.new(|view_context| BlankToolWindow::new(view_context));
             let entry = ToolWindowEntry::new(title, &view, app);
             register_tool_window(app, &docking, id, tool_window(entry, side), Command::new(CommandId::new(show), title))?;
         }

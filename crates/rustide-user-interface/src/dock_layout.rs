@@ -37,6 +37,8 @@ pub struct DockLayout {
     previous_group: BTreeMap<ToolWindowId, GroupId>,
     /// The windows that were docked below the documents by default, with what orders them there.
     below_documents: BTreeMap<ToolWindowId, GroupPlace>,
+    /// The windows that are where [`DefaultPlace::TabAfter`] put them, each with the window that it goes after. The user has not moved them yet.
+    tabs_after: BTreeMap<ToolWindowId, ToolWindowId>,
     /// The share of the main window a window takes when docked along one of its edges.
     edge_share: f32,
     /// The number the next new group gets.
@@ -53,6 +55,7 @@ impl DockLayout {
             closed: BTreeSet::new(),
             previous_group: BTreeMap::new(),
             below_documents: BTreeMap::new(),
+            tabs_after: BTreeMap::new(),
             edge_share: edge_share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE),
             next_group: 1,
         }
@@ -145,15 +148,27 @@ impl DockLayout {
     }
 
     /// Puts `id` at `default_place`, unless the layout has it already. It is open there, unless it floats. Below the documents the first tab is selected,
-    /// whichever window came last.
+    /// whichever window came last. The windows that go after `id` and came before it join it.
     pub fn add(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) {
         if self.contains(id) {
             return;
         }
+        // They leave first, so that the panes are shared out as if they had come later.
+        let followers = self.followers(id);
+        for (follower, _) in &followers {
+            self.detach(*follower);
+        }
         match default_place.into() {
             DefaultPlace::Edge(side) => self.insert_at_edge(id, side),
             DefaultPlace::BelowDocuments(place) => self.insert_below_documents(id, place),
+            DefaultPlace::TabAfter(neighbor) => {
+                self.tabs_after.insert(id, neighbor);
+                self.insert_tab_after(id, neighbor);
+            }
             DefaultPlace::Floating { width, height, .. } => self.insert_floating(id, width, height),
+        }
+        for (follower, neighbor) in followers {
+            self.insert_tab_after(follower, neighbor);
         }
     }
 
@@ -224,6 +239,7 @@ impl DockLayout {
                 return Err(DockingError::UnknownGroup { group: group.0 });
             }
         }
+        self.tabs_after.remove(&id);
         self.leave_place(
             id,
             match target {
@@ -273,6 +289,7 @@ impl DockLayout {
         if let Some(group) = left_group {
             self.previous_group.insert(id, group);
         }
+        self.tabs_after.remove(&id);
         self.closed.remove(&id);
         let group = self.new_group(id);
         self.floating.push(FloatingGroup { group, bounds });
@@ -295,8 +312,11 @@ impl DockLayout {
         }
         self.leave_place(id, None);
         match default_place.into() {
-            DefaultPlace::Floating { dock_beside, .. } => self.insert_beside_tool_window(id, dock_beside),
-            docked @ (DefaultPlace::Edge(_) | DefaultPlace::BelowDocuments(_)) => self.show(id, docked),
+            DefaultPlace::Floating { dock_beside, .. } => {
+                self.insert_tab_after(id, dock_beside);
+                self.select(id);
+            }
+            docked @ (DefaultPlace::Edge(_) | DefaultPlace::BelowDocuments(_) | DefaultPlace::TabAfter(_)) => self.show(id, docked),
         }
         Ok(())
     }
@@ -434,14 +454,35 @@ impl DockLayout {
         }
     }
 
-    /// Adds `id` as the last tab of the docked group that holds `neighbor`, and selects it. When `neighbor` is docked nowhere, `id` gets a pane of its own at
-    /// the right, where Solution Explorer is by default.
-    fn insert_beside_tool_window(&mut self, id: ToolWindowId, neighbor: ToolWindowId) {
-        let group = self.root.groups().into_iter().find(|group| group.windows.contains(&neighbor)).map(|group| group.id);
-        match group {
-            Some(docked) => self.insert_as_tab(id, docked),
-            None => self.insert_at_edge(id, DockSide::Right),
+    /// Adds `id` as the last tab of the docked group that holds `neighbor`, which goes on showing what it shows (DOCK-046). When `neighbor` is docked nowhere,
+    /// `id` gets a pane of its own at the right, where Solution Explorer is by default.
+    fn insert_tab_after(&mut self, id: ToolWindowId, neighbor: ToolWindowId) {
+        let groups = self.root.groups();
+        let group = groups.into_iter().find(|group| !group.is_auto_hidden && group.windows.contains(&neighbor));
+        let Some((docked, shown)) = group.map(|found| (found.id, self.shown_window(found))) else {
+            self.insert_at_edge(id, DockSide::Right);
+            return;
+        };
+        self.insert_as_tab(id, docked);
+        if let Some(in_front) = shown {
+            self.select(in_front);
         }
+    }
+
+    /// Returns the windows that go after `id`, and those that go after them, each with the window that it goes after and behind that one.
+    fn followers(&self, id: ToolWindowId) -> Vec<(ToolWindowId, ToolWindowId)> {
+        let mut found: Vec<(ToolWindowId, ToolWindowId)> = Vec::new();
+        let mut next = Some(id);
+        let mut position = 0_usize;
+        while let Some(neighbor) = next {
+            let direct = self.tabs_after.iter().filter(|(_, after)| **after == neighbor).map(|(follower, after)| (*follower, *after));
+            // Windows that go after each other must not be found again and again.
+            let new: Vec<_> = direct.filter(|pair| !found.contains(pair)).collect();
+            found.extend(new);
+            next = found.get(position).map(|(follower, _)| *follower);
+            position = position.saturating_add(1);
+        }
+        found
     }
 
     /// Adds `id` in a floating group of its own with this size, closed.

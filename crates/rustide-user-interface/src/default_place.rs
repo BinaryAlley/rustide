@@ -11,7 +11,8 @@ use crate::{DockSide, GroupPlace, ToolWindowId};
 /// - Where it goes when it is shown while the layout does not have it.
 /// - Where Dock puts it when it floats and no docked place is known that it left (DOCK-023).
 ///
-/// The order in which features register changes nothing, and a feature may name the window of another one that is not there.
+/// The order in which features register changes nothing, and a feature may name the window of another one that is not there. Only the order of several windows
+/// that name the same one is left open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultPlace {
     /// A pane of its own along an edge of the main window.
@@ -19,6 +20,9 @@ pub enum DefaultPlace {
     /// The pane below the documents, which the panes at the sides do not give way to (BUILDBASE-002). The windows there are the tabs of one group, whose
     /// order is that of their [`GroupPlace`]s, whichever feature registers first, and the first of them is selected.
     BelowDocuments(GroupPlace),
+    /// The last tab of the group of another tool window, which stays in front (DOCK-046). When that one is docked nowhere, because it floats, is auto-hidden or
+    /// is not registered, the window gets a pane of its own at the right of the main window. It goes to the other one when that is registered later.
+    TabAfter(ToolWindowId),
     /// A window of its own. It is closed until it is shown for the first time, and Reset Window Layout closes it again (DOCK-023). Once the user has moved or
     /// resized it, it comes back there when it is shown again.
     Floating {
@@ -26,8 +30,8 @@ pub enum DefaultPlace {
         width: u32,
         /// The height of the window, in logical pixels.
         height: u32,
-        /// The tool window whose group it joins as the last tab, when it is docked without having been docked before. When that one is docked nowhere, or is
-        /// not registered, the window gets a pane of its own at the right of the main window.
+        /// The tool window that it goes to when it is docked without having been docked before, by the same rule as [`Self::TabAfter`], but in front, because
+        /// the user just docked it.
         dock_beside: ToolWindowId,
     },
 }

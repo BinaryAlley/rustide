@@ -66,7 +66,7 @@ pub(crate) fn render_group_frame(
     let entry = service.tool_window(shown)?.entry.clone();
     let open_windows = service.layout().open_windows(group);
     let titles: Vec<(ToolWindowId, gpui::SharedString)> =
-        open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.title().clone()))).collect();
+        open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone()))).collect();
     // The names of a hidden group are on the window's edge, right beside the one slid into view (DOCK-048).
     let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);
@@ -115,20 +115,7 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
     let colors = &theme.colors;
     let metrics = &theme.metrics;
     let title_color = if is_active { colors.text_primary } else { colors.text_dim };
-    let button = |name: &'static str, icon_name: &'static str, tooltip: &'static str, command: CommandId| {
-        div()
-            .id(name)
-            .w(px(TITLE_BUTTON_WIDTH))
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .child(icon(icon_name, window))
-            .tooltip(TooltipView::builder(tooltip))
-            .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
-            .on_click(move |_, _, app| run_for(command, id, app))
-    };
+    let button = |name, icon_name, tooltip, command| title_button(id, name, icon_name, tooltip, command, window);
     let middle_button = match place {
         FramePlace::Docked => button("title-pin", Pin::Upright.icon_name(), "Auto Hide", AUTO_HIDE),
         FramePlace::SlidOut => button("title-pin", Pin::Lying.icon_name(), "Dock", AUTO_HIDE),
@@ -158,7 +145,8 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
             }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, press_app| run_for(POSITION_MENU, id, press_app))
-        .child(div().whitespace_nowrap().child(title))
+        // A title that does not fit is cut off before the buttons.
+        .child(div().debug_selector(|| "tool-window-title-text".to_owned()).min_w_0().truncate().child(title))
         .child(grip)
         .child(button("title-position-menu", "dropdown-arrow", "Window Position", POSITION_MENU))
         .child(middle_button)
@@ -173,6 +161,30 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
         .into_any_element()
 }
 
+/// Returns the button `name` of the title bar of the window `id`, which runs `command` for that window.
+fn title_button(
+    id: ToolWindowId,
+    name: &'static str,
+    icon_name: &'static str,
+    tooltip: &'static str,
+    command: CommandId,
+    window: &Window,
+) -> impl IntoElement + use<> {
+    div()
+        .id(name)
+        .flex_none()
+        .w(px(TITLE_BUTTON_WIDTH))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .child(icon(icon_name, window))
+        .tooltip(TooltipView::builder(tooltip))
+        .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
+        .on_click(move |_, _, app| run_for(command, id, app))
+}
+
 /// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007).
 fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
@@ -180,8 +192,11 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
     let tabs = titles.iter().map(|(id, title)| {
         let id = *id;
         let is_selected = id == selected;
+        let name = gpui::SharedString::from(format!("tool-window-tab-{id}"));
+        let selector = name.to_string();
         div()
-            .id(gpui::ElementId::Name(format!("tool-window-tab-{id}").into()))
+            .id(name)
+            .debug_selector(move || selector)
             .h_full()
             .flex()
             .items_center()

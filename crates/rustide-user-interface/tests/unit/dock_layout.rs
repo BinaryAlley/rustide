@@ -431,3 +431,100 @@ fn dock_back_when_the_window_floats_by_default_and_has_no_neighbor_should_make_a
     assert_eq!(group.map(|number| layout.auto_hide_side(number)), Some(DockSide::Right));
     assert_eq!(group_number(&layout, PROPERTIES), group, "it goes back where it was docked last, not beside the explorer");
 }
+
+/// Covers DOCK-046: the window joins the other one where that is docked at the moment. One that is hidden to an edge is not docked, and neither is one that
+/// floats. The same holds for a window that floats by default and is docked for the first time, which is in front then.
+#[test]
+fn add_when_the_place_is_after_another_window_should_go_by_where_that_is_now() {
+    type Move = fn(&mut DockLayout) -> Result<(), DockingError>;
+    let moves: [(&str, Move, bool); 4] = [
+        ("docked elsewhere", |layout| layout.dock(EXPLORER, DockTarget::MainWindowEdge(DockSide::Left)), true),
+        ("closed", |layout| layout.close(EXPLORER), true),
+        ("auto-hidden", |layout| layout.toggle_auto_hide(EXPLORER), false),
+        ("floating", |layout| layout.float(EXPLORER, BOUNDS), false),
+    ];
+    for (case, change, is_joined) in moves {
+        for floats_first in [false, true] {
+            // Arrange
+            let mut layout = DockLayout::new(0.25);
+            layout.add(EXPLORER, DockSide::Right);
+            let changed = change(&mut layout);
+
+            // Act
+            let added = if floats_first {
+                layout.show(PROPERTIES, FLOATING_PLACE);
+                layout.dock_back(PROPERTIES, FLOATING_PLACE)
+            } else {
+                layout.add(PROPERTIES, DefaultPlace::TabAfter(EXPLORER));
+                Ok(())
+            };
+
+            // Assert
+            let case = format!("{case}, floats first: {floats_first}");
+            assert_eq!((changed, added), (Ok(()), Ok(())), "{case}");
+            let group = layout.group_of(PROPERTIES).expect("it has a place");
+            let expected_tabs = if is_joined { vec![EXPLORER, PROPERTIES] } else { vec![PROPERTIES] };
+            assert_eq!(group.windows, expected_tabs, "{case}");
+            let is_explorer_in_front = is_joined && !floats_first && layout.is_open(EXPLORER);
+            assert_eq!(layout.shown_window(group), Some(if is_explorer_in_front { EXPLORER } else { PROPERTIES }), "{case}");
+            assert!(!layout.is_auto_hidden(PROPERTIES), "{case}");
+            if !is_joined {
+                assert_eq!(layout.auto_hide_side(group.id), DockSide::Right, "{case}");
+            }
+        }
+    }
+}
+
+/// Covers DOCK-046: windows that go after each other end up together in whatever order they come, and one that the user has moved stays there.
+#[test]
+fn add_when_several_windows_go_after_each_other_should_bring_them_together() {
+    let windows = [(EXPLORER, DefaultPlace::Edge(DockSide::Left)), (OUTPUT, DefaultPlace::TabAfter(EXPLORER)), (PROPERTIES, DefaultPlace::TabAfter(OUTPUT))];
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        // Arrange
+        let mut layout = DockLayout::new(0.25);
+
+        // Act
+        for index in order {
+            let (id, place) = windows[index];
+            layout.add(id, place);
+        }
+
+        // Assert
+        let group = layout.group_of(EXPLORER).expect("it has a place");
+        assert_eq!((group.windows.as_slice(), layout.shown_window(group)), ([EXPLORER, OUTPUT, PROPERTIES].as_slice(), Some(EXPLORER)), "order: {order:?}");
+    }
+}
+
+/// Covers DOCK-046: a window that the user has moved does not follow the one that comes later.
+#[test]
+fn add_when_the_user_has_moved_the_window_that_goes_after_it_should_leave_that_one_there() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(PROPERTIES, DefaultPlace::TabAfter(EXPLORER));
+    let moved = layout.dock(PROPERTIES, DockTarget::MainWindowEdge(DockSide::Top));
+
+    // Act
+    layout.add(EXPLORER, DockSide::Right);
+
+    // Assert
+    assert_eq!(moved, Ok(()));
+    assert_eq!(layout.group_of(PROPERTIES).map(|group| group.windows.clone()), Some(vec![PROPERTIES]));
+}
+
+/// Covers DOCK-046: two windows that name each other, or one that names itself, still get a place.
+#[test]
+fn add_when_windows_name_each_other_should_dock_them_at_the_right() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+
+    // Act
+    layout.add(EXPLORER, DefaultPlace::TabAfter(OUTPUT));
+    layout.add(OUTPUT, DefaultPlace::TabAfter(EXPLORER));
+    layout.add(PROPERTIES, DefaultPlace::TabAfter(PROPERTIES));
+
+    // Assert
+    assert_eq!(group_number(&layout, EXPLORER), group_number(&layout, OUTPUT));
+    for id in [EXPLORER, OUTPUT, PROPERTIES] {
+        assert_eq!(group_number(&layout, id).map(|group| layout.auto_hide_side(group)), Some(DockSide::Right), "{id}");
+    }
+}

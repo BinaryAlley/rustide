@@ -61,6 +61,7 @@ mod status_bar_places;
 mod status_bar_shell;
 mod status_message;
 mod tool_window_edit_commands;
+mod tool_window_title_and_place;
 mod toolbar_groups;
 mod tree_view;
 mod undo_commands;

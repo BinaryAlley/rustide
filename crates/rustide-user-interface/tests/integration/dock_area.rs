@@ -7,8 +7,8 @@ use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent,
 use rustide_commands::{CommandArguments, CommandError, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockTarget, DockingService, DocumentWell, FLOAT, GroupPosition, POSITION_MENU,
-    SHOW_TOOL_WINDOW, SLIDE_IN, ToolWindowId,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockTarget, DockingService, DocumentWell, FLOAT,
+    GroupPosition, POSITION_MENU, SHOW_TOOL_WINDOW, SLIDE_IN, ToolWindowId,
 };
 use serde_json::{Value, json};
 
@@ -442,4 +442,26 @@ fn bring_forward_when_it_covers_the_window_in_use_in_a_floating_group_should_mov
     let handle_of = |id| window.read(|app| docking.read(app).tool_window(id).map(|registered| registered.entry.focus_handle().clone()));
     assert_eq!(result, Ok(()));
     assert_eq!((focused_before, focused()), (handle_of(EXPLORER), handle_of(OUTPUT)));
+}
+
+/// Covers DOCK-002 and DOCK-047: a title that does not fit is cut off, so that the buttons behind it stay where they are.
+#[test]
+fn render_when_the_title_is_longer_than_the_pane_should_leave_room_for_the_buttons() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    run_for(&context, CLOSE_TOOL_WINDOW, OUTPUT);
+    let (docking, window, layout) = dock_area(&mut context, docking);
+    let before = window.debug_bounds("tool-window-title-text").expect("the title is drawn");
+
+    // Act
+    let outcome = window.update(|_, app| docking.update(app, |service, docking_context| service.set_title(EXPLORER, "long ".repeat(200), docking_context)));
+    window.run_until_parked();
+    let title = window.debug_bounds("tool-window-title-text").expect("the title is drawn");
+    window.simulate_click(point(px(layout.width - Theme::dark().metrics.frame_margin.get() - 10.0), title.center().y), Modifiers::none());
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert!(title.left() == before.left() && title.right() > before.right() && title.right() < px(layout.width), "{before:?}, {title:?}");
+    assert!(!window.update(|_, app| docking.read(app).layout().is_open(EXPLORER)), "the button at the right end does not close the window");
 }

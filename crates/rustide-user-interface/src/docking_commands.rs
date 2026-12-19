@@ -199,7 +199,7 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     StateRegistry::register(
         app,
         "shell.docking",
-        "The tool windows and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, and the active one.",
+        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, and the active one.",
         Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
@@ -209,11 +209,12 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
 /// which shows it, also after it was closed (MENUBAR-026).
 ///
 /// This is the whole tool window extension point. A feature gives a stable `id`, a [`ToolWindowEntry`] (its title,
-/// view and focus handle), the place it has at first, docked at an edge or below the documents or floating ([`DefaultPlace`], which says what each does), and
-/// the command for its menu row.
+/// view and focus handle), the place it has at first, docked at an edge, below the documents or as a tab after another tool window, or floating
+/// ([`DefaultPlace`], which says what each does), and the command for its menu row.
 /// In return the shell draws it in a group frame with the title bar, tabs and buttons, and every docking command works on it: float, dock,
 /// auto hide, close, drag to the dock guides, resize, reset. A closed or floating window keeps its place in the
-/// layout, so showing or docking it again puts it back where it was. The feature never sees the layout; it shows up in
+/// layout, so showing or docking it again puts it back where it was. A feature whose title says what the window shows at the moment changes it with
+/// [`DockingService::set_title`]; its tab keeps the title of the entry. The feature never sees the layout; it shows up in
 /// the `shell.docking` state for automation like every other window. A tool window registered
 /// [`RegisteredToolWindow::with_navigation`] also takes part in the navigation history (see
 /// [`NavigationService`]): showing it or clicking into it records it as a place. While the user works in a tool window
@@ -234,7 +235,7 @@ pub fn register_tool_window(
     let show: CommandHandler = Rc::new(move |_, show_app| show_and_record(&show_docking, id, show_app));
     CommandDispatcher::register(app, show_command, Some(show))?;
     if let Some(navigation) = tool_window.navigation.clone() {
-        NavigationService::add_tool_window(app, id, tool_window.entry.title().clone(), navigation);
+        NavigationService::add_tool_window(app, id, tool_window.entry.tab_title().clone(), navigation);
     }
     SaveService::add_tool_window(app, id, &tool_window);
     ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands);

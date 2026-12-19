@@ -441,7 +441,7 @@ impl DockArea {
         let font_size = theme.fonts.user_interface_size.get();
         let is_vertical = matches!(side, DockSide::Left | DockSide::Right);
         let service = self.docking.read(app);
-        let titles = windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.title().clone())));
+        let titles = windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone())));
         let tabs = titles.map(|(id, title): (ToolWindowId, SharedString)| {
             let run = TextRun {
                 len: title.len(),
@@ -453,7 +453,9 @@ impl DockArea {
             };
             let length = f32::from(window.text_system().shape_line(title.clone(), px(font_size), &[run], None).width).ceil();
             let bar_element = div().flex_none().bg(to_color(colors.auto_hide_bar));
-            let tab = div().id(gpui::ElementId::Name(format!("auto-hide-tab-{id}").into())).flex().flex_none().text_color(to_color(colors.text_dim));
+            let name = SharedString::from(format!("auto-hide-tab-{id}"));
+            let selector = name.to_string();
+            let tab = div().id(name).debug_selector(move || selector).flex().flex_none().text_color(to_color(colors.text_dim));
             let tab = if is_vertical {
                 let thickness = strip - bar;
                 let turn = if side == DockSide::Right { LabelTurn::Clockwise } else { LabelTurn::Counterclockwise };
