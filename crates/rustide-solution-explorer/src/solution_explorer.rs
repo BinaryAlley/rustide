@@ -20,7 +20,7 @@ use crate::{
     explorer_commands::{
         BACK, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE,
         FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS,
-        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
+        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, build_solution_placeholder, explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ArrowStep, ExplorerTree},
@@ -96,6 +96,7 @@ impl SolutionExplorer {
             let handler = handler_for(command.id, &explorer);
             CommandDispatcher::register(app, command, handler)?;
         }
+        CommandDispatcher::register_placeholder(app, build_solution_placeholder())?;
         Self::limit_commands(&explorer, app);
         let state_explorer = explorer.clone();
         let state_reader = Rc::new(move |reader_app: &App, part: StatePart| state_explorer.read(reader_app).state(part, reader_app));

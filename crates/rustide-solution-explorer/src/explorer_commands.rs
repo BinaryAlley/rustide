@@ -61,6 +61,9 @@ pub(crate) const KEY_CONTEXT: &str = "SolutionExplorer";
 /// its search box, where the same keys work on the text (SESEARCH-053).
 const TREE_CONTEXT: &str = "SolutionExplorer && !TextField";
 
+/// Builds the solution (BUILD-005). The build feature brings it; while there is none, the solution's context menu shows its [`build_solution_placeholder`].
+pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solution");
+
 /// The input of the commands that act on one node.
 const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "node",
@@ -100,7 +103,7 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 64] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.pending-changes-filter", "Pending Changes Filter", Some("Ctrl+[, P"), Some("pending-changes-filter")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -109,7 +112,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 64] = [
     ("solution-explorer.properties", "Properties", Some("Alt+Enter"), Some("wrench")),
     ("solution-explorer.preview-selected-items", "Preview Selected Items", None, Some("preview-selected-items")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
-    ("solution-explorer.build-solution", "Build Solution", Some("F6"), Some("build")),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
     ("solution-explorer.clean-solution", "Clean Solution", None, None),
     ("solution-explorer.batch-build", "Batch Build...", None, None),
@@ -215,13 +217,20 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         .collect()
 }
 
+/// Returns the command that stands for [`BUILD_SOLUTION`] until a feature that builds is registered.
+pub(crate) const fn build_solution_placeholder() -> Command {
+    Command::new(BUILD_SOLUTION, "Build Solution")
+        .with_shortcut("F6")
+        .with_icon("build")
+        .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]))
+}
+
 /// Returns what agents need for the command `id` (ADR 0006).
 fn agent_access(id: &str) -> AgentAccess {
     match id {
         "solution-explorer.build"
         | "solution-explorer.rebuild"
         | "solution-explorer.clean"
-        | "solution-explorer.build-solution"
         | "solution-explorer.rebuild-solution"
         | "solution-explorer.clean-solution"
         | "solution-explorer.batch-build"

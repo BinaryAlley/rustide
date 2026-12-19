@@ -178,6 +178,24 @@ pub enum RegistrationError {
         /// The identifier.
         id: &'static str,
     },
+    /// An output with this name is already registered.
+    #[error("an output named {name} is already registered")]
+    DuplicateOutput {
+        /// The name.
+        name: &'static str,
+    },
+    /// The Error List has a source with this name already.
+    #[error("the Error List already has a source named {name}")]
+    DuplicateErrorListSource {
+        /// The name.
+        name: &'static str,
+    },
+    /// A setting with this name is already registered.
+    #[error("a setting named {name} is already registered")]
+    DuplicateSetting {
+        /// The name.
+        name: &'static str,
+    },
     /// The menu strip has no menu with this title.
     #[error("the menu strip has no menu titled `{menu}`")]
     UnknownMenu {

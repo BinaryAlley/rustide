@@ -44,8 +44,8 @@ fn application_with_places_in(path: &Path) -> Result<(TestAppContext, String), S
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
     let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
-    let output = context.update(|app| OutputService::register(app, "Build")).map_err(str::to_owned)?;
-    let source = context.update(|app| ErrorListService::source(app, "Build")).map_err(str::to_owned)?;
+    let output = context.update(|app| OutputService::register(app, "Example")).map_err(str::to_owned)?;
+    let source = context.update(|app| ErrorListService::source(app, "Example")).map_err(str::to_owned)?;
     let place = FilePlace { path: path.to_path_buf(), line: 30, column: Some(4) };
     let message = OutputMessage { severity: Severity::Error, place: Some(place) };
     output.append([OutputEntry { text: "broken".to_owned(), project_number: None, message: Some(message) }]);

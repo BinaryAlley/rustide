@@ -1,0 +1,313 @@
+//! The [`BuildRecord`] type.
+
+use std::{
+    mem,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+use async_channel::Sender;
+use parking_lot::Mutex;
+use rustide_host_protocol::{BuildOutcome, BuildProject, BuildSeverity, BuildStartedNotification, ProjectBuildFinishedNotification, ProjectNumber};
+use rustide_user_interface::StatePart;
+use serde_json::{Value, json};
+
+use crate::{
+    build_ending::BuildEnding,
+    build_state::BuildState,
+    ended_build::{EndedBuild, ProjectCounts},
+    project_record::{ProjectRecord, ProjectResult, project_name},
+};
+
+/// What is known of one build (BUILD-070, BUILD-071).
+///
+/// The thread that listens to the build writes it, and the user interface thread reads it whenever it likes. The lock is only held for a few steps: those that
+/// go over all projects happen once, when the build ends.
+#[derive(Debug)]
+pub(crate) struct BuildRecord {
+    /// The number of the build.
+    number: u64,
+    /// The solution that is built.
+    solution_path: PathBuf,
+    /// When its command was run.
+    begun: Instant,
+    /// Tells that something changed. It holds one signal, so further ones add nothing until that one is taken.
+    changes: Sender<()>,
+    /// Whether the solution was closed, so that nothing of the build may be shown any more.
+    is_abandoned: AtomicBool,
+    /// What changes while it runs.
+    content: Mutex<RecordContent>,
+}
+
+/// What changes while a build runs.
+#[derive(Debug)]
+struct RecordContent {
+    /// What has become of it.
+    state: BuildState,
+    /// Why it could not begin, if it could not.
+    reason: Option<String>,
+    /// What the host said when it started to build.
+    started: Option<BuildStartedNotification>,
+    /// How long it took, once it has ended.
+    duration: Option<Duration>,
+    /// The numbers of projects that have ended.
+    counts: ProjectCounts,
+    /// The number of errors so far.
+    error_count: u32,
+    /// The number of warnings so far.
+    warning_count: u32,
+    /// The number of the project that started last.
+    last_started: Option<ProjectNumber>,
+    /// The projects that were heard of, in the order of their numbers.
+    projects: Vec<ProjectRecord>,
+}
+
+impl BuildRecord {
+    /// Creates the record of the build `number` of the solution at `solution_path`, which begins now and tells `changes` when something changes.
+    pub(crate) fn new(number: u64, solution_path: PathBuf, changes: Sender<()>) -> Self {
+        let content = RecordContent {
+            state: BuildState::Running,
+            reason: None,
+            started: None,
+            duration: None,
+            counts: ProjectCounts::default(),
+            error_count: 0,
+            warning_count: 0,
+            last_started: None,
+            projects: Vec::new(),
+        };
+        Self { number, solution_path, begun: Instant::now(), changes, is_abandoned: AtomicBool::new(false), content: Mutex::new(content) }
+    }
+
+    /// Returns the number of the build.
+    pub(crate) const fn number(&self) -> u64 {
+        self.number
+    }
+
+    /// Returns the solution that is built.
+    pub(crate) fn solution_path(&self) -> &Path {
+        &self.solution_path
+    }
+
+    /// Returns what has become of the build.
+    pub(crate) fn state(&self) -> BuildState {
+        self.content.lock().state
+    }
+
+    /// Returns whether nothing of the build may be shown any more.
+    pub(crate) fn is_abandoned(&self) -> bool {
+        self.is_abandoned.load(Ordering::Acquire)
+    }
+
+    /// Takes note that the solution was closed.
+    pub(crate) fn abandon(&self) {
+        self.is_abandoned.store(true, Ordering::Release);
+    }
+
+    /// Takes note that the build is being cancelled, and returns whether it was running.
+    pub(crate) fn start_cancelling(&self) -> bool {
+        let mut content = self.content.lock();
+        let was_running = content.state == BuildState::Running;
+        if was_running {
+            content.state = BuildState::Cancelling;
+        }
+        drop(content);
+        self.signal();
+        was_running
+    }
+
+    /// Takes note that the build cannot begin, because of `reason`.
+    pub(crate) fn refuse(&self, reason: String) {
+        {
+            let mut content = self.content.lock();
+            content.state = BuildState::NotStarted;
+            content.reason = Some(reason);
+            content.duration = Some(self.begun.elapsed());
+        }
+        self.signal();
+    }
+
+    /// Takes note that the host started to build, as `started` says, and returns whether it said so for the first time.
+    pub(crate) fn start(&self, started: &BuildStartedNotification) -> bool {
+        self.change(|content| {
+            let is_first = content.started.is_none();
+            if is_first {
+                content.started = Some(started.clone());
+            }
+            is_first
+        })
+    }
+
+    /// Takes note that `project` started, and returns whether it was not known before.
+    pub(crate) fn start_project(&self, project: &BuildProject) -> bool {
+        self.change(|content| {
+            let Err(position) = content.position_of(project.number) else { return false };
+            content.projects.insert(position, ProjectRecord::new(project.clone()));
+            content.last_started = Some(project.number);
+            true
+        })
+    }
+
+    /// Takes note of how a project ended, and returns whether it had not ended before. A project that was skipped did not start.
+    pub(crate) fn finish_project(&self, finished: &ProjectBuildFinishedNotification) -> bool {
+        self.change(|content| {
+            let position = content.position_of(finished.project.number).unwrap_or_else(|position| {
+                content.projects.insert(position, ProjectRecord::new(finished.project.clone()));
+                position
+            });
+            let Some(project) = content.projects.get_mut(position).filter(|project| project.result == ProjectResult::Running) else { return false };
+            project.result = ProjectResult::from(&finished.outcome);
+            project.duration_milliseconds = Some(finished.duration_milliseconds);
+            let count = match project.result {
+                // A project that has ended is never running.
+                ProjectResult::Running => return true,
+                ProjectResult::Succeeded => &mut content.counts.succeeded,
+                ProjectResult::Failed => &mut content.counts.failed,
+                ProjectResult::UpToDate => &mut content.counts.up_to_date,
+                ProjectResult::Skipped => &mut content.counts.skipped,
+            };
+            *count = count.saturating_add(1);
+            true
+        })
+    }
+
+    /// Counts what was reported with `severities`.
+    pub(crate) fn count(&self, severities: impl IntoIterator<Item = BuildSeverity>) {
+        let (mut error_count, mut warning_count) = (0_u32, 0_u32);
+        for severity in severities {
+            match severity {
+                BuildSeverity::Error => error_count = error_count.saturating_add(1),
+                BuildSeverity::Warning => warning_count = warning_count.saturating_add(1),
+                BuildSeverity::Message => {}
+            }
+        }
+        if error_count > 0 || warning_count > 0 {
+            self.change(|content| {
+                content.error_count = content.error_count.saturating_add(error_count);
+                content.warning_count = content.warning_count.saturating_add(warning_count);
+            });
+        }
+    }
+
+    /// Returns what the build comes to when it ends as `ending` says, for [`Self::finish`] once everything else about it can be read (BUILDBASE-052). What the
+    /// host did not tell is worked out: projects that were being built have failed when its process ended unexpectedly, and all others were skipped
+    /// (BUILD-042, BUILDBASE-057).
+    pub(crate) fn outcome(&self, ending: &BuildEnding) -> EndedBuild {
+        let content = self.content.lock();
+        let (state, running_count) = match ending {
+            BuildEnding::Reported(response) => {
+                return EndedBuild {
+                    state: match response.outcome {
+                        BuildOutcome::Succeeded => BuildState::Succeeded,
+                        BuildOutcome::Failed => BuildState::Failed,
+                        BuildOutcome::Cancelled => BuildState::Cancelled,
+                    },
+                    duration: Duration::from_millis(response.duration_milliseconds),
+                    projects: ProjectCounts {
+                        succeeded: response.succeeded_count,
+                        failed: response.failed_count,
+                        up_to_date: response.up_to_date_count,
+                        skipped: response.skipped_count,
+                    },
+                    error_count: response.error_count,
+                    warning_count: response.warning_count,
+                };
+            }
+            BuildEnding::Cancelled => (BuildState::Cancelled, 0),
+            BuildEnding::Broken(_) => (BuildState::Failed, content.projects.iter().filter(|project| project.result == ProjectResult::Running).count()),
+        };
+        let mut projects = content.counts;
+        projects.failed = projects.failed.saturating_add(u32::try_from(running_count).unwrap_or(u32::MAX));
+        projects.skipped = projects.skipped.saturating_add(projects.missing_from(content.project_count()));
+        EndedBuild { state, duration: self.begun.elapsed(), projects, error_count: content.error_count, warning_count: content.warning_count }
+    }
+
+    /// Ends the build as `ended` says. From now on it counts as ended, so everything else about it has to be readable already.
+    pub(crate) fn finish(&self, ended: &EndedBuild) {
+        self.change(|content| {
+            let unfinished = if ended.state == BuildState::Cancelled { ProjectResult::Skipped } else { ProjectResult::Failed };
+            content.projects.iter_mut().for_each(|project| project.end(unfinished));
+            content.state = ended.state;
+            content.duration = Some(ended.duration);
+            content.counts = ended.projects;
+            content.error_count = ended.error_count;
+            content.warning_count = ended.warning_count;
+        });
+    }
+
+    /// Forgets the projects, which nobody can read any more once there is a later build, and returns them. When they may be many, drop them off the user
+    /// interface thread.
+    pub(crate) fn forget_projects(&self) -> Vec<ProjectRecord> {
+        mem::take(&mut self.content.lock().projects)
+    }
+
+    /// Returns the build as the state `build.status` shows the running or last one.
+    pub(crate) fn to_status_json(&self) -> Value {
+        let content = self.content.lock();
+        let started = content.started.as_ref();
+        let last_started = content.last_started.and_then(|number| content.position_of(number).ok()).and_then(|position| content.projects.get(position));
+        json!({
+            "number": self.number,
+            "kind": "build",
+            "scope": "solution",
+            "configuration": started.map(|known| &known.configuration),
+            "platform": started.map(|known| &known.platform),
+            "state": content.state.name(),
+            "reason": content.reason,
+            "startedAt": started.map(|known| &known.started_at),
+            "durationMilliseconds": self.milliseconds(&content),
+            "projectCount": content.project_count(),
+            "succeededCount": content.counts.succeeded,
+            "failedCount": content.counts.failed,
+            "upToDateCount": content.counts.up_to_date,
+            "skippedCount": content.counts.skipped,
+            "errorCount": content.error_count,
+            "warningCount": content.warning_count,
+            "lastStartedProject": last_started.map(|project| project_name(&project.project.path)),
+        })
+    }
+
+    /// Returns the build as the state `build.status` lists the last ones, or `None` while it runs.
+    pub(crate) fn to_summary_json(&self) -> Option<Value> {
+        let content = self.content.lock();
+        let summary = json!({ "number": self.number, "kind": "build", "state": content.state.name(), "durationMilliseconds": self.milliseconds(&content) });
+        (!content.state.is_running()).then_some(summary)
+    }
+
+    /// Returns the projects of `part` and how many there are. The work for it depends on the number of those projects only (LONGSTATE-030).
+    pub(crate) fn projects_json(&self, part: StatePart) -> (Vec<Value>, usize) {
+        let content = self.content.lock();
+        (content.projects.iter().skip(part.start()).take(part.count()).map(ProjectRecord::to_json).collect(), content.projects.len())
+    }
+
+    /// Returns how many milliseconds the build took, or runs already.
+    fn milliseconds(&self, content: &RecordContent) -> u64 {
+        u64::try_from(content.duration.unwrap_or_else(|| self.begun.elapsed()).as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// Makes `change` and tells that there was one.
+    fn change<T>(&self, change: impl FnOnce(&mut RecordContent) -> T) -> T {
+        let result = change(&mut self.content.lock());
+        self.signal();
+        result
+    }
+
+    /// Tells that something changed.
+    fn signal(&self) {
+        // It fails because a signal is waiting already, or because nobody listens any more.
+        let _is_unheard: bool = self.changes.try_send(()).is_err();
+    }
+}
+
+impl RecordContent {
+    /// Returns how many projects the build covers, as the host said.
+    fn project_count(&self) -> u32 {
+        self.started.as_ref().map_or(0, |started| started.project_count)
+    }
+
+    /// Returns where the project `number` is, or else where it would be.
+    fn position_of(&self, number: ProjectNumber) -> Result<usize, usize> {
+        self.projects.binary_search_by_key(&number, |project| project.project.number)
+    }
+}

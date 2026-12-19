@@ -279,7 +279,7 @@ fn open_when_a_file_is_double_clicked_or_entered_should_open_it_and_refuse_other
     assert_eq!(*opened.borrow(), vec![expected.clone(), expected], "a double click and Enter each open the file");
 }
 
-/// Covers NOTDONE-001, NOTDONE-002 and NOTDONE-006.
+/// Covers NOTDONE-001, NOTDONE-002 and NOTDONE-006, and SECTX-006 and BUILD-005 while no feature builds: the row of Build Solution is there with its shortcut.
 #[test]
 fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_context_menu_rows() {
     // Arrange
@@ -311,7 +311,10 @@ fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_cont
     let menu = state.get("contextMenu").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
     let mark =
         |key: &str, value: &str| menu.iter().find(|row| row.get(key) == Some(&serde_json::json!(value))).and_then(|row| row.get("isImplemented")).cloned();
-    assert_eq!(mark("command", "solution-explorer.build-solution"), Some(serde_json::json!(false)), "Build Solution does nothing yet: {state}");
+    let build_solution = menu.iter().find(|row| row.get("command") == Some(&serde_json::json!("build.build-solution"))).cloned().unwrap_or_default();
+    let shown = ["label", "shortcut", "isImplemented"].map(|key| build_solution.get(key).cloned().unwrap_or_default());
+    assert_eq!(shown, [serde_json::json!("Build Solution"), serde_json::json!("F6"), serde_json::json!(false)], "nothing builds here: {state}");
+    assert_eq!(mark("command", "solution-explorer.rebuild-solution"), Some(serde_json::json!(false)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.batch-build"), Some(serde_json::json!(false)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.copy-full-path"), Some(serde_json::json!(true)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.collapse-all-descendants"), Some(serde_json::json!(true)), "implemented, even when dimmed: {state}");

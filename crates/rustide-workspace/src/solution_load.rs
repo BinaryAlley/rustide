@@ -2,7 +2,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::Child,
     sync::Arc,
     thread,
 };
@@ -10,8 +9,9 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{EvaluateProjectsRequest, RequestId};
+use rustide_platform::ProcessTree;
 
-use crate::{HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_session::run_host_session};
+use crate::{HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_connection::end_host, host_session::run_host_session};
 
 /// A solution being loaded in the background: the solution file is read, then the language host evaluates its
 /// projects. Progress arrives as [`SolutionLoadEvent`] values. Dropping the load stops it and ends the host.
@@ -20,7 +20,7 @@ pub struct SolutionLoad {
     /// Where the load's events arrive.
     events: Receiver<SolutionLoadEvent>,
     /// The language host process, once started, so that dropping the load can end it.
-    host: Arc<Mutex<Option<Child>>>,
+    host: Arc<Mutex<Option<ProcessTree>>>,
 }
 
 impl SolutionLoad {
@@ -51,16 +51,12 @@ impl SolutionLoad {
 
 impl Drop for SolutionLoad {
     fn drop(&mut self) {
-        if let Some(mut child) = self.host.lock().take()
-            && let Err(error) = child.kill()
-        {
-            tracing::debug!(%error, "the language host had already exited");
-        }
+        end_host(self.host.lock().take().as_ref());
     }
 }
 
 /// Reads the solution, starts the host and forwards its reports, sending every outcome to `events`.
-fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<Child>>) {
+fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<ProcessTree>>) {
     let solution = match SolutionFile::read(solution_path) {
         Ok(solution) => solution,
         Err(error) => {
@@ -83,16 +79,12 @@ fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sen
         };
         run_host_session(connection.reader, connection.writer, request, events)
     });
-    if let Some(mut child) = host.lock().take()
-        && let Err(error) = child.kill()
-    {
-        tracing::debug!(%error, "the language host had already exited");
-    }
+    end_host(host.lock().take().as_ref());
     send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
 }
 
 /// Starts the host and keeps its process in `host`.
-fn start_host(options: &HostLaunchOptions, host: &Mutex<Option<Child>>) -> Result<HostConnection, WorkspaceError> {
+fn start_host(options: &HostLaunchOptions, host: &Mutex<Option<ProcessTree>>) -> Result<HostConnection, WorkspaceError> {
     let mut connection = options.spawn()?;
     *host.lock() = connection.process.take();
     Ok(connection)

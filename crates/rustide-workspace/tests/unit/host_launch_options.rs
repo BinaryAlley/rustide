@@ -40,3 +40,17 @@ fn getters_when_created_should_return_the_given_paths() {
     // Assert
     assert_eq!(paths, (Path::new("dotnet"), Path::new("Rustide.Host.dll")));
 }
+
+/// A build runs in a process of its own, started by the same program in another mode (BUILDBASE-021).
+#[test]
+fn command_when_the_options_are_for_builds_should_add_the_mode() {
+    // Arrange
+    let options = HostLaunchOptions::new(PathBuf::from("custom-dotnet"), PathBuf::from("host/Rustide.Host.dll")).for_builds();
+
+    // Act
+    let command = options.command();
+
+    // Assert
+    assert_eq!(command.get_program(), "custom-dotnet");
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "build"]);
+}

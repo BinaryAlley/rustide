@@ -113,13 +113,10 @@ impl SaveService {
     pub(crate) fn documents_to_save(&self, app: &App) -> Vec<DocumentEntry> {
         match self.tool_window_in_use(app) {
             None => self.documents.read(app).active().filter(|entry| entry.is_dirty(app)).cloned().into_iter().collect(),
-            Some(tool_window) => self.all_documents_to_save(app).into_iter().filter(|entry| (tool_window.saving.saves_file)(entry.path(), app)).collect(),
+            Some(tool_window) => {
+                changed_documents(&self.documents, app).into_iter().filter(|entry| (tool_window.saving.saves_file)(entry.path(), app)).collect()
+            }
         }
-    }
-
-    /// Returns the documents Save All writes: every changed one (FILECMD-030).
-    pub(crate) fn all_documents_to_save(&self, app: &App) -> Vec<DocumentEntry> {
-        self.documents.read(app).documents().into_iter().filter(|entry| entry.is_dirty(app)).cloned().collect()
     }
 
     /// Returns the tool window in use when its selected items can be saved.
@@ -167,6 +164,11 @@ struct ShownSaving {
     can_save: bool,
     /// Whether Save All is enabled.
     can_save_all: bool,
+}
+
+/// Returns the ones of `documents` with unsaved changes, which are those that Save All writes (FILECMD-030).
+pub(crate) fn changed_documents(documents: &Entity<DocumentWell>, app: &App) -> Vec<DocumentEntry> {
+    documents.read(app).documents().into_iter().filter(|entry| entry.is_dirty(app)).cloned().collect()
 }
 
 #[cfg(test)]

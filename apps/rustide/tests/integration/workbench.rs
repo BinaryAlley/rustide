@@ -87,6 +87,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
     assert_eq!(
         states,
         [
+            "build.projects",
+            "build.status",
             "error-list.entries",
             "git.changed-files",
             "git.repository",
@@ -212,9 +214,9 @@ fn start_desktop_when_called_should_open_the_window_the_solution_and_the_automat
     assert!(unwritable.is_err(), "a second start registers everything twice");
 }
 
-/// Covers NOTDONE-006: an agent reads through automation which rows a person sees in red.
+/// Covers BUILD-005, SECTX-006 and NOTDONE-006: an agent reads through automation which rows a person sees in red, and Build Solution is none of them any more.
 #[test]
-fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_as_not_implemented() {
+fn answer_request_when_the_solution_node_is_selected_should_show_which_build_rows_work() {
     // Arrange
     let context = TestAppContext::single();
     let workbench =
@@ -247,13 +249,15 @@ fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_
     assert_eq!(opened, CommandOutcome::Completed);
     assert!(matches!(selected, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "selected: {selected:?}");
     let tree_value = state_value(tree).unwrap_or_default();
-    let build_solution = tree_value
-        .get("contextMenu")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|rows| rows.iter().find(|row| row.get("command") == Some(&serde_json::json!("solution-explorer.build-solution"))))
-        .cloned()
-        .unwrap_or_default();
-    assert_eq!(build_solution.get("isImplemented"), Some(&serde_json::json!(false)), "tree: {tree_value}");
+    let menu = tree_value.get("contextMenu").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let row_of = |command: &str| menu.iter().find(|row| row.get("command") == Some(&serde_json::json!(command))).cloned().unwrap_or_default();
+    let build_solution = row_of("build.build-solution");
+    let shown = ["label", "shortcut", "isEnabled", "isImplemented"].map(|key| build_solution.get(key).cloned().unwrap_or_default());
+    let expected = [serde_json::json!("Build Solution"), serde_json::json!("F6"), serde_json::json!(true), serde_json::json!(true)];
+    assert_eq!(shown, expected, "tree: {tree_value}");
+    assert_eq!(row_of("solution-explorer.rebuild-solution").get("isImplemented"), Some(&serde_json::json!(false)), "tree: {tree_value}");
+    let started = context.update(|app| CommandDispatcher::run(CommandId::new("build.build-solution"), &CommandArguments::default(), app));
+    assert_eq!(started, CommandOutcome::Started { operation: 1 }, "the row's command builds");
 }
 
 /// Runs the command `command` with the arguments `pairs` of names and values, as automation does, and lets what it

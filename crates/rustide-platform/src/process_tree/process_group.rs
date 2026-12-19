@@ -52,4 +52,20 @@ impl ProcessGroup {
     pub(crate) fn end(&self) -> io::Result<()> {
         Ok(kill_process_group(self.leader, Signal::TERM)?)
     }
+
+    /// Ends every program of the group by force. Nothing happens when somebody has asked already how the first one ended, because its process identifier can
+    /// belong to another program after that.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the programs cannot be reached.
+    pub(crate) fn end_by_force(&self) -> io::Result<()> {
+        let is_identifier_ours = retry_on_intr(|| waitid(WaitId::Pid(self.leader), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG));
+        match is_identifier_ours.and_then(|_| kill_process_group(self.leader, Signal::KILL)) {
+            // Nobody is left in the group. macOS says that it may not reach those that have ended but whose parent has not asked yet how.
+            Ok(()) | Err(Errno::CHILD | Errno::SRCH) => Ok(()),
+            Err(Errno::PERM) if cfg!(target_os = "macos") => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
 }

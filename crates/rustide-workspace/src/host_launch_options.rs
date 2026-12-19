@@ -8,26 +8,33 @@ use std::{
     thread,
 };
 
-use crate::{HostConnection, WorkspaceError};
+use rustide_platform::ProcessTree;
+
+use crate::{HostConnection, WorkspaceError, host_connection::end_host};
 
 /// The environment variables a launched language host must not inherit: they would point it at another .NET or
 /// MSBuild than the one the solution's own folder chooses.
 const VARIABLES_NOT_INHERITED: [&str; 6] =
     ["DOTNET_ROOT", "DOTNET_MULTILEVEL_LOOKUP", "MSBUILD_EXE_PATH", "MSBuildExtensionsPath", "MSBuildSDKsPath", "MSBUILDNOINPROCNODE"];
 
-/// How to start the language host: which `dotnet` runs it, and where its assembly is.
+/// The argument that makes the host build one solution instead of running the language services.
+const BUILD_MODE: &str = "build";
+
+/// How to start the language host: which `dotnet` runs it, where its assembly is, and whether it builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostLaunchOptions {
     /// The `dotnet` program that runs the host.
     dotnet_path: PathBuf,
     /// The host's assembly, `Rustide.Host.dll`.
     host_assembly_path: PathBuf,
+    /// Whether the host builds one solution instead of running the language services.
+    is_for_builds: bool,
 }
 
 impl HostLaunchOptions {
     /// Creates options that run `host_assembly_path` with `dotnet_path`.
     pub const fn new(dotnet_path: PathBuf, host_assembly_path: PathBuf) -> Self {
-        Self { dotnet_path, host_assembly_path }
+        Self { dotnet_path, host_assembly_path, is_for_builds: false }
     }
 
     /// Returns the options for this process: `dotnet` from `RUSTIDE_DOTNET` or else the `PATH`, and the host assembly
@@ -41,7 +48,14 @@ impl HostLaunchOptions {
             },
             PathBuf::from,
         );
-        Self { dotnet_path, host_assembly_path }
+        Self::new(dotnet_path, host_assembly_path)
+    }
+
+    /// Returns the options that start the same program for one build, in a process of its own (BUILDBASE-021). Such a host takes one
+    /// [`rustide_host_protocol::BuildSolutionRequest`] and nothing else.
+    #[must_use]
+    pub fn for_builds(self) -> Self {
+        Self { is_for_builds: true, ..self }
     }
 
     /// Returns the `dotnet` program that runs the host.
@@ -54,19 +68,17 @@ impl HostLaunchOptions {
         &self.host_assembly_path
     }
 
-    /// Starts the host, forwarding its standard error to the log, and returns the connection to it.
+    /// Starts the host as a tree of processes, forwarding its standard error to the log, and returns the connection to it.
     ///
     /// # Errors
     ///
     /// Returns [`WorkspaceError::HostStartFailed`] when the host cannot be started.
     pub fn spawn(&self) -> Result<HostConnection, WorkspaceError> {
-        let mut process = self.command().spawn().map_err(|error| WorkspaceError::HostStartFailed {
+        let (process, streams) = ProcessTree::spawn(&mut self.command()).map_err(|error| WorkspaceError::HostStartFailed {
             reason: format!("{} {}: {error}", self.dotnet_path.display(), self.host_assembly_path.display()),
         })?;
-        let (Some(stdout), Some(stdin), Some(stderr)) = (process.stdout.take(), process.stdin.take(), process.stderr.take()) else {
-            if let Err(error) = process.kill() {
-                tracing::debug!(%error, "the language host had already exited");
-            }
+        let (Some(stdout), Some(stdin), Some(stderr)) = (streams.stdout, streams.stdin, streams.stderr) else {
+            end_host(Some(&process));
             return Err(WorkspaceError::HostStartFailed { reason: "the host's standard streams are not available".to_owned() });
         };
         let logged = thread::Builder::new().name("language host log".to_owned()).spawn(move || {
@@ -87,7 +99,9 @@ impl HostLaunchOptions {
         for variable in VARIABLES_NOT_INHERITED {
             command.env_remove(variable);
         }
-        rustide_platform::hide_console_window(&mut command);
+        if self.is_for_builds {
+            command.arg(BUILD_MODE);
+        }
         command
     }
 }

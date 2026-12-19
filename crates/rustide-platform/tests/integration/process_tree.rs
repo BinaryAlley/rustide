@@ -193,3 +193,21 @@ fn spawn_when_there_is_no_such_program_should_fail() {
     // Assert
     assert!(result.is_err_and(|error| error.kind() == io::ErrorKind::NotFound));
 }
+
+/// Covers BUILDBASE-026: what a build started is ended also when the program in between is gone already.
+#[test]
+fn end_by_force_when_called_should_end_everything_that_is_left() {
+    for (case, outer) in [("the program waits", Outer::Waits), ("the program has left another one behind", Outer::Leaves)] {
+        // Arrange
+        let RunningTree { tree, input, output } = RunningTree::start(outer).expect("the shells run");
+
+        // Act
+        let ended = [tree.end_by_force(), tree.end_by_force()];
+
+        // Assert
+        assert!(ended.iter().all(Result::is_ok), "case: {case}: {ended:?}");
+        assert_eq!(last_words(input, output), "", "case: {case}");
+        let status = tree.wait();
+        assert!(status.is_ok() && tree.end_by_force().is_ok(), "case: {case}: {status:?}");
+    }
+}

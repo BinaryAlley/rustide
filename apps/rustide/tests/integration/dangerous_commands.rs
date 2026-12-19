@@ -16,6 +16,7 @@ use crate::workbench::git_that_reads_nothing;
 
 /// The commands agents may always run: what they change is shown only, or can be taken back.
 const HARMLESS: &[&str] = &[
+    "build.cancel",
     "completion.close",
     "completion.commit",
     "completion.commit-item",
@@ -314,6 +315,7 @@ const HARMLESS: &[&str] = &[
 
 /// The commands agents may run only with a permission, with the permissions each is registered with.
 const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
+    ("build.build-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("file.close-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.exit", &[PermissionNeed::Always(&EXIT_RUSTIDE)]),
     ("file.open-folder", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
@@ -323,7 +325,6 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.batch-build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.build-docker-image", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
-    ("solution-explorer.build-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.clean", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.clean-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.debug-tests", &[PermissionNeed::Always(&RUN_PROGRAMS)]),

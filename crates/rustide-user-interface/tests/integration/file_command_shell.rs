@@ -66,7 +66,7 @@ pub(crate) struct FileCommandShell {
     /// The application.
     pub(crate) context: TestAppContext,
     /// The open documents.
-    documents: Entity<DocumentWell>,
+    pub(crate) documents: Entity<DocumentWell>,
     /// The tool windows.
     pub(crate) docking: Entity<DockingService>,
     /// The open solution.

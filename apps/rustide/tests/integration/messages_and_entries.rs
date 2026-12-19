@@ -33,7 +33,7 @@ fn answer_request_when_an_agent_goes_to_a_message_and_an_entry_should_put_the_ca
     let path = folder.path().join("Notes.txt");
     fs::write(&path, "é𝄞 text\n".repeat(50)).expect("the file can be written");
     let (output, source) = context
-        .update(|app| Ok::<_, &'static str>((OutputService::register(app, "Build")?, ErrorListService::source(app, "Build")?)))
+        .update(|app| Ok::<_, &'static str>((OutputService::register(app, "Example")?, ErrorListService::source(app, "Example")?)))
         .expect("nothing else has these names");
     let place = FilePlace { path: path.clone(), line: 30, column: Some(4) };
     output.append([OutputEntry {

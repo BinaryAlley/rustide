@@ -1,7 +1,9 @@
 //! Turning shortcut texts into keystrokes.
 
+use rustide_platform::break_key_name;
+
 /// The key names shortcut texts use that differ from the keystroke names, as (shortcut text, keystroke).
-const KEY_NAMES: [(&str, &str); 18] = [
+const KEY_NAMES: [(&str, &str); 19] = [
     ("Left Arrow", "left"),
     ("Right Arrow", "right"),
     ("Up Arrow", "up"),
@@ -20,6 +22,7 @@ const KEY_NAMES: [(&str, &str); 18] = [
     ("PgUp", "pageup"),
     ("PgDn", "pagedown"),
     ("Ins", "insert"),
+    ("Break", break_key_name()),
 ];
 
 /// The modifier names of shortcut texts and their keystroke names.

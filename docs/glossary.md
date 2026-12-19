@@ -139,7 +139,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Lost changes**: changes on disk that could not be reported one by one, because there were too many at once
   (`FolderWatchEvent::ChangesLost`); everything in the followed folders is then looked at again.
 - **Process tree**: a program that Rustide runs in the background, with everything that program starts in turn
-  (`ProcessTree`). Cancelling an operation ends the whole tree.
+  (`ProcessTree`). Cancelling an operation ends the whole tree. It is ended **by force** when its work can be done again, as
+  a build's can; otherwise its programs are asked to end.
 - **Command label**: what a command is called right now (`CommandLabel`); menus and tooltips ask for it when they are
   drawn, because some commands are named after what they apply to, such as "Save Customer.cs".
 - **Tool window in use**: the tool window the user works in, the one that last took the keyboard focus, or none while
@@ -168,6 +169,21 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Run**: one time that a source looks at the projects, such as a build. Entries of earlier runs go project by project.
 - **Left-out entries**: those the Error List counts but does not keep, because there are too many.
 - **Publishing**: making the entries added so far readable, as one snapshot (`SharedErrorList`).
+
+## Building
+
+- **Build**: one time that Rustide builds the solution, from its command to its end, with a number that no other build has
+  while Rustide runs (`BuildRecord`). It has **ended** when nothing it started runs any more and all it said can be read.
+- **Build process**: the host in its build mode (`HostLaunchOptions::for_builds`), started for one build and ended with it
+  (`BuildRun`). It is no language host, and the language services never notice it.
+- **Project number**: the number of a project in one build, in the order in which the projects start or turn out to need
+  nothing (`ProjectNumber`).
+- **Batch**: lines of output that the build process sends at once. Rustide tells it when one is **taken**, so that no more
+  than a few are on their way.
+- **Abandoned build**: the build of a solution that was closed. It is cancelled, shows nothing any more, and does not keep
+  the next one from starting.
+- **Turn**: while a build has it, what it says goes to the output and the Error List (`BuildReporter`).
+- **Cancel limit**: how long a cancelled build gets to end by itself before it is ended by force.
 
 ## Solution Explorer
 

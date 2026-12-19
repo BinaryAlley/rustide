@@ -44,10 +44,16 @@ pub struct FakeLanguageHost {
 impl FakeLanguageHost {
     /// Returns a client whose every host start connects to this fake.
     pub fn client(&self) -> LanguageHostClient {
+        LanguageHostClient::with_connection(self.connector())
+    }
+
+    /// Returns a function whose every call starts a host of this fake, for whatever starts hosts other than a
+    /// [`LanguageHostClient`], such as a build.
+    pub fn connector(&self) -> impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + 'static {
         let started_sender = self.started_sender.clone();
         let failing_start_count = Arc::clone(&self.failing_start_count);
         let wait_limit = self.wait_limit;
-        LanguageHostClient::with_connection(move || connect(&started_sender, &failing_start_count, wait_limit))
+        move || connect(&started_sender, &failing_start_count, wait_limit)
     }
 
     /// Makes the next `count` starts fail with [`WorkspaceError::HostStartFailed`].

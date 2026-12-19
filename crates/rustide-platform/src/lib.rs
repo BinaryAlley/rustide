@@ -1,6 +1,7 @@
 //! Operating system calls that differ between Windows, Linux and macOS.
 
 mod background_process;
+mod break_key;
 mod caret_blink;
 mod configuration_folder;
 mod error;
@@ -15,6 +16,7 @@ mod system_watcher;
 mod waiting_changes;
 
 pub use background_process::hide_console_window;
+pub use break_key::break_key_name;
 pub use caret_blink::caret_blink_interval;
 pub use configuration_folder::configuration_folder;
 pub use error::FolderWatchError;

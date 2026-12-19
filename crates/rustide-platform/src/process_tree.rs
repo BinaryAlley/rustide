@@ -74,6 +74,22 @@ impl ProcessTree {
         // The program may have ended by itself just now, which some systems answer with an error.
         self.group.end().or_else(|error| if program.try_wait()?.is_some() { Ok(()) } else { Err(error) })
     }
+
+    /// Ends the program and everything it started by force, also what a program that has already ended left behind, without waiting until they are gone. None
+    /// of them gets the time to clean up, so this is for work that can be done again, such as a build; [`Self::end`] is for everything else.
+    ///
+    /// On Linux and macOS nothing happens once [`Self::wait`] has told how the program ended, because the number that stands for the tree may belong to other
+    /// programs from then on. Call this first, then.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the programs cannot be ended.
+    pub fn end_by_force(&self) -> io::Result<()> {
+        let mut program = self.program.lock();
+        let others_ended = self.group.end_by_force();
+        // A program can leave its group on Linux and macOS, so it is ended by itself as well. One that has ended already is no error.
+        program.kill().and(others_ended)
+    }
 }
 
 /// Rustide's ends of a program's standard streams. Each is there when the command asked to have it piped.

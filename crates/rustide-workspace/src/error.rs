@@ -1,7 +1,8 @@
-//! The [`WorkspaceError`], [`TextFileError`] and [`SettingsFileError`] types.
+//! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`] and [`SettingsFileError`] types.
 
 use std::path::PathBuf;
 
+use rustide_host_protocol::{PROTOCOL_VERSION, ProtocolError};
 use rustide_text::TextError;
 
 /// Why opening or loading a solution failed.
@@ -41,6 +42,44 @@ pub enum WorkspaceError {
         /// What went wrong, with the host's own message where it gave one.
         reason: String,
     },
+}
+
+impl From<HostMessageError> for WorkspaceError {
+    fn from(error: HostMessageError) -> Self {
+        Self::HostFailed { reason: error.to_string() }
+    }
+}
+
+/// Why a host that was started cannot be talked to any more.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum HostMessageError {
+    /// The host has ended, or closed its output.
+    #[error("the host exited")]
+    Exited,
+    /// The host's output could not be read.
+    #[error("cannot read from the host: {reason}")]
+    Unreadable {
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The host's input could not be written.
+    #[error("cannot write to the host: {reason}")]
+    Unwritable {
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The first message was not the ready notification.
+    #[error("the host did not start with its ready notification")]
+    NotReady,
+    /// The host speaks another version of the protocol.
+    #[error("the host speaks protocol version {version} instead of {PROTOCOL_VERSION}")]
+    OtherVersion {
+        /// The version the host speaks.
+        version: u32,
+    },
+    /// What was read or written is no message.
+    #[error(transparent)]
+    Invalid(#[from] ProtocolError),
 }
 
 /// Why reading or saving a document failed.

@@ -119,7 +119,7 @@ pub use docking_commands::{
 pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow};
 pub use document_commands::{
     ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB,
-    PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SET_TAB_LAYOUT, TAB_LIST,
+    PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents,
 };
 pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, open_document, register_document_editor};
 pub use document_entry::DocumentEntry;

@@ -1,15 +1,17 @@
 //! The context menu of each kind of node (SECTX-003 to SECTX-022).
 
-use rustide_commands::MenuItem;
+use rustide_commands::{CommandId, MenuItem};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
-use crate::explorer_commands::command_id;
+use crate::explorer_commands::{BUILD_SOLUTION, command_id};
 
-/// One row of a menu as written in the spec: a command suffix, a disabled command suffix, a submenu or a separator.
+/// One row of a menu as written in the spec: a command, a disabled command, a submenu or a separator.
 #[derive(Debug, Clone, Copy)]
 enum Row {
-    /// A command, by identifier suffix.
+    /// A command of the Solution Explorer, by identifier suffix.
     Run(&'static str),
+    /// A command of another feature.
+    RunOther(CommandId),
     /// A disabled command, by identifier suffix.
     Dimmed(&'static str),
     /// A submenu with this label; its rows are not observed yet.
@@ -18,7 +20,7 @@ enum Row {
     Line,
 }
 
-use Row::{Dimmed, Line, Run, Submenu};
+use Row::{Dimmed, Line, Run, RunOther, Submenu};
 
 /// The rows every node that can have children offers after its first groups (SECTX-003, SECTX-005).
 const COLLAPSE_GROUP: [Row; 3] = [Run("collapse-all-descendants"), Run("scope-to-this"), Run("new-view")];
@@ -48,6 +50,7 @@ pub(crate) fn context_menu(kind: NodeKind, is_expanded: bool) -> Vec<MenuItem> {
         .map(|row| match row {
             Run("collapse-all-descendants") if !is_expanded => MenuItem::DisabledCommand(command_id("collapse-all-descendants")),
             Run(suffix) => MenuItem::Command(command_id(suffix)),
+            RunOther(id) => MenuItem::Command(id),
             Dimmed(suffix) => MenuItem::DisabledCommand(command_id(suffix)),
             Submenu(label) => MenuItem::Submenu { label, items: Vec::new() },
             Line => MenuItem::Separator,
@@ -58,7 +61,7 @@ pub(crate) fn context_menu(kind: NodeKind, is_expanded: bool) -> Vec<MenuItem> {
 /// The solution's menu (SECTX-010).
 fn solution_menu() -> Vec<Row> {
     vec![
-        Run("build-solution"),
+        RunOther(BUILD_SOLUTION),
         Run("rebuild-solution"),
         Run("clean-solution"),
         Submenu("Analyze and Code Cleanup"),

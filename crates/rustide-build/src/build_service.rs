@@ -1,0 +1,375 @@
+//! The [`BuildService`] type, and [`register_build`], which adds the feature to an application.
+
+use std::{collections::VecDeque, num::NonZeroU32, rc::Rc, sync::Arc, time::Duration};
+
+use async_channel::{Receiver, Sender};
+use gpui::{App, AppContext as _, BackgroundExecutor, Context, Entity, Subscription, Task};
+use parking_lot::Mutex;
+use rustide_commands::{AgentAccess, Command, CommandError, PermissionNeed};
+use rustide_host_protocol::{BuildSolutionRequest, RequestId};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentWell, ErrorListService, OutputService, RUN_PROGRAMS, RegistrationError, SettingsRegistry, SolutionService, StatePart,
+    StateRegistry, drop_in_background, save_changed_documents,
+};
+use rustide_workspace::OutputText;
+use serde_json::{Value, json};
+
+use crate::{
+    BuildOptions,
+    build_commands::{BUILD_SOLUTION, CANCEL},
+    build_ending::BuildEnding,
+    build_record::BuildRecord,
+    build_reporter::BuildReporter,
+    build_run::{BuildRun, EndOnDrop},
+    build_state::BuildState,
+    maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
+};
+
+/// The name of the output and of the source of entries that builds write to.
+const SOURCE_NAME: &str = "Build";
+
+/// The number of the one request that each process gets.
+const REQUEST_ID: RequestId = RequestId::new(1);
+
+/// How many batches of output can be on their way before the process that builds waits: 16. One has up to 1,000 lines, so a thread that gets no time for a
+/// moment does not slow the build down, and what is on its way stays small.
+const MAXIMUM_PENDING_BATCH_COUNT: NonZeroU32 = NonZeroU32::MIN.saturating_add(15);
+
+/// How long changes of the running build are collected before they are shown: about a frame (BUILDBASE-030).
+const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
+
+/// How long new entries are collected before the Error List shows them (ERRORLIST-032).
+const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How many ended builds the state `build.status` lists (BUILD-070).
+const RECENT_BUILD_COUNT: usize = 20;
+
+/// The builds of the open solution, of which one runs at a time (BUILD-030).
+///
+/// It starts, cancels and forgets builds, and tells its observers when one changes, at most once a frame. Everything that grows with a build, its output, its
+/// entries and its projects, is taken over on the threads of [`BuildRun`].
+#[derive(Debug)]
+struct BuildService {
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The open documents.
+    documents: Entity<DocumentWell>,
+    /// How builds are run.
+    options: BuildOptions,
+    /// The output.
+    output: OutputText,
+    /// Where the builds write to.
+    reporter: Arc<Mutex<BuildReporter>>,
+    /// Tells that a build changed.
+    changes: Sender<()>,
+    /// The number of the last build.
+    last_number: u64,
+    /// The running or last build.
+    current: Option<ActiveBuild>,
+    /// Builds of solutions that were closed, which are being ended while the next one runs.
+    stopping: Vec<ActiveBuild>,
+    /// The builds before the current one, the newest first.
+    earlier: VecDeque<Arc<BuildRecord>>,
+    /// Tells the observers about changes.
+    _following: Task<()>,
+    /// Publishes new entries.
+    _publishing: Task<()>,
+    /// The subscriptions to the solution and to the end of Rustide.
+    _subscriptions: Vec<Subscription>,
+}
+
+/// A build and what runs for it.
+#[derive(Debug)]
+struct ActiveBuild {
+    /// What is known of it.
+    record: Arc<BuildRecord>,
+    /// Its process, from the moment when the changed files are saved until the build has ended.
+    run: Option<EndOnDrop>,
+    /// Ends it by force when it was cancelled and has not ended in time.
+    limit: Option<Task<()>>,
+}
+
+impl BuildService {
+    /// Creates the service for the builds of `solution`, which save `documents` first, run as `options` say and write to `writers`.
+    fn new(
+        solution: &Entity<SolutionService>,
+        documents: &Entity<DocumentWell>,
+        options: BuildOptions,
+        writers: Writers,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
+        let (changes, signals) = async_channel::bounded(1);
+        let Writers { output, reporter, unpublished } = writers;
+        let reporter = Arc::new(Mutex::new(reporter));
+        let subscriptions = vec![
+            context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            // No build runs on after Rustide (BUILD-043). gpui waits only a moment here, so the processes are ended by force.
+            context.on_app_quit(|this, _| {
+                this.end_everything();
+                async {}
+            }),
+        ];
+        let publishing = publish_entries(Arc::clone(&reporter), unpublished, context.background_executor().clone());
+        Self {
+            solution: solution.clone(),
+            documents: documents.clone(),
+            options,
+            output,
+            reporter,
+            changes,
+            last_number: 0,
+            current: None,
+            stopping: Vec::new(),
+            earlier: VecDeque::new(),
+            _following: context.spawn(async move |service, task_context| {
+                while signals.recv().await.is_ok() {
+                    if service.update(task_context, Self::take_over).is_err() {
+                        break;
+                    }
+                    task_context.background_executor().timer(TAKE_OVER_INTERVAL).await;
+                }
+            }),
+            _publishing: context.background_spawn(publishing),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Registers the commands, which keep `service` alive.
+    fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+        let command = Command::new(BUILD_SOLUTION, "Build Solution")
+            .with_shortcut("F6")
+            .with_more_shortcuts(&["Ctrl+Shift+B"])
+            .with_icon("build")
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+        let built = service.clone();
+        CommandDispatcher::register_starting(app, command, Rc::new(move |_, handler_app| built.update(handler_app, Self::build_solution)))?;
+        let asked = service.clone();
+        CommandDispatcher::set_enablement(app, BUILD_SOLUTION, Rc::new(move |enabled_app| asked.read(enabled_app).can_build(enabled_app)));
+        let checked = service.clone();
+        CommandDispatcher::set_run_check(app, BUILD_SOLUTION, Rc::new(move |checked_app| checked.read(checked_app).check_no_build_runs()));
+        let cancelled = service.clone();
+        let cancel = Rc::new(move |_: &_, handler_app: &mut App| cancelled.update(handler_app, Self::cancel));
+        CommandDispatcher::register(app, Command::new(CANCEL, "Cancel").with_shortcut("Ctrl+Break"), Some(cancel))?;
+        let running = service.clone();
+        CommandDispatcher::set_enablement(app, CANCEL, Rc::new(move |enabled_app| running.read(enabled_app).can_cancel()));
+        Ok(())
+    }
+
+    /// Registers the states.
+    fn register_states(service: &Entity<Self>, app: &mut App) -> Result<(), &'static str> {
+        let shown = service.clone();
+        StateRegistry::register(
+            app,
+            "build.status",
+            "Whether a build runs; the running or last build with its number, kind, scope, configuration, platform, state (running, cancelling, succeeded, failed, cancelled, or notStarted with the reason), start, duration, the numbers of its projects by result, of errors and of warnings, and the project started last; and the last 20 builds that ended, the newest first.",
+            Rc::new(move |reader_app| shown.read(reader_app).status()),
+        )?;
+        let listed = service.clone();
+        StateRegistry::register_long(
+            app,
+            "build.projects",
+            "The projects of the running or last build that were heard of so far, in the order of their numbers: those from firstProject on out of projectCount, each with its number, name, path, configuration, platform, result (running, succeeded, failed, upToDate or skipped) and duration; and the number of the build.",
+            Rc::new(move |reader_app, part| listed.read(reader_app).projects(part)),
+        )
+    }
+
+    /// Returns whether a solution is open and no build of it runs (BUILD-004).
+    fn can_build(&self, app: &App) -> bool {
+        self.solution.read(app).session().is_some() && self.check_no_build_runs().is_ok()
+    }
+
+    /// Returns which build keeps another one from starting, if one runs (BUILD-030). That of a solution that was closed does not.
+    fn check_no_build_runs(&self) -> Result<(), String> {
+        let running = self.current.as_ref().filter(|build| build.record.state().is_running() && !build.record.is_abandoned());
+        running.map_or(Ok(()), |build| Err(format!("Build {} is still running.", build.record.number())))
+    }
+
+    /// Returns whether a build runs that is not being cancelled yet.
+    fn can_cancel(&self) -> bool {
+        self.current.as_ref().is_some_and(|build| build.record.state() == BuildState::Running)
+    }
+
+    /// Starts to build the solution, once the changed files are saved, and returns the number of the build (BUILD-010, BUILD-020).
+    fn build_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        self.check_no_build_runs()?;
+        let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
+            return Err("There is no solution to build.".to_owned());
+        };
+        self.last_number = self.last_number.saturating_add(1);
+        let request = BuildSolutionRequest {
+            request_id: REQUEST_ID,
+            solution_path: solution_path.to_string_lossy().into_owned(),
+            configuration: None,
+            platform: None,
+            maximum_parallel_project_count: SettingsRegistry::get(context, &MAXIMUM_PARALLEL_PROJECTS).get(),
+            maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
+        };
+        let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()));
+        self.retire_current(context);
+        self.current = Some(ActiveBuild { record: Arc::clone(&record), run: None, limit: None });
+        let saving = save_changed_documents(&self.documents, context);
+        // This goes on when the build is cancelled, so that no file is left half saved.
+        let starting = context.spawn(async move |service, task_context| {
+            let saved = saving.await;
+            if service.update(task_context, |this, update_context| this.begin(&record, request, saved, update_context)).is_err() {
+                tracing::debug!("the files for a build were saved after the build feature was gone");
+            }
+        });
+        starting.detach();
+        context.notify();
+        Ok(self.last_number)
+    }
+
+    /// Goes on with the build of `record` after the changed files were saved, as `saved` says, unless it was cancelled meanwhile. When one could not be saved,
+    /// the build does not start, and what is shown of the last one stays (BUILD-021).
+    fn begin(&mut self, record: &Arc<BuildRecord>, request: BuildSolutionRequest, saved: Result<(), String>, context: &mut Context<'_, Self>) {
+        if record.state() != BuildState::Running {
+            return;
+        }
+        let Some(build) = self.current.as_mut().filter(|build| build.record.number() == record.number()) else { return };
+        if let Err(reason) = saved {
+            record.refuse(reason);
+            return;
+        }
+        drop_in_background(self.output.clear(), context);
+        OutputService::choose(context, SOURCE_NAME);
+        let run = BuildRun::start(Arc::clone(record), Arc::clone(&self.reporter), request, Arc::clone(&self.options.connect));
+        build.run = Some(EndOnDrop::new(run));
+        context.notify();
+    }
+
+    /// Cancels the running build (BUILD-040 to BUILD-042).
+    fn cancel(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(build) = self.current.as_mut().filter(|build| build.record.start_cancelling()) else {
+            return Err("No build is running that could be cancelled.".to_owned());
+        };
+        if let Some(handle) = &build.run {
+            let run = Arc::clone(handle.run());
+            run.cancel();
+            let limit = context.background_executor().timer(self.options.cancel_limit);
+            build.limit = Some(context.background_spawn(async move {
+                limit.await;
+                run.end_by_force();
+            }));
+        } else {
+            // The files are still being saved, and nothing else has happened yet.
+            build.record.finish(&build.record.outcome(&BuildEnding::Cancelled));
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Cancels the running build when its solution was closed, and shows nothing of it any more (BUILD-043).
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        let Some(record) = self.current.as_ref().map(|build| Arc::clone(&build.record)) else { return };
+        let open_path = self.solution.read(context).session().map(|session| session.solution().path());
+        if !record.state().is_running() || record.is_abandoned() || open_path == Some(record.solution_path()) {
+            return;
+        }
+        record.abandon();
+        if let Err(reason) = self.cancel(context) {
+            tracing::debug!(reason, "the build of the closed solution was being cancelled already");
+        }
+        // The output and the Error List were emptied before this was told, so something may have been written in between.
+        let reporter = Arc::clone(&self.reporter);
+        context.background_spawn(async move { reporter.lock().withdraw(&record) }).detach();
+    }
+
+    /// Makes room for the next build.
+    fn retire_current(&mut self, context: &mut Context<'_, Self>) {
+        let Some(build) = self.current.take() else { return };
+        drop_in_background(build.record.forget_projects(), context);
+        self.earlier.push_front(Arc::clone(&build.record));
+        self.earlier.truncate(RECENT_BUILD_COUNT);
+        if build.record.state().is_running() {
+            self.stopping.push(build);
+        }
+    }
+
+    /// Shows what changed, and lets go of the processes of builds that have ended.
+    fn take_over(&mut self, context: &mut Context<'_, Self>) {
+        self.stopping.retain(|build| build.record.state().is_running());
+        if let Some(build) = self.current.as_mut().filter(|build| !build.record.state().is_running()) {
+            build.run = None;
+            build.limit = None;
+        }
+        context.notify();
+    }
+
+    /// Ends every process at once, because Rustide exits.
+    fn end_everything(&mut self) {
+        for build in self.current.iter_mut().chain(&mut self.stopping) {
+            build.record.abandon();
+            build.record.start_cancelling();
+            build.run = None;
+        }
+    }
+
+    /// Returns the state `build.status` (BUILD-070).
+    fn status(&self) -> Value {
+        let current = self.current.as_ref().map(|build| &build.record);
+        let recent: Vec<Value> = current.into_iter().chain(&self.earlier).filter_map(|record| record.to_summary_json()).take(RECENT_BUILD_COUNT).collect();
+        json!({
+            "isRunning": current.is_some_and(|record| record.state().is_running()),
+            "current": current.map(|record| record.to_status_json()),
+            "recent": recent,
+        })
+    }
+
+    /// Returns the state `build.projects` with the projects of `part` (BUILD-071).
+    fn projects(&self, part: StatePart) -> Value {
+        let current = self.current.as_ref().map(|build| &build.record);
+        let (projects, project_count) = current.map_or_default(|record| record.projects_json(part));
+        json!({
+            "buildNumber": current.map(|record| record.number()),
+            "projects": projects,
+            "firstProject": part.start(),
+            "projectCount": project_count,
+        })
+    }
+}
+
+/// What builds write to.
+struct Writers {
+    /// The output.
+    output: OutputText,
+    /// What writes to the output and to the Error List.
+    reporter: BuildReporter,
+    /// Receives a signal when there are entries to publish.
+    unpublished: Receiver<()>,
+}
+
+/// Adds building to `app`: the commands that build the solution open in `solution` and cancel that, the states that say how it goes, the output and the source
+/// of entries named "Build", and the setting for how many projects are built at the same time. The changed ones of `documents` are saved before each build.
+/// Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
+pub fn register_build(
+    app: &mut App,
+    solution: &Entity<SolutionService>,
+    documents: &Entity<DocumentWell>,
+    options: BuildOptions,
+) -> Result<(), RegistrationError> {
+    SettingsRegistry::register(app, &MAXIMUM_PARALLEL_PROJECTS).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    let output = OutputService::register(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateOutput { name })?;
+    let source = ErrorListService::source(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateErrorListSource { name })?;
+    let (reporter, unpublished) = BuildReporter::new(output.clone(), source);
+    let writers = Writers { output, reporter, unpublished };
+    let service = app.new(|context| BuildService::new(solution, documents, options, writers, context));
+    BuildService::register_commands(&service, app)?;
+    BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })
+}
+
+/// Publishes the entries that `reporter` got whenever `unpublished` says that there are some, but not too often.
+async fn publish_entries(reporter: Arc<Mutex<BuildReporter>>, unpublished: Receiver<()>, executor: BackgroundExecutor) {
+    while unpublished.recv().await.is_ok() {
+        reporter.lock().publish();
+        executor.timer(PUBLISH_INTERVAL).await;
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/build_service.rs"]
+mod tests;

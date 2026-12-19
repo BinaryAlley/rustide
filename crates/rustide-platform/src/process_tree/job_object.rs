@@ -75,6 +75,15 @@ impl JobObject {
         check(result)
     }
 
+    /// Ends every program of the job by force, which is the only way Windows has.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the programs cannot be ended.
+    pub(crate) fn end_by_force(&self) -> io::Result<()> {
+        self.end()
+    }
+
     /// Puts the running `program` into `job`. A program that has ended meanwhile needs no job.
     fn adopt(job: OwnedHandle, program: BorrowedHandle<'_>) -> io::Result<Self> {
         let adopted = Self { job, program: program.try_clone_to_owned()? };

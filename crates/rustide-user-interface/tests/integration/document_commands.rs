@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::SelectedItems;
+use rustide_user_interface::{SelectedItems, save_changed_documents};
 
 use crate::file_command_shell::{EXPLORER, FileCommandShell, OUTPUT, UNTOUCHED, one};
 
@@ -321,4 +321,32 @@ fn save_when_one_of_several_files_cannot_be_written_should_keep_its_changes_name
         assert!(status.contains("failing-locked.txt") && status.contains("the disk is full"), "case: {case}: {status}");
         assert!(!status.contains("failing-before.txt") && !status.contains("failing-after.txt"), "case: {case}: only the failed file is named: {status}");
     }
+}
+
+/// Covers BUILD-020 and BUILD-021 for what a build needs to know: a feature that saves first learns when the files are written, or which could not be.
+#[test]
+fn save_changed_documents_when_awaited_should_say_whether_every_file_was_written() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let changed = shell.open("awaited-changed.txt");
+    let unchanged = shell.open("awaited-unchanged.txt");
+    let save = || {
+        let saving = shell.context.update(|app| save_changed_documents(&shell.documents, app));
+        shell.context.foreground_executor().block_test(saving)
+    };
+    let nothing_to_save = save();
+    shell.change(&changed);
+
+    // Act
+    let saved = save();
+    let written = (shell.changes_and_saves(&changed), shell.changes_and_saves(&unchanged));
+    shell.change(&changed);
+    shell.fail_saving(&changed, "the disk is full");
+    let failed = save();
+
+    // Assert
+    assert_eq!((nothing_to_save, saved), (Ok(()), Ok(())));
+    assert_eq!(written, (Some((false, 1)), Some((false, 0))), "only the changed file is written");
+    assert_eq!(failed, Err(shell.status()), "the caller is told what the status bar says");
+    assert!(shell.status().contains("awaited-changed.txt") && shell.status().contains("the disk is full"), "unexpected message: {}", shell.status());
 }

@@ -1,0 +1,35 @@
+[package]
+name = "rustide-build"
+description = "Building the open solution: the build commands, the running build, and what it adds to the Output window and the Error List."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+async-channel.workspace = true
+gpui.workspace = true
+parking_lot.workspace = true
+rustide-commands.workspace = true
+rustide-host-protocol.workspace = true
+rustide-platform.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rustide-theme.workspace = true
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

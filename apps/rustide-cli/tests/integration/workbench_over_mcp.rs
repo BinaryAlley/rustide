@@ -803,6 +803,7 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
         .collect();
     let offered = |name: &str| state_tools.iter().find(|(tool, _)| *tool == name).map(|(_, argument_count)| *argument_count);
     let long_states = [
+        "state_build_projects",
         "state_error-list_entries",
         "state_git_changed-files",
         "state_output_text",

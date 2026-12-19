@@ -4,7 +4,6 @@ use std::{
     collections::{HashMap, HashSet},
     io::{BufRead, Write},
     path::{Path, PathBuf},
-    process::Child,
     sync::Arc,
     thread,
 };
@@ -13,11 +12,15 @@ use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
     CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, MessageFromHost,
-    MessageToHost, OpenWorkspaceRequest, PROTOCOL_VERSION, RequestId, WorkspaceClosedNotification, decode_message_from_host, encode_message_line,
+    MessageToHost, OpenWorkspaceRequest, RequestId, WorkspaceClosedNotification,
 };
+use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;
 
-use crate::{HostConnection, HostLaunchOptions, LanguageHostEvent, PendingResponse, WorkspaceError, pending_response::ResponseSender};
+use crate::{
+    HostConnection, HostLaunchOptions, LanguageHostEvent, PendingResponse, WorkspaceError, host_connection::end_host, pending_response::ResponseSender,
+    read_host_message, read_host_ready, write_host_message,
+};
 
 /// How many stops in a row, without a response in between, make the client give up starting the host.
 const STOPS_BEFORE_GIVING_UP: u32 = 3;
@@ -61,7 +64,7 @@ struct ClientState {
     /// The number of the current host's connection, counting starts.
     connection: u64,
     /// The host's process, while it runs.
-    process: Option<Child>,
+    process: Option<ProcessTree>,
     /// The stops since the host last answered a request.
     stops_without_response: u32,
     /// Whether the client gave up starting the host.
@@ -266,19 +269,15 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
             }
         }
         let Some((connection, stream)) = writer.as_mut() else { continue };
-        if let Err(error) = write_message(stream, message) {
+        if let Err(error) = write_host_message(stream, message) {
             let connection = *connection;
             writer = None;
-            stopped(state, connection, &error);
-            fail_request(state, message, || WorkspaceError::HostFailed { reason: error.clone() });
+            stopped(state, connection, &error.to_string());
+            fail_request(state, message, || error.into());
         }
     }
     let process = state.lock().process.take();
-    if let Some(mut process) = process
-        && let Err(error) = process.kill()
-    {
-        tracing::debug!(%error, "the language host had already exited");
-    }
+    end_host(process.as_ref());
 }
 
 /// Starts a host with `connect` and its reader thread; returns the connection's number and where to write.
@@ -324,7 +323,7 @@ fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoin
     }
     messages.extend(mirror.documents.iter().map(|(path, snapshot)| MessageToHost::DocumentOpenedNotification(opened(path, snapshot))));
     for message in &messages {
-        write_message(writer, message).map_err(|reason| WorkspaceError::HostFailed { reason })?;
+        write_host_message(writer, message)?;
     }
     Ok(())
 }
@@ -332,31 +331,19 @@ fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoin
 /// The reader thread of the connection `connection`: checks the host's ready notification, then hands each response to
 /// its request, until the host stops.
 fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>, connection: u64) {
-    match read_message(&mut reader) {
-        Ok(MessageFromHost::HostReadyNotification(ready)) if ready.protocol_version == PROTOCOL_VERSION => {
-            let events = state.lock().events.clone();
-            if events.try_send(LanguageHostEvent::Started).is_err() {
-                tracing::debug!("nobody listens to the language host's events");
-            }
-        }
-        Ok(MessageFromHost::HostReadyNotification(ready)) => {
-            stopped(state, connection, &format!("the host speaks protocol version {} instead of {PROTOCOL_VERSION}", ready.protocol_version));
-            return;
-        }
-        Ok(_) => {
-            stopped(state, connection, "the host did not start with its ready notification");
-            return;
-        }
-        Err(reason) => {
-            stopped(state, connection, &reason);
-            return;
-        }
+    if let Err(error) = read_host_ready(&mut *reader) {
+        stopped(state, connection, &error.to_string());
+        return;
+    }
+    let events = state.lock().events.clone();
+    if events.try_send(LanguageHostEvent::Started).is_err() {
+        tracing::debug!("nobody listens to the language host's events");
     }
     loop {
-        let message = match read_message(&mut reader) {
+        let message = match read_host_message(&mut *reader) {
             Ok(message) => message,
-            Err(reason) => {
-                stopped(state, connection, &reason);
+            Err(error) => {
+                stopped(state, connection, &error.to_string());
                 return;
             }
         };
@@ -386,22 +373,6 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
     }
 }
 
-/// Reads the next message from the host, or says why there is none.
-fn read_message(reader: &mut Box<dyn BufRead + Send>) -> Result<MessageFromHost, String> {
-    let mut line = String::new();
-    match reader.read_line(&mut line) {
-        Ok(0) => Err("the host exited".to_owned()),
-        Ok(_) => decode_message_from_host(&line).map_err(|error| error.to_string()),
-        Err(error) => Err(format!("cannot read from the host: {error}")),
-    }
-}
-
-/// Writes `message` to the host.
-fn write_message(writer: &mut Box<dyn Write + Send>, message: &MessageToHost) -> Result<(), String> {
-    let line = encode_message_line(message).map_err(|error| error.to_string())?;
-    writer.write_all(line.as_bytes()).and_then(|()| writer.flush()).map_err(|error| format!("cannot write to the host: {error}"))
-}
-
 /// Takes the stop of the connection `connection` into account, unless it was already.
 fn stopped(state: &Mutex<ClientState>, connection: u64, reason: &str) {
     let mut current = state.lock();
@@ -414,11 +385,7 @@ fn stopped(state: &Mutex<ClientState>, connection: u64, reason: &str) {
 /// Marks the host stopped for `reason`: ends its process, fails every pending request and tells the listeners.
 fn record_stop(state: &mut ClientState, reason: &str) {
     state.is_running = false;
-    if let Some(mut process) = state.process.take()
-        && let Err(error) = process.kill()
-    {
-        tracing::debug!(%error, "the language host had already exited");
-    }
+    end_host(state.process.take().as_ref());
     state.stops_without_response = state.stops_without_response.saturating_add(1);
     state.is_given_up = state.stops_without_response >= STOPS_BEFORE_GIVING_UP;
     tracing::warn!(reason, is_given_up = state.is_given_up, "the language host stopped");

@@ -2,9 +2,10 @@
 
 use std::{collections::HashSet, path::Path};
 
-use rustide_commands::CommandAvailability;
+use rustide_commands::{AgentAccess, CommandAvailability, PermissionNeed};
+use rustide_user_interface::RUN_PROGRAMS;
 
-use crate::explorer_commands::{COLLAPSE_ALL, command_id, explorer_commands};
+use crate::explorer_commands::{COLLAPSE_ALL, build_solution_placeholder, command_id, explorer_commands};
 
 #[test]
 fn explorer_commands_when_called_should_give_every_command_its_own_identifier_and_label() {
@@ -73,4 +74,16 @@ fn explorer_commands_when_called_should_give_back_forward_and_home_icons_we_drew
         assert_eq!(icon, Some(expected), "{id}");
         assert!(sources.join(format!("{expected}.pcraft")).is_file(), "{id}: {expected} was drawn");
     }
+}
+
+/// Covers BUILD-005, SECTX-006 and BUILDBASE-055: without a feature that builds, the row is there, and an agent is told the same permission as with one.
+#[test]
+fn build_solution_placeholder_when_called_should_look_and_be_limited_as_the_real_command() {
+    // Act
+    let command = build_solution_placeholder();
+
+    // Assert
+    assert_eq!(command.id.as_str(), "build.build-solution");
+    assert_eq!((command.label, command.shortcut, command.icon), ("Build Solution", Some("F6"), Some("build")));
+    assert_eq!(command.agent_access, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
 }

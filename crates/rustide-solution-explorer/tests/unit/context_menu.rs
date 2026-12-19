@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use rustide_commands::MenuItem;
+use rustide_commands::{CommandId, MenuItem};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::{
@@ -49,7 +49,9 @@ fn row_names(items: &[MenuItem]) -> Vec<String> {
 #[test]
 fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
     // Arrange
-    let registered: HashSet<_> = explorer_commands().into_iter().map(|command| command.id).collect();
+    let mut registered: HashSet<_> = explorer_commands().into_iter().map(|command| command.id).collect();
+    // The build feature's command, for which the Solution Explorer registers a placeholder (BUILD-005).
+    registered.insert(CommandId::new("build.build-solution"));
 
     for kind in kinds_with_menus() {
         // Act
@@ -101,7 +103,7 @@ fn context_menu_when_node_is_the_solution_should_start_with_build_and_end_with_p
     let names = row_names(&context_menu(NodeKind::Solution, true));
 
     // Assert
-    assert_eq!(names.first().map(String::as_str), Some("build-solution"));
+    assert_eq!(names.first().map(String::as_str), Some("build.build-solution"), "BUILD-005: the row runs the one command that builds the solution");
     assert_eq!(names.last().map(String::as_str), Some("properties"));
     assert!(!names.iter().any(|name| name == "scope-to-this"), "SECTX-005: the solution has no Scope to This");
     assert!(names.iter().any(|name| name == "new-view"));

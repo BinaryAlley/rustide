@@ -9,6 +9,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+rustide-platform.workspace = true
 thiserror.workspace = true
 
 [[test]]

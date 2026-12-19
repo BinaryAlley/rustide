@@ -5,14 +5,14 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Entity, PathPromptOptions};
+use gpui::{App, Entity, PathPromptOptions, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, NavigationService, SolutionService, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
     save_prompt_commands::{close_or_prompt, register_save_prompt_commands},
-    save_service::SaveService,
+    save_service::{SaveService, changed_documents},
 };
 
 /// File > Open > File... (Ctrl+O): opens a file in the editor registered for it.
@@ -119,7 +119,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     let service = SaveService::create(app, documents, solution);
     let save_service = service.clone();
     let save: CommandHandler = Rc::new(move |_, handler_app| {
-        save_entries(&save_service.read(handler_app).documents_to_save(handler_app), handler_app);
+        save_entries(&save_service.read(handler_app).documents_to_save(handler_app), handler_app).detach();
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
@@ -127,9 +127,9 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     CommandDispatcher::set_label(app, SAVE, Rc::new(move |label_app| label_service.read(label_app).label(label_app)));
     let save_enabled = service.clone();
     CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| save_enabled.read(enabled_app).can_save(enabled_app)));
-    let save_all_service = service.clone();
+    let save_all_documents = documents.clone();
     let save_all: CommandHandler = Rc::new(move |_, handler_app| {
-        save_entries(&save_all_service.read(handler_app).all_documents_to_save(handler_app), handler_app);
+        save_changed_documents(&save_all_documents, handler_app).detach();
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))?;
@@ -283,11 +283,18 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
     .detach();
 }
 
+/// Starts saving every one of `documents` with unsaved changes, as Save All does (FILECMD-030), for a feature that works with the files on disk, such as a
+/// build (BUILD-020). The status bar shows how it went. The returned task ends with the saving, with the message for the status bar when a file could not be
+/// saved; dropping it can stop what is not saved yet.
+pub fn save_changed_documents(documents: &Entity<DocumentWell>, app: &mut App) -> Task<Result<(), String>> {
+    save_entries(&changed_documents(documents, app), app)
+}
+
 /// Starts saving `entries`, and shows in the status bar when they are saved, or which could not be and why (FILECMD-035).
-/// With nothing to save it shows nothing (FILECMD-024, FILECMD-031).
-fn save_entries(entries: &[DocumentEntry], app: &mut App) {
+/// With nothing to save it shows nothing (FILECMD-024, FILECMD-031). The returned task ends with the same message when one could not be saved.
+fn save_entries(entries: &[DocumentEntry], app: &mut App) -> Task<Result<(), String>> {
     if entries.is_empty() {
-        return;
+        return Task::ready(Ok(()));
     }
     let tasks: Vec<_> = entries.iter().map(|entry| (entry.path().to_path_buf(), entry.save(app))).collect();
     app.spawn(async move |task_app| {
@@ -297,12 +304,11 @@ fn save_entries(entries: &[DocumentEntry], app: &mut App) {
                 failures.push(save_failure_message(&path, &error));
             }
         }
-        task_app.update(|status_app| {
-            let message = if failures.is_empty() { SAVED_MESSAGE.to_owned() } else { failures.join("; ") };
-            StatusMessage::set(status_app, message);
-        });
+        let outcome = if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) };
+        let message = outcome.clone().map_or_else(|failure| failure, |()| SAVED_MESSAGE.to_owned());
+        task_app.update(|status_app| StatusMessage::set(status_app, message));
+        outcome
     })
-    .detach();
 }
 
 /// Returns the status bar message saying that the document at `path` could not be saved, and why: `error`.

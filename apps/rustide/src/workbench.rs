@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
 use rustide_automation::{listen_for_automation, start_automation};
+use rustide_build::{BuildOptions, register_build};
 use rustide_csharp::register_csharp;
 use rustide_editor_view::register_text_editor;
 use rustide_git::{GitService, GitServiceOptions};
@@ -41,7 +42,8 @@ pub struct Workbench {
 
 impl Workbench {
     /// Sets up the services in `app`, registers every built-in command, state and feature, and binds the commands'
-    /// shortcuts. The language host is started with `host_options`, and the solution's Git repository read as `git_options` say, when a solution is opened.
+    /// shortcuts. The language host and the process of each build are started with `host_options`, and the solution's Git repository is read as `git_options`
+    /// say.
     ///
     /// # Errors
     ///
@@ -51,7 +53,7 @@ impl Workbench {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
         LanguageHost::set(app, LanguageHostClient::start(host_options.clone()));
-        let solution = app.new(|_| SolutionService::new(host_options));
+        let solution = app.new(|_| SolutionService::new(host_options.clone()));
         let documents = app.new(|_| DocumentWell::new());
         register_shell_commands(app, &solution, &documents)?;
         register_shell_states(app, &solution).map_err(|id| anyhow::anyhow!("the state {id} is registered twice"))?;
@@ -62,6 +64,7 @@ impl Workbench {
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         register_text_editor(app)?;
         register_csharp(app)?;
+        register_build(app, &solution, &documents, BuildOptions::new(host_options))?;
         let git = GitService::create(git_options, &solution, &documents, app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");

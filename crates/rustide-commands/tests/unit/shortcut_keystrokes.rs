@@ -27,6 +27,7 @@ fn shortcut_keystrokes_when_text_is_a_shortcut_should_return_its_keystrokes() {
         ("Alt+PgDn", "alt-pagedown"),
         ("Ctrl+Shift+Bkspce", "ctrl-shift-backspace"),
         ("Ctrl+Ins", "ctrl-insert"),
+        ("Ctrl+Break", if cfg!(windows) { "ctrl-\u{3}" } else { "ctrl-break" }),
         ("Ctrl+M, Ctrl+M", "ctrl-m ctrl-m"),
     ];
 
