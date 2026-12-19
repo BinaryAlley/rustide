@@ -4,17 +4,19 @@ use std::{
     collections::{HashMap, hash_map::Entry},
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     vec,
 };
 
-use rustide_platform::{is_hidden_folder, is_on_another_computer, normalize_lexically};
+use rustide_platform::{is_hidden_folder, is_on_another_computer, is_same_path, normalize_lexically};
 use rustide_text::TextSnapshot;
 use rustide_workspace::{NodeId, SolutionTree};
 
 use crate::{
     file_to_search::{FileToSearch, ON_ANOTHER_COMPUTER, TextSource},
-    folder_walk::{FolderWalk, is_left_out},
+    file_type_filter::FileTypeFilter,
+    file_types::FileTypes,
+    folder_walk::FolderWalk,
     path_key::PathKey,
     search_access::{FOLDER_REFUSAL, SearchAccess},
 };
@@ -24,6 +26,8 @@ use crate::{
 pub(crate) struct FilesToSearch {
     /// The files of the place to look in.
     pub(crate) listing: FileListing,
+    /// Which of them are searched (FINDFILES-070).
+    pub(crate) file_types: FileTypes,
     /// The folder of the open solution.
     pub(crate) solution_folder: Option<PathBuf>,
     /// Every open document with its text, or `None` for one that has none, such as while it loads.
@@ -34,7 +38,14 @@ pub(crate) struct FilesToSearch {
 #[derive(Debug, Clone)]
 pub(crate) enum FileListing {
     /// Below a node of the solution.
-    Tree(Arc<SolutionTree>, NodeId),
+    Tree {
+        /// The solution.
+        tree: Arc<SolutionTree>,
+        /// The node.
+        node_id: NodeId,
+        /// Whether the open documents that belong to no project come too (FINDFILES-071).
+        has_miscellaneous_files: bool,
+    },
     /// In a folder and below it.
     Folder(PathBuf),
     /// They are these.
@@ -69,21 +80,34 @@ impl FilesToSearch {
     pub(crate) fn check(&self, access: &SearchAccess) -> Result<(), String> {
         match &self.listing {
             FileListing::Folder(folder) => access.follow(folder).map(drop).map_err(|_| FOLDER_REFUSAL.to_owned()),
-            FileListing::Tree(..) | FileListing::Files(_) => Ok(()),
+            FileListing::Tree { .. } | FileListing::Files(_) => Ok(()),
         }
     }
 
-    /// Finds the files and puts them in order. Call it off the user interface thread.
-    pub(crate) fn into_ordered(self) -> OrderedFiles {
-        let Self { listing, solution_folder, documents } = self;
+    /// Finds the files and puts them in order. Call it off the user interface thread. Once `is_stopped` is set it looks into no more folders, because it can
+    /// take long until a file comes that the file types let through.
+    pub(crate) fn into_ordered(self, is_stopped: &Arc<AtomicBool>) -> OrderedFiles {
+        let Self { listing, file_types, solution_folder, documents } = self;
+        let folder_key = |folder: &Path| PathKey::new(&normalize_lexically(folder));
         let files = match listing {
-            FileListing::Tree(tree, node_id) => {
-                let files = FileFilter::new(solution_folder.as_deref());
-                FileSequence::Known(files.in_order(tree.files_below(node_id)).into_iter())
+            FileListing::Tree { tree, node_id, has_miscellaneous_files } => {
+                let own_folder = tree.node(node_id).and_then(|node| node.path()).and_then(|path| path.parent());
+                let types = FileTypeFilter::new(&file_types, own_folder.map(folder_key));
+                let mut files = SolutionFileFilter::new(solution_folder.as_deref()).files(tree.files_below(node_id));
+                if has_miscellaneous_files {
+                    let belongs_to_no_project = |path: &&Path| !belongs_to(&tree, path);
+                    let open_paths = documents.iter().map(|(path, _)| path.as_path());
+                    files.extend(open_paths.filter(belongs_to_no_project).map(|path| FileToSearch::new(path, TextSource::Disk)));
+                }
+                FileSequence::Known(in_order(files, &types).into_iter())
             }
-            FileListing::Folder(folder) => FileSequence::Walk(FolderWalk::new(folder)),
+            FileListing::Folder(folder) => {
+                let types = FileTypeFilter::new(&file_types, Some(folder_key(&folder)));
+                FileSequence::Walk(FolderWalk::new(folder, types, Arc::clone(is_stopped)))
+            }
             FileListing::Files(files) => {
-                FileSequence::Known(in_order(files.iter().map(|path| FileToSearch::new(path, TextSource::Disk)).collect()).into_iter())
+                let types = FileTypeFilter::new(&file_types, solution_folder.as_deref().map(folder_key));
+                FileSequence::Known(in_order(files.iter().map(|path| FileToSearch::new(path, TextSource::Disk)).collect(), &types).into_iter())
             }
         };
         let documents = documents.into_iter().map(|(path, text)| (PathKey::new(&normalize_lexically(&path)), (path, text))).collect();
@@ -110,40 +134,39 @@ impl Iterator for OrderedFiles {
     }
 }
 
-/// Leaves out the files of a solution that the default file types and hidden folders exclude (FINDFILES-012, FINDFILES-018).
-struct FileFilter<'folder> {
+/// Leaves out the files of a solution that lie in hidden folders (FINDFILES-012).
+struct SolutionFileFilter<'folder> {
     /// The folder of the solution and its key. Only folders below it count.
     base: Option<(&'folder Path, PathKey)>,
     /// Which folders are hidden, as far as that was looked up.
     hidden_folders: HashMap<PathBuf, bool>,
 }
 
-impl<'folder> FileFilter<'folder> {
+impl<'folder> SolutionFileFilter<'folder> {
     /// Creates the filter for the solution in `solution_folder`.
     fn new(solution_folder: Option<&'folder Path>) -> Self {
         Self { base: solution_folder.map(|folder| (folder, PathKey::new(&normalize_lexically(folder)))), hidden_folders: HashMap::new() }
     }
 
-    /// Returns those of `paths` that are not left out, in order and each once.
-    fn in_order<'path>(mut self, paths: impl Iterator<Item = &'path Path>) -> Vec<FileToSearch> {
+    /// Returns those of `paths` that are not left out. One on another computer stays and counts as unread (FINDFILES-018).
+    fn files<'path>(mut self, paths: impl Iterator<Item = &'path Path>) -> Vec<FileToSearch> {
         let mut files: Vec<FileToSearch> = Vec::new();
         for path in paths {
             let mut file = FileToSearch::new(path, TextSource::Disk);
             if self.base.as_ref().is_some_and(|(folder, _)| is_on_another_computer(&file.path, folder)) {
                 file.source = TextSource::Closed(ON_ANOTHER_COMPUTER.to_owned());
-            } else if self.is_excluded(&file) {
+            } else if self.is_in_hidden_folder(&file) {
                 continue;
             }
             files.push(file);
         }
-        in_order(files)
+        files
     }
 
-    /// Returns whether a folder between the solution's and `file` is left out.
-    fn is_excluded(&mut self, file: &FileToSearch) -> bool {
-        let Some(folder_names) = self.base.as_ref().and_then(|(_, base)| file.key.folders_below(base)) else { return false };
-        let folder_count = folder_names.len();
-        folder_names.into_iter().any(is_left_out) || file.path.ancestors().skip(1).take(folder_count).any(|folder| self.is_hidden(folder))
+    /// Returns whether a folder between the solution's and `file` is hidden.
+    fn is_in_hidden_folder(&mut self, file: &FileToSearch) -> bool {
+        let Some(folder_count) = self.base.as_ref().and_then(|(_, base)| file.key.folders_below(base)).map(|names| names.len()) else { return false };
+        file.path.ancestors().skip(1).take(folder_count).any(|folder| self.is_hidden(folder))
     }
 
     /// Returns whether `folder` is hidden. A link counts as it is, without a look at what it leads to.
@@ -155,8 +178,15 @@ impl<'folder> FileFilter<'folder> {
     }
 }
 
-/// Returns `files` in the order of their paths, each once.
-fn in_order(mut files: Vec<FileToSearch>) -> Vec<FileToSearch> {
+/// Returns whether the file at `path` is one of the solution `tree`: the solution file, a project file, or one that a project or a solution folder holds.
+fn belongs_to(tree: &SolutionTree, path: &Path) -> bool {
+    let is_solution_file = tree.node(tree.root()).and_then(|node| node.path()).is_some_and(|solution_path| is_same_path(solution_path, path));
+    is_solution_file || tree.project_of(path).is_some() || tree.contains_file(tree.root(), path)
+}
+
+/// Returns those of `files` that `types` let through, in the order of their paths, each once.
+fn in_order(mut files: Vec<FileToSearch>, types: &FileTypeFilter) -> Vec<FileToSearch> {
+    files.retain(|file| types.is_searched(&file.key));
     files.sort_by(|one, other| one.key.cmp(&other.key));
     files.dedup_by(|one, other| one.key == other.key);
     files

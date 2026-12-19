@@ -40,6 +40,27 @@ impl PathKey {
         Some(names)
     }
 
+    /// Returns the name of the file, in small letters.
+    pub(crate) fn name(&self) -> &str {
+        self.folded.trim_end_matches(END_OF_NAME).rsplit(END_OF_NAME).next().unwrap_or_default()
+    }
+
+    /// Returns the whole path in small letters, with `separator` between the names and before the first one when there is no drive.
+    pub(crate) fn whole_path(&self, separator: char) -> String {
+        let mut text = String::new();
+        for (index, name) in self.folded.split_terminator(END_OF_NAME).enumerate() {
+            // The root has a separator as its name.
+            if matches!(name, "/" | "\\") {
+                continue;
+            }
+            if index > 0 {
+                text.push(separator);
+            }
+            text.push_str(name);
+        }
+        text
+    }
+
     /// Returns how many names the path has before that of the file: those of the folders, the root, and the drive where there is one.
     pub(crate) fn folder_count(&self) -> usize {
         self.folded.matches(END_OF_NAME).count().saturating_sub(1)

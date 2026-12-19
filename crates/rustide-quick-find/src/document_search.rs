@@ -15,8 +15,8 @@ use rustide_editor::TextMarks;
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, Setting, SettingsRegistry, SharedSearch, StatusMessage, TextMarkKind, TextSurfaceFocus,
-    TextSurfaceHandle, drop_in_background,
+    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, SettingsRegistry, SharedSearch, TextMarkKind, TextSurfaceFocus, TextSurfaceHandle,
+    drop_in_background,
 };
 
 use crate::{
@@ -26,7 +26,6 @@ use crate::{
     last_step::{LastStep, LastStepStatus},
     match_search::{MatchInStep, MatchSearch, SearchStopped},
     open_box::OpenBox,
-    quick_find_settings::{SHOW_INFORMATIONAL_MESSAGES, SHOW_WARNING_MESSAGES},
     running_search::RunningSearch,
     search_step::{SearchStep, StepDirection, StepGoal, StepStart},
 };
@@ -511,14 +510,16 @@ impl DocumentSearch {
                 }
                 self.seen = self.text_now(context);
                 self.mark_selected_match(context);
-                if found.has_begun_again {
+                if found.has_begun_again && step.is_of_the_user() {
                     let end = if direction == StepDirection::Next { "start" } else { "end" };
-                    tell(step, &SHOW_INFORMATIONAL_MESSAGES, format!("The search began again at the {end} of the document."), context);
+                    SharedSearch::inform(context, format!("The search began again at the {end} of the document."));
                 }
                 LastStepStatus::Found
             }
             Err(message) => {
-                tell(step, &SHOW_WARNING_MESSAGES, message.clone(), context);
+                if step.is_of_the_user() {
+                    SharedSearch::warn(context, message.clone());
+                }
                 LastStepStatus::NotFound(message)
             }
         };
@@ -557,13 +558,6 @@ impl DocumentSearch {
     /// Returns the version of the text and what is selected, or `None` while there is no text.
     fn text_now(&self, app: &App) -> Option<SeenText> {
         Some(SeenText { version: self.surface.text_snapshot(app)?.version(), selected: self.surface.selected_range(app)? })
-    }
-}
-
-/// Says `message` in the status bar when `step` is one of the user and `setting` is on (QUICKFIND-040).
-fn tell(step: &SearchStep, setting: &Setting<bool>, message: String, app: &mut App) {
-    if step.is_of_the_user() && SettingsRegistry::get(app, setting) {
-        StatusMessage::set(app, message);
     }
 }
 

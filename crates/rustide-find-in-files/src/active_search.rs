@@ -18,6 +18,8 @@ pub(crate) struct ActiveSearch {
     pub(crate) new_text: Option<NewText>,
     /// Where it looks.
     pub(crate) place: SearchPlace,
+    /// Whether the user started it, and no agent.
+    pub(crate) is_of_the_user: bool,
 }
 
 /// How far a search is.
@@ -71,6 +73,8 @@ impl ActiveSearch {
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,
             "lookIn": self.choices.look_in.name(),
+            "fileTypes": self.choices.file_types.text(),
+            "includeMiscellaneousFiles": self.choices.should_include_miscellaneous_files,
         });
         if let (Some(fields), Some(new_text)) = (state.as_object_mut(), &self.new_text) {
             fields.insert("newText".to_owned(), json!(new_text.text));

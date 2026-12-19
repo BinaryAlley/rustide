@@ -13,11 +13,13 @@ use rustide_workspace::{NodeId, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
+    file_types::FileTypes,
     files_to_search::{FileListing, FilesToSearch},
     find_step::StepStart,
     look_in::LookIn,
     path_key::PathKey,
     search_access::{FOLDER_REFUSAL, SearchAccess},
+    search_choices::SearchChoices,
     search_place::SearchPlace,
 };
 
@@ -76,30 +78,33 @@ impl PlacesToLookIn {
         }
     }
 
-    /// Returns what a search in `place` that starts now looks at.
+    /// Returns what a search in `place` that starts now looks at, with the file types and the miscellaneous files as `choices` say.
     ///
     /// # Errors
     ///
     /// Returns why the place is not there any more.
-    pub(crate) fn files_in(&self, place: &SearchPlace, app: &App) -> Result<FilesToSearch, String> {
+    pub(crate) fn files_in(&self, place: &SearchPlace, choices: &SearchChoices, app: &App) -> Result<FilesToSearch, String> {
         let well = self.documents.read(app);
         let listing = match place {
             SearchPlace::Solution => {
                 let tree = self.tree(app)?;
-                let root = tree.root();
-                FileListing::Tree(tree, root)
+                let node_id = tree.root();
+                FileListing::Tree { tree, node_id, has_miscellaneous_files: choices.should_include_miscellaneous_files }
             }
             SearchPlace::Project(key) => {
                 let tree = self.tree(app)?;
                 let project: Option<NodeId> = tree.find(key);
-                FileListing::Tree(tree, project.ok_or_else(|| "The project that was searched is not in the solution any more.".to_owned())?)
+                let node_id = project.ok_or_else(|| "The project that was searched is not in the solution any more.".to_owned())?;
+                FileListing::Tree { tree, node_id, has_miscellaneous_files: false }
             }
             SearchPlace::Folder(folder) => FileListing::Folder(folder.clone()),
             SearchPlace::OpenDocuments => FileListing::Files(well.documents().into_iter().map(|entry| entry.path().to_path_buf()).collect()),
             SearchPlace::Document(path) => FileListing::Files(vec![path.clone()]),
         };
         let documents = well.documents().into_iter().map(|entry| (entry.path().to_path_buf(), entry.text_snapshot(app))).collect();
-        Ok(FilesToSearch { listing, solution_folder: self.solution_folder(app), documents })
+        // Whoever searches the document in front of them means it, whatever its type is.
+        let file_types = if matches!(place, SearchPlace::Document(_)) { FileTypes::ALL_FILES } else { choices.file_types.clone() };
+        Ok(FilesToSearch { listing, file_types, solution_folder: self.solution_folder(app), documents })
     }
 
     /// Returns what a search in `place` may read for whoever starts it right now.

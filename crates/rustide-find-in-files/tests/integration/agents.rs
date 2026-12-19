@@ -209,3 +209,28 @@ fn find_all_when_two_agents_have_different_folders_should_search_for_each_only_i
     }
     assert_eq!(found_files(&found).len(), names.len());
 }
+
+/// Covers FINDFILES-064, FINDFILES-070 and FINDFILES-071: an agent's file types hold for its search alone, and what it leaves out is as the user chose. An
+/// open document outside its folder is not read for it, although the user's search finds it.
+#[test]
+fn find_all_when_an_agent_gives_file_types_should_keep_those_of_the_user() {
+    // Arrange
+    let files = shop();
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.open(&files.path("Outside/Loose.txt"));
+    let for_the_user = shell.find("Total", &[("fileTypes", "*.txt"), ("includeMiscellaneousFiles", "true")]);
+    let choices = shell.state(SEARCH);
+
+    for (file_types, expected) in [(Some("*.md"), &["readme.md"][..]), (None, &["Open.txt"])] {
+        // Act
+        let arguments: Vec<(&str, &str)> = [("text", "Total")].into_iter().chain(file_types.map(|types| ("fileTypes", types))).collect();
+        run_as_agent(&shell, FIND_ALL, &arguments);
+
+        // Assert
+        let results = shell.results();
+        assert_eq!(found_files(&results), expected, "{file_types:?}: {results}");
+        assert_eq!(value_at(&results, "/counts/unreadFiles"), u64::from(file_types.is_none()), "{file_types:?}");
+        assert_eq!(shell.state(SEARCH), choices, "{file_types:?}");
+    }
+    assert_eq!(found_files(&for_the_user), ["Loose.txt", "Open.txt"]);
+}

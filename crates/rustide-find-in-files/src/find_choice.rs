@@ -1,8 +1,8 @@
 //! The [`FindChoice`] type.
 
-use rustide_text_search::{SearchOption, TextQuery};
+use rustide_text_search::SearchOption;
 
-use crate::{find_page::FindPage, new_text::NewText};
+use crate::{find_page::FindPage, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
 
 /// What the window and the results call the choice whether the new text takes over capitals.
 pub(crate) const PRESERVE_CASE_LABEL: &str = "Preserve case";
@@ -92,13 +92,13 @@ impl FindChoice {
         page == FindPage::Replace || !matches!(self, Self::NewText | Self::PreserveCase)
     }
 
-    /// Returns whether the check box of the choice is on while `query` is what is looked for and `new_text` is what takes its place. One that does nothing yet
-    /// shows its default (FINDFILES-003).
-    pub(crate) const fn is_on(self, query: &TextQuery, new_text: &NewText) -> bool {
+    /// Returns whether the check box of the choice is on while `choices` say what is looked for and `new_text` is what takes its place. One that does nothing
+    /// yet shows its default (FINDFILES-003).
+    pub(crate) const fn is_on(self, choices: &SearchChoices, new_text: &NewText) -> bool {
         match self {
-            Self::Option(option) => query.is_on(option),
+            Self::Option(option) => choices.query.is_on(option),
             Self::PreserveCase => new_text.should_preserve_case,
-            Self::IncludeMiscellaneousFiles => true,
+            Self::IncludeMiscellaneousFiles => choices.should_include_miscellaneous_files,
             Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::IncludeExternalItems | Self::FileTypes | Self::AppendResults => false,
         }
     }
@@ -106,8 +106,20 @@ impl FindChoice {
     /// Returns whether the choice does something yet (AGENTS.md rule 30).
     pub(crate) const fn is_implemented(self) -> bool {
         match self {
-            Self::Page | Self::Text | Self::NewText | Self::Option(_) | Self::PreserveCase | Self::LookIn => true,
-            Self::IncludeExternalItems | Self::IncludeMiscellaneousFiles | Self::FileTypes | Self::AppendResults => false,
+            Self::Page
+            | Self::Text
+            | Self::NewText
+            | Self::Option(_)
+            | Self::PreserveCase
+            | Self::LookIn
+            | Self::IncludeMiscellaneousFiles
+            | Self::FileTypes => true,
+            Self::IncludeExternalItems | Self::AppendResults => false,
         }
+    }
+
+    /// Returns whether the choice counts while the search looks in `look_in`: miscellaneous files come only with the whole solution (FINDFILES-071).
+    pub(crate) fn is_enabled(self, look_in: LookIn) -> bool {
+        self != Self::IncludeMiscellaneousFiles || look_in == LookIn::EntireSolution
     }
 }

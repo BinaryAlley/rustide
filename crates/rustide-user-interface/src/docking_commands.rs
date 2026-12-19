@@ -1,7 +1,7 @@
 //! The docking commands (DOCK-002, DOCK-004, DOCK-021 to DOCK-036), the `shell.docking` state, and registering a
 //! tool window, which gives it a command that shows it (MENUBAR-026).
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
@@ -9,6 +9,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, Setting,
     SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, dock_node::FLOATING_ORIGIN, save_service::SaveService,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -133,6 +134,7 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
         });
         handler
     };
+    slide_in_without_focus(app, docking);
     let float_docking = docking.clone();
     let float: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&float_docking, arguments, handler_app)?;
@@ -299,6 +301,20 @@ pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace
         is_closed_at_first: false,
         preparation: None,
     }
+}
+
+/// Makes a tool window of `docking` that is slid out over its edge slide in when the user goes on elsewhere than in a tool window, such as in a document
+/// (DOCK-033). One that came out by itself while the user worked elsewhere has not lost the focus by that, so it stays.
+fn slide_in_without_focus(app: &mut App, docking: &Entity<DockingService>) {
+    let (docking, last_in_use) = (docking.clone(), Cell::new(None));
+    app.observe_global::<ToolWindowInUse>(move |observer_app| {
+        let in_use = ToolWindowInUse::current(observer_app);
+        let left = last_in_use.replace(in_use);
+        if in_use.is_none() && left.is_some() && docking.read(observer_app).slid_out() == left {
+            docking.update(observer_app, DockingService::slide_in);
+        }
+    })
+    .detach();
 }
 
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left

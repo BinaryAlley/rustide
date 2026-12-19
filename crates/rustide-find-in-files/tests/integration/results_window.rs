@@ -202,7 +202,7 @@ fn window_when_a_search_has_ended_should_repeat_it_and_show_the_numbers() {
 
         // Assert
         assert_eq!(windows.results_window("description"), expected);
-        assert_eq!(windows.results_window("summary"), "Matching lines: 3  Matching files: 2  Files searched: 2", "{expected}");
+        assert_eq!(windows.results_window("summary"), "Matching lines: 3  Matching files: 2  Total files searched: 2", "{expected}");
     }
 }
 
@@ -229,7 +229,7 @@ fn last_line_when_a_search_runs_should_begin_with_searching_and_count_on() {
         assert!(line.as_str().is_some_and(|text| text.starts_with("Searching...") && text.contains(&format!("Matching lines: {count} "))), "{line}");
     }
     windows.shell.settle();
-    assert_eq!(windows.results_window("summary"), "Matching lines: 400  Matching files: 200  Files searched: 200");
+    assert_eq!(windows.results_window("summary"), "Matching lines: 400  Matching files: 200  Total files searched: 200");
 }
 
 /// Covers FINDFILES-031: a search without matches shows an empty list and zeros.
@@ -244,7 +244,7 @@ fn window_when_nothing_was_found_should_show_no_rows_and_zeros() {
     // Assert
     windows.main.run_until_parked();
     assert_eq!(windows.rows(), Vec::<Value>::new());
-    assert_eq!(windows.results_window("summary"), "Matching lines: 0  Matching files: 0  Files searched: 2");
+    assert_eq!(windows.results_window("summary"), "Matching lines: 0  Matching files: 0  Total files searched: 2");
     assert!(windows.main.debug_bounds(row_selector(0)).is_none());
 }
 
@@ -385,21 +385,24 @@ fn ctrl_break_when_a_build_runs_too_should_stop_what_the_user_works_in() {
         let mut windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
         let mut main = windows.main.clone();
         windows.shell.open(&files.path("Shop/App/File000.txt"));
-        windows.shell.find("Total", &[]);
-        main.run_until_parked();
-        match focus {
-            "the results" => click(&mut main, windows.result_row(1)),
-            "Find and Replace" => {
-                windows.open_find_window();
-                windows.shell.run(DOCK.as_str(), &[("toolWindow", FIND_WINDOW.as_str())]);
-                main.run_until_parked();
-                click(&mut main, TEXT_BOX);
-            }
-            _ => assert!(windows.is_document_focused(), "the document has the focus"),
+        if focus == "Find and Replace" {
+            windows.open_find_window();
+            windows.shell.run(DOCK.as_str(), &[("toolWindow", FIND_WINDOW.as_str())]);
+            main.run_until_parked();
         }
         windows.shell.context.update(StandInBuild::start);
         windows.shell.start_finding("Total", &[]);
         windows.shell.run_until_something_is_found();
+        // The search has taken the focus into the results, and the user may go elsewhere while it runs.
+        match focus {
+            "the results" => {}
+            "Find and Replace" => click_at_once(&mut main, TEXT_BOX),
+            _ => {
+                let documents = windows.shell.documents.clone();
+                let handle = main.update(|_, app| documents.read(app).active().map(|entry| entry.focus_handle().clone())).expect("a document is open");
+                main.update(|window, app| window.focus(&handle, app));
+            }
+        }
 
         // Act
         main.simulate_keystrokes(break_keys);

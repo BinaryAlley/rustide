@@ -8,7 +8,7 @@ use rustide_editor::place_at_hand;
 use rustide_text::ByteOffset;
 use rustide_text_search::{MAXIMUM_TEXT_LENGTH, SearchOption, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, SettingsRegistry, SharedSearch, StartingCommandHandler,
+    CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, SharedSearch, StartingCommandHandler,
 };
 
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
     box_place::{BoxPlace, FIND_ALL_IN_FILES},
     document_search::DocumentSearch,
     quick_find::QuickFind,
-    quick_find_settings::{FILL_FROM_EDITOR, keep_box_width},
+    quick_find_settings::keep_box_width,
     search_step::{StepDirection, StepGoal, StepStart},
 };
 
@@ -166,7 +166,7 @@ fn open_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String>
     if !is_user && search.read(app).box_query().is_some() {
         return Ok(());
     }
-    let at_caret = if is_user && SettingsRegistry::get(app, &FILL_FROM_EDITOR) { text_at_caret(&entry, app) } else { None };
+    let at_caret = if is_user && SharedSearch::fills_from_editor(app) { text_at_caret(&entry, app) } else { None };
     let last = SharedSearch::last_query(app);
     let (query, start) = match at_caret {
         Some((text, (start, _))) => (TextQuery { text, ..last }, Some(start)),

@@ -181,7 +181,8 @@ fn replace_next_when_the_active_document_is_not_searched_should_leave_it_alone()
     let selected = shell.selected_text();
 
     // Act
-    let outcome = replace_next(&shell, ("Total", "Sum"), &[]);
+    // An open document that belongs to no project is searched too unless one says otherwise (FINDFILES-071).
+    let outcome = replace_next(&shell, ("Total", "Sum"), &[("includeMiscellaneousFiles", "false")]);
 
     // Assert
     assert!(has_run(&outcome), "{outcome:?}");

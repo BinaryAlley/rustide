@@ -132,7 +132,7 @@ impl FindStep {
             let ready_pattern = pattern.compile()?;
             access.prepare();
             files.check(&access)?;
-            let ordered: Vec<FileToSearch> = files.into_ordered().collect();
+            let ordered: Vec<FileToSearch> = files.into_ordered(&stopping).collect();
             let looks = looks(&ordered, direction, start);
             let shared = Arc::new(SharedStep {
                 is_stopped: stopping,

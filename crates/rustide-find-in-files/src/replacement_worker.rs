@@ -282,7 +282,7 @@ pub(crate) async fn replace_in_closed_files(
     let replacement = work.new_text.for_pattern(&pattern);
     work.access.prepare();
     files.check(&work.access)?;
-    let ordered_files = Arc::new(Mutex::new(files.into_ordered().enumerate()));
+    let ordered_files = Arc::new(Mutex::new(files.into_ordered(&work.shared.is_stopped).enumerate()));
     let workers: Vec<Task<()>> = (0..worker_count(&executor))
         .map(|_| {
             let worker = ReplacementWorker {

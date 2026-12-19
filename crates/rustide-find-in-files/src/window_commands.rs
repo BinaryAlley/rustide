@@ -43,13 +43,13 @@ const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the windo
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "choice",
-        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase or lookIn.",
+        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase, lookIn, includeMiscellaneousFiles or fileTypes.",
         kind: ParameterKind::Text,
         is_required: true,
     },
     CommandParameter {
         name: "value",
-        description: "What it becomes: find or replace for page, any text for text and newText, true or false for the options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document.",
+        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document.",
         kind: ParameterKind::Text,
         is_required: true,
     },

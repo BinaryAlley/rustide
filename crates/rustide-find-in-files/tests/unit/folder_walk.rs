@@ -1,10 +1,24 @@
 //! Unit tests for [`FolderWalk`].
 
-use std::fs;
+use std::{
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
+use rustide_platform::normalize_lexically;
 use tempfile::TempDir;
 
-use crate::{file_to_search::TextSource, folder_walk::FolderWalk};
+use crate::{file_to_search::TextSource, file_type_filter::FileTypeFilter, file_types::FileTypes, folder_walk::FolderWalk, path_key::PathKey};
+
+/// Returns the walk through `folder` to the files of the default types.
+fn walk(folder: &Path) -> FolderWalk {
+    let types = FileTypeFilter::new(&FileTypes::DEFAULT, Some(PathKey::new(&normalize_lexically(folder))));
+    FolderWalk::new(folder.to_path_buf(), types, Arc::default())
+}
 
 /// Covers FINDFILES-018 and FINDFILES-041: folders are gone through in the order of the paths, and without those that are left out.
 #[test]
@@ -18,9 +32,8 @@ fn next_when_folders_and_files_mix_should_give_the_files_in_the_order_of_their_p
     }
 
     // Act
-    let walked: Vec<String> = FolderWalk::new(root.path().to_path_buf())
-        .map(|file| file.path.strip_prefix(root.path()).map_or_default(|path| path.display().to_string().replace('\\', "/")))
-        .collect();
+    let walked: Vec<String> =
+        walk(root.path()).map(|file| file.path.strip_prefix(root.path()).map_or_default(|path| path.display().to_string().replace('\\', "/"))).collect();
 
     // Assert
     assert_eq!(walked, [".gitignore", "a/z.txt", "a b/y.txt", "A.txt", "b.txt", "c/d/e.txt"]);
@@ -34,10 +47,30 @@ fn next_when_the_folder_cannot_be_read_should_give_it_as_unread() {
     let gone = root.path().join("gone");
 
     // Act
-    let walked: Vec<_> = FolderWalk::new(gone.clone()).collect();
+    let walked: Vec<_> = walk(&gone).collect();
 
     // Assert
     assert_eq!(walked.len(), 1);
     assert_eq!(walked[0].path, gone);
     assert!(matches!(&walked[0].source, TextSource::Closed(reason) if !reason.is_empty()));
+}
+
+/// Covers FINDFILES-021 and FINDFILES-070: a walk to files that no folder has ends when nobody needs them any more.
+#[test]
+fn next_when_it_is_stopped_should_look_into_no_more_folders() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    fs::write(root.path().join("a.txt"), "").expect("the file can be written");
+    let is_stopped = Arc::new(AtomicBool::new(false));
+    let types = || FileTypeFilter::new(&FileTypes::ALL_FILES, None);
+    let mut running = FolderWalk::new(root.path().to_path_buf(), types(), Arc::clone(&is_stopped));
+    let found = running.next().is_some();
+
+    // Act
+    is_stopped.store(true, Ordering::Relaxed);
+    let mut stopped = FolderWalk::new(root.path().to_path_buf(), types(), Arc::clone(&is_stopped));
+
+    // Assert
+    assert!(found);
+    assert!(stopped.next().is_none());
 }

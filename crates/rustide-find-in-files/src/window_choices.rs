@@ -6,7 +6,9 @@ use rustide_editor::text_at_hand;
 use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 use rustide_user_interface::{CommandDispatcher, SharedSearch};
 
-use crate::{FindInFiles, find_choice::FindChoice, find_page::FindPage, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
+use crate::{
+    FindInFiles, file_types::FileTypes, find_choice::FindChoice, find_page::FindPage, look_in::LookIn, new_text::NewText, search_choices::SearchChoices,
+};
 
 impl FindInFiles {
     /// Returns what the window shows: the user's last choices, with the text typed since the last search if there is one.
@@ -14,6 +16,9 @@ impl FindInFiles {
         let mut choices = SearchChoices::chosen_last(app);
         if let Some(typed) = &self.typed_text {
             choices.query.text.clone_from(typed);
+        }
+        if let Some(typed) = &self.typed_file_types {
+            choices.file_types.clone_from(typed);
         }
         choices
     }
@@ -52,7 +57,19 @@ impl FindInFiles {
             FindChoice::Option(option) => SharedSearch::keep_option(app, option, parse_flag(choice, value)?),
             FindChoice::PreserveCase => NewText::keep_preserve_case(app, parse_flag(choice, value)?),
             FindChoice::LookIn => SearchChoices::keep_look_in(app, LookIn::from_argument(value)?),
-            FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles | FindChoice::FileTypes | FindChoice::AppendResults => {
+            FindChoice::IncludeMiscellaneousFiles => SearchChoices::keep_include_miscellaneous_files(app, parse_flag(choice, value)?),
+            FindChoice::FileTypes => {
+                let file_types = FileTypes::new(value);
+                let is_usable = file_types.check().is_ok();
+                if is_usable {
+                    file_types.keep_choice(app);
+                }
+                service.update(app, |this, context| {
+                    this.typed_file_types = (!is_usable).then_some(file_types);
+                    context.notify();
+                });
+            }
+            FindChoice::IncludeExternalItems | FindChoice::AppendResults => {
                 return Err(format!("\"{}\" is not implemented yet.", choice.label()));
             }
         }
@@ -60,9 +77,14 @@ impl FindInFiles {
     }
 
     /// Puts the text into the window that the user most likely looks for: the one selected in the active document, or the word at its caret, or else the last
-    /// one (FINDFILES-005). When an agent opens the window, the text stays as the user has it (FINDFILES-064).
+    /// one (FINDFILES-005), which it also is when the user does not want it from the editor (FINDFILES-077). When an agent opens the window, the text stays as
+    /// the user has it (FINDFILES-064).
     pub(crate) fn begin_with_text_at_hand(&mut self, context: &mut Context<'_, Self>) {
         if matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
+            return;
+        }
+        if !SharedSearch::fills_from_editor(context) {
+            self.show_text(None, context);
             return;
         }
         let documents = self.places.documents().read(context);
@@ -84,6 +106,7 @@ impl FindInFiles {
         }
         let search = self.search.as_ref().ok_or_else(|| "There is no search to modify.".to_owned())?;
         search.choices.keep_all_but_text(context);
+        self.typed_file_types = None;
         let text = search.choices.query.text.clone();
         self.show_text(Some(text), context);
         Ok(())

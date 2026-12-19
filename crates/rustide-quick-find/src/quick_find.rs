@@ -17,7 +17,7 @@ use crate::{
     document_search::DocumentSearch,
     find_commands::register_find_commands,
     last_step::LastStep,
-    quick_find_settings::{FILL_FROM_EDITOR, SHOW_INFORMATIONAL_MESSAGES, SHOW_WARNING_MESSAGES, box_width, register_settings},
+    quick_find_settings::{box_width, register_settings},
 };
 
 /// The state of the boxes (QUICKFIND-042).
@@ -156,9 +156,9 @@ pub fn register_quick_find_options(app: &mut App) -> Result<(), RegistrationErro
         search_words: &["Quick Find"],
     };
     let contents = [
-        OptionsSetting::check_box(&SHOW_INFORMATIONAL_MESSAGES, "Display informational messages").harmless_for_agents(),
-        OptionsSetting::check_box(&SHOW_WARNING_MESSAGES, "Display warning messages").harmless_for_agents(),
-        OptionsSetting::check_box(&FILL_FROM_EDITOR, "Automatically populate Find What with text from the editor").harmless_for_agents(),
+        OptionsSetting::check_box(&SharedSearch::SHOW_INFORMATIONAL_MESSAGES, "Display informational messages").harmless_for_agents(),
+        OptionsSetting::check_box(&SharedSearch::SHOW_WARNING_MESSAGES, "Display warning messages").harmless_for_agents(),
+        OptionsSetting::check_box(&SharedSearch::FILL_FROM_EDITOR, "Automatically populate Find What with text from the editor").harmless_for_agents(),
         OptionsSetting::planned("Automatically limit search to selection"),
         OptionsSetting::planned("Use editor background in the Find All References tool window"),
         OptionsSetting::planned("Keep search results by default"),

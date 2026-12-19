@@ -1,9 +1,9 @@
 //! Integration tests for [`SharedSearch`]: what one feature searched for is there for the next (FINDFILES-007, QUICKFIND-005).
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 use rustide_commands::CommandArguments;
 use rustide_text_search::{SearchOption, TextQuery};
-use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch};
+use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch, StatusMessage};
 
 /// Covers QUICKFIND-005 and AGENTS.md rule 60: every feature that searches registers the settings, whichever of them are there.
 #[test]
@@ -17,7 +17,15 @@ fn register_when_several_features_call_it_should_register_the_settings_once() {
     // Assert
     let names: Vec<&str> = context.read(SettingsRegistry::settings).into_iter().map(|(name, _)| name).collect();
     assert_eq!(results, [Ok(()), Ok(())]);
-    let expected = ["find-in-files.earlier-texts", "find-in-files.match-case", "find-in-files.match-whole-word", "find-in-files.use-regular-expressions"];
+    let expected = [
+        "find-in-files.earlier-texts",
+        "find-in-files.match-case",
+        "find-in-files.match-whole-word",
+        "find-in-files.use-regular-expressions",
+        "find.fill-from-editor",
+        "find.show-informational-messages",
+        "find.show-warning-messages",
+    ];
     assert_eq!(names, expected);
 }
 
@@ -124,4 +132,45 @@ fn parameters_when_given_should_all_be_read() {
     // Assert
     assert!(changed.iter().all(|outcome| outcome.as_ref().is_ok_and(|read| *read != query)), "{names:?}: {changed:?}");
     assert_eq!(names[1..], SearchOption::ALL.map(SearchOption::name));
+}
+
+/// Covers QUICKFIND-040 and FINDFILES-077: each kind of message reaches the status bar unless its own setting is off, and nothing else depends on it.
+#[test]
+fn inform_and_warn_when_a_setting_is_off_should_leave_out_only_that_kind_of_message() {
+    for (shows_information, shows_warnings) in [(true, true), (true, false), (false, true), (false, false)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let said = |say: fn(&mut App, &'static str)| {
+            context.update(|app| {
+                StatusMessage::set(app, "before");
+                say(app, "after");
+                StatusMessage::text(app) == "after"
+            })
+        };
+        context.update(|app| {
+            SharedSearch::register(app).expect("nothing is registered yet");
+            SettingsRegistry::set(app, &SharedSearch::SHOW_INFORMATIONAL_MESSAGES, shows_information);
+            SettingsRegistry::set(app, &SharedSearch::SHOW_WARNING_MESSAGES, shows_warnings);
+        });
+
+        // Act
+        let said_both = (said(SharedSearch::inform), said(SharedSearch::warn));
+
+        // Assert
+        assert_eq!(said_both, (shows_information, shows_warnings));
+    }
+}
+
+#[test]
+fn fills_from_editor_when_the_user_chose_should_return_the_choice() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(SharedSearch::register).expect("nothing is registered yet");
+    let before = context.read(SharedSearch::fills_from_editor);
+
+    // Act
+    context.update(|app| SettingsRegistry::set(app, &SharedSearch::FILL_FROM_EDITOR, false));
+
+    // Assert
+    assert_eq!((before, context.read(SharedSearch::fills_from_editor)), (true, false));
 }

@@ -20,14 +20,14 @@ use rustide_editor_view::register_text_editor;
 use rustide_find_in_files::FindInFiles;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentWell, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, register_shell_commands,
+    ActiveTheme, CommandDispatcher, DocumentWell, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, register_shell_commands,
     register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::Value;
 
 /// Starts a search for every match: Find All (FINDFILES-020). It and the other commands that search take `text`, `matchCase`, `matchWholeWord` and
-/// `useRegularExpressions`, each `true` or `false`, and `lookIn`.
+/// `useRegularExpressions`, each `true` or `false`, and `lookIn`, `fileTypes` and `includeMiscellaneousFiles` (FINDFILES-078).
 pub(crate) const FIND_ALL: &str = "find-in-files.find-all";
 
 /// Stops what runs (FINDFILES-021).
@@ -55,13 +55,14 @@ pub(crate) const FIND_PREVIOUS: &str = "find-in-files.find-previous";
 pub(crate) const SKIP_FILE: &str = "find-in-files.skip-file";
 
 /// The long state of the results (FINDFILES-062): `results` from `firstResult` on out of `resultCount`; `search`, the search they belong to, with its
-/// `operation`, `status`, `text`, `matchCase`, `matchWholeWord`, `useRegularExpressions` and `lookIn`, or null before the first; `counts` of `matchingLines`,
-/// `matchingFiles`, `searchedFiles` and `unreadFiles`; `unreadFiles`, each with its `path` and the `reason`; and `hasLeftOutResults`. A result has an `id`, a
-/// `path`, a `line`, a `column`, a `text`, whether it `isCut` and `isSelected`, and its `highlights`.
+/// `operation`, `status`, `text`, `matchCase`, `matchWholeWord`, `useRegularExpressions`, `lookIn`, `fileTypes` and `includeMiscellaneousFiles`, or null before
+/// the first; `counts` of `matchingLines`, `matchingFiles`, `searchedFiles` and `unreadFiles`; `unreadFiles`, each with its `path` and the `reason`; and
+/// `hasLeftOutResults`. A result has an `id`, a `path`, a `line`, a `column`, a `text`, whether it `isCut` and `isSelected`, and its `highlights`.
 pub(crate) const RESULTS: &str = "find-in-files.results";
 
 /// The state of what the next search does (FINDFILES-003, FINDFILES-007): `text`, `earlierTexts`, `matchCase`, `matchWholeWord`, `useRegularExpressions`,
-/// `lookIn`, and `lookInChoices`, each with its `id`, its `label` and whether it `isAvailable`. Its `step` is the last Find Next, Find Previous or Skip File,
+/// `lookIn`, `fileTypes`, `earlierFileTypes`, `includeMiscellaneousFiles`, and `lookInChoices`, each with its `id`, its `label` and whether it `isAvailable`;
+/// and `fileTypeChoices`, the list of File types, each with its `text` and whether it `isChosen`. Its `step` is the last Find Next, Find Previous or Skip File,
 /// with its `operation`, its `status`, the `path`, `line` and `column` it found and whether it `hasBegunAgain`, or null.
 pub(crate) const SEARCH: &str = "find-in-files.search";
 
@@ -197,6 +198,13 @@ impl FindShell {
             }
         }
         self.results()
+    }
+
+    /// Gives the setting `name` the value `value`, as the user chose it.
+    pub(crate) fn choose_setting(&self, name: &'static str, value: Value) {
+        let setting = Setting { name, default: Value::Null, description: "" };
+        self.context.update(|app| SettingsRegistry::set(app, &setting, value));
+        self.settle();
     }
 
     /// Returns the value of the state `state`, or null when there is none.

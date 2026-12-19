@@ -45,7 +45,7 @@ pub(crate) struct SearchRun {
 #[derive(Debug, Default)]
 pub(crate) struct SharedSearch {
     /// Whether the threads are to stop.
-    pub(crate) is_stopped: AtomicBool,
+    pub(crate) is_stopped: Arc<AtomicBool>,
     /// What they have found.
     pub(crate) progress: Mutex<SearchProgress>,
     /// The files that were edited meanwhile.
@@ -185,7 +185,7 @@ async fn work(
     let ready_pattern = pattern.compile()?;
     access.prepare();
     files.check(&access)?;
-    let files = Arc::new(Mutex::new(files.into_ordered().enumerate()));
+    let files = Arc::new(Mutex::new(files.into_ordered(&shared.is_stopped).enumerate()));
     let workers: Vec<Task<()>> = (0..worker_count(&executor))
         .map(|_| {
             let worker = SearchWorker {

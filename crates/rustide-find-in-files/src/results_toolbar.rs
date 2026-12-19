@@ -6,6 +6,7 @@ use rustide_user_interface::{ToolbarButton, ToolbarDropDownBox, ToolbarItem, Too
 
 use crate::{
     active_search::{ActiveSearch, SearchStatus},
+    file_types::FileTypes,
     find_choice::PRESERVE_CASE_LABEL,
     find_commands::{NEXT_RESULT, PREVIOUS_RESULT, REFRESH, STOP},
     result_list::ResultList,
@@ -44,7 +45,7 @@ pub(crate) fn title(search: Option<&ActiveSearch>) -> String {
     format!("{} {}", if shown.new_text.is_some() { "Replace" } else { "Find" }, quoted_texts(shown))
 }
 
-/// Returns the line that repeats `search`: its text, the options that are on, and where it looks.
+/// Returns the line that repeats `search`: its text, the options that are on, where it looks, and the file types when they are not the default.
 pub(crate) fn description(search: &ActiveSearch) -> String {
     let query = &search.choices.query;
     let options = SearchOption::ALL.into_iter().filter(|option| query.is_on(*option)).map(|option| option.label().to_owned());
@@ -55,15 +56,18 @@ pub(crate) fn description(search: &ActiveSearch) -> String {
         SearchPlace::Folder(folder) => format!("{label} ({})", folder.display()),
         SearchPlace::Solution | SearchPlace::Project(_) | SearchPlace::OpenDocuments | SearchPlace::Document(_) => label.to_owned(),
     };
+    let types = &search.choices.file_types;
+    let file_types = (*types != FileTypes::DEFAULT).then(|| if types.text().trim().is_empty() { "All files".to_owned() } else { quoted(types.text()) });
     let action = format!("{} {}", if search.new_text.is_some() { "Replace all" } else { "Find all" }, quoted_texts(search));
-    let parts: Vec<String> = [action].into_iter().chain(options).chain(more_options).chain([place]).collect();
+    let parts: Vec<String> = [action].into_iter().chain(options).chain(more_options).chain([place]).chain(file_types).collect();
     parts.join(", ")
 }
 
 /// Returns the last line: the numbers of `results`, how far `search` is, and whether results are left out (FINDFILES-021, FINDFILES-041).
 pub(crate) fn summary(search: &ActiveSearch, results: &ResultList) -> String {
     let counts = results.counts();
-    let found = format!("Matching lines: {}  Matching files: {}  Files searched: {}", counts.matching_lines, counts.matching_files, counts.searched_files);
+    let found =
+        format!("Matching lines: {}  Matching files: {}  Total files searched: {}", counts.matching_lines, counts.matching_files, counts.searched_files);
     let (numbers, doing, action) = match results.replaced() {
         Some(replaced) => (format!("{found}  Replacements: {}", replaced.replacement_count), "Replacing", "replacement"),
         None => (found, "Searching", "search"),

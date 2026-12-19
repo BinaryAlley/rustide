@@ -6,9 +6,12 @@ use rustide_commands::CommandOutcome;
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
-use crate::find_shell::{
-    FIND_NEXT, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, file_name, found_files, ids, items, many_files, operation, places, refusal,
-    shop, value_at,
+use crate::{
+    file_types::DEFAULT_FILE_TYPES,
+    find_shell::{
+        FIND_NEXT, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, file_name, found_files, ids, items, many_files, operation, places, refusal,
+        shop, value_at,
+    },
 };
 
 /// Returns the position of the result that is selected among `results`, or `None` when none is.
@@ -46,6 +49,8 @@ fn find_all_when_it_has_ended_should_repeat_the_search_with_its_options() {
         "matchWholeWord": true,
         "useRegularExpressions": true,
         "lookIn": "entire-solution",
+        "fileTypes": DEFAULT_FILE_TYPES,
+        "includeMiscellaneousFiles": true,
     });
     assert_eq!(shell.results()["search"], expected);
 }

@@ -7,7 +7,9 @@ use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{DocumentWell, SolutionService, StatePart, StatusMessage};
 use rustide_workspace::HostLaunchOptions;
 
-use crate::{find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices, search_place::SearchPlace};
+use crate::{
+    file_types::FileTypes, find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices, search_place::SearchPlace,
+};
 
 /// Returns Find in Files with nothing open, what it searches for, and a pattern that the check would not let through, because it is too large.
 fn find_with_a_pattern_that_is_too_large(context: &TestAppContext) -> (Entity<FindInFiles>, SearchChoices, TextPattern) {
@@ -19,7 +21,8 @@ fn find_with_a_pattern_that_is_too_large(context: &TestAppContext) -> (Entity<Fi
     });
     let expression = r"(\w{1000}){1000}".to_owned();
     let query = TextQuery { text: expression.clone(), should_match_case: true, should_match_whole_word: false, should_use_expressions: true };
-    (find, SearchChoices { query, look_in: LookIn::AllOpenDocuments }, TextPattern { expression, should_match_case: true })
+    let choices = SearchChoices { query, look_in: LookIn::AllOpenDocuments, file_types: FileTypes::DEFAULT, should_include_miscellaneous_files: true };
+    (find, choices, TextPattern { expression, should_match_case: true })
 }
 
 /// Lets everything that waits happen.

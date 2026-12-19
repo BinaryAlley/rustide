@@ -4,13 +4,20 @@ use gpui::App;
 use rustide_text_search::TextQuery;
 use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch};
 
-use crate::{look_in::LookIn, new_text::NewText};
+use crate::{file_types::FileTypes, look_in::LookIn, new_text::NewText};
 
 /// Where the next search looks.
 const LOOK_IN: Setting<LookIn> = Setting {
     name: "find-in-files.look-in",
     default: LookIn::EntireSolution,
     description: "Where Find in Files looks: entire-solution, current-project, current-directory, all-open-documents or current-document.",
+};
+
+/// Whether the next search of the whole solution looks into open documents that belong to no project (FINDFILES-014).
+const INCLUDE_MISCELLANEOUS_FILES: Setting<bool> = Setting {
+    name: "find-in-files.include-miscellaneous-files",
+    default: true,
+    description: "Whether Find in Files also searches open documents that belong to no project when it looks in the entire solution.",
 };
 
 /// What a search is told: what to look for and where. Those of the user's last search are kept for the next one.
@@ -20,6 +27,10 @@ pub(crate) struct SearchChoices {
     pub(crate) query: TextQuery,
     /// Where to look.
     pub(crate) look_in: LookIn,
+    /// Which files are searched there.
+    pub(crate) file_types: FileTypes,
+    /// Whether open documents that belong to no project are searched with the whole solution.
+    pub(crate) should_include_miscellaneous_files: bool,
 }
 
 impl SearchChoices {
@@ -31,12 +42,19 @@ impl SearchChoices {
     pub(crate) fn register_settings(app: &mut App) -> Result<(), &'static str> {
         SharedSearch::register(app)?;
         NewText::register_settings(app)?;
-        SettingsRegistry::register(app, &LOOK_IN)
+        FileTypes::register_settings(app)?;
+        SettingsRegistry::register(app, &LOOK_IN)?;
+        SettingsRegistry::register(app, &INCLUDE_MISCELLANEOUS_FILES)
     }
 
     /// Returns what the user chose last. The text is empty when nothing was searched for yet.
     pub(crate) fn chosen_last(app: &App) -> Self {
-        Self { query: SharedSearch::last_query(app), look_in: SettingsRegistry::get(app, &LOOK_IN) }
+        Self {
+            query: SharedSearch::last_query(app),
+            look_in: SettingsRegistry::get(app, &LOOK_IN),
+            file_types: FileTypes::chosen_last(app),
+            should_include_miscellaneous_files: SettingsRegistry::get(app, &INCLUDE_MISCELLANEOUS_FILES),
+        }
     }
 
     /// Keeps `look_in` as the user's last choice.
@@ -44,15 +62,23 @@ impl SearchChoices {
         SettingsRegistry::set(app, &LOOK_IN, look_in);
     }
 
-    /// Keeps where to look and the options as the user's last choices. The text stays out of the earlier ones.
+    /// Keeps `is_on` for Include miscellaneous files as the user's last choice.
+    pub(crate) fn keep_include_miscellaneous_files(app: &mut App, is_on: bool) {
+        SettingsRegistry::set(app, &INCLUDE_MISCELLANEOUS_FILES, is_on);
+    }
+
+    /// Keeps where to look and the options as the user's last choices. The text and the file types stay out of the earlier ones.
     pub(crate) fn keep_all_but_text(&self, app: &mut App) {
         Self::keep_look_in(app, self.look_in);
+        Self::keep_include_miscellaneous_files(app, self.should_include_miscellaneous_files);
+        self.file_types.keep_choice(app);
         SharedSearch::keep_options(app, &self.query);
     }
 
     /// Keeps the choices as the user's last ones.
     pub(crate) fn keep(&self, app: &mut App) {
         SharedSearch::keep_text(app, &self.query.text);
+        self.file_types.keep(app);
         self.keep_all_but_text(app);
     }
 }

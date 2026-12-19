@@ -252,7 +252,7 @@ fn replace_all_when_clicked_should_replace_and_show_the_results_and_keep_the_win
     assert!(windows.is_open(FIND_WINDOW) && windows.is_open(FIND_RESULTS_WINDOW));
     assert_eq!(windows.title_of(FIND_RESULTS_WINDOW), "Replace \"total\" with \"sum\"");
     assert_eq!(windows.results_window("description"), "Replace all \"total\" with \"sum\", Match whole word, Preserve case, Entire solution");
-    assert_eq!(windows.results_window("summary"), "Matching lines: 6  Matching files: 6  Files searched: 6  Replacements: 6");
+    assert_eq!(windows.results_window("summary"), "Matching lines: 6  Matching files: 6  Total files searched: 6  Replacements: 6");
     let rows = windows.rows();
     assert!(rows.iter().filter(|row| row["kind"] == "result").all(|row| row["code"] == "one Sum here"), "{rows:?}");
 }

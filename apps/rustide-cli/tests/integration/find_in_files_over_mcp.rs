@@ -217,7 +217,7 @@ fn serve_mcp_when_an_agent_lists_the_tools_should_offer_only_the_options_of_the_
 
     // Assert
     let tools = responses[0]["result"]["tools"].as_array().expect("there are tools");
-    let options = ["lookIn", "matchCase", "matchWholeWord", "text", "useRegularExpressions"];
+    let options = ["fileTypes", "includeMiscellaneousFiles", "lookIn", "matchCase", "matchWholeWord", "text", "useRegularExpressions"];
     for (command, expected) in [("find-all", &options[..]), ("find-next", &options), ("find-previous", &options), ("skip-file", &options), ("refresh", &[])] {
         let name = format!("command_find-in-files_{command}");
         let tool = tools.iter().find(|tool| tool["name"] == name.as_str()).unwrap_or(&Value::Null);
@@ -395,7 +395,7 @@ fn find_in_files_when_an_agent_runs_it_should_open_the_windows_that_the_agent_ca
     let (results, is_results_error) = shared.agent_call("state_find-in-files_results-window", json!({}));
     assert_eq!((is_window_error, is_results_error), (false, false));
     assert!(window.to_string().contains("Find All"), "{window}");
-    assert!(results.to_string().contains("Matching lines: 1  Matching files: 1  Files searched: 1"), "{results}");
+    assert!(results.to_string().contains("Matching lines: 1  Matching files: 1  Total files searched: 1"), "{results}");
     let (docking, _) = shared.agent_call("state_shell_docking", json!({}));
     assert!(docking.to_string().contains("Find and Replace"), "{docking}");
 }
@@ -457,4 +457,28 @@ fn serve_mcp_when_an_agent_replaces_should_change_only_what_it_may() {
     for path in &paths {
         assert_eq!(fs::read_to_string(path).expect("the file is there"), "one Total here\n", "{}", path.display());
     }
+}
+
+/// Covers FINDFILES-070, FINDFILES-078 and AGENTS.md rule 62: an agent narrows its search to some types of files, and the choice of the user stays.
+#[test]
+fn find_all_when_an_agent_gives_file_types_should_search_only_those_files() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "Shop/App/Page.cshtml", "Shop/App/notes.txt"];
+    for name in names {
+        files.write(name, "one Total here\n");
+    }
+    files.add_project("App", &names);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let (before, _) = shared.agent_call("state_find-in-files_search", json!({}));
+
+    // Act
+    let (answer, has_failed) = shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "entire-solution", "fileTypes": "*.cs*;!*.txt;!cart.*" }));
+
+    // Assert
+    assert!(!has_failed, "{answer}");
+    assert_eq!(shared.found_files(), ["Page.cshtml"]);
+    let (after, _) = shared.agent_call("state_find-in-files_search", json!({}));
+    assert!(before["fileTypes"].is_string(), "{before}");
+    assert_eq!(after["fileTypes"], before["fileTypes"]);
 }

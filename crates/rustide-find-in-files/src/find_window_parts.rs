@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
+    Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use rustide_commands::{CommandArguments, CommandId};
@@ -19,9 +19,6 @@ use crate::{
     find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, set_choice},
     window_commands::CHOOSE_FOLDERS,
 };
-
-/// The patterns that a search uses until the user can choose others (FINDFILES-003).
-const DEFAULT_FILE_TYPES: &str = r"!*\bin\*;!*\obj\*;!*\.*\*";
 
 impl FindWindow {
     /// Returns the names of the two pages, with a line under the one that is `chosen`.
@@ -45,9 +42,17 @@ impl FindWindow {
         div().flex_none().flex().gap(to_pixels(metrics.find_window_left_inset)).children(FindPage::ALL.map(name))
     }
 
-    /// Returns the box of `choice`, with the search text or the new one, and the button that opens the list of earlier texts. `name` is what tests find it by.
+    /// Returns the box of `choice`, with the search text, the new one or the file types, and the button that opens the list of earlier texts. `name` is what
+    /// tests find it by.
     fn render_text_box(&self, (choice, name): (FindChoice, &'static str), theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
-        let text_box = if choice == FindChoice::NewText { &self.new_text_box } else { &self.text_box };
+        let (text_box, example) = if choice == FindChoice::NewText {
+            (&self.new_text_box, choice.label())
+        } else if choice == FindChoice::FileTypes {
+            // Its label stands before the box.
+            (&self.file_types_box, "")
+        } else {
+            (&self.text_box, choice.label())
+        };
         let button_name = SharedString::from(format!("{name}-list-button"));
         let button_selector = button_name.to_string();
         let list_button = div()
@@ -59,7 +64,7 @@ impl FindWindow {
             .items_center()
             .child(icon("dropdown-arrow", window))
             .on_click(context.listener(move |this, _, click_window, click_context| this.open_list(choice, click_window, click_context)));
-        dialog_text_box(&text_box.field, choice.label().into(), window, context)
+        dialog_text_box(&text_box.field, example.into(), window, context)
             .debug_selector(move || name.to_owned())
             .flex_none()
             .w_full()
@@ -87,11 +92,12 @@ impl FindWindow {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let name = SharedString::from(format!("find-window-check-box-{}", choice.name()));
         let selector = name.to_string();
-        let is_on = choice.is_on(&self.choices(context).query, &self.new_text(context));
-        let (label_color, outline, mark) = if choice.is_implemented() {
-            (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark)
-        } else {
-            (colors.not_implemented_text, colors.not_implemented_text, colors.not_implemented_text)
+        let choices = self.choices(context);
+        let (is_on, is_enabled) = (choice.is_on(&choices, &self.new_text(context)), choice.is_enabled(choices.look_in));
+        let (label_color, outline, mark) = match (choice.is_implemented(), is_enabled) {
+            (false, _) => (colors.not_implemented_text, colors.not_implemented_text, colors.not_implemented_text),
+            (true, false) => (colors.text_disabled, colors.text_disabled, colors.text_disabled),
+            (true, true) => (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark),
         };
         let size = (metrics.find_check_box_size, metrics.find_check_box_size);
         div()
@@ -103,7 +109,7 @@ impl FindWindow {
             .flex()
             .items_center()
             .gap(to_pixels(metrics.find_button_gap))
-            .on_click(move |_, _, app| set_choice(choice, if is_on { "false" } else { "true" }, app))
+            .when(is_enabled, |enabled| enabled.on_click(move |_, _, app| set_choice(choice, if is_on { "false" } else { "true" }, app)))
             .child(outlined_check_box(is_on, name, size, outline, mark))
             .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(choice.label()))
     }
@@ -133,14 +139,10 @@ impl FindWindow {
     }
 
     /// Returns the row File types.
-    fn render_file_types(theme: &Theme, window: &Window, app: &App) -> Div {
+    fn render_file_types(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let choice = FindChoice::FileTypes;
-        let file_types = dialog_drop_down_box(DEFAULT_FILE_TYPES.into(), choice.is_implemented(), window, app)
-            .id("find-window-file-types")
-            .flex_1()
-            .min_w_0()
-            .on_click(move |_, _, click_app| set_choice(choice, DEFAULT_FILE_TYPES, click_app));
-        Self::render_labelled(choice, file_types, theme)
+        let text_box = self.render_text_box((choice, "find-window-file-types"), theme, window, context);
+        Self::render_labelled(choice, div().flex_1().min_w_0().child(text_box), theme)
     }
 
     /// Returns the buttons in two rows. In a narrow window, such as a docked one, they take more.
@@ -169,11 +171,11 @@ impl FindWindow {
     /// Returns `button`, which runs `command`, in a box that keeps the focus in the box that has it when the button is pressed, or gives it to the one with the
     /// search text.
     fn without_focus(&self, command: CommandId, button: DialogButton) -> Div {
-        let (text_focus, new_text_focus) = (self.text_box.field.clone(), self.new_text_box.field.clone());
+        let (text_focus, other_boxes) = (self.text_box.field.clone(), [self.new_text_box.field.clone(), self.file_types_box.field.clone()]);
         div()
             .flex_none()
             .capture_any_mouse_down(move |_, window, app| {
-                if !new_text_focus.focus_handle(app).is_focused(window) {
+                if !other_boxes.iter().any(|field| field.focus_handle(app).is_focused(window)) {
                     window.focus(&text_focus.focus_handle(app), app);
                 }
                 window.prevent_default();
@@ -205,7 +207,7 @@ impl Render for FindWindow {
                     controls.child(text_box.mt(to_pixels(metrics.find_text_box_gap))).child(self.render_message(&theme))
                 }
                 FindChoice::LookIn => controls.child(gap()).child(self.render_look_in(&theme, window, context)),
-                FindChoice::FileTypes => controls.child(gap()).child(Self::render_file_types(&theme, window, context)).child(gap()),
+                FindChoice::FileTypes => controls.child(gap()).child(self.render_file_types(&theme, window, context)).child(gap()),
                 FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles => controls.child(self.render_check_box(choice, indented, context)),
                 FindChoice::Option(_) | FindChoice::PreserveCase | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, context)),
             };

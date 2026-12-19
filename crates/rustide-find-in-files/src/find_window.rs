@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     FIND_WINDOW, FindInFiles,
+    file_types::FileTypes,
     find_choice::FindChoice,
     find_commands::{FIND_ALL, FIND_NEXT, FIND_PREVIOUS, REPLACE_ALL, REPLACE_NEXT, SKIP_FILE, STOP},
     find_page::FindPage,
@@ -54,7 +55,7 @@ pub(crate) struct TextBox {
 /// The window "Find and Replace". What the user has chosen in it belongs to [`FindInFiles`], so that the commands change it without a window; the window draws
 /// it and runs the commands.
 ///
-/// The box with the text has the focus whenever the window has: it is what keys are for, and nothing else in the window takes them.
+/// One of the boxes with a text has the focus whenever the window has: they are what keys are for, and nothing else in the window takes them.
 #[derive(Debug)]
 pub(crate) struct FindWindow {
     /// Find in Files.
@@ -65,6 +66,8 @@ pub(crate) struct FindWindow {
     pub(crate) text_box: TextBox,
     /// The box with the new text, which only the page for replacing shows.
     pub(crate) new_text_box: TextBox,
+    /// The box with the file types.
+    pub(crate) file_types_box: TextBox,
     /// The focus handles that the buttons ask for. They never get the focus.
     pub(crate) button_focus: FocusHandle,
     /// What the search looks for that [`Self::message`] is about.
@@ -84,18 +87,20 @@ pub(crate) struct FindWindow {
 impl FindWindow {
     /// Creates the window of `service`.
     pub(crate) fn new(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
-        let (text_box, new_text_box) = (TextBox::new(context), TextBox::new(context));
+        let [text_box, new_text_box, file_types_box] = [(); 3].map(|()| TextBox::new(context));
         let subscriptions = vec![
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
             context.observe_global::<SettingsRegistry>(Self::refresh),
             context.subscribe(&text_box.field, |this, _, event, field_context| this.handle_field_event(FindChoice::Text, event, field_context)),
             context.subscribe(&new_text_box.field, |this, _, event, field_context| this.handle_field_event(FindChoice::NewText, event, field_context)),
+            context.subscribe(&file_types_box.field, |this, _, event, field_context| this.handle_field_event(FindChoice::FileTypes, event, field_context)),
         ];
         let mut window = Self {
             service: service.clone(),
             docking: docking.clone(),
             text_box,
             new_text_box,
+            file_types_box,
             button_focus: context.focus_handle(),
             query: None,
             pattern_message: None,
@@ -162,9 +167,10 @@ impl FindWindow {
 
     /// Shows the choices as they are now. Checking an expression takes a moment, so it is done only when it changes.
     fn refresh(&mut self, context: &mut Context<'_, Self>) {
-        let query = self.choices(context).query;
+        let SearchChoices { query, file_types, .. } = self.choices(context);
         let new_text = (self.page(context) == FindPage::Replace).then(|| self.new_text(context));
         self.text_box.show(&query.text, context);
+        self.file_types_box.show(file_types.text(), context);
         if let Some(shown) = &new_text {
             self.new_text_box.show(&shown.text, context);
         }
@@ -172,7 +178,7 @@ impl FindWindow {
             self.pattern_message = TextPattern::new(&query).err().filter(|_| !query.text.is_empty());
             self.query = Some(query);
         }
-        self.message = self.pattern_message.clone().or_else(|| new_text.and_then(|shown| shown.check().err()));
+        self.message = self.pattern_message.clone().or_else(|| new_text.and_then(|shown| shown.check().err())).or_else(|| file_types.check().err());
         context.notify();
     }
 
@@ -180,7 +186,13 @@ impl FindWindow {
     fn handle_field_event(&mut self, choice: FindChoice, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
         match event {
             TextFieldEvent::Changed => {
-                let text_box = if choice == FindChoice::NewText { &mut self.new_text_box } else { &mut self.text_box };
+                let text_box = if choice == FindChoice::NewText {
+                    &mut self.new_text_box
+                } else if choice == FindChoice::FileTypes {
+                    &mut self.file_types_box
+                } else {
+                    &mut self.text_box
+                };
                 let text = text_box.take_over(context);
                 context.defer(move |app| set_choice(choice, &text, app));
             }
@@ -214,18 +226,19 @@ impl FindWindow {
         }
     }
 
-    /// Opens the list of `choice`: that of the earlier texts or new texts (FINDFILES-003), or that of the places to look in (FINDFILES-010).
+    /// Opens the list of `choice`: that of the earlier texts or new texts (FINDFILES-003), that of the places to look in (FINDFILES-010), or that of the file
+    /// types (FINDFILES-019).
     pub(crate) fn open_list(&mut self, choice: FindChoice, window: &mut Window, context: &mut Context<'_, Self>) {
         let opened_from = match choice {
             FindChoice::LookIn => &self.look_in_box,
             FindChoice::NewText => &self.new_text_box.bounds,
+            FindChoice::FileTypes => &self.file_types_box.bounds,
             FindChoice::Page
             | FindChoice::Text
             | FindChoice::Option(_)
             | FindChoice::PreserveCase
             | FindChoice::IncludeExternalItems
             | FindChoice::IncludeMiscellaneousFiles
-            | FindChoice::FileTypes
             | FindChoice::AppendResults => &self.text_box.bounds,
         };
         let Some(bounds) = opened_from.get() else { return };
@@ -259,16 +272,20 @@ impl FindWindow {
                 arguments: CommandArguments::default().with("choice", choice.name()).with("value", value),
             }
         };
+        let chosen = self.choices(app);
+        if choice == FindChoice::FileTypes {
+            return FileTypes::rows(app).iter().map(|types| row(types, types, types == chosen.file_types.text())).collect();
+        }
         if choice != FindChoice::LookIn {
             let earlier = if choice == FindChoice::NewText { NewText::earlier_texts(app) } else { SharedSearch::earlier_texts(app) };
             return earlier.texts().iter().map(|text| row(text, text, false)).collect();
         }
-        let (places, chosen) = (&self.service.read(app).places, self.choices(app).look_in);
-        places.available(app).into_iter().map(|place| row(place.name(), &places.label(place, app), place == chosen)).collect()
+        let places = &self.service.read(app).places;
+        places.available(app).into_iter().map(|place| row(place.name(), &places.label(place, app), place == chosen.look_in)).collect()
     }
 
-    /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the open list,
-    /// what is wrong with the text, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
+    /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the file types,
+    /// the open list, what is wrong with the text, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
     pub(crate) fn state(&self, app: &App) -> Value {
         let field = self.text_box.field.read(app);
         let page = self.page(app);
@@ -278,6 +295,7 @@ impl FindWindow {
             "selectedText": field.text().get(field.selection()),
             "newText": (page == FindPage::Replace).then(|| self.new_text_box.field.read(app).text()),
             "lookIn": self.choices(app).look_in.name(),
+            "fileTypes": self.file_types_box.field.read(app).text(),
             "openList": self.open_list.as_ref().map(|(choice, ..)| choice.name()),
             "message": self.message,
             "controls": self.controls_state(app),
@@ -286,14 +304,14 @@ impl FindWindow {
 
     /// Returns the controls as state, from top to bottom.
     fn controls_state(&self, app: &App) -> Value {
-        let (query, new_text) = (self.choices(app).query, self.new_text(app));
+        let (choices, new_text) = (self.choices(app), self.new_text(app));
         let button = |(command, label): (CommandId, &str), is_enabled: bool| {
             control_state("button", (command.as_str(), label), CommandDispatcher::is_implemented(app, command), is_enabled)
         };
         let mut controls = Vec::new();
         for choice in FindChoice::ALL.into_iter().filter(|choice| choice.is_on_page(self.page(app))) {
             let names = (choice.name(), choice.label());
-            let control = |kind| control_state(kind, names, choice.is_implemented(), true);
+            let control = |kind| control_state(kind, names, choice.is_implemented(), choice.is_enabled(choices.look_in));
             match choice {
                 FindChoice::Page => controls.extend(FindPage::ALL.map(|page| control_state("page", (page.name(), page.label()), true, true))),
                 FindChoice::Text | FindChoice::NewText => controls.push(control("textBox")),
@@ -309,7 +327,7 @@ impl FindWindow {
                 | FindChoice::AppendResults => {
                     let mut check_box = control("checkBox");
                     if let Some(fields) = check_box.as_object_mut() {
-                        fields.insert("isChecked".to_owned(), choice.is_on(&query, &new_text).into());
+                        fields.insert("isChecked".to_owned(), choice.is_on(&choices, &new_text).into());
                     }
                     controls.push(check_box);
                 }

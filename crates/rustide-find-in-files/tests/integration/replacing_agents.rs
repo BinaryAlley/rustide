@@ -178,7 +178,10 @@ fn replace_all_when_an_agent_has_the_permission_should_stay_in_its_folders() {
         assert!(matches!(outcome, CommandOutcome::Started { .. }), "open: {is_open}: {outcome:?}");
         assert_eq!(on_disk(&inside), AFTER, "open: {is_open}");
         assert_eq!(closed_to_it.map(|path| (shell.text_of(path), on_disk(path))), [(); 3].map(|()| (BEFORE.to_owned(), BEFORE.to_owned())), "open: {is_open}");
-        assert_eq!(shell.results()["counts"]["unreadFiles"], 3, "open: {is_open}: {}", shell.results()["counts"]);
+        // The open document "Elsewhere/Linked.cs" belongs to no project by that path and counts by itself (FINDFILES-071). That it is the same file as the one
+        // behind the link is not found out for an agent, which may not look there.
+        let unread = if is_open { 4 } else { 3 };
+        assert_eq!(shell.results()["counts"]["unreadFiles"], unread, "open: {is_open}: {}", shell.results()["counts"]);
     }
 }
 

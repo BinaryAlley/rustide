@@ -18,6 +18,7 @@ use crate::{
     active_search::{ActiveSearch, SearchStatus},
     active_step::{ActiveStep, StepStatus},
     edited_files::EditedFile,
+    file_types::FileTypes,
     find_commands::register_find_commands,
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, StepDirection, StepStart},
@@ -67,6 +68,8 @@ pub struct FindInFiles {
     pub(crate) page: FindPage,
     /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
     pub(crate) typed_text: Option<String>,
+    /// The file types in the window when they are too long to search with, or `None` while it shows those that the user chose last.
+    pub(crate) typed_file_types: Option<FileTypes>,
     /// The new text that the user typed into the window since the last replacement, or `None` while the window shows that of the last one.
     pub(crate) typed_new_text: Option<String>,
     /// The last find step, running or ended.
@@ -102,6 +105,7 @@ impl FindInFiles {
             selection: ListSelection::default(),
             page: FindPage::default(),
             typed_text: None,
+            typed_file_types: None,
             typed_new_text: None,
             step: None,
             replacing: None,
@@ -144,6 +148,7 @@ impl FindInFiles {
     /// Returns why nothing was started.
     pub(crate) fn find_all(&mut self, choices: SearchChoices, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
+        choices.file_types.check()?;
         let place = self.places.place(choices.look_in, context)?;
         self.keep(&choices, &place, context);
         self.start_search(choices, pattern, place, context)
@@ -169,6 +174,7 @@ impl FindInFiles {
     /// Returns why nothing was started.
     pub(crate) fn find_match(&mut self, choices: SearchChoices, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
+        choices.file_types.check()?;
         let place = self.places.place(choices.look_in, context)?;
         self.keep(&choices, &place, context);
         self.start_step(choices, pattern, (&place, direction), context)
@@ -181,12 +187,13 @@ impl FindInFiles {
     /// Returns why nothing was started.
     pub(crate) fn replace_all(&mut self, choices: SearchChoices, new_text: NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
+        choices.file_types.check()?;
         new_text.check()?;
         let place = self.places.place(choices.look_in, context)?;
         let request = ReplacementRequest {
             pattern,
             new_text: new_text.for_query(&choices.query),
-            files: self.places.files_in(&place, context)?,
+            files: self.places.files_in(&place, &choices, context)?,
             access: self.places.access(&place, context)?,
             may_write_closed_files: choices.look_in.has_closed_files(),
             origin: CommandDispatcher::origin(context),
@@ -209,9 +216,10 @@ impl FindInFiles {
     /// Returns why nothing was started.
     pub(crate) fn replace_next(&mut self, choices: SearchChoices, new_text: &NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
+        choices.file_types.check()?;
         new_text.check()?;
         let place = self.places.place(choices.look_in, context)?;
-        let files = self.places.files_in(&place, context)?;
+        let files = self.places.files_in(&place, &choices, context)?;
         let access = self.places.access(&place, context)?;
         let description = describe(&choices, new_text);
         let selected = self.places.step_start(context).zip(self.places.active_text(context)).map(|(start, (path, text))| {
@@ -238,7 +246,7 @@ impl FindInFiles {
                         updated.begin_step(operation, choices, pattern, (&place, StepDirection::Next, from), update_context)
                     });
                     if let Err(message) = outcome {
-                        Self::end_without_match(&this, StepStatus::Stopped, message, step_app);
+                        Self::stop_step(&this, message, step_app);
                     }
                 });
             });
@@ -281,7 +289,7 @@ impl FindInFiles {
         StateRegistry::register(
             app,
             SEARCH_STATE,
-            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
+            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
             Rc::new(move |reader_app| shown.read(reader_app).search_state(reader_app)),
         )
     }
@@ -299,6 +307,7 @@ impl FindInFiles {
         }
         choices.keep(context);
         self.typed_text = None;
+        self.typed_file_types = None;
         self.places.remember(place);
     }
 
@@ -312,7 +321,7 @@ impl FindInFiles {
 
     /// Starts looking for `pattern`, as `choices` say, in `place`, in place of the search that runs (FINDFILES-022).
     fn start_search(&mut self, choices: SearchChoices, pattern: TextPattern, place: SearchPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let files = self.places.files_in(&place, context)?;
+        let files = self.places.files_in(&place, &choices, context)?;
         let access = self.places.access(&place, context)?;
         self.empty_results(context);
         let run = SearchRun::start(pattern, files, access, context.background_executor());
@@ -343,7 +352,8 @@ impl FindInFiles {
             }
         });
         let operation = self.next_operation();
-        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, new_text, place });
+        let is_of_the_user = !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
+        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, new_text, place, is_of_the_user });
         context.notify();
         operation
     }
@@ -371,7 +381,7 @@ impl FindInFiles {
         (place, direction, start): (&SearchPlace, StepDirection, Option<StepStart>),
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
-        let files = self.places.files_in(place, context)?;
+        let files = self.places.files_in(place, &choices, context)?;
         let origin = CommandDispatcher::origin(context);
         let access = self.places.access(place, context)?;
         let (step, finding) = FindStep::begin(pattern, files, (direction, start), access, context.background_executor());
@@ -383,8 +393,11 @@ impl FindInFiles {
             task_context.update(|app| {
                 CommandDispatcher::run_for(app, origin, |step_app| match outcome {
                     Ok(Some(found)) => Self::go_to_match(&this, &found, (first_edit, direction), step_app),
-                    Ok(None) => Self::end_without_match(&this, StepStatus::NotFound, format!("\"{}\" was not found.", choices.query.quoted()), step_app),
-                    Err(message) => Self::end_without_match(&this, StepStatus::Stopped, message, step_app),
+                    Ok(None) => {
+                        SharedSearch::warn(step_app, format!("\"{}\" was not found.", choices.query.quoted()));
+                        this.update(step_app, |updated, update_context| updated.finish_step(StepStatus::NotFound, update_context));
+                    }
+                    Err(message) => Self::stop_step(&this, message, step_app),
                 });
             });
         });
@@ -571,16 +584,16 @@ impl FindInFiles {
         if let Err(message) = outcome {
             StatusMessage::set(app, message);
         } else if found.has_begun_again {
-            StatusMessage::set(app, begun_again);
+            SharedSearch::inform(app, begun_again);
         }
         let status = StepStatus::Found { path, position: start, has_begun_again: found.has_begun_again };
         service.update(app, |updated, context| updated.finish_step(status, context));
     }
 
-    /// Ends the find step, which found nothing, with `status`, and says why in the status bar.
-    fn end_without_match(service: &Entity<Self>, status: StepStatus, message: String, app: &mut App) {
+    /// Ends the find step, which could not look everywhere, and says why with `message` in the status bar.
+    fn stop_step(service: &Entity<Self>, message: String, app: &mut App) {
         StatusMessage::set(app, message);
-        service.update(app, |updated, context| updated.finish_step(status, context));
+        service.update(app, |updated, context| updated.finish_step(StepStatus::Stopped, context));
     }
 
     /// Ends the find step with `status`.
@@ -603,7 +616,8 @@ impl FindInFiles {
 
     /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062).
     fn search_state(&self, app: &App) -> Value {
-        let SearchChoices { query, look_in } = SearchChoices::chosen_last(app);
+        let SearchChoices { query, look_in, file_types, should_include_miscellaneous_files } = SearchChoices::chosen_last(app);
+        let file_type_row = |text: String| json!({ "isChosen": text == file_types.text(), "text": text });
         let new_text = NewText::chosen_last(app);
         json!({
             "text": query.text,
@@ -612,6 +626,10 @@ impl FindInFiles {
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,
             "lookIn": look_in.name(),
+            "fileTypes": file_types.text(),
+            "earlierFileTypes": FileTypes::earlier_texts(app).texts(),
+            "fileTypeChoices": FileTypes::rows(app).into_iter().map(file_type_row).collect::<Vec<_>>(),
+            "includeMiscellaneousFiles": should_include_miscellaneous_files,
             "newText": new_text.text,
             "earlierNewTexts": NewText::earlier_texts(app).texts(),
             "preserveCase": new_text.should_preserve_case,

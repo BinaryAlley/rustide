@@ -42,7 +42,7 @@ impl SelectedMatch {
         let replaced = new_text.for_pattern(&pattern).for_match(&found, line_break);
         access.prepare();
         files.check(&access).and_then(|()| access.follow(&path).map(drop)).ok()?;
-        let is_searched = files.into_ordered().any(|file| file.key == start.key);
+        let is_searched = files.into_ordered(&Arc::default()).any(|file| file.key == start.key);
         is_searched.then(|| TextEdit::new(ByteOffset::new(from)..ByteOffset::new(end), replaced))
     }
 }

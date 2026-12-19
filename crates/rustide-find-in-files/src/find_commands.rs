@@ -9,7 +9,7 @@ use rustide_user_interface::{
     StartingCommandHandler,
 };
 
-use crate::{FindInFiles, find_step::StepDirection, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
+use crate::{FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
 
 /// Lists every match (FINDFILES-020).
 pub(crate) const FIND_ALL: CommandId = CommandId::new("find-in-files.find-all");
@@ -43,7 +43,7 @@ const REPLACE_ACCESS: AgentAccess = AgentAccess::DependsOnState {
 };
 
 /// The input of the commands that search.
-const SEARCH_PARAMETERS: [CommandParameter; 5] = [
+const SEARCH_PARAMETERS: [CommandParameter; 7] = [
     CommandParameter {
         name: "text",
         description: "The text to search for; the one that was searched for last when left out.",
@@ -74,11 +74,23 @@ const SEARCH_PARAMETERS: [CommandParameter; 5] = [
         kind: ParameterKind::Text,
         is_required: false,
     },
+    CommandParameter {
+        name: "fileTypes",
+        description: "Which files to search: patterns separated by ;, of at most 10000 characters in all. * is any number of characters, also across folders, and ? is one. A pattern with ! before it leaves files out, and one with a folder in it is compared with the path from the searched folder on, such as *.cs;!*\\obj\\*. An empty text means all files; as the user chose last when left out. The current document is searched whatever they are.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "includeMiscellaneousFiles",
+        description: "Whether open documents that belong to no project are searched with entire-solution: true or false; as the user chose last when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
 ];
 
 /// The input of the commands that replace.
-const REPLACE_PARAMETERS: [CommandParameter; 7] = {
-    let [text, match_case, match_whole_word, use_regular_expressions, look_in] = SEARCH_PARAMETERS;
+const REPLACE_PARAMETERS: [CommandParameter; 9] = {
+    let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files] = SEARCH_PARAMETERS;
     let new_text = CommandParameter {
         name: "newText",
         description: "The text that takes the place of what is found, of at most 10000 characters. An empty one deletes what is found. With regular expressions $1 and ${name} stand for what the groups matched, $0 for the whole match, $$ for a $, and \\n, \\t and \\\\ for a line break, a tab and a backslash.",
@@ -91,7 +103,7 @@ const REPLACE_PARAMETERS: [CommandParameter; 7] = {
         kind: ParameterKind::Text,
         is_required: false,
     };
-    [text, new_text, match_case, match_whole_word, use_regular_expressions, preserve_case, look_in]
+    [text, new_text, match_case, match_whole_word, use_regular_expressions, preserve_case, look_in, file_types, include_miscellaneous_files]
 };
 
 /// The input of [`GO_TO_RESULT`].
@@ -228,6 +240,12 @@ fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, 
     choices.query = SharedSearch::query_with(choices.query, arguments)?;
     if let Some(name) = arguments.get("lookIn") {
         choices.look_in = LookIn::from_argument(name)?;
+    }
+    if let Some(text) = arguments.get("fileTypes") {
+        choices.file_types = FileTypes::new(text);
+    }
+    if let Some(is_on) = flag_of(arguments, "includeMiscellaneousFiles")? {
+        choices.should_include_miscellaneous_files = is_on;
     }
     Ok(choices)
 }

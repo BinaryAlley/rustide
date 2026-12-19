@@ -8,6 +8,7 @@ use rustide_text_search::{ReplacementText, TextPattern};
 use rustide_user_interface::FileAccess;
 
 use crate::{
+    file_types::FileTypes,
     files_to_search::{FileListing, FilesToSearch},
     find_step::StepStart,
     path_key::PathKey,
@@ -24,6 +25,7 @@ fn replace(text: &str, expression: &str, selection: Range<usize>, searched: &[&s
     let snapshot = TextSnapshot::new(text, TextVersion::default());
     let files = FilesToSearch {
         listing: FileListing::Files(searched.iter().map(Into::into).collect()),
+        file_types: FileTypes::DEFAULT,
         solution_folder: None,
         documents: vec![(path.to_path_buf(), Some(snapshot.clone()))],
     };

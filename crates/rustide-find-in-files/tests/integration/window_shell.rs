@@ -25,9 +25,10 @@ pub(crate) const SET_CHOICE: &str = "find-in-files.set-choice";
 /// Opens the window with the text and the options of the search of the results (FINDFILES-038).
 pub(crate) const MODIFY: &str = "find-in-files.modify-find";
 
-/// The state of the window "Find and Replace": the chosen `page`, `find` or `replace`; the `text` in the box and the `selectedText` in it; `lookIn`; the
-/// `openList`, `text`, `lookIn` or null; the `message` under the box or null; and its `controls` from top to bottom, each with its `kind`, its `id`, its `text`
-/// and whether it `isImplemented` and `isEnabled`. The id of a button is its command. A check box also says whether it `isChecked`.
+/// The state of the window "Find and Replace": the chosen `page`, `find` or `replace`; the `text` in the box and the `selectedText` in it; `lookIn`;
+/// `fileTypes`; the `openList`, `text`, `lookIn`, `fileTypes` or null; the `message` under the box or null; and its `controls` from top to bottom, each with
+/// its `kind`, its `id`, its `text` and whether it `isImplemented` and `isEnabled`. The id of a button is its command. A check box also says whether it
+/// `isChecked`.
 pub(crate) const WINDOW: &str = "find-in-files.window";
 
 /// The state of the window with the results: its `toolbar`, the `description` of the search above the list, its `columns` from left to right, each with its
@@ -44,6 +45,12 @@ pub(crate) const TEXT_LIST_BUTTON: &str = "find-window-text-list-button";
 
 /// The debug selector of the box Look in.
 pub(crate) const LOOK_IN_BOX: &str = "find-window-look-in";
+
+/// The debug selector of the box File types.
+pub(crate) const FILE_TYPES_BOX: &str = "find-window-file-types";
+
+/// The debug selector of the button that opens the list of File types.
+pub(crate) const FILE_TYPES_LIST_BUTTON: &str = "find-window-file-types-list-button";
 
 /// The debug selector of the part of the results' window that the rows scroll in.
 pub(crate) const ROWS: &str = "find-results-rows";

@@ -53,7 +53,7 @@ pub fn register_find_windows(service: &Entity<FindInFiles>, docking: &Entity<Doc
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, which list is open (text, newText, lookIn or null), what is wrong with the texts or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled. The id of a button is its command, and a check box says whether it is checked.",
+        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, the file types, which list is open (text, newText, lookIn, fileTypes or null), what is wrong with the texts or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled. The id of a button is its command, and a check box says whether it is checked.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -106,7 +106,8 @@ fn modify_find(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, 
     })
 }
 
-/// Gives the window with the results the title of each search of `service` when it begins, and brings it forward without taking the focus (FINDFILES-030).
+/// Gives the window with the results the title of each search of `service` when it begins, and brings it forward (FINDFILES-030). The list gets the focus when
+/// the user searches, but not when an agent does or when something is replaced (FINDFILES-077).
 fn follow_searches(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, app: &mut App) {
     let shown_in = docking.clone();
     let last_operation = Cell::new(None);
@@ -117,11 +118,13 @@ fn follow_searches(service: &Entity<FindInFiles>, docking: &Entity<DockingServic
             return;
         }
         let new_title = title(search);
+        let takes_focus = search.is_some_and(|shown| shown.is_of_the_user && shown.new_text.is_none());
         let shown = shown_in.update(observer_app, |docking_service, context| {
             docking_service.set_title(FIND_RESULTS_WINDOW, new_title, context)?;
-            if operation.is_some() { docking_service.bring_forward(FIND_RESULTS_WINDOW, context) } else { Ok(()) }
+            if operation.is_some() && !takes_focus { docking_service.bring_forward(FIND_RESULTS_WINDOW, context) } else { Ok(()) }
         });
-        if let Err(error) = shown {
+        let focused = if takes_focus { show_tool_window(&shown_in, FIND_RESULTS_WINDOW, observer_app) } else { Ok(()) };
+        if let Err(error) = shown.map_err(|error| error.to_string()).and(focused) {
             tracing::warn!(%error, "the results of a search cannot be shown");
         }
     })

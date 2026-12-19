@@ -6,6 +6,8 @@ mod block_list;
 mod edited_files;
 mod file_text;
 mod file_to_search;
+mod file_type_filter;
+mod file_types;
 mod files_to_search;
 mod find_choice;
 mod find_commands;

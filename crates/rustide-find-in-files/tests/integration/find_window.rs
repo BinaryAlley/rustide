@@ -138,8 +138,8 @@ fn window_when_opened_should_list_the_controls_of_the_spec() {
         json!(["dropDownBox", "lookIn", "Look in", true]),
         json!(["button", "find-in-files.choose-folders", "...", false]),
         json!(["checkBox", "includeExternalItems", "Include external items", false]),
-        json!(["checkBox", "includeMiscellaneousFiles", "Include miscellaneous files", false]),
-        json!(["dropDownBox", "fileTypes", "File types", false]),
+        json!(["checkBox", "includeMiscellaneousFiles", "Include miscellaneous files", true]),
+        json!(["dropDownBox", "fileTypes", "File types", true]),
         json!(["checkBox", "appendResults", "Append Results", false]),
         json!(["button", FIND_PREVIOUS, "Find Previous", true]),
         json!(["button", FIND_NEXT, "Find Next", true]),
@@ -209,10 +209,10 @@ fn check_box_when_drawn_should_have_an_outline_in_the_color_of_its_state_and_no_
     // Arrange
     let (_windows, mut find_window, _files) = opened().expect("the shell can be set up");
     let colors = Theme::dark().colors;
-    let choices = OPTIONS.map(|option| (option, colors.dialog_check_box_outline));
-    let planned = ["includeExternalItems", "includeMiscellaneousFiles", "appendResults"].map(|choice| (choice, colors.not_implemented_text));
+    let choices = OPTIONS.into_iter().chain(["includeMiscellaneousFiles"]).map(|option| (option, colors.dialog_check_box_outline));
+    let planned = ["includeExternalItems", "appendResults"].map(|choice| (choice, colors.not_implemented_text));
 
-    for (choice, expected) in choices.into_iter().chain(planned) {
+    for (choice, expected) in choices.chain(planned) {
         // Act
         let row = bounds_of(&mut find_window, check_box(choice));
         let (quads, scale_factor) = find_window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));

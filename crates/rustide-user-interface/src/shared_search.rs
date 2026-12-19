@@ -1,10 +1,10 @@
 //! The [`SharedSearch`] type, and the settings that keep it (FINDFILES-007, QUICKFIND-005).
 
-use gpui::App;
+use gpui::{App, SharedString};
 use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
 use rustide_text_search::{SearchOption, TextQuery};
 
-use crate::{EarlierTexts, Setting, SettingsRegistry};
+use crate::{EarlierTexts, Setting, SettingsRegistry, StatusMessage};
 
 /// The texts that were searched for last.
 const EARLIER_TEXTS: Setting<EarlierTexts> = Setting {
@@ -36,6 +36,12 @@ const USE_REGULAR_EXPRESSIONS: Setting<bool> = Setting {
 pub struct SharedSearch;
 
 impl SharedSearch {
+    /// Whether a search begins with the selected text or the word at the caret (QUICKFIND-003, FINDFILES-005).
+    pub const FILL_FROM_EDITOR: Setting<bool> = Setting {
+        name: "find.fill-from-editor",
+        default: true,
+        description: "Whether Quick Find and Find in Files begin with the text that is selected in the editor, or the word at the caret.",
+    };
     /// What every command that searches takes: the text and the options, in the order of [`SearchOption::ALL`]. [`Self::query_with`] reads them.
     pub const PARAMETERS: [CommandParameter; 4] = [
         CommandParameter {
@@ -63,6 +69,18 @@ impl SharedSearch {
             is_required: false,
         },
     ];
+    /// Whether the status bar says that a search began again at the other end (QUICKFIND-040). [`Self::inform`] follows it.
+    pub const SHOW_INFORMATIONAL_MESSAGES: Setting<bool> = Setting {
+        name: "find.show-informational-messages",
+        default: true,
+        description: "Whether the status bar says that Quick Find or Find in Files began again at the other end.",
+    };
+    /// Whether the status bar says that nothing was found (QUICKFIND-040). [`Self::warn`] follows it.
+    pub const SHOW_WARNING_MESSAGES: Setting<bool> = Setting {
+        name: "find.show-warning-messages",
+        default: true,
+        description: "Whether the status bar says that Quick Find or Find in Files did not find the text.",
+    };
 
     /// Registers the settings that keep it, unless another feature did so before.
     ///
@@ -74,7 +92,8 @@ impl SharedSearch {
             return Ok(());
         }
         SettingsRegistry::register(app, &EARLIER_TEXTS)?;
-        for setting in [&MATCH_CASE, &MATCH_WHOLE_WORD, &USE_REGULAR_EXPRESSIONS] {
+        let messages = [&Self::FILL_FROM_EDITOR, &Self::SHOW_INFORMATIONAL_MESSAGES, &Self::SHOW_WARNING_MESSAGES];
+        for setting in [&MATCH_CASE, &MATCH_WHOLE_WORD, &USE_REGULAR_EXPRESSIONS].into_iter().chain(messages) {
             SettingsRegistry::register(app, setting)?;
         }
         Ok(())
@@ -109,6 +128,25 @@ impl SharedSearch {
             }
         }
         Ok(query)
+    }
+
+    /// Returns whether a search begins with the text at hand in the editor, as the user chose it.
+    pub fn fills_from_editor(app: &App) -> bool {
+        SettingsRegistry::get(app, &Self::FILL_FROM_EDITOR)
+    }
+
+    /// Says `message`, that a search began again at the other end, in the status bar, unless the user wants no such messages.
+    pub fn inform(app: &mut App, message: impl Into<SharedString>) {
+        if SettingsRegistry::get(app, &Self::SHOW_INFORMATIONAL_MESSAGES) {
+            StatusMessage::set(app, message);
+        }
+    }
+
+    /// Says `message`, that nothing was found, in the status bar, unless the user wants no such messages.
+    pub fn warn(app: &mut App, message: impl Into<SharedString>) {
+        if SettingsRegistry::get(app, &Self::SHOW_WARNING_MESSAGES) {
+            StatusMessage::set(app, message);
+        }
     }
 
     /// Returns the texts that the user searched for last.
