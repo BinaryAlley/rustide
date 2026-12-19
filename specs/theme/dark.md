@@ -634,7 +634,8 @@ are there.
   THEMEDARK-325, with the caret's mark (THEMEDARK-061) on top (observed).
 - **THEMEDARK-327** — Nothing found: the search text looks as always, THEMEDARK-322 (observed). "No matches" has the color of
   the number, #D6D6D6 (decision).
-- **THEMEDARK-328** — Area that a search is limited to (QUICKFIND-034, QUICKFIND-038): fill #12202A, border #81858D, 1 px
+- **THEMEDARK-328** — Area that a search is limited to (QUICKFIND-034, QUICKFIND-038): fill #0F202D at 80%, which is
+  #12202A over the editor's background, so that the frame of the current line shows through; border #81858D, 1 px
   (observed for a block, inferred for a selection). Letters keep their colors; structure lines, marks (THEMEDARK-324) and
   the selected match (THEMEDARK-326) are drawn over it.
 
@@ -661,7 +662,7 @@ are there.
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
 | Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
 | Search box in the editor, THEMEDARK-324 to THEMEDARK-327 | as listed | pixel runs, operator's captures; the opacity of THEMEDARK-324 calculated from the two values, which agree in all three channels |
-| Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; whether the fill is see-through cannot be told, since it lies over one background only. The border lies between pixels in most places; the value is that of a fully covered pixel |
+| Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; the opacity is calculated from a second capture, where the fill lies over the frame of the current line. The border lies between pixels in most places; the value is that of a fully covered pixel |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 
 ## Edge cases

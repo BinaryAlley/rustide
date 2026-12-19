@@ -2,7 +2,7 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling (inferred from the
 sizes); the status bar is on none of the captures of a search in the document
-Observer: agent session, 2026-12-19, from fifteen operator-provided captures, eleven of them of the
+Observer: agent session, 2026-12-19, from sixteen operator-provided captures, twelve of them of the
 box, the others of Find in Files (not kept in the repository)
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=vs-2022;
@@ -276,37 +276,42 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     `quick-find.incremental-search` is `{ path, text, isBackwards, isFound }`, or null.
 - **QUICKFIND-038** (stage 3) — **Current block** is a place that limits the search to the block around the caret.
   - **In the list**: the capture shows it as the chosen place, with the list closed (observed). The list with four entries
-    (QUICKFIND-030) was open in a file that has no member with a body, so the block is offered only while the caret is in
-    one (inferred). It stands behind "Selection" and before "Current document" (public documentation of an older
-    version; inferred for this one).
-  - **Label**: "Current block (" and then the declaration: the return type and the name of the type without its namespace,
-    such as "Current block (void Cart" (observed). The name of the member, the types and names of its parameters and ")"
-    follow, as in "Current block (void Cart.Add(string name))" (inferred). What does not fit is cut off at the end of the
+    (QUICKFIND-030) did not have it, so it is not offered everywhere, probably not outside of every type (inferred). It
+    stands behind "Selection" and before "Current document" (public documentation of an older version; inferred for this
+    one).
+  - **Label**: for a class its name alone, without the namespace, as in "Current block (Cart)" (observed). For a method
+    "Current block (" and then the declaration: the return type and the name of the type without its namespace, such as
+    "Current block (void Cart" (observed). The name of the member, the types and names of its parameters and ")" follow,
+    as in "Current block (void Cart.Add(string name))" (inferred). What does not fit is cut off at the end of the
     control, in the middle of a letter and without dots (observed).
   - **Which block**: the procedure, module, paragraph or code block at the caret (public documentation of an older
     version). With the caret in the body of a method it is the whole method, from the first word of its declaration to
     its closing brace, and not only what is between the braces (observed). Comments above the method, with an empty line
-    between, do not belong to it (observed). In inner braces it is still the method, since the label names the member
-    (inferred).
+    between, do not belong to it (observed). With the caret in inner braces it is still the whole method (operator,
+    2026-12-19). With the caret outside of the methods it is the whole class (operator, 2026-12-19), with its comments,
+    the empty lines and its members (observed with the caret in the empty line above a method).
   - **The area**: every line has a rectangle of its own with a fill and a thin border on all four sides, so that two
     borders lie between two lines (observed). The first line begins at the first letter of the declaration; the others
-    begin at column 1, so the indent belongs to them. Each ends one letter's width behind its text, the place of the line
-    break; the last one ends directly behind the brace. The right side is therefore stepped and never reaches the end of
-    the view. The margin with the line numbers, the margin for icons, the lines for collapsing and the row with the number
-    of references above the declaration stay as they are (observed).
-  - **Above and below it**: the dashed structure lines, the marks of matches and the selected match are drawn over the area
-    and its borders; letters keep their colors. The text outside looks as always, it is not dimmed (observed).
+    begin at column 1, so the indent belongs to them. Each ends one letter's width behind its text, the place of the
+    line break, so that an empty line has a rectangle one letter wide at column 1; the last one ends directly behind the
+    brace. The right side is therefore stepped and never reaches the end of the view. In a class the declarations of its
+    members begin at column 1 too (observed). The margin with the line numbers, the margin for icons, the lines for
+    collapsing and the row with the number of references above the declaration stay as they are (observed).
+  - **Above and below it**: the dashed structure lines, the marks of matches and the selected match are drawn over the
+    area and its borders; letters keep their colors. The frame of the current line, which shows while the focus is in
+    the editor, lies below the area: it is weak inside and as always to the right of it. The text outside looks as
+    always, it is not dimmed (observed).
   - **What is found**: matches are marked inside the area only, also in the scroll bar (two marks observed, both inside;
     that the text occurs outside too is inferred). The area has no mark of its own in the scroll bar (observed).
   - **In Rustide** (decision, 2026-12-19):
-    - The block is the member around the caret that has a body: a method, constructor, finalizer, operator, property,
-      indexer or event with accessors, also with "=>". In a local function, a lambda or inner braces it is still the
-      member. Attributes belong to it, comments above it do not. Between members, outside of a type and in files without
-      such a structure the place is not offered. The structure is the one that the frontend has itself, so it is there
-      without the language host.
+    - The block is the innermost member around the caret that has a body: a method, constructor, finalizer, operator,
+      property, indexer or event with accessors, also with "=>". In a local function, a lambda or inner braces it is
+      still the member. Without such a member around the caret it is the innermost type around it: a class, struct,
+      record, interface or enum. Attributes belong to the block, comments above it do not. Outside of every type and in
+      files without such a structure the place is not offered. The structure is the one that the frontend has itself, so
+      it is there without the language host.
     - It stays the block that was chosen, whatever the caret does, and follows the text under the rules of QUICKFIND-034.
       Choosing the place again takes the block at the caret.
-    - An empty line inside has a rectangle as wide as one letter.
     - Find All shows the label as the place, and Refresh searches where the block has moved to.
     - In the state `place` is `current-block`, with `searchedRange`; the entry in `places` has the whole label. Agents
       cannot choose it.
@@ -368,6 +373,7 @@ Sizes are screen pixels at 100%, measured on captures. Places inside the box cou
 | Mark of a match in the scroll bar | 5 × 6 px, 12 px from the left edge of the scroll bar, which is 23 px wide; drawn over the thumb | pixel runs of two marks |
 | Selected match | the same place and size as a mark; its mark in the scroll bar too, with the caret's mark of 2 px across it, on top | pixel runs |
 | Searched block: lines | one rectangle for each line, as high as the line (about 15.3 px here); border about 1 px on each side, between two lines 2 to 3 px together; right end 7 px behind the text, one letter's width, in the last line 0 to 1 px | pixel rows and columns; text at about 90% zoom (inferred from the width of the letters) |
+| Searched block: empty line | 8 to 9 px wide with its borders, as high as every line, beginning at column 1 | pixel rows of three empty lines |
 | Searched block: left end | first line directly at the first letter; the others 3 px left of the first structure line, where column 1 begins | pixel rows |
 | Box on that capture | 252 px wide with its borders, inside 52 px high, search text 175 px wide, line of the focus 3 px: 90% of the sizes above, so the box probably follows the zoom of the editor (inferred) | pixel runs |
 | Tooltip of the search text | 77 × 26 px with "Search term", directly below the search text, from its left edge | pixel runs |
@@ -399,8 +405,10 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 | The other match then | #453C35, which is #773800 at 25% over #343D47, the highlight of equal words | pixel runs, the share calculated |
 | Letters of the selected match; its mark in the scroll bar | #569CD6 and #773800, both as without the selection | fully covered pixels, pixel runs |
 | Searched block: fill; border | #12202A over the editor's #1E1E1E; #81858D where one pixel covers the border wholly, #505154 to #9A9FA6 where it lies between pixels or two borders meet | pixel runs |
+| Searched block: opacity of the fill | about 80%, of a color of about #0F202D: the frame of the current line below it, #414141 and #464646, becomes #192731 and #1A2832 | pixel runs, calculated; the same in all three channels |
+| In the searched block: mark of a match that is not mixed with the highlight of equal words | #633308, which is #773800 at 80% over #12202A | pixel runs |
 | In the searched block: structure lines; selected match; other match | #656768 (outside #676767); #4F5C6B; #453B33, close to the values after F3 above; their edges cover the borders of the block | pixel runs |
-| In the searched block: line of the caret | bright line number; no frame of the current line to be seen, inside or right of the area | pixel runs |
+| In the searched block: line of the caret | with the focus in the box and a selected match: bright line number, no frame to be seen; with the focus in the editor: the frame right of the area is #464646 as always | pixel runs |
 | Nothing found: search text | as always: fill #1F1F1F, no border, letters #FFFFFF on #006CBE while selected; no message, icon or number in the box | pixel runs |
 | Tooltip: fill, border, letters | #F1F2F7, #767676, #575757, as every tooltip (THEMEDARK-105) | pixel runs, most common letter pixel |
 | In the editor while the focus is in the box: frame of the current line; mark of the caret in the scroll bar | #464646, 2 px; #DCDCDC, both still there | pixel runs |
@@ -434,10 +442,12 @@ the mark beside it is weaker than the 80% measured before F3.
    Find Next is inferred.
 3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to
    QUICKFIND-055.
-4. Current block (QUICKFIND-038): how the open list looks with it and where it stands there; which block it is with the
-   caret in inner braces, in a property, a local function or a lambda, between two members or outside of every type;
-   whether documentation comments and attributes directly above a member belong to it; how an empty line inside looks;
-   whether the block follows the caret or stays the one that was chosen, also while its text is edited; and whether a
-   limited selection looks the same. Rustide does as QUICKFIND-038 decides until a capture says otherwise.
+4. Partly answered (operator and a second capture, 2026-12-19): inner braces, the whole class outside of its methods,
+   and empty lines (QUICKFIND-038). Still open for the current block: how the open list looks with it and where it
+   stands there; which block it is in a property or in a type inside a type, and whether there is one outside of every
+   type; where the area of a class begins and ends, since both are out of view on the capture; whether documentation
+   comments and attributes directly above belong to it; whether the block follows the caret or stays the one that was
+   chosen, also while its text is edited; and whether a limited selection looks the same. Rustide does as QUICKFIND-038
+   decides until a capture says otherwise.
 5. Whether the box grows and shrinks with the zoom of the editor, as its size on one capture suggests (asked,
    2026-12-19). Until then it keeps its size.
