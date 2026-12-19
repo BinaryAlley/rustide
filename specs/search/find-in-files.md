@@ -213,6 +213,9 @@ All of this is decision, 2026-12-19, except where marked.
   changes, and the rows follow when that or the active document changes. The search box looks in the code and the path
   while one types, without regard to capitals, and Esc empties it. A new search begins without filters; the grouping
   stays, also over a restart. Clear All Filters is enabled while something is filtered and empties the search box too.
+  Refresh keeps the filters. An agent can go to a result that is hidden, because the state still has it. After Esc the
+  search box keeps the focus, and a second Esc goes back to the list. Folders keep their rows as long as something below
+  them is shown.
 - **FINDFILES-073** (stage 2) — **Keeping and appending.** Keep Results belongs to one window; up to five are kept and the
   next search uses another one, in which the button is disabled while there are five. What is kept is never overwritten,
   and closing its window gives it up. The commands act on the results window that was used last. Append Results is
