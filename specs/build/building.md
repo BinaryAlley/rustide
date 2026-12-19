@@ -197,17 +197,20 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 
 - **BUILD-050** (stage 1) — **When a build starts**, the "Build" output is emptied, and the Output window is shown with
   it (public documentation: an option; that it is on is a decision, shared-behavior.md, open question 1). An auto-hidden
-  Output window stays hidden (decision; in the product it slides out, stays open and takes the keyboard focus,
-  observed).
+  Output window slides out and stays auto-hidden: neither its pin nor anything else about its place changes (operator,
+  2026-12-19). The keyboard focus stays where it is (BUILDBASE-004), so the user can go on typing while it is out. It
+  stays out, also after the build has ended, until the user presses the mouse outside it or another window takes its
+  place; typing does not slide it in (decision).
 - **BUILD-051** (stage 1) — **When a build fails**, the Error List is shown (public documentation: on by default, only
   if a project failed). When it succeeds, with warnings too, or is cancelled, no window is shown (public documentation
-  for success; inferred for cancelled). An auto-hidden Error List stays hidden; the status bar says that the build
-  failed, and clicking that text shows the list (decision; in the product it slides out in place of the Output window
-  and stays open, observed). After a cancelled build the Output window stays in front (observed).
+  for success; inferred for cancelled). An auto-hidden Error List slides out as the Output window does (BUILD-050), in
+  place of it if that is out (observed; operator, 2026-12-19). The status bar says that the build failed, and clicking
+  that text shows the list. After a cancelled build the Output window stays in front (observed).
 - **BUILD-052** (stage 1) — A window the user has closed is opened again by these two rules, at its last place (public
   documentation for the Error List: it opens; its place is inferred). If its group is auto-hidden, its tab comes back at
-  the edge and it stays hidden. The keyboard focus stays where it is, also in a floating window; only when the window in
-  use is covered by the one that is shown, because both are in one group, the focus goes on to that one (decision, 2026-12-19).
+  the edge and it slides out. The keyboard focus stays where it is, also in a floating window; only when the window in
+  use is covered by the one that is shown, because both are in one group or because only one auto-hidden window can be out at a time, the focus goes on to
+  that one (decision, 2026-12-19).
 - **BUILD-053** (stage 1) — **Status bar** (MAINWIN-033, MAINWIN-034). While a build runs, the text names it and its
   progress (the texts are decisions):
 

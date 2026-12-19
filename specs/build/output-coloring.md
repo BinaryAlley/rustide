@@ -252,7 +252,7 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
 
 - **OUTCOLOR-060** (stage D) — With `debug.show-output-when-debugging-starts` on, starting to debug shows the Output
   window with the running program's output (capture: off; public documentation). It does not take the keyboard focus
-  (BUILDBASE-004), and an auto-hidden window stays hidden (BUILD-050; decision).
+  (BUILDBASE-004), and an auto-hidden window slides out (BUILD-050).
 - **OUTCOLOR-061** (stage F) — With `find.color-results` on, a list of find results shows the file name and place of
   each entry and the found text in two colors of their own (capture: off; public documentation). Both are known from
   data (decision).
