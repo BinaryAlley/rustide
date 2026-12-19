@@ -147,6 +147,8 @@ questions.
 - **DOCK-026** — A tool window is dragged by its title bar; a document by its tab (public documentation). Dragging
   shows the dock guides (DOCK-013 to DOCK-016; the targets observed, also for a window that floats already); releasing
   over a guide docks the window in the shaded area (public documentation).
+- **DOCK-057** — **One window at a time.** Dragging the title bar of a docked tab group takes out only the window in view;
+  the others stay docked (operator, 2026-12-19).
 - **DOCK-027** — Holding Ctrl while dragging moves the window without docking it at a guide (public documentation).
 - **DOCK-043** — A tool window dropped away from every dock target floats where it was dropped, in its own window, at
   the size its pane had (operator, 2026-12-17).
@@ -347,7 +349,7 @@ scale (100%, MAINWIN measurements; inferred).
    Still open: the menu of a floating window, of an auto-hidden window, and of a window docked as a tabbed document.
    Please capture each open, in the product, at 100% display scaling, so sizes can be measured.
 3. Partly answered: tool windows drag by the title bar (DOCK-026). Still open: how far must the pointer move before a
-   drag starts? Does dragging a tab drag only that window, and dragging the title bar drag the whole tab group?
+   drag starts? Dragging the title bar of a docked group drags only the window in view (DOCK-057).
 4. How does a dock target look while the pointer is over it? (In the capture the hovered target was under the drop
    preview.)
 5. Answered by the operator: it floats where it was dropped (DOCK-043).
