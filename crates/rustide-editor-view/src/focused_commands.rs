@@ -1,6 +1,7 @@
 //! The editing commands that act on what has the keyboard focus, a text field or a document (MENUBAR-030).
 
 use gpui::{App, Entity};
+use rustide_commands::CommandId;
 use rustide_user_interface::{EditTarget, TextField};
 
 use crate::{
@@ -8,7 +9,8 @@ use crate::{
     editor_commands::{CaretAction, EditAction, EditorAction, editor_of},
 };
 
-/// An editor command that acts on a text field as well while one has the focus, and on nothing while the focus is elsewhere in a tool window.
+/// An editor command that acts on a text field while one has the focus, and that a tool window answers with a command of its own, or not at all, while the
+/// focus is elsewhere in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FocusedAction {
     /// Edit > Cut.
@@ -50,8 +52,8 @@ impl FocusedAction {
         }
     }
 
-    /// Returns whether it can do something where the user works right now.
-    pub(crate) fn is_enabled(self, app: &App) -> bool {
+    /// Returns whether it, the command `id`, can do something where the user works right now.
+    pub(crate) fn is_enabled(self, id: CommandId, app: &App) -> bool {
         let is_ready = match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => {
                 let field = field.read(app);
@@ -63,6 +65,8 @@ impl FocusedAction {
                 }
             }
             Some(EditTarget::Document(entry)) => editor_of(&entry).is_ok(),
+            // What can be pasted in a tool window is for its command to say.
+            Some(EditTarget::ToolWindow(commands)) => return commands.is_enabled(id, app),
             None => false,
         };
         is_ready && (self != Self::Paste || app.read_from_clipboard().and_then(|item| item.text()).is_some())
@@ -87,15 +91,16 @@ impl FocusedAction {
         })
     }
 
-    /// Runs it on the text field that has the focus, or returns the editor it is to run on.
+    /// Runs it, the command `id`, on the text field or in the tool window that has the focus, or returns the editor it is to run on.
     ///
     /// # Errors
     ///
     /// Returns why it does nothing: nothing it could change has the focus.
-    pub(crate) fn run_or_editor(self, app: &mut App) -> Result<Option<Entity<EditorView>>, String> {
+    pub(crate) fn run_or_editor(self, id: CommandId, app: &mut App) -> Result<Option<Entity<EditorView>>, String> {
         match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => self.run_on_field(&field, app).map(|()| None),
             Some(EditTarget::Document(entry)) => editor_of(&entry).map(Some),
+            Some(EditTarget::ToolWindow(commands)) => commands.run(id, app).map(|()| None),
             None => Err("No document and no text field has the keyboard focus.".to_owned()),
         }
     }

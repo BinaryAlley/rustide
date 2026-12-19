@@ -20,6 +20,8 @@ pub struct ErrorListSnapshot {
     left_out: SeverityCounts,
     /// The number of the run that began last.
     run_number: Option<u64>,
+    /// Whether any source has reported something.
+    has_reports: bool,
 }
 
 /// An entry of the Error List.
@@ -66,14 +68,15 @@ impl SeverityCounts {
 }
 
 impl ErrorListSnapshot {
-    /// Creates the snapshot of `entries`, which are in the order shown, with the numbers of those that are left out and the number of the run.
-    pub(crate) fn new(entries: Vec<ListedEntry>, left_out: SeverityCounts, run_number: Option<u64>) -> Self {
+    /// Creates the snapshot of `entries`, which are in the order shown, with the numbers of those that are left out, the number of the run, and whether any
+    /// source has reported something.
+    pub(crate) fn new(entries: Vec<ListedEntry>, left_out: SeverityCounts, run_number: Option<u64>, has_reports: bool) -> Self {
         let mut listed = SeverityCounts::default();
         for listed_entry in &entries {
             listed.add(listed_entry.entry.severity, 1);
         }
         let positions = entries.iter().enumerate().map(|(position, listed_entry)| (listed_entry.id, position)).collect();
-        Self { entries: entries.into(), positions: Arc::new(positions), listed, left_out, run_number }
+        Self { entries: entries.into(), positions: Arc::new(positions), listed, left_out, run_number, has_reports }
     }
 
     /// Returns the entries, in the order shown: errors, then warnings, then messages, inside each by project, file and line.
@@ -91,9 +94,14 @@ impl ErrorListSnapshot {
         before..before.saturating_add(self.listed.get(severity))
     }
 
+    /// Returns where the entry `id` is in [`Self::entries`], or `None` when it is not in the list any more.
+    pub fn position(&self, id: ErrorListEntryId) -> Option<usize> {
+        self.positions.get(&id).copied()
+    }
+
     /// Returns the entry `id`, or `None` when it is not in the list any more.
     pub fn entry(&self, id: ErrorListEntryId) -> Option<&ListedEntry> {
-        self.entries.get(*self.positions.get(&id)?)
+        self.entries.get(self.position(id)?)
     }
 
     /// Returns how many entries of `severity` there are, those that are left out included (ERRORLIST-041).
@@ -109,5 +117,11 @@ impl ErrorListSnapshot {
     /// Returns the number of the run that began last, such as the build, or `None` when none did.
     pub const fn run_number(&self) -> Option<u64> {
         self.run_number
+    }
+
+    /// Returns whether any source has reported something since the list was created or emptied: an entry, or the end of a run or of one of its projects. A run
+    /// that only began has reported nothing yet (ERRORLIST-005).
+    pub const fn has_reports(&self) -> bool {
+        self.has_reports
     }
 }

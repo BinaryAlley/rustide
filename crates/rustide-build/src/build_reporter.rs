@@ -138,6 +138,7 @@ impl BuildReporter {
         let ended = record.outcome(&actual_ending);
         if self.has_turn(record) {
             self.write(build_ended(&ended), None, None);
+            self.entries.finish_run();
             self.entries.publish();
         }
         record.finish(&ended);

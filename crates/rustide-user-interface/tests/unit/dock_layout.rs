@@ -1,6 +1,8 @@
 //! Unit tests for [`DockLayout`].
 
-use crate::{DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPosition, SplitAxis, ToolWindowId};
+use crate::{
+    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, SplitAxis, ToolWindowId,
+};
 
 /// A tool window the tests dock.
 const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
@@ -298,4 +300,94 @@ fn resize_when_a_closed_pane_sits_between_should_share_with_the_next_open_one() 
     assert_eq!(resized, Ok(()));
     assert_eq!(before.get(1), after.get(1), "the closed pane keeps its weight");
     assert!(after.first().zip(after.get(2)).is_some_and(|(first, third)| (first - third).abs() < 0.001), "weights: {after:?}");
+}
+
+/// The place below the documents that `position` orders there.
+const fn below(position: u32) -> DefaultPlace {
+    DefaultPlace::BelowDocuments(GroupPlace::new(position))
+}
+
+/// Returns the windows in the group right below the document well, or `None` when there is no such group. The second value is the group's share of the height.
+fn group_below_documents(layout: &DockLayout) -> Option<(Vec<ToolWindowId>, f32)> {
+    let path = layout.root().find_path(&|node| matches!(node, DockNode::DocumentWell))?;
+    let split = path.split_last().and_then(|(_, parent)| layout.root().at(parent))?;
+    let DockNode::Split(split) = split else { return None };
+    let [well, pane] = split.children.as_slice() else { return None };
+    let (DockNode::DocumentWell, DockNode::Group(group), SplitAxis::Column) = (&well.node, &pane.node, split.axis) else { return None };
+    Some((group.windows.clone(), pane.weight / (well.weight + pane.weight)))
+}
+
+/// Covers BUILDBASE-002: the windows below the documents are one group beside the document well, in a fixed order, whichever is registered first.
+#[test]
+fn add_when_windows_go_below_the_documents_should_share_one_pane_in_their_order() {
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [1, 0, 2]] {
+        // Arrange
+        let mut layout = DockLayout::new(0.25);
+        let windows = [(EXPLORER, DefaultPlace::Edge(DockSide::Right)), (OUTPUT, below(100)), (PROPERTIES, below(300))];
+
+        // Act
+        for index in order {
+            let (id, place) = windows[index];
+            layout.add(id, place);
+        }
+
+        // Assert
+        let (group, share) = group_below_documents(&layout).expect("there is a pane below the documents");
+        assert_eq!(group, [OUTPUT, PROPERTIES], "order: {order:?}");
+        assert!((share - 0.3).abs() < 0.001, "share: {share}");
+        let pane = layout.group_of(OUTPUT).expect("it is docked");
+        assert_eq!(layout.shown_window(pane), Some(OUTPUT), "the first tab is in front");
+        assert_eq!(root_shape(&layout).map(|(axis, _)| axis), Some(SplitAxis::Row), "the explorer keeps its full height");
+    }
+}
+
+#[test]
+fn add_when_the_layout_has_the_window_should_leave_it_as_it_is() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(EXPLORER, DockSide::Right);
+    layout.add(OUTPUT, below(100));
+    layout.close(OUTPUT).expect("it is open");
+    let before = layout.clone();
+
+    // Act
+    layout.add(OUTPUT, DockSide::Left);
+
+    // Assert
+    assert_eq!(layout, before);
+}
+
+#[test]
+fn show_when_the_pane_below_the_documents_was_moved_away_should_make_a_new_one() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(OUTPUT, below(100));
+    layout.dock(OUTPUT, DockTarget::MainWindowEdge(DockSide::Left)).expect("it is there");
+
+    // Act
+    layout.show(PROPERTIES, below(300));
+
+    // Assert
+    assert_eq!(group_below_documents(&layout).map(|(windows, _)| windows), Some(vec![PROPERTIES]));
+    assert_ne!(group_number(&layout, OUTPUT), group_number(&layout, PROPERTIES));
+}
+
+#[test]
+fn dock_back_when_the_group_below_the_documents_is_gone_should_go_below_them_again() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(EXPLORER, DockSide::Right);
+    layout.add(OUTPUT, below(100));
+    layout.add(PROPERTIES, below(300));
+    layout.dock(PROPERTIES, DockTarget::MainWindowEdge(DockSide::Left)).expect("it is there");
+    layout.float(PROPERTIES, BOUNDS).expect("it is there");
+    layout.previous_group.clear();
+
+    // Act
+    let result = layout.dock_back(PROPERTIES, below(300));
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    assert!(!layout.is_floating(PROPERTIES));
+    assert_eq!(group_below_documents(&layout).map(|(windows, _)| windows), Some(vec![OUTPUT, PROPERTIES]));
 }

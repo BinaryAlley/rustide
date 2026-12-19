@@ -134,21 +134,24 @@ fn entries_when_read_in_parts_should_return_those_asked_for() {
     assert_eq!(lines, [json!(1_501), json!(1_502)]);
 }
 
-/// Covers ERRORLIST-010 and ERRORLIST-011: the buttons hide entries and leave the counts alone.
+/// Covers ERRORLIST-010 and ERRORLIST-011: the buttons hide entries. Being off counts as a filter: none of the severity is shown, and the total stays.
 #[test]
 fn toggle_when_a_severity_is_switched_off_should_hide_its_entries_only() {
     // Arrange
     let cases = [
-        ("error-list.toggle-errors", "showsErrors", ["warning", "message"]),
-        ("error-list.toggle-warnings", "showsWarnings", ["error", "message"]),
-        ("error-list.toggle-messages", "showsMessages", ["error", "warning"]),
+        ("error-list.toggle-errors", "showsErrors", "errors", ["warning", "message"]),
+        ("error-list.toggle-warnings", "showsWarnings", "warnings", ["error", "message"]),
+        ("error-list.toggle-messages", "showsMessages", "messages", ["error", "warning"]),
     ];
     let all = ["error", "warning", "message"];
     let (shell, _source) = shell_with(vec![homeless(Severity::Error, "error"), homeless(Severity::Warning, "warning"), homeless(Severity::Message, "message")])
         .expect("the shell can be set up");
     let counts = shell.state("error-list.entries")["counts"].clone();
 
-    for (command, field, left) in cases {
+    for (command, field, severity, left) in cases {
+        let mut counts_while_hidden = counts.clone();
+        counts_while_hidden[severity] = json!({ "shown": 0, "total": 1 });
+
         // Act
         let outcome = shell.run(command, &[]);
         shell.settle();
@@ -159,8 +162,8 @@ fn toggle_when_a_severity_is_switched_off_should_hide_its_entries_only() {
         // Assert
         assert_eq!(outcome, CommandOutcome::Completed, "command: {command}");
         assert_eq!(hidden.0, left, "command: {command}");
-        assert_eq!((&hidden.1[field], &hidden.1["counts"], &hidden.1["entryCount"]), (&json!(false), &counts, &json!(2)), "command: {command}");
-        assert_eq!(descriptions(&shell), all, "command: {command}");
+        assert_eq!((&hidden.1[field], &hidden.1["counts"], &hidden.1["entryCount"]), (&json!(false), &counts_while_hidden, &json!(2)), "command: {command}");
+        assert_eq!((descriptions(&shell), &shell.state("error-list.entries")["counts"]), (all.map(str::to_owned).to_vec(), &counts), "command: {command}");
     }
 }
 

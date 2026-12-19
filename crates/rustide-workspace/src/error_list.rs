@@ -35,6 +35,8 @@ pub struct ErrorList {
     runs: HashMap<&'static str, SourceRun>,
     /// The number of the run that began last, as its source gave it.
     run_number: Option<u64>,
+    /// Whether any source has reported something since the list was empty from the start: an entry, or the end of a run or of one of its projects.
+    has_reports: bool,
     /// The entries in the order shown.
     order: BTreeMap<EntryOrder, ListedEntry>,
     /// What is known of each entry beside what is shown.
@@ -177,6 +179,7 @@ impl ErrorList {
             next_id: 0,
             runs: HashMap::new(),
             run_number: None,
+            has_reports: false,
             order: BTreeMap::new(),
             entries: HashMap::new(),
             reports: HashMap::new(),
@@ -202,6 +205,7 @@ impl ErrorList {
 
     /// Adds `entry`, which `source` found, unless the same one is there already (ERRORLIST-034).
     pub fn add(&mut self, source: &'static str, entry: ErrorListEntry) {
+        self.has_reports = true;
         let run = self.runs.get(source).copied();
         let ordinal = run.map_or(0, |current| current.ordinal);
         let report = Report { source, entry: Arc::new(entry) };
@@ -230,7 +234,14 @@ impl ErrorList {
     /// Ends what the current run of `source` does with the project whose file is `project`: the entries that the project had before the run go, or only the
     /// errors among them, as `earlier` says (ERRORLIST-031). Entries that the run reported again stay.
     pub fn finish_project(&mut self, source: &'static str, project: &Path, earlier: EarlierEntries) {
+        self.has_reports = true;
         self.remove_earlier(&ProjectOfSource { source, project: Some(project.to_path_buf()) }, earlier);
+    }
+
+    /// Ends a run as a whole. Entries of projects that it did not finish stay (ERRORLIST-031), and a run that found nothing has reported that from now on
+    /// (ERRORLIST-005).
+    pub const fn finish_run(&mut self) {
+        self.has_reports = true;
     }
 
     /// Removes all entries of all sources, and forgets their runs (ERRORLIST-036).
@@ -250,7 +261,7 @@ impl ErrorList {
         for (key, count) in &self.left_out {
             left_out.add(key.severity, *count);
         }
-        ErrorListSnapshot::new(self.order.values().cloned().collect(), left_out, self.run_number)
+        ErrorListSnapshot::new(self.order.values().cloned().collect(), left_out, self.run_number, self.has_reports)
     }
 
     /// Returns whether `source` began a run.

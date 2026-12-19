@@ -118,3 +118,48 @@ fn snapshot_when_entries_have_every_severity_should_find_them_by_severity_and_id
     }
     assert!(snapshot.entry(ErrorListEntryId::new(u64::MAX)).is_none());
 }
+
+/// Covers ERRORLIST-005: a run that only began says nothing about the solution; one that added an entry, finished a project or ended does.
+#[test]
+fn has_reports_when_a_run_reports_should_be_true_until_the_list_is_cleared() {
+    // Arrange
+    type Report = fn(&mut ErrorList);
+    let reports: [(&str, Report); 3] = [
+        ("an entry", |list| list.add(SOURCE, entry(Severity::Error, 1))),
+        ("a project", |list| list.finish_project(SOURCE, Path::new(PROJECT), EarlierEntries::Remove)),
+        ("the end", ErrorList::finish_run),
+    ];
+    for (name, report) in reports {
+        let mut list = ErrorList::new();
+        list.begin_run(SOURCE, 1);
+        let at_begin = list.snapshot().has_reports();
+
+        // Act
+        report(&mut list);
+
+        // Assert
+        let reported = list.snapshot().has_reports();
+        list.begin_run(SOURCE, 2);
+        let in_next_run = list.snapshot().has_reports();
+        list.clear();
+        assert_eq!((at_begin, reported, in_next_run, list.snapshot().has_reports()), (false, true, true, false), "{name}");
+    }
+}
+
+#[test]
+fn position_when_an_entry_is_listed_should_return_where_it_is() {
+    // Arrange
+    let mut list = ErrorList::new();
+    list.begin_run(SOURCE, 1);
+    for (severity, line) in [(Severity::Message, 1), (Severity::Error, 9), (Severity::Warning, 2), (Severity::Error, 3)] {
+        list.add(SOURCE, entry(severity, line));
+    }
+
+    // Act
+    let snapshot = list.snapshot();
+
+    // Assert
+    let positions: Vec<Option<usize>> = snapshot.entries().iter().map(|listed| snapshot.position(listed.id)).collect();
+    assert_eq!(positions, [Some(0), Some(1), Some(2), Some(3)]);
+    assert_eq!(snapshot.position(ErrorListEntryId::new(99)), None);
+}

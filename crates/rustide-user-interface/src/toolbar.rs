@@ -1,4 +1,4 @@
-//! Toolbar buttons and separators (SETOOL-001 to SETOOL-005, MAINWIN-012), marked while their commands are not
+//! Toolbars: their buttons, boxes and separators (SETOOL-001 to SETOOL-005, MAINWIN-012), marked while their commands are not
 //! implemented (NOTDONE-003).
 
 use std::{cell::Cell, rc::Rc};
@@ -11,7 +11,7 @@ use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, TooltipMemory, icon, menu_rows_state, to_color};
+use crate::{ActiveTheme, CommandDispatcher, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, icon, menu_rows_state, to_color};
 
 /// The width the drop-down arrow of a button takes.
 const DROP_DOWN_WIDTH: f32 = 8.0;
@@ -26,7 +26,7 @@ const DISABLED_ARROW_OPACITY: f32 = 1.0 / 3.0;
 /// (MAINWIN-041) and its tooltip opens below it (MAINWIN-042).
 pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-/// An icon button of a toolbar that runs a command.
+/// An icon button of a toolbar that runs a command, with a text after the icon if it has one.
 ///
 /// A button whose command is disabled right now ([`CommandDispatcher::is_enabled`]) shows its disabled icon, or its icon
 /// dimmed, and does not react to the pointer (MAINWIN-043, NAVHIST-003). A split button has a drop-down part, after a
@@ -41,6 +41,8 @@ pub struct ToolbarButton {
     icon: &'static str,
     /// The icon's name while the command is disabled, if it has one of its own.
     disabled_icon: Option<&'static str>,
+    /// The text after the icon.
+    text: Option<SharedString>,
     /// The tooltip text.
     tooltip: SharedString,
     /// The drop-down arrow or part the button has, if any.
@@ -53,8 +55,8 @@ pub struct ToolbarButton {
     is_row_height: bool,
     /// Where the button records its bounds when drawn.
     bounds: Option<ToolbarButtonBounds>,
-    /// Whether the button is drawn in its checked state.
-    is_checked: bool,
+    /// Whether the button is drawn in its checked state, or `None` when it cannot be checked.
+    is_checked: Option<bool>,
     /// What is told of a press on the button.
     press_reach: PressReach,
 }
@@ -66,15 +68,24 @@ impl ToolbarButton {
             command,
             icon,
             disabled_icon: None,
+            text: None,
             tooltip: tooltip.into(),
             drop_down: DropDown::None,
             drop_down_rows: None,
             is_drop_down_open: false,
             is_row_height: false,
             bounds: None,
-            is_checked: false,
+            is_checked: None,
             press_reach: PressReach::Surroundings,
         }
+    }
+
+    /// Returns the button with `text` after its icon, such as "2 Errors", which the toolbar's state shows as well. It is red while the command is not
+    /// implemented.
+    #[must_use]
+    pub fn with_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.text = Some(text.into());
+        self
     }
 
     /// Returns the button with a drop-down arrow after its icon.
@@ -127,10 +138,10 @@ impl ToolbarButton {
         self
     }
 
-    /// Returns the button drawn in its checked state.
+    /// Returns the button as one that can be on or off, drawn in its checked state when `is_checked` (THEMEDARK-007). The toolbar's state says which.
     #[must_use]
     pub const fn checked(mut self, is_checked: bool) -> Self {
-        self.is_checked = is_checked;
+        self.is_checked = Some(is_checked);
         self
     }
 
@@ -150,8 +161,8 @@ impl ToolbarButton {
         }
     }
 
-    /// Returns the button as state: its command, its tooltip, whether its command is implemented and enabled, and the menu its
-    /// drop-down part opens, if it opens one.
+    /// Returns the button as state: its command, its tooltip, whether its command is implemented and enabled, its text if it has one, whether it is checked if
+    /// it can be, and the menu its drop-down part opens, if it opens one.
     fn state(&self, app: &App) -> Value {
         let mut state = json!({
             "kind": "button",
@@ -160,6 +171,10 @@ impl ToolbarButton {
             "isImplemented": CommandDispatcher::is_implemented(app, self.command),
             "isEnabled": CommandDispatcher::is_enabled(app, self.command),
         });
+        if let Some(fields) = state.as_object_mut() {
+            fields.extend(self.text.as_ref().map(|text| ("text".to_owned(), json!(text.as_ref()))));
+            fields.extend(self.is_checked.map(|is_checked| ("isChecked".to_owned(), json!(is_checked))));
+        }
         if let (Some(command), Some(rows), Some(fields)) = (self.drop_down_command(), &self.drop_down_rows, state.as_object_mut()) {
             let drop_down = json!({ "command": command.as_str(), "isOpen": self.is_drop_down_open, "rows": menu_rows_state(rows, app) });
             fields.insert("dropDown".to_owned(), drop_down);
@@ -181,6 +196,17 @@ impl ToolbarButton {
                 .child(div().w(px(DROP_DOWN_WIDTH)).h_full().flex().items_center().justify_center().overflow_hidden().child(icon("dropdown-arrow", window)));
         }
         self.with_not_implemented_wash(content, theme, app)
+    }
+
+    /// Returns the text after the icon, if the button has one: red while the command is not implemented, dim while it is disabled.
+    fn render_text(&self, is_enabled: bool, theme: &Theme, app: &App) -> Option<Div> {
+        let color = match (CommandDispatcher::is_implemented(app, self.command), is_enabled) {
+            (false, _) => theme.colors.not_implemented_text,
+            (true, true) => theme.colors.text_primary,
+            (true, false) => theme.colors.text_disabled,
+        };
+        let text = self.text.clone()?;
+        Some(div().flex_none().pl(px(theme.metrics.toolbar_text_button_gap.get())).whitespace_nowrap().text_color(to_color(color)).child(text))
     }
 
     /// Returns `content`, under the not-implemented wash when the button's command is not implemented (NOTDONE-003).
@@ -233,8 +259,13 @@ impl RenderOnce for ToolbarButton {
         let height = if self.is_row_height { theme.metrics.toolbar_row_height.get() } else { theme.metrics.toolbar_button_width.get() };
         let group = SharedString::from(format!("toolbar-button-{command}"));
         let mut glyph_part = div().id(ElementId::Name(command.as_str().into())).h_full().flex().items_center().justify_center();
-        glyph_part = if self.drop_down_command().is_some() { glyph_part.w(px(theme.metrics.toolbar_button_width.get())) } else { glyph_part.px(px(2.0)) };
-        glyph_part = glyph_part.child(self.render_glyph(is_enabled, &theme, window, app));
+        glyph_part = match (self.drop_down_command(), &self.text) {
+            (Some(_), _) => glyph_part.w(px(theme.metrics.toolbar_button_width.get())),
+            (None, None) => glyph_part.px(px(2.0)),
+            // The insets are those of the whole button, whose border is 1 px wide.
+            (None, Some(_)) => glyph_part.pl(px(theme.metrics.toolbar_text_button_start.get() - 1.0)).pr(px(theme.metrics.toolbar_text_button_end.get() - 1.0)),
+        };
+        glyph_part = glyph_part.child(self.render_glyph(is_enabled, &theme, window, app)).children(self.render_text(is_enabled, &theme, app));
         if is_enabled {
             glyph_part = glyph_part.on_click(move |_, _, click_app| {
                 let outcome = CommandDispatcher::run(command, &CommandArguments::default(), click_app);
@@ -249,6 +280,7 @@ impl RenderOnce for ToolbarButton {
             .group(group.clone())
             .capture_any_mouse_down(move |_, _, press_app| TooltipMemory::press(&pressed, press_app))
             .relative()
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
@@ -273,7 +305,7 @@ impl RenderOnce for ToolbarButton {
                 button = button.hover(|style| style.bg(to_color(colors.highlight_fill)).border_color(to_color(colors.highlight_border)));
             }
         }
-        if self.is_checked {
+        if self.is_checked == Some(true) {
             button = button.bg(to_color(colors.toolbar_checked_fill)).border_color(to_color(colors.accent));
         }
         button.child(TooltipMemory::render_recorder(&memory, app))
@@ -305,6 +337,10 @@ enum PressReach {
 pub enum ToolbarItem {
     /// A button that runs a command.
     Button(ToolbarButton),
+    /// A box that shows a value and opens a list to choose another from.
+    DropDownBox(ToolbarDropDownBox),
+    /// A box to search in, which takes what is left of the toolbar at its right end.
+    SearchBox(ToolbarSearchBox),
     /// A separator between groups of buttons.
     Separator,
 }
@@ -313,13 +349,21 @@ impl RenderOnce for ToolbarItem {
     fn render(self, _window: &mut Window, app: &mut App) -> impl IntoElement {
         match self {
             Self::Button(button) => button.into_any_element(),
+            Self::DropDownBox(drop_down_box) => drop_down_box.into_any_element(),
+            Self::SearchBox(search_box) => search_box.into_any_element(),
             Self::Separator => toolbar_separator(app).into_any_element(),
         }
     }
 }
 
-/// Returns the entries of a toolbar as state, in the order they are drawn: each button's command, tooltip and whether
-/// its command is implemented and enabled, with the menu of its drop-down part when it has one, and each separator's kind
+/// Returns the toolbar of a tool window with `items` from left to right. What does not fit is cut off at the right, after the search box has shrunk.
+pub fn tool_window_toolbar(items: Vec<ToolbarItem>, app: &App) -> Div {
+    let height = ActiveTheme::of(app).metrics.tool_window_toolbar_height.get();
+    div().flex().flex_row().items_center().h(px(height)).flex_none().px(px(3.0)).overflow_hidden().children(items)
+}
+
+/// Returns the entries of a toolbar as state, in the order they are drawn: the command of each control, its text, its tooltip and whether its command is
+/// implemented and enabled, whether a button is checked, the menu of its drop-down part when it has one, and each separator's kind
 /// (NOTDONE-006, FILECMD-041).
 pub fn toolbar_state(items: &[ToolbarItem], app: &App) -> Value {
     Value::Array(
@@ -327,6 +371,8 @@ pub fn toolbar_state(items: &[ToolbarItem], app: &App) -> Value {
             .iter()
             .map(|item| match item {
                 ToolbarItem::Button(button) => button.state(app),
+                ToolbarItem::DropDownBox(drop_down_box) => drop_down_box.state(app),
+                ToolbarItem::SearchBox(search_box) => search_box.state(app),
                 ToolbarItem::Separator => json!({ "kind": "separator" }),
             })
             .collect(),
@@ -336,7 +382,7 @@ pub fn toolbar_state(items: &[ToolbarItem], app: &App) -> Value {
 /// Returns a separator between groups of toolbar buttons: a 1 px line, 20 px tall.
 pub fn toolbar_separator(app: &App) -> Div {
     let theme = ActiveTheme::of(app);
-    div().w(px(1.0)).h(px(20.0)).mx(px(3.0)).bg(to_color(theme.colors.separator))
+    div().w(px(1.0)).h(px(20.0)).mx(px(3.0)).flex_none().bg(to_color(theme.colors.separator))
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! Unit tests for icon asset paths.
 
-use rustide_workspace::FileKind;
+use rustide_workspace::{FileKind, Severity};
 
-use crate::{file_icon, icon_asset_path};
+use crate::{file_icon, icon_asset_path, severity_icon};
 
 #[test]
 fn icon_asset_path_when_scale_differs_should_pick_the_smallest_size_that_is_large_enough() {
@@ -41,4 +41,9 @@ fn file_icon_when_given_each_file_kind_should_name_an_exported_icon() {
         // Assert
         assert_eq!(name, expected, "case: {kind:?}");
     }
+}
+
+#[test]
+fn severity_icon_when_given_each_severity_should_name_its_own_icon() {
+    assert_eq!([Severity::Error, Severity::Warning, Severity::Message].map(severity_icon), ["error", "warning", "message"]);
 }

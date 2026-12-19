@@ -199,7 +199,7 @@ const ROWS_WITH_A_CONDITION: [(&str, &str); 2] =
     [("edit.skip-next-matching-caret", "edit.insert-next-matching-caret"), ("edit.contract-selection", "edit.expand-selection")];
 
 /// The commands that act on what has the focus (MENUBAR-030), in the order the cases below list whether they are enabled.
-const FOCUSED_COMMANDS: [&str; 6] = ["edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select-all"];
+pub(crate) const FOCUSED_COMMANDS: [&str; 6] = ["edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select-all"];
 
 /// Returns the text in the field `name` of `row`, or an empty one when it has none.
 fn text<'row>(row: &'row Value, name: &str) -> &'row str {
@@ -259,7 +259,7 @@ fn can_meet(first: &Command, second: &Command) -> bool {
 }
 
 /// Returns whether the row that runs `command` is enabled, or `None` when there is no such row or the command itself does not agree.
-fn is_enabled(shell: &EditShell, command: &'static str) -> Option<bool> {
+pub(crate) fn is_enabled(shell: &EditShell, command: &'static str) -> Option<bool> {
     let rows = command_rows(&shell.edit_menu());
     let row = rows.iter().find(|row| text(row, "command") == command)?.get("isEnabled")?.as_bool()?;
     (row == shell.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(command)))).then_some(row)

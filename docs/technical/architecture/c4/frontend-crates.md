@@ -12,6 +12,7 @@ flowchart TB
     end
     subgraph features["Features"]
         solution_explorer["rustide-solution-explorer<br/><i>Solution Explorer tool window</i>"]
+        error_list_window["rustide-error-list-window<br/><i>Error List tool window</i>"]
         csharp["rustide-csharp<br/><i>C# language: grammar, coloring, language service</i>"]
     end
     subgraph layer_four["L4"]
@@ -43,6 +44,11 @@ flowchart TB
     solution_explorer --> user_interface
     solution_explorer --> workspace
     solution_explorer --> commands
+    rustide --> error_list_window
+    error_list_window --> user_interface
+    error_list_window --> workspace
+    error_list_window --> commands
+    error_list_window --> theme
     rustide --> editor_view
     rustide --> csharp
     csharp --> editor_view

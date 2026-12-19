@@ -287,4 +287,40 @@ pub struct ThemeMetrics {
     pub tooltip_height: LogicalPixels,
     /// The space between a tooltip's inner left and right edges and its text (MAINWIN-042).
     pub tooltip_text_inset: LogicalPixels,
+    /// The width at which the text of a tooltip for cut-off text goes on in the next line (ERRORLIST-028).
+    pub tooltip_wrap_width: LogicalPixels,
+    /// A row of a list with columns (ERRORLIST-004).
+    pub list_row_height: LogicalPixels,
+    /// The headings of a list with columns, with the line below them.
+    pub column_heading_height: LogicalPixels,
+    /// The space between the sides of a cell or a heading and its text.
+    pub list_cell_inset: LogicalPixels,
+    /// The space between the top of a list and the text shown in place of rows (ERRORLIST-005).
+    pub list_message_top: LogicalPixels,
+    /// The space between the left edge of a toolbar button with a text and its icon.
+    pub toolbar_text_button_start: LogicalPixels,
+    /// The space between its icon and its text.
+    pub toolbar_text_button_gap: LogicalPixels,
+    /// The space between its text and its right edge.
+    pub toolbar_text_button_end: LogicalPixels,
+    /// A drop-down box or a search box in a toolbar, with its border.
+    pub toolbar_box_height: LogicalPixels,
+    /// The space between the sides of such a box and its text.
+    pub toolbar_box_text_inset: LogicalPixels,
+    /// The width down to which a search box in a toolbar shrinks (ERRORLIST-002).
+    pub toolbar_search_box_minimum_width: LogicalPixels,
+    /// The boxes for the scope and the source in the Error List's toolbar (ERRORLIST-002).
+    pub error_list_box_width: LogicalPixels,
+    /// The search box in the Error List's toolbar (ERRORLIST-002).
+    pub error_list_search_box_width: LogicalPixels,
+    /// The Error List's column with the glyph of the severity (ERRORLIST-003).
+    pub error_list_severity_width: LogicalPixels,
+    /// The Error List's column Code.
+    pub error_list_code_width: LogicalPixels,
+    /// The Error List's column Project.
+    pub error_list_project_width: LogicalPixels,
+    /// The Error List's column File.
+    pub error_list_file_width: LogicalPixels,
+    /// The Error List's column Line.
+    pub error_list_line_width: LogicalPixels,
 }

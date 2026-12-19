@@ -3,20 +3,21 @@
 use std::{collections::BTreeMap, fmt};
 
 use gpui::{Context, EventEmitter};
+use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
 use crate::{
-    DockLayout, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
     ToolWindowSaving, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
-/// A tool window a feature registered, with the edge it docks to when first shown.
+/// A tool window a feature registered, with the place it docks to when first shown.
 #[derive(Clone)]
 pub struct RegisteredToolWindow {
     /// The title and content.
     pub entry: ToolWindowEntry,
-    /// The edge of the main window it docks to the first time it is shown, and after Reset Window Layout.
-    pub default_side: DockSide,
+    /// Where it is docked the first time it is shown, and after Reset Window Layout.
+    pub default_place: DefaultPlace,
     /// How it takes part in the navigation history, or `None` when it does not (NAVHIST-024).
     pub navigation: Option<ToolWindowNavigation>,
     /// How what is selected in it is saved, or `None` when Save Selected Items stays with the active document while the
@@ -24,6 +25,8 @@ pub struct RegisteredToolWindow {
     pub saving: Option<ToolWindowSaving>,
     /// Says whether what is selected in it could ever be saved, or `None` when every item could (FILECMD-025).
     pub savable_check: Option<SavableCheck>,
+    /// Its own command for each Edit menu command that it answers while the user works in it (MENUBAR-030).
+    pub edit_commands: &'static [(CommandId, CommandId)],
 }
 
 impl RegisteredToolWindow {
@@ -50,6 +53,14 @@ impl RegisteredToolWindow {
         self.savable_check = Some(check);
         self
     }
+
+    /// Returns the registration with rows of the Edit menu acting on what is selected in the tool window while the user works in it (MENUBAR-030): each pair
+    /// of `commands` is an Edit menu command and the tool window's command for it. [`crate::ToolWindowEditCommands`] has the contract.
+    #[must_use]
+    pub const fn with_edit_commands(mut self, commands: &'static [(CommandId, CommandId)]) -> Self {
+        self.edit_commands = commands;
+        self
+    }
 }
 
 impl fmt::Debug for RegisteredToolWindow {
@@ -57,9 +68,10 @@ impl fmt::Debug for RegisteredToolWindow {
         formatter
             .debug_struct("RegisteredToolWindow")
             .field("entry", &self.entry)
-            .field("default_side", &self.default_side)
+            .field("default_place", &self.default_place)
             .field("navigation", &self.navigation)
             .field("saving", &self.saving)
+            .field("edit_commands", &self.edit_commands)
             .finish_non_exhaustive()
     }
 }
@@ -134,11 +146,18 @@ impl DockingService {
         self.slid_out
     }
 
-    /// Adds the tool window `id` and shows it docked along its default edge.
+    /// Returns whether the content of the tool window `id` can be seen in a main window: it is open, the selected tab of its group, and slid out when that is
+    /// auto-hidden.
+    pub fn is_shown(&self, id: ToolWindowId) -> bool {
+        let is_in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group)) == Some(id);
+        is_in_front && (!self.layout.is_auto_hidden(id) || self.slid_out == Some(id))
+    }
+
+    /// Adds the tool window `id` and shows it docked at its default place.
     pub fn register(&mut self, id: ToolWindowId, tool_window: RegisteredToolWindow, context: &mut Context<'_, Self>) {
-        let side = tool_window.default_side;
+        let place = tool_window.default_place;
         self.tool_windows.insert(id, tool_window);
-        self.layout.show(id, side);
+        self.layout.add(id, place);
         context.notify();
     }
 
@@ -149,8 +168,8 @@ impl DockingService {
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered.
     pub fn show(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
-        let side = self.registered(id)?.default_side;
-        self.layout.show(id, side);
+        let place = self.registered(id)?.default_place;
+        self.layout.show(id, place);
         self.slid_out = self.layout.is_auto_hidden(id).then_some(id);
         self.active = Some(id);
         Self::request_focus(id, context);
@@ -169,9 +188,9 @@ impl DockingService {
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
     pub fn bring_forward(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
-        let side = self.registered(id)?.default_side;
+        let place = self.registered(id)?.default_place;
         let in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group)).filter(|shown| *shown != id);
-        self.layout.show(id, side);
+        self.layout.show(id, place);
         if !self.layout.is_auto_hidden(id) && in_front.is_some() && in_front == ToolWindowInUse::current(context) {
             self.active = Some(id);
             Self::request_focus(id, context);
@@ -271,8 +290,8 @@ impl DockingService {
     /// Returns [`DockingError::UnknownToolWindow`] for an unregistered window and the errors of
     /// [`DockLayout::dock_back`].
     pub fn dock_back(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
-        let side = self.registered(id)?.default_side;
-        self.layout.dock_back(id, side)?;
+        let place = self.registered(id)?.default_place;
+        self.layout.dock_back(id, place)?;
         Self::request_focus(id, context);
         context.notify();
         Ok(())
@@ -312,11 +331,11 @@ impl DockingService {
         Ok(())
     }
 
-    /// Puts every registered tool window back along its default edge, open, as at the first start.
+    /// Puts every registered tool window back at its default place, open, as at the first start.
     pub fn reset(&mut self, context: &mut Context<'_, Self>) {
         self.layout = DockLayout::new(self.edge_share);
         for (id, tool_window) in &self.tool_windows {
-            self.layout.show(*id, tool_window.default_side);
+            self.layout.add(*id, tool_window.default_place);
         }
         self.slid_out = None;
         context.notify();

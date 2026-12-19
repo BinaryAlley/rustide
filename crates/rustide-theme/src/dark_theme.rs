@@ -150,6 +150,11 @@ const fn dark_colors() -> ThemeColors {
         tooltip_fill: ThemeColor::rgb(0xF1, 0xF2, 0xF7),                        // THEMEDARK-105
         tooltip_border: ThemeColor::rgb(0x76, 0x76, 0x76),                      // THEMEDARK-105
         tooltip_text: ThemeColor::rgb(0x57, 0x57, 0x57),                        // THEMEDARK-105
+        column_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                 // THEMEDARK-215
+        column_heading_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-215
+        toolbar_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-042
+        toolbar_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-200
+        toolbar_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),                  // THEMEDARK-042
     }
 }
 
@@ -297,6 +302,24 @@ const fn dark_metrics() -> ThemeMetrics {
         tooltip_gap: LogicalPixels::new(4.0),
         tooltip_height: LogicalPixels::new(25.0),
         tooltip_text_inset: LogicalPixels::new(7.0),
+        tooltip_wrap_width: LogicalPixels::new(600.0),
+        list_row_height: LogicalPixels::new(20.0),
+        column_heading_height: LogicalPixels::new(20.0),
+        list_cell_inset: LogicalPixels::new(4.0),
+        list_message_top: LogicalPixels::new(6.0),
+        toolbar_text_button_start: LogicalPixels::new(4.0),
+        toolbar_text_button_gap: LogicalPixels::new(4.0),
+        toolbar_text_button_end: LogicalPixels::new(6.0),
+        toolbar_box_height: LogicalPixels::new(22.0),
+        toolbar_box_text_inset: LogicalPixels::new(5.0),
+        toolbar_search_box_minimum_width: LogicalPixels::new(80.0),
+        error_list_box_width: LogicalPixels::new(150.0),
+        error_list_search_box_width: LogicalPixels::new(200.0),
+        error_list_severity_width: LogicalPixels::new(24.0),
+        error_list_code_width: LogicalPixels::new(70.0),
+        error_list_project_width: LogicalPixels::new(140.0),
+        error_list_file_width: LogicalPixels::new(140.0),
+        error_list_line_width: LogicalPixels::new(50.0),
     }
 }
 

@@ -2,7 +2,7 @@
 
 use gpui::{
     AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
-    ScrollHandle, Styled as _, UniformListScrollHandle, canvas, div, fill, point, px, size,
+    ScrollHandle, SharedString, Styled as _, UniformListScrollHandle, canvas, div, fill, point, px, size,
 };
 use rustide_theme::Theme;
 
@@ -36,7 +36,7 @@ impl ListScrollBar {
     pub(crate) fn render<V: 'static>(
         &self,
         scroll: &UniformListScrollHandle,
-        selector: &'static str,
+        selector: impl Into<SharedString>,
         bar_of: fn(&mut V) -> &mut Self,
         theme: &Theme,
         context: &Context<'_, V>,
@@ -54,6 +54,7 @@ impl ListScrollBar {
         )
         .size_full();
         let dragged_scroll = scroll.clone();
+        let selector = selector.into();
         let drag = self.is_dragged().then(|| {
             pointer_capture(
                 context.listener(move |view, event: &MouseMoveEvent, _, listener_context| {
@@ -67,8 +68,8 @@ impl ListScrollBar {
             )
         });
         div()
-            .id(selector)
-            .debug_selector(move || selector.to_owned())
+            .id(selector.clone())
+            .debug_selector(move || selector.to_string())
             .absolute()
             .top_0()
             .right_0()

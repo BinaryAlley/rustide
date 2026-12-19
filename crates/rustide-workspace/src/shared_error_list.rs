@@ -103,6 +103,11 @@ impl SharedErrorList {
         self.change(source, |list| list.finish_project(source, project, earlier));
     }
 
+    /// Ends the current run of `source` as a whole, as [`ErrorList::finish_run`] does. Call it off the user interface thread.
+    pub fn finish_run(&self, source: &'static str) {
+        self.change(source, ErrorList::finish_run);
+    }
+
     /// Makes everything that happened so far readable. Call it off the user interface thread, because it goes over all entries.
     pub fn publish(&self) {
         let replaced = {

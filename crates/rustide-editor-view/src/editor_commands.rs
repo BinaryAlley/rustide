@@ -448,14 +448,15 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_editor_commands(app: &mut App) -> Result<(), CommandError> {
     for (command, action) in editor_commands() {
+        let id = command.id;
         if let Some(action) = action {
             let enablement: CommandEnablement = match FocusedAction::of(action) {
-                Some(focused) => Rc::new(move |enabled_app| focused.is_enabled(enabled_app)),
+                Some(focused) => Rc::new(move |enabled_app| focused.is_enabled(id, enabled_app)),
                 None => Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok()),
             };
-            CommandDispatcher::set_enablement(app, command.id, enablement);
+            CommandDispatcher::set_enablement(app, id, enablement);
         }
-        CommandDispatcher::register(app, command, action.map(handler_for))?;
+        CommandDispatcher::register(app, command, action.map(|handled| handler_for(id, handled)))?;
     }
     for (id, condition) in ENABLED_WHEN {
         CommandDispatcher::set_enablement(app, CommandId::new(id), Rc::new(move |enabled_app| holds_for_active_text(condition, enabled_app)));
@@ -472,12 +473,13 @@ fn holds_for_active_text(condition: TextCondition, app: &App) -> bool {
     condition(editor.as_ref().and_then(|view| view.read(app).model()))
 }
 
-/// Returns the handler that runs `action` on the target editor, or on the text field in use when no document is named.
-fn handler_for(action: EditorAction) -> CommandHandler {
+/// Returns the handler of the command `id`, which runs `action` on the target editor. When no document is named, a focused action goes to the text field or the
+/// tool window in use instead.
+fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
     Rc::new(move |arguments, app| {
         let path = arguments.get("path");
         let editor = match FocusedAction::of(action).filter(|_| path.is_none()) {
-            Some(focused) => match focused.run_or_editor(app)? {
+            Some(focused) => match focused.run_or_editor(id, app)? {
                 Some(editor) => editor,
                 None => return Ok(()),
             },

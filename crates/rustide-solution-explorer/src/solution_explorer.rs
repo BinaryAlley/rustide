@@ -8,9 +8,10 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems, Setting,
+    CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems, Setting,
     SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
-    ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
+    ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -375,12 +376,6 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the toolbar (SETOOL-001 to SETOOL-005).
-    fn render_toolbar(&self, context: &Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
-        div().flex().flex_row().items_center().h(px(theme.metrics.tool_window_toolbar_height.get())).flex_none().px(px(3.0)).children(self.toolbar_items())
-    }
-
     /// Returns the toolbar's buttons and separators, in the order they are drawn: the buttons of the search history from the first search on, in one group with
     /// Switch Views, then the others (SETOOL-002, SETOOL-015, SETOOL-016).
     fn toolbar_items(&self) -> Vec<ToolbarItem> {
@@ -610,7 +605,7 @@ impl Render for SolutionExplorer {
                 }
             })
             .on_key_down(context.listener(Self::tree_key_down))
-            .child(self.render_toolbar(context))
+            .child(tool_window_toolbar(self.toolbar_items(), context))
             .child(self.render_search_box(window, context))
             .child(div().flex_1().min_h_0().mt(px(2.0)).child(tree))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))

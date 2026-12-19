@@ -4,10 +4,12 @@ use std::{collections::BTreeSet, ops::Range, path::Path, rc::Rc, time::Duration}
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_text::TextPosition;
-use rustide_workspace::{EntryPlace, ErrorListEntryId, ErrorListSnapshot, ListedEntry, Severity, SharedErrorList};
+use rustide_workspace::{EntryPlace, ErrorListEntryId, ListedEntry, Severity, SharedErrorList};
 use serde_json::{Value, json};
 
-use crate::{ErrorListSource, Setting, SettingsRegistry, StatePart, StateRegistry, drop_in_background};
+use crate::{
+    ErrorListRows, ErrorListSource, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart, StateRegistry, drop_in_background,
+};
 
 /// How long the edits of documents are collected before the entries follow them.
 const FOLLOW_DELAY: Duration = Duration::from_millis(250);
@@ -28,7 +30,7 @@ struct MainErrorList(Entity<ErrorListService>);
 
 impl Global for MainErrorList {}
 
-/// The entries of the Error List, which of them is selected and which severities are shown, whether or not the window is open (specs/build/error-list.md).
+/// The entries of the Error List, which of them are selected and which severities are shown, whether or not the window is open (specs/build/error-list.md).
 ///
 /// This is the Error List extension point. Its contract:
 ///
@@ -37,6 +39,9 @@ impl Global for MainErrorList {}
 /// - What a source publishes can be read at once. The window and the state `error-list.entries` show it in the order of ERRORLIST-015.
 /// - Places follow the edits of open documents by themselves. The list does that in the background, a moment after the edit.
 /// - Closing the solution empties the list and ends all runs. A feature stops its work before that; what it adds later is shown.
+///
+/// A view of the list observes the service ([`ErrorListService::global`]), which notifies when entries were published, when a severity is shown or hidden and
+/// when others are selected, and draws [`ErrorListService::rows`] with [`ErrorListService::selection`]. It changes both with commands only.
 ///
 /// The user interface thread never works with the list itself, only with snapshots of it, whose cost does not grow with the number of entries: the entries are
 /// in the order of their severity first, so hiding a severity leaves out one range of them.
@@ -50,8 +55,8 @@ pub struct ErrorListService {
     list: SharedErrorList,
     /// The names of the sources.
     sources: BTreeSet<&'static str>,
-    /// The entry selected last. It may be gone, and then no entry is selected.
-    selected: Option<ErrorListEntryId>,
+    /// The entries selected.
+    selection: ListSelection<ErrorListRows>,
     /// Tells the observers when a severity is shown or hidden.
     _subscription: Subscription,
 }
@@ -63,41 +68,73 @@ impl ErrorListService {
     ///
     /// Returns the name when a feature has that source already.
     pub fn source(app: &mut App, name: &'static str) -> Result<ErrorListSource, &'static str> {
-        Self::service(app).update(app, |this, _| if this.sources.insert(name) { Ok(ErrorListSource::new(name, this.list.clone())) } else { Err(name) })
+        Self::global(app).update(app, |this, _| if this.sources.insert(name) { Ok(ErrorListSource::new(name, this.list.clone())) } else { Err(name) })
+    }
+
+    /// Returns the service of `app`, for a view that shows the list.
+    pub fn global(app: &mut App) -> Entity<Self> {
+        if let Some(main) = app.try_global::<MainErrorList>() {
+            return main.0.clone();
+        }
+        let service = app.new(Self::new);
+        app.set_global(MainErrorList(service.clone()));
+        service
+    }
+
+    /// Returns the entries that are shown, as they were published last, in the order shown.
+    pub fn rows(&self, app: &App) -> ErrorListRows {
+        ErrorListRows::new(self.list.snapshot(), |severity| SettingsRegistry::get(app, shown_setting(severity)))
+    }
+
+    /// Returns which entries are selected (ERRORLIST-025).
+    pub const fn selection(&self) -> &ListSelection<ErrorListRows> {
+        &self.selection
     }
 
     /// Makes the entries in the document at `path` follow an edit of it, a moment later (ERRORLIST-033).
     pub(crate) fn map_through_edit(app: &mut App, path: &Path, replaced: &Range<TextPosition>, new_end: TextPosition) {
-        Self::change(app, |list, _| list.map_through_edit(path, replaced.clone(), new_end));
+        Self::change(app, |this, _| this.list.map_through_edit(path, replaced.clone(), new_end));
     }
 
     /// Puts the entries in the document at `path` back to where they were reported, because it was closed without saving (ERRORLIST-033).
     pub(crate) fn forget_edits(app: &mut App, path: &Path) {
-        Self::change(app, |list, _| list.forget_edits(path));
+        Self::change(app, |this, _| this.list.forget_edits(path));
     }
 
     /// Empties the list, as closing the solution does (ERRORLIST-036).
     pub(crate) fn clear(app: &mut App) {
-        Self::change(app, |list, context| {
-            drop_in_background(list.clear(), context);
+        Self::change(app, |this, context| {
+            drop_in_background((this.list.clear(), this.selection.clear()), context);
             context.notify();
         });
     }
 
-    /// Selects the entry `id` (ERRORLIST-025).
+    /// Selects the entry `id` in the way `change` says (ERRORLIST-025).
     ///
     /// # Errors
     ///
     /// Returns why nothing happened: no entry has that id.
-    pub(crate) fn select(app: &mut App, id: ErrorListEntryId) -> Result<(), String> {
-        Self::service(app).update(app, |this, context| {
-            if this.list.snapshot().entry(id).is_none() {
+    pub(crate) fn select(app: &mut App, id: ErrorListEntryId, change: SelectionChange) -> Result<(), String> {
+        Self::global(app).update(app, |this, context| {
+            let rows = this.rows(context);
+            if rows.snapshot().entry(id).is_none() {
                 return Err(format!("The Error List has no entry with the id {id}."));
             }
-            this.selected = Some(id);
+            let replaced = this.selection.select(&rows, id, change);
+            drop_in_background((replaced, rows), context);
             context.notify();
             Ok(())
         })
+    }
+
+    /// Selects all entries shown (ERRORLIST-061).
+    pub(crate) fn select_all(app: &mut App) {
+        Self::global(app).update(app, |this, context| {
+            let rows = this.rows(context);
+            let replaced = this.selection.select_all(&rows);
+            drop_in_background((replaced, rows), context);
+            context.notify();
+        });
     }
 
     /// Returns where the entry `id` points to now, or `None` when it names no file.
@@ -111,7 +148,7 @@ impl ErrorListService {
     ///
     /// Returns the identifier when the state is already registered.
     pub(crate) fn register_state(app: &mut App) -> Result<(), &'static str> {
-        let service = Self::service(app);
+        let service = Self::global(app);
         StateRegistry::register_long(
             app,
             "error-list.entries",
@@ -120,33 +157,26 @@ impl ErrorListService {
         )
     }
 
-    /// Returns the service of `app`, which has none until it is needed.
-    fn service(app: &mut App) -> Entity<Self> {
-        if let Some(main) = app.try_global::<MainErrorList>() {
-            return main.0.clone();
-        }
-        let service = app.new(|context: &mut Context<'_, Self>| {
-            let list = SharedErrorList::new();
-            let changes = list.changes();
-            let following = context.spawn(async move |service, task_context| {
-                while changes.recv().await.is_ok() {
-                    if service.update(task_context, |_, update_context| update_context.notify()).is_err() {
-                        break;
-                    }
+    /// Creates the service, with no entries.
+    fn new(context: &mut Context<'_, Self>) -> Self {
+        let list = SharedErrorList::new();
+        let changes = list.changes();
+        let following = context.spawn(async move |service, task_context| {
+            while changes.recv().await.is_ok() {
+                if service.update(task_context, |_, update_context| update_context.notify()).is_err() {
+                    break;
                 }
-            });
-            let subscription = context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify());
-            Self { _following: following, catching_up: None, list, sources: BTreeSet::new(), selected: None, _subscription: subscription }
+            }
         });
-        app.set_global(MainErrorList(service.clone()));
-        service
+        let subscription = context.observe_global::<SettingsRegistry>(|_, observer_context| observer_context.notify());
+        Self { _following: following, catching_up: None, list, sources: BTreeSet::new(), selection: ListSelection::default(), _subscription: subscription }
     }
 
     /// Tells the list what happened in the user interface, and makes it follow in the background.
-    fn change(app: &mut App, change: impl FnOnce(&SharedErrorList, &mut Context<'_, Self>)) {
+    fn change(app: &mut App, change: impl FnOnce(&mut Self, &mut Context<'_, Self>)) {
         let Some(service) = app.try_global::<MainErrorList>().map(|main| main.0.clone()) else { return };
         service.update(app, |this, context| {
-            change(&this.list, context);
+            change(this, context);
             this.catch_up(context);
         });
     }
@@ -173,27 +203,22 @@ impl ErrorListService {
     /// Returns the entries in `part` of those shown, what is selected and what is hidden. The work for it depends on the number of those entries only
     /// (LONGSTATE-030).
     fn state(&self, part: StatePart, app: &App) -> Value {
-        let snapshot = self.list.snapshot();
-        let shown = |severity: Severity, setting: &Setting<bool>| if SettingsRegistry::get(app, setting) { snapshot.range(severity) } else { 0..0 };
-        let errors = shown(Severity::Error, &SHOW_ERRORS);
-        let warnings = shown(Severity::Warning, &SHOW_WARNINGS);
-        let messages = shown(Severity::Message, &SHOW_MESSAGES);
-        let entry_count = errors.len().saturating_add(warnings.len()).saturating_add(messages.len());
-        // Skipping takes no steps along a range, so the position of the part does not matter.
-        let positions = errors.chain(warnings).chain(messages).skip(part.start()).take(part.count());
-        let entries: Vec<Value> = positions.filter_map(|position| snapshot.entries().get(position)).map(|listed| self.entry_state(listed)).collect();
+        let rows = self.rows(app);
+        let snapshot = rows.snapshot();
+        let positions = (part.start()..rows.row_count()).take(part.count());
+        let entries: Vec<Value> = positions.filter_map(|position| rows.entry_at(position)).map(|listed| self.entry_state(listed)).collect();
         json!({
             "entries": entries,
-            "entryCount": entry_count,
+            "entryCount": rows.row_count(),
             "firstEntry": part.start(),
             "counts": {
-                "errors": count_state(&snapshot, Severity::Error),
-                "warnings": count_state(&snapshot, Severity::Warning),
-                "messages": count_state(&snapshot, Severity::Message),
+                "errors": count_state(&rows, Severity::Error),
+                "warnings": count_state(&rows, Severity::Warning),
+                "messages": count_state(&rows, Severity::Message),
             },
-            "showsErrors": SettingsRegistry::get(app, &SHOW_ERRORS),
-            "showsWarnings": SettingsRegistry::get(app, &SHOW_WARNINGS),
-            "showsMessages": SettingsRegistry::get(app, &SHOW_MESSAGES),
+            "showsErrors": rows.shows(Severity::Error),
+            "showsWarnings": rows.shows(Severity::Warning),
+            "showsMessages": rows.shows(Severity::Message),
             "buildNumber": snapshot.run_number(),
             "hasLeftOutEntries": snapshot.left_out_count() > 0,
         })
@@ -218,13 +243,13 @@ impl ErrorListService {
             "tool": entry.tool,
             "source": listed.source,
             "helpAddress": entry.help_address,
-            "isSelected": self.selected == Some(listed.id),
+            "isSelected": self.selection.contains(listed.id),
         })
     }
 }
 
 /// Returns what automation calls `severity`.
-pub(crate) const fn severity_name(severity: Severity) -> &'static str {
+pub const fn severity_name(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "error",
         Severity::Warning => "warning",
@@ -232,9 +257,16 @@ pub(crate) const fn severity_name(severity: Severity) -> &'static str {
     }
 }
 
-/// Returns the number of entries of `severity` as its button shows it: those that the filters leave, and all. There are no filters yet, and hiding a severity
-/// is none (ERRORLIST-011).
-fn count_state(snapshot: &ErrorListSnapshot, severity: Severity) -> Value {
-    let count = snapshot.count(severity);
-    json!({ "shown": count, "total": count })
+/// Returns the setting that says whether entries of `severity` are shown.
+pub(crate) const fn shown_setting(severity: Severity) -> &'static Setting<bool> {
+    match severity {
+        Severity::Error => &SHOW_ERRORS,
+        Severity::Warning => &SHOW_WARNINGS,
+        Severity::Message => &SHOW_MESSAGES,
+    }
+}
+
+/// Returns the number of entries of `severity` as its button shows it: those that the filters leave, hiding the severity included, and all (ERRORLIST-011).
+fn count_state(rows: &ErrorListRows, severity: Severity) -> Value {
+    json!({ "shown": rows.shown_count(severity), "total": rows.snapshot().count(severity) })
 }

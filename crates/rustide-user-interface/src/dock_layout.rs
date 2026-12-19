@@ -8,8 +8,8 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPosition, SplitAxis, SplitChild, ToolWindowGroup,
-    ToolWindowId,
+    DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPlace, GroupPosition, SplitAxis,
+    SplitChild, ToolWindowGroup, ToolWindowId,
 };
 
 /// The smallest share of two neighbors' space a splitter leaves either of them.
@@ -17,6 +17,9 @@ const MINIMUM_SHARE: f32 = 0.05;
 
 /// The share of a pane a window takes when it is docked beside that pane (an inner or outer target).
 const BESIDE_SHARE: f32 = 0.5;
+
+/// The share of the height that the pane below the documents takes from them (BUILDBASE-002).
+const BELOW_DOCUMENTS_SHARE: f32 = 0.3;
 
 /// Where every tool window is: docked in the tree around the document well, auto-hidden, floating, or closed.
 ///
@@ -32,6 +35,8 @@ pub struct DockLayout {
     closed: BTreeSet<ToolWindowId>,
     /// For each floating window, the docked group it left, to dock it back into.
     previous_group: BTreeMap<ToolWindowId, GroupId>,
+    /// The windows that were docked below the documents by default, with what orders them there.
+    below_documents: BTreeMap<ToolWindowId, GroupPlace>,
     /// The share of the main window a window takes when docked along one of its edges.
     edge_share: f32,
     /// The number the next new group gets.
@@ -47,6 +52,7 @@ impl DockLayout {
             floating: Vec::new(),
             closed: BTreeSet::new(),
             previous_group: BTreeMap::new(),
+            below_documents: BTreeMap::new(),
             edge_share: edge_share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE),
             next_group: 1,
         }
@@ -138,12 +144,20 @@ impl DockLayout {
         }
     }
 
-    /// Opens `id` again where it was, selecting it in its group. A window never shown before is docked along the
-    /// `default_side` edge of the main window.
-    pub fn show(&mut self, id: ToolWindowId, default_side: DockSide) {
-        if !self.contains(id) {
-            self.insert_at_edge(id, default_side);
+    /// Docks `id` at `default_place`, open, unless the layout has it already. Below the documents the first tab is selected, whichever window came last.
+    pub fn add(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) {
+        if self.contains(id) {
+            return;
         }
+        match default_place.into() {
+            DefaultPlace::Edge(side) => self.insert_at_edge(id, side),
+            DefaultPlace::BelowDocuments(place) => self.insert_below_documents(id, place),
+        }
+    }
+
+    /// Opens `id` again where it was, selecting it in its group. A window never shown before is docked at `default_place`.
+    pub fn show(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) {
+        self.add(id, default_place);
         self.closed.remove(&id);
         self.select(id);
     }
@@ -208,10 +222,13 @@ impl DockLayout {
                 return Err(DockingError::UnknownGroup { group: group.0 });
             }
         }
-        self.detach(id);
-        self.closed.remove(&id);
-        self.previous_group.remove(&id);
-        self.prune_empty_groups(target);
+        self.leave_place(
+            id,
+            match target {
+                DockTarget::Group { group, .. } => Some(group),
+                DockTarget::MainWindowEdge(_) => None,
+            },
+        );
         match target {
             DockTarget::MainWindowEdge(side) => self.insert_at_edge(id, side),
             DockTarget::Group { group, position: GroupPosition::Center } => self.insert_as_tab(id, group),
@@ -260,22 +277,23 @@ impl DockLayout {
         Ok(())
     }
 
-    /// Docks a floating `id` back into the group it left, or along the `default_side` edge when that group is gone.
+    /// Docks a floating `id` back into the group it left, or at `default_place` when that group is gone.
     /// Does nothing to a docked window.
     ///
     /// # Errors
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when `id` is not in the layout.
-    pub fn dock_back(&mut self, id: ToolWindowId, default_side: DockSide) -> Result<(), DockingError> {
+    pub fn dock_back(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) -> Result<(), DockingError> {
         self.require(id)?;
         if !self.is_floating(id) {
             return Ok(());
         }
-        let target = match self.previous_group.get(&id).copied().filter(|group| self.group_path(*group).is_some()) {
-            Some(group) => DockTarget::Group { group, position: GroupPosition::Center },
-            None => DockTarget::MainWindowEdge(default_side),
-        };
-        self.dock(id, target)
+        if let Some(group) = self.previous_group.get(&id).copied().filter(|group| self.group_path(*group).is_some()) {
+            return self.dock(id, DockTarget::Group { group, position: GroupPosition::Center });
+        }
+        self.leave_place(id, None);
+        self.show(id, default_place);
+        Ok(())
     }
 
     /// Records that the floating group `group` was moved or resized to `bounds`.
@@ -417,6 +435,26 @@ impl DockLayout {
         self.insert_at_root_edge(group, side, self.edge_share);
     }
 
+    /// Docks `id` below the documents: in the group there at the tab that `place` gives it, or in a new pane when there is none.
+    fn insert_below_documents(&mut self, id: ToolWindowId, place: GroupPlace) {
+        self.below_documents.insert(id, place);
+        let is_below = |group: &ToolWindowGroup| group.windows.iter().any(|window| *window != id && self.below_documents.contains_key(window));
+        let existing =
+            self.root.groups().into_iter().filter(|group| is_below(group)).map(|group| group.id).find(|group| self.auto_hide_side(*group) == DockSide::Bottom);
+        let Some(path) = existing.and_then(|group| self.group_path(group)) else {
+            let well_path = self.root.find_path(&|node| matches!(node, DockNode::DocumentWell)).unwrap_or_default();
+            let group = self.new_group(id);
+            self.insert_beside(&well_path, DockSide::Bottom, group, BELOW_DOCUMENTS_SHARE);
+            return;
+        };
+        if let Some(DockNode::Group(group)) = self.root.at_mut(&path) {
+            let comes_later = |window: &ToolWindowId| self.below_documents.get(window).is_some_and(|other| *other > place);
+            let position = group.windows.iter().position(comes_later).unwrap_or(group.windows.len());
+            group.windows.insert(position, id);
+            group.selected = group.windows.first().copied();
+        }
+    }
+
     /// Puts `group` at the `side` end of the whole docked tree, taking `share` of its space.
     fn insert_at_root_edge(&mut self, group: ToolWindowGroup, side: DockSide, share: f32) {
         let new_node = DockNode::Group(group);
@@ -467,6 +505,14 @@ impl DockLayout {
         DockNode::Split(DockSplit { axis: side.axis(), children })
     }
 
+    /// Takes `id` from where it is so that it can be docked elsewhere, open, and removes the groups that are left empty, except `kept`.
+    fn leave_place(&mut self, id: ToolWindowId, kept: Option<GroupId>) {
+        self.detach(id);
+        self.closed.remove(&id);
+        self.previous_group.remove(&id);
+        self.prune_empty_groups(kept);
+    }
+
     /// Takes `id` out of its group; removes the group when it is left empty, and a split left with one child.
     fn detach(&mut self, id: ToolWindowId) {
         for floating in &mut self.floating {
@@ -479,13 +525,9 @@ impl DockLayout {
         Self::detach_from(&mut self.root, id);
     }
 
-    /// Removes the empty groups no floating window will dock back into, except the group `target` names, and tidies
-    /// the tree.
-    fn prune_empty_groups(&mut self, target: DockTarget) {
-        let mut kept: BTreeSet<GroupId> = self.previous_group.values().copied().collect();
-        if let DockTarget::Group { group, .. } = target {
-            kept.insert(group);
-        }
+    /// Removes the empty groups no floating window will dock back into, except `target`, and tidies the tree.
+    fn prune_empty_groups(&mut self, target: Option<GroupId>) {
+        let kept: BTreeSet<GroupId> = self.previous_group.values().copied().chain(target).collect();
         Self::prune_from(&mut self.root, &kept);
     }
 

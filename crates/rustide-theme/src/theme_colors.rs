@@ -258,4 +258,14 @@ pub struct ThemeColors {
     pub tooltip_border: ThemeColor,
     /// The text of a tooltip (THEMEDARK-105).
     pub tooltip_text: ThemeColor,
+    /// The headings of a list with columns (THEMEDARK-215).
+    pub column_heading_text: ThemeColor,
+    /// The 1 px lines between and below those headings (THEMEDARK-215).
+    pub column_heading_line: ThemeColor,
+    /// The fill of a drop-down box in a toolbar (THEMEDARK-042).
+    pub toolbar_box_fill: ThemeColor,
+    /// Its fill under the pointer (THEMEDARK-200).
+    pub toolbar_box_hover_fill: ThemeColor,
+    /// Its 1 px border (THEMEDARK-042).
+    pub toolbar_box_border: ThemeColor,
 }

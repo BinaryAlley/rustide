@@ -5,6 +5,7 @@ mod closed_folders;
 mod dangerous_commands;
 mod edit_menu;
 mod edit_shell;
+mod error_list_window;
 mod messages_and_entries;
 mod missing_files;
 mod undo_redo;

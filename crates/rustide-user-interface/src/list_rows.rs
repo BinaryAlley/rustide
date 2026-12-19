@@ -1,0 +1,22 @@
+//! The [`ListRows`] trait.
+
+use std::hash::Hash;
+
+/// The rows of a list at one moment, each with a key that stays the same when rows come, go and move. [`crate::ListSelection`] and [`crate::ColumnList`] work
+/// with any list that has them.
+///
+/// Both keep the rows they were given last, and ask them in every frame. So a clone shares what it can, and neither a clone nor any answer may take longer the
+/// more rows there are.
+pub trait ListRows: Clone + Send + 'static {
+    /// What tells a row apart from every other, now and later. The key of a row that is gone is never given to another one.
+    type Key: Copy + Eq + Hash + Send + 'static;
+
+    /// Returns how many rows there are.
+    fn row_count(&self) -> usize;
+
+    /// Returns the key of the row at `position`, counted from 0, or `None` past the last one.
+    fn key_at(&self, position: usize) -> Option<Self::Key>;
+
+    /// Returns where the row `key` is, or `None` when it is not among the rows.
+    fn position(&self, key: Self::Key) -> Option<usize>;
+}

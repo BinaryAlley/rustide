@@ -41,6 +41,12 @@ impl ErrorListSource {
         self.list.finish_project(self.name, project, earlier);
     }
 
+    /// Ends the run as a whole, also one that was cancelled or finished no project. Until a run ends, or reports an entry or the end of a project, the empty
+    /// list says what it said before it (ERRORLIST-005). Like everything else this is shown at [`Self::publish`].
+    pub fn finish_run(&self) {
+        self.list.finish_run(self.name);
+    }
+
     /// Makes everything done so far readable at once, by people and agents (BUILDBASE-052). It goes over all entries, so a running source calls it at most four
     /// times a second (ERRORLIST-032), and once more at its end.
     pub fn publish(&self) {

@@ -7,8 +7,8 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, Setting,
-    SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, save_service::SaveService,
+    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, Setting,
+    SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, save_service::SaveService,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -208,19 +208,19 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
 }
 
-/// Registers the tool window `id` with `docking`, shown at once along `default_side`, and registers `show_command`,
+/// Registers the tool window `id` with `docking`, shown at once at its default place, and registers `show_command`,
 /// which shows it again after it was closed (MENUBAR-026).
 ///
 /// This is the whole tool window extension point. A feature gives a stable `id`, a [`ToolWindowEntry`] (its title,
-/// view and focus handle), the edge it docks to at first, and the command for its View menu row. In return the shell
-/// draws it in a group frame with the title bar, tabs and buttons, and every docking command works on it: float, dock,
+/// view and focus handle), the place it docks to at first, an edge or the group below the documents ([`DefaultPlace`]), and the command for its View menu row.
+/// In return the shell draws it in a group frame with the title bar, tabs and buttons, and every docking command works on it: float, dock,
 /// auto hide, close, drag to the dock guides, resize, reset. A closed or floating window keeps its place in the
 /// layout, so showing or docking it again puts it back where it was. The feature never sees the layout; it shows up in
 /// the `shell.docking` state for automation like every other window. A tool window registered
 /// [`RegisteredToolWindow::with_navigation`] also takes part in the navigation history (see
 /// [`NavigationService`]): showing it or clicking into it records it as a place. While the user works in a tool window
 /// registered [`RegisteredToolWindow::with_saving`], Save Selected Items applies to what is selected in it (see
-/// [`crate::ToolWindowSaving`]).
+/// [`crate::ToolWindowSaving`]). With [`RegisteredToolWindow::with_edit_commands`], rows of the Edit menu run commands of the tool window in the same way.
 ///
 /// # Errors
 ///
@@ -239,6 +239,7 @@ pub fn register_tool_window(
         NavigationService::add_tool_window(app, id, tool_window.entry.title().clone(), navigation);
     }
     SaveService::add_tool_window(app, id, &tool_window);
+    ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands);
     docking.update(app, |service, context| service.register(id, tool_window, context));
     Ok(())
 }
@@ -249,9 +250,9 @@ fn show_and_record(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut
     docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())
 }
 
-/// Returns a registration for a tool window showing `entry`, docked along `default_side` at first.
-pub const fn tool_window(entry: ToolWindowEntry, default_side: DockSide) -> RegisteredToolWindow {
-    RegisteredToolWindow { entry, default_side, navigation: None, saving: None, savable_check: None }
+/// Returns a registration for a tool window showing `entry`, docked at `default_place` at first.
+pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace>) -> RegisteredToolWindow {
+    RegisteredToolWindow { entry, default_place: default_place.into(), edit_commands: &[], navigation: None, saving: None, savable_check: None }
 }
 
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left

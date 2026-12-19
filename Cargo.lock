@@ -4680,6 +4680,7 @@ dependencies = [
  "rustide-commands",
  "rustide-csharp",
  "rustide-editor-view",
+ "rustide-error-list-window",
  "rustide-git",
  "rustide-platform",
  "rustide-solution-explorer",
@@ -4814,6 +4815,22 @@ dependencies = [
  "rustide-user-interface",
  "rustide-workspace",
  "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-error-list-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-testkit",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
  "serde_json",
  "tempfile",
  "tracing",

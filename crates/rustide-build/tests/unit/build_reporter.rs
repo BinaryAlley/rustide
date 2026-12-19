@@ -164,3 +164,22 @@ fn add_outputs_when_the_line_is_0_should_name_the_file_only() {
     let place = output.snapshot().line(0).and_then(|line| line.message.map(|message| message.place.clone()));
     assert_eq!(place, Some(None), "the output only goes to lines");
 }
+
+/// Covers ERRORLIST-005: a build that ends without having finished a project, such as one cancelled at once, counts as one that ended.
+#[test]
+fn finish_when_no_project_was_finished_should_say_that_the_solution_was_built() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (mut reporter, _output) = reporter_in(&context).expect("the names are new");
+    let build = record(1);
+    let has_reports = || context.update(|app| ErrorListService::global(app).read(app).rows(app).snapshot().has_reports());
+    reporter.begin(&build);
+    reporter.publish();
+    let while_running = has_reports();
+
+    // Act
+    reporter.finish(&build, BuildEnding::Cancelled);
+
+    // Assert
+    assert_eq!((while_running, has_reports()), (false, true));
+}

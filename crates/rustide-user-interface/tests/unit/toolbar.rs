@@ -2,11 +2,34 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use gpui::{Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, Window, div};
+use gpui::{
+    Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
+    div, px,
+};
 use rustide_commands::{Command, CommandId};
+use rustide_theme::{LogicalPixels, Theme};
 use serde_json::json;
 
-use crate::{CommandDispatcher, CommandHandler, ToolbarButton, ToolbarItem, toolbar_state};
+use crate::{
+    ActiveTheme, CommandDispatcher, CommandHandler, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, to_color, tool_window_toolbar,
+    toolbar_state,
+};
+
+/// A toolbar with a drop-down box and a search box in a narrow room.
+struct BoxToolbar {
+    /// How wide the toolbar is.
+    width: f32,
+}
+
+impl Render for BoxToolbar {
+    fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let items = vec![
+            ToolbarItem::DropDownBox(ToolbarDropDownBox::new(CommandId::new("test.choose"), "Everything", "What to show", LogicalPixels::new(150.0))),
+            ToolbarItem::SearchBox(ToolbarSearchBox::new(CommandId::new("test.search"), "Search", LogicalPixels::new(200.0))),
+        ];
+        div().w(px(self.width)).child(tool_window_toolbar(items, context))
+    }
+}
 
 /// What a toolbar button is drawn in, such as a tool window, which is told of the presses that reach it.
 struct ButtonOwner {
@@ -125,4 +148,105 @@ fn keeping_focus_when_the_button_is_clicked_should_run_its_command_without_telli
         // Assert
         assert_eq!((run_count.get(), press_count.get()), expected, "case: {case}");
     }
+}
+
+/// Covers ERRORLIST-062 and NOTDONE-006: every control is in the state with what it says, and whether it does something.
+#[test]
+fn toolbar_state_when_there_are_boxes_and_buttons_with_text_should_have_what_they_show() {
+    // Arrange
+    let context = TestAppContext::single();
+    let implemented = CommandId::new("test.implemented");
+    let later = CommandId::new("test.later");
+    context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(implemented, "Implemented"), Some(Rc::new(|_, _| Ok(()))))?;
+            CommandDispatcher::register(app, Command::new(later, "Later").not_implemented(), None)
+        })
+        .expect("the ids are new");
+    let items = [
+        ToolbarItem::DropDownBox(ToolbarDropDownBox::new(later, "Everything", "What to show", LogicalPixels::new(80.0))),
+        ToolbarItem::Button(ToolbarButton::new(implemented, "error", "Show errors").with_text("3 Errors").checked(false)),
+        ToolbarItem::SearchBox(ToolbarSearchBox::new(later, "Search", LogicalPixels::new(80.0))),
+    ];
+
+    // Act
+    let state = context.read(|app| toolbar_state(&items, app));
+
+    // Assert
+    assert_eq!(
+        state,
+        json!([
+            { "kind": "dropDownBox", "command": "test.later", "text": "Everything", "tooltip": "What to show", "isImplemented": false, "isEnabled": true },
+            {
+                "kind": "button", "command": "test.implemented", "tooltip": "Show errors", "text": "3 Errors", "isChecked": false, "isImplemented": true,
+                "isEnabled": true
+            },
+            { "kind": "searchBox", "command": "test.later", "text": "Search", "isImplemented": false, "isEnabled": true },
+        ])
+    );
+}
+
+/// Covers ERRORLIST-002 and NOTDONE-003: the boxes run their commands when they can, say nothing happened when they cannot, and only the search box shrinks.
+#[test]
+fn tool_window_toolbar_when_it_has_boxes_should_run_their_commands_and_shrink_the_search_box_only() {
+    for (case, is_enabled, expected_runs) in [("enabled", true, 2), ("disabled", false, 0)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let run_count = Rc::new(Cell::new(0));
+        context.update(|app| {
+            app.set_global(ActiveTheme(Theme::dark()));
+            for command in [CommandId::new("test.choose"), CommandId::new("test.search")] {
+                let counted = Rc::clone(&run_count);
+                let handler: CommandHandler = Rc::new(move |_, _| {
+                    counted.set(counted.get() + 1);
+                    Ok(())
+                });
+                CommandDispatcher::register(app, Command::new(command, "Box"), Some(handler)).expect("the id is new");
+                CommandDispatcher::set_enablement(app, command, Rc::new(move |_| is_enabled));
+            }
+        });
+        let (toolbar, window) = context.add_window_view(|_, _| BoxToolbar { width: 600.0 });
+        let bounds = |drawn: &mut VisualTestContext| ["test.choose-button", "test.search-button"].map(|selector| drawn.debug_bounds(selector));
+        let wide = bounds(window);
+
+        // Act
+        for shown in wide.into_iter().flatten() {
+            window.simulate_click(shown.center(), Modifiers::none());
+        }
+        toolbar.update(window, |narrow, view_context| {
+            narrow.width = 260.0;
+            view_context.notify();
+        });
+        window.run_until_parked();
+
+        // Assert
+        let [Some(choose), Some(search)] = wide else { panic!("both are drawn: {wide:?}") };
+        let [Some(narrow_choose), Some(narrow_search)] = bounds(window) else { panic!("both are drawn") };
+        assert_eq!(run_count.get(), expected_runs, "case: {case}");
+        assert!(search.left() > choose.right(), "the search box is at the right end");
+        assert_eq!(narrow_choose.size.width, choose.size.width);
+        assert!(narrow_search.size.width < search.size.width && narrow_search.size.width > px(0.0), "{narrow_search:?} is narrower than {search:?}");
+    }
+}
+
+/// Covers NOTDONE-003: a box whose command does nothing yet is marked without being touched.
+#[test]
+fn tool_window_toolbar_when_the_commands_of_its_boxes_are_not_implemented_should_lay_the_wash_over_their_icons() {
+    // Arrange
+    let wash = to_color(Theme::dark().colors.not_implemented_icon_wash);
+    let mut context = TestAppContext::single();
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        for command in ["test.choose", "test.search"] {
+            CommandDispatcher::register(app, Command::new(CommandId::new(command), "Box").not_implemented(), None).expect("the id is new");
+        }
+    });
+
+    // Act
+    let (_toolbar, window) = context.add_window_view(|_, _| BoxToolbar { width: 600.0 });
+    window.run_until_parked();
+
+    // Assert
+    let quads = window.update(|drawn, _| drawn.painted_quads());
+    assert_eq!(quads.iter().filter(|quad| quad.background.as_solid() == Some(wash)).count(), 2, "the arrow and the magnifier");
 }

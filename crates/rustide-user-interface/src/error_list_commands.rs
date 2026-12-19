@@ -7,13 +7,15 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_workspace::ErrorListEntryId;
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, ErrorListService, SettingsRegistry,
+    CommandDispatcher, CommandHandler, DocumentWell, ErrorListService, SelectionChange, SettingsRegistry,
     error_list_service::{SHOW_ERRORS, SHOW_MESSAGES, SHOW_WARNINGS},
     message_place::open_at_place,
 };
 
 /// Selects an entry of the Error List: a click on it (ERRORLIST-025).
 pub const SELECT_ENTRY: CommandId = CommandId::new("error-list.select-entry");
+/// Selects all entries shown: Ctrl+A in the list, and Edit > Select All while it is in use (ERRORLIST-025).
+pub const SELECT_ALL_ENTRIES: CommandId = CommandId::new("error-list.select-all");
 /// Selects an entry and opens its file at its place: a double-click on it (ERRORLIST-026).
 pub const OPEN_ENTRY: CommandId = CommandId::new("error-list.open-entry");
 /// Shows or hides the errors (ERRORLIST-010).
@@ -23,7 +25,10 @@ pub const TOGGLE_WARNINGS: CommandId = CommandId::new("error-list.toggle-warning
 /// Shows or hides the messages (ERRORLIST-010).
 pub const TOGGLE_MESSAGES: CommandId = CommandId::new("error-list.toggle-messages");
 
-/// The input of the commands for one entry.
+/// The key context of the Error List's window, where the shortcuts for its entries work.
+pub const ERROR_LIST_KEY_CONTEXT: &str = "ErrorList";
+
+/// The input of the command that opens an entry.
 const ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "entry",
     description: "The id of an entry, as the state error-list.entries lists it.",
@@ -31,18 +36,40 @@ const ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The inputs of the command that selects an entry.
+const SELECT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "entry",
+        description: "The id of an entry, as the state error-list.entries lists it.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "selection",
+        description: "What becomes of the other entries: only unselects them, toggle keeps them and turns the entry itself around, range selects from the entry selected last in another way up to this one and nothing else. It is only when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
 /// Registers the commands of the Error List and the settings behind its severity buttons. Entries are opened in `documents`.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands or settings is already registered.
 pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
-    let select: CommandHandler = Rc::new(|arguments, handler_app| ErrorListService::select(handler_app, entry_id(arguments)?));
-    CommandDispatcher::register(app, Command::new(SELECT_ENTRY, "Select Entry").with_parameters(ENTRY_PARAMETERS), Some(select))?;
+    let select: CommandHandler = Rc::new(|arguments, handler_app| ErrorListService::select(handler_app, entry_id(arguments)?, selection_change(arguments)?));
+    CommandDispatcher::register(app, Command::new(SELECT_ENTRY, "Select Entry").with_parameters(SELECT_PARAMETERS), Some(select))?;
+    let select_all: CommandHandler = Rc::new(|_, handler_app| {
+        ErrorListService::select_all(handler_app);
+        Ok(())
+    });
+    let select_all_command = Command::new(SELECT_ALL_ENTRIES, "Select All").with_shortcut("Ctrl+A").with_shortcut_context(ERROR_LIST_KEY_CONTEXT);
+    CommandDispatcher::register(app, select_all_command, Some(select_all))?;
     let place_documents = documents.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = entry_id(arguments)?;
-        ErrorListService::select(handler_app, id)?;
+        ErrorListService::select(handler_app, id, SelectionChange::Only)?;
         match ErrorListService::place_of(handler_app, id) {
             Some(place) => open_at_place(&place_documents, &place.path, place.start, handler_app),
             None => Ok(()),
@@ -67,4 +94,10 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
 fn entry_id(arguments: &CommandArguments) -> Result<ErrorListEntryId, String> {
     let text = arguments.get("entry").unwrap_or_default();
     text.parse().map(ErrorListEntryId::new).map_err(|_| format!("entry must be the id of an entry, not \"{text}\""))
+}
+
+/// Returns what the argument `selection` says becomes of the other entries: they are unselected when it is left out.
+fn selection_change(arguments: &CommandArguments) -> Result<SelectionChange, String> {
+    let Some(text) = arguments.get("selection") else { return Ok(SelectionChange::Only) };
+    SelectionChange::from_name(text).ok_or_else(|| format!("selection must be only, toggle or range, not \"{text}\""))
 }

@@ -24,6 +24,7 @@ rustide-automation.workspace = true
 rustide-build.workspace = true
 rustide-csharp.workspace = true
 rustide-editor-view.workspace = true
+rustide-error-list-window.workspace = true
 rustide-git.workspace = true
 rustide-platform.workspace = true
 rustide-solution-explorer.workspace = true

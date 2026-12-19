@@ -186,6 +186,7 @@ impl MainWindow {
                     Some(REDO_LIST) => button.recording_bounds(self.redo_list.button()).into_any_element(),
                     Some(_) | None => button.into_any_element(),
                 },
+                ToolbarItem::DropDownBox(_) | ToolbarItem::SearchBox(_) => item.into_any_element(),
                 ToolbarItem::Separator => toolbar_separator(context).mr(px(metrics.toolbar_group_gap.get())).into_any_element(),
             }
         });

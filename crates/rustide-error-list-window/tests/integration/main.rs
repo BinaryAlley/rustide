@@ -1,0 +1,13 @@
+//! Integration tests for the public API of `rustide-error-list-window`.
+
+mod context_menu;
+mod entries_from_builds;
+mod error_list_shell;
+mod error_list_window;
+mod hostile_input;
+mod many_entries;
+mod opening_entries;
+mod sample_document;
+mod selecting_entries;
+mod severity_buttons;
+mod toolbar;

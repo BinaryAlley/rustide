@@ -5,9 +5,9 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoEl
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockSide, DockingEvent, DockingService,
-    DocumentWell, FLOAT, POSITION_MENU, RESET_WINDOW_LAYOUT, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, StateRegistry, StatusMessage, ToolWindowEntry,
-    ToolWindowId, register_docking_commands, register_tool_window, tool_window,
+    AUTO_HIDE, ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockSide, DockTarget, DockingEvent,
+    DockingService, DocumentWell, FLOAT, GroupPosition, POSITION_MENU, RESET_WINDOW_LAYOUT, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, StateRegistry,
+    StatusMessage, ToolWindowEntry, ToolWindowId, register_docking_commands, register_tool_window, tool_window,
 };
 
 /// The first test tool window, docked on the right.
@@ -318,4 +318,29 @@ fn render_when_a_title_bar_is_dragged_to_the_left_edge_target_should_dock_the_wi
         };
         assert_eq!(first_windows, Some(vec![EXPLORER]), "DOCK-026: dropped on the left edge target");
     });
+}
+
+#[test]
+fn is_shown_when_the_window_is_moved_about_should_say_whether_its_content_can_be_seen() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    let is_shown = |id: ToolWindowId| context.read(|app| docking.read(app).is_shown(id));
+    let at_first = (is_shown(EXPLORER), is_shown(OUTPUT));
+    let group = context.read(|app| docking.read(app).layout().group_of(EXPLORER).map(|group| group.id)).expect("it is docked");
+
+    // Act
+    let target = DockTarget::Group { group, position: GroupPosition::Center };
+    context.update(|app| docking.update(app, |service, service_context| service.dock(OUTPUT, target, service_context))).expect("the group is there");
+    let in_one_group = (is_shown(EXPLORER), is_shown(OUTPUT));
+    drop(run_for(&context, AUTO_HIDE, OUTPUT));
+    let hidden = (is_shown(EXPLORER), is_shown(OUTPUT));
+    drop(run_for(&context, SHOW_TOOL_WINDOW, EXPLORER));
+    let slid_out = (is_shown(EXPLORER), is_shown(OUTPUT));
+    drop(run_for(&context, CLOSE_TOOL_WINDOW, EXPLORER));
+
+    // Assert
+    assert_eq!((at_first, in_one_group), ((true, true), (false, true)));
+    assert_eq!((hidden, slid_out), ((false, false), (true, false)));
+    assert!(!is_shown(EXPLORER) && !is_shown(ToolWindowId::new("unknown")));
 }

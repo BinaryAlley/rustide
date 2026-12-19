@@ -1,7 +1,7 @@
 //! Icons.
 
 use gpui::{Img, SharedString, Styled, Window, img, px};
-use rustide_workspace::FileKind;
+use rustide_workspace::{FileKind, Severity};
 
 /// The pixel sizes icons are exported at, smallest first.
 const EXPORTED_SIZES: [u16; 5] = [16, 20, 24, 32, 48];
@@ -30,6 +30,15 @@ pub const fn file_icon(kind: FileKind) -> &'static str {
         FileKind::Yaml => "yaml-file",
         FileKind::Image => "image-file",
         FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Markdown | FileKind::Http | FileKind::Other => "file",
+    }
+}
+
+/// Returns the name of the glyph of an error, a warning or a message, wherever one is listed (THEMEDARK-216).
+pub const fn severity_icon(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Message => "message",
     }
 }
 

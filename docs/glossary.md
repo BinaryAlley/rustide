@@ -95,6 +95,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
   reads their files.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
+- **Default place**: where a tool window is docked until the user moves it, and again after Reset Window Layout
+  (`DefaultPlace`): at an edge of the main window or **below the documents**.
+- **List with columns**: the control for tool windows that list things with several properties (`ColumnList`): **headings**
+  over the **columns** (`ListColumn`), and under them rows of one **cell** for each (`ListCell`). Its rows are known by
+  their **keys** (`ListRows`), so that the selection and the place on the screen stay while rows come and go.
+- **List selection**: which rows of a list are selected (`ListSelection`). The **anchor** is the row a range starts from, the
+  **current row** the one the keys go on from.
 - **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc
   report to the view that owns it.
 - **Row source**: what a tree control asks for the rows it is about to draw (`TreeView::set_row_source`), so that rows
@@ -168,7 +175,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Text field in use**: the text field the user works in, or none while they work elsewhere (`TextFieldInUse`). Opening a
   menu or a list does not end it.
 - **Edit target**: what an editing command changes when no document is named: the text field in use or the active
-  document (`EditTarget`).
+  document (`EditTarget`). A tool window in use that has commands of its own for rows of the Edit menu
+  (`ToolWindowEditCommands`) is one too.
 - **Undo list**, **Redo list**: the lists of steps under the toolbar's Undo and Redo (`UndoListPopup`). The selected steps
   always reach from the first row down, and the **count line** under the rows says how many a click takes.
 - **Undo direction**: whether steps are undone or redone (`UndoDirection`).
@@ -186,7 +194,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   gets (`ErrorListEntryId`).
 - **Source**: a feature that adds entries to the Error List under its own name (`ErrorListSource`). It replaces only its
   own entries.
-- **Run**: one time that a source looks at the projects, such as a build. Entries of earlier runs go project by project.
+- **Run**: one time that a source looks at the projects, such as a build. Entries of earlier runs go project by project. A run **reports**
+  by adding an entry, finishing a project or ending; until then the Error List says that nothing was built.
 - **Left-out entries**: those the Error List counts but does not keep, because there are too many.
 - **Publishing**: making the entries added so far readable, as one snapshot (`SharedErrorList`).
 
