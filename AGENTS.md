@@ -77,7 +77,7 @@ Rustide recreates the look and behavior of a proprietary product. That is legal 
 
 21. **Layers.** Crates are layered, lowest first:
     - **L0** text: ropes, immutable snapshots, edits, version mapping;
-    - **L1** tree-sitter, the language host protocol, the debug adapter client, operating system calls;
+    - **L1** tree-sitter, finding text, the language host protocol, the debug adapter client, operating system calls;
     - **L2** the editor model (no drawing), the command registry and keybindings, theme tokens;
     - **L3** the session (`rustide-workspace`): solution, documents, language host and debugger clients;
     - **L4** the gpui shell, docking, editor view and tool windows; the headless automation interface;
