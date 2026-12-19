@@ -25,7 +25,9 @@ folder must prove that this user's Rustide on this computer wrote it.
    On Windows the folder gets the attribute "hidden".
 3. **Nothing in it is trusted as found.** Every file but `.gitignore` begins with a line that holds a mark: a keyed
    checksum (HMAC-SHA-256, as 64 hexadecimal digits) of everything after that line. If it does not fit, the file counts
-   as not there. So files of another computer and forged ones are never believed. The mark says nothing about the place,
+   as not there. So files of another computer and forged ones are never believed. What goes into the checksum begins with
+   a line that says what it is for, `rustide-file` here and `rustide-value` in point 16, so that the checksum of a value
+   somebody else chose is never a valid mark for a file. The mark says nothing about the place,
    so that open documents, which are remembered relative to the solution, survive renaming its folder. What holds only
    at one place names that place in its content: a record of a build holds the solution's full path and counts as none
    elsewhere.
@@ -71,7 +73,7 @@ For the **records of builds** there is more:
     packages, and none for what the project writes (UPTODATE-006). Rustide computes them after the project has ended, so
     that no build waits for it; the host reads only the few files whose time proves nothing (UPTODATE-013).
 16. **No secrets.** Of an environment variable the record holds the name and a checksum of the value, made with the key
-    of point 5, because a plain checksum of a short value can be guessed.
+    of point 5 and the line `rustide-value` of point 3, because a plain checksum of a short value can be guessed.
 
 The checksums come from the crates `sha2` and `hmac` and the key from `getrandom`, all `MIT OR Apache-2.0` and already
 among our dependencies' own; the host uses what .NET brings. A faster checksum that is not made against intent, such as

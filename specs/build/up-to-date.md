@@ -78,8 +78,11 @@ project and choosing a configuration comes with those commands.
   the build ran; then no record is written. The next build is right at the latest then. What the evaluation of the
   project names is known before the start. What shows up only during the build, as in the first one, is taken at the end
   and counts only if it was certainly not touched since the start; otherwise there is no record until the next build.
-  Certain are a file of the SDK or of a package, a file that this build wrote itself, and one that looks exactly as in
-  the project's last record, also if that is void.
+  Certain are a file of the SDK or of a package, a file that this build wrote itself, and one whose size and time are
+  exactly those in the project's last record, also if that is void. The checksum of UPTODATE-006 does not help here: a
+  file that was changed during the build and changed back has the right content at the end, and another one was compiled.
+  When only this keeps a record from being written after a good build, the void record gets the states just taken, so
+  that the next build can be certain.
 - **UPTODATE-013** — **Files changed just before.** File systems keep times only to a certain precision, up to two
   seconds. For a file that was changed less than two seconds before its state was taken, the record also holds a
   checksum of the content, and the check compares that too. Files that the build saved itself (BUILD-020) are often
