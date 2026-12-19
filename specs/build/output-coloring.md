@@ -39,11 +39,12 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
 - **OUTCOLOR-001** (stage 1) — **Every line has one kind**, and the kind gives the whole line its color (public
   documentation). The kinds are Build Message, Build Text, Error, Warning, Information and Custom 1 to Custom 4
   (capture). The names say what they are meant for; a pattern may use any of them for anything (public documentation).
-- **OUTCOLOR-002** (stage 1) — **The kind is found in this order**, and the first answer counts (the order of 1 and 2 is
-  a decision, operator asked, open question 1; the rest public documentation):
-  1. what the line's data says (OUTCOLOR-003);
-  2. the user's patterns, from top to bottom (OUTCOLOR-010);
-  3. Build Text.
+- **OUTCOLOR-002** (stage 1; 1 from stage 2 on) — **The kind is found in this order**, and the first answer counts (that
+  patterns can come before the data: operator, 2026-12-19; the rest public documentation):
+  1. for a line with a kind from its data: the patterns marked "Also known lines" (OUTCOLOR-016), from top to bottom;
+  2. what the line's data says (OUTCOLOR-003);
+  3. for a line without one: all patterns, from top to bottom (OUTCOLOR-010);
+  4. Build Text.
 - **OUTCOLOR-003** (stage 1) — **Known from data, not from the text** (decision; BUILDBASE, what the host has to
   deliver, item 6):
 
@@ -74,8 +75,8 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
 - **OUTCOLOR-010** (stage 2) — **A list of patterns.** Each entry has a regular expression, the kind it gives, and
   whether capital and small letters count as the same (public documentation). A pattern fits when it is found anywhere
   in the line. The first one that fits counts and no further one is tried, so the order matters (public documentation).
-- **OUTCOLOR-011** (stage 2) — **On the page**, the list has the columns "Pattern", "Kind" and "Ignore case", and
-  buttons to add, remove and move entries up and down (OPTIONS-046). Below it stands an example: a box for a line of
+- **OUTCOLOR-011** (stage 2) — **On the page**, the list has the columns "Pattern", "Kind", "Ignore case" and "Also known lines"
+  (OUTCOLOR-016), and buttons to add, remove and move entries up and down (OPTIONS-046). Below it stands an example: a box for a line of
   text, which is shown in the color it would get, with the number of the pattern that gave it (decision).
 - **OUTCOLOR-012** (stage 2) — **What comes with Rustide.** These are our own (AGENTS.md rule 15). They serve for lines
   without data, such as those of a running program or of a script that a build starts. They can be changed and removed,
@@ -102,6 +103,13 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
   are left out and why, and the log has one line for each. Rustide never removes such an entry by itself (decision).
 - **OUTCOLOR-015** (stage 2) — Patterns only choose a color. They never open, run, hide or change anything, add nothing
   to the Error List, and F8 does not stop at their lines (OUTPUT-054; decision).
+
+- **OUTCOLOR-016** (stage 2) — **Patterns for known lines.** Each entry has a check box in the column "Also known lines".
+  It is on for an entry that the user adds and off for those that come with Rustide, so that only the user's own
+  patterns recolor a line that is known to be an error or a warning (that they may: operator, 2026-12-19; the check box: decision, 2026-12-19). Under
+  the list stands a note: "Your own patterns can also recolor lines that are known to be errors or warnings. Such a line
+  is then easy to miss here; the Error List still shows it." Only the color changes: the Error List, F8 and what agents
+  read about the line's data stay as they are (OUTCOLOR-015).
 
 ### Speed and protection
 
@@ -292,14 +300,18 @@ THEMEDARK-210, calculated with the usual formula for web pages (WCAG 2).
 
 Defaults in this spec hold until the operator answers.
 
-1. Should a pattern be able to recolor a line that is known to be an error or a warning? Default: no, data comes first
-   (OUTCOLOR-002).
-2. Did you change the list of patterns? If so, please capture it open. Default: the list of OUTCOLOR-012.
+The operator answered on 2026-12-19; only question 2 is still open, for the capture.
+
+1. Should a pattern be able to recolor a line that is known to be an error or a warning? *Answered:* yes, with a note on
+   the options page (OUTCOLOR-002, OUTCOLOR-016).
+2. Did you change the list of patterns? If so, please capture it open. *Answered:* yes, with patterns of the operator's
+   own; the capture is still to come. Until then the list of OUTCOLOR-012. The operator's own patterns are theirs and
+   come as their setting, not as Rustide's defaults, unless they say so.
 3. Do you use patterns that look ahead or behind, or refer back? They would be refused, which is what makes it
-   impossible for a pattern to be slow. Default: refused (OUTCOLOR-031).
+   impossible for a pattern to be slow. *Answered:* refused (OUTCOLOR-031).
 4. The last line of a build already gives the seconds. Should the extra line with the end time stay? Default: yes, off
-   at first (OUTCOLOR-042).
-5. Should time stamps also be shown for builds? Default: yes, when they are switched on (OUTCOLOR-051).
+   at first (OUTCOLOR-042). *Answered:* yes.
+5. Should time stamps also be shown for builds? Default: yes, when they are switched on (OUTCOLOR-051). *Answered:* yes.
 6. Are the lighter colors for the Dark theme good, instead of the exact ones you have? Default: yes; each can be changed
-   (OUTCOLOR-072).
-7. Should a solution be able to bring its own patterns and colors in a file? Default: no, until someone needs it.
+   (OUTCOLOR-072). *Answered:* yes.
+7. Should a solution be able to bring its own patterns and colors in a file? *Answered:* no.

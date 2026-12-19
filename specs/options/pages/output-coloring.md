@@ -38,7 +38,8 @@ because the extension's name begins with another letter.
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Requirement |
   |---|---|---|---|---|---|---|
   | Patterns | Color the lines of the output | check box | not on the page | added by us | — | OUTCOLOR-006 |
-  | Patterns | Patterns | list with columns, order, and adding, changing and removing rows | a list, not opened | regular expression, kind, ignore case | the first one that fits a line gives its kind | OUTCOLOR-010 to OUTCOLOR-014 |
+  | Patterns | Patterns | list with columns, order, and adding, changing and removing rows | a list, not opened | regular expression, kind, ignore case, also known lines | the first one that fits a line gives its kind | OUTCOLOR-010 to OUTCOLOR-014 |
+  | Patterns | Note | text | not on the page | added by us | — | OUTCOLOR-016 |
   | Patterns | Example | example | not on the page | added by us: a line of text to try | — | OUTCOLOR-011 |
   | Patterns | Use Defaults | button | not on the page | added by us, for the list | — | OUTCOLOR-012 |
   | Colors | Build Message | color | Green * | "Default" and any color | messages, which mostly begin with a row of equals signs | OUTCOLOR-071 |

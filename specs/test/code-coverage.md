@@ -215,7 +215,7 @@ All stages need a Test Explorer that can run tests ("What the Test Explorer has 
 - **COVERAGE-061** (stage 1) — **Excluded at first**: code with the attribute `GeneratedCode`, and files in a folder
   `Migrations` (public documentation; the captured lists were not opened). They are the first entries of
   `code-coverage.exclude`.
-- **COVERAGE-062** (stage 3) — **Two lists, "Include" and "Exclude"** (decision, operator asked, open question 2; the
+- **COVERAGE-062** (stage 3) — **Two lists, "Include" and "Exclude"** (decision; the
   extension has separate lists for its collectors). An entry has a kind and a pattern, in which `*` stands for any
   characters and `?` for one; for files, `**` stands for any folders:
 
@@ -473,7 +473,8 @@ Not everyone can tell red from green: the tooltip, the window and the state alwa
 
 ## Open questions
 
-Defaults in this spec hold until the operator answers.
+Answered on 2026-12-19: the operator agrees with all defaults. To question 2 they had no change to report, so the
+default holds there too, and no capture is needed.
 
 1. Should Rustide also open a results file made elsewhere, such as by a build server or a command in the terminal? The
    extension has no such thing, but the marks and the window could then be built before the Test Explorer. Default: not
