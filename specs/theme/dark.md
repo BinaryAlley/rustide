@@ -605,6 +605,25 @@ kind is its own token.
   editor's background.
 - **THEMEDARK-262** — Bars for line and branch coverage in the window: filled part #108718, the rest #F44B56.
 
+### Search box in the editor
+
+For [../search/quick-find.md](../search/quick-find.md). Measured on the operator's captures, 2026-12-19; places and sizes
+are there.
+
+- **THEMEDARK-320** — Box: fill #2E2E2E, border #424242 (THEMEDARK-020, THEMEDARK-021); line at the bottom while it has the
+  focus #7160E8. Grip, chevron, magnifier, crosses and arrows of the lists #D6D6D6; chevron under the pointer: fill
+  #333333 (inferred).
+- **THEMEDARK-321** — Icons of Find Next, the options and the menu of Find Next #999999; arrow in the icons of Replace
+  Next and Replace All #7160E8, the rest of them #999999. Frame of an option that is on #707070, 2 px.
+- **THEMEDARK-322** — Search text: fill #1F1F1F without a border, with its list open #3D3D3D. New text: fill #383838, border
+  #424242, hint #D6D6D6, with its list open fill #3D3D3D. Letters #FAFAFA, selected text THEMEDARK-116.
+- **THEMEDARK-323** — Where to search: letters #FAFAFA; with its list open fill #333333, the arrow's part #3D3D3D. List:
+  fill #2E2E2E, border #707070, row of the present choice #1A1A1A. The other lists of the box are as menus; the shortcuts
+  in the menu of Find Next are #A4A4A4.
+
+The marks behind the matches, the selected match, the marks in the scroll bar and the look when nothing is found are not
+measured yet (open question 1 of the spec of the box).
+
 ## Measurements
 
 | Item | Value | How measured |

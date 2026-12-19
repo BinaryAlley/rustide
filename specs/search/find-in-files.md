@@ -1,7 +1,8 @@
 # Find in Files
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
-Observer: agent session, 2026-12-19, on a small solution of our own
+Observer: agent session, 2026-12-19, on a small solution of our own; a second one on the same day from five
+operator-provided captures of the window and its results (not kept in the repository)
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/find-in-files (page dated 2026-10-08: scopes, file types,
 results as they are found, kept results, cancelling); operator-provided captures of the options pages
 ([../options/pages/environment.md](../options/pages/environment.md))
@@ -79,6 +80,16 @@ Examples use the solution `Shop`.
 - **FINDFILES-013** (stage 2) — **File types** takes patterns such as `*.cs;*.razor`, separated by ";". A pattern with
   "!" before it leaves files out, and one with a folder in it is compared with the whole path (observed for the form of
   the default; public documentation). An empty box means all files.
+- **FINDFILES-019** (stage 2) — **The list of File types** held these three rows on one capture (observed): the default,
+  a set for C# and web projects and one for C++:
+
+  ```text
+  !*\bin\*;!*\obj\*;!*\.*\*
+  *.cs;*.vb;*.resx;*.xsd;*.wsdl;*.htm;*.html;*.aspx;*.ascx;*.asmx;*.svc;*.asax;*.config;*.asp;*.asa;*.cshtml;*.vbhtml;*.razor;*.css;*.xml
+  *.ixx;*.cppm;*.c;*.cpp;*.cxx;*.cc;*.tli;*.tlh;*.h;*.hh;*.hpp;*.hxx;*.hh;*.inl;*.ipp;*.rc;*.resx;*.idl;*.asm;*.inc
+  ```
+
+  The row of the present choice is highlighted. Texts the user typed join the list as in the other boxes (inferred).
 - **FINDFILES-014** (stage 2) — **Include external items** also searches files that C++ projects refer to
   outside the project; it waits for C++ (public documentation). **Include miscellaneous files** also searches open
   documents that belong to no project (public documentation).
@@ -259,9 +270,37 @@ Sizes are screen pixels at 100%, measured on captures.
 | Check boxes | 15 px, 24 px from one to the next | capture |
 | Look in and File types | labels at the left margin, boxes 62 px further right | capture |
 | Buttons | 106 × 23 px, 8 px between them, rows 39 px apart | capture |
+| Window, second measurement | inside 538 × 568 px, a border of 1 px around it | pixel runs |
+| Page names | bold; below the chosen one a line of 2 px, 1 px wider than the name at each side; under it a line of 1 px over the whole width | pixel runs, text extent |
+| Second page | the box for the new text 4 px below the search box and as large; what follows is 53 px further down, the buttons stay | pixel runs |
+| Look in | 412 × 25 px; button "..." 24 × 25 px, 8 px after it | pixel runs |
+| File types, Append Results: boxes | 444 × 25 px, right end as that of the search box | pixel runs |
+| Indented check boxes | under the left edge of the box Look in, the first 13 px below it | pixel runs |
+| Open list of Look in or File types | 1 px below its box, from its left edge, as wide as the longest entry and beyond the window if need be; rows 19 px, border 1 px; the highlight leaves 2 px free at both sides | pixel runs |
+| Results: toolbar | boxes 21 px high, All Files 150 px, Group by 175 px | pixel runs |
+| Results: headings | 19 px, with a line of 1 px below them and between the columns | pixel runs |
+| Results: text of a row | begins 141 px from the window's left edge, whatever the level of its file | text extent |
 | Results: rows | 19 px; group rows 20 px, 10 px further in for each level | row pitch |
 | Results: columns | File 150, Line 35, Col 35 px; Code takes the rest | capture |
 | Fill of a match in the list | #006CBE, text #FAFAFA | most common pixels |
+
+Colors of the window, in the Dark theme, with letters and glyphs as the brightest sample:
+
+| Item | Value | How measured |
+|---|---|---|
+| Window: fill, border while it is active | #1F1F1F, #7160E8 | pixel runs |
+| Page names; the one under the pointer (inferred) | #FAFAFA; #999999 | brightest sample |
+| Line under the chosen page; line over the width | #999999; #3D3D3D | pixel runs |
+| Boxes: fill, border; border with the focus | #383838, #424242; #999999 | pixel runs |
+| Text; hint; selected text; arrow | #FAFAFA; #D6D6D6; #FFFFFF on #006CBE; #D6D6D6 | brightest sample |
+| Box that is disabled: border, text | #3D3D3D, #5C5C5C, the fill unchanged | pixel runs, brightest sample |
+| Check box: outline, mark | #707070, #D6D6D6, no fill | pixel runs |
+| Buttons and "..."; the default button | fill #3D3D3D; #403582; no border, text #FAFAFA | pixel runs |
+| Open list: fill, border; highlighted row: fill, border | #2E2E2E, #424242; #3D3D3D, #707070; a shadow of 4 px at the right and the bottom | pixel runs |
+| Results: title, line that repeats the search, last line | #FAFAFA | brightest sample |
+| Results: headings, group rows, text, names on the toolbar | #D6D6D6 | brightest sample |
+| Results: lines at the headings | #3D3D3D | pixel runs |
+| Results: disabled Stop and Clear All Filters | #363636; #4E4E4E | brightest sample |
 
 ## Edge cases
 

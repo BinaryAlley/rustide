@@ -1,6 +1,9 @@
 # Quick Find and Quick Replace
 
-Observed in: not yet; the look waits for captures of the operator (open question 1)
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling (inferred from the
+sizes); no capture has a match in the open document (open question 1)
+Observer: agent session, 2026-12-19, from eleven operator-provided captures, seven of them of the
+box, the others of Find in Files (not kept in the repository)
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/using-regular-expressions-in-visual-studio?view=vs-2022
@@ -27,13 +30,14 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 ### The box
 
 - **QUICKFIND-001** (stage 1; Replace stage 2) — **Edit > Find and Replace > Quick Find** and Ctrl+F open the box in the
-  upper right corner of the active editor; **Quick Replace** and Ctrl+H open it with a second row for the new text
-  (public documentation). A button in front of the search text switches between both forms (public documentation). It
-  lies over the text, which does not move (decision).
-- **QUICKFIND-002** (stage 1) — **Controls** (public documentation, where named; the rest inferred): the search text with a
-  list of earlier ones, Find Next with a list of Find Previous, Find Next and Find All, Close; below them Match case
-  (Alt+C), Match whole word (Alt+W), Use regular expressions (Alt+E, public documentation) and where to search. With
-  Replace: the new text with a list of earlier ones, Replace Next (Alt+R) and Replace All (Alt+A).
+  upper right corner of the active editor (observed); **Quick Replace** and Ctrl+H open it with a second row for the new
+  text (observed for the row, public documentation for the command). A button in front of the search text (observed)
+  switches between both forms (public documentation). It lies over the text, which does not move (observed).
+- **QUICKFIND-002** (stage 1) — **Controls**: the search text with a list of earlier ones, Find Next
+  with a list of Find Previous, Find Next and Find All, Close; below them Match case (Alt+C), Match whole word (Alt+W),
+  Use regular expressions (Alt+E) and where to search. With Replace: the new text with a list of earlier ones, Replace
+  Next (Alt+R), Replace All (Alt+A) and Preserve case (observed for all controls; public documentation for Alt+E, the
+  other keys inferred).
 - **QUICKFIND-003** (stage 1) — **Opening.** The search text is the selected text if it is in one line, or else the word at
   the caret, or else the last text; it is selected, so that typing replaces it, and the focus is in the box
   (FINDFILES-005; inferred). Ctrl+F while the box is open does the same again. The setting
@@ -43,10 +47,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   position are again where they were when the box was opened. The marks go away with it. Each press does one thing: it
   closes an open list or menu or the completion list, then the box, then it leaves one caret (EDITOR-102), then no
   selection (EDITOR-058) (decision). In the zoom box Esc belongs to that.
-- **QUICKFIND-005** (stage 1) — Text and options are shared with Find in Files and kept for the next time, also over a
-  restart (decision; FINDFILES-007). Since no feature may need another, they are kept in a place that both share. A text
-  joins the earlier ones when it is used (Find Next, Find Previous, Find All, Ctrl+F3) or when the box closes, not with
-  every letter (decision).
+- **QUICKFIND-005** (stage 1) — Text and options are shared with Find in Files (observed) and kept for the next time,
+  also over a restart (decision; FINDFILES-007). Since no feature may need another, they are kept in a place that both
+  share. A text joins the earlier ones when it is used (Find Next, Find Previous, Find All, Ctrl+F3) or when the box
+  closes, not with every letter (decision).
 - **QUICKFIND-006** (stage 1) — Each editor has a box of its own, and it stays open when the user goes to another document
   and back (inferred). Each keeps its own text and place while it is open; the options are the same in all of them. One
   that is opened later begins with the last text. The box closes with its document and does not come back after a
@@ -57,6 +61,55 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   work as everywhere (decision).
 - **QUICKFIND-007** (stage 1) — **The box never hides what was found**: if a match lies under it, the view scrolls so that
   the match can be seen (decision).
+- **QUICKFIND-050** (stage 1) — **Place and arrangement** (observed; sizes under "Measurements"). The box touches the
+  navigation bar above it and the vertical scroll bar at its right, with a thin border at the left, right and bottom.
+  From left to right the first row holds the button that switches to Replace, the search text, Find Next with its arrow,
+  and Close. The second row begins under the search text: Match case, Match whole word, Use regular expressions, then
+  where to search, whose arrow stands under the one of Find Next. Along the bottom edge runs a line in the accent color
+  while the focus is in the box; without the focus the line is gone and the box keeps its height.
+
+  With Replace (stage 2) a row for the new text stands between the two: its box under the search text and as wide, then
+  Replace Next and Replace All. The options move down, the box grows by that much, and everything else keeps its place.
+  A fourth button, Preserve case, follows Use regular expressions; where to search begins further right and ends at the
+  same place. The box for the new text shows "Replace..." while it is empty and without the focus.
+- **QUICKFIND-051** (stage 1) — **Icons**, as metaphors to draw our own from (AGENTS.md rule 16; observed):
+
+  | Control | What it shows |
+  |---|---|
+  | Switch to Replace | a chevron: down while the box has no row for Replace, up while it has one |
+  | Search text, empty | a magnifier at the right end with its handle to the lower left, then a small arrow for the list |
+  | Search text, with text | a small cross in the magnifier's place, then the same arrow |
+  | Find Next | an arrow to the right, then a small arrow for the list |
+  | Close | a cross, larger than the one in the search text |
+  | Match case | a capital and a small letter A |
+  | Match whole word | the letters "Abl" between a line above and a line below |
+  | Use regular expressions | a small square at the bottom, an asterisk at its upper right |
+  | Preserve case | the capital letters "AB" |
+  | Replace Next | a bent arrow in the accent color, from a small letter at the upper right down to a letter on a filled square |
+  | Replace All | the same with two letters each, and an edge behind the squares as of a second sheet |
+  | In the menu of Find Next | the arrow to the right, an arrow to the left, a magnifier |
+
+  An option that is on has a frame around its icon; the icon itself looks the same on and off.
+- **QUICKFIND-052** (stages 1 to 3, with their controls) — **The open lists** (observed). They lie over the box and
+  the text.
+  - **Earlier texts** begin at the lower edge of the search text and at its left edge. The box of the search text is
+    lighter while the list is open. Each text has one row. A thin line follows, then the dimmed heading "Search options"
+    and the entry "Find In Files...". The list of the new text is the same with "Replace In Files..."; without an
+    earlier text it begins with the heading.
+  - **Find Next**: a menu that begins at the lower edge of the first row, with its left edge at the small arrow, and may
+    reach beyond the editor. Its rows have an icon, a name and a shortcut: "Find Next" F3, "Find Previous" Shift+F3,
+    "Find All" without one.
+  - **Where to search**: the list is as wide as its control and begins at its lower edge. The present choice has a
+    darker row. The control is lighter while the list is open, its arrow's part a little more than the rest.
+- **QUICKFIND-053** (stage 1) — **The cross in the search text** shows while there is a text. It empties the box, takes the
+  marks away and leaves the focus in the box (the cross observed, the rest decision).
+- **QUICKFIND-054** (stage 1) — **The grip** in the lower left corner makes the box wider or narrower while it is dragged
+  to the left or right; the texts and where to search take the room. It is never narrower than at first and never wider
+  than the text area. The width holds for all boxes and is kept for the next time (the grip observed, the rest
+  decision).
+- **QUICKFIND-055** (stage 1; "Replace In Files..." stage 2) — **"Find In Files..." and "Replace In Files..."** at the end of
+  the lists of earlier texts open Find in Files on that page with the same text and options (observed). Without that
+  feature they are not there.
 
 ### Finding
 
@@ -88,8 +141,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   search. What is on screen is marked first, the rest in the background; in a 100,000-line file too. A result for an
   older text is mapped or dropped (rule 25). The engine has a guaranteed run time, so there is no time limit; another text and closing the box stop a
   search. Find Next before the search is done goes to the right match as soon as it is known.
-- **QUICKFIND-017** (stage 1) — **Find All** lists the matches of the document in the results window of Find in Files, with
-  "Current document" as the place (inferred). Without that feature the button is disabled.
+- **QUICKFIND-017** (stage 1) — **Find All** lists the matches of the document in the results window of Find in Files
+  (observed for the window, with another place), with "Current document" as the place (inferred). Without that feature
+  the button is disabled.
 - **QUICKFIND-018** (stage 1) — **When the text changes** while the box is open, by typing, Undo, an agent or a file that is
   loaded again, the marks move with the edit at once, the search runs again in the background, and neither the view nor
   the caret moves. The place where the search began moves with the edit, and a click or a caret movement in the editor
@@ -111,11 +165,17 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 
 ### More places
 
-- **QUICKFIND-030** (stage 3) — **Where to search**: Current Document, the default, Selection, Current Project's documents
-  that are open, and All Open Documents (public documentation names the current file and all open documents). With
-  several lines selected, opening the box chooses Selection and does not take the selected text as search text; the
-  setting `find.limit-to-selection` ("Automatically limit search to selection", on) switches this off. The place stays
-  marked while its text is edited (decision).
+- **QUICKFIND-030** (stage 3; the list itself stage 1) — **Where to search**: "Current document", "All open documents",
+  "Current project" and "Entire solution", in this order (observed). Before them stands "Selection" while several lines
+  are selected (decision). Current document is the default, each time a box opens, so that Ctrl+F never searches more
+  than the user sees by surprise (decision). Until stage 3 the other places are drawn as not implemented (AGENTS.md
+  rule 30).
+  - With several lines selected, opening the box chooses Selection and does not take the selected text as search text; the
+    setting `find.limit-to-selection` ("Automatically limit search to selection", on) switches this off. The place stays
+    marked while its text is edited (decision).
+  - In the places that are wider than the document, Find Next, Find Previous, Find All and the replacing go through the
+    files as in Find in Files, by its commands (FINDFILES-023, FINDFILES-050 to FINDFILES-059). Without that feature
+    these places are not offered. Marks and number stay those of the document (decision).
 - **QUICKFIND-031** (stage 3) — **The Output window** has the same box with Ctrl+F, without replacing (OUTPUT-034; public
   documentation).
 - **QUICKFIND-032** (stage 3) — **Incremental search** (Ctrl+I, backwards Ctrl+Shift+I, public documentation for the
@@ -144,6 +204,53 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   `find.fill-from-editor`, `find.show-informational-messages` (beginning again) and `find.show-warning-messages` (nothing
   found) are on at first, and agents may change them.
 
+## Measurements
+
+Sizes are screen pixels at 100%, measured on captures. Places inside the box count from its inner left or top edge.
+
+| Item | Value | How measured |
+|---|---|---|
+| Box | 280 px wide with its borders of 1 px; inside 58 px high, the 4 px for the line of the focus included; below it a border of 1 px | pixel runs, the same on two captures |
+| Box with Replace | the same width; inside 83 px high | pixel runs |
+| Place | right border directly at the scroll bar, inside directly below the 2 px line under the navigation bar | pixel runs |
+| Search text | 195 × 22 px, 22 px from the left, 4 px from the top, no border; text begins 6 px in | pixel runs |
+| Caret in it | 1 × 16 px | pixel run |
+| New text | 195 × 22 px with a border of 1 px, 4 px below the search text; the options 3 px below it | pixel runs |
+| Replace Next, Replace All | glyphs 12 × 14 and 14 × 14 px, 9 px after the new text and 7 px apart | glyph extent |
+| Switch to Replace | 21 × 21 px at the left edge, 4 px from the top; chevron 9 × 6 px | fill of the button on one capture, glyph extent |
+| Magnifier | 13 × 13 px, 15 px from the right end of the search text | glyph extent |
+| Cross in the search text | 8 × 8 px, 17 px from the right end | glyph extent |
+| Arrows of the lists | 6 × 3 px; in the search text 3 px from its right end | glyph extent |
+| Find Next | arrow 10 × 8 px, 8 px after the search text; its list's arrow 10 px further right | glyph extent |
+| Close | cross 10 × 8 px, 7 px from the right | glyph extent |
+| Options | 20 × 20 px, 24 px from one to the next, the first under the left edge of the search text, 4 px below it; frame of one that is on 2 px | pixel runs, the pitch from the glyphs |
+| Where to search | 162 × 20 px, 70 px from the left edge of the search text: 149 px for the text, 1 px gap, 12 px for the arrow; with Preserve case it begins 22 px further right | pixel runs with the list open, text extent |
+| Grip | six dots in a triangle, 7 × 7 px, in the lower left corner | glyph extent |
+| List of earlier texts | 190 px wide, 65 px high with one text; rows 20 px, the line after the texts 1 px; the list of the new text as wide | pixel runs, row pitch from the text |
+| Menu of Find Next | 206 × 72 px, rows 22 px, 2 px above and below them, border 1 px; icons 8 px, names 39 px, shortcuts 139 px from the left edge | pixel runs, glyph and text extent |
+| List of places | 162 × 74 px with four entries, rows 18 px, border 1 px | pixel runs |
+
+Colors, in the Dark theme. Letters and glyphs are the brightest sample:
+
+| Item | Value | How measured |
+|---|---|---|
+| Fill of the box; its border | #2E2E2E; #424242 | pixel runs |
+| Line at the bottom with the focus | #7160E8 | pixel runs |
+| Search text: fill; with its list open | #1F1F1F; #3D3D3D | pixel runs |
+| New text, empty and without the focus: fill, border, "Replace..."; with its list open | #383838, #424242, #D6D6D6; fill #3D3D3D, the same border | pixel runs, brightest sample |
+| Search text: letters and caret; selected | #FAFAFA; #FFFFFF on #006CBE | brightest sample, pixel runs |
+| Chevron, magnifier, crosses, arrows of the lists, grip | #D6D6D6 | brightest sample |
+| Arrow of "where to search" | #FAFAFA, with its list open #D6D6D6 | brightest sample |
+| Find Next and the four options | #999999, with and without a text; Match case on, the others off | brightest sample |
+| Replace Next, Replace All | arrow #7160E8, the rest #999999 | pixel runs |
+| Switch to Replace, lighter on one capture, probably under the pointer (inferred) | fill #333333 | pixel runs |
+| Frame of an option that is on | #707070 | pixel runs |
+| Where to search: letters; with its list open the fill of the text and of the arrow | #FAFAFA; #333333 and #3D3D3D | brightest sample, pixel runs |
+| List of earlier texts: fill, border, line; texts and entry; heading | #2E2E2E, #424242, #3D3D3D; #FAFAFA; #D6D6D6; a shadow of 4 px at the right and the bottom | pixel runs, brightest sample |
+| Menu of Find Next: fill, border; icons; names; shortcuts | #2E2E2E, #424242; #999999; #D6D6D6; #A4A4A4 | pixel runs, brightest sample |
+| List of places: fill, border; row of the present choice; letters | #2E2E2E, #707070; #1A1A1A; #FAFAFA | pixel runs, brightest sample |
+| In the editor while the focus is in the box: frame of the current line; mark of the caret in the scroll bar | #464646, 2 px; #DCDCDC, both still there | pixel runs |
+
 ## Edge cases
 
 - **An empty match**, as with `^` or `x*`: it counts, is marked as a thin line, and Find Next goes to the first match that
@@ -155,8 +262,13 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 
 ## Open questions
 
-1. Where exactly is the box, how big are its parts, which colors do the marks and the selected match have, and what do the
-   lists and tooltips say? Wanted: captures of the box after Ctrl+F with several matches, after Ctrl+H, with the list
-   of places open, with the list beside Find Next open, and with nothing found.
+1. Answered from captures (2026-12-19): where the box is, how big its parts are with and without Replace, its icons and
+   its lists (QUICKFIND-050 to QUICKFIND-052, "Measurements"). Still open, since no capture has a match in the open
+   document: the marks behind the matches, the selected match, marks in the scroll bar, the look when nothing is found,
+   and the tooltips. Wanted: captures of the box with "Current document" chosen, once with a text that the document has
+   several times, and once with one that it does not have.
 2. What becomes of the caret while the user types in the box, and where does Esc put it? Default: QUICKFIND-004 and
-   QUICKFIND-010.
+   QUICKFIND-010. A capture shows only that the caret's place in the editor stays marked while the focus is in the
+   still empty box; none was taken after typing a text that the document has.
+3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to
+   QUICKFIND-055.
