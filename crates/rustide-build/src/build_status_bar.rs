@@ -55,11 +55,12 @@ pub(crate) fn status_items(build: &ShownBuild) -> Vec<StatusBarItem> {
     vec![progress.with_id("build.progress").with_priority(PROGRESS_PRIORITY), cross.with_priority(CROSS_PRIORITY)]
 }
 
-/// Returns the text for a running `build`: how far it is, once its first project has started.
+/// Returns the text for a running `build`: how far it is, once its first project has started. The name comes last, so that one of another length does not move
+/// the numbers.
 fn running_text(build: &ShownBuild) -> String {
     let Some(name) = &build.last_started_project else { return "Build started...".to_owned() };
     let current = build.projects.ended().saturating_add(1).min(build.project_count);
-    format!("Building {current} of {}: {name} ({})", build.project_count, running_time(build.duration))
+    format!("Building {current} of {} ({}): {name}", build.project_count, running_time(build.duration))
 }
 
 /// Returns the text for a `build` that succeeded.

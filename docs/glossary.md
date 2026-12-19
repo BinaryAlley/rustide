@@ -139,12 +139,15 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Group**: the rows of a menu, the buttons of the main toolbar or the items of the status bar that one feature adds
   together (`MenuGroup`, `ToolbarGroup`, `StatusBarGroup`). The shell's own rows and buttons form groups too, split by
   separators.
-- **Group place**: the number that orders the groups of one menu, of the main toolbar or of one end of the status bar
-  (`GroupPlace`); the shell's own groups stand at 100, 200, 300 and so on.
+- **Group place**: the number that orders the groups of one menu, of the main toolbar or of one part of the status
+  bar (`GroupPlace`); the shell's own groups stand at 100, 200, 300 and so on.
 - **Status bar item**: a text, an icon or a progress bar in the status bar, beside its message, with an optional tooltip
   and an optional command that a click on it runs (`StatusBarItem`).
 - **Priority** of a status bar item: the number that says which items are **left out** first when the window is too narrow
   for all of them, the lowest first (`StatusBarItem::with_priority`). An item that always shows has none.
+- **What runs**, in the status bar: something that goes on right now, such as a build, with its progress and what stops
+  it. It has a place of its own between the message and the items at the right end (`StatusBarSide::Running`), where it
+  is held while it runs.
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.
 - **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and
   Navigate Forward walk through (`NavigationHistory`, kept by `NavigationService`); it has no size limit.

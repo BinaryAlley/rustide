@@ -446,7 +446,7 @@ fn render_when_the_window_gets_narrower_should_leave_the_branch_out_last() {
     let git = GitWindow::with_snapshot(&Shown::default().snapshot()).expect("the window opens");
     let running = StatusBarGroup {
         id: "test.running",
-        side: StatusBarSide::Left,
+        side: StatusBarSide::Running,
         place: GroupPlace::new(100),
         items: Rc::new(|_| vec![StatusBarItem::new("something that runs").with_id("test.running").with_priority(100)]),
     };

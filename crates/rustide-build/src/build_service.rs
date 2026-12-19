@@ -199,11 +199,11 @@ impl BuildService {
         Rc::new(move |app| asked.read(app).can_build(app))
     }
 
-    /// Adds the progress bar and the cross to the status bar, after its text (BUILD-054).
+    /// Adds the progress bar and the cross to the status bar, in the place for what runs (BUILD-054).
     fn register_status_bar(service: &Entity<Self>, app: &mut App) -> Result<(), RegistrationError> {
         let shown = service.clone();
         let items = Rc::new(move |drawn_app: &App| shown.read(drawn_app).status_items());
-        register_status_bar_group(app, StatusBarGroup { id: "build.running", side: StatusBarSide::Left, place: GroupPlace::new(100), items })
+        register_status_bar_group(app, StatusBarGroup { id: "build.running", side: StatusBarSide::Running, place: GroupPlace::new(100), items })
     }
 
     /// Registers the states.
@@ -239,7 +239,7 @@ impl BuildService {
         self.current.as_ref().filter(|build| build.is_shown_running())
     }
 
-    /// Returns what the status bar shows after its text: something only while a build runs.
+    /// Returns what the status bar shows beside its text: something only while a build runs.
     fn status_items(&self) -> Vec<StatusBarItem> {
         self.shown_running().map_or_default(|build| status_items(&build.record.shown_build()))
     }

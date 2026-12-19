@@ -1,10 +1,10 @@
 //! Behavior tests for what the status bar shows of a build (specs/build/building.md, BUILD-021, BUILD-041, BUILD-053, BUILD-054 and BUILD-073), read as
 //! automation reads it and drawn in a headless main window.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use async_channel::Sender;
-use gpui::{Bounds, Modifiers, Pixels, VisualTestContext, px, size};
+use gpui::{App, Bounds, Modifiers, Pixels, VisualTestContext, px, size};
 use rustide_commands::CommandArguments;
 use rustide_host_protocol::{BuildOutcome, ProjectBuildOutcome, SkipReason};
 use rustide_user_interface::{GroupPlace, SHOW_TOOL_WINDOW, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, register_status_bar_group};
@@ -49,15 +49,16 @@ fn command_of_text(shell: &BuildShell) -> Value {
     shell.state("shell.status-bar").get("command").cloned().unwrap_or_default()
 }
 
-/// Returns the text of the status bar before the running time, and that time in seconds; `None` when the text has no time of the form `0:41` at its end.
+/// Returns the text of the status bar without its running time, and that time in seconds; `None` when the text has no time of the form `(0:41)` before the name
+/// of the project.
 fn text_and_seconds(shell: &BuildShell) -> Option<(String, u32)> {
     let status = shell.status_bar();
-    let (text, time) = status.strip_suffix(')')?.rsplit_once(" (")?;
+    let (counts, (time, name)) = status.split_once(" (").and_then(|(counts, rest)| Some((counts, rest.split_once("): ")?)))?;
     let (minutes, seconds) = time.split_once(':').filter(|(_, seconds)| seconds.len() == 2)?;
-    Some((text.to_owned(), minutes.parse::<u32>().ok()? * 60 + seconds.parse::<u32>().ok().filter(|count| *count < 60)?))
+    Some((format!("{counts}: {name}"), minutes.parse::<u32>().ok()? * 60 + seconds.parse::<u32>().ok().filter(|count| *count < 60)?))
 }
 
-/// Waits until the text of the status bar is `expected` with a running time after it, and returns whether that happened.
+/// Waits until the text of the status bar is `expected` with a running time before the name of the project, and returns whether that happened.
 fn wait_for_text(shell: &BuildShell, expected: &str) -> bool {
     shell.wait_until_shown(|waiting| text_and_seconds(waiting).is_some_and(|(text, _)| text == expected))
 }
@@ -78,6 +79,23 @@ fn start_building(shell: &BuildShell) -> Result<PlayedBuild, String> {
 fn draw_and_find<const COUNT: usize>(window: &mut VisualTestContext, selectors: [&'static str; COUNT]) -> [Option<Bounds<Pixels>>; COUNT] {
     window.run_until_parked();
     selectors.map(|selector| window.debug_bounds(selector))
+}
+
+/// Lets `window` draw everything anew, and returns the places in the status bar that a build must not move, in pixels from the left edge of the window: where
+/// the text, the progress bar and the cross begin, where the item of the branch ends, which itself changes its width, and where that of the repository begins.
+/// `None` stands for what is not drawn.
+fn fixed_places(window: &mut VisualTestContext) -> [Option<Pixels>; 5] {
+    window.update(|drawn, _| drawn.refresh());
+    let selectors = [
+        "status-bar-message",
+        "build.progress-status-bar-item",
+        "build.cancel-status-bar-item",
+        "test.branch-status-bar-item",
+        "test.repository-status-bar-item",
+    ];
+    let [text, bar, cross, branch, repository] = draw_and_find(window, selectors);
+    let left = |bounds: Option<Bounds<Pixels>>| bounds.map(|drawn| drawn.left());
+    [left(text), left(bar), left(cross), branch.map(|drawn| drawn.right()), left(repository)]
 }
 
 /// Clicks the middle of the element with the debug selector `selector`; nothing happens when it is not drawn.
@@ -122,6 +140,65 @@ fn status_bar_when_a_build_runs_should_say_how_far_it_is() {
         build.send_project_finished(number, name, outcome).expect("the engine reads");
         let is_counted = shell.wait_until_shown(|waiting| progress(waiting) == Some((u64::from(number), 12)));
         assert!(is_counted, "{name} is not counted: {:?}", progress(&shell));
+    }
+}
+
+/// Covers BUILD-053, BUILD-054 and MAINWIN-046 to MAINWIN-048: from the moment a build is asked for until it has ended, the progress bar and the cross stay
+/// where they are, whatever the text says and however wide the items of Git get. The text and those items stay where they are too, also when the build begins
+/// and ends.
+#[test]
+fn status_bar_when_a_whole_build_runs_should_move_nothing() {
+    let long_name = "Shop.Infrastructure.Persistence.Of.Orders.And.Customers.In.Several.Databases.IntegrationTests";
+    // In a narrow window the gap after the cross is so small that a wider item would have to push it.
+    for (width, first_branch, next_branch) in [(1_600.0, "main", "release"), (700.0, "release", "main")] {
+        // Arrange
+        let mut shell = BuildShell::new().expect("the shell can be set up");
+        let branch = Rc::new(Cell::new(first_branch));
+        let shown_branch = Rc::clone(&branch);
+        let git_items = move |_: &App| {
+            let shown = StatusBarItem::new(shown_branch.get()).with_id("test.branch").with_priority(40);
+            vec![shown, StatusBarItem::new("Shop").with_id("test.repository").with_priority(30)]
+        };
+        let git = StatusBarGroup { id: "test.git", side: StatusBarSide::Right, place: GroupPlace::new(100), items: Rc::new(git_items) };
+        shell.context.update(|app| register_status_bar_group(app, git)).expect("the id is new");
+        let mut window = shell.open_window();
+        window.simulate_resize(size(px(width), px(600.0)));
+        let idle = fixed_places(&mut window);
+
+        // Act
+        let mut build = shell.start_build().expect("the build starts");
+        let mut moments = vec![(shell.status_bar(), fixed_places(&mut window))];
+        build.send_started(12).expect("the engine reads");
+        for (number, name) in (1_u32..=10).zip(["Web", long_name].into_iter().cycle()) {
+            build.send_project_started(number, name).expect("the engine reads");
+            let expected = format!("Building {number} of 12: {name}");
+            assert!(wait_for_text(&shell, &expected), "{width} px wide: expected {expected}, not {}", shell.status_bar());
+            branch.set(if number % 3 == 0 { first_branch } else { next_branch });
+            moments.push((shell.status_bar(), fixed_places(&mut window)));
+            build.send_project_finished(number, name, ProjectBuildOutcome::Succeeded).expect("the engine reads");
+            let is_counted = shell.wait_until_shown(|waiting| progress(waiting) == Some((u64::from(number), 12)));
+            assert!(is_counted, "{width} px wide: {name} is not counted: {:?}", progress(&shell));
+            moments.push((shell.status_bar(), fixed_places(&mut window)));
+        }
+        shell.context.update(|app| StatusMessage::set(app, OTHER_MESSAGE));
+        moments.push((OTHER_MESSAGE.to_owned(), fixed_places(&mut window)));
+        shell.run(CANCEL);
+        moments.push((shell.status_bar(), fixed_places(&mut window)));
+        build.send_response(BuildOutcome::Cancelled, [10, 0, 0, 2]).expect("the engine reads");
+        shell.wait_for_end();
+        let has_ended = shell.wait_until_shown(|waiting| waiting.status_bar() == "Build cancelled");
+        let ended = fixed_places(&mut window);
+
+        // Assert
+        let [text, no_bar, no_cross, branch_end, repository] = idle;
+        let [_, bar, cross, ..] = moments[0].1;
+        assert_eq!((no_bar, no_cross), (None, None), "{width} px wide: nothing runs at first");
+        assert!(idle.iter().flatten().count() == 3 && bar.is_some() && cross.is_some(), "{width} px wide: something is not drawn: {idle:?} {moments:?}");
+        for (status, places) in moments {
+            assert_eq!(places, [text, bar, cross, branch_end, repository], "{width} px wide: while the status bar says: {status}");
+        }
+        assert!(has_ended, "{width} px wide: the status bar says: {}", shell.status_bar());
+        assert_eq!(ended, idle, "{width} px wide: after the build");
     }
 }
 
@@ -368,11 +445,11 @@ fn click_when_a_build_is_shown_should_cancel_it_or_show_the_window_that_says_mor
     assert_eq!(shell.status_bar(), "Cancelling build...");
 }
 
-/// Covers BUILD-054: the narrower the window gets, the sooner the items of other features leave, then the progress bar, and the cross last, at whichever end of
-/// the status bar the others stand.
+/// Covers BUILD-054: the narrower the window gets, the sooner the items of other features leave, then the progress bar, and the cross last, in whichever part
+/// of the status bar the others stand.
 #[test]
 fn render_when_the_window_gets_narrower_should_leave_the_cross_out_last() {
-    for side in [StatusBarSide::Left, StatusBarSide::Right] {
+    for side in [StatusBarSide::Running, StatusBarSide::Right] {
         // Arrange
         let mut shell = BuildShell::new().expect("the shell can be set up");
         let other = StatusBarGroup {

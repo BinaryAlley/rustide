@@ -64,8 +64,9 @@ const fn dark_colors() -> ThemeColors {
         status_bar_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
         status_bar_item_hover_fill: ThemeColor::rgb(0x54, 0x54, 0x54), // THEMEDARK-301
-        status_bar_progress_filled: ThemeColor::rgb(0xFA, 0xFA, 0xFA), // THEMEDARK-219
-        status_bar_progress_rest: ThemeColor::rgb(0x5C, 0x5C, 0x5C),   // THEMEDARK-219
+        status_bar_progress_filled: ThemeColor::rgb(0x06, 0xB0, 0x25), // THEMEDARK-219
+        status_bar_progress_rest: ThemeColor::rgb(0xE6, 0xE6, 0xE6),   // THEMEDARK-219
+        status_bar_progress_border: ThemeColor::rgb(0xBC, 0xBC, 0xBC), // THEMEDARK-219
         status_bar_warning_dot: ThemeColor::rgb(0xFF, 0xE3, 0x9E),     // THEMEDARK-247
         editor_surface: ThemeColor::rgb(0x1E, 0x1E, 0x1E),
         auto_hide_bar: ThemeColor::rgb(0x38, 0x38, 0x38),
@@ -193,13 +194,19 @@ const fn dark_metrics() -> ThemeMetrics {
         side_pane_width_fraction: 0.23,
         auto_hide_strip: LogicalPixels::new(31.0),
         status_bar_height: LogicalPixels::new(24.0),
+        status_bar_message_left: LogicalPixels::new(28.0),
+        status_bar_message_gap: LogicalPixels::new(16.0),
+        status_bar_message_smallest_width: LogicalPixels::new(160.0),
+        status_bar_running_gap: LogicalPixels::new(88.0),
+        status_bar_running_smallest_gap: LogicalPixels::new(8.0),
+        status_bar_running_wide_window: LogicalPixels::new(1_200.0),
         status_bar_item_padding: LogicalPixels::new(12.0),
         status_bar_item_icon_gap: LogicalPixels::new(8.0),
         status_bar_triangle_width: LogicalPixels::new(8.0),
         status_bar_triangle_height: LogicalPixels::new(4.0),
         status_bar_triangle_gap: LogicalPixels::new(7.0),
         status_bar_progress_width: LogicalPixels::new(100.0),
-        status_bar_progress_height: LogicalPixels::new(6.0),
+        status_bar_progress_height: LogicalPixels::new(15.0),
         status_bar_warning_dot_size: LogicalPixels::new(6.0),
         tool_window_title_height: LogicalPixels::new(18.0),
         accent_line_height: LogicalPixels::new(2.0),

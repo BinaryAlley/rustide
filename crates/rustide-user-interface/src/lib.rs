@@ -92,6 +92,7 @@ mod question_kind;
 mod question_list;
 mod question_row_text;
 mod question_service;
+mod running_place;
 mod save_service;
 mod saving_before_closing;
 mod scroll_thumb;

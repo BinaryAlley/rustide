@@ -25,6 +25,18 @@ pub struct ThemeMetrics {
     pub auto_hide_strip: LogicalPixels,
     /// The status bar.
     pub status_bar_height: LogicalPixels,
+    /// Where the status bar's message begins, from the window's left edge (MAINWIN-034).
+    pub status_bar_message_left: LogicalPixels,
+    /// The least space after that message (MAINWIN-046).
+    pub status_bar_message_gap: LogicalPixels,
+    /// How much room the message keeps while items can still leave (MAINWIN-048).
+    pub status_bar_message_smallest_width: LogicalPixels,
+    /// The space between what runs and the items at its right in a wide window (MAINWIN-047).
+    pub status_bar_running_gap: LogicalPixels,
+    /// The least such space, which a narrower window has from the start (MAINWIN-047).
+    pub status_bar_running_smallest_gap: LogicalPixels,
+    /// How wide a window is at least that counts as wide for that (MAINWIN-047).
+    pub status_bar_running_wide_window: LogicalPixels,
     /// The space on each side of a status bar item, half the gap between two items (GITBAR-002).
     pub status_bar_item_padding: LogicalPixels,
     /// The space between the icon and the text of a status bar item (GITBAR-002).
@@ -37,7 +49,7 @@ pub struct ThemeMetrics {
     pub status_bar_triangle_gap: LogicalPixels,
     /// The width of a progress bar in the status bar (BUILD-054).
     pub status_bar_progress_width: LogicalPixels,
-    /// The height of a progress bar in the status bar (THEMEDARK-301).
+    /// The height of a progress bar in the status bar (BUILD-054).
     pub status_bar_progress_height: LogicalPixels,
     /// The diameter of the warning dot on the icon of a status bar item (THEMEDARK-301).
     pub status_bar_warning_dot_size: LogicalPixels,

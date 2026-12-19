@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     file_command_shell::{EXPLORER, FileCommandShell, UNTOUCHED},
     shell_outline::status_bar_outline,
+    status_bar_places::{GAP_AFTER_MESSAGE, SMALLEST_GAP_AFTER_RUNNING, SMALLEST_MESSAGE_WIDTH},
     status_bar_shell::StatusBarShell,
 };
 
@@ -42,18 +43,18 @@ fn register_counted(shell: &FileCommandShell, id: &'static str, runs: &Rc<Cell<u
     shell.context.update(|app| CommandDispatcher::register(app, Command::new(CommandId::new(id), id), Some(handler)))
 }
 
-/// Places run from left to right at both ends of the status bar; equal places are ordered by the groups' ids.
+/// Places run from left to right in both parts of the status bar; equal places are ordered by the groups' ids.
 #[test]
 fn register_status_bar_group_when_features_register_in_any_order_should_order_the_items_by_side_and_place() {
     // Arrange
     let groups = [
-        group("test.progress", StatusBarSide::Left, 200, &["progress"]),
-        group("test.mode", StatusBarSide::Left, 100, &["mode"]),
+        group("test.progress", StatusBarSide::Running, 200, &["progress"]),
+        group("test.mode", StatusBarSide::Running, 100, &["mode"]),
         group("test.commits", StatusBarSide::Right, 100, &["outgoing", "incoming"]),
         group("test.branch-name", StatusBarSide::Right, 200, &["branch"]),
         group("test.changed-files", StatusBarSide::Right, 200, &["changes"]),
     ];
-    let expected = [("left", "mode"), ("left", "progress"), ("right", "outgoing"), ("right", "incoming"), ("right", "branch"), ("right", "changes")]
+    let expected = [("running", "mode"), ("running", "progress"), ("right", "outgoing"), ("right", "incoming"), ("right", "branch"), ("right", "changes")]
         .map(|(side, text)| (side.to_owned(), text.to_owned()));
 
     for order in [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [3, 0, 4, 1, 2]] {
@@ -72,7 +73,7 @@ fn register_status_bar_group_when_features_register_in_any_order_should_order_th
 fn register_status_bar_group_when_the_id_is_taken_should_fail_and_keep_the_first_group() {
     // Arrange
     let shell = FileCommandShell::new().expect("the shell can be set up");
-    register(&shell, [group("test.taken", StatusBarSide::Left, 100, &["first"])]).expect("the id is new");
+    register(&shell, [group("test.taken", StatusBarSide::Running, 100, &["first"])]).expect("the id is new");
     let status_bar = shell.state("shell.status-bar");
 
     // Act
@@ -130,7 +131,7 @@ fn register_status_bar_group_when_the_items_commands_differ_should_show_each_ite
     shell.set_status("a message");
 
     // Act
-    register(&shell, [StatusBarGroup { id: "test.marks", side: StatusBarSide::Left, place: GroupPlace::new(100), items }]).expect("the id is new");
+    register(&shell, [StatusBarGroup { id: "test.marks", side: StatusBarSide::Running, place: GroupPlace::new(100), items }]).expect("the id is new");
 
     // Assert
     assert_eq!(
@@ -138,10 +139,10 @@ fn register_status_bar_group_when_the_items_commands_differ_should_show_each_ite
         json!({
             "text": "a message",
             "items": [
-                { "side": "left", "text": "works", "command": "test.works", "isImplemented": true, "isEnabled": true },
-                { "side": "left", "text": "disabled", "command": "test.disabled", "isImplemented": true, "isEnabled": false },
-                { "side": "left", "text": "planned", "command": "test.planned", "isImplemented": false, "isEnabled": true },
-                { "side": "left", "text": "plain" },
+                { "side": "running", "text": "works", "command": "test.works", "isImplemented": true, "isEnabled": true },
+                { "side": "running", "text": "disabled", "command": "test.disabled", "isImplemented": true, "isEnabled": false },
+                { "side": "running", "text": "planned", "command": "test.planned", "isImplemented": false, "isEnabled": true },
+                { "side": "running", "text": "plain" },
             ],
         })
     );
@@ -152,7 +153,7 @@ fn register_status_bar_group_when_the_items_commands_differ_should_show_each_ite
 fn render_when_groups_stand_at_both_ends_should_draw_them_in_the_status_bar_whatever_the_message() {
     // Arrange
     let mut shell = FileCommandShell::new().expect("the shell can be set up");
-    let groups = [command_group("test.at-the-right", StatusBarSide::Right, "main"), command_group("test.at-the-left", StatusBarSide::Left, "busy")];
+    let groups = [command_group("test.at-the-right", StatusBarSide::Right, "main"), command_group("test.at-the-left", StatusBarSide::Running, "busy")];
     register(&shell, groups).expect("the ids are new");
     let mut window = shell.open_window();
     let window_size = window.update(|window, _| window.viewport_size());
@@ -277,8 +278,8 @@ fn shown_in_window_and_state(status_bar: &mut StatusBarShell) -> [Vec<String>; 2
     [drawn, read.map(str::to_owned).collect()]
 }
 
-/// Covers MCPOPTIONS-016 and the edge case "A narrow window" of specs/git/status-bar.md: the message is cut off first, and then an item stays for as long as
-/// there is room for it and for those that stay longer.
+/// Covers MAINWIN-048, MCPOPTIONS-016 and the edge case "A narrow window" of specs/git/status-bar.md: the message is cut off first, down to 160 px, and then an
+/// item stays for as long as there is room for it and for those that stay longer. Only when nothing more can leave, the message gets less.
 #[test]
 fn render_when_the_window_gets_narrower_should_leave_the_items_out_one_by_one_in_the_order_of_their_priorities() {
     // Arrange
@@ -286,12 +287,14 @@ fn render_when_the_window_gets_narrower_should_leave_the_items_out_one_by_one_in
     let window_width = status_bar.bar().size.width;
     let items = CROWD.map(|(id, selector)| (id, selector, status_bar.window.debug_bounds(selector).expect("every item has room at first")));
     let message = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn");
-    let room_around = message.left() + (window_width - items[5].2.right());
+    let room_around = message.left() + SMALLEST_MESSAGE_WIDTH + GAP_AFTER_MESSAGE + (window_width - items[5].2.right());
+    status_bar.shell.context.update(|app| StatusMessage::set(app, "a message that is cut off ".repeat(20)));
 
     for left_out in 0..=LEAVING_ORDER.len() {
         let staying = |count: usize| items.into_iter().filter(move |(id, _, _)| !LEAVING_ORDER.iter().take(count).any(|leaving| leaving == id));
         let ids = |count: usize| staying(count).map(|(id, _, _)| id.to_owned()).collect::<Vec<String>>();
-        let just_enough = room_around + staying(left_out).fold(px(0.0), |sum: Pixels, (_, _, item)| sum + item.size.width);
+        let gap_after_running = if staying(left_out).any(|(id, _, _)| id == "test.busy") { SMALLEST_GAP_AFTER_RUNNING } else { px(0.0) };
+        let just_enough = room_around + gap_after_running + staying(left_out).fold(px(0.0), |sum: Pixels, (_, _, item)| sum + item.size.width);
 
         // Act
         status_bar.resize(just_enough + px(1.0));
@@ -299,7 +302,8 @@ fn render_when_the_window_gets_narrower_should_leave_the_items_out_one_by_one_in
         // Assert
         let cut_message = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn");
         assert_eq!(shown_in_window_and_state(&mut status_bar), [ids(left_out), ids(left_out)], "{left_out} left out");
-        assert!(cut_message.size.width < message.size.width, "{left_out} left out: the message gives way first: {cut_message:?}");
+        let spare = cut_message.size.width - SMALLEST_MESSAGE_WIDTH;
+        assert!(spare >= px(0.0) && spare < px(2.0), "{left_out} left out: the message gives way first: {cut_message:?}");
         for (id, selector, at_first) in staying(left_out) {
             let item = status_bar.window.debug_bounds(selector).expect("the item stays");
             assert!(item.left() >= cut_message.right() && item.right() <= status_bar.bar().right(), "{left_out} left out: {id} is in the bar: {item:?}");
@@ -308,6 +312,8 @@ fn render_when_the_window_gets_narrower_should_leave_the_items_out_one_by_one_in
         status_bar.resize(just_enough - px(1.0));
         assert_eq!(shown_in_window_and_state(&mut status_bar), [ids(left_out + 1), ids(left_out + 1)], "{left_out} left out, and a pixel too few for the next");
     }
+    let smallest = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn");
+    assert!(smallest.size.width < SMALLEST_MESSAGE_WIDTH, "nothing more can leave, so the message gets less: {smallest:?}");
     status_bar.resize(window_width);
     assert_eq!(shown_in_window_and_state(&mut status_bar)[0].len(), CROWD.len(), "they come back with the room");
 }
@@ -344,7 +350,7 @@ fn render_when_items_have_no_priority_should_leave_them_out_from_the_left() {
     let third = status_bar.window.debug_bounds("test.third-status-bar-item").expect("the item is drawn").size.width;
 
     // Act
-    status_bar.resize(message_left + third + px(1.0));
+    status_bar.resize(message_left + SMALLEST_MESSAGE_WIDTH + GAP_AFTER_MESSAGE + third + px(1.0));
 
     // Assert
     let items = json!([

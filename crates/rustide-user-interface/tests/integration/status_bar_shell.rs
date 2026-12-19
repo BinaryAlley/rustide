@@ -2,7 +2,7 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gpui::{App, Bounds, Modifiers, Pixels, Point, VisualTestContext, point, px, size};
+use gpui::{App, Bounds, Modifiers, Pixels, Point, Quad, ScaledPixels, VisualTestContext, point, px, size};
 use rustide_commands::{Command, CommandId};
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
@@ -32,12 +32,12 @@ pub(crate) struct StatusBarShell {
 }
 
 impl StatusBarShell {
-    /// Opens the main window with what `left` and `right` return at the ends of the status bar.
+    /// Opens the main window with what `running` returns in the place for what runs, and what `right` returns at the right end of the status bar.
     ///
     /// # Errors
     ///
     /// Returns why the shell could not be set up.
-    pub(crate) fn new(left: impl Fn(&App) -> Vec<StatusBarItem> + 'static, right: impl Fn(&App) -> Vec<StatusBarItem> + 'static) -> Result<Self, String> {
+    pub(crate) fn new(running: impl Fn(&App) -> Vec<StatusBarItem> + 'static, right: impl Fn(&App) -> Vec<StatusBarItem> + 'static) -> Result<Self, String> {
         let mut shell = FileCommandShell::new()?;
         let runs = Rc::new(Cell::new(0));
         let handler_runs = Rc::clone(&runs);
@@ -51,7 +51,7 @@ impl StatusBarShell {
                 CommandDispatcher::register(app, Command::new(id, id.as_str()), Some(Rc::clone(&handler))).map_err(|error| error.to_string())?;
             }
             CommandDispatcher::set_enablement(app, DISABLED, Rc::new(|_| false));
-            register_status_bar_group(app, StatusBarGroup { id: "test.left", side: StatusBarSide::Left, place, items: Rc::new(left) })
+            register_status_bar_group(app, StatusBarGroup { id: "test.running", side: StatusBarSide::Running, place, items: Rc::new(running) })
                 .and_then(|()| register_status_bar_group(app, StatusBarGroup { id: "test.right", side: StatusBarSide::Right, place, items: Rc::new(right) }))
                 .map_err(|error| error.to_string())
         })?;
@@ -100,10 +100,27 @@ impl StatusBarShell {
 
     /// Returns where boxes filled with `color` are painted in the status bar, in the order they are painted. A box that is dimmed counts too.
     pub(crate) fn boxes_painted(&mut self, color: ThemeColor) -> Vec<Bounds<Pixels>> {
+        self.painted(color, |quad| quad.bounds)
+    }
+
+    /// Returns what can be seen of the boxes that [`boxes_painted`](Self::boxes_painted) returns, without what is clipped off. A border is painted as a box for
+    /// each edge, clipped to that edge.
+    pub(crate) fn visible_boxes_painted(&mut self, color: ThemeColor) -> Vec<Bounds<Pixels>> {
+        self.painted(color, |quad| quad.bounds.intersect(&quad.content_mask.bounds))
+    }
+
+    /// Returns the part `part` of each box filled with `color` that is in the status bar.
+    fn painted(&mut self, color: ThemeColor, part: fn(&Quad) -> Bounds<ScaledPixels>) -> Vec<Bounds<Pixels>> {
         let bar = self.bar();
         let (quads, scale_factor) = self.window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
         let wanted = to_color(color).alpha(1.0);
-        let filled = quads.into_iter().filter(|quad| quad.background.as_solid().is_some_and(|fill| fill.a > 0.0 && fill.alpha(1.0) == wanted));
-        filled.map(|quad| quad.bounds.map(|length| px(length.as_f32() / scale_factor))).filter(|bounds| bar.intersects(bounds)).collect()
+        let filled = quads.iter().filter(|quad| quad.background.as_solid().is_some_and(|fill| fill.a > 0.0 && fill.alpha(1.0) == wanted));
+        filled.map(|quad| part(quad).map(|length| px(length.as_f32() / scale_factor))).filter(|bounds| bar.intersects(bounds)).collect()
+    }
+
+    /// Draws the window again, as a change of what the items show does.
+    pub(crate) fn redraw(&mut self) {
+        self.window.update(|window, _| window.refresh());
+        self.window.run_until_parked();
     }
 }

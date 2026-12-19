@@ -38,7 +38,7 @@ fn with_id_when_items_show_different_things_should_list_each_in_the_state_with_w
     let status_bar = StatusBarShell::new(left, right).expect("the shell can be set up");
 
     // Assert
-    let cancel = json!({ "id": "test.cancel", "side": "left", "tooltip": "Cancel", "command": "test.works", "isImplemented": true, "isEnabled": true });
+    let cancel = json!({ "id": "test.cancel", "side": "running", "tooltip": "Cancel", "command": "test.works", "isImplemented": true, "isEnabled": true });
     let branch = json!({
         "id": "test.branch",
         "side": "right",
@@ -53,7 +53,7 @@ fn with_id_when_items_show_different_things_should_list_each_in_the_state_with_w
         json!({
             "text": "Ready",
             "items": [
-                { "id": "test.progress", "side": "left", "progress": { "completed": 3, "total": 12 } },
+                { "id": "test.progress", "side": "running", "progress": { "completed": 3, "total": 12 } },
                 cancel,
                 branch,
                 { "id": "test.agents", "side": "right", "tooltip": "Agents can work here.", "hasWarningDot": true },
@@ -286,7 +286,8 @@ fn with_warning_dot_when_the_item_is_drawn_should_paint_a_small_dot_on_the_icon_
     assert_eq!(icon.union(dot), icon, "on the icon: {dot:?} {icon:?}");
 }
 
-/// Covers BUILD-054 and THEMEDARK-219: the bar is filled by the share that is completed. Counts that make no share, such as those of a build of no projects,
+/// Covers BUILD-054, MAINWIN-047 and THEMEDARK-219: the bar is filled by the share that is completed, and only the rest has a border, not where the two
+/// meet. Counts that make no share, such as those of a build of no projects,
 /// leave the bar empty, and more than everything fills it.
 #[test]
 fn from_progress_when_the_item_is_drawn_should_fill_the_bar_by_the_share_that_is_completed() {
@@ -306,11 +307,28 @@ fn from_progress_when_the_item_is_drawn_should_fill_the_bar_by_the_share_that_is
         let filled = status_bar.boxes_painted(theme.colors.status_bar_progress_filled);
         let case = format!("{completed} of {total}: {progress:?}, rest {rest:?}, filled {filled:?}");
         assert_eq!(progress.size.width, px(theme.metrics.status_bar_progress_width.get()), "{case}");
-        assert!(progress.top() > bar.top() && progress.bottom() < bar.bottom(), "{case}: thinner than the status bar");
-        assert!(rest.len() == 1 && is_same_box(&rest[0], &progress), "{case}: one ground");
-        let filled_width = filled.iter().fold(px(0.0), |sum: Pixels, part| sum + part.size.width);
-        assert!((filled_width - progress.size.width * share).abs() < px(1.0), "{case}: the share");
-        assert!(filled.iter().all(|part| (part.left() - progress.left()).abs() < px(1.0)), "{case}: from the left");
+        assert_eq!(progress.size.height, px(theme.metrics.status_bar_progress_height.get()), "{case}");
+        assert!((progress.top() - bar.top() - px(4.0)).abs() < px(1.0), "{case}: 4 px below the status bar's top");
+        let border_between = progress.left() + progress.size.width * share;
+        let wanted_filled = Bounds::from_corners(progress.origin, point(border_between, progress.bottom()));
+        let wanted_rest = Bounds::from_corners(point(border_between, progress.top()), progress.bottom_right());
+        for (part, boxes, wanted) in [("filled", &filled, wanted_filled), ("rest", &rest, wanted_rest)] {
+            assert_eq!(boxes.len(), usize::from(wanted.size.width > px(0.0)), "{case}: {part}");
+            assert!(boxes.iter().all(|painted| is_same_box(painted, &wanted)), "{case}: {part}: {wanted:?}");
+        }
+        // Where a border of 1 px is painted in the middle of each edge of the rest.
+        let border = status_bar.visible_boxes_painted(theme.colors.status_bar_progress_border);
+        let (middle, inwards) = (wanted_rest.center(), px(0.5));
+        let is_painted = |x, y| border.iter().any(|strip| strip.contains(&point(x, y)));
+        let edges = [
+            is_painted(middle.x, wanted_rest.top() + inwards),
+            is_painted(wanted_rest.right() - inwards, middle.y),
+            is_painted(middle.x, wanted_rest.bottom() - inwards),
+            is_painted(wanted_rest.left() + inwards, middle.y),
+        ];
+        let has_rest = !rest.is_empty();
+        assert_eq!(edges, [has_rest, has_rest, has_rest, false], "{case}: top, right, bottom, left: {border:?}");
+        assert!(border.iter().all(|strip| strip.size.width.min(strip.size.height) <= px(1.0)), "{case}: 1 px wide: {border:?}");
     }
 }
 

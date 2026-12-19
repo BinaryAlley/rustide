@@ -50,6 +50,8 @@ mod solution_service_added_items;
 mod starting_commands;
 mod status_bar_groups;
 mod status_bar_item;
+mod status_bar_message;
+mod status_bar_places;
 mod status_bar_shell;
 mod status_message;
 mod tool_window_edit_commands;

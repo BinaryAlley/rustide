@@ -19,11 +19,13 @@ fn build(state: BuildState, seconds: u64, projects: ProjectCounts) -> ShownBuild
 fn status_text_when_a_build_runs_should_show_its_time_and_never_more_projects_than_there_are() {
     // Arrange
     let cases = [
-        (0, 0, "Building 1 of 12: Shop.Web (0:00)"),
-        (41, 2, "Building 3 of 12: Shop.Web (0:41)"),
-        (3_599, 11, "Building 12 of 12: Shop.Web (59:59)"),
-        (3_600, 12, "Building 12 of 12: Shop.Web (1:00:00)"),
-        (3_761, u32::MAX, "Building 12 of 12: Shop.Web (1:02:41)"),
+        (0, 0, "Building 1 of 12 (0:00): Shop.Web"),
+        (41, 2, "Building 3 of 12 (0:41): Shop.Web"),
+        (599, 8, "Building 9 of 12 (9:59): Shop.Web"),
+        (600, 9, "Building 10 of 12 (10:00): Shop.Web"),
+        (3_599, 11, "Building 12 of 12 (59:59): Shop.Web"),
+        (3_600, 12, "Building 12 of 12 (1:00:00): Shop.Web"),
+        (3_761, u32::MAX, "Building 12 of 12 (1:02:41): Shop.Web"),
     ];
 
     for (seconds, succeeded, expected) in cases {
