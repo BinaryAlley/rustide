@@ -197,6 +197,30 @@ Examples use the solution `Shop`.
 - **FINDFILES-056** (stage 3) — With regular expressions `$1` and `${name}` in the new text stand for what the groups
   matched (inferred). **Preserve case** gives the new text the capitals of the old one, as in `Total` and
   `total` (inferred).
+- **FINDFILES-057** (stage 3) — **Replacing in detail** (decision, 2026-12-19):
+  - **Stopped** by the user, by closing the solution or by a new search: what was replaced stays, each file wholly or not
+    at all, and all of it is one action that Undo takes back.
+  - **A file that changed on disk** between reading and writing it is left as it is and named as not written. So is one
+    that would be larger than 64 MB afterwards. The new text has at most 10,000 characters.
+  - **An open document** that is reached by more than one path is changed once, in the editor, and not on disk.
+  - **Only one file was changed**: if it is open, that is an ordinary step of its own (UNDOREDO-045), otherwise a global
+    action all the same, since nothing else could take it back. A file that was closed then and is open when it is taken
+    back is changed in the editor and stays unsaved. If one was changed since, by another program or by the user in
+    Rustide, nothing is taken back anywhere, and the status bar names it.
+  - **Refresh** after Replace All searches for the old text and replaces nothing.
+  - The window stays open after Replace All. While it runs, its button is Stop with the text "Stop Replace". The last line
+    ends with the number, as in "Replacements: 7", and the action is called `Replace 'old' with 'new'`.
+- **FINDFILES-058** (stage 3) — **The new text** (public documentation for `$1` and `${name}`; the rest decision, after
+  .NET). With regular expressions `$1` followed by letters is group 1, `$0` the whole match and `$$` a `$`; a group that
+  does not exist stays as written, and one that took no part is empty. `\n` is a line break as the file has it, `\t` a tab
+  and `\\` a backslash. Without regular expressions everything stands for itself; a line break in the new text becomes
+  the file's own in both cases. **Preserve case**: a match in capitals gives capitals; otherwise the first letter
+  follows that of the match, and the rest stays as typed.
+- **FINDFILES-059** (stage 3) — **Replacing for agents** (FINDFILES-063; decision). Entire solution, Current project and
+  Current directory always need the permission Change Closed Files; without it the command is refused before anything is
+  read. All open documents and Current document need none, and a document that is closed meanwhile is then not written
+  on disk. Taking back or repeating such an action needs the same permission if it writes a closed file, with plain Undo
+  too, and is refused if a file lies outside the agent's folders.
 
 ### Settings and automation
 
