@@ -19,7 +19,7 @@ a key does in a text field what it does there.
 
 - **TEXTFIELD-001** — **One kind of field.** Typing, the caret, selecting, Home, End, Ctrl+Left, Ctrl+Right, Backspace,
   Delete, Ctrl+A, cut, copy, paste, undo and redo work the same in all of them (SESEARCH-008, GITCHANGES-030,
-  UNDOREDO-012). Ctrl+Backspace and Ctrl+Delete delete a word. Home goes to the first character that is not blank first,
+  UNDOREDO-012). Ctrl+Backspace and Ctrl+Delete delete a word, exactly as much as in the document editor. Home goes to the first character that is not blank first,
   and the next time to the start, as in a document (EDITOR-050).
 - **TEXTFIELD-002** — **A click puts the caret at the nearer side of the character** under the pointer, also for the last
   character: on its left half before it, on its right half behind it. Right of the text it goes to the line's end.
@@ -54,10 +54,12 @@ a key does in a text field what it does there.
 ## Edge cases
 
 - **Text that a command puts into the field**, for an agent for example, while the field goes on showing the same thing:
-  it is one step that Undo takes back (UNDOREDO-012), and the caret goes to the end.
+  it is one step that Undo takes back (UNDOREDO-012), and the caret goes to the end. The view around the field learns of
+  it as of typed text.
 - **A field that shows something else from now on**, such as the value of another row: its text is new, and the steps of
   the old one are gone, so that Undo never brings back a text that belongs elsewhere.
-- **A disabled field**: its text can be read, not selected or changed, and it is left out by Tab.
+- **A disabled field**: its text can be read, not selected or changed, a click does not give it the focus, and it is
+  left out by Tab.
 
 ## Out of scope
 
