@@ -160,13 +160,27 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   observation). The buttons' states follow edits, saves, focus and selection as they change (inferred).
 - **FILECMD-038** — **Saving changes the text of a file and nothing else** (decision, 2026-12-19). It holds for every file
   that Rustide writes over: documents, replacing in files, solution and settings files.
-  - The file is either the old one or the new one as a whole, also after a power failure. A save that fails leaves the old
-    one as it was, and nothing beside it.
+  - The file is either the old one or the new one as a whole, and nobody ever sees a part of one. A save that fails leaves
+    the old one as it was, and nothing beside it.
+  - On Windows the name can be missing for a moment while a save runs, because the system's own renaming leaves such a gap
+    now and then (measured 2026-12-19: 1 to 200 ms, about once in 20,000 saves under load). After the save the new file is
+    there. A power failure in that moment loses nothing, because FILECMD-042 finishes the save (operator, 2026-12-19).
   - A symbolic link stays one: the file that it leads to is written, also over several links.
   - Permissions and attributes stay: on Linux and macOS the permission bits, such as the one for running a script; on
     Windows the access rights and attributes, such as hidden, and the time of creation.
   - A file that is protected against writing is not written; the reason says so (FILECMD-035).
   - No other file is touched, whatever its name is.
+- **FILECMD-042** — **A save that was cut off is finished by itself** (operator, 2026-12-19). When the power fails, or
+  Rustide ends, after the new text was written completely and before it has the file's name, the file is missing and the new
+  text lies beside it under a temporary name.
+  - The temporary file tells which file it belongs to, whatever that file's name is, and whether it is complete.
+  - When Rustide opens the solution the next time, it finds such files and gives them their names, before it reads what they
+    hold: the solution file, project files, documents, and its own settings. The same happens when a single file is opened.
+  - Only a file that is missing is restored, and only from a complete text. A file that is there is never replaced. What is
+    left over beside a file that is there is deleted, because that save never took place and the old file is whole.
+  - A save that is just running, also in another Rustide, is not disturbed, although it looks the same for a moment.
+  - The Output window names each file that was restored, so nothing happens unseen. Finding them must not hold up the
+    opening of a large solution, nor the user interface (AGENTS.md rule 24).
 
 ### Automation
 
