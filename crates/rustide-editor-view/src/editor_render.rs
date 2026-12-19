@@ -4,20 +4,21 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, CursorStyle, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window, canvas, div, fill, point, px, size,
+    AnyElement, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window, canvas, div, point, px, size,
 };
 use rustide_commands::MenuItem;
-use rustide_editor::{DisplayRow, EditorModel, visual_column};
+use rustide_editor::EditorModel;
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, character_width, editor_font, icon, text_width, to_color, to_pixels};
 
 use crate::{
     EditorView,
+    caret_position::caret_position_text,
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, horizontal_thumb, to_count, to_float},
+    editor_geometry::{EditorGeometry, horizontal_thumb, to_float},
     editor_painter::{EditorPaint, paint_editor, text_area},
 };
 
@@ -80,19 +81,23 @@ impl EditorView {
 
     /// Returns the horizontal scroll bar, which fills the width and height it is given (EDITOR-039).
     fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme) -> AnyElement {
-        let shown_columns = self.geometry.map_or(1, |geometry| self.text_bounds.get().map_or(1, |bounds| geometry.columns_in(f32::from(bounds.size.width))));
-        let shown_columns = to_float(shown_columns);
+        let shown_columns = to_float(self.shown_columns().unwrap_or(1));
         let scroll_left = self.scroll_left;
-        let total_columns = to_float(self.visible_columns(model)).max(scroll_left + shown_columns).max(1.0);
+        // One column more than the widest line has, for the caret at its end, so that going there changes nothing.
+        let total_columns = to_float(model.widest_columns().saturating_add(1)).max(scroll_left + shown_columns);
         let thumb_color = to_color(theme.colors.scroll_bar_thumb);
         let thumb_height = to_pixels(theme.metrics.editor_horizontal_thumb_height);
+        // How long the thumb is follows from the width the bar is given, so it is made once that is known.
         let thumb = canvas(
-            |_, _, _| (),
-            move |bounds, (), paint_window, _| {
+            move |bounds, prepaint_window, app| {
                 let (left, width) = horizontal_thumb(scroll_left, total_columns, shown_columns, f32::from(bounds.size.width));
                 let origin = point(bounds.origin.x + px(left), bounds.origin.y + (bounds.size.height - thumb_height) / 2.0);
-                paint_window.paint_quad(fill(Bounds::new(origin, size(px(width), thumb_height)), thumb_color));
+                let shape = div().debug_selector(|| "editor-horizontal-scroll-thumb".to_owned()).w(px(width)).h(thumb_height).bg(thumb_color);
+                let mut drawn = shape.into_any_element();
+                drawn.prepaint_as_root(origin, size(px(width), thumb_height).map(AvailableSpace::Definite), prepaint_window, app);
+                drawn
             },
+            |_, mut drawn, paint_window, app| drawn.paint(paint_window, app),
         );
         div()
             .debug_selector(|| "editor-horizontal-scroll-bar".to_owned())
@@ -119,31 +124,42 @@ impl EditorView {
         width - items - 4.0 * metrics.editor_bottom_bar_gap.get()
     }
 
-    /// Returns what is under the text: the horizontal scroll bar in a row of its own when the setting or the room says so, and the bottom bar, which has the
-    /// scroll bar in it otherwise (EDITOR-039, EDITOR-041).
-    fn render_bars(&self, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
-        let metrics = &theme.metrics;
-        let scroll_bar = self.render_horizontal_scroll_bar(model, theme);
+    /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
+    fn place_horizontal_scroll_bar(&mut self, theme: &Theme, window: &Window) {
+        let Some(model) = self.model() else { return };
         let room = self.room_in_bottom_bar(model, theme, window);
-        if !self.horizontal_scroll_bar.is_above_bottom_bar(room, metrics.editor_horizontal_scroll_bar_room.get()) {
-            return vec![self.render_bottom_bar(scroll_bar, model, theme, window, context)];
+        let is_shown = self.needs_horizontal_scroll_bar(model, self.scroll_left);
+        let (line_count, widest_columns) = (model.snapshot().line_count(), model.widest_columns());
+        self.horizontal_scroll_bar.draw(is_shown, room, &theme.metrics);
+        self.caret_position_room.fit(line_count, widest_columns, theme, window);
+    }
+
+    /// Returns what is under the text: the horizontal scroll bar, while it is shown, in a row of its own when the setting or the room says so, and the bottom
+    /// bar, which has the scroll bar in it otherwise (EDITOR-039, EDITOR-041). Without a scroll bar its place in the bottom bar stays empty.
+    fn render_bars(&self, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        let empty = || div().flex_1().into_any_element();
+        if !self.horizontal_scroll_bar.is_shown() {
+            return vec![self.render_bottom_bar(empty(), model, theme, window, context)];
         }
+        let scroll_bar = self.render_horizontal_scroll_bar(model, theme);
+        let Some(height) = self.horizontal_scroll_bar.row_height() else {
+            return vec![self.render_bottom_bar(scroll_bar, model, theme, window, context)];
+        };
         let row = div()
-            .h(to_pixels(metrics.editor_bottom_bar_height))
+            .h(px(height))
             .flex_none()
             .flex()
             .bg(to_color(theme.colors.scroll_bar_track))
             .child(scroll_bar)
-            .child(div().flex_none().w(to_pixels(metrics.editor_scroll_bar_width)));
-        let room_left = div().flex_1().into_any_element();
-        vec![row.into_any_element(), self.render_bottom_bar(room_left, model, theme, window, context)]
+            .child(div().flex_none().w(to_pixels(theme.metrics.editor_scroll_bar_width)));
+        vec![row.into_any_element(), self.render_bottom_bar(empty(), model, theme, window, context)]
     }
 
     /// Returns the bottom bar with `middle` between its left items and the caret position.
     fn render_bottom_bar(&self, middle: AnyElement, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let position = format!("Ln: {}   Ch: {}", model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
+        let position = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
         let boxed = |text: &'static str| {
             div()
                 .px(to_pixels(metrics.editor_bottom_bar_item_padding))
@@ -184,23 +200,10 @@ impl EditorView {
             .text_color(to_color(colors.editor_bottom_bar_text))
             .child(zoom_box)
             .child(middle)
-            .child(position)
+            .child(div().debug_selector(|| "editor-caret-position".to_owned()).min_w(self.caret_position_room.width()).flex().justify_end().child(position))
             .child(boxed(model.settings().indentation.short_name()))
             .child(boxed(model.line_ending().name()))
             .into_any_element()
-    }
-
-    /// Returns the widest visible line's columns, for the horizontal scroll bar.
-    fn visible_columns(&self, model: &EditorModel) -> usize {
-        let snapshot = model.snapshot();
-        let display = model.outlining().display_map();
-        let first = to_count(self.scroll_top);
-        let count = self.page_rows().saturating_add(2);
-        (first..first.saturating_add(count).min(display.row_count()))
-            .filter_map(|row| snapshot.line_end(display.line_of_row(DisplayRow::new(row))))
-            .map(|end| visual_column(&snapshot, end, model.settings().tab_size))
-            .max()
-            .unwrap_or_default()
     }
 
     /// Opens the zoom list under the zoom box (EDITOR-042).
@@ -244,6 +247,7 @@ impl Render for EditorView {
             self.show_zoom(context);
         }
         let text_area = self.render_text_area(&theme, window, context);
+        self.place_horizontal_scroll_bar(&theme, window);
         let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
         let completion_list = self.render_completion_list(&theme, window);
         root.child(text_area).children(bars).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list)
@@ -259,8 +263,9 @@ fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, s
         move |bounds, prepaint_window, app| {
             let area = text_area(bounds, scroll_bar_width);
             let before = recorded.replace(Some(area));
-            if before.is_none_or(|known| known.size.width != area.size.width) {
-                // What is drawn follows the width, such as the place of the horizontal scroll bar, but this frame was made for the width before.
+            if before.is_none_or(|known| known.size != area.size) {
+                // What is drawn follows the size, such as the place of the horizontal scroll bar and the number of rows, but this frame was made for the one
+                // before.
                 prepaint_window.defer(app, move |_, deferred_app| {
                     view.update(deferred_app, |drawn, view_context| {
                         drawn.reveal_waiting_place();

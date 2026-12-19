@@ -5,7 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{FilePlace, OutputEntry, OutputLimits, OutputLineKind, OutputMessage, OutputText, Severity, SourcePosition};
+use proptest::prelude::*;
+
+use crate::{FilePlace, OutputEntry, OutputLimits, OutputLineKind, OutputMessage, OutputSnapshot, OutputText, Severity, SourcePosition};
 
 /// The file the places are in.
 const FILE: &str = "/shop/Customer.cs";
@@ -134,4 +136,111 @@ fn clear_when_called_should_count_how_often_the_output_was_emptied() {
     // Assert
     assert_eq!((before, cleared.emptied_count(), cleared.line_count()), ((0, 3), 0, 3));
     assert_eq!((after_one, counts()), ((1, 3), (2, 0)));
+}
+
+/// Returns `text` as a plain entry.
+fn plain(text: &str) -> OutputEntry {
+    OutputEntry { text: text.to_owned(), project_number: None, message: None }
+}
+
+/// Returns how many columns the widest line of `snapshot` has, by looking at each of them. A tab goes to the next multiple of four (OUTPUT-045).
+fn widest_line(snapshot: &OutputSnapshot) -> usize {
+    let columns = |text: &str| text.chars().fold(0, |column, character| if character == '\t' { (column / 4 + 1) * 4 } else { column + 1 });
+    (0..snapshot.line_count()).filter_map(|index| snapshot.line(index)).map(|line| columns(line.text)).max().unwrap_or_default()
+}
+
+/// Covers OUTPUT-064 and OUTPUT-045: the widest line counts wherever it is, in columns.
+#[test]
+fn widest_columns_when_lines_were_written_should_be_those_of_the_widest() {
+    let cases: [(&[&str], usize); 9] = [
+        (&[], 0),
+        (&[""], 0),
+        (&["one", "three", "to"], 5),
+        (&["one\r\nthree\rto\nfour"], 5),
+        (&["\tab", "abcde"], 6),
+        (&["a\tb", "abcd"], 5),
+        (&["é𝄞x", "ab"], 3),
+        (&["a\u{1}b", "ab"], 3),
+        (&["\u{1b}[31mred\u{1b}[0m", "four"], 4),
+    ];
+    for (texts, expected) in cases {
+        // Arrange
+        let output = OutputText::new(OutputLimits::default());
+
+        // Act
+        output.append(texts.iter().copied().map(plain));
+
+        // Assert
+        assert_eq!(output.snapshot().widest_columns(), expected, "{texts:?}");
+    }
+}
+
+/// Covers OUTPUT-064: the width grows with a wider line only, and falls when the output is emptied. A snapshot taken before keeps its own.
+#[test]
+fn widest_columns_when_more_is_written_and_all_is_cleared_should_follow_in_later_snapshots_only() {
+    // Arrange
+    let output = OutputText::new(OutputLimits::default());
+    let mut snapshots = vec![output.snapshot()];
+
+    // Act
+    for text in ["twelve chars", "short", "fourteen chars", "fourteen again"] {
+        output.append([plain(text)]);
+        snapshots.push(output.snapshot());
+    }
+    let cleared = output.clear();
+    snapshots.push(output.snapshot());
+    output.append([plain("short")]);
+    snapshots.push(output.snapshot());
+
+    // Assert
+    let widths: Vec<_> = snapshots.iter().map(OutputSnapshot::widest_columns).collect();
+    assert_eq!(widths, [0, 12, 12, 14, 14, 0, 5]);
+    assert_eq!(cleared.widest_columns(), 14);
+}
+
+/// Covers OUTPUT-064 and OUTPUT-042: once the widest line was removed from the top, the widest one left counts.
+#[test]
+fn widest_columns_when_the_widest_line_is_removed_should_be_those_of_the_widest_left() {
+    // Arrange
+    let output = OutputText::new(OutputLimits { maximum_line_count: 100, maximum_byte_count: usize::MAX });
+    output.append([plain(&"x".repeat(900))]);
+    output.append(plain_lines(60));
+    output.append([plain(&"y".repeat(700))]);
+    let before = output.snapshot();
+
+    // Act
+    output.append(plain_lines(60));
+    let after_one = output.snapshot();
+    output.append(plain_lines(200));
+    let after_both = output.snapshot();
+
+    // Assert
+    assert_eq!((before.widest_columns(), after_one.widest_columns()), (900, 700));
+    assert!(after_both.widest_columns() < 700, "both are gone, and {} columns are left", after_both.widest_columns());
+    assert_eq!(after_both.widest_columns(), widest_line(&after_both), "the line about the missing ones is a line as well");
+}
+
+proptest! {
+    /// Covers OUTPUT-064: whatever is written, removed and cleared, the width is the one that looking at every line gives.
+    #[test]
+    fn widest_columns_when_lines_come_and_go_should_be_those_of_the_widest_there_is(
+        batches in prop::collection::vec((prop::collection::vec((prop::option::of(1_u32..20), "([a-c\t]|\u{1b}\\[31m){0,120}"), 0..30), prop::bool::weighted(0.1)), 1..20),
+        maximum_line_count in 1_usize..80,
+        maximum_byte_count in 1_usize..4_000,
+    ) {
+        // Arrange
+        let output = OutputText::new(OutputLimits { maximum_line_count, maximum_byte_count });
+
+        for (texts, is_cleared) in batches {
+            // Act
+            if is_cleared {
+                drop(output.clear());
+            }
+            output.append(texts.iter().map(|(project_number, text)| OutputEntry { project_number: *project_number, ..plain(text) }));
+
+            // Assert
+            let snapshot = output.snapshot();
+            prop_assert_eq!(snapshot.widest_columns(), widest_line(&snapshot));
+        }
+    }
 }

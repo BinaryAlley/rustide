@@ -7,8 +7,8 @@ use gpui::{
 };
 use rustide_editor::text_columns;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, OUTPUT_TAB_SIZE, OutputPlace, OutputScroll, character_width, editor_font, pointer_capture, to_color};
-use rustide_workspace::{OutputLine, OutputLineKind};
+use rustide_user_interface::{ActiveTheme, OutputPlace, OutputScroll, character_width, editor_font, pointer_capture, to_color};
+use rustide_workspace::{OUTPUT_TAB_SIZE, OutputLine, OutputLineKind};
 
 use crate::{OutputWindow, line_color, output_scroll_bar::ScrollAxis, shown_text, text_geometry::TextGeometry};
 

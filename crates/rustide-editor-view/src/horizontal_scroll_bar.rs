@@ -1,6 +1,7 @@
 //! Where the editor's horizontal scroll bar is (EDITOR-039).
 
 use gpui::{Context, Subscription};
+use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
 use crate::EditorView;
@@ -30,8 +31,19 @@ pub(crate) enum HorizontalScrollBarLocation {
 pub(crate) struct HorizontalScrollBarPlace {
     /// What the setting says.
     location: HorizontalScrollBarLocation,
+    /// What the last frame was made with.
+    drawn: DrawnScrollBar,
     /// Follows the setting.
     _subscription: Subscription,
+}
+
+/// What a frame was made with.
+#[derive(Debug, Clone, Copy, Default)]
+struct DrawnScrollBar {
+    /// Whether the scroll bar is shown in it.
+    is_shown: bool,
+    /// How high the row above the bottom bar is that the scroll bar has when it is shown, or `None` when its place is in the bottom bar.
+    row_height: Option<f32>,
 }
 
 impl HorizontalScrollBarPlace {
@@ -44,11 +56,37 @@ impl HorizontalScrollBarPlace {
                 context.notify();
             }
         });
-        Self { location: SettingsRegistry::get(context, &HORIZONTAL_SCROLL_BAR_LOCATION), _subscription: subscription }
+        let location = SettingsRegistry::get(context, &HORIZONTAL_SCROLL_BAR_LOCATION);
+        Self { location, drawn: DrawnScrollBar::default(), _subscription: subscription }
+    }
+
+    /// Takes note of what a frame is made with: whether the scroll bar `is_shown`, and that the bottom bar has `room` left for it.
+    pub(crate) fn draw(&mut self, is_shown: bool, room: f32, metrics: &ThemeMetrics) {
+        let is_above_bottom_bar = self.is_above_bottom_bar(room, metrics.editor_horizontal_scroll_bar_room.get());
+        self.drawn = DrawnScrollBar { is_shown, row_height: is_above_bottom_bar.then(|| metrics.editor_bottom_bar_height.get()) };
+    }
+
+    /// Returns whether the scroll bar is shown in the frame.
+    pub(crate) const fn is_shown(&self) -> bool {
+        self.drawn.is_shown
+    }
+
+    /// Returns how high the row above the bottom bar is that the scroll bar has when it is shown, or `None` when its place is in the bottom bar.
+    pub(crate) const fn row_height(&self) -> Option<f32> {
+        self.drawn.row_height
+    }
+
+    /// Returns how much higher the text area gets when the scroll bar is shown or not, as `will_be_shown` says: less than nothing when it gets a row.
+    pub(crate) fn room_gained(&self, will_be_shown: bool) -> f32 {
+        match (self.drawn.is_shown, will_be_shown) {
+            (true, false) => self.drawn.row_height.unwrap_or_default(),
+            (false, true) => -self.drawn.row_height.unwrap_or_default(),
+            (true, true) | (false, false) => 0.0,
+        }
     }
 
     /// Returns whether the scroll bar has a row of its own above the bottom bar, which has `room` left for it where `needed` is enough.
-    pub(crate) fn is_above_bottom_bar(&self, room: f32, needed: f32) -> bool {
+    fn is_above_bottom_bar(&self, room: f32, needed: f32) -> bool {
         match self.location {
             HorizontalScrollBarLocation::Adjust => room < needed,
             HorizontalScrollBarLocation::InBottomBar => false,

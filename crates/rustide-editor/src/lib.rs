@@ -20,6 +20,8 @@ mod error;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 mod indentation_provider;
+mod line_measuring;
+mod line_widths;
 mod movement;
 mod opening_brace_style;
 mod outlining;
@@ -35,6 +37,7 @@ mod structure_region;
 mod text_search;
 mod undo_history;
 mod visual_columns;
+mod widest_line;
 mod word_lengths;
 mod zoom_level;
 
@@ -54,6 +57,8 @@ pub use editor_model::{CommentAction, EditorModel, LetterCase};
 pub use editor_settings::{EditorSettings, Indentation};
 pub use error::EditorError;
 pub use indentation_provider::IndentationProvider;
+pub use line_measuring::LineMeasuring;
+pub use line_widths::LineWidths;
 pub use movement::Movement;
 pub use opening_brace_style::OpeningBraceStyle;
 pub use outlining::Outlining;

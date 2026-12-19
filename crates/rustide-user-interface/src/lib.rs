@@ -259,7 +259,7 @@ pub use options_setting::OptionsSetting;
 pub use options_text::OptionsText;
 pub use output_commands::{COPY_OUTPUT, GO_TO_MESSAGE, OUTPUT_KEY_CONTEXT, SELECT_ALL_OUTPUT, SELECT_OUTPUT};
 pub use output_place::OutputPlace;
-pub use output_reading::{OUTPUT_TAB_SIZE, OutputReading};
+pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;

@@ -3,12 +3,9 @@
 use std::ops::Range;
 
 use rustide_editor::{Movement, offset_at_column, text_columns, word_length_after, word_length_before, word_lengths_around};
-use rustide_workspace::OutputSnapshot;
+use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
 
 use crate::{OutputPlace, OutputScroll, OutputViewport, to_count, to_float};
-
-/// How many columns a tab goes to the next multiple of (OUTPUT-045).
-pub const OUTPUT_TAB_SIZE: usize = 4;
 
 /// The part of a row that counts as none when positions are compared, because a position comes from pixels.
 const ROUNDING: f64 = 0.01;
@@ -128,14 +125,9 @@ impl OutputReading {
         self.set_top(row, snapshot);
     }
 
-    /// Scrolls so that `column` is the first one, as far as there is text in the visible lines.
+    /// Scrolls so that `column` is the first one, as far as any line has text.
     pub fn scroll_to_column(&mut self, column: usize, snapshot: &OutputSnapshot) {
         self.left = column.min(self.last_column(snapshot));
-    }
-
-    /// Returns how many columns the longest visible line of `snapshot` has.
-    pub fn visible_width(&self, snapshot: &OutputSnapshot) -> usize {
-        self.visible_lines(snapshot).filter_map(|index| snapshot.line(index)).map(|line| text_columns(line.text, OUTPUT_TAB_SIZE)).max().unwrap_or_default()
     }
 
     /// Returns the indexes of the lines of `snapshot` that are on the screen, at least in part.
@@ -268,10 +260,10 @@ impl OutputReading {
         OutputScroll { line: line_count.saturating_sub(whole_rows), hidden_part: to_float(whole_rows) - rows, column: self.left }
     }
 
-    /// Returns the last column that can be the first one on the screen: the one with the end of the longest visible line at the right, or the one that is first
-    /// now when that is further on.
+    /// Returns the last column that can be the first one on the screen: the one with the end of the widest line of all at the right, or the one that is
+    /// first now when that is further on (OUTPUT-064).
     pub fn last_column(&self, snapshot: &OutputSnapshot) -> usize {
-        self.visible_width(snapshot).saturating_add(1).saturating_sub(self.viewport.columns).max(self.left)
+        snapshot.widest_columns().saturating_add(1).saturating_sub(self.viewport.columns).max(self.left)
     }
 }
 

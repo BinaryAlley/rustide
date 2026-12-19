@@ -201,7 +201,7 @@ fn move_caret_when_the_line_is_long_should_scroll_along_it() {
     assert_eq!((at_the_end, reading.scroll(&snapshot).column), (981, 0));
 }
 
-/// Covers OUTPUT-043: along the lines it scrolls no further than to the end of the longest visible one.
+/// Covers OUTPUT-043: along the lines it scrolls no further than to the end of the longest one.
 #[test]
 fn scroll_by_when_it_goes_along_the_lines_should_stop_at_the_end_of_the_longest() {
     // Arrange
@@ -306,4 +306,33 @@ fn caret_when_it_is_in_the_line_about_missing_lines_should_stay_there() {
     // Assert
     assert_eq!(pair(place), (0, 5));
     assert_eq!(reading.caught_up(&after, VIEWPORT).caret(&after).line, 0);
+}
+
+/// Covers OUTPUT-064: how far the text scrolls along its lines goes by the widest of all, also while that one is not on the screen, so scrolling up and down
+/// changes nothing. Once it is gone, the widest one left counts.
+#[test]
+fn last_column_when_the_widest_line_is_not_visible_should_go_by_it_all_the_same() {
+    // Arrange
+    let output = output_with(0, 200);
+    output.append([OutputEntry { text: "x".repeat(150), project_number: None, message: None }]);
+    add_lines(&output, 100);
+    let snapshot = output.snapshot();
+    let mut reading = reading_of(&snapshot);
+
+    // Act
+    let mut seen = vec![reading.last_column(&snapshot)];
+    for rows in [-5.0, -50.0, -1_000.0, 30.0, 1_000.0] {
+        reading.scroll_by(rows, 0, &snapshot);
+        seen.push(reading.last_column(&snapshot));
+    }
+    reading.scroll_by(0.0, 1_000, &snapshot);
+    let furthest = reading.scroll(&snapshot).column;
+    reading.scroll_by(0.0, -1_000, &snapshot);
+    add_lines(&output, 400);
+    let later = output.snapshot();
+    let after = reading.caught_up(&later, VIEWPORT).last_column(&later);
+
+    // Assert
+    assert_eq!((seen, furthest), (vec![131; 6], 131), "the end of the line of 150 columns is at the right of 20 columns, after one for the caret");
+    assert!(after < 131, "the line is gone, but {after} is the last column");
 }

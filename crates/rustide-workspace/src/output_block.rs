@@ -2,6 +2,8 @@
 
 use std::{ops::RangeInclusive, sync::Arc};
 
+use rustide_editor::text_columns;
+
 use crate::{OutputLimits, OutputLine, OutputLineKind, OutputMessage};
 
 /// The most lines of a block, unless the output keeps so few that blocks have to be smaller.
@@ -9,6 +11,9 @@ const MAXIMUM_LINE_COUNT: usize = 512;
 
 /// The most bytes of text of a block that has more than one line, unless the output keeps so little that blocks have to be smaller.
 const MAXIMUM_BYTE_COUNT: usize = 64 * 1024;
+
+/// How many columns a tab goes to the next multiple of (OUTPUT-045).
+pub const OUTPUT_TAB_SIZE: usize = 4;
 
 /// How many blocks the limits of an output hold at least, so that removing one block never removes most of the output.
 const BLOCKS_PER_OUTPUT: usize = 4;
@@ -20,6 +25,8 @@ pub(crate) struct OutputBlock {
     text: String,
     /// The lines.
     lines: Vec<StoredLine>,
+    /// How many columns the widest of them spans.
+    widest_columns: usize,
 }
 
 /// What an [`OutputBlock`] keeps of a line.
@@ -61,6 +68,11 @@ impl OutputBlock {
         self.text.len()
     }
 
+    /// Returns how many columns the widest line spans.
+    pub(crate) const fn widest_columns(&self) -> usize {
+        self.widest_columns
+    }
+
     /// Returns whether `line_count` lines with `byte_count` bytes fit in next to those that are there. An empty block has room for one line of any length.
     pub(crate) const fn has_room_for(&self, line_count: usize, byte_count: usize, limits: OutputLimits) -> bool {
         self.lines.is_empty()
@@ -80,6 +92,7 @@ impl OutputBlock {
     /// Adds the line `text`, of which `known` is known, without the sequences in it that are meant for a terminal, after the number of its project when it has
     /// one (BUILD-046, OUTPUT-045).
     pub(crate) fn add_line(&mut self, text: &str, known: KnownOfLine) {
+        let start = self.text.len();
         if let Some(number) = known.project_number {
             self.text.push_str(&number.to_string());
             self.text.push('>');
@@ -93,6 +106,7 @@ impl OutputBlock {
             });
         }
         self.text.push_str(rest);
+        self.widest_columns = self.widest_columns.max(text_columns(self.text.get(start..).unwrap_or_default(), OUTPUT_TAB_SIZE));
         self.lines.push(StoredLine { end: self.text.len(), known });
     }
 
@@ -100,6 +114,7 @@ impl OutputBlock {
     pub(crate) fn add_block(&mut self, later: &Self) {
         let start = self.text.len();
         self.text.push_str(&later.text);
+        self.widest_columns = self.widest_columns.max(later.widest_columns);
         self.lines.extend(later.lines.iter().map(|line| StoredLine { end: line.end.saturating_add(start), ..line.clone() }));
     }
 

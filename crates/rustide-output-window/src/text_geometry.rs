@@ -2,8 +2,8 @@
 
 use gpui::{Bounds, Pixels, Point};
 use rustide_editor::offset_at_column;
-use rustide_user_interface::{OUTPUT_TAB_SIZE, OutputPlace, OutputScroll, OutputViewport, to_count, to_float};
-use rustide_workspace::OutputSnapshot;
+use rustide_user_interface::{OutputPlace, OutputScroll, OutputViewport, to_count, to_float};
+use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
 
 /// Where the rows and columns of the text are in the window, as they were drawn last.
 #[derive(Debug, Clone, Copy, PartialEq)]

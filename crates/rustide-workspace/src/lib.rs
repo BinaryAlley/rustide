@@ -92,6 +92,7 @@ pub use new_item::NewItem;
 pub use node_id::NodeId;
 pub use node_key::NodeKey;
 pub use node_kind::{DependencyGroupKind, NodeKind};
+pub use output_block::OUTPUT_TAB_SIZE;
 pub use output_entry::OutputEntry;
 pub use output_limits::OutputLimits;
 pub use output_line_kind::OutputLineKind;

@@ -3,6 +3,7 @@
 mod coloring;
 mod following;
 mod going_to_code;
+mod horizontal_thumb;
 mod hostile_input;
 mod layout;
 mod long_output;

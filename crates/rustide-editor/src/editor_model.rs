@@ -12,8 +12,8 @@ use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits};
 
 use crate::{
-    BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, Movement, OpeningBraceStyle,
-    Outlining, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
+    BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, LineMeasuring, LineWidths, Movement,
+    OpeningBraceStyle, Outlining, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
@@ -21,6 +21,7 @@ use crate::{
     selections::{Caret, Padding},
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
     undo_history::{EditRecord, UndoHistory, UndoStep},
+    widest_line::WidestLine,
 };
 
 /// A document being edited, without drawing: its text, its carets and selections, undo, outlining and zoom. Every
@@ -46,6 +47,8 @@ pub struct EditorModel {
     history: UndoHistory,
     /// The collapsible regions and the rows shown.
     outlining: Outlining,
+    /// How wide the widest line is that is not hidden.
+    widest_line: WidestLine,
     /// What each piece of the text is, which the editor colors it by.
     classifications: ClassificationMap,
     /// The classifications of the semantic pass, which color over the syntax pass's.
@@ -67,6 +70,7 @@ impl EditorModel {
         let buffer = TextBuffer::new(text);
         let mut outlining = Outlining::default();
         outlining.rebuild(&buffer.snapshot());
+        let widest_line = WidestLine::new(&buffer.snapshot(), settings.tab_size, outlining.display_map());
         Self {
             buffer,
             selections: Selections::default(),
@@ -77,6 +81,7 @@ impl EditorModel {
             zoom: ZoomLevel::default(),
             history: UndoHistory::default(),
             outlining,
+            widest_line,
             classifications: ClassificationMap::default(),
             semantic_classifications: ClassificationMap::default(),
             indentation_provider: None,
@@ -146,6 +151,22 @@ impl EditorModel {
     /// Returns the collapsible regions and the rows shown.
     pub const fn outlining(&self) -> &Outlining {
         &self.outlining
+    }
+
+    /// Returns how many columns the widest line of the text spans, without the lines that are hidden in collapsed regions (EDITOR-136). Until the lines of a
+    /// long text were measured ([`Self::line_measuring`]), it is the widest line known so far.
+    pub const fn widest_columns(&self) -> usize {
+        self.widest_line.columns()
+    }
+
+    /// Returns the measuring of a text that was too long for measuring it while it was opened, until [`Self::finish_line_measuring`] gets its result.
+    pub fn line_measuring(&self) -> Option<LineMeasuring> {
+        self.widest_line.measuring()
+    }
+
+    /// Takes over `widths`, the result of [`Self::line_measuring`]. Every edit made since the text was opened counts all the same.
+    pub fn finish_line_measuring(&mut self, widths: LineWidths) {
+        self.widest_line.finish_measuring(widths, self.outlining.display_map());
     }
 
     /// Returns whether the text differs from when it was opened or last saved.
@@ -1005,6 +1026,7 @@ impl EditorModel {
         let map = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Right);
         let mapped: Vec<StructureRegion> = regions.into_iter().filter_map(|region| region.mapped(|offset| map(offset).ok())).collect();
         self.outlining.set_regions(mapped, &self.buffer.snapshot());
+        self.widest_line.follow_rows(self.outlining.display_map());
     }
 
     /// Takes the regions `regions`, already indexed, as [`Self::set_regions`] takes them. With an index of the current
@@ -1012,6 +1034,7 @@ impl EditorModel {
     pub fn set_region_index(&mut self, regions: RegionIndex) {
         if regions.version() == self.buffer.version() {
             self.outlining.set_region_index(regions, &self.buffer.snapshot());
+            self.widest_line.follow_rows(self.outlining.display_map());
         } else {
             self.set_regions(regions.iter().collect(), regions.version());
         }
@@ -1121,6 +1144,7 @@ impl EditorModel {
     /// Collapses or expands the region whose glyph is on `line`, as clicking the glyph does. Returns whether there is one.
     pub fn toggle_outlining_at_line(&mut self, line: LineIndex) -> bool {
         let toggled = self.outlining.toggle_at_header(line, &self.buffer.snapshot());
+        self.widest_line.follow_rows(self.outlining.display_map());
         self.keep_selections_visible();
         toggled
     }
@@ -1128,6 +1152,7 @@ impl EditorModel {
     /// Collapses or expands the innermost region around the primary caret. Returns whether there is one.
     pub fn toggle_outlining_expansion(&mut self) -> bool {
         let toggled = self.outlining.toggle_innermost(self.caret_line(), &self.buffer.snapshot());
+        self.widest_line.follow_rows(self.outlining.display_map());
         self.keep_selections_visible();
         toggled
     }
@@ -1135,12 +1160,14 @@ impl EditorModel {
     /// Expands every region when any is collapsed, and otherwise collapses them all (EDITOR-074).
     pub fn toggle_all_outlining(&mut self) {
         self.outlining.toggle_all(&self.buffer.snapshot());
+        self.widest_line.follow_rows(self.outlining.display_map());
         self.keep_selections_visible();
     }
 
     /// Turns outlining off: every region expands and the glyphs go until outlining is turned on again.
     pub fn stop_outlining(&mut self) {
         self.outlining.expand_all(&self.buffer.snapshot());
+        self.widest_line.follow_rows(self.outlining.display_map());
         self.settings.should_show_outlining = false;
     }
 
@@ -1859,6 +1886,8 @@ impl EditorModel {
             })
             .collect();
         self.outlining.map_forward(&self.buffer, version, &edited);
+        self.widest_line.apply_edits(edits, &before, &after);
+        self.widest_line.follow_rows(self.outlining.display_map());
         Ok(())
     }
 

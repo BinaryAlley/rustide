@@ -2,7 +2,9 @@
 
 use std::{collections::VecDeque, iter, mem, sync::Arc};
 
-use crate::{OutputLimits, OutputLineKind, OutputMessage, output_block::OutputBlock};
+use rustide_editor::text_columns;
+
+use crate::{OUTPUT_TAB_SIZE, OutputLimits, OutputLineKind, OutputMessage, output_block::OutputBlock};
 
 /// The lines of an output at one moment. They stay as they are while the output goes on.
 ///
@@ -23,6 +25,8 @@ pub struct OutputSnapshot {
     removed_line_count: u64,
     /// The bytes of text that are kept.
     byte_count: usize,
+    /// How many columns the widest line that is kept spans. It is worked out when lines come or go, so reading it costs nothing.
+    widest_columns: usize,
     /// The line that says how many lines were removed, if any were (OUTPUT-042).
     notice: Option<Arc<str>>,
 }
@@ -32,6 +36,8 @@ pub struct OutputSnapshot {
 struct NumberedBlock {
     /// The number of its first line.
     start: u64,
+    /// How many columns the widest of its lines spans, here as well so that comparing many blocks reads nothing else.
+    widest_columns: usize,
     /// The lines.
     block: Arc<OutputBlock>,
 }
@@ -55,6 +61,11 @@ impl OutputSnapshot {
     /// Returns the number of lines, the one that says how many are missing included.
     pub fn line_count(&self) -> usize {
         self.kept_line_count().saturating_add(usize::from(self.notice.is_some()))
+    }
+
+    /// Returns how many columns the widest line spans, the one that says how many are missing included (OUTPUT-064).
+    pub fn widest_columns(&self) -> usize {
+        self.notice.as_deref().map_or(0, |notice| text_columns(notice, OUTPUT_TAB_SIZE)).max(self.widest_columns)
     }
 
     /// Returns how many older lines are missing because the output would have become too large.
@@ -106,13 +117,15 @@ impl OutputSnapshot {
     /// Adds the lines of `block`. It joins the last lines when there is room for it.
     pub(crate) fn add(&mut self, block: OutputBlock, limits: OutputLimits) {
         self.byte_count = self.byte_count.saturating_add(block.byte_count());
+        self.widest_columns = self.widest_columns.max(block.widest_columns());
         if !self.open.has_room_for(block.line_count(), block.byte_count(), limits) {
             if let Some(open) = Arc::get_mut(&mut self.open) {
                 open.shrink();
             }
             let start = self.open_start;
             self.open_start = self.end();
-            Arc::make_mut(&mut self.full).push_back(NumberedBlock { start, block: mem::take(&mut self.open) });
+            let full = mem::take(&mut self.open);
+            Arc::make_mut(&mut self.full).push_back(NumberedBlock { start, widest_columns: full.widest_columns(), block: full });
         }
         if self.open.line_count() == 0 {
             self.open = Arc::new(block);
@@ -124,6 +137,7 @@ impl OutputSnapshot {
     /// Removes the oldest blocks until what is left is within `limits`.
     pub(crate) fn keep_within(&mut self, limits: OutputLimits) {
         let removed_before = self.removed_line_count;
+        let mut widest_removed = 0;
         while self.kept_line_count() > limits.maximum_line_count || self.byte_count > limits.maximum_byte_count {
             let oldest = Arc::make_mut(&mut self.full).pop_front().map_or_else(
                 || {
@@ -133,9 +147,13 @@ impl OutputSnapshot {
                 |full| full.block,
             );
             self.byte_count = self.byte_count.saturating_sub(oldest.byte_count());
+            widest_removed = widest_removed.max(oldest.widest_columns());
             self.removed_line_count = self.removed_line_count.saturating_add(line_number(oldest.line_count()));
         }
         if self.removed_line_count > removed_before {
+            if widest_removed == self.widest_columns {
+                self.widest_columns = self.full.iter().map(|full| full.widest_columns).max().unwrap_or_default().max(self.open.widest_columns());
+            }
             self.notice = Some(format!("({} earlier lines are missing here, because only the latest output is kept.)", self.removed_line_count).into());
         }
     }

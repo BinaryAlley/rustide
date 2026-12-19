@@ -53,6 +53,11 @@ impl DisplayMap {
         self.line_count.saturating_sub(self.hidden_through.last().copied().unwrap_or_default()).max(1)
     }
 
+    /// Returns the hidden lines, in ranges that are in order and do not overlap.
+    pub(crate) fn hidden_lines(&self) -> &[RangeInclusive<usize>] {
+        &self.hidden
+    }
+
     /// Returns whether `line` is hidden inside a collapsed region.
     pub fn is_hidden(&self, line: LineIndex) -> bool {
         let index = self.hidden.partition_point(|range| *range.end() < line.get());

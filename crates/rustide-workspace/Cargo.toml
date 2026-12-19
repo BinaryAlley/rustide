@@ -16,6 +16,7 @@ async-channel.workspace = true
 futures-channel.workspace = true
 parking_lot.workspace = true
 quick-xml.workspace = true
+rustide-editor.workspace = true
 rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
 rustide-text.workspace = true

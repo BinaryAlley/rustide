@@ -30,6 +30,7 @@ use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
+    caret_position::CaretPositionRoom,
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
@@ -74,6 +75,8 @@ pub struct EditorView {
     pub(crate) geometry: Option<EditorGeometry>,
     /// Where the horizontal scroll bar is (EDITOR-039).
     pub(crate) horizontal_scroll_bar: HorizontalScrollBarPlace,
+    /// The room of the caret position beside it.
+    pub(crate) caret_position_room: CaretPositionRoom,
     /// What the pointer is dragging.
     pub(crate) drag: Option<PointerDrag>,
     /// The text an input method is composing, which it may still replace.
@@ -91,6 +94,8 @@ pub struct EditorView {
     opening_brace_style: OpeningBraceStyle,
     /// Works out the regions in the background; replacing it cancels the previous computation.
     structure_task: Option<Task<()>>,
+    /// Measures the lines of a long text in the background (EDITOR-136); another text replaces it.
+    measuring_task: Option<Task<()>>,
     /// Classifies the text for coloring; `None` for files no classifier serves.
     classification: Option<DocumentClassification>,
     /// The language's language service, until the file is open; `None` for files none serves.
@@ -221,16 +226,7 @@ impl EditorView {
             task: None,
             is_stale: false,
         });
-        let theme = ActiveTheme::of(app);
-        let field_style = TextFieldStyle {
-            caret: to_color(theme.colors.caret),
-            caret_width: px(theme.metrics.editor_caret_width.get()),
-            selection: to_color(theme.colors.selection_fill),
-        };
         app.new(|context: &mut Context<'_, Self>| {
-            let zoom_text = ZoomLevel::NORMAL.to_string();
-            let field = context.new(|field_context| TextField::new(&zoom_text, field_style, field_context));
-            let subscription = context.subscribe(&field, |this: &mut Self, _, event: &TextFieldEvent, event_context| this.zoom_typed(event, event_context));
             let mut view = Self {
                 path,
                 state: DocumentState::Loading,
@@ -241,6 +237,7 @@ impl EditorView {
                 text_bounds: Rc::new(Cell::new(None)),
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
+                caret_position_room: CaretPositionRoom::default(),
                 drag: None,
                 marked: None,
                 structure_provider,
@@ -249,6 +246,7 @@ impl EditorView {
                 bracket_pairs,
                 opening_brace_style,
                 structure_task: None,
+                measuring_task: None,
                 classification,
                 language_service,
                 semantics: None,
@@ -259,7 +257,7 @@ impl EditorView {
                 is_refused: false,
                 zoom_menu: None,
                 caret_blink: CaretBlink::default(),
-                zoom_field: (field, subscription),
+                zoom_field: Self::new_zoom_field(context),
                 wheel_zoom_notches: 0.0,
                 completion: EditorCompletion::default(),
                 navigation_point: None,
@@ -268,6 +266,19 @@ impl EditorView {
             view.load(context);
             view
         })
+    }
+
+    /// Returns the text field of the zoom box (EDITOR-042) and the subscription that follows what is typed into it.
+    fn new_zoom_field(context: &mut Context<'_, Self>) -> (Entity<TextField>, Subscription) {
+        let theme = ActiveTheme::of(context);
+        let style = TextFieldStyle {
+            caret: to_color(theme.colors.caret),
+            caret_width: px(theme.metrics.editor_caret_width.get()),
+            selection: to_color(theme.colors.selection_fill),
+        };
+        let field = context.new(|field_context| TextField::new(&ZoomLevel::NORMAL.to_string(), style, field_context));
+        let subscription = context.subscribe(&field, |this: &mut Self, _, event: &TextFieldEvent, event_context| this.zoom_typed(event, event_context));
+        (field, subscription)
     }
 
     /// Returns the document's file.
@@ -357,6 +368,7 @@ impl EditorView {
             Err(message) => DocumentState::Failed(message),
         };
         self.schedule_structure(Duration::ZERO, context);
+        self.measure_lines(context);
         self.schedule_classification(context);
         if let (Some(classifier), Some(model)) = (self.language_service.take(), self.model()) {
             let snapshot = model.snapshot();
@@ -555,6 +567,24 @@ impl EditorView {
                 tracing::debug!(%error, "an editor closed before its structure was worked out");
             }
         }));
+    }
+
+    /// Measures the lines of a text that was too long for it when it was opened. The horizontal scroll bar follows when that is done, and nothing scrolls.
+    fn measure_lines(&mut self, context: &mut Context<'_, Self>) {
+        self.measuring_task = self.model().and_then(EditorModel::line_measuring).map(|measuring| {
+            context.spawn(async move |view, task_context| {
+                let widths = task_context.background_spawn(async move { measuring.measure() }).await;
+                let applied = view.update(task_context, |this, update_context| {
+                    if let Ok(open) = this.model_mut() {
+                        open.finish_line_measuring(widths);
+                    }
+                    update_context.notify();
+                });
+                if let Err(error) = applied {
+                    tracing::debug!(%error, "an editor closed before its lines were measured");
+                }
+            })
+        });
     }
 
     /// Classifies the current text on a background thread, so its colors follow the edit (SYNTAX-004); when a
@@ -785,16 +815,8 @@ impl EditorView {
         let snapshot = model.snapshot();
         let head = model.selection().head;
         let row = to_float(model.outlining().display_map().row_of_line(snapshot.line_of(head)).get());
-        let rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
         let column = to_float(visual_column(&snapshot, head, model.settings().tab_size));
         let columns = to_float(geometry.columns_in(f32::from(bounds.size.width)));
-        let top = if row < self.scroll_top {
-            row
-        } else if row + 1.0 > self.scroll_top + rows {
-            row + 1.0 - rows
-        } else {
-            self.scroll_top
-        };
         let left = if column < self.scroll_left {
             column
         } else if column + 1.0 > self.scroll_left + columns {
@@ -802,7 +824,29 @@ impl EditorView {
         } else {
             self.scroll_left
         };
+        // What was edited, or scrolling to the right, can bring the horizontal scroll bar, whose row then takes its room from the rows that are in view.
+        let room_gained = self.horizontal_scroll_bar.room_gained(self.needs_horizontal_scroll_bar(model, left));
+        let rows = to_float(geometry.rows_in(f32::from(bounds.size.height) + room_gained));
+        let top = if row < self.scroll_top {
+            row
+        } else if row + 1.0 > self.scroll_top + rows {
+            row + 1.0 - rows
+        } else {
+            self.scroll_top
+        };
         self.scroll_to(top, left);
+    }
+
+    /// Returns whether the horizontal scroll bar is needed while the view is scrolled `scroll_left` columns right: the widest line is wider than the text
+    /// area, or the view is scrolled to the right at all (EDITOR-136).
+    pub(crate) fn needs_horizontal_scroll_bar(&self, model: &EditorModel, scroll_left: f32) -> bool {
+        let is_too_wide = || self.shown_columns().is_some_and(|columns| model.widest_columns() > columns);
+        scroll_left > 0.0 || is_too_wide()
+    }
+
+    /// Returns how many whole columns of text are in view, or `None` before the text was drawn.
+    pub(crate) fn shown_columns(&self) -> Option<usize> {
+        Some(self.geometry?.columns_in(f32::from(self.text_bounds.get()?.size.width)))
     }
 
     /// Returns the line and the visual column of `offset`.

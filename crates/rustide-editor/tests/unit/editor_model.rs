@@ -9,6 +9,7 @@ use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit
 use crate::{
     BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
     OpeningBraceStyle, RegionIndex, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel, editor_model::moved_before_insertions,
+    text_columns,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -2558,4 +2559,163 @@ fn undo_steps_when_there_are_thousands_of_steps_should_reach_the_first_one() {
     // Assert
     assert_eq!((count, undone), (20_000, Ok(true)));
     assert_eq!((text_of(&editor).as_str(), editor.undo_step_count(), editor.redo_step_count()), ("start", 0, 20_000));
+}
+
+/// Returns how many columns the widest line of `editor` has that is not hidden, by looking at each of them.
+fn widest_shown_line(editor: &EditorModel) -> usize {
+    let (snapshot, display) = (editor.snapshot(), editor.outlining().display_map());
+    let rows = (0..display.row_count()).map(|row| display.line_of_row(DisplayRow::new(row)));
+    rows.filter_map(|line| snapshot.line_text(line)).map(|text| text_columns(&text, editor.settings().tab_size)).max().unwrap_or_default()
+}
+
+/// Covers EDITOR-136: the widest line counts wherever it is, in columns, so that a tab counts with what it takes.
+#[test]
+fn widest_columns_when_a_text_is_opened_should_be_those_of_its_widest_line() {
+    let cases = [
+        ("", 0),
+        ("\n\n", 0),
+        ("a\nthree\nto", 5),
+        ("four\na\n", 4),
+        ("a\nlast", 4),
+        ("\tab\nabcde", 6),
+        ("a\tb\nabcd", 5),
+        ("é𝄞x\nab", 3),
+        ("\t\t\nabcdefg", 8),
+    ];
+    for (text, expected) in cases {
+        // Act
+        let widest = model(text).widest_columns();
+
+        // Assert
+        assert_eq!(widest, expected, "text: {text:?}");
+    }
+}
+
+/// Covers EDITOR-136: the width follows each edit, also when the widest line gets shorter, is deleted, split or joined, and when that is undone.
+#[test]
+fn widest_columns_when_the_widest_line_changes_should_go_by_the_widest_one_left() {
+    // Arrange
+    let mut editor = model("ab\nabcdefgh\nabcde\n");
+    let select = |changed: &mut EditorModel, start: usize, end: usize| changed.set_selection(Selection::new(ByteOffset::new(start), ByteOffset::new(end)));
+    let mut seen = vec![("opened", editor.widest_columns())];
+
+    // Act
+    select(&mut editor, 9, 11);
+    editor.delete_backward().expect("the edit applies");
+    seen.push(("shorter, but still the widest", editor.widest_columns()));
+    editor.delete_lines().expect("the edit applies");
+    seen.push(("the widest is deleted", editor.widest_columns()));
+    editor.undo().expect("the undo applies");
+    seen.push(("the deletion is undone", editor.widest_columns()));
+    editor.undo().expect("the undo applies");
+    seen.push(("all is undone", editor.widest_columns()));
+    editor.redo().expect("the redo applies");
+    seen.push(("shorter again", editor.widest_columns()));
+    select(&mut editor, 6, 6);
+    editor.insert_text("\n").expect("the edit applies");
+    seen.push(("the widest is split", editor.widest_columns()));
+    select(&mut editor, 2, 3);
+    editor.insert_text("1234").expect("the edit applies");
+    seen.push(("two lines are joined, with text between them", editor.widest_columns()));
+
+    // Assert
+    let expected = [
+        ("opened", 8),
+        ("shorter, but still the widest", 6),
+        ("the widest is deleted", 5),
+        ("the deletion is undone", 6),
+        ("all is undone", 8),
+        ("shorter again", 6),
+        ("the widest is split", 5),
+        ("two lines are joined, with text between them", 9),
+    ];
+    assert_eq!(seen, expected, "{:?}", text_of(&editor));
+}
+
+/// Covers EDITOR-136: a line hidden in a collapsed region does not count, while the line that the region starts on does.
+#[test]
+fn widest_columns_when_a_region_is_collapsed_should_leave_out_its_hidden_lines() {
+    for (header, hidden, when_collapsed) in [("class A", "    int aLongNameForANumber;", 7), ("class AClassWithALongName", "    int a;", 25)] {
+        // Arrange
+        let mut editor = outlined(&format!("{header}\n{{\n{hidden}\n}}\n"));
+        let before = editor.widest_columns();
+
+        // Act
+        editor.toggle_all_outlining();
+        let collapsed = editor.widest_columns();
+        editor.toggle_all_outlining();
+
+        // Assert
+        assert_eq!((before, collapsed, editor.widest_columns()), (header.len().max(hidden.len()), when_collapsed, before), "{header}");
+    }
+}
+
+/// Something that can change which line is the widest that shows.
+#[derive(Debug, Clone)]
+enum WidthStep {
+    /// Edits the text or moves the caret.
+    Edit(Action),
+    /// Takes a step back.
+    Undo,
+    /// Makes a step again.
+    Redo,
+    /// Collapses or expands the region that starts on a line, given as a fraction of all lines in thousandths.
+    Toggle(usize),
+    /// Collapses or expands every region.
+    ToggleAll,
+    /// Finds the regions of the text as it is now.
+    FindRegions,
+}
+
+/// Returns a run of such steps.
+fn width_steps() -> impl Strategy<Value = Vec<WidthStep>> {
+    let edits = actions().prop_map(|all| all.into_iter().take(6).map(WidthStep::Edit).collect::<Vec<_>>());
+    let others = prop_oneof![
+        Just(WidthStep::Undo),
+        Just(WidthStep::Redo),
+        (0_usize..=1000).prop_map(WidthStep::Toggle),
+        Just(WidthStep::ToggleAll),
+        Just(WidthStep::FindRegions),
+    ];
+    let mixed = (edits, prop::collection::vec(others, 1..5)).prop_map(|(steps, more)| [steps, more].concat());
+    prop::collection::vec(mixed, 1..8).prop_map(|runs| runs.concat())
+}
+
+/// Takes `step` in `editor`.
+fn take_width_step(editor: &mut EditorModel, step: &WidthStep) -> Result<(), crate::EditorError> {
+    match step {
+        WidthStep::Edit(action) => return apply(editor, action),
+        WidthStep::Undo => return editor.undo().map(|_| ()),
+        WidthStep::Redo => return editor.redo().map(|_| ()),
+        WidthStep::Toggle(thousandths) => {
+            editor.toggle_outlining_at_line(LineIndex::new(editor.snapshot().line_count() * thousandths / 1000));
+        }
+        WidthStep::ToggleAll => editor.toggle_all_outlining(),
+        WidthStep::FindRegions => {
+            let snapshot = editor.snapshot();
+            editor.set_regions(BraceStructureProvider.regions(&snapshot), snapshot.version());
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    /// Covers EDITOR-136: whatever happens to the text and its regions, the width is the one that looking at every line gives.
+    #[test]
+    fn widest_columns_when_the_text_and_its_regions_change_should_be_those_of_the_widest_line_that_shows(
+        text in "[a-e {}\n\t]{0,80}",
+        steps in width_steps(),
+    ) {
+        // Arrange
+        let mut editor = outlined(&text);
+        prop_assert_eq!(editor.widest_columns(), widest_shown_line(&editor));
+
+        for step in &steps {
+            // Act
+            take_width_step(&mut editor, step).expect("every step applies");
+
+            // Assert
+            prop_assert_eq!(editor.widest_columns(), widest_shown_line(&editor), "after {:?} in {:?}", step, text_of(&editor));
+        }
+    }
 }
