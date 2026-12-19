@@ -218,6 +218,9 @@ All of this is decision, 2026-12-19, except where marked.
   Refresh keeps the filters. An agent can go to a result that is hidden, because the state still has it. After Esc the
   search box keeps the focus, and a second Esc goes back to the list. Folders keep their rows as long as something below
   them is shown.
+  The search box takes up to 1,000 characters and refuses more with the reason. When the filters hide the result that
+  was selected last, F8 begins at the first one shown. The state `find-in-files.results-window` has `openList`:
+  `filter`, `grouping` or null.
 - **FINDFILES-073** (stage 2) — **Keeping and appending.** Keep Results belongs to one window; up to five are kept and the
   next search uses another one, in which the button is disabled while there are five. What is kept is never overwritten,
   and closing its window gives it up. The commands act on the results window that was used last. Append Results is
