@@ -274,6 +274,7 @@ the mark beside it is weaker than the 80% measured before F3.
 
 ## Edge cases
 
+- **An empty new text** deletes the matches, as in Find in Files (operator, 2026-12-19).
 - **An empty match**, as with `^` or `x*`: it counts, is marked as a thin line, and Find Next goes to the first match that
   begins after the caret, so it always gets past it.
 - **Matches over several lines**: marked on each line; the box itself holds one line, where `\r?\n` stands for a line end.

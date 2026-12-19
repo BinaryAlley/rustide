@@ -230,8 +230,8 @@ Examples use the solution `Shop`.
   follows that of the match, and the rest stays as typed.
 - **FINDFILES-059** (stage 3) — **Replacing for agents** (FINDFILES-063; decision). Entire solution, Current project and
   Current directory always need the permission Change Closed Files; without it the command is refused before anything is
-  read. A command that leaves out the new text is refused, for everybody, since an empty one would delete every match; an
-  empty text that is given is allowed. All open documents and Current document need none, and a document that is closed meanwhile is then not written
+  read. A command whose argument for the new text is missing altogether is refused, since that is most likely a mistake; an
+  empty text that is given is allowed, for agents too. All open documents and Current document need none, and a document that is closed meanwhile is then not written
   on disk. Taking back or repeating such an action needs the same permission if it writes a closed file, with plain Undo
   too, and is refused if a file lies outside the agent's folders.
 
@@ -312,7 +312,8 @@ Colors of the window, in the Dark theme, with letters and glyphs as the brightes
 - **Very long lines**: the row shows the part around the first match (decision).
 - **A file that another program changes or removes during the search**: skipped, and counted as not searched
   (inferred). One that is edited in Rustide meanwhile is searched as it is then, and its results follow the edits.
-- **An empty new text** deletes the matches (inferred).
+- **An empty new text** deletes the matches, with Replace Next and Replace All, in every place that can be searched. The
+  buttons are enabled as with any other text, and nothing asks first (operator, 2026-12-19). Undo takes it back.
 
 ## Out of scope
 
