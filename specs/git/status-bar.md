@@ -115,7 +115,8 @@ Image pixels at 100% display scaling (inferred), from the capture.
 - **No remote**: outgoing and incoming is not shown (decision; the product shows the ring of a commit and the number of
   commits of the branch there, observed).
 - **A merge in progress**: the branch item reads "feature/cart-total (merging)" (inferred). The others read "(rebasing)",
-  "(cherry-picking)" and "(reverting)"; the name is shortened before them, never they (decision, 2026-12-19).
+  "(cherry-picking)" and "(reverting)"; the name is shortened before them, never they. While a branch is rebased Git has
+  none checked out, and the item shows the one that is being rebased (decision, 2026-12-19).
 
 ## Out of scope
 
