@@ -115,14 +115,17 @@ fn moved_spans(spans: Vec<ClassifiedSpan>, edits: &[TextEdit], growth: &mut isiz
             moved_before = moved_before.saturating_add(growth_of(edit));
             remaining = rest;
         }
-        let mut pieces = vec![ClassifiedSpan { range: shifted(span.range.start, moved_before)..shifted(span.range.end, moved_before), ..span }];
-        let mut moved_by = moved_before;
-        for edit in remaining.iter().take_while(|edit| edit.range.start < span.range.end) {
-            let replaced = shifted(edit.range.start, moved_by)..shifted(edit.range.end, moved_by);
-            pieces = pieces.into_iter().flat_map(|piece| moved(piece, replaced.clone(), edit.text.len())).collect();
-            moved_by = moved_by.saturating_add(growth_of(edit));
+        // From the last edit to the first, every edit still finds the text before it where its range says, and text inserted where a deletion ends is inside
+        // the span.
+        let reaching = remaining.partition_point(|edit| edit.range.start < span.range.end);
+        let mut pieces = vec![span];
+        for edit in remaining.iter().take(reaching).rev() {
+            pieces = pieces.into_iter().flat_map(|piece| moved(piece, edit.range.clone(), edit.text.len())).collect();
         }
-        left.extend(pieces);
+        left.extend(pieces.into_iter().map(|piece| ClassifiedSpan {
+            range: shifted(piece.range.start, moved_before)..shifted(piece.range.end, moved_before),
+            classification: piece.classification,
+        }));
     }
     *growth = edits.iter().map(growth_of).fold(*growth, isize::saturating_add);
     left

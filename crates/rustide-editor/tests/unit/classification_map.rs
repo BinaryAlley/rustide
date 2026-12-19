@@ -354,6 +354,24 @@ fn apply_edits_when_several_edits_are_made_at_once_should_move_each_span_with_it
     assert_eq!(lines_of(&map, &after), [vec![], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
 }
 
+#[test]
+fn apply_edits_when_a_deletion_ends_where_text_is_inserted_inside_a_span_should_color_the_new_text_too() {
+    // Arrange
+    let mut buffer = TextBuffer::new("aa");
+    let before = buffer.snapshot();
+    let mut map = ClassificationMap::default();
+    let spans = vec![ClassifiedSpan { range: ByteOffset::new(0)..ByteOffset::new(2), classification: VARIABLE }];
+    map.apply_update(&ClassificationUpdate { range: ByteOffset::new(0)..ByteOffset::new(2), spans }, &before);
+    let edits = [TextEdit::delete(ByteOffset::new(0)..ByteOffset::new(1)), TextEdit::insert(ByteOffset::new(1), "x")];
+    let after = buffer.apply(&edits).expect("the edits are valid");
+
+    // Act
+    map.apply_edits(&edits, &before, &after);
+
+    // Assert
+    assert_eq!(texts_of(&map, &after), [(0, "xa".to_owned(), "variable")]);
+}
+
 /// Returns the classification's name at each byte of `snapshot`, however its spans are cut.
 fn classified_bytes(map: &ClassificationMap, snapshot: &TextSnapshot) -> Vec<Vec<Option<&'static str>>> {
     lines_of(map, snapshot)
