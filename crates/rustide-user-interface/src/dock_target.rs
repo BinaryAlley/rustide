@@ -41,6 +41,23 @@ impl DockTarget {
         }
     }
 
+    /// Returns the tab group that the target is at, if it is at one.
+    pub(crate) const fn group(self) -> Option<GroupId> {
+        match self {
+            Self::Group { group, .. } => Some(group),
+            Self::MainWindowEdge(_) | Self::Documents(_) => None,
+        }
+    }
+
+    /// Returns what dropping a window on the target does, in words for people, to begin a sentence with.
+    pub(crate) const fn what_a_drop_does(self) -> &'static str {
+        match self {
+            Self::Documents(GroupPosition::Center) => "Docking as a tab among the documents",
+            Self::Documents(GroupPosition::Inside(_)) => "Splitting the documents",
+            Self::MainWindowEdge(_) | Self::Group { .. } | Self::Documents(GroupPosition::Outside(_)) => "Docking there",
+        }
+    }
+
     /// Reads a target written as automation writes it: `edge:<side>`, `group:<number>:<position>` or `documents:<position>`, where the position is `center`,
     /// `inside:<side>` or `outside:<side>`.
     ///

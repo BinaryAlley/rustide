@@ -28,6 +28,8 @@ mod taskbar_progress;
 mod temporary_file;
 mod waiting_changes;
 mod whole_file;
+mod window_move;
+mod window_move_watch;
 
 pub use background_process::hide_console_window;
 pub use break_key::break_key_name;
@@ -51,3 +53,5 @@ pub use process_tree::{ProcessStreams, ProcessTree};
 pub use taskbar_button_watch::TaskbarButtonWatch;
 pub use taskbar_progress::TaskbarProgress;
 pub use whole_file::write_whole_file;
+pub use window_move::{PointerState, WindowMove};
+pub use window_move_watch::WindowMoveWatch;

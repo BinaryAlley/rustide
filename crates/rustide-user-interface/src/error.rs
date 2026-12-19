@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use rustide_commands::CommandError;
 
-use crate::QuestionId;
+use crate::{DockTarget, QuestionId};
 
 /// Why a docking layout change cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -28,16 +28,18 @@ pub enum DockingError {
         id: String,
     },
     /// A dock target written as text cannot be read.
-    #[error("{text} is not a dock target; write edge:<side>, group:<number>:center, group:<number>:inside:<side> or group:<number>:outside:<side>")]
+    #[error(
+        "{text} is not a dock target; write edge:<side>, group:<number>:center, group:<number>:inside:<side>, group:<number>:outside:<side>, documents:center, documents:inside:<side> or documents:outside:<side>"
+    )]
     InvalidTarget {
         /// The text.
         text: String,
     },
     /// Docking to this target does not exist yet (DOCK-056).
-    #[error("docking to {target} is not available in Rustide yet")]
+    #[error("{} is not available in Rustide yet.", .target.what_a_drop_does())]
     TargetNotImplemented {
-        /// The target, written as automation writes it.
-        target: String,
+        /// The target.
+        target: DockTarget,
     },
     /// A split path does not lead to a split with a child after the given index.
     #[error("there is no splitter {index} in the split at {path}")]

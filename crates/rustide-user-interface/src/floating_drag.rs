@@ -1,0 +1,115 @@
+//! Following a floating tool window while the system moves it (DOCK-055): the [`FloatingMove`] type, and where the steps come from.
+
+use async_channel::Receiver;
+use gpui::{AnyWindowHandle, App, Pixels, Point, Task, WeakEntity};
+use rustide_platform::{NativeWindow, PointerState, WindowMove, WindowMoveWatch};
+
+use crate::{DockArea, GroupId, screen_places::position_in_window};
+
+/// A step of a move of a floating window by its title bar (DOCK-055). The system moves the window; this says where the pointer is meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatingMove {
+    /// The window has moved, or Ctrl was pressed or let go.
+    Moved {
+        /// The pointer in the main window; `None` while it is not over it, or over another window that covers it there.
+        position: Option<Point<Pixels>>,
+        /// Whether Ctrl is held, which keeps the window from docking (DOCK-027).
+        is_control_held: bool,
+    },
+    /// The user let the window go.
+    Ended {
+        /// The pointer in the main window; `None` when it is not over it, or over another window that covers it there.
+        position: Option<Point<Pixels>>,
+        /// Whether Ctrl is held, which keeps the window from docking (DOCK-027).
+        is_control_held: bool,
+    },
+    /// The user gave up the move, and the system puts the window back.
+    Cancelled,
+}
+
+/// Tells the dock area of each step while the user moves one floating window, until it is dropped.
+#[derive(Debug)]
+pub(crate) struct FloatingDragWatch {
+    /// What hears the moves.
+    _watch: WindowMoveWatch,
+    /// What tells the dock area of them.
+    _following: Task<()>,
+}
+
+impl FloatingDragWatch {
+    /// Tells `area`, which is drawn in the window `main`, of the moves of `floating`, the window of `group`. Returns `None` where the system does not say how
+    /// a window is moved.
+    pub(crate) fn start(floating: AnyWindowHandle, group: GroupId, main: AnyWindowHandle, area: WeakEntity<DockArea>, app: &mut App) -> Option<Self> {
+        let dragged = floating.update(app, |_, window, _| NativeWindow::of(window)).ok()??;
+        let (sender, receiver) = async_channel::unbounded();
+        // This is called in the middle of handling a message, when anything may be borrowed, so a task does the rest. The system goes on with the move
+        // meanwhile, and gpui runs its tasks during it.
+        let watch = dragged.on_moved_by_user(move |step| {
+            if sender.try_send(step).is_err() {
+                tracing::debug!("a floating window was moved after its group was gone");
+            }
+        });
+        let watch = match watch {
+            Ok(watch) => watch,
+            Err(error) => {
+                tracing::debug!(%error, "the moves of a floating window cannot be followed");
+                return None;
+            }
+        };
+        let following = app.spawn(async move |task_app| {
+            while let Ok(first) = receiver.recv().await {
+                let step = newest_step(first, &receiver);
+                let told = task_app.update(|task| {
+                    let mut place = |pointer| place_in_main_window(pointer, dragged, main, &area, task);
+                    let step = match step {
+                        WindowMove::Moved(pointer) => FloatingMove::Moved { position: place(pointer), is_control_held: pointer.is_control_held },
+                        WindowMove::Ended(pointer) => FloatingMove::Ended { position: place(pointer), is_control_held: pointer.is_control_held },
+                        WindowMove::Cancelled => FloatingMove::Cancelled,
+                    };
+                    area.update(task, |dock_area, context| dock_area.floating_window_moved(group, step, context))
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        });
+        Some(Self { _watch: watch, _following: following })
+    }
+}
+
+/// Returns the step to go by when `first` has come and others may wait in `receiver`: of several moves in a row only the last one counts, so that the guides
+/// do not fall behind the pointer.
+fn newest_step(first: WindowMove, receiver: &Receiver<WindowMove>) -> WindowMove {
+    let mut step = first;
+    while matches!(step, WindowMove::Moved(_))
+        && let Ok(next) = receiver.try_recv()
+    {
+        step = next;
+    }
+    step
+}
+
+/// Returns where `pointer` is in the window `main`; `None` when it is not over it, or when another window than `dragged` and that of the guides covers it.
+fn place_in_main_window(
+    pointer: PointerState,
+    dragged: NativeWindow,
+    main: AnyWindowHandle,
+    area: &WeakEntity<DockArea>,
+    app: &mut App,
+) -> Option<Point<Pixels>> {
+    let (window, scale_factor) = main.update(app, |_, window, _| NativeWindow::of(window).map(|native| (native, window.scale_factor()))).ok()??;
+    let guides = area.upgrade().and_then(|dock_area| dock_area.read(app).guide_window(app));
+    let besides: Vec<NativeWindow> = [Some(dragged), guides].into_iter().flatten().collect();
+    match window.is_topmost_at(pointer.x, pointer.y, &besides).and_then(|is_topmost| Ok((is_topmost, window.content_origin()?))) {
+        Ok((true, origin)) => Some(position_in_window((pointer.x, pointer.y), origin, scale_factor)),
+        Ok((false, _)) => None,
+        Err(error) => {
+            tracing::debug!(%error, "the main window could not be found under the pointer");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/floating_drag.rs"]
+mod tests;

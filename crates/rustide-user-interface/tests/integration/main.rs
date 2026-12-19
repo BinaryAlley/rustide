@@ -27,6 +27,7 @@ mod feature_dialogs;
 mod file_command_shell;
 mod finishing_feature;
 mod floating_by_default;
+mod floating_drag;
 mod floating_tool_window;
 mod focus_after_closing;
 mod grouped_column_list;

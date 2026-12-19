@@ -5,8 +5,8 @@ use gpui::{Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppC
 use rustide_commands::{CommandArguments, CommandError, CommandOutcome};
 use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
 use rustide_user_interface::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, DockArea, DockNode, DockSide, DockTarget, DockingError,
-    DockingService, DocumentWell, FLOAT, GroupPosition, OPEN_FILE, SHOW_TOOL_WINDOW, SplitAxis, StateRegistry, StatusMessage, to_color,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, DockArea, DockNode, DockSide, DockTarget, DockingService,
+    DocumentWell, FLOAT, GroupPosition, OPEN_FILE, SHOW_TOOL_WINDOW, SplitAxis, StateRegistry, StatusMessage, to_color,
 };
 use serde_json::{Value, json};
 
@@ -209,6 +209,15 @@ fn targets_over_documents() -> Vec<DockTarget> {
 /// Returns the targets over the document area that are not implemented.
 fn targets_without_function() -> Vec<DockTarget> {
     [GroupPosition::Center].into_iter().chain(SIDES.map(GroupPosition::Inside)).map(DockTarget::Documents).collect()
+}
+
+/// Returns the words with which docking to `target`, which is not implemented, is refused.
+pub(crate) const fn refusal_of(target: DockTarget) -> &'static str {
+    if matches!(target, DockTarget::Documents(GroupPosition::Center)) {
+        "Docking as a tab among the documents is not available in Rustide yet."
+    } else {
+        "Splitting the documents is not available in Rustide yet."
+    }
 }
 
 /// Returns the sizes that the guides are drawn with.
@@ -426,7 +435,7 @@ fn render_when_targets_are_not_implemented_should_draw_only_them_in_red() {
     }
 }
 
-/// Covers DOCK-056: over a target that is not implemented there is no preview. A drop says so in the status bar, in the words that the command refuses with,
+/// Covers DOCK-056: over a target that is not implemented there is no preview. A drop says so in the status bar, in words for people,
 /// and changes nothing: the window is still docked where it was.
 #[test]
 fn drop_when_the_target_is_not_implemented_should_say_so_and_change_nothing() {
@@ -445,7 +454,7 @@ fn drop_when_the_target_is_not_implemented_should_say_so_and_change_nothing() {
         // Assert
         let status = guide_shell.status();
         assert_eq!(preview, None, "{target}: there is a preview");
-        assert_eq!(status, DockingError::TargetNotImplemented { target: target.to_string() }.to_string(), "{target}");
+        assert_eq!(status, refusal_of(target), "{target}");
         assert_eq!((at(&guide_shell.state(), "/layout"), guide_shell.place(DOCUMENTS)), (at(&state_before, "/layout"), documents_before), "{target}");
         assert_eq!(guide_shell.window.windows().len(), windows_before, "{target}: a window was opened");
         assert!(!guide_shell.is_anything_drawn(), "{target}: the guides are still there");
@@ -649,8 +658,7 @@ fn dock_tool_window_when_the_target_is_over_the_documents_should_do_what_a_drop_
         if let DockTarget::Documents(GroupPosition::Outside(side)) = target {
             assert_eq!((outcome, guide_shell.side_of_output()), (CommandOutcome::Completed, Some(side)), "{target}");
         } else {
-            let message = DockingError::TargetNotImplemented { target: target.to_string() }.to_string();
-            assert!(matches!(&outcome, CommandOutcome::Failed { .. }) && format!("{outcome:?}").contains(&message), "{target}: {outcome:?}");
+            assert!(matches!(&outcome, CommandOutcome::Failed { .. }) && format!("{outcome:?}").contains(refusal_of(target)), "{target}: {outcome:?}");
             assert_eq!(at(&guide_shell.state(), "/layout"), at(&before, "/layout"), "{target}");
         }
     }
@@ -671,8 +679,7 @@ fn dock_tool_window_when_the_target_is_not_implemented_should_leave_closed_and_f
         let outcome = guide_shell.dock_output("documents:center");
 
         // Assert
-        let refusal = DockingError::TargetNotImplemented { target: "documents:center".to_owned() }.to_string();
-        assert!(format!("{outcome:?}").contains(&refusal), "{command}: {outcome:?}");
+        assert!(format!("{outcome:?}").contains(refusal_of(DockTarget::Documents(GroupPosition::Center))), "{command}: {outcome:?}");
         assert_eq!(guide_shell.state(), before, "{command}");
     }
 }

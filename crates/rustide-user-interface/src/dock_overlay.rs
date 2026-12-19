@@ -24,14 +24,26 @@ struct TargetColors {
     border: ThemeColor,
 }
 
-/// Returns `guides` and the drop preview at `preview`, for an element that fills an area whose top left corner is at `origin`, in the coordinates of the
-/// guides. The cross is on top of the edge targets (DOCK-058).
-pub(crate) fn render_dock_overlay(guides: &DockGuides, preview: Option<Bounds<Pixels>>, origin: Point<Pixels>, theme: &Theme) -> AnyElement {
+/// What is shown of the guides at one moment of a drag.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ShownGuides {
+    /// The guides.
+    pub(crate) guides: DockGuides,
+    /// The area that the dragged window would take, when the pointer is on a target that is implemented (DOCK-016, DOCK-056).
+    pub(crate) preview: Option<Bounds<Pixels>>,
+    /// The top left corner of the area that holds the panes, in the coordinates of the guides.
+    pub(crate) origin: Point<Pixels>,
+}
+
+/// Returns `shown` for an element that fills the area that holds the panes. The cross is on top of the edge targets (DOCK-058).
+pub(crate) fn render_dock_overlay(shown: &ShownGuides, theme: &Theme) -> AnyElement {
+    let ShownGuides { guides, preview, origin } = shown;
+    let origin = *origin;
     let colors = &theme.colors;
     let mut overlay = div().absolute().top(px(0.0)).left(px(0.0)).size_full();
-    if let Some(preview) = preview {
+    if let Some(bounds) = preview {
         overlay = overlay.child(
-            placed(preview, origin, "drop-preview".to_owned())
+            placed(*bounds, origin, "drop-preview".to_owned())
                 .bg(to_color(colors.drop_preview_fill))
                 .border(px(theme.metrics.drop_preview_border.get()))
                 .border_color(to_color(colors.drop_preview_border)),

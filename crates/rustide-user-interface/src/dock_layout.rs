@@ -232,54 +232,67 @@ impl DockLayout {
     /// Returns [`DockingError::UnknownGroup`] when the target group does not exist, and [`DockingError::TargetNotImplemented`] when docking to the target does
     /// not exist yet. The layout stays as it is then.
     pub fn dock(&mut self, id: ToolWindowId, target: DockTarget) -> Result<(), DockingError> {
-        let refusal = || DockingError::TargetNotImplemented { target: target.to_string() };
-        if !target.is_implemented() {
-            return Err(refusal());
-        }
-        if let DockTarget::Group { group, position } = target {
-            let target_group = self.group(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
-            let is_alone_in_target = !target_group.windows.is_empty() && target_group.windows.iter().all(|window| *window == id);
-            if is_alone_in_target {
-                if position != GroupPosition::Center {
-                    return Ok(());
-                }
+        if let DockTarget::Group { group, position } = target
+            && self.group(group).is_some_and(|found| !found.windows.is_empty() && found.windows.iter().all(|window| *window == id))
+        {
+            if position == GroupPosition::Center {
                 self.closed.remove(&id);
-                return Ok(());
             }
-            if self.floating.iter().any(|floating| floating.group.id == group) && position != GroupPosition::Center {
-                return Err(DockingError::UnknownGroup { group: group.0 });
-            }
+            return Ok(());
         }
+        self.check_target(target)?;
         self.tabs_after.remove(&id);
-        self.leave_place(
-            id,
-            match target {
-                DockTarget::Group { group, .. } => Some(group),
-                DockTarget::MainWindowEdge(_) | DockTarget::Documents(_) => None,
-            },
-        );
-        match target {
-            DockTarget::MainWindowEdge(side) => self.insert_at_edge(id, side),
-            DockTarget::Documents(GroupPosition::Outside(side)) => self.insert_beside_documents(id, side),
-            DockTarget::Documents(GroupPosition::Center | GroupPosition::Inside(_)) => return Err(refusal()),
-            DockTarget::Group { group, position: GroupPosition::Center } => self.insert_as_tab(id, group),
-            DockTarget::Group { group, position: GroupPosition::Inside(side) } => {
-                let path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
-                let new_group = self.new_group(id);
-                self.insert_beside(&path, side, new_group, BESIDE_SHARE);
-            }
-            DockTarget::Group { group, position: GroupPosition::Outside(side) } => {
-                let mut path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
-                path.pop();
-                let new_group = self.new_group(id);
-                if path.is_empty() {
-                    self.insert_at_root_edge(new_group, side, BESIDE_SHARE);
-                } else {
-                    self.insert_beside(&path, side, new_group, BESIDE_SHARE);
-                }
-            }
+        self.leave_place(id, target.group());
+        if let DockTarget::Group { group, position: GroupPosition::Center } = target {
+            self.insert_as_tab(id, group);
+            return Ok(());
+        }
+        let new_group = self.new_group(id);
+        self.insert_group(new_group, target)
+    }
+
+    /// Docks all windows of `group`, which floats or is docked, to `target`, in their order and with the same one in view (DOCK-028, DOCK-055). Closed ones
+    /// stay closed. Does nothing when the target is a place in the group itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when the group or that of the target does not exist, and [`DockingError::TargetNotImplemented`] when docking to
+    /// the target does not exist yet. The layout stays as it is then.
+    pub fn dock_group(&mut self, group: GroupId, target: DockTarget) -> Result<(), DockingError> {
+        let moved = self.group(group).cloned().ok_or(DockingError::UnknownGroup { group: group.0 })?;
+        if target.group() == Some(group) {
+            return Ok(());
+        }
+        self.check_target(target)?;
+        let shown = self.shown_window(&moved);
+        for id in &moved.windows {
+            self.tabs_after.remove(id);
+            self.previous_group.remove(id);
+            self.detach(*id);
+        }
+        self.prune_empty_groups(target.group());
+        let DockTarget::Group { group: joined, position: GroupPosition::Center } = target else {
+            return self.insert_group(ToolWindowGroup { is_auto_hidden: false, ..moved }, target);
+        };
+        let shown_before = self.group(joined).and_then(|found| self.shown_window(found));
+        for id in moved.windows {
+            self.insert_as_tab(id, joined);
+        }
+        // Closed tabs have come, too, and none of them is in view.
+        if let Some(in_view) = shown.or(shown_before) {
+            self.select(in_view);
         }
         Ok(())
+    }
+
+    /// Returns why no window can be docked to `target`, if that is so.
+    fn check_target(&self, target: DockTarget) -> Result<(), DockingError> {
+        if !target.is_implemented() {
+            return Err(DockingError::TargetNotImplemented { target });
+        }
+        let DockTarget::Group { group, position } = target else { return Ok(()) };
+        let is_there = if position == GroupPosition::Center { self.group(group).is_some() } else { self.group_path(group).is_some() };
+        if is_there { Ok(()) } else { Err(DockingError::UnknownGroup { group: group.0 }) }
     }
 
     /// Floats `id` in its own window at `bounds` (DOCK-009), remembering the docked group it left.
@@ -457,6 +470,27 @@ impl DockLayout {
         group
     }
 
+    /// Puts `new_group` at `target`, which is beside something.
+    fn insert_group(&mut self, new_group: ToolWindowGroup, target: DockTarget) -> Result<(), DockingError> {
+        match target {
+            DockTarget::MainWindowEdge(side) => self.insert_at_root_edge(new_group, side, self.edge_share),
+            DockTarget::Documents(GroupPosition::Outside(side)) => self.insert_beside_documents(new_group, side),
+            DockTarget::Group { group, position: GroupPosition::Inside(side) } => {
+                let path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
+                self.insert_beside(&path, side, new_group, BESIDE_SHARE);
+            }
+            DockTarget::Group { group, position: GroupPosition::Outside(side) } => {
+                let mut path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
+                path.pop();
+                self.insert_beside(&path, side, new_group, BESIDE_SHARE);
+            }
+            DockTarget::Documents(GroupPosition::Center | GroupPosition::Inside(_)) | DockTarget::Group { position: GroupPosition::Center, .. } => {
+                return Err(DockingError::TargetNotImplemented { target });
+            }
+        }
+        Ok(())
+    }
+
     /// Adds `id` as the last tab of `group` and selects it.
     fn insert_as_tab(&mut self, id: ToolWindowId, group: GroupId) {
         let target = self.floating.iter_mut().map(|floating| &mut floating.group).find(|candidate| candidate.id == group);
@@ -526,7 +560,8 @@ impl DockLayout {
         let existing =
             self.root.groups().into_iter().filter(|group| is_below(group)).map(|group| group.id).find(|group| self.auto_hide_side(*group) == DockSide::Bottom);
         let Some(path) = existing.and_then(|group| self.group_path(group)) else {
-            self.insert_beside_documents(id, DockSide::Bottom);
+            let group = self.new_group(id);
+            self.insert_beside_documents(group, DockSide::Bottom);
             return;
         };
         if let Some(DockNode::Group(group)) = self.root.at_mut(&path) {
@@ -537,10 +572,9 @@ impl DockLayout {
         }
     }
 
-    /// Docks `id` in a new pane on the `side` of the documents, which gets a part of their space.
-    fn insert_beside_documents(&mut self, id: ToolWindowId, side: DockSide) {
+    /// Puts `group` on the `side` of the documents, where it gets a part of their space.
+    fn insert_beside_documents(&mut self, group: ToolWindowGroup, side: DockSide) {
         let well_path = self.root.find_path(&|node| matches!(node, DockNode::DocumentWell)).unwrap_or_default();
-        let group = self.new_group(id);
         self.insert_beside(&well_path, side, group, BESIDE_DOCUMENTS_SHARE);
     }
 

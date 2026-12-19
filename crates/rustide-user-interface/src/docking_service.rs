@@ -322,6 +322,24 @@ impl DockingService {
         Ok(())
     }
 
+    /// Moves all windows of the group that `id` is in to `target` (DOCK-055). The one in view has the focus then.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is in no group and the errors of [`DockLayout::dock_group`].
+    pub fn dock_group_of(&mut self, id: ToolWindowId, target: DockTarget, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let group = self.layout.group_of(id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?;
+        let (group, shown) = (group.id, self.layout.shown_window(group));
+        self.layout.dock_group(group, target)?;
+        self.slid_out = None;
+        if let Some(in_view) = shown {
+            self.active = Some(in_view);
+            Self::request_focus(in_view, context);
+        }
+        context.notify();
+        Ok(())
+    }
+
     /// Floats `id` at `bounds`.
     ///
     /// # Errors

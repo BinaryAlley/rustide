@@ -86,6 +86,12 @@ const DOCK_PARAMETERS: &[CommandParameter] = &[
         kind: ParameterKind::Text,
         is_required: true,
     },
+    CommandParameter {
+        name: "wholeGroup",
+        description: "true to dock all windows of the tab group that the tool window is in, as dragging a floating window does, with closed ones staying closed; false, as without it, to dock only the tool window.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
 ];
 
 /// The arguments of the command that moves a splitter.
@@ -178,7 +184,18 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     let dock_to: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&dock_docking, arguments, handler_app)?;
         let target = DockTarget::parse(arguments.get("target").unwrap_or_default()).map_err(|error| error.to_string())?;
-        dock_docking.update(handler_app, |service, context| service.dock(id, target, context)).map_err(|error| error.to_string())
+        let is_whole_group = match arguments.get("wholeGroup") {
+            Some(text) => text.parse::<bool>().map_err(|_| "wholeGroup must be true or false".to_owned())?,
+            None => false,
+        };
+        let docked =
+            dock_docking.update(
+                handler_app,
+                |service, context| {
+                    if is_whole_group { service.dock_group_of(id, target, context) } else { service.dock(id, target, context) }
+                },
+            );
+        docked.map_err(|error| error.to_string())
     });
     CommandDispatcher::register(app, Command::new(DOCK_TOOL_WINDOW, "Dock Tool Window").with_parameters(DOCK_PARAMETERS), Some(dock_to))?;
     let resize_docking = docking.clone();

@@ -14,16 +14,19 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, canvas, deferred, div, font, point, px, size, svg,
 };
 use rustide_commands::CommandArguments;
+use rustide_platform::NativeWindow;
 use rustide_theme::{Theme, ThemeMetrics};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockingEvent, DockingService, DocumentWell, DocumentWellView,
-    FLOAT, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId,
-    cross_guides,
+    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService, DocumentWell,
+    DocumentWellView, FLOAT, FloatingMove, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry,
+    SplitAxis, ToolWindowId, cross_guides,
     dock_guides::DockGuides,
-    dock_overlay::render_dock_overlay,
+    dock_overlay::{ShownGuides, render_dock_overlay},
     docking_commands::SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER,
     drop_preview, edge_guides,
+    floating_drag::FloatingDragWatch,
+    guide_window::GuideWindow,
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
@@ -91,21 +94,58 @@ enum Drag {
     Window {
         /// The tool window.
         id: ToolWindowId,
-        /// The pointer.
-        position: Point<Pixels>,
         /// Where the pointer is on the dragged pane, from its top left corner.
         grab: Point<Pixels>,
         /// The dragged pane's size, which it keeps when it floats.
         pane_size: Option<gpui::Size<Pixels>>,
-        /// Whether Ctrl is held, which keeps the window from docking (DOCK-027).
-        is_docking_suppressed: bool,
-        /// The pane that the cross of targets is over.
-        pane: Option<DockPane>,
+        /// Where the pointer is.
+        aim: Aim,
     },
+    /// The system moves the window of a floating group, over guides in a window of their own (DOCK-055).
+    Floating {
+        /// The group.
+        group: GroupId,
+        /// Where the pointer is.
+        aim: Aim,
+        /// The window of the guides.
+        guides: Entity<GuideWindow>,
+    },
+}
+
+/// Where the pointer is while a window is dragged, for the guides.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Aim {
+    /// The pointer; `None` while it is not over the main window, or over another window that covers it.
+    position: Option<Point<Pixels>>,
+    /// Whether Ctrl is held, which keeps the window from docking (DOCK-027).
+    is_docking_suppressed: bool,
+    /// The pane that the cross of targets is over.
+    pane: Option<DockPane>,
+}
+
+impl Aim {
+    /// Returns the aim once the pointer is at `position` with Ctrl held or not, over the panes as they are `drawn`.
+    fn moved(self, position: Option<Point<Pixels>>, is_control_held: bool, drawn: &DrawnBounds, metrics: &ThemeMetrics) -> Self {
+        // While the guides are hidden, there is no cross that could wait for the pointer.
+        let shown = self.pane.filter(|_| !self.is_docking_suppressed);
+        let pane = position.and_then(|pointer| drawn.pane_of_cross(shown, pointer, metrics));
+        Self { position, is_docking_suppressed: is_control_held, pane }
+    }
+}
+
+/// A floating group whose window is open.
+#[derive(Debug)]
+struct OpenFloatingWindow {
+    /// The window.
+    window: AnyWindowHandle,
+    /// What tells of its moves, where the system does.
+    _drag_watch: Option<FloatingDragWatch>,
 }
 
 /// The docked tool windows around the document well, and everything that moves them.
 pub struct DockArea {
+    /// The window that the area is drawn in.
+    main_window: AnyWindowHandle,
     /// The document tabs and the active document, drawn where the layout has the document well.
     document_well: Entity<DocumentWellView>,
     /// The layout and the registered tool windows.
@@ -117,7 +157,7 @@ pub struct DockArea {
     /// The open window position menu and its subscription.
     position_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The windows of the floating groups.
-    floating_windows: BTreeMap<GroupId, AnyWindowHandle>,
+    floating_windows: BTreeMap<GroupId, OpenFloatingWindow>,
     /// The floating groups whose windows are being opened.
     opening: BTreeSet<GroupId>,
     /// Records which tool window gets the focus in the main window.
@@ -151,6 +191,7 @@ impl DockArea {
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
         Self {
+            main_window: window.window_handle(),
             docking,
             document_well,
             drawn: Rc::default(),
@@ -198,7 +239,14 @@ impl DockArea {
 
     /// Opens a window for every floating group that has none and an open window, and closes the windows of groups
     /// that no longer float (DOCK-009, DOCK-031). When one of those had the keyboard, the main window gets it (DOCK-044).
+    ///
+    /// A drag of a group that no longer floats is over, too.
     fn sync_floating_windows(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(Drag::Floating { group, .. }) = self.drag
+            && !self.floats(group, context)
+        {
+            self.end_floating_drag(context);
+        }
         let service = self.docking.read(context);
         let wanted: Vec<(GroupId, crate::FloatingBounds)> = service
             .layout()
@@ -209,7 +257,7 @@ impl DockArea {
             .collect();
         let stale: Vec<GroupId> = self.floating_windows.keys().copied().filter(|group| !wanted.iter().any(|(wanted_group, _)| wanted_group == group)).collect();
         for group in stale {
-            if let Some(handle) = self.floating_windows.remove(&group) {
+            if let Some(OpenFloatingWindow { window: handle, .. }) = self.floating_windows.remove(&group) {
                 if context.active_window() == Some(handle) {
                     self.docking.update(context, |_, docking_context| docking_context.emit(DockingEvent::WorkGoesOnInMainWindow));
                 }
@@ -250,7 +298,9 @@ impl DockArea {
                     this.opening.remove(&group);
                     match opened {
                         Ok(handle) => {
-                            this.floating_windows.insert(group, handle.into());
+                            let area = this_context.weak_entity();
+                            let drag_watch = FloatingDragWatch::start(handle.into(), group, this.main_window, area, this_context);
+                            this.floating_windows.insert(group, OpenFloatingWindow { window: handle.into(), _drag_watch: drag_watch });
                         }
                         Err(error) => tracing::warn!(%error, "a floating tool window could not be opened"),
                     }
@@ -292,6 +342,76 @@ impl DockArea {
         context.notify();
     }
 
+    /// Returns whether `group` floats and has an open tool window.
+    fn floats(&self, group: GroupId, app: &gpui::App) -> bool {
+        let layout = self.docking.read(app).layout();
+        layout.floating().iter().any(|floating| floating.group.id == group && !layout.open_windows(&floating.group).is_empty())
+    }
+
+    /// Follows a move of the window of the floating group `group` (DOCK-055): shows the guides over the main window, and docks the whole group when it is let
+    /// go on one.
+    pub fn floating_window_moved(&mut self, group: GroupId, step: FloatingMove, context: &mut Context<'_, Self>) {
+        if !self.floats(group, context) {
+            return;
+        }
+        let is_dragged = matches!(self.drag, Some(Drag::Floating { group: dragged, .. }) if dragged == group);
+        match step {
+            FloatingMove::Moved { position, is_control_held } => self.aim_floating(group, position, is_control_held, context),
+            FloatingMove::Ended { position, is_control_held } if is_dragged => {
+                self.aim_floating(group, position, is_control_held, context);
+                let target = self.target(&ActiveTheme::of(context).metrics);
+                self.end_floating_drag(context);
+                self.drop_floating(group, target, context);
+            }
+            FloatingMove::Cancelled if is_dragged => self.end_floating_drag(context),
+            // Nothing was seen of a drag that ends before its first step was told.
+            FloatingMove::Ended { .. } | FloatingMove::Cancelled => {}
+        }
+    }
+
+    /// Takes note that the window of `group` is dragged with the pointer at `position`, and shows the guides for that. The window of the guides opens with the
+    /// first step, also when there is nothing to show yet, because opening it takes long and the pointer is still far from a target then.
+    fn aim_floating(&mut self, group: GroupId, position: Option<Point<Pixels>>, is_control_held: bool, context: &mut Context<'_, Self>) {
+        let metrics = ActiveTheme::of(context).metrics;
+        let (aim, guides) = match &self.drag {
+            Some(Drag::Floating { group: dragged, aim, guides }) if *dragged == group => (*aim, guides.clone()),
+            _ => {
+                self.end_floating_drag(context);
+                let Some(area) = self.drawn.borrow().area else { return };
+                (Aim::default(), GuideWindow::open(area, self.main_window, context))
+            }
+        };
+        let aim = aim.moved(position, is_control_held, &self.drawn.borrow(), &metrics);
+        self.drag = Some(Drag::Floating { group, aim, guides: guides.clone() });
+        let shown = self.shown_guides(&metrics);
+        guides.update(context, |window, window_context| window.show(shown, window_context));
+    }
+
+    /// Docks all windows of the floating `group` to `target`, if it was let go on one. Otherwise the window stays where the system has put it.
+    fn drop_floating(&self, group: GroupId, target: Option<DockTarget>, context: &mut Context<'_, Self>) {
+        let layout = self.docking.read(context).layout();
+        let shown = layout.group(group).and_then(|found| layout.shown_window(found));
+        let (Some(target), Some(id)) = (target, shown) else { return };
+        let arguments = CommandArguments::default().with("toolWindow", id.as_str()).with("target", target.to_string()).with("wholeGroup", "true");
+        let outcome = CommandDispatcher::run(DOCK_TOOL_WINDOW, &arguments, context);
+        tracing::debug!(?outcome, "floating window dropped");
+    }
+
+    /// Ends the drag of a floating window, if there is one, and closes the window of the guides.
+    fn end_floating_drag(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(Drag::Floating { guides, .. }) = self.drag.take_if(|drag| matches!(drag, Drag::Floating { .. })) {
+            guides.update(context, GuideWindow::close);
+        }
+    }
+
+    /// Returns the window of the guides as the system knows it, while a floating window is dragged.
+    pub(crate) fn guide_window(&self, app: &gpui::App) -> Option<NativeWindow> {
+        match &self.drag {
+            Some(Drag::Floating { guides, .. }) => guides.read(app).native(),
+            Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }) | None => None,
+        }
+    }
+
     /// Follows the pointer during a drag.
     fn drag_moved(&mut self, position: Point<Pixels>, is_control_held: bool, context: &mut Context<'_, Self>) {
         match self.drag.clone() {
@@ -310,27 +430,26 @@ impl DockArea {
                     let dragged = self.docking.read(context).layout().group_of(id).and_then(|group| drawn.group(group.id));
                     let grab = dragged.map_or_else(|| point(px(0.0), px(0.0)), |bounds| start - bounds.origin);
                     let pane_size = dragged.map(|bounds| bounds.size);
-                    let pane = drawn.pane_of_cross(None, position, &ActiveTheme::of(context).metrics);
+                    let aim = Aim::default().moved(Some(position), is_control_held, &drawn, &ActiveTheme::of(context).metrics);
                     drop(drawn);
-                    self.drag = Some(Drag::Window { id, position, grab, pane_size, is_docking_suppressed: is_control_held, pane });
+                    self.drag = Some(Drag::Window { id, grab, pane_size, aim });
                     context.notify();
                 }
             }
-            Some(Drag::Window { id, grab, pane_size, is_docking_suppressed, pane: last, .. }) => {
-                // While the guides are hidden, there is no cross that could wait for the pointer.
-                let shown = last.filter(|_| !is_docking_suppressed);
-                let pane = self.drawn.borrow().pane_of_cross(shown, position, &ActiveTheme::of(context).metrics);
-                self.drag = Some(Drag::Window { id, position, grab, pane_size, is_docking_suppressed: is_control_held, pane });
+            Some(Drag::Window { id, grab, pane_size, aim: last }) => {
+                let aim = last.moved(Some(position), is_control_held, &self.drawn.borrow(), &ActiveTheme::of(context).metrics);
+                self.drag = Some(Drag::Window { id, grab, pane_size, aim });
                 context.notify();
             }
-            None => {}
+            // The system has the pointer, and tells of each step.
+            Some(Drag::Floating { .. }) | None => {}
         }
     }
 
     /// Follows the modifier keys during a window drag, also while the pointer rests (DOCK-027). Whoever draws the dock area calls this for keys that change
     /// while the focus is outside it, because a changed modifier key only goes to the element with the focus and to what contains that.
     pub(crate) fn modifiers_changed(&mut self, modifiers: Modifiers, context: &mut Context<'_, Self>) {
-        if let Some(Drag::Window { position, .. }) = self.drag {
+        if let Some(Drag::Window { aim: Aim { position: Some(position), .. }, .. }) = self.drag {
             self.drag_moved(position, modifiers.control, context);
         }
     }
@@ -339,13 +458,12 @@ impl DockArea {
     /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). `window_origin` is where the main window
     /// is on the screen.
     fn drag_ended(&mut self, window_origin: Point<Pixels>, context: &mut Context<'_, Self>) {
-        let metrics = ActiveTheme::of(context).metrics;
-        let guides = self.guides(&metrics);
+        let target = self.target(&ActiveTheme::of(context).metrics);
         let drag = self.drag.take();
         context.notify();
-        let Some(Drag::Window { id, position, grab, pane_size, .. }) = drag else { return };
-        let (command, arguments) = if let Some(guide) = guides.and_then(|shown| shown.at(position, &metrics)) {
-            (DOCK_TOOL_WINDOW, CommandArguments::default().with("toolWindow", id.as_str()).with("target", guide.target.to_string()))
+        let Some(Drag::Window { id, grab, pane_size, aim: Aim { position: Some(position), .. } }) = drag else { return };
+        let (command, arguments) = if let Some(target) = target {
+            (DOCK_TOOL_WINDOW, CommandArguments::default().with("toolWindow", id.as_str()).with("target", target.to_string()))
         } else {
             let corner = window_origin + position - grab;
             let mut arguments = CommandArguments::default()
@@ -361,11 +479,42 @@ impl DockArea {
         tracing::debug!(?outcome, "tool window dropped");
     }
 
-    /// Returns the guides shown while a window is dragged: the edge targets and the cross over one pane. With Ctrl held there are none (DOCK-027).
-    fn guides(&self, metrics: &ThemeMetrics) -> Option<DockGuides> {
-        let Some(Drag::Window { pane, is_docking_suppressed: false, .. }) = &self.drag else { return None };
+    /// Returns where the pointer is while a window is dragged, docked or floating.
+    const fn aim(&self) -> Option<Aim> {
+        match &self.drag {
+            Some(Drag::Window { aim, .. } | Drag::Floating { aim, .. }) => Some(*aim),
+            Some(Drag::Splitter { .. } | Drag::Pressed { .. }) | None => None,
+        }
+    }
+
+    /// Returns the guides while a window is dragged over the main window, and the pointer: the edge targets and the cross over one pane. With Ctrl held there
+    /// are none (DOCK-027).
+    fn guides(&self, metrics: &ThemeMetrics) -> Option<(DockGuides, Point<Pixels>)> {
+        let Aim { position: Some(position), is_docking_suppressed: false, pane } = self.aim()? else { return None };
         let drawn = self.drawn.borrow();
-        Some(DockGuides { edges: edge_guides(drawn.area?, metrics), cross: pane.and_then(|shown| drawn.cross(shown, metrics)) })
+        let cross = pane.and_then(|shown| drawn.cross(shown, metrics));
+        Some((DockGuides { edges: edge_guides(drawn.area?, metrics), cross }, position))
+    }
+
+    /// Returns the target that the pointer is on while a window is dragged.
+    fn target(&self, metrics: &ThemeMetrics) -> Option<DockTarget> {
+        self.guides(metrics).and_then(|(guides, position)| guides.at(position, metrics)).map(|guide| guide.target)
+    }
+
+    /// Returns what is shown of the guides while a window is dragged (DOCK-013 to DOCK-016). A target that is not implemented has no preview (DOCK-056).
+    fn shown_guides(&self, metrics: &ThemeMetrics) -> Option<ShownGuides> {
+        let pane_under = self.aim()?.pane;
+        let (guides, position) = self.guides(metrics)?;
+        let drawn = self.drawn.borrow();
+        let area = drawn.area?;
+        let preview = guides.at(position, metrics).filter(|guide| guide.target.is_implemented()).map(|guide| {
+            let (pane, outer) = pane_under.and_then(|pane| drawn.panes.get(&pane)).map_or((area, area), |(path, pane)| {
+                let outer = path.split_last().and_then(|(_, parent)| drawn.nodes.get(parent).copied()).unwrap_or(area);
+                (*pane, outer)
+            });
+            drop_preview(guide.target, area, pane, outer, metrics.side_pane_width_fraction)
+        });
+        Some(ShownGuides { guides, preview, origin: area.origin })
     }
 
     /// Returns an invisible element that records where its parent, which shows `pane` at `path`, is drawn.
@@ -559,21 +708,13 @@ impl DockArea {
         Some(panel.child(frame).into_any_element())
     }
 
-    /// Returns the dock guides and the drop preview while a window is dragged (DOCK-013 to DOCK-016). A target that is not implemented has no preview
-    /// (DOCK-056).
+    /// Returns the guides and the drop preview while a docked window is dragged. Those for a floating window have a window of their own (DOCK-055).
     fn render_drag_overlay(&self, theme: &Theme) -> Option<AnyElement> {
-        let Some(Drag::Window { position, pane: pane_under, .. }) = &self.drag else { return None };
-        let guides = self.guides(&theme.metrics)?;
-        let drawn = self.drawn.borrow();
-        let area = drawn.area?;
-        let preview = guides.at(*position, &theme.metrics).filter(|guide| guide.target.is_implemented()).map(|guide| {
-            let (pane, outer) = pane_under.and_then(|pane| drawn.panes.get(&pane)).map_or((area, area), |(path, pane)| {
-                let outer = path.split_last().and_then(|(_, parent)| drawn.nodes.get(parent).copied()).unwrap_or(area);
-                (*pane, outer)
-            });
-            drop_preview(guide.target, area, pane, outer, theme.metrics.side_pane_width_fraction)
-        });
-        Some(deferred(render_dock_overlay(&guides, preview, area.origin, theme)).with_priority(3).into_any_element())
+        if !matches!(self.drag, Some(Drag::Window { .. })) {
+            return None;
+        }
+        let shown = self.shown_guides(&theme.metrics)?;
+        Some(deferred(render_dock_overlay(&shown, theme)).with_priority(3).into_any_element())
     }
 }
 
@@ -596,7 +737,8 @@ impl Render for DockArea {
         let overlay = self.render_drag_overlay(&theme);
         self.drawn.borrow_mut().nodes.clear();
         self.drawn.borrow_mut().panes.clear();
-        let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));
+        let has_pointer = matches!(self.drag, Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }));
+        let listener = has_pointer.then(|| drag_listener(context.entity().downgrade()));
         let middle = div()
             .flex()
             .flex_col()

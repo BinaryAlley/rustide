@@ -730,7 +730,12 @@ fn dock_when_the_target_is_not_implemented_should_fail_and_change_nothing() {
             let result = layout.dock(id, target);
 
             // Assert
-            assert_eq!(result, Err(DockingError::TargetNotImplemented { target: target.to_string() }), "{id}, {target}");
+            let refusal = if target == DockTarget::Documents(GroupPosition::Center) {
+                "Docking as a tab among the documents is not available in Rustide yet."
+            } else {
+                "Splitting the documents is not available in Rustide yet."
+            };
+            assert_eq!(result.map_err(|error| error.to_string()), Err(refusal.to_owned()), "{id}, {target}");
             assert_eq!(layout, before, "{id}, {target}");
         }
     }
@@ -785,4 +790,172 @@ fn dock_when_windows_go_around_the_documents_again_and_again_should_keep_a_whole
         assert!(layout.is_open(id), "round {round}, {side:?}: the window is gone");
         assert_eq!(areas(&layout).len(), layout.root().groups().len() + 1, "round {round}: a pane takes no room");
     }
+}
+
+/// A fourth window.
+const SEARCH: ToolWindowId = ToolWindowId::new("search");
+
+/// Returns a layout with the properties at the right and a floating window with the explorer, the output and the search as tabs, which shows the output, the
+/// one in the middle. Returns the number of its group, too.
+fn layout_with_a_floating_group() -> Result<(DockLayout, GroupId), DockingError> {
+    let mut layout = DockLayout::new(0.25);
+    layout.show(PROPERTIES, DockSide::Right);
+    layout.show(EXPLORER, DockSide::Left);
+    layout.show(OUTPUT, DockSide::Bottom);
+    layout.show(SEARCH, DockSide::Bottom);
+    layout.float(EXPLORER, BOUNDS)?;
+    let group = group_number(&layout, EXPLORER).ok_or(DockingError::UnknownGroup { group: 0 })?;
+    for id in [OUTPUT, SEARCH] {
+        layout.dock(id, DockTarget::Group { group, position: GroupPosition::Center })?;
+    }
+    layout.select(OUTPUT);
+    Ok((layout, group))
+}
+
+/// Returns what people see of the group of `id`: its open windows in their order, and the one in view.
+fn tabs_with(layout: &DockLayout, id: ToolWindowId) -> Option<(Vec<ToolWindowId>, Option<ToolWindowId>)> {
+    layout.group_of(id).map(|group| (layout.open_windows(group), layout.shown_window(group)))
+}
+
+/// Covers DOCK-028 and DOCK-055: the whole window goes where one alone would go and takes the same room. Its tabs keep their order and the one in view.
+#[test]
+fn dock_group_when_the_target_is_beside_something_should_dock_all_its_windows_there() {
+    // Arrange
+    let (layout, group) = layout_with_a_floating_group().expect("the windows are in the layout");
+    let neighbor = group_number(&layout, PROPERTIES).expect("the properties are docked");
+    let targets = SIDES.into_iter().flat_map(|side| {
+        [
+            DockTarget::MainWindowEdge(side),
+            DockTarget::Documents(GroupPosition::Outside(side)),
+            DockTarget::Group { group: neighbor, position: GroupPosition::Inside(side) },
+            DockTarget::Group { group: neighbor, position: GroupPosition::Outside(side) },
+        ]
+    });
+
+    for target in targets {
+        let mut of_one = layout.clone();
+        let is_alone = of_one.close(OUTPUT).and_then(|()| of_one.close(SEARCH)).and_then(|()| of_one.dock(EXPLORER, target));
+        let mut docked = layout.clone();
+
+        // Act
+        let result = docked.dock_group(group, target);
+
+        // Assert
+        assert_eq!((is_alone, result, fault(&docked)), (Ok(()), Ok(()), None), "{target}");
+        assert!(docked.floating().is_empty() && group_number(&docked, EXPLORER) == Some(group), "{target}: {:?}", docked.floating());
+        assert_eq!(tabs_with(&docked, EXPLORER), Some((vec![EXPLORER, OUTPUT, SEARCH], Some(OUTPUT))), "{target}");
+        let place_of = |of: &DockLayout, id| areas(of).get(&group_number(of, id)).copied();
+        for id in [EXPLORER, PROPERTIES] {
+            let (here, there) = (place_of(&docked, id), place_of(&of_one, id));
+            assert!(here.zip(there).is_some_and(|(one, other)| is_same_area(one, other)), "{target}: {id} is at {here:?}, one alone gives {there:?}");
+        }
+    }
+}
+
+/// Covers DOCK-028 and DOCK-055 for the center of a pane: the tabs go behind those that are there, and the window that was in view still is.
+#[test]
+fn dock_group_when_the_target_is_a_center_should_add_its_tabs_in_order_and_keep_the_one_in_view() {
+    // Arrange
+    let (mut layout, group) = layout_with_a_floating_group().expect("the windows are in the layout");
+    let neighbor = group_number(&layout, PROPERTIES).expect("the properties are docked");
+    let before = areas(&layout);
+
+    // Act
+    let result = layout.dock_group(group, DockTarget::Group { group: neighbor, position: GroupPosition::Center });
+
+    // Assert
+    assert_eq!((result, fault(&layout)), (Ok(()), None));
+    assert_eq!(tabs_with(&layout, PROPERTIES), Some((vec![PROPERTIES, EXPLORER, OUTPUT, SEARCH], Some(OUTPUT))));
+    assert_eq!((group_number(&layout, EXPLORER), layout.floating().len()), (Some(neighbor), 0));
+    assert_eq!(areas(&layout), before);
+}
+
+/// A tab that the user has closed is not in the window that they drag, so docking that window does not open it.
+#[test]
+fn dock_group_when_a_window_of_it_is_closed_should_leave_it_closed() {
+    // Arrange
+    let (layout, group) = layout_with_a_floating_group().expect("the windows are in the layout");
+    let neighbor = group_number(&layout, PROPERTIES).expect("the properties are docked");
+
+    for position in [None, Some(GroupPosition::Center), Some(GroupPosition::Inside(DockSide::Top))] {
+        let target = position.map_or(DockTarget::MainWindowEdge(DockSide::Left), |inside| DockTarget::Group { group: neighbor, position: inside });
+        let mut docked = layout.clone();
+        let closed = docked.close(EXPLORER);
+
+        // Act
+        let result = docked.dock_group(group, target);
+
+        // Assert
+        assert_eq!((closed, result, fault(&docked), docked.floating().len()), (Ok(()), Ok(()), None, 0), "{target}");
+        assert!(!docked.is_open(EXPLORER) && docked.is_open(OUTPUT) && docked.is_open(SEARCH), "{target}");
+        assert_eq!(tabs_with(&docked, OUTPUT).and_then(|(_, shown)| shown), Some(OUTPUT), "{target}");
+    }
+}
+
+/// Covers DOCK-055 and DOCK-056: what cannot be docked stays exactly where it is, with the same reason as for one window.
+#[test]
+fn dock_group_when_the_target_does_not_work_should_fail_and_change_nothing() {
+    // Arrange
+    let (layout, group) = layout_with_a_floating_group().expect("the windows are in the layout");
+    let (unknown, edge) = (GroupId(99), DockTarget::MainWindowEdge(DockSide::Left));
+    let not_implemented = [GroupPosition::Center].into_iter().chain(SIDES.map(GroupPosition::Inside)).map(DockTarget::Documents);
+    let of_unknown = [GroupPosition::Center, GroupPosition::Inside(DockSide::Left), GroupPosition::Outside(DockSide::Left)]
+        .map(|position| DockTarget::Group { group: unknown, position });
+    let cases = not_implemented.chain(of_unknown).map(|target| (group, target)).chain([(unknown, edge)]);
+
+    for (moved, target) in cases {
+        let mut tried = layout.clone();
+
+        // Act
+        let result = tried.dock_group(moved, target);
+
+        // Assert
+        let expected = if moved == group { layout.clone().dock(EXPLORER, target) } else { Err(DockingError::UnknownGroup { group: 99 }) };
+        assert!(result.is_err(), "{moved:?}, {target}");
+        assert_eq!((result, &tried), (expected, &layout), "{moved:?}, {target}");
+    }
+}
+
+/// A group cannot go beside itself or into itself, which is no mistake: a person drops it where it is.
+#[test]
+fn dock_group_when_the_target_is_the_group_itself_should_change_nothing() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let group = group_number(&layout, EXPLORER).expect("the explorer is docked");
+    layout.show(OUTPUT, DockSide::Left);
+    assert_eq!(layout.dock(OUTPUT, DockTarget::Group { group, position: GroupPosition::Center }), Ok(()));
+    let before = layout.clone();
+    let positions = SIDES.into_iter().flat_map(|side| [GroupPosition::Inside(side), GroupPosition::Outside(side)]).chain([GroupPosition::Center]);
+
+    for position in positions {
+        // Act
+        let result = layout.dock_group(group, DockTarget::Group { group, position });
+
+        // Assert
+        assert_eq!((result, &layout), (Ok(()), &before), "{position:?}");
+    }
+    assert_eq!((layout.dock_group(group, DockTarget::MainWindowEdge(DockSide::Left)), layout == before), (Ok(()), false), "another place moves it");
+}
+
+/// A group that is docked already may go as a whole, too, as automation can ask for. Its old room goes to its neighbors.
+#[test]
+fn dock_group_when_the_group_is_docked_should_move_it_as_a_whole() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Left);
+    let group = group_number(&layout, EXPLORER).expect("the explorer is docked");
+    layout.show(OUTPUT, DockSide::Bottom);
+    assert_eq!(layout.dock(OUTPUT, DockTarget::Group { group, position: GroupPosition::Center }), Ok(()));
+    layout.select(EXPLORER);
+
+    // Act
+    let result = layout.dock_group(group, DockTarget::MainWindowEdge(DockSide::Bottom));
+
+    // Assert
+    assert_eq!((result, fault(&layout)), (Ok(()), None));
+    assert_eq!(tabs_with(&layout, EXPLORER), Some((vec![EXPLORER, OUTPUT], Some(EXPLORER))));
+    let found = areas(&layout);
+    assert!(found.get(&None).is_some_and(|[left, _, right, bottom]| (right - left - 1.0).abs() < 0.001 && *bottom < 1.0), "{found:?}");
+    assert_eq!(found.len(), 2, "{found:?}");
 }

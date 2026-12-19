@@ -53,9 +53,37 @@ fn serve_mcp_when_an_agent_docks_a_window_beside_the_documents_should_do_what_a_
     let is_listed =
         |name: &str, is_implemented: bool| targets.as_array().is_some_and(|all| all.contains(&json!({ "name": name, "isImplemented": is_implemented })));
     assert!(is_listed("documents:outside:left", true) && is_listed("documents:center", false), "{targets}");
-    assert!(refused.1 && refused.0.to_string().contains("documents:center is not available in Rustide yet"), "{refused:?}");
+    assert!(refused.1 && refused.0.to_string().contains("Docking as a tab among the documents is not available in Rustide yet."), "{refused:?}");
     assert_eq!(at(&after_refusal, "/layout"), at(&at_first, "/layout"));
     assert!(!docked.1, "{docked:?}");
     let beside = documents_in(&at(&after_docking, "/layout/docked")).and_then(|(_, before)| before);
     assert_eq!(beside, Some(json!(["solution-explorer"])), "{after_docking}");
+}
+
+/// Covers DOCK-028 and DOCK-055: an agent docks a floating window with all its tabs at once, as a person does who drags it onto a guide.
+#[test]
+fn serve_mcp_when_an_agent_docks_a_whole_floating_group_should_dock_all_its_tabs() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "class Cart;\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let dock = |arguments: Value| shared.agent_call(DOCK_TOOL_WINDOW, arguments);
+    let floated = shared.agent_call("command_window_float", json!({ "toolWindow": "solution-explorer" }));
+    let (while_floating, _) = shared.agent_call(DOCKING, json!({}));
+    let group_of_explorer = |state: &Value| {
+        let floating = at(state, "/layout/floating").as_array().cloned().unwrap_or_default();
+        floating.iter().find(|entry| at(entry, "/group/openWindows/0") == "solution-explorer").map(|entry| at(entry, "/group/id").to_string())
+    };
+    let group = group_of_explorer(&while_floating).expect("the Solution Explorer floats");
+    let joined = dock(json!({ "toolWindow": "output", "target": format!("group:{group}:center") }));
+
+    // Act
+    let docked = dock(json!({ "toolWindow": "solution-explorer", "target": "documents:outside:left", "wholeGroup": "true" }));
+
+    // Assert
+    let (after, _) = shared.agent_call(DOCKING, json!({}));
+    assert_eq!((floated.1, joined.1, docked.1), (false, false, false), "{floated:?}, {joined:?}, {docked:?}");
+    let beside = documents_in(&at(&after, "/layout/docked")).and_then(|(_, before)| before);
+    assert_eq!((beside, group_of_explorer(&after)), (Some(json!(["solution-explorer", "output"])), None), "{after}");
 }
