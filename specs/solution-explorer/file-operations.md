@@ -585,10 +585,19 @@ operations must look and work the same.
 - **FILEOP-212** (stage 1) — **Folders an agent may use** (AGENTS.md rule 63): every file an agent's command reads,
   makes, changes or deletes has to lie in them, the target and the project or solution file it changes included; if
   one does not, nothing happens. Rustide's configuration folder stays closed (MCPOPTIONS-054), and so is Git's own data
-  folder in a repository, because programs put there would run at the user's next commit (decision).
+  folder in a repository, because programs put there would run at the user's next commit (decision). What a path shows
+  by its name is refused by the command itself. Where a link leads only the disk knows, so then the command says that it
+  has started, and the operation ends as failed with the reason, with nothing made or changed (decision, 2026-12-19).
 - **FILEOP-213** (stage 1) — An operation goes on after its command has returned. Its result says that it has started,
   and the state `solution-explorer.file-operations` gives its number, kind, target, how far it is, and how it ended:
-  succeeded, failed with the reason for each item, or stopped. The last 20 are kept, as in GITBASE-082.
+  succeeded, failed with the reason for each item, or stopped. The last 20 are kept, as in GITBASE-082. The command
+  `solution-explorer.stop-file-operation`, with the `number` of one or without it for the one that runs, stops after the
+  current item. It needs no permission. When nothing runs, or that number does not, it is refused and changes nothing.
+  Esc in the tree and Cancel in the dialog run the same command while an operation runs; otherwise they do what they
+  always do (decision, 2026-12-19).
+- **FILEOP-215** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
+  neither opened nor selected. While the New Item dialog is open, adding by name through a command is refused
+  (decision, 2026-12-19).
 - **FILEOP-214** (stages 1, 3, 5 and 6) — **State** (AGENTS.md rule 61). `solution-explorer.new-item` holds the open
   dialog: folder, name, message, whether Add is enabled. `solution-explorer.tree` holds the name being edited with its
   node, text and message (stage 3), and for each row whether it is cut (stage 5) and whether it is selected (stage 6);
