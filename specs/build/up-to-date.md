@@ -272,6 +272,9 @@ project and choosing a configuration comes with those commands.
 - **UPTODATE-110** — The check runs in the background and can be cancelled like the rest of the build (BUILD-040). Each
   file is looked at once per build, however many projects read it, and again only after a project was built that wrote
   it. Independent projects are checked at the same time.
+  Contents are read several at a time on a solid state drive, and one after the other on a mechanical one, which is
+  faster there (idea of the operator, 2026-12-19). When the kind of drive is not known, it counts as mechanical once
+  reading several at a time has turned out to be slower.
 - **UPTODATE-111** — **If nothing has to be started, nothing is**: no MSBuild, no building process, no evaluation of
   projects, no restore. If some have to be started, only they and the process for them are.
 - **UPTODATE-112** — Projects that are in doubt are started while others are still being checked, in the order of
