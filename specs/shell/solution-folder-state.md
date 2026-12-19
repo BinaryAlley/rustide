@@ -43,6 +43,9 @@ project, 2026-12-19).
   folder (MCPOPTIONS-054), and so is the secret (decision).
 - **SOLSTATE-007** (stage 1) — **Where Rustide may not write**, for example on a read-only drive, nothing is remembered.
   There is no message; the log says it once (decision).
+- **SOLSTATE-009** (stage 1) — **Links are not followed.** A solution from somebody else could bring `.rt` as a link to
+  another folder of the user, and Rustide would write and delete there. If the folder, or anything in it that Rustide
+  wants to use, is a link, nothing is remembered, as in SOLSTATE-007 (decision).
 - **SOLSTATE-008** (stage 1) — Files in it are replaced as a whole, in the background (AGENTS.md rule 24). When two
   Rustides have the same solution open, the one that writes last counts (decision).
 

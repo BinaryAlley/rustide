@@ -48,5 +48,7 @@ several Rustide processes can run at once.
 - Adding a setting needs no change to the file's format or to the core.
 - Two running instances do not undo each other's choices, but each sees the other's only after a restart, except for
   the settings of point 7.
-- Window layout, per-solution state and caches are larger and change often. They get files of their own in the same
-  folder, not names in this one.
+- Window layout and other things that hold for all solutions are larger and change often. They get files of their own in
+  the same folder, not names in this one.
+- What belongs to one solution, such as its open documents and the records of its builds, is not here but in a hidden
+  folder beside the solution (ADR 0007).
