@@ -380,6 +380,39 @@ All of this is decision, 2026-12-19, except where marked.
   it is, and a box that is reached with Tab has its text selected. Arrow
   down in the search text, the new text, Look in and File types opens the list, as QUICKFIND-056 says. The control with
   the focus has the outline of THEMEDARK-245. A tab character is looked for with `\t` in a regular expression.
+- **FINDFILES-087** (stage 2) — **Choices for each place, in detail** (decision, 2026-12-20):
+  - Include subfolders is `includeSubfolders` as argument, choice and state, with the setting
+    `find-in-files.include-subfolders`, and kept over a restart. The part of the document is `documentPart` with
+    `entire-document`, `current-selection` and `current-block`; after a restart it is the entire document. In `controls` the
+    three are of the kind `radioButton`. Agents may use all of them, since the argument only names a part of a document
+    that they can read.
+  - Without a selection, or without a block at the caret, that round button is disabled, the latter with the label "Current
+    block", a command that names it is refused with the reason, and one that was chosen counts as the entire document.
+  - The steps of Find Next stay in the selection that was there, as in QUICKFIND-034, until the user selects something else.
+  - The line that repeats the search has "Subfolders" before the folders, which are each in quotes with ";" between them,
+    and before the name of the current directory. A part of the document is named by its label; the entire document is
+    "Current document".
+- **FINDFILES-088** (stage 2) — **The list, in detail** (decision, 2026-12-20):
+  - The moving line and the empty last line are there for a running Replace All too. `summary` is "" meanwhile.
+  - In List View the line that repeats the search is a row of the kind `search`, without an id. It cannot be selected or
+    copied, and does not stand above the list as well.
+  - **Grouping** can have each of the levels Path, Extension and File, in this order, each switched on and off by its row in
+    the context menu: `find-in-files.toggle-grouping` with `level` (`path`, `extension`, `file`). `grouping` joins the
+    names with "-then-", as in `path-then-file` or `extension-then-file`, and is `none` without one. The box of the
+    toolbar keeps its three entries, and shows another combination as it is, such as "Extension then File" or "File only".
+  - Extension shows ".cs", and nothing for a file without one. Every column can be hidden, the last one too; the empty
+    row of headings still has its menu. No column but File gets narrower than 35 px. When the columns do not fit, the
+    list scrolls to the side.
+- **FINDFILES-089** (stage 2) — **The filters of the columns, in detail** (decision, 2026-12-20):
+  - `find-in-files.filter-column` has `column`, `value` (all values when left out) and `isShown`, for agents too.
+    `find-in-files.show-column-filter` with `column` opens the list, for the user only. The state of the results window has
+    `columnFilters`, the columns that are filtered, and `columnFilter`, the open list as `{ column, rows }` or null.
+  - Only a click on the icon opens the list. (Select All) checks all values, or unchecks all when all are checked; while
+    some are, it is neither. The list stays open after a check box and closes with Esc, a click elsewhere and Clear Filter.
+  - The values and their numbers are those of all results of the window, whatever else is filtered: texts by the alphabet,
+    capitals aside, and Line and Col by number. A value that comes later is shown, since only unchecked ones are hidden.
+  - The filter of a column that is hidden stays. The icon stays visible while its column is filtered. Clear All Filters
+    takes these filters back too.
 - **FINDFILES-086** (stage 2) — **Filters of the columns** (observed for File, 2026-12-20; for the others inferred). A heading
   under the pointer is lighter and has a small icon of a filter at its right end. A click on it opens a list: "Clear
   Filter", disabled while there is none, a line, "(Select All)", and each value of that column with a check box and, in
