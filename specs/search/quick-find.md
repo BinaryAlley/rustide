@@ -1,10 +1,10 @@
 # Quick Find and Quick Replace
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling (inferred from the
-sizes); the status bar is on none of the captures of a search in the document
+sizes)
 Observer: agent session, 2026-12-19, from sixteen operator-provided captures, twelve of them of the
-box, the others of Find in Files (not kept in the repository); the places, the current block and the selection also by an
-agent session, 2026-12-20, in the product (Visual Studio 2022, version not recorded) with our own sample files
+box, the others of Find in Files (not kept in the repository); the places, the current block, the selection, the zoom,
+the tooltips, the Output window and incremental search also by an agent session, 2026-12-20, in the product (Visual Studio 2022, version not recorded) with our own sample files
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/using-regular-expressions-in-visual-studio?view=vs-2022;
@@ -39,8 +39,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-002** (stage 1) — **Controls**: the search text with a list of earlier ones, Find Next
   with a list of Find Previous, Find Next and Find All, Close; below them Match case (Alt+C), Match whole word (Alt+W),
   Use regular expressions (Alt+E) and where to search. With Replace: the new text with a list of earlier ones, Replace
-  Next (Alt+R), Replace All (Alt+A) and Preserve case (observed for all controls; public documentation for Alt+E, the
-  other keys inferred).
+  Next (Alt+R), Replace All (Alt+A) and Preserve case (Alt+V) (observed for all controls, and for the keys in their
+  tooltips, 2026-12-20).
 - **QUICKFIND-003** (stage 1) — **Opening.** The search text is the selected text if it is in one line, or else the word at
   the caret, or else the last text; it is selected, so that typing replaces it, and the focus is in the box
   (FINDFILES-005; inferred). Ctrl+F while the box is open does the same again. The setting
@@ -60,7 +60,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   that is opened later begins with the last text. The box closes with its document and does not come back after a
   restart. Without an open document the commands are disabled; from a tool window that has no Ctrl+F of its own, Ctrl+F
   opens the box of the active document (decision).
-- **QUICKFIND-008** (stage 1) — **Keys.** While the focus is in the box, Alt+C, Alt+W, Alt+E, Alt+R and Alt+A belong to it
+- **QUICKFIND-008** (stage 1) — **Keys.** While the focus is in the box, Alt+C, Alt+W, Alt+E, Alt+R, Alt+A and Alt+V belong to it
   and not to the menu bar (MENUBAR-003). Ctrl+Z undoes what was typed in the box (UNDOREDO-012). All other shortcuts
   work as everywhere (decision).
 - **QUICKFIND-007** (stage 1) — **The box never hides what was found**: if a match lies under it, the view scrolls so that
@@ -102,12 +102,28 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     earlier text it begins with the heading.
   - **Find Next**: a menu that begins at the lower edge of the first row, with its left edge at the small arrow, and may
     reach beyond the editor. Its rows have an icon, a name and a shortcut: "Find Next" F3, "Find Previous" Shift+F3,
-    "Find All" without one.
+    "Find All" without one. After Find Previous the arrow of the button in the box points to the left (observed,
+    2026-12-20), and a click on it goes to the previous match, until Find Next is used again (inferred).
   - **Where to search**: the list begins at the lower edge of its control; its width is in QUICKFIND-030. The present choice has a
     darker row. The control is lighter while the list is open, its arrow's part a little more than the rest.
 - **QUICKFIND-056** (stage 1) — **The lists with the keyboard** (decision, 2026-12-19). Arrow down in the search text or the
   new text opens its list of earlier texts. In an open list the arrow keys go from row to row, Enter takes the row, and
   Esc closes the list. The state has `openList`: `earlier-texts`, `earlier-new-texts`, `find-next`, `places` or null.
+- **QUICKFIND-057** (stage 1, with their controls) — **Tooltips** (observed, 2026-12-20). Only the first one is in our own words:
+
+  | Control | Tooltip |
+  |---|---|
+  | Switch to Replace | Switch between finding and replacing |
+  | Search text; new text | Search term; Replacement term |
+  | Small arrow in either | Show Dropdown |
+  | Cross in the search text | Clear search, and Stop search while a search runs |
+  | Find Next; Close | Find Next (F3); Close |
+  | Match case; Match whole word | Match case (Alt+C); Match whole word (Alt+W) |
+  | Use regular expressions; Preserve case | Use Regular Expressions (Alt+E); Preserve case (Alt+V) |
+  | Replace Next; Replace All | Replace next (Alt+R); Replace all (Alt+A) |
+  | Where to search | the label of the place, such as "Current document" |
+
+  The small arrow at Find Next and the grip have none.
 - **QUICKFIND-053** (stage 1) — **The cross in the search text** shows while there is a text. It empties the box, takes the
   marks away and leaves the focus in the box (the cross observed, the rest decision).
 - **QUICKFIND-054** (stage 1) — **The grip** in the lower left corner makes the box wider or narrower while it is dragged
@@ -138,24 +154,27 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   the options, but never takes the text for an expression. An open box then shows the text (decision).
 - **QUICKFIND-013** (stage 1) — **How many**: the box shows which match is selected and how many there are, such as
   "3 of 17", or "17 matches" while none is exactly the selection, and "..." until the whole text has been searched
-  (decision; the product shows no number, observed). When nothing is found, "No matches" stands in its place and the text
-  box looks as always (observed for the box), so that the look of a wrong field means a wrong expression only; after a
-  command the status bar says it too (decision). The selection in the editor stays as it was (observed).
-  The number stands inside the search text, in front of the cross. The reason why an expression is wrong is the tooltip
-  of the search text (decision).
+  (decision; the product shows no number, observed). When nothing is found in the current document, the current block or the
+  selection, the search text has a red border, already while the user types (observed, 2026-12-20), and "No matches"
+  stands in the place of the number; after a command the status bar says it too (decision; the product shows a message
+  box as well, observed). With a wider place the border never gets red, also after a step that found nothing (observed,
+  2026-12-20). The selection in the editor stays as it was (observed).
+  The number stands inside the search text, in front of the cross. A wrong expression has the same red border (observed);
+  it differs by its tooltip on the search text, which is the reason why it is wrong, and by having no "No matches"
+  (decision).
 - **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (observed).
   They follow every edit. A collapsed region with a match is opened only when the user goes to that match with Find Next
   or Find Previous, and stays open then; while the user types, the view goes to its first line (decision).
 - **QUICKFIND-015** (stage 1) — **Expressions**: the same syntax and the same look of a wrong one as in Find in Files
   (FINDFILES-015, FINDFILES-017). One mechanism finds for both (AGENTS.md rule 58). The button "(a)+" of FINDFILES-016 is
   here too (stage 2): it stands behind the options while expressions are on, opens the same list for the search text, and
-  that for the new text while the focus is there (decision).
+  that for the new text while the focus is there (decision; the product's box has no such button, observed, 2026-12-20).
 - **QUICKFIND-016** (stage 1) — **Speed** (AGENTS.md rules 24 and 46): typing in the box and in the editor never waits for the
   search. What is on screen is marked first, the rest in the background; in a 100,000-line file too. A result for an
   older text is mapped or dropped (rule 25). The engine has a guaranteed run time, so there is no time limit; another text and closing the box stop a
   search. Find Next before the search is done goes to the right match as soon as it is known.
 - **QUICKFIND-017** (stage 1) — **Find All** lists the matches of the document in the results window of Find in Files
-  (observed for the window, with another place), with "Current document" as the place (inferred). Without that feature
+  (observed), with "Current document" as the place (observed, 2026-12-20). Without that feature
   the button is disabled.
 - **QUICKFIND-018** (stage 1) — **When the text changes** while the box is open, by typing, Undo, an agent or a file that is
   loaded again, the marks move with the edit at once, the search runs again in the background, and neither the view nor
@@ -216,12 +235,12 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - In the places that are wider than the document, Find Next, Find Previous, Find All and the replacing go through the
     files as in Find in Files, by its commands (FINDFILES-023, FINDFILES-050 to FINDFILES-059). Without that feature
     these places are not offered. Marks and number stay those of the document (decision).
-- **QUICKFIND-031** (stage 3) — **The Output window** has the same box with Ctrl+F, without replacing (OUTPUT-034; public
-  documentation).
+- **QUICKFIND-031** (stage 3) — **The Output window** has the same box with Ctrl+F, without replacing (OUTPUT-034;
+  observed, 2026-12-20).
 - **QUICKFIND-032** (stage 3) — **Incremental search** (Ctrl+I, backwards Ctrl+Shift+I, public documentation for the
   commands): letters typed then go into the search instead of the text; the same keys again go on to the next match;
-  Backspace takes a letter back; Esc, Enter, an arrow key or a click ends it at the match (inferred). The status bar shows
-  what is searched for.
+  Backspace takes a letter back; Esc, Enter, an arrow key or a click ends it (observed, 2026-12-20). A small form of the
+  box shows what is searched for (QUICKFIND-037).
 - **QUICKFIND-033** (stage 3) — **Carets at matches** (Shift+Alt+. for the next, Shift+Alt+; for all, public
   documentation) find what EDITOR-097 says, exactly and with the same capitals, whatever the options of the box are
   (decision, 2026-12-19).
@@ -251,10 +270,16 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - They run the commands of Find in Files with the text and the options of the box, the default file types, and
     miscellaneous files. What the user has in the window Find and Replace stays as it is.
   - Current project and Entire solution are only offered while there is one.
-  - When the next match is in another document, the box goes there: it closes in the document that it leaves, and takes its
-    text, its place, the row for the new text, the new text and Preserve case along. A box that is open there already takes
-    over the text and the place. The order and the messages are those of FINDFILES-023.
-  - The focus goes from the box to the box and from the text to the text. In a tool window it stays (QUICKFIND-011).
+  - When the next match is in another document, the box goes there: it closes in the document that it leaves, where the
+    last match stays selected, and takes its text and its place along (observed, 2026-12-20), and also the row for the new
+    text, the new text and Preserve case (decision). A box that is open there already takes over the text and the place.
+  - The focus goes from the box to the box, whose text is selected then (observed, 2026-12-20), and from the text to the
+    text. In a tool window it stays (QUICKFIND-011).
+  - **The order** (observed, 2026-12-20, for All open documents): an open document is searched from its caret to its end
+    and from its start back to the caret, so each match is visited once, and then the next document follows. The status
+    bar says when the end of a document was passed. After the last one it says that there are no more matches in the
+    documents that are searched, and the next step begins a new round in the document that is active then.
+  - A file that was closed opens in an ordinary tab, not in the preview tab (observed, 2026-12-20).
   - The number says "No matches in this document" as soon as this document has none, and "No matches" only after a step, Find
     All or Replace All found nothing anywhere, until the text, the options or the place change. Nothing is searched in
     other files while the user types.
@@ -266,9 +291,17 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     shows none.
   - Closing the box stops a step that runs. F3 without a box searches the current document.
   - Agents use Find in Files.
-- **QUICKFIND-036** (stage 3) — **The Output window in detail** (decision, 2026-12-19):
-  - The box lies over the output that is shown. It has no form with Replace, so Ctrl+H is disabled there, and neither Find
-    All nor the places.
+- **QUICKFIND-036** (stage 3) — **The Output window in detail** (decision, 2026-12-19, where nothing else is said):
+  - The box lies over the output that is shown, in its upper right corner, and looks as in the editor, with the same
+    controls (observed, 2026-12-20). Marks of matches have a fill of their own there (see "Measurements").
+  - **The places** are "Current block (Current Paragraph)", "Selection" while there is one, "Current window", and then All
+    open documents, Current project and Entire solution. The box begins with "Current window", the whole output that is
+    shown (observed, 2026-12-20).
+  - **Find All** lists the matches of the output in the results window, without a file and without group rows. The line
+    that repeats the search names "Current document" (observed, 2026-12-20).
+  - **Replacing**: Ctrl+H and the button that switches to Replace show the second row, but its box for the new text is
+    disabled (observed, 2026-12-20). Replace Next and Replace All are disabled too (decision).
+  - While no output is chosen, Ctrl+F in the window opens the box of the active document (observed, 2026-12-20).
   - Going to a match ends following the last line. New lines are searched, removed ones are dropped, and showing another
     output searches that.
   - There is one box for the window. It stays open with its text when another output is shown.
@@ -278,29 +311,38 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - F3 goes by where the focus is, which is the active document when it is in neither of them (QUICKFIND-011), and Esc gives
     it back to the output. The steps of agents always go through the active document.
   - The entry in the state has `output`, the name of the output, instead of `path`. It is there while an output is shown;
-    its `places` are empty and its `place` is null.
+    its `places` are as everywhere, and "Current window" is `current-window`.
   - The text of the output offers the same as that of the editor, so that one box serves both (AGENTS.md rule 58).
-- **QUICKFIND-037** (stage 3) — **Incremental search in detail** (decision, 2026-12-19):
-  - It goes by Match case and Match whole word as they are chosen, and never by expressions.
-  - Each letter selects the first match from where the search began. When there is none, the letter and the selection
-    stay, and the status bar says so. Backspace goes one step back.
-  - The same keys go to the next match, the other ones to the previous one, with the message about beginning again.
-    Pressed twice without a text they take the last one.
-  - Enter ends it and puts no line break into the text. Every other command and a click end it and do what they do. Esc
-    ends it at the match.
-  - It begins at the start of a selection, backwards at its end. Backwards, a letter selects the last match that begins
-    before that place.
-  - A letter also finds what is on the other side of that place, as the box does, with the message about beginning again.
-    There is none only when the whole document has none.
-  - Backspace without a text does nothing, and takes back a letter that found nothing like any other. The keys of the
-    other direction, pressed without a text, only turn the direction around.
-  - The status bar says "Incremental search: cart", backwards "Reverse incremental search: cart".
-  - An open box is closed by it, and the focus goes to the text. When somebody else edits the text meanwhile, or it is
-    loaded again, the search goes on in the new text (QUICKFIND-018).
-  - Only the selected match is marked. Of several carets the main one stays.
-  - The text joins the earlier ones at the end.
+- **QUICKFIND-037** (stage 3) — **Incremental search in detail** (observed, 2026-12-20, where nothing else is said):
+  - **The box shows it**: the keys open the box of Quick Find with its first row only, empty, with the hint "Find..." and
+    without the line in the accent color, since the focus stays in the text. The letters typed appear in it. When the
+    text is not found, its border is red, and also while there is no text yet. The status bar does not show the
+    text. When the search ends, the box closes.
+  - Each letter selects the first match from where the search began, and all other matches are marked as by the box. When
+    there is none, the letter stays in the text and the last match stays selected. Backspace takes the last letter back and
+    searches again from where the search began, also after steps from match to match. Without a text it does nothing.
+  - It goes by none of the options: capitals never matter, parts of words are found, and every letter stands for itself.
+    The product switches all three off for the box as well; Rustide leaves them as they are (decision).
+  - Forwards it begins at the caret or at the end of the selection, backwards at the caret or at the start of the
+    selection. Backwards, a letter selects the last match that ends at or before that place.
+  - A letter also finds what is on the other side of that place. The status bar says each time that the end of the document
+    was passed.
+  - The same keys go to the next match, the other ones to the previous one. Without a text either of them takes the last
+    text and searches in the direction in which the search began. The last text is that of a search that was ended with
+    Enter, not one that was ended with Esc.
+  - **Enter** ends it, puts no line break into the text and leaves the match selected. **Esc** ends it with the caret at
+    the end of the match and nothing selected. **An arrow key** ends it and moves the caret from the end of the match, with
+    Shift it extends the selection. **A click** ends it and puts the caret there. Every other command ends it and does
+    what it does (decision).
+  - If the box is open and the focus is in the text, the box becomes the small form and is closed at the end. While the
+    focus is in the box, the keys do nothing. They work in the Output window too.
+  - The mouse pointer over the text changes while it runs: a pair of binoculars with a small green arrow, which points down
+    for forwards and up for backwards. What Rustide shows is open question 8.
+  - When somebody else edits the text meanwhile, or it is loaded again, the search goes on in the new text
+    (QUICKFIND-018; decision). Of several carets the main one stays (decision).
+  - The text joins the earlier ones at the end (decision).
   - The commands are `edit.incremental-search` and `edit.reverse-incremental-search`, for the user only. The state
-    `quick-find.incremental-search` is `{ path, text, isBackwards, isFound }`, or null.
+    `quick-find.incremental-search` is `{ path, text, isBackwards, isFound }`, or null (decision).
 - **QUICKFIND-038** (stage 3) — **Current block** is a place that limits the search to the block around the caret.
   - **In the list** it is the first row, before "Selection" and "Current document" (observed, 2026-12-20).
   - **Which block** (observed, 2026-12-20): the innermost declaration around the caret, also without a body: a method,
@@ -355,11 +397,11 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     - In the state `place` is `current-block`, with `searchedRange`; the entry in `places` has the whole label. Agents
       cannot choose it.
 
-- **QUICKFIND-039** (stage 3) — **The box has the zoom of the editor** (operator, 2026-12-20; a capture at about 90% agrees): its
+- **QUICKFIND-039** (stage 3) — **The box has the zoom of the editor** (operator and observed at 50%, 100% and 200%, 2026-12-20): its
   size, its letters, its icons and its lists grow and shrink with the zoom of the text that it lies over, also while it is
   open. The width of the setting `find.box-width` is that at 100%, and dragging the grip gives the width at 100% too, so
-  that each editor shows it by its own zoom. It still never leaves the editor (QUICKFIND-054). Tooltips and the menu of
-  Find Next keep their size, as everywhere (decision).
+  that each editor shows it by its own zoom. It still never leaves the editor (QUICKFIND-054). Tooltips of the
+  box and the menu of Find Next have the zoom too (observed, 2026-12-20).
 
 ### Settings and automation
 
@@ -422,6 +464,8 @@ Sizes are screen pixels at 100%, measured on captures. Places inside the box cou
 | Searched block at 100% zoom | lines 17 px apart, each with 14 px of plain fill; between two lines 3 px, #47535D, #83858B, #47535D; right end 8 px behind the text, one letter's width; an empty line 10 px wide with its borders | pixel rows and columns, own capture of the product |
 | Searched block: left end | first line directly at the first letter; the others 3 px left of the first structure line, where column 1 begins | pixel rows |
 | Box on that capture | 252 px wide with its borders, inside 52 px high, search text 175 px wide, line of the focus 3 px: 90% of the sizes above, so the box probably follows the zoom of the editor (inferred) | pixel runs |
+| Box during incremental search | 280 px wide with its borders; inside 35 px high, below it a border of 1 px, no accent line; search text as always | pixel runs |
+| Box at 50% and 200% zoom | 140 and 560 px wide; inside 29 and 116 px high, the line of the focus 2 and 8 px | pixel runs |
 | Tooltip of the search text | 77 × 26 px with "Search term", directly below the search text, from its left edge | pixel runs |
 | List of places | 162 × 74 px with four entries, rows 18 px, border 1 px | pixel runs |
 
@@ -447,6 +491,7 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 | Mark behind a match; its edge | #653306, which is #773800 at 80% over the editor's background; #4C2604 inside and #161616 outside | pixel runs |
 | Letters of a match | as without the mark: a keyword has #569CD6 in both | fully covered pixels |
 | Mark in the scroll bar | #773800 | pixel runs |
+| In the Output window: mark behind a match; selected match; mark in the scroll bar | #9E7225; #79857B; #773800 | pixel runs |
 | Selected match after F3, with the focus still in the box: fill; edge | #4F5F73; #314860 at the top, #354455 at the left. The product's highlight of equal words is mixed in (note below) | pixel runs |
 | The other match then | #453C35, which is #773800 at 25% over #343D47, the highlight of equal words | pixel runs, the share calculated |
 | Letters of the selected match; its mark in the scroll bar | #569CD6 and #773800, both as without the selection | fully covered pixels, pixel runs |
@@ -455,7 +500,7 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 | In the searched block: mark of a match that is not mixed with the highlight of equal words | #633308, which is #773800 at 80% over #12202A | pixel runs |
 | In the searched block: structure lines; selected match; other match | #656768 (outside #676767); #4F5C6B; #453B33, close to the values after F3 above; their edges cover the borders of the block | pixel runs |
 | In the searched block: line of the caret | with the focus in the box and a selected match: bright line number, no frame to be seen; with the focus in the editor: the frame right of the area is #464646 as always | pixel runs |
-| Nothing found: search text | as always: fill #1F1F1F, no border, letters #FFFFFF on #006CBE while selected; no message, icon or number in the box | pixel runs |
+| Nothing found or a wrong expression: border of the search text | 1 px, #FF99A4, all around, 197 × 24 px with it; fill and letters as always; only with the current document, block, selection or window as the place | pixel runs |
 | Tooltip: fill, border, letters | #F1F2F7, #767676, #575757, as every tooltip (THEMEDARK-105) | pixel runs, most common letter pixel |
 | In the editor while the focus is in the box: frame of the current line; mark of the caret in the scroll bar | #464646, 2 px; #DCDCDC, both still there | pixel runs |
 
@@ -482,8 +527,8 @@ the mark beside it is weaker than the 80% measured before F3.
    its lists (QUICKFIND-050 to QUICKFIND-052), the marks, the selected match and the look when nothing is found
    ("Measurements"). After F3 the first match after the caret is selected, the caret's line is that of the match, and
    the focus stays in the box, whose text is selected as a whole. After a text that is not found the selection in the editor
-   stays as it was. Still open, with the defaults of this spec: what the status bar says then, and the tooltips of the
-   buttons. Only that of the search text was seen, "Search term".
+   stays as it was. The tooltips are QUICKFIND-057. The product's status bar says that the text was not found, that the
+   end of the document was passed, that there are no more matches, and how many were replaced (observed, 2026-12-20).
 2. Answered (operator, 2026-12-19): Esc leaves the caret where it was (QUICKFIND-004). That it stays at the match after
    Find Next is inferred.
 3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to
@@ -498,3 +543,5 @@ the mark beside it is weaker than the 80% measured before F3.
 7. Answered (decision, 2026-12-20): the product also opens a dialog when nothing is found, when every match was visited and
    after Replace All, and closes the list of places and the box with one Esc (observed). In Rustide the status bar says the
    first (QUESTION-002), and each Esc does one thing (QUICKFIND-004).
+8. What does the mouse pointer look like during incremental search (QUICKFIND-037)? The product has a drawing of its own.
+   Default: it stays as it is over text, since the small box already shows that a search runs.

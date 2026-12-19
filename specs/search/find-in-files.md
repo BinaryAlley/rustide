@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
 Observer: agent session, 2026-12-19, on a small solution of our own; a second one on the same day from seven
-operator-provided captures of the window and its results (not kept in the repository)
+operator-provided captures of the window and its results (not kept in the repository); a third one, 2026-12-20, in the
+product with our own sample files
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/find-in-files (page dated 2026-10-08: scopes, file types,
 results as they are found, kept results, cancelling); operator-provided captures of the options pages
 ([../options/pages/environment.md](../options/pages/environment.md))
@@ -55,9 +56,9 @@ Examples use the solution `Shop`.
   Find All, the default button; on the second page Find Next is the default button and Replace Next and Replace All
   stand in the last row (observed). All are disabled while the search text is empty (observed).
 - **FINDFILES-005** (stage 1) — **Opening.** The search text is the selected text or the word at the caret, if there is
-  one, or else the last text, and it is selected, so that typing replaces it (inferred; observed: the last text,
-  selected). The focus is in the box (observed).
-- **FINDFILES-006** (stage 1) — **Enter** does what the default button does (inferred). **Esc** closes an open list
+  one, or else the last text, and it is selected, so that typing replaces it. The focus is in the box (observed,
+  2026-12-20).
+- **FINDFILES-006** (stage 1) — **Enter** does what the default button does (observed, 2026-12-20). **Esc** closes an open list
   first and the window the next time (decision; in the product Esc with an open list closed the window, observed). Find
   All closes the window too, unless it is docked (observed for the floating one).
 - **FINDFILES-007** (stage 1) — All choices and the earlier texts are kept for the next time, also over a restart
@@ -73,6 +74,11 @@ Examples use the solution `Shop`.
   - Current document.
 
   With "..." the user chooses folders, also outside the solution; several are separated by ";" (public documentation).
+  Under the box stand only the check boxes that fit the choice, and what follows moves up or down (observed, 2026-12-20):
+  Include external items and Include miscellaneous files for Entire solution, the first one alone for Current project,
+  **Include subfolders**, on by default, for Current directory and for folders, and none for All open documents. For
+  **Current document** there are three round buttons instead, of which one is chosen: "Entire document", at first,
+  "Current selection" and "Current block (...)" with the label of QUICKFIND-038; File types is not there then.
 - **FINDFILES-011** (stage 1) — **Open documents are searched as they are in the editor**, with unsaved changes; others
   as they are on disk (inferred).
 - **FINDFILES-012** (stage 1) — **Left out**: folders that are hidden or belong to the system (public documentation),
@@ -98,7 +104,7 @@ Examples use the solution `Shop`.
   it does not support (decision).
 - **FINDFILES-016** (stage 2) — While regular expressions are on, a button "(a)+" at the right of each box opens a list
   of useful expressions, each with a short explanation in our own words; choosing one inserts it at the caret (observed
-  for the list; the inserting is inferred).
+  for the list and for text that replaces the selection, 2026-12-20).
 - **FINDFILES-017** (stage 1) — **An expression that is not valid** gets the look of a wrong field, and a line under the
   box says what is wrong; the buttons are disabled (decision; the product shows a message box after Find All, observed).
 
@@ -119,7 +125,8 @@ Examples use the solution `Shop`.
   the files (public documentation). Typing and all other windows stay usable (AGENTS.md rules 24 and 46).
 - **FINDFILES-021** (stage 1) — **Stop** is a red cross in the results window, enabled only during a search, with
   Alt+F3, S (observed); Ctrl+Break does the same (public documentation). What was found so far stays, and the last line
-  says that the search was stopped (decision). While a build runs too, Ctrl+Break stops the search if the focus is in
+  says that the search was stopped (decision; the product puts one word for it before the numbers, observed, 2026-12-20).
+  While a build runs too, Ctrl+Break stops the search if the focus is in
   the results or in the window "Find and Replace", and the build otherwise (decision, 2026-12-19).
 - **FINDFILES-022** (stage 1) — A new search stops the one that writes into the same window (inferred).
 - **FINDFILES-023** (stage 1) — **Find Next and Find Previous** go to the next match in the files that are searched, one
@@ -133,9 +140,16 @@ Examples use the solution `Shop`.
 - **FINDFILES-031** (stage 1) — From top to bottom (observed): a toolbar; a line that repeats the search with its
   options; the list; and a last line with the numbers, such as "Matching lines: 6  Matching files: 2  Total files
   searched: 9", after a replacement also the number of replacements. A search without matches has an empty list, zeros for
-  the first two numbers, and no message (observed). After Find All the list has the focus (observed). The line that repeats the search is, for example, `Find all "Total", Match case, Entire
-  solution`, with the options that are on. While a search runs, the last line begins with "Searching..." and its numbers
-  grow; nothing else in the window looks different. Numbers have no separators (decision, 2026-12-19).
+  the first two numbers, and no message (observed). After Find All the list has the focus (observed). The line that
+  repeats the search is, for example, `Find all "Total", Match case, Entire solution`, with the options that are on; for
+  folders it says "Subfolders" if they are included, and the folders in quotes (observed). Numbers have no separators
+  (decision, 2026-12-19).
+
+  **While a search runs** (observed, 2026-12-20) a thin line between the line that repeats the search and the headings has
+  a part in the accent color that moves from left to right again and again, and the last line is empty, as how long it
+  takes is not known. The numbers come at the end. Results show as they are found. In the product they stand in one flat
+  list until the end and are grouped then; Rustide groups them from the start, so that none moves (FINDFILES-041,
+  decision). While results are appended, the last line keeps the numbers of the search before.
 - **FINDFILES-032** (stage 1, or the stage in the table) — **Toolbar** (observed, names are the tooltips). "|" marks a
   separator after the row:
 
@@ -153,7 +167,9 @@ Examples use the solution `Shop`.
   | List View \| | list, with its name | | 2 |
   | Modify Find | pencil, with its name | | 1 |
 
-  At the right end is a search box for the results, "Search Find Results" (observed), stage 2.
+  At the right end is a search box for the results, "Search Find Results" (observed), stage 2. Refresh and Modify Find
+  are always there (decision, 2026-12-20; the product leaves them out after Find All of Quick Find and after appending,
+  observed, but both are useful there too).
 - **FINDFILES-033** (stage 1) — **The list** has the columns Code, File, Line and Col (observed). By default it is
   grouped by path and file: first the folder all matches share, then the folders below it, then the files, each in bold
   with its number of matching lines (observed). A row shows the matching line without the spaces at its beginning; all
@@ -161,7 +177,8 @@ Examples use the solution `Shop`.
   (observed).
 - **FINDFILES-034** (stage 1) — **Going to a match**: a click on a row, or moving the selection with the keyboard, shows
   the file with the caret at the match and leaves the focus in the list; a double click or Enter also moves the focus
-  into the document (observed for the clicks). Files open in the preview tab (inferred). A results window that is not
+  into the document (observed for the clicks). Files open in the preview tab, and a double click or Enter makes it an ordinary one
+  (observed, 2026-12-20). A results window that is not
   pinned slides in again then, since it has lost the focus; after a single click it stays out (operator, 2026-12-19, for
   the double click).
   **Copy** writes one line for each selected row, in the form of FINDFILES-036, and is disabled while no row with a
@@ -171,7 +188,10 @@ Examples use the solution `Shop`.
   again at the other end (observed for F8). They belong to the list that was used last: results, Error List or Output
   (inferred).
 - **FINDFILES-036** (stage 2) — **List View** shows the same as plain text in the Output window's font, one line each,
-  as `C:\Projects\Shop\Cart.cs(16):public int Total()`; Group by is disabled then (observed).
+  as `C:\Projects\Shop\Cart.cs(16):public int Total()`; Group by is disabled then (observed). The line that repeats the
+  search is the first line of that text. It scrolls to the side with a scroll bar, so no line is cut off, and the chosen
+  row has the fill of a selection behind its text only. A click, the arrow keys and Enter do the same as in the list
+  (FINDFILES-034; observed, 2026-12-20).
 - **FINDFILES-037** (stage 2) — **Keep Results** makes the next search open a window of its own; up to five are kept
   (public documentation). With **Append Results** the matches are added to the chosen window (observed for the control).
 - **FINDFILES-038** (stage 1) — **Refresh** runs the same search again; **Modify Find** opens the window with the
@@ -179,7 +199,9 @@ Examples use the solution `Shop`.
 - **FINDFILES-039** (stage 1) — **After an edit** in an open document the rows of that document keep pointing at their
   line (inferred). The list is not searched again by itself.
 - **FINDFILES-040** (stage 2) — **Context menu** of the list (observed): Show Columns ▸, Grouping ▸, Lock column widths;
-  Copy (Ctrl+C); Go To Previous Location (Shift+F8), Go To Next Location (F8). Ctrl+C copies the selected rows.
+  Copy (Ctrl+C); Go To Previous Location (Shift+F8), Go To Next Location (F8). Ctrl+C copies the selected rows. In List
+  View the first two are not there, and Copy is not there while no row is selected. The headings have the same menu
+  (observed, 2026-12-20).
 
 - **FINDFILES-041** (stage 1) — **Results in detail** (decision, 2026-12-19):
   - A result is one line of a file, however many matches it has; a match over several lines belongs to the first. An empty
@@ -208,8 +230,8 @@ All of this is decision, 2026-12-19, except where marked.
     FINDFILES-019. The line that repeats the search names them at its end when they are not the default, and an empty box
     as "All files".
   - For Current project the searched folder is the project's own, and for the other places of a solution the solution's.
-- **FINDFILES-071** (stage 2) — **Include miscellaneous files** counts for Entire solution only and is disabled for other
-  places. Include external items stays not implemented until C++ comes.
+- **FINDFILES-071** (stage 2) — **Include miscellaneous files** counts for Entire solution only and is not there for other
+  places (observed, 2026-12-20). Include external items stays not implemented until C++ comes.
 - **FINDFILES-072** (stage 2) — **Filters and grouping** change only what is shown; the last line keeps the numbers of the
   search. Group rows count what is shown, and F8 and Copy go by it. Changed documents are the open ones with unsaved
   changes, and the rows follow when that or the active document changes. The search box looks in the code and the path
@@ -224,12 +246,17 @@ All of this is decision, 2026-12-19, except where marked.
 - **FINDFILES-073** (stage 2) — **Keeping and appending.** Keep Results belongs to one window; up to five are kept and the
   next search uses another one, in which the button is disabled while there are five. What is kept is never overwritten,
   and closing its window gives it up. The commands act on the results window that was used last. Append Results is
-  disabled without a results window; new results come behind those that are there, a line that is there already is not
-  listed twice, and Refresh runs all searches of that window again.
+  disabled without a results window; its list then reads "New Window" (observed, 2026-12-20). New results come behind those
+  that are there, a line that is there already is not listed twice, and Refresh runs all searches of that window again
+  (decision, kept on 2026-12-20: the product sorts them in, lists such a line twice, and has no Refresh then).
   - Refresh in a kept window renews that window. Replace All uses another window too when the results are kept. A kept
     window can always be given up, also while there are five.
   - After appending, the title and the line that repeats the search are those of the latest one, the filters stay, and the
-    last line counts what is listed, without duplicates. Append Results is off again after a restart.
+    last line counts what is listed, without duplicates (decision; in the product the first search stays named, observed,
+    2026-12-20). Results can be appended to a window whose results are kept. Append Results stays on for the next search
+    (observed) and is off again after a restart (decision).
+  - The list below Append Results has one row for each results window, with the text that was searched for; the one used
+    last is chosen (observed, 2026-12-20).
   - Kept windows keep their results when the window layout is reset. Closing a window gives its results up, also when they
     were not kept; when the navigation history shows it again, it is empty.
   - **The buttons of each window show what that window can do**, also while another one was used last, and one click on them
@@ -243,20 +270,25 @@ All of this is decision, 2026-12-19, except where marked.
     `toolbar` is that of `find-in-files.results-window` for each window, since a person sees all of them at once (AGENTS.md
     rule 61). The other states of the results show the window that was used last.
 - **FINDFILES-074** (stage 2) — **List View** shows the lines that Copy writes, and everything else works as in the list. It is
-  kept over a restart. **Context menu**: Show Columns has the four columns with check marks, of which Code cannot be
-  hidden; with Lock column widths they cannot be dragged; both are kept. A right click selects the row under the pointer
-  without going there.
+  kept over a restart. **Context menu** (observed, 2026-12-20, where nothing else is said): Show Columns has the columns
+  Code, File, Line, Column, Path and Extension with check marks; the first four are on at first, and each can be hidden,
+  Code too. Path has the whole path of the file and stands behind Col. Grouping has Path, File and Extension with check
+  marks. With Lock column widths they cannot be dragged; all of this is kept (decision). A right click selects the row
+  under the pointer without going there.
   - List View is one setting for all results windows and has no headings. Its rows in the state have the whole line as
-    `text`. While it is on, Show Columns and Lock column widths are disabled, and a grouping that is chosen then shows
+    `text`. While it is on, Show Columns is not in the menu, and a grouping that is chosen then shows
     afterwards.
-  - The commands are `find-in-files.toggle-column` with `column` (`file`, `line` or `column`) and
+  - The commands are `find-in-files.toggle-column` with `column` (`code`, `file`, `line`, `column`, `path` or `extension`) and
     `find-in-files.lock-column-widths`. Widths that were dragged are kept over a restart too. A right click on one of
     several selected rows keeps them all selected, as in the Error List. The line between two headings reacts 2 px beside
-    it too. Dragging it changes only the two columns beside it, and none gets narrower than 24 px (decision).
+    it too. Dragging it changes only the column at its left; those at its right keep their widths and move along, and room may
+    stay free behind the last one. File gets no narrower than 100 px and Line no narrower than its 35 px (observed,
+    2026-12-20).
   - The right click selects through `find-in-files.go-to-result` with `onlySelect`, which opens nothing (decision).
-  - A line that is too long for List View is cut off at the right edge and whole in the tooltip (decision).
+  - A line that is too long for List View is reached by scrolling to the side (FINDFILES-036).
 - **FINDFILES-075** (stage 2) — **The list of expressions** (FINDFILES-016), shown while regular expressions are on. A click
-  puts the text at the caret or in place of the selection:
+  puts the text at the caret or in place of the selection (the product puts it at the end when nothing is selected, and
+  its button keeps the focus, observed, 2026-12-20; the caret is our decision):
 
   | Text | What it finds |
   |---|---|
@@ -279,13 +311,21 @@ All of this is decision, 2026-12-19, except where marked.
 
   The list at the new text has `$1`, `${name}`, `$0` for the whole match, `$$` for a dollar sign, `\n` and `\t`.
 
+  The product's list (observed, 2026-12-20) opens at the right of its button, with the text at the left and the explanation
+  at the right of each row. Thin lines divide it into five parts: single characters and sets, repeating, places in a word
+  and a line, groups and references to them, and three ready ones for a text in quotes, a hexadecimal number and a number
+  with or without decimals; the last row opens a help page. At the new text it has five rows and the help page. Our rows
+  are chosen by ourselves (decision).
+
   Each row also says in words what its text does. Afterwards the caret is behind the text that was put in, in the box, and
   one Undo takes it back. In the state the two buttons are the controls `textExpressions` and `newTextExpressions`,
   `openList` uses the same names, and `expressions` has the rows of the open list as `{ text, explanation }`, or null.
 - **FINDFILES-081** (stage 2) — **Folders in the box, in detail** (decision, 2026-12-19):
   - The box takes whole paths, separated by ";"; spaces around them and empty pieces do not count. A path with a ";" in it
     stands in double quotes. Relative paths, and folders mixed with a place such as "Entire solution", are refused at
-    once. A folder that is missing, or is a file, refuses the whole search and is named.
+    once. A folder that is missing, or is a file, refuses the whole search and is named. The product refuses neither
+    (observed, 2026-12-20): a missing folder finds nothing in zero files, beside another one it is left out, both without
+    a word, and a relative path counts from a folder that the user does not see. Rustide says it (AGENTS.md rule 30).
   - A folder that was named is searched even if the file types of another one would leave it out, as in `A;A\bin`. Each file
     is searched once. Two names for one folder, through a link, count as two.
   - The dialog chooses one folder at a time. The first one takes the place of a place, the others are added; one that is
@@ -293,10 +333,14 @@ All of this is decision, 2026-12-19, except where marked.
   - The folders that were searched last stand after the five places, the latest first, at most 20, under the setting
     `find-in-files.earlier-folders`. Those that an agent names do not join them.
   - An agent that names a folder it may not search gets the same answer whether that folder exists or not.
-- **FINDFILES-082** (stage 2) — **Typing into Look in** (decision, 2026-12-20, until it is observed):
-  - Look in is a box with a text, like File types: paths can be typed, changed and deleted in it, and its list still opens
-    with its arrow and with Alt+Down. When it shows a place, the text is the label of that place, and a click or Tab into
-    the box selects it as a whole.
+- **FINDFILES-082** (stage 2) — **Typing into Look in** (the first three points observed, 2026-12-20; the rest decision):
+  - Look in is a box with a text: paths can be typed, changed and deleted in it. When it shows a place, the text is the
+    label of that place. A click into the box selects the text as a whole and opens the list at once.
+  - While one types, the first row of the list that begins with the typed text completes it: the rest is put in and
+    selected, with the capitals of that row, and the row is marked. The list stays open. It is as wide as its longest row.
+  - The earlier folders stand in it as they were searched, several in one row with ";". A text that is no place is taken as
+    folders, and Include subfolders shows at once. While the box is empty, all buttons that search are disabled and Enter
+    does nothing.
   - The label of a place, in any case and without the path behind "Current directory", stands for that place. Everything
     else is taken as folders.
   - A text that is neither has the look and the line of FINDFILES-017, and the buttons are disabled. Whether a folder exists
@@ -305,14 +349,16 @@ All of this is decision, 2026-12-19, except where marked.
     `lookIn` with the name of the place or the paths, and gets `lookInText` with the text in the box.
 - **FINDFILES-083** (stage 2) — **A search that was refused before it began** says "Nothing was searched." behind the numbers,
   not that it was stopped; the status bar has the reason (decision, 2026-12-20).
-- **FINDFILES-084** (stage 2) — **An open list keeps Tab.** In every list that opens from a box or a button of the windows of Find
-  in Files and Quick Find, Tab and Shift+Tab do nothing while it is open, so the focus cannot leave it (decision,
-  2026-12-20).
+- **FINDFILES-084** (stage 2) — **Tab in an open list.** In the list of a box of the window Find and Replace, Tab takes the
+  present row, closes the list and goes to the next control (observed for Look in, 2026-12-20). Shift+Tab does the same
+  backwards (inferred). In a menu, in the list of expressions and in the lists of Quick Find both do nothing while it is
+  open (decision, 2026-12-20).
 - **FINDFILES-085** (stage 2) — **When the operating system's dialog cannot be opened**, for example because a Linux desktop has
   none for programs, the status bar says so and why. That holds for the dialog of "..." and for those of File > Open
   alike; nothing else changes (decision, 2026-12-20; AGENTS.md rule 30).
 - **FINDFILES-076** (stage 2) — **Folders.** "..." opens the operating system's dialog for folders and adds the chosen one to
-  those in the box, separated by ";"; it is for the user only. Each is searched with everything below it. One that is
+  those in the box, separated by ";"; the box shows them at once (observed, 2026-12-20). It is for the user only. Each is searched with
+  everything below it, unless Include subfolders is off (FINDFILES-010). One that is
   named twice or lies in another is searched once, and one that does not exist is refused by name. Agents may name only
   folders that they were given. The folders used last are in the list of Look in.
 - **FINDFILES-077** (stage 2) — **Messages and focus.** The settings of Quick Find for messages and for filling the search
@@ -334,6 +380,11 @@ All of this is decision, 2026-12-19, except where marked.
   it is, and a box that is reached with Tab has its text selected. Arrow
   down in the search text, the new text, Look in and File types opens the list, as QUICKFIND-056 says. The control with
   the focus has the outline of THEMEDARK-245. A tab character is looked for with `\t` in a regular expression.
+- **FINDFILES-086** (stage 2) — **Filters of the columns** (observed for File, 2026-12-20; for the others inferred). A heading
+  under the pointer is lighter and has a small icon of a filter at its right end. A click on it opens a list: "Clear
+  Filter", disabled while there is none, a line, "(Select All)", and each value of that column with a check box and, in
+  parentheses, its number of results; for File the values are the whole paths. What is not checked is not shown. These
+  filters count among those of FINDFILES-072.
 - **FINDFILES-080** (stage 2) — **Modify Find after a replacement** opens the page for replacing, with the new text and the
   choices of that replacement.
 
@@ -433,6 +484,8 @@ Sizes are screen pixels at 100%, measured on captures.
 | Results: text of a row | begins 141 px from the window's left edge, whatever the level of its file | text extent |
 | Results: rows | 19 px; group rows 20 px, 10 px further in for each level | row pitch |
 | Results: columns | File 150, Line 35, Col 35 px; Code takes the rest | capture |
+| Results: column Path, when it is switched on | 200 px | capture |
+| Results: line while a search runs | 2 px, directly above the headings, over the whole width; its moving part 217 px of 1,452 px, so about 15% | pixel runs |
 | Fill of a match in the list | #006CBE, text #FAFAFA | most common pixels |
 
 Colors of the window, in the Dark theme, with letters and glyphs as the brightest sample:
@@ -454,6 +507,7 @@ Colors of the window, in the Dark theme, with letters and glyphs as the brightes
 | Results: selected row while the window is active | 19 px high, fill #3D3D3D over the whole width, no border; its text #FAFAFA; the fill of a match in it stays #006CBE | pixel runs, brightest sample |
 | Results: list without a row while the window is active | a dashed outline around headings and list, 1 px, #0F0F0F, 2 px on and 1 px off; not seen around a list with rows | pixel runs |
 | In the document after a double click on a row | no selection and no mark of a match; the whole name that holds the match has the product's highlight of a declaration, fill #406F11, border #7D9369 | pixel runs, search for the known fills |
+| Results: line while a search runs; its moving part | #707070; #7160E8 | pixel runs |
 | Results: disabled Stop and Clear All Filters | #363636; #4E4E4E | brightest sample |
 
 ## Edge cases
@@ -477,7 +531,6 @@ Colors of the window, in the Dark theme, with letters and glyphs as the brightes
 
 1. For the operator: may an agent replace text in files that are not open without a permission? *Answered (operator, 2026-12-19):*
    it needs the permission Change Closed Files (FINDFILES-063).
-2. What does the results window look like while a long search runs? Our sample was searched too quickly. Default:
-   FINDFILES-031.
-3. What fills the search text when text is selected in the editor, or only the caret stands in a word? Default:
-   FINDFILES-005.
+2. What does the results window look like while a long search runs? *Answered (observed, 2026-12-20):* FINDFILES-031.
+3. What fills the search text when text is selected in the editor, or only the caret stands in a word? *Answered (observed,
+   2026-12-20):* that text or that word, FINDFILES-005.

@@ -632,8 +632,8 @@ are there.
   of its own (decision). The product showed #4F5F73 with the focus in the box, but that is a mixture with its highlight
   of equal words ("Measurements" in the spec of the box). Letters as without the selection; mark in the scroll bar as
   THEMEDARK-325, with the caret's mark (THEMEDARK-061) on top (observed).
-- **THEMEDARK-327** — Nothing found: the search text looks as always, THEMEDARK-322 (observed). "No matches" has the color of
-  the number, #D6D6D6 (decision).
+- **THEMEDARK-327** — Nothing found, and a wrong expression: the search text has a border of 1 px, #FF99A4, fill and letters
+  as THEMEDARK-322 (observed, 2026-12-20; when: QUICKFIND-013). "No matches" has the color of the number, #D6D6D6 (decision).
 - **THEMEDARK-328** — Area that a search is limited to (QUICKFIND-034, QUICKFIND-038): fill #0F202D at 80%, which is
   #12202A over the editor's background, so that the frame of the current line shows through; border #81858D, 1 px
   (observed for a block, inferred for a selection). Letters keep their colors; structure lines, marks (THEMEDARK-324) and
