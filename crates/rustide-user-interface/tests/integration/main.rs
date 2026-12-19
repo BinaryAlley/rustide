@@ -2,6 +2,7 @@
 
 mod asked_questions;
 mod chosen_settings;
+mod closed_files;
 mod dock_area;
 mod docking;
 mod document_commands;

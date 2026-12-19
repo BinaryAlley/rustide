@@ -3,11 +3,12 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{App, Entity, PathPromptOptions, SharedString};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT, NEW_PROJECT_LIST,
-    NavigationService, OPEN_FILE, OPEN_SOLUTIONS, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem, TopLevelMenu,
+    CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
+    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem,
+    TopLevelMenu,
     agent_permissions::add_agent_permissions,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
@@ -108,7 +109,10 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_edit_menu_commands(app)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
-        open_or_prompt(&open_solution, arguments, handler_app);
+        if let Some(path) = arguments.get("path") {
+            return open_solution_at(&open_solution, PathBuf::from(path), handler_app);
+        }
+        prompt_and_open(&open_solution, handler_app);
         Ok(())
     });
     let close_solution = solution.clone();
@@ -143,14 +147,23 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     Ok(())
 }
 
-/// Opens the solution that `arguments` name, or else asks for one with the platform's open dialog and opens the one chosen.
-fn open_or_prompt(solution: &Entity<SolutionService>, arguments: &CommandArguments, app: &mut App) {
-    if let Some(path) = arguments.get("path") {
-        solution.update(app, |service, context| service.open(PathBuf::from(path), context));
-        return;
-    }
+/// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). [`SolutionService::open`] also follows links,
+/// and says in the status bar when one leads to a closed folder.
+///
+/// # Errors
+///
+/// Returns why an agent may not open it.
+fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
+    FileAccess::now(app).check(&path, None)?;
+    solution.update(app, |service, context| service.open(path, context));
+    Ok(())
+}
+
+/// Asks for a solution with the platform's open dialog and opens the one chosen, for whoever wanted the dialog.
+fn prompt_and_open(solution: &Entity<SolutionService>, app: &mut App) {
     let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
     let chosen_solution = solution.clone();
+    let origin = CommandDispatcher::origin(app);
     app.spawn(async move |task_app| {
         let path = match receiver.await {
             Ok(Ok(Some(mut paths))) => paths.pop(),
@@ -161,7 +174,12 @@ fn open_or_prompt(solution: &Entity<SolutionService>, arguments: &CommandArgumen
             }
         };
         if let Some(path) = path {
-            chosen_solution.update(task_app, |service, context| service.open(path, context));
+            task_app.update(|open_app| {
+                let opened = CommandDispatcher::run_for(open_app, origin, |origin_app| open_solution_at(&chosen_solution, path, origin_app));
+                if let Err(message) = opened {
+                    StatusMessage::set(open_app, message);
+                }
+            });
         }
     })
     .detach();

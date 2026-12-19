@@ -19,10 +19,13 @@ use rustide_editor::{
     RegionIndex, Selection, SelectionMode, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
+use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
-use rustide_user_interface::{ActiveTheme, CaretBlink, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, UndoDirection, to_color};
-use rustide_workspace::{TextFile, TextFileError};
+use rustide_user_interface::{
+    ActiveTheme, CaretBlink, FileAccess, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle, UndoDirection, to_color,
+};
+use rustide_workspace::TextFile;
 use serde_json::{Value, json};
 
 use crate::{
@@ -92,6 +95,10 @@ pub struct EditorView {
     semantics: Option<DocumentSemantics>,
     /// Loads the file.
     load_task: Option<Task<()>>,
+    /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
+    destination: Option<PathDestination>,
+    /// Whether the file was not read because it is closed to the agent that opened it.
+    is_refused: bool,
     /// The open zoom list and the subscription to its events.
     pub(crate) zoom_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The caret's blinking.
@@ -223,6 +230,8 @@ impl EditorView {
                 language_service,
                 semantics: None,
                 load_task: None,
+                destination: None,
+                is_refused: false,
                 zoom_menu: None,
                 caret_blink: CaretBlink::default(),
                 zoom_field: (field, subscription),
@@ -266,20 +275,49 @@ impl EditorView {
         }
     }
 
-    /// Starts reading the file on a background thread.
+    /// Returns the model to change its text, unless the document is closed to whoever wants that (GITBASE-098, MCPOPTIONS-054). All changes of the text go
+    /// through here. For a person this costs a comparison.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the text cannot be changed: the document is closed to the agent on whose behalf something happens, or the file is not open.
+    pub(crate) fn model_to_change(&mut self, app: &App) -> Result<&mut EditorModel, String> {
+        self.check_access(app)?;
+        self.model_mut()
+    }
+
+    /// Checks that the document is not closed to the one on whose behalf something happens right now.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it is.
+    pub(crate) fn check_access(&self, app: &App) -> Result<(), String> {
+        FileAccess::now(app).check(&self.path, self.destination.as_ref())
+    }
+
+    /// Starts reading the file on a background thread, where it turns out first whether an agent that opens it may see it.
     fn load(&mut self, context: &mut Context<'_, Self>) {
         let path = self.path.clone();
-        let read = context.background_spawn(async move { TextFile::read(&path) });
+        let access = FileAccess::now(context);
+        let read = context.background_spawn(async move { access.follow(&path).map(|destination| (destination, TextFile::read(&path))) });
         self.load_task = Some(context.spawn(async move |view, task_context| {
             let result = read.await;
-            if let Err(error) = view.update(task_context, |this, update_context| this.finish_load(result, update_context)) {
+            let finished = view.update(task_context, |this, update_context| {
+                this.is_refused = result.is_err();
+                let file = result.and_then(|(destination, file)| {
+                    this.destination = Some(destination);
+                    file.map_err(|error| error.to_string())
+                });
+                this.finish_load(file, update_context);
+            });
+            if let Err(error) = finished {
                 tracing::debug!(%error, "an editor closed before its file loaded");
             }
         }));
     }
 
     /// Shows the file read, or why it could not be.
-    fn finish_load(&mut self, result: Result<TextFile, TextFileError>, context: &mut Context<'_, Self>) {
+    fn finish_load(&mut self, result: Result<TextFile, String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
         self.state = match result {
             Ok(file) => {
@@ -291,7 +329,7 @@ impl EditorView {
                 model.set_opening_brace_style(self.opening_brace_style);
                 DocumentState::Ready { model: Box::new(model), encoding: file.encoding }
             }
-            Err(error) => DocumentState::Failed(error.to_string()),
+            Err(message) => DocumentState::Failed(message),
         };
         self.schedule_structure(Duration::ZERO, context);
         self.schedule_classification(context);
@@ -552,7 +590,7 @@ impl EditorView {
         let first_row = to_count(self.scroll_top.ceil());
         let anchor = self.outlining_anchor(action, arguments);
         let line_comment = self.line_comment;
-        let model = self.model_mut()?;
+        let model = if action.changes_text() { self.model_to_change(context)? } else { self.model_mut()? };
         let version = model.version();
         match action {
             EditorAction::Caret(caret) => apply_caret(model, caret, arguments, page, first_row)?,
@@ -740,9 +778,13 @@ impl EditorView {
             DocumentState::Failed(message) => return Task::ready(Err(message.clone())),
         };
         let path = self.path.clone();
-        let write = context.background_spawn(async move { TextFile::write(&path, &text, encoding) });
+        let access = FileAccess::now(context);
+        let write = context.background_spawn(async move {
+            access.check_on_disk(&path)?;
+            TextFile::write(&path, &text, encoding).map_err(|error| error.to_string())
+        });
         context.spawn(async move |view, task_context| {
-            write.await.map_err(|error| error.to_string())?;
+            write.await?;
             view.update(task_context, |this, update_context| {
                 if let Ok(saved) = this.model_mut() {
                     saved.mark_saved_at(point);
@@ -1154,6 +1196,14 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn is_loading(&self) -> bool {
         matches!(self.state, DocumentState::Loading)
+    }
+
+    fn destination(&self) -> Option<&PathDestination> {
+        self.destination.as_ref()
+    }
+
+    fn is_refused(&self) -> bool {
+        self.is_refused
     }
 
     fn caret_position(&self) -> Option<TextPosition> {

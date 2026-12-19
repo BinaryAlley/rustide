@@ -1,11 +1,15 @@
 //! The [`SolutionService`] type: the open solution, loaded in the background.
 
-use std::{iter, path::PathBuf, sync::Arc};
+use std::{
+    iter,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use gpui::{AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
 
-use crate::{ErrorListService, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
+use crate::{ErrorListService, FileAccess, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
@@ -24,6 +28,8 @@ pub struct SolutionService {
     session: Option<SolutionSession>,
     /// The latest tree snapshot of the open solution.
     tree: Option<Arc<SolutionTree>>,
+    /// Finds out whether the agent that wants to open a solution may use its file, before anything else happens; dropping it gives up opening it.
+    access_task: Option<Task<()>>,
     /// The load in progress; dropping it stops the language host.
     load: Option<SolutionLoad>,
     /// What the status bar says about how the load ended, from the load's last event until the tree covers that event.
@@ -39,7 +45,7 @@ pub struct SolutionService {
 impl SolutionService {
     /// Creates a service with no solution open, that starts the language host with `host_options`.
     pub const fn new(host_options: HostLaunchOptions) -> Self {
-        Self { host_options, session: None, tree: None, load: None, outcome: None, load_task: None, build_task: None, workspace_task: None }
+        Self { host_options, session: None, tree: None, access_task: None, load: None, outcome: None, load_task: None, build_task: None, workspace_task: None }
     }
 
     /// Returns the open solution, if any.
@@ -53,15 +59,45 @@ impl SolutionService {
         self.tree.clone()
     }
 
-    /// Returns whether the solution is still loading, which it is until the tree shows everything the load reported.
+    /// Returns whether a solution is still loading, which it is until the tree shows everything the load reported.
     pub const fn is_loading(&self) -> bool {
-        self.load.is_some()
+        self.load.is_some() || self.access_task.is_some()
     }
 
     /// Closes the open solution, if any, and starts opening the solution at `path` in the background.
+    ///
+    /// For an agent it first looks in the background whether the file is closed to agents (GITBASE-098, MCPOPTIONS-054). When it is, the solution that is open
+    /// stays, and the status bar says why.
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+        let access = FileAccess::now(context);
+        if access.is_unrestricted() {
+            self.start(path, context);
+            return;
+        }
+        StatusMessage::set(context, opening_message(&path));
+        let checked_path = path.clone();
+        let check = context.background_spawn(async move { access.check_on_disk(&checked_path) });
+        self.access_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let checked = check.await;
+            let opened = service.update(task_context, |this, update_context| {
+                this.access_task = None;
+                match checked {
+                    Ok(()) => this.start(path, update_context),
+                    Err(refusal) => StatusMessage::set(update_context, refusal),
+                }
+                update_context.notify();
+            });
+            if opened.is_err() {
+                tracing::debug!("a solution was to be opened after its service was gone");
+            }
+        }));
+        context.notify();
+    }
+
+    /// Closes the open solution, if any, and starts opening the solution at `path`, which may be used.
+    fn start(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         self.close(context);
-        StatusMessage::set(context, format!("Opening {}...", path.display()));
+        StatusMessage::set(context, opening_message(&path));
         if let Some(client) = LanguageHost::client(context) {
             let opened = client.open_workspace(&path);
             self.workspace_task = Some(context.spawn(async move |_, _| match opened.await {
@@ -92,6 +128,7 @@ impl SolutionService {
                 client.close_workspace();
             }
         }
+        self.access_task = None;
         self.load_task = None;
         self.build_task = None;
         self.load = None;
@@ -182,4 +219,9 @@ impl SolutionService {
             drop_in_background(replaced, context);
         }
     }
+}
+
+/// Returns what the status bar says while the solution at `path` is opened.
+fn opening_message(path: &Path) -> String {
+    format!("Opening {}...", path.display())
 }

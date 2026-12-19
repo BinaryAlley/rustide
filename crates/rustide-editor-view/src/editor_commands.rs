@@ -59,6 +59,16 @@ pub(crate) enum EditorAction {
     View(ViewAction),
 }
 
+impl EditorAction {
+    /// Returns whether it is there to change the text.
+    pub(crate) const fn changes_text(self) -> bool {
+        match self {
+            Self::Edit(EditAction::Copy) | Self::Caret(_) | Self::Outlining(_) | Self::View(_) => false,
+            Self::Edit(_) => true,
+        }
+    }
+}
+
 /// A command that moves the caret or changes the selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CaretAction {

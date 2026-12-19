@@ -1,0 +1,198 @@
+//! The [`PathDestination`] type.
+
+use std::{
+    ffi::OsStr,
+    fs, io,
+    path::{self, Component, Path, PathBuf, Prefix},
+};
+
+/// The name of Git's own data folder, or of the file or link that stands for it.
+const GIT_FOLDER_NAME: &str = ".git";
+
+/// How often a path is followed on from the place that a link names before nobody can say where it leads, as for links that lead to each other.
+const MOST_DETOURS: usize = 40;
+
+/// Where a path leads, and whether that is Git's own data folder: an entry named `.git`, or something in one or behind one.
+///
+/// [`PathDestination::of`] follows the path as the operating system would: each link leads on to its target, also when nothing is there yet, every entry that
+/// exists takes the name that is stored on disk, and `..` leads to the folder above the one that was reached. So `..`, a link or a different spelling of a name
+/// hides nothing. [`PathDestination::by_name`] only reads the path itself, which is all that can be done where the disk must not be asked.
+///
+/// The answer holds for the moment it is given. Whoever can change links at the same time can make the path lead elsewhere afterwards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathDestination {
+    /// The path that is reached, or `None` when nobody can say, because an entry on the way cannot be read or links lead to each other.
+    path: Option<PathBuf>,
+    /// Whether that is an entry named `.git`, or the way there goes through one.
+    is_in_git_folder: bool,
+}
+
+impl PathDestination {
+    /// Follows `path` from its root. This reads the disk, so it belongs on a background thread.
+    pub fn of(path: &Path) -> Self {
+        let mut destination = Self { path: None, is_in_git_folder: false };
+        // On Windows this does what the system does with a path before it looks at the disk: it takes away `..` together with the name before it, and dots and
+        // spaces at the end of names.
+        let Ok(mut path) = path::absolute(path) else { return destination };
+        for _ in 0..MOST_DETOURS {
+            match follow(&path) {
+                Step::Detour { next, is_git_folder } => {
+                    destination.is_in_git_folder |= is_git_folder;
+                    path = next;
+                }
+                Step::End(reached) => {
+                    destination.is_in_git_folder |= has_git_folder_name(&reached);
+                    destination.path = Some(reached);
+                    break;
+                }
+                Step::Unknown(in_doubt) => {
+                    // The names still tell when it is in Git's folder.
+                    destination.is_in_git_folder |= has_git_folder_name(&normalize_lexically(&in_doubt));
+                    break;
+                }
+            }
+        }
+        destination
+    }
+
+    /// Takes `path` as it is written, without `.` and `..`, and does not look at the disk. Links are not noticed.
+    pub fn by_name(path: &Path) -> Self {
+        let path = path::absolute(path).ok().map(|absolute| normalize_lexically(&absolute));
+        let is_in_git_folder = path.as_deref().is_some_and(has_git_folder_name);
+        Self { path, is_in_git_folder }
+    }
+
+    /// Returns the path that is reached, which holds no link and is spelled as on disk as far as it exists if the path was followed. It is `None` when nobody
+    /// can say where the path leads.
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// Returns whether this is an entry named `.git`, in any spelling that some operating system takes for it, or lies in one or behind one.
+    pub const fn is_in_git_folder(&self) -> bool {
+        self.is_in_git_folder
+    }
+
+    /// Returns whether this is `folder` or lies in it, for refusing what does: where disks usually ignore case, so does this, and both ways in which Windows
+    /// writes a drive or a share count as the same.
+    pub fn lies_in(&self, folder: &Path) -> bool {
+        let Some(path) = &self.path else { return false };
+        let mut parts = path.components().map(part_key);
+        folder.components().map(part_key).all(|part| parts.next() == Some(part))
+    }
+}
+
+/// What following a path has led to.
+#[derive(Debug)]
+enum Step {
+    /// The path goes on from another place.
+    Detour {
+        /// The path that has to be followed instead.
+        next: PathBuf,
+        /// Whether it was a link named `.git` that led there: what it leads to can have any name.
+        is_git_folder: bool,
+    },
+    /// This is where it leads.
+    End(PathBuf),
+    /// An entry on this path cannot be read.
+    Unknown(PathBuf),
+}
+
+/// Returns `path` with `.` segments removed and each `..` segment removed together with the segment before it,
+/// without looking at the disk. A `..` at the root stays at the root.
+pub fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+        }
+    }
+    normalized
+}
+
+/// Follows `path` from its root to its end, to the first link, or to the first entry that does not exist.
+fn follow(path: &Path) -> Step {
+    let mut reached = PathBuf::new();
+    let mut components = path.components();
+    while let Some(component) = components.next() {
+        let name = match component {
+            Component::Prefix(_) => {
+                reached.push(component);
+                continue;
+            }
+            Component::RootDir => {
+                reached.push(component);
+                let Ok(root) = fs::canonicalize(&reached) else { return Step::Unknown(path.to_path_buf()) };
+                reached = root;
+                continue;
+            }
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                reached.pop();
+                continue;
+            }
+            Component::Normal(name) => name,
+        };
+        let entry = reached.join(name);
+        let unreadable = || Step::Unknown(entry.join(components.as_path()));
+        match fs::symlink_metadata(&entry) {
+            Ok(metadata) if metadata.is_symlink() => {
+                let Ok(target) = fs::read_link(&entry) else { return unreadable() };
+                return Step::Detour { next: reached.join(target).join(components.as_path()), is_git_folder: is_git_folder_name(name) };
+            }
+            Ok(_) => {
+                let Ok(stored) = fs::canonicalize(&entry) else { return unreadable() };
+                reached = stored;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let rest = normalize_lexically(&entry.join(components.as_path()));
+                // Nothing below a missing entry can be a link, but `..` may lead out of it again.
+                return if rest.starts_with(&entry) { Step::End(rest) } else { Step::Detour { next: rest, is_git_folder: false } };
+            }
+            // Such as `.git/config` on Linux and macOS when `.git` is a file.
+            Err(_) => return unreadable(),
+        }
+    }
+    Step::End(reached)
+}
+
+/// Returns whether one of the names in `path` is taken for `.git`.
+fn has_git_folder_name(path: &Path) -> bool {
+    path.components().any(|component| matches!(component, Component::Normal(name) if is_git_folder_name(name)))
+}
+
+/// Returns whether some operating system or disk takes `name` for `.git`. It is the same on every system, because a disk can come from another one: many ignore
+/// case, Windows leaves out dots and spaces at the end and reads what follows a colon as the name of a stream, and older disks of macOS leave out characters
+/// that nobody sees.
+fn is_git_folder_name(name: &OsStr) -> bool {
+    let text = name.to_string_lossy();
+    let visible: String = text.chars().filter(|character| !is_invisible(*character)).collect();
+    let before_stream = visible.split(':').next().unwrap_or_default();
+    before_stream.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(GIT_FOLDER_NAME)
+}
+
+/// Returns whether `character` only says how the text around it is shown, such as a joiner or a mark for the direction of writing.
+const fn is_invisible(character: char) -> bool {
+    matches!(character, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// Returns what two parts of paths have in common when they mean the same.
+fn part_key(component: Component<'_>) -> String {
+    let text = match component {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => format!(r"\\{}\{}", server.to_string_lossy(), share.to_string_lossy()),
+            Prefix::Verbatim(_) | Prefix::DeviceNS(_) => prefix.as_os_str().to_string_lossy().into_owned(),
+        },
+        Component::RootDir | Component::CurDir | Component::ParentDir | Component::Normal(_) => component.as_os_str().to_string_lossy().into_owned(),
+    };
+    if cfg!(any(windows, target_os = "macos")) { text.to_lowercase() } else { text }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/path_destination.rs"]
+mod tests;

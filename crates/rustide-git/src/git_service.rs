@@ -12,9 +12,12 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use rustide_commands::{Command, CommandError};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
-use rustide_user_interface::{BackgroundDrop, CommandDispatcher, DocumentWell, SolutionService, StatePart, StateRegistry, drop_in_background};
+use rustide_user_interface::{
+    BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, GIT_FOLDER_REFUSAL, SolutionService, StatePart, StateRegistry,
+    drop_in_background,
+};
 
-use crate::{GitServiceOptions, RepositoryReader, git_commands::REFRESH, repository_state::RepositoryState};
+use crate::{GitServiceOptions, RepositoryReader, RepositoryReading, git_commands::REFRESH, repository_state::RepositoryState};
 
 /// How long nothing has to change before the repository is read again (GITBASE-013).
 const PAUSE: Duration = Duration::from_millis(500);
@@ -26,7 +29,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 ///
 /// It reads when a solution is opened, when it is told to, and after changes on disk, after saving a document and when Rustide's window becomes active, but
 /// never two times at once and not too often (GITBASE-013). Reading, comparing and counting happen away from the user interface thread, which only takes over
-/// the finished state.
+/// the finished state. The folders with the repository's own data are closed to AI agents as soon as they were read (GITBASE-098).
 #[derive(Debug)]
 pub struct GitService {
     /// What reads the repository.
@@ -238,11 +241,18 @@ impl GitService {
             let reading = running.result.recv().await.ok();
             // Naming the whole value here keeps what ends the read until the result is there.
             drop(running);
-            BackgroundDrop::new(known.after_read(reading), executor)
+            let data_folders = reading.as_ref().map_or_else(Vec::new, closed_folders);
+            (data_folders, BackgroundDrop::new(known.after_read(reading), executor))
         });
         self.read = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let state = read.await.take().flatten();
-            if service.update(task_context, |this, update_context| this.finish_read(state, started, update_context)).is_err() {
+            let (data_folders, mut state) = read.await;
+            let finished = service.update(task_context, |this, update_context| {
+                for data_folder in data_folders {
+                    ClosedFolders::close(update_context, data_folder);
+                }
+                this.finish_read(state.take().flatten(), started, update_context);
+            });
+            if finished.is_err() {
                 tracing::debug!("the repository was read after the Git service was gone");
             }
         }));
@@ -282,6 +292,13 @@ impl GitService {
             tracing::debug!("no folders can be followed");
         }
     }
+}
+
+/// Returns the folders that hold the data of the repository that `reading` found, closed to agents by the name Git has for them and by the one behind links
+/// (GITBASE-098). It looks at the disk.
+fn closed_folders(reading: &RepositoryReading) -> Vec<ClosedFolder> {
+    let folders = reading.snapshot().map_or(&[][..], |snapshot| &snapshot.data_folders);
+    folders.iter().map(|folder| ClosedFolder::new(folder, GIT_FOLDER_REFUSAL).follow()).collect()
 }
 
 /// Follows the folders that arrive in `wanted_folders` with `folder_watch`, or with a new watch, and tells `service` about changes that matter.

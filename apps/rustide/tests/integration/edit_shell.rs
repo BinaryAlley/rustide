@@ -1,10 +1,15 @@
 //! [`EditShell`]: the workbench with a window and files of its own, for the tests of the Edit menu and of Undo and Redo.
 
-use std::{error::Error, fs, path::PathBuf};
+use std::{
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext, Window};
 use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_git::GitServiceOptions;
 use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -46,12 +51,22 @@ impl EditShell {
     ///
     /// Returns why the workbench, the solution's file or the window could not be made.
     pub(crate) fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with_solution("<Solution />", git_that_reads_nothing())
+    }
+
+    /// Creates the workbench, whose repository is read as `git_options` say, opens a solution whose file holds `solution_text` and the main window, and waits
+    /// until both are there.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the workbench, the solution's file or the window could not be made.
+    pub(crate) fn with_solution(solution_text: &str, git_options: GitServiceOptions) -> Result<Self, Box<dyn Error>> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing()))?;
+        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_options))?;
         let folder = tempfile::tempdir()?;
         let solution = folder.path().join("Sample.slnx");
-        fs::write(&solution, "<Solution />")?;
+        fs::write(&solution, solution_text)?;
         let (signal, loaded) = async_channel::bounded::<()>(1);
         let _subscription = context.update(|app| {
             app.observe(&workbench.solution, move |service, observer_app| {
@@ -75,6 +90,11 @@ impl EditShell {
         window.update(|opened, _| opened.activate_window());
         window.run_until_parked();
         Ok(Self { context, window, folder, _workbench: workbench })
+    }
+
+    /// Returns the solution's folder, which the files are in.
+    pub(crate) fn folder(&self) -> &Path {
+        self.folder.path()
     }
 
     /// Writes `text` to the file `name`, opens it in the text editor, which then has the focus, and returns its path.

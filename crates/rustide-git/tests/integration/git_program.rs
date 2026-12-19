@@ -166,6 +166,34 @@ fn start_read_when_there_is_no_repository_should_say_so() {
     assert_eq!(readings, [Some(RepositoryReading::NoRepository), Some(RepositoryReading::NoRepository)]);
 }
 
+/// Covers GITBASE-098, "No repository without `.git`": Git itself takes these ordinary files, which an agent may write, for a repository and does what their
+/// `config` says.
+#[test]
+fn start_read_when_ordinary_files_look_like_a_repository_should_not_read_them_as_one() {
+    for is_in_a_repository in [false, true] {
+        // Arrange
+        let repository = if is_in_a_repository { TestRepository::new() } else { TestRepository::without_repository() }.expect("git works");
+        repository.write("trap/HEAD", "ref: refs/heads/main\n").expect("the folder is writable");
+        repository.write("trap/config", "[core]\n\trepositoryformatversion = 0\n\tworktree = .\n").expect("the folder is writable");
+        repository.write("trap/src/a.txt", "a").expect("the folder is writable");
+        for folder in ["trap/objects", "trap/refs"] {
+            fs::create_dir_all(repository.path(folder)).expect("the folder is writable");
+        }
+
+        for folder in ["trap", "trap/src"] {
+            // Act
+            let reading = read(&repository.program(), &repository.path(folder));
+
+            // Assert
+            assert!(reading.is_some(), "case: {folder}, in a repository: {is_in_a_repository}");
+            if let Some(RepositoryReading::Ready(snapshot)) = reading {
+                assert!(is_in_a_repository, "case: {folder}, read: {snapshot:?}");
+                assert_eq!(snapshot.top_folder, repository.folder(), "case: {folder}, only the repository around it can be found");
+            }
+        }
+    }
+}
+
 /// Covers the edge case of a solution whose folder the repository above it ignores.
 #[test]
 fn start_read_when_the_repository_above_ignores_the_folder_should_find_no_repository() {
@@ -311,4 +339,47 @@ fn start_read_when_the_read_is_dropped_should_end_it_without_a_result() {
     // Assert
     assert_eq!(result.recv_blocking().ok(), None);
     assert!(!signals.join("finished").exists(), "the read went on to its end");
+}
+
+/// Covers GITBASE-001 and GITBASE-002 next to GITBASE-098: every repository with a `.git` of its own is read, also when a file of this name leads to data in a
+/// folder above the solution, and by a Git that does not know `safe.bareRepository`.
+#[test]
+fn start_read_when_a_repository_has_an_entry_of_its_own_should_read_it_with_every_git() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("src/Program.cs", "text").expect("git works");
+    repository.git(["clone", "--quiet", ".", "../library"]).expect("git works");
+    repository.git(["submodule", "--quiet", "add", "../library", "lib"]).expect("git works");
+    repository.git(["worktree", "add", "--quiet", "-b", "other", "../linked"]).expect("git works");
+    let root = repository.root();
+    repository.git(["clone", "--quiet", "--separate-git-dir", "../data", ".", "../separate"]).expect("git works");
+    repository.git(["clone", "--quiet", "--bare", ".", "../around"]).expect("git works");
+    repository.git_in(&root.join("around"), ["worktree", "add", "--quiet", "work", "main"], b"").expect("git works");
+    repository.git(["clone", "--quiet", "--separate-git-dir", "../above-data", ".", "../above"]).expect("git works");
+    fs::rename(root.join("above"), root.join("above-data").join("work")).expect("the folder is writable");
+    fs::write(root.join("above-data").join("work").join(".git"), "gitdir: ..\n").expect("the folder is writable");
+    let tops = [
+        repository.folder(),
+        repository.path("lib"),
+        root.join("linked"),
+        root.join("separate"),
+        root.join("around").join("work"),
+        root.join("above-data").join("work"),
+    ];
+
+    for (version, program) in [("installed", repository.program()), ("older", repository.older_program().expect("the folder is writable"))] {
+        for top in &tops {
+            for folder in [top.clone(), top.join("src")] {
+                // Act
+                let reading = read(&program, &folder);
+
+                // Assert
+                let found = match &reading {
+                    Some(RepositoryReading::Ready(snapshot)) => Some(&snapshot.top_folder),
+                    _ => None,
+                };
+                assert_eq!(found, Some(top), "case: {version} Git, {}, {reading:?}", folder.display());
+            }
+        }
+    }
 }

@@ -7,6 +7,7 @@ use std::{
 };
 
 use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse, CommandDescription, ParameterType, StateDescription};
+use rustide_user_interface::GIT_FOLDER_REFUSAL;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -20,9 +21,6 @@ use crate::{
 /// The state whose value tells which solution is open, and so which folder agents may access besides the allowed
 /// folders.
 const SOLUTION_STATE_ID: &str = "workspace.solution";
-
-/// What an agent is told when a path leads to Git's data folder (GITBASE-098).
-const GIT_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot use Git's own data folder.";
 
 /// The MCP tools of a running Rustide: generated from its registered commands and states each time they are listed,
 /// and run through its automation interface (AGENTS.md rule 62).

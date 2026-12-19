@@ -1,13 +1,16 @@
 //! The [`SettingsRegistry`] type.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, Entity, Global};
 use rustide_workspace::SettingsFile;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{Setting, settings_store::SettingsStore};
+use crate::{ClosedFolder, ClosedFolders, Setting, settings_store::SettingsStore};
+
+/// What an agent is told that tries to use the folder of the settings file (MCPOPTIONS-054).
+const SETTINGS_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
 
 /// The user's settings: what features ask the user to choose and Rustide keeps from one run to the next (ADR 0004).
 ///
@@ -32,10 +35,11 @@ impl Global for SettingsRegistry {}
 
 impl SettingsRegistry {
     /// Reads the settings file in `folder` in the background, and from then on writes what the user changes to it. Without a folder the settings are kept in
-    /// memory only, as they are when this is never called. The application calls it once.
+    /// memory only, as they are when this is never called. The application calls it once. The folder is closed to AI agents from then on (MCPOPTIONS-054).
     pub fn start(app: &mut App, folder: Option<PathBuf>) {
         let store = Self::store(app);
         if let Some(folder) = folder {
+            close_to_agents(app, &folder);
             store.update(app, |settings, context| settings.follow_file(SettingsFile::new(folder), context));
         } else {
             tracing::warn!("no folder for the user's configuration is known, so settings are not kept");
@@ -97,4 +101,16 @@ impl SettingsRegistry {
         app.set_global(Self { store: store.clone() });
         store
     }
+}
+
+/// Closes the settings' folder `folder` to agents: by its name at once, and where that leads as soon as the disk has told.
+fn close_to_agents(app: &mut App, folder: &Path) {
+    let named_folder = ClosedFolder::new(folder, SETTINGS_FOLDER_REFUSAL);
+    ClosedFolders::close(app, named_folder.clone());
+    let following = app.background_spawn(async move { named_folder.follow() });
+    app.spawn(async move |task_app| {
+        let followed_folder = following.await;
+        task_app.update(|close_app| ClosedFolders::close(close_app, followed_folder));
+    })
+    .detach();
 }

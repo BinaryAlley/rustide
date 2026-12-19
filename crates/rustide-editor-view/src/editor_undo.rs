@@ -12,10 +12,11 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why nothing changed: the file is not open, there are not that many steps, or the edits were rejected.
+    /// Returns why nothing changed: the document is closed to the agent that wants this, the file is not open, there are not that many steps, or the edits were
+    /// rejected.
     pub(crate) fn undo_or_redo(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.close_completion(context);
-        let model = self.model_mut()?;
+        let model = self.model_to_change(context)?;
         let version = model.version();
         let is_taken = match direction {
             UndoDirection::Undo => model.undo_steps(count),

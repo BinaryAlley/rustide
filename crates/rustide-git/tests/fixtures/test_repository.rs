@@ -149,7 +149,21 @@ impl TestRepository {
 
     /// Returns the installed Git as Rustide runs it, in the same environment as [`TestRepository::git`].
     pub fn program(&self) -> GitProgram {
-        self.variables().into_iter().fold(GitProgram::from_environment(), |program, (name, value)| program.with_variable(name, value))
+        self.with_variables(GitProgram::from_environment())
+    }
+
+    /// Returns the installed Git as [`TestRepository::program`] does, but one that does not know the setting `safe.bareRepository`, as versions before 2.38.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the program that stands for it could not be written.
+    pub fn older_program(&self) -> io::Result<GitProgram> {
+        write_older_git(self.root()).map(|path| self.with_variables(GitProgram::new(path)))
+    }
+
+    /// Returns `program` with the variables of this repository.
+    fn with_variables(&self, program: GitProgram) -> GitProgram {
+        self.variables().into_iter().fold(program, |changed, (name, value)| changed.with_variable(name, value))
     }
 
     /// Returns the variables that keep Git away from this computer's configuration and from repositories around the temporary folder.
@@ -165,4 +179,34 @@ impl TestRepository {
             ("LC_ALL", PathBuf::from("C")),
         ]
     }
+}
+
+/// Writes a program into `folder` that runs the installed Git with another name for the setting `safe.bareRepository`, which Git then ignores, and returns its
+/// path.
+///
+/// # Errors
+///
+/// Returns why it could not be written.
+#[cfg(windows)]
+fn write_older_git(folder: &Path) -> io::Result<PathBuf> {
+    let path = folder.join("older-git.cmd");
+    fs::write(&path, "@echo off\r\nset \"given=%*\"\r\ngit %given:safe.bareRepository=safe.unknownSetting%\r\n")?;
+    Ok(path)
+}
+
+/// Writes a program into `folder` that runs the installed Git with another name for the setting `safe.bareRepository`, which Git then ignores, and returns its
+/// path.
+///
+/// # Errors
+///
+/// Returns why it could not be written.
+#[cfg(unix)]
+fn write_older_git(folder: &Path) -> io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = folder.join("older-git");
+    let text = "#!/bin/sh\nfor given do\n\tshift\n\tcase $given in safe.bareRepository=*) given=safe.unknownSetting=1 ;; esac\n\tset -- \"$@\" \"$given\"\ndone\nexec git \"$@\"\n";
+    fs::write(&path, text)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    Ok(path)
 }

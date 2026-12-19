@@ -16,7 +16,7 @@ use rustide_language::{
     CompletionTrigger, LanguageServiceError,
 };
 use rustide_text::{Bias, ByteOffset, TextEdit, TextSnapshot, TextVersion};
-use rustide_user_interface::SettingsRegistry;
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -195,9 +195,13 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why the action could not run: the file is not open, an argument is missing or wrong, or the edit was
-    /// rejected.
+    /// Returns why the action could not run: the document is closed to the agent that wants this, the file is not open, an
+    /// argument is missing or wrong, or the edit was rejected.
     pub(crate) fn run_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if action.changes_text() {
+            // Before the list does anything, so that an agent that is refused does not disturb what the user is doing.
+            self.check_access(context)?;
+        }
         let typed = typed_character(action, arguments);
         let previous = typed.and_then(|_| self.model()).and_then(|model| model.snapshot().character_before(model.selection().start()));
         if action == EditorAction::Edit(EditAction::InsertText) {
@@ -265,9 +269,15 @@ impl EditorView {
         let document = self.language_document().ok_or_else(|| "No language service gives completions for this file.".to_owned())?;
         let request = document.complete(&snapshot, caret, trigger);
         self.close_completion(context);
+        let origin = CommandDispatcher::origin(context);
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
-            if let Err(error) = view.update(task_context, |this, update_context| this.take_completion_list(answer, update_context)) {
+            let taken = task_context.update(|app| {
+                CommandDispatcher::run_for(app, origin, |origin_app| {
+                    view.update(origin_app, |this, view_context| this.take_completion_list(answer, view_context))
+                })
+            });
+            if let Err(error) = taken {
                 tracing::debug!(%error, "an editor closed before its completion list arrived");
             }
         });
@@ -301,7 +311,9 @@ impl EditorView {
         if pending.opening == CompletionOpening::CompleteWord
             && let Some(item) = session.sole_match().cloned()
         {
-            self.commit_item(item, range, None, context);
+            if let Err(message) = self.commit_item(item, range, None, context) {
+                report(context, message);
+            }
             return;
         }
         self.completion.open = Some(OpenList { session, word });
@@ -378,40 +390,50 @@ impl EditorView {
     ///
     /// # Errors
     ///
-    /// Returns why nothing was committed: no list is open, nothing is selected, or the caret left the word.
+    /// Returns why nothing was committed: no list is open, nothing is selected, the caret left the word, or the document is closed to the agent that wants
+    /// this.
     fn commit_selected(&mut self, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let open = self.completion.open.as_ref().ok_or_else(|| NO_LIST.to_owned())?;
         let item = open.session.selected_item().cloned().ok_or_else(|| "No item of the completion list is selected.".to_owned())?;
         let range = self.word_range(open.word).ok_or_else(|| "The caret is no longer in the word being completed.".to_owned())?;
-        self.commit_item(item, range, character, context);
-        Ok(())
+        self.commit_item(item, range, character, context)
     }
 
     /// Commits `item` over `range`, closing the list: an item written as text replaces the word at once (rule 24); any
     /// other asks the language service for its edits, given `character` when one was typed to commit it, and applies
-    /// them when they arrive (COMPLETION-023, COMPLETION-065).
-    fn commit_item(&mut self, item: CompletionItem, range: Range<ByteOffset>, character: Option<char>, context: &mut Context<'_, Self>) {
+    /// them when they arrive (COMPLETION-023, COMPLETION-065), on behalf of whoever commits it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened: the document is closed to the agent that wants this, or the text could not be replaced.
+    fn commit_item(&mut self, item: CompletionItem, range: Range<ByteOffset>, character: Option<char>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_access(context)?;
         context.default_global::<CompletionPreferences>().history.record_commit(&item);
         self.close_completion(context);
         match item.insertion {
             CompletionInsertion::Text(text) => {
-                let replaced = self.model_mut().and_then(|model| model.replace_text(vec![TextEdit::new(range, text)], None).map_err(|error| error.to_string()));
-                if let Err(message) = replaced {
-                    report(context, message);
-                }
+                let model = self.model_to_change(context)?;
+                let replaced = model.replace_text(vec![TextEdit::new(range, text)], None).map_err(|error| error.to_string());
                 self.text_replaced(context);
+                replaced
             }
             CompletionInsertion::Complex => {
-                let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
-                let Some(document) = self.language_document() else { return };
+                let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return Ok(()) };
+                let Some(document) = self.language_document() else { return Ok(()) };
                 let request = document.commit_completion(&snapshot, item.id, character);
+                let origin = CommandDispatcher::origin(context);
                 self.completion.commit_task = Some(context.spawn(async move |view, task_context| {
                     let answer = request.await;
-                    let applied = view.update(task_context, |this, update_context| this.apply_commit(answer, update_context));
+                    let applied = task_context.update(|app| {
+                        CommandDispatcher::run_for(app, origin, |origin_app| {
+                            view.update(origin_app, |this, view_context| this.apply_commit(answer, view_context))
+                        })
+                    });
                     if let Err(error) = applied {
                         tracing::debug!(%error, "an editor closed before the edits of a completion arrived");
                     }
                 }));
+                Ok(())
             }
         }
     }
@@ -446,7 +468,7 @@ impl EditorView {
             report(context, "The language service's edits for the completion do not fit the text, so none was made.".to_owned());
             return;
         };
-        let replaced = self.model_mut().and_then(|current| current.replace_text(edits, caret).map_err(|error| error.to_string()));
+        let replaced = self.model_to_change(context).and_then(|current| current.replace_text(edits, caret).map_err(|error| error.to_string()));
         match replaced {
             Ok(()) => self.text_replaced(context),
             Err(message) => report(context, format!("The language service's edits for the completion were not made: {message}")),

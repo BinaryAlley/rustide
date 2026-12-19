@@ -101,17 +101,30 @@ impl Leaving {
         documents.into_iter().filter(|entry| is_left(entry) && entry.is_dirty(app)).cloned().collect()
     }
 
+    /// Checks that whoever wants to go on now could save `unsaved`. An agent cannot save what is closed to it, and what it starts must not lose the changes
+    /// either, so then nothing is done at all (GITBASE-098).
+    ///
+    /// # Errors
+    ///
+    /// Returns which documents are in the way, and why.
+    fn check_access(unsaved: &[DocumentEntry], app: &App) -> Result<(), String> {
+        let refusals = unsaved.iter().filter_map(|entry| Some(format!("{} has unsaved changes. {}", entry.path().display(), entry.check_access(app).err()?)));
+        let refused = refusals.collect::<Vec<_>>().join(" ");
+        if refused.is_empty() { Ok(()) } else { Err(refused) }
+    }
+
     /// Closes the document or exits when nothing unsaved would be lost, and asks otherwise.
     ///
     /// # Errors
     ///
-    /// Returns why it could not ask.
+    /// Returns why it could not ask, or why an agent cannot go on.
     fn leave_or_ask(self, app: &mut App) -> Result<(), String> {
         let unsaved = self.unsaved(app);
         if unsaved.is_empty() {
             self.leave(app);
             return Ok(());
         }
+        Self::check_access(&unsaved, app)?;
         let kind = if self.document.is_some() { SAVE_CHANGES } else { SAVE_CHANGES_BEFORE_EXIT };
         let question = Question {
             kind: kind.id,
@@ -135,6 +148,8 @@ impl Leaving {
         let unsaved = self.unsaved(app);
         if unsaved.is_empty() || paths_of(&unsaved) != *asked {
             self.leave_or_show_why_not(app);
+        } else if let Err(message) = Self::check_access(&unsaved, app) {
+            StatusMessage::set(app, message);
         } else if answer == SAVE.id {
             self.save_and_leave(unsaved, app);
         } else {
@@ -143,11 +158,13 @@ impl Leaving {
     }
 
     /// Saves `unsaved` one after another, then looks again: what was changed while the files were written is asked about, and nothing closes before
-    /// (QUESTION-023). When a save fails, the documents stay open, Rustide does not exit, and the status bar says why.
+    /// (QUESTION-023). When a save fails, the documents stay open, Rustide does not exit, and the status bar says why. All of it happens on behalf of whoever
+    /// wanted it, or of the agent that gave the answer.
     fn save_and_leave(self, unsaved: Vec<DocumentEntry>, app: &App) {
+        let origin = CommandDispatcher::origin(app);
         app.spawn(async move |task_app| {
             for entry in unsaved {
-                let saving = task_app.update(|save_app| entry.save(save_app));
+                let saving = task_app.update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| entry.save(origin_app)));
                 if let Err(error) = saving.await {
                     task_app.update(|status_app| StatusMessage::set(status_app, save_failure_message(entry.path(), &error)));
                     return;
@@ -155,7 +172,7 @@ impl Leaving {
             }
             task_app.update(|saved_app| {
                 StatusMessage::set(saved_app, SAVED_MESSAGE);
-                self.leave_or_show_why_not(saved_app);
+                CommandDispatcher::run_for(saved_app, origin, |origin_app| self.leave_or_show_why_not(origin_app));
             });
         })
         .detach();

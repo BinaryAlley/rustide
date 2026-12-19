@@ -1,0 +1,139 @@
+//! Unit tests for [`FileAccess`].
+
+use std::{error::Error, fs, path::PathBuf};
+
+use gpui::TestAppContext;
+use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_platform::PathDestination;
+use tempfile::TempDir;
+
+use crate::{ClosedFolder, ClosedFolders, CommandDispatcher, FileAccess, GIT_FOLDER_REFUSAL, file_access::UNKNOWN_PLACE_REFUSAL};
+
+/// What an agent is told about the closed folder of these tests.
+const REFUSAL: &str = "This did not run. The folder is closed.";
+
+/// Somebody who runs a command with a connection of their own.
+const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(3)));
+
+/// An application in which a folder is closed.
+struct ClosedShell {
+    /// The application.
+    context: TestAppContext,
+    /// The folder that holds the closed one, named `closed`.
+    folder: TempDir,
+}
+
+impl ClosedShell {
+    /// Creates the folders and closes the one.
+    ///
+    /// # Errors
+    ///
+    /// Returns why a folder could not be made.
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let folder = tempfile::tempdir()?;
+        fs::create_dir_all(folder.path().join("closed"))?;
+        let context = TestAppContext::single();
+        context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path().join("closed"), REFUSAL)));
+        Ok(Self { context, folder })
+    }
+
+    /// Returns what `origin` may use.
+    fn access_of(&self, origin: CommandOrigin) -> FileAccess {
+        self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| FileAccess::now(origin_app)))
+    }
+
+    /// Returns the files of these tests: an ordinary one, one in the closed folder and one in Git's, with what an agent is told about each.
+    fn files(&self) -> [(PathBuf, Result<(), String>); 3] {
+        let path = |name: &str| self.folder.path().join(name);
+        [
+            (path("notes.txt"), Ok(())),
+            (path("closed").join("new.txt"), Err(REFUSAL.to_owned())),
+            (path(".git").join("config"), Err(GIT_FOLDER_REFUSAL.to_owned())),
+        ]
+    }
+}
+
+/// Covers GITBASE-098 and MCPOPTIONS-054: the answer is the same on the user interface thread, by the name, and in the background, with the disk.
+#[test]
+fn check_when_an_agent_asks_should_refuse_closed_files_with_their_sentence() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    for origin in [AGENT, CommandOrigin::Agent(None)] {
+        let access = shell.access_of(origin);
+
+        for (path, expected) in shell.files() {
+            // Act
+            let answers = [access.check(&path, None), access.follow(&path).map(drop), access.check_on_disk(&path)];
+
+            // Assert
+            assert_eq!(answers, [(); 3].map(|()| expected.clone()), "case: {origin:?}, {path:?}");
+        }
+        assert!(!access.is_unrestricted(), "case: {origin:?}");
+    }
+}
+
+/// Covers GITBASE-098, "People are not affected", and what Rustide does by itself, such as when nothing runs.
+#[test]
+fn check_when_no_agent_asks_should_allow_every_file() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let outside_commands = shell.context.read(FileAccess::now);
+    for access in [shell.access_of(CommandOrigin::User), shell.access_of(CommandOrigin::Rustide), outside_commands] {
+        for (path, _) in shell.files() {
+            // Act
+            let answers = [access.check(&path, Some(&PathDestination::of(&path))), access.check_on_disk(&path)];
+            let followed = access.follow(&path);
+
+            // Assert
+            assert_eq!(answers, [Ok(()), Ok(())], "case: {path:?}");
+            assert_eq!(followed, Ok(PathDestination::of(&path)), "where it leads is needed for others: {path:?}");
+        }
+        assert!(access.is_unrestricted());
+    }
+}
+
+/// Covers GITBASE-098 for a document that was opened through a link with an ordinary name, which only the disk could tell.
+#[test]
+fn check_when_the_path_was_followed_before_should_decide_by_where_it_leads() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let access = shell.access_of(AGENT);
+    let [(ordinary, _), (closed, _), _] = shell.files();
+
+    // Act
+    let by_name = access.check(&ordinary, None);
+    let by_destination = access.check(&ordinary, Some(&PathDestination::of(&closed)));
+
+    // Assert
+    assert_eq!(by_name, Ok(()));
+    assert_eq!(by_destination, Err(REFUSAL.to_owned()));
+}
+
+#[test]
+fn check_when_nobody_can_say_where_a_path_leads_should_refuse_it_to_agents() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let access = shell.access_of(AGENT);
+
+    // Act
+    let answer = access.check(&PathBuf::new(), None);
+
+    // Assert
+    assert_eq!(answer, Err(UNKNOWN_PLACE_REFUSAL.to_owned()));
+}
+
+/// Covers GITBASE-098 for a folder that becomes known after an agent has begun something: whoever asks again gets the new answer.
+#[test]
+fn now_when_a_folder_is_closed_later_should_know_it_from_then_on() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let [(ordinary, _), ..] = shell.files();
+    let before = shell.access_of(AGENT).check(&ordinary, None);
+
+    // Act
+    shell.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(shell.folder.path(), "all of it")));
+
+    // Assert
+    assert_eq!(before, Ok(()));
+    assert_eq!(shell.access_of(AGENT).check(&ordinary, None), Err("all of it".to_owned()));
+}

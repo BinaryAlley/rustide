@@ -9,7 +9,8 @@ use gpui::{App, Entity, PathPromptOptions, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, NavigationService, SolutionService, StateRegistry, StatusMessage, TabLayout,
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, FileAccess, NavigationService, SolutionService, StateRegistry,
+    StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
     save_service::{SaveService, changed_documents},
     saving_before_closing::{close_or_ask, register_saving_questions},
@@ -119,8 +120,8 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     let service = SaveService::create(app, documents, solution);
     let save_service = service.clone();
     let save: CommandHandler = Rc::new(move |_, handler_app| {
-        save_entries(&save_service.read(handler_app).documents_to_save(handler_app), handler_app).detach();
-        Ok(())
+        let entries = save_service.read(handler_app).documents_to_save(handler_app);
+        start_saving(&entries, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
     let label_service = service.clone();
@@ -129,8 +130,8 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| save_enabled.read(enabled_app).can_save(enabled_app)));
     let save_all_documents = documents.clone();
     let save_all: CommandHandler = Rc::new(move |_, handler_app| {
-        save_changed_documents(&save_all_documents, handler_app).detach();
-        Ok(())
+        let entries = changed_documents(&save_all_documents, handler_app);
+        start_saving(&entries, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))?;
     CommandDispatcher::set_enablement(app, SAVE_ALL, Rc::new(move |enabled_app| service.read(enabled_app).can_save_all(enabled_app)));
@@ -236,15 +237,22 @@ fn open_path(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> 
 }
 
 /// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already. The caller
-/// records the jump ([`activating`]).
+/// records the jump ([`activating`]). Every way to open a file comes here, so this is where a file that is closed to an agent
+/// is refused to it (GITBASE-098, MCPOPTIONS-054). A file that the user has open can be read, so an agent may go to it.
 pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
     }
-    if documents.read(app).find(&path).is_some() {
+    let is_open_and_refused = documents.read(app).find(&path).map(|entry| entry.is_refused(app));
+    if is_open_and_refused == Some(false) {
         return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
     }
+    FileAccess::now(app).check(&path, None)?;
     let factory = editor_for(app, &path).ok_or_else(|| DocumentError::NoEditor { path: path.display().to_string() }.to_string())?;
+    if is_open_and_refused == Some(true) {
+        // What is open shows only why an agent may not read the file.
+        documents.update(app, |well, context| well.close(&path, context)).map_err(|error| error.to_string())?;
+    }
     let entry = (factory.open)(path, app);
     documents.update(app, |well, context| well.open(entry, context));
     Ok(())
@@ -259,10 +267,11 @@ pub(crate) fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Resul
     Ok(())
 }
 
-/// Asks for a file with the platform's open dialog and opens the one chosen.
+/// Asks for a file with the platform's open dialog and opens the one chosen, for whoever wanted the dialog.
 fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
     let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
     let chosen_documents = documents.clone();
+    let origin = CommandDispatcher::origin(app);
     app.spawn(async move |task_app| {
         let path = match receiver.await {
             Ok(Ok(Some(mut paths))) => paths.pop(),
@@ -274,7 +283,8 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
         };
         if let Some(path) = path {
             task_app.update(|open_app| {
-                if let Err(message) = open_path(&chosen_documents, path, open_app) {
+                let opened = CommandDispatcher::run_for(open_app, origin, |origin_app| open_path(&chosen_documents, path, origin_app));
+                if let Err(message) = opened {
                     StatusMessage::set(open_app, message);
                 }
             });
@@ -285,9 +295,21 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
 
 /// Starts saving every one of `documents` with unsaved changes, as Save All does (FILECMD-030), for a feature that works with the files on disk, such as a
 /// build (BUILD-020). The status bar shows how it went. The returned task ends with the saving, with the message for the status bar when a file could not be
-/// saved; dropping it can stop what is not saved yet.
+/// saved; dropping it can stop what is not saved yet. A document that is closed to the agent that wants this is not saved, and the message says so.
 pub fn save_changed_documents(documents: &Entity<DocumentWell>, app: &mut App) -> Task<Result<(), String>> {
     save_entries(&changed_documents(documents, app), app)
+}
+
+/// Starts saving `entries` for a command.
+///
+/// # Errors
+///
+/// Returns which of them are closed to the agent that runs the command, and why. The others are saved all the same.
+fn start_saving(entries: &[DocumentEntry], app: &mut App) -> Result<(), String> {
+    let refusals = entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.path(), &refusal)));
+    let refused = refusals.collect::<Vec<_>>().join("; ");
+    save_entries(entries, app).detach();
+    if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
 /// Starts saving `entries`, and shows in the status bar when they are saved, or which could not be and why (FILECMD-035).

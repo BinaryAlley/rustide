@@ -7,6 +7,8 @@ mod asked_question;
 mod asset_folder_source;
 mod background_drop;
 mod caret_blink;
+mod closed_folder;
+mod closed_folders;
 mod color_tabs_by;
 mod command_dispatcher;
 mod contributed_groups;
@@ -37,6 +39,7 @@ mod error_list_commands;
 mod error_list_service;
 mod error_list_source;
 mod exiting;
+mod file_access;
 mod floating_tool_window;
 mod group_place;
 mod icon;
@@ -120,6 +123,8 @@ pub use agent_permissions::{DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OP
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
+pub use closed_folder::ClosedFolder;
+pub use closed_folders::ClosedFolders;
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, StartingCommandHandler,
 };
@@ -152,6 +157,7 @@ pub use error::{DockingError, DocumentError, QuestionError, RegistrationError};
 pub use error_list_commands::{OPEN_ENTRY, SELECT_ENTRY, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS};
 pub use error_list_service::ErrorListService;
 pub use error_list_source::ErrorListSource;
+pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL};
 pub use floating_tool_window::FloatingToolWindow;
 pub use group_place::GroupPlace;
 pub use icon::{file_icon, icon, icon_asset_path};

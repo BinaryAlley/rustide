@@ -224,11 +224,47 @@ fn start_read_when_ordinary_files_look_like_a_repository_should_find_none() {
         repository.write(name, text).expect("the folder is writable");
     }
 
-    for folder in [repository.folder(), repository.path("src")] {
-        // Act
-        let reading = read(&repository.program(), &folder);
+    for (version, program) in [("installed", repository.program()), ("older", repository.older_program().expect("the folder is writable"))] {
+        for folder in [repository.folder(), repository.path("src")] {
+            // Act
+            let reading = read(&program, &folder);
 
-        // Assert
-        assert!(matches!(reading, Some(RepositoryReading::NoRepository)), "case: {}, {reading:?}", folder.display());
+            // Assert
+            assert!(matches!(reading, Some(RepositoryReading::NoRepository)), "case: {version} Git, {}, {reading:?}", folder.display());
+        }
+    }
+}
+
+/// Covers GITBASE-098, last point, for a solution in a folder that only looks like a repository and lies in a real one. Its configuration names a program that
+/// Git would start to compare the changed file. Nothing of it may start, and the real repository is not shown for files that Git itself takes for others.
+#[test]
+fn start_read_when_a_folder_in_a_repository_looks_like_one_should_start_nothing_and_say_that_it_cannot_be_read() {
+    // Arrange
+    let repository = prepared_repository().expect("git works");
+    let folder = repository.path("tools");
+    repository.write("tools/src/Program.cs", "text\n").expect("the folder is writable");
+    repository.write("tools/.gitattributes", "*.cs filter=any\n").expect("the folder is writable");
+    for arguments in [&["init", "--quiet"][..], &["add", "--all"], &["commit", "--quiet", "--message", "first"]] {
+        repository.git_in(&folder, arguments, b"").expect("git works");
+    }
+    for entry in ["HEAD", "objects", "refs", "index"] {
+        fs::rename(folder.join(".git").join(entry), folder.join(entry)).expect("the folder is writable");
+    }
+    fs::remove_dir_all(folder.join(".git")).expect("the folder is writable");
+    let configuration =
+        format!("[core]\n\trepositoryFormatVersion = 0\n\tbare = false\n\tworktree = .\n[filter \"any\"]\n\tclean = \"{}\"\n", marker_command(&repository));
+    repository.write("tools/config", &configuration).expect("the folder is writable");
+    repository.write("tools/src/Program.cs", "TEXT\n").expect("the folder is writable");
+
+    for (version, program) in [("installed", repository.program()), ("older", repository.older_program().expect("the folder is writable"))] {
+        for solution_folder in [folder.clone(), folder.join("src")] {
+            // Act
+            let reading = read(&program, &solution_folder);
+
+            // Assert
+            let case = format!("{version} Git, {}", solution_folder.display());
+            assert!(!was_started(&repository), "case: {case}, reading started the program");
+            assert!(matches!(&reading, Some(RepositoryReading::Unreadable { message }) if !message.as_str().is_empty()), "case: {case}, {reading:?}");
+        }
     }
 }

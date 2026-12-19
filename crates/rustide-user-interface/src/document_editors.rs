@@ -38,7 +38,8 @@ pub fn open_document(app: &App, path: &Path) -> Option<DocumentEntry> {
 /// This is the whole document editor extension point. A feature registers a factory with
 /// [`register_document_editor`]; when a file is opened, the last registered factory whose `can_open` accepts the
 /// path creates the document's view, and the document well shows it under a tab. `open` must not block: the view
-/// loads the file in the background and shows that it is loading.
+/// loads the file in the background and shows that it is loading. It runs on behalf of whoever opens the file, who may be
+/// an agent that may not see it; [`crate::DocumentView`] says what the view does about that.
 ///
 /// In return, the editor's commands find their target with [`active_document`] and [`open_document`], and turn the
 /// entry back into the editor's own view with `entry.view().clone().downcast::<TheEditorView>()`; a downcast that

@@ -3,6 +3,7 @@
 use std::{ops::Range, path::Path};
 
 use gpui::{App, Context, Focusable, Render, SharedString, Task};
+use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition};
 use serde_json::Value;
 
@@ -20,6 +21,16 @@ use crate::UndoDirection;
 /// [`DocumentView::step_count`], [`DocumentView::step_names`] and [`DocumentView::take_steps`]. A document without a history keeps
 /// their defaults: it has nothing to undo. A document with one notifies its view when the history changes, and the buttons and
 /// rows follow. The first two are called each time a list is drawn, so they must not cost more when the history is longer.
+///
+/// Some files are closed to AI agents, and [`crate::FileAccess`] decides which (GITBASE-098, MCPOPTIONS-054). The shell asks it before it lets an agent open,
+/// save or undo in a document. The editor does what only it can:
+///
+/// - It takes [`crate::FileAccess::now`] when it is asked to open its file, and calls [`crate::FileAccess::follow`] in the background right before it reads the
+///   file. When that says no, it shows the reason in place of the file and returns `true` from [`DocumentView::is_refused`]; otherwise it keeps the result for
+///   [`DocumentView::destination`].
+/// - It takes the value again when it is asked to save, and calls [`crate::FileAccess::check_on_disk`] in the background right before it writes.
+/// - It checks before each change of its content, at the one place that all changes go through. A change that comes later than the command that asked for it is
+///   made on behalf of whoever ran the command, with [`crate::CommandDispatcher::run_for`].
 pub trait DocumentView: Render + Focusable {
     /// Returns the name shown on the document's tab.
     fn title(&self) -> SharedString;
@@ -40,6 +51,18 @@ pub trait DocumentView: Render + Focusable {
     /// Returns whether the document is still being read. An editor that reads its file in the background returns `true` until it has read it or failed
     /// to, and notifies its observers then: whoever opened the document to show a place in it waits for that, and shows the place when there is a caret.
     fn is_loading(&self) -> bool {
+        false
+    }
+
+    /// Returns where the document's path was found to lead when its file was read, or `None` until then. An editor that does not find it out keeps the default,
+    /// and agents are then refused by the path's name only.
+    fn destination(&self) -> Option<&PathDestination> {
+        None
+    }
+
+    /// Returns whether the file was not read because it is closed to the agent that opened it. Opening it again then starts over, so that a person gets to see
+    /// it.
+    fn is_refused(&self) -> bool {
         false
     }
 

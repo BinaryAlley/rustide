@@ -3,7 +3,7 @@
 use std::{fmt, future, rc::Rc};
 
 use gpui::{App, Global, Subscription};
-use rustide_commands::{AgentPermission, CommandArguments};
+use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin};
 use serde_json::{Value, json};
 
 use crate::{AgentConnections, CommandDispatcher, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart, asked_question::AskedQuestion};
@@ -32,7 +32,8 @@ type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
 /// - The answer is one that the question has. It is the way out when the user gives up, when the feature takes the question back with
 ///   [`QuestionService::withdraw`], when the agent that caused it goes away, and when Rustide exits.
 /// - When the answer arrives, the question is closed. The feature can ask the next one from there, and what it does counts as done by whoever caused the
-///   question: [`CommandDispatcher::origin`] returns the question's origin, whoever answered.
+///   question: [`CommandDispatcher::origin`] returns the question's origin, whoever answered. There is one exception: when an agent answered a question that no
+///   agent caused, it counts as done by that agent, so that an answer never lends an agent the user's rights (GITBASE-098).
 /// - A command whose handler asked and returned `Ok` ends as [`rustide_commands::CommandOutcome::Asked`]; the feature does nothing for that.
 /// - Characters that disguise a text are replaced, so names can be given as they are (QUESTION-068).
 ///
@@ -221,7 +222,8 @@ impl QuestionService {
     pub(crate) fn answer(app: &mut App, question: &str, answer: &str) -> Result<(), QuestionError> {
         let answer = Self::find_answer(app, question, answer)?;
         if let Some((asked, answered)) = app.default_global::<Self>().open.take() {
-            CommandDispatcher::run_for(app, asked.origin, |answer_app| answered(answer.id, answer_app));
+            let origin = responsible_origin(asked.origin, CommandDispatcher::origin(app));
+            CommandDispatcher::run_for(app, origin, |answer_app| answered(answer.id, answer_app));
         }
         Ok(())
     }
@@ -286,6 +288,14 @@ impl QuestionService {
             future::ready(())
         });
         app.default_global::<Self>().exit_subscription = Some(subscription);
+    }
+}
+
+/// Returns on whose behalf things go on after a question that `asking` caused and `answering` answered: the agent's, if one of them is an agent.
+const fn responsible_origin(asking: CommandOrigin, answering: CommandOrigin) -> CommandOrigin {
+    match (asking, answering) {
+        (CommandOrigin::User | CommandOrigin::Rustide, CommandOrigin::Agent(_)) => answering,
+        (CommandOrigin::Agent(_), _) | (_, CommandOrigin::User | CommandOrigin::Rustide) => asking,
     }
 }
 

@@ -8,10 +8,11 @@ use std::{
 };
 
 use gpui::{AnyView, App, Entity, FocusHandle, SharedString, Subscription, Task};
+use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition};
 use serde_json::Value;
 
-use crate::{DocumentView, UndoDirection};
+use crate::{DocumentView, FileAccess, UndoDirection};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -56,6 +57,10 @@ pub struct DocumentEntry {
     save: DocumentSaver,
     /// Reads whether the document is still being read.
     is_loading: DocumentReader<bool>,
+    /// Reads where the document's path leads.
+    destination: DocumentReader<Option<PathDestination>>,
+    /// Reads whether the file is closed to the agent that opened it.
+    is_refused: DocumentReader<bool>,
     /// Reads where the main caret is.
     caret_position: DocumentReader<Option<TextPosition>>,
     /// Puts a single caret at a position.
@@ -88,6 +93,8 @@ impl DocumentEntry {
         let state_view = view.clone();
         let save_view = view.clone();
         let loading_view = view.clone();
+        let followed_view = view.clone();
+        let refused_view = view.clone();
         let caret_view = view.clone();
         let positioned_view = view.clone();
         let line_view = view.clone();
@@ -105,6 +112,8 @@ impl DocumentEntry {
             state: Rc::new(move |reader_app| state_view.read(reader_app).state(reader_app)),
             save: Rc::new(move |save_app| save_view.update(save_app, V::save)),
             is_loading: Rc::new(move |reader_app| loading_view.read(reader_app).is_loading()),
+            destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
+            is_refused: Rc::new(move |reader_app| refused_view.read(reader_app).is_refused()),
             caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
             go_to_position: Rc::new(move |position, positioner_app| {
                 positioned_view.update(positioner_app, |positioned, context| positioned.go_to_position(position, context));
@@ -156,14 +165,33 @@ impl DocumentEntry {
         (self.state)(app)
     }
 
-    /// Starts saving the document.
+    /// Checks whether the one on whose behalf something happens right now may change and save the document (GITBASE-098, MCPOPTIONS-054).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not: the document is from a folder that is closed to agents.
+    pub fn check_access(&self, app: &App) -> Result<(), String> {
+        let access = FileAccess::now(app);
+        if access.is_unrestricted() { Ok(()) } else { access.check(&self.path, (self.destination)(app).as_ref()) }
+    }
+
+    /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
+    /// saved.
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
+        if let Err(refusal) = self.check_access(app) {
+            return Task::ready(Err(refusal));
+        }
         (self.save)(app)
     }
 
     /// Returns whether the document is still being read.
     pub fn is_loading(&self, app: &App) -> bool {
         (self.is_loading)(app)
+    }
+
+    /// Returns whether the file was not read because it is closed to the agent that opened it.
+    pub(crate) fn is_refused(&self, app: &App) -> bool {
+        (self.is_refused)(app)
     }
 
     /// Returns where the document's main caret is, or `None` while it has none.
@@ -200,8 +228,9 @@ impl DocumentEntry {
     ///
     /// # Errors
     ///
-    /// Returns why the steps could not be taken.
+    /// Returns why the steps could not be taken, also when the document is closed to whoever wants that ([`DocumentEntry::check_access`]).
     pub fn take_steps(&self, direction: UndoDirection, count: usize, app: &mut App) -> Result<(), String> {
+        self.check_access(app)?;
         (self.take_steps)(direction, count, app)
     }
 

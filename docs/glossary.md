@@ -113,6 +113,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Agent connection**: an AI agent's link to Rustide, from when it connects until it ends (`AgentConnectionId`).
 - **Origin**: on whose behalf a command runs or a question is asked: the user, an agent or Rustide itself
   (`CommandOrigin`).
+- **Closed folder**: a folder whose files AI agents cannot open, change or save, whatever their permissions, such as the
+  folder of Rustide's settings (`ClosedFolder`). Folders named `.git` are always closed. **File access** is the answer to
+  whether somebody may use a file, and if not, why (`FileAccess`).
+- **Destination**: where a path leads once its links are followed (`PathDestination`). A document keeps the one of its file.
 - **Permission**: something dangerous that the user can allow AI agents to do, such as Run Programs (`AgentPermission`).
   All are off until the user turns them on by hand.
 - **Permission need**: a permission that a command names, for any arguments or only for some values of one argument, such

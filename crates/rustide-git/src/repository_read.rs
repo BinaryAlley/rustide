@@ -121,13 +121,27 @@ impl RepositoryRead {
         }
         let text = run.into_output()?;
         let mut lines = text.split('\n');
-        let (Some(data), Some(common), Some(way_up)) = (lines.next(), lines.next(), lines.next()) else {
+        let data = lines.next().unwrap_or_default();
+        let is_found_by_its_files = self.is_found_by_its_files(Path::new(data));
+        if is_found_by_its_files && !self.is_repository_expected() {
+            return Err(RepositoryReading::NoRepository);
+        }
+        let (false, Some(common), Some(way_up)) = (is_found_by_its_files, lines.next(), lines.next()) else {
             return Err(unreadable("The solution is in a folder of a repository that holds no files to work on."));
         };
         if !way_up.is_empty() && self.run_in_folder(&["check-ignore", "--quiet", "--", "."], read_text)?.status.success() {
             return Err(RepositoryReading::NoRepository);
         }
         Ok(RepositoryPlace { top: self.top_folder(way_up)?, data: data.into(), common: common.into() })
+    }
+
+    /// Returns whether Git took the folder, or one above it, for the repository's data only because of the files in it, and not because an entry `.git` leads
+    /// there (GITBASE-098). Versions before 2.38 do that whatever Rustide asks for. An entry that is a file can name any folder, also one above it.
+    fn is_found_by_its_files(&self, data: &Path) -> bool {
+        // Git writes the path in its own way. What cannot be resolved is compared as it is.
+        let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let (folder, data) = (resolved(&self.folder), resolved(data));
+        folder.starts_with(&data) && !folder.ancestors().take_while(|ancestor| ancestor.starts_with(&data)).any(|ancestor| ancestor.join(".git").is_file())
     }
 
     /// Returns whether the folder or one above it holds what looks like a repository, so that it is broken, or refused, if Git finds none.

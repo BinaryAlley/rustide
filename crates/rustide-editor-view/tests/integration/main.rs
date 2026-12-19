@@ -1,5 +1,6 @@
 //! Integration tests for `rustide-editor-view`.
 
+mod closed_documents;
 mod completion_list_view;
 mod editor_fixture;
 mod hostile_input;

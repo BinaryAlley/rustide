@@ -4806,6 +4806,7 @@ dependencies = [
  "rustide-commands",
  "rustide-editor",
  "rustide-language",
+ "rustide-platform",
  "rustide-syntax",
  "rustide-testkit",
  "rustide-text",
