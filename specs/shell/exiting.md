@@ -45,7 +45,8 @@ sees the window close at once.
 - **EXITING-020** — An agent's `file.exit` needs the permission Exit Rustide. Its answer is sent before the connection
   ends.
 - **EXITING-021** — Without a window, the same holds when the agent's input ends: open requests are answered, then
-  everything above happens.
+  everything above happens. Nobody is left to answer the question about unsaved changes then: they are not written, since
+  nobody asked for that, and the session says on its error output which documents had some.
 
 ## Edge cases
 
