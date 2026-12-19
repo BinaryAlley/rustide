@@ -290,6 +290,8 @@ choice of this project).
   | Check box in each row | Projects and Solutions > Web Package Management > External Web Tools (OPTPROJ-010) | before the row's text; Space switches it (capture for the look, the key inferred). Without adding rows it is a checklist, as on Debugging > Crashed Programs (OPTDEBUG-005). Where only one row can be chosen, the list has radio buttons instead, as on Cross Platform > Connection Manager (OPTCROSS-001) |
   | Order | Environment > Extensions (OPTENV-005) | buttons that move the selected row up and down, also with Ctrl+Up and Ctrl+Down (capture; public documentation for the keys). Where the buttons have glyphs instead of words, they stand above the list at the right |
   | Choices in the cells | Text Editor > C# > Code Style > General (OPTCSHARP-005) | a drop-down list in a cell, such as a preference and its severity; rows under headings that fold; the example below belongs to the selected row (capture). With the part Order it is the table of naming rules (OPTCSHARP-011) |
+  | Numbers | Output Coloring > General (OPTOUTCOLOR-001) | a first column "#" with the row's place, from 1, which follows every move at once (capture; there from 0) |
+  | Row with wrong input | Output Coloring > General (OPTOUTCOLOR-001) | the warning border of OPTIONS-054 around the row, also while another row is selected; OK goes to the first such row, selects it and focuses the box that is wrong (decision) |
 
   What is added, changed, removed or moved waits for OK like everything else (OPTIONS-052).
 - **OPTIONS-047** (stage: with the first page that needs it) — **Use Defaults** is a button that puts the settings of

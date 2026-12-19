@@ -2,8 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows; the options dialog is drawn light whatever the theme
 Observer: agent session, 2026-12-18
-Sources: one operator-provided capture of the page (not kept in the repository); the license and the public pages of the
-extension are in [../../build/output-coloring.md](../../build/output-coloring.md).
+Sources: three operator-provided captures of the page and of its list of patterns (not kept in the repository); the
+license and the public pages of the extension are in [../../build/output-coloring.md](../../build/output-coloring.md).
 
 ## Summary
 
@@ -38,7 +38,7 @@ because the extension's name begins with another letter.
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Requirement |
   |---|---|---|---|---|---|---|
   | Patterns | Color the lines of the output | check box | not on the page | added by us | — | OUTCOLOR-006 |
-  | Patterns | Patterns | list with columns, order, and adding, changing and removing rows | a list, not opened | regular expression, kind, ignore case, also known lines | the first one that fits a line gives its kind | OUTCOLOR-010 to OUTCOLOR-014 |
+  | Patterns | Patterns | list with columns, order, and adding, changing and removing rows | the extension's own list | number, regular expression, kind, ignore case, also known lines; the controls of the selected entry below | the first one that fits a line gives its kind | OUTCOLOR-010 to OUTCOLOR-014 |
   | Patterns | Note | text | not on the page | added by us | — | OUTCOLOR-016 |
   | Patterns | Example | example | not on the page | added by us: a line of text to try | — | OUTCOLOR-011 |
   | Patterns | Use Defaults | button | not on the page | added by us, for the list | — | OUTCOLOR-012 |

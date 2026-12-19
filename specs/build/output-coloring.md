@@ -2,9 +2,9 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, with an open-source extension that adds this feature;
 only its options page was captured
-Observer: agent session, 2026-12-18
-Sources: one operator-provided capture of the options page (not kept in the repository). The extension is
-VSColorOutput64, https://github.com/mike-ward/VSColorOutput64, under the MIT license, which AGENTS.md rule 31 allows;
+Observer: agent session, 2026-12-18; the list of patterns on 2026-12-19
+Sources: three operator-provided captures of the options page and of its list of patterns (not kept in the repository).
+The extension is VSColorOutput64, https://github.com/mike-ward/VSColorOutput64, under the MIT license, which AGENTS.md rule 31 allows;
 its readme file, its list of changes and its source were read on 2026-12-18 for behavior only, and nothing was copied.
 Its public pages: https://marketplace.visualstudio.com/items?itemName=MikeWard-AnnArbor.VSColorOutput64 and
 https://mike-ward.net/vscoloroutput
@@ -73,43 +73,107 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
 ### The user's patterns
 
 - **OUTCOLOR-010** (stage 2) — **A list of patterns.** Each entry has a regular expression, the kind it gives, and
-  whether capital and small letters count as the same (public documentation). A pattern fits when it is found anywhere
-  in the line. The first one that fits counts and no further one is tried, so the order matters (public documentation).
-- **OUTCOLOR-011** (stage 2) — **On the page**, the list has the columns "Pattern", "Kind", "Ignore case" and "Also known lines"
-  (OUTCOLOR-016), and buttons to add, remove and move entries up and down (OPTIONS-046). Below it stands an example: a box for a line of
-  text, which is shown in the color it would get, with the number of the pattern that gave it (decision).
+  whether capital and small letters count as the same (capture; public documentation). A pattern fits when it is found
+  anywhere in the line. The first one that fits counts and no further one is tried, so the order matters (capture;
+  public documentation). In the settings file, which people may edit, an entry is
+  `{ "pattern": "\\bslow\\b", "kind": "custom-1", "ignore-case": true, "also-known-lines": true }`, with the kinds
+  `build-message`, `build-text`, `error`, `warning`, `information` and `custom-1` to `custom-4`. Without the last two
+  names, `ignore-case` is false and `also-known-lines` is false (decision, 2026-12-19).
+- **OUTCOLOR-011** (stage 2) — **On the page**, the list has the columns "#", "Pattern", "Kind", "Ignore case" and "Also
+  known lines" (OUTCOLOR-016), and buttons to add, remove and move entries up and down (OPTIONS-046).
+  - **Numbers** start at 1 and follow the order at once when an entry is moved (capture for the numbers, which start at
+    0 there).
+  - **Below the list** stand the controls of the selected entry: a text box "Pattern:", a drop-down box "Kind:" and the
+    two check boxes (capture for changing the selected entry in fields beside the list). The list only shows them.
+    Patterns, in the list and in the box, have the editor's font, since every space counts (decision). A long one is cut
+    off with "..." in the list, and its tooltip has all of it (decision; the capture scrolls sideways).
+  - **Add** puts a new entry above the selected one, or at the top without one, selects it and puts the caret into the
+    empty box "Pattern:"; its kind is Custom 1. At the end it would hardly ever have a turn (decision; in the product's
+    list a new entry fits every line until it is changed, public documentation). An entry still empty at OK is wrong
+    input (OPTIONS-054). With 100 entries "Add" is disabled.
+  - **Remove** selects the entry that takes its place (decision). It asks nothing, since Cancel brings all back.
+  - **Below that** stands an example: a box for a line of text, which is shown in the color it would get, with the
+    number of the pattern that gave it (decision). It follows every change at once, with what is on the page.
+
+  **Differences from the capture** (decision): there the options show the list as one folded row of a grid, with one
+  text for each entry, and a button opens a window of its own with the list, its buttons and an own OK and Cancel. Ours
+  stands on the page itself, has columns, and adds the example, "Use Defaults" and "Also known lines".
 - **OUTCOLOR-012** (stage 2) — **What comes with Rustide.** These are our own (AGENTS.md rule 15). They serve for lines
   without data, such as those of a running program or of a script that a build starts. They can be changed and removed,
-  and "Use Defaults" (OPTIONS-047) brings them back. (`\|` in this table stands for a plain `|`.)
+  and "Use Defaults" (OPTIONS-047) brings them back.
 
-  | # | Pattern | Ignore case | Kind | For example |
+  | # | Ignore case | Kind | What it finds | For example |
   |---|---|---|---|---|
-  | 1 | `\b[1-9][0-9]* (errors?\|failed)\b` | yes | Error | `3 failed` |
-  | 2 | `\b[1-9][0-9]* warnings?\b` | yes | Warning | `2 Warning(s)` |
-  | 3 | `\b0 (errors?\|warnings?\|failed)\b` | yes | Build Message | `0 Error(s)` |
-  | 4 | `={5,}\|-{5,}` | no | Build Message | `===== Tests =====` |
-  | 5 | `^\s+at \S` | no | Error | a line of a stack trace |
-  | 6 | `\b(error\|fail\|failed\|failure\|fatal\|critical\|crit)\b\|exception\b` | yes | Error | `fail: Shop.Web` |
-  | 7 | `\bwarn(ing)?\b` | yes | Warning | `warn: Shop.Web` |
-  | 8 | `\binfo(rmation)?\b` | yes | Information | `info: Started` |
+  | 1 | yes | Warning | a line that calls itself a warning, at its start or after the place in a file | `warn: Shop.Web[0] request failed` |
+  | 2 | yes | Information | a line that calls itself information | `info: showing the error page` |
+  | 3 | yes | Error | a number of errors that is not 0 | `3 failed`, `Failed: 3` |
+  | 4 | yes | Warning | a number of warnings that is not 0 | `2 Warning(s)` |
+  | 5 | yes | Build Message | none of them | `0 Error(s)`, `Failed: 0, Passed: 12` |
+  | 6 | no | Build Message | a rule of signs | `===== Tests =====` |
+  | 7 | no | Error | a line of a stack trace | `   at Shop.Cart.Add()` |
+  | 8 | yes | Error | a word for an error | `[ERROR] disk full` |
+  | 9 | yes | Error | an exception, or the heading of a stack trace | `System.InvalidOperationException: No items` |
+  | 10 | yes | Warning | a word for a warning | `[warn] slow` |
+  | 11 | yes | Information | a word for information | `[info] started` |
+  | 12 | yes | Build Message | success | `Build succeeded.` |
 
-  The product's list was not captured open, so this one is ours (decision, operator asked, open question 2).
+  The patterns, in this order:
+
+  ```text
+  ^\s*(.*[) ]: )?warn(ing)?( [A-Z]+[0-9]+)?:
+  ^\s*info(rmation)?:
+  \b[1-9][0-9]* (errors?|failures?|failed)\b|\b(errors?|failures?|failed)\s*[:=]\s*[1-9]
+  \b[1-9][0-9]* warnings?\b|\bwarnings?\s*[:=]\s*[1-9]
+  \b0 (errors?|warnings?|failures?|failed)\b|\b(errors|warnings|failures|failed)\s*[:=]\s*0\s*([,;)]|$)
+  ={5,}|-{5,}
+  ^\s+at \S
+  (^|[^\w/\\.\-])(error|fail|failed|failure|fatal|critical|crit)([^\w/\\.+\-]|\.\s|\.?$)
+  exception([^\w/\\.+\-]|\.\s|\.?$)|\bstack trace\b
+  (^|[^\w/\\.\-])warn(ing)?([^\w/\\.+\-]|\.\s|\.?$)
+  (^|[^\w/\\.\-])info(rmation)?([^\w/\\.+\-]|\.\s|\.?$)
+  \bsucceeded\b
+  ```
+
+  **Changed on 2026-12-19** (decision), after comparing with the list of the capture, which is the extension's own.
+  Before that there were eight. What was missing, and would be for everybody:
+  - A line that says what it is at its start (1, 2) was colored by a word further on: a compiler's warning about a
+    variable named `error` was an Error.
+  - Names of files and options are not words of a message: `Error.cshtml`, `ValidationException.cs`, `/error` and
+    `--error-limit` no longer count (8 to 11).
+  - Test runs write the number after the word. A run without failures was an Error because of `Failed: 0` (3 to 5).
+  - The heading of a stack trace (9), and success (12), had no color.
+
+  Left out on purpose: a mark of our own with which a program could choose a color, since whoever wants one adds it in
+  one entry; and sentences such as "could not find", which harmless messages have too.
 - **OUTCOLOR-013** (stage 2) — **A pattern that cannot be used** is refused while it is typed, as wrong input of the
   page (OPTIONS-054): the message names the place in the pattern and what is wrong. That covers a pattern with a
   mistake, an empty one, one longer than 1,000 characters, more than 100 patterns, one that would need too much memory,
-  and the two things of OUTCOLOR-031 (decision).
+  the two things of OUTCOLOR-031, and those of OUTCOLOR-017 (decision).
 - **OUTCOLOR-014** (stage 2) — **Wrong patterns in the settings file**, which people may edit (ADR 0004), are left out
   and the others still apply in their order. The entry on the page has the warning border, the state says which entries
   are left out and why, and the log has one line for each. Rustide never removes such an entry by itself (decision).
 - **OUTCOLOR-015** (stage 2) — Patterns only choose a color. They never open, run, hide or change anything, add nothing
   to the Error List, and F8 does not stop at their lines (OUTPUT-054; decision).
 
-- **OUTCOLOR-016** (stage 2) — **Patterns for known lines.** Each entry has a check box in the column "Also known lines".
-  It is on for an entry that the user adds and off for those that come with Rustide, so that only the user's own
-  patterns recolor a line that is known to be an error or a warning (that they may: operator, 2026-12-19; the check box: decision, 2026-12-19). Under
-  the list stands a note: "Your own patterns can also recolor lines that are known to be errors or warnings. Such a line
-  is then easy to miss here; the Error List still shows it." Only the color changes: the Error List, F8 and what agents
-  read about the line's data stay as they are (OUTCOLOR-015).
+- **OUTCOLOR-016** (stage 2) — **Patterns for known lines.** Each entry has a check box in the column "Also known
+  lines". It is on for an entry that the user adds and off for those that come with Rustide, so that only the user's own
+  patterns recolor a line that is known to be an error or a warning (that they may: operator, 2026-12-19; the check box:
+  decision, 2026-12-19). Under the list stands a note: "Your own patterns can also recolor lines that are known to be
+  errors or warnings. Such a line is then easy to miss here; the Error List still shows it." Only the color changes: the
+  Error List, F8 and what agents read about the line's data stay as they are (OUTCOLOR-015).
+- **OUTCOLOR-017** (stage 2) — **Patterns from elsewhere never change their meaning silently.** The patterns are those
+  of the Rust `regex` crate (public documentation). Most patterns written for .NET mean the same there. What it does not
+  know is refused as a mistake. But a few spellings are valid in both and mean something else, so a pattern that worked
+  elsewhere would simply never fit, or fit something else. They are refused too, with what to write instead (decision,
+  2026-12-19; found by trying them):
+
+  | Spelling | In .NET | In the crate | The message suggests |
+  |---|---|---|---|
+  | `\<` and `\>` | the characters "<" and ">" | start and end of a word | `<` and `>`, or `\b{start}` and `\b{end}` |
+  | `[` inside `[...]`, such as `[a-z-[aeiou]]` | the character, or after "-" what is taken out | a class inside the class, which is added | `\[`, or to name only the characters that are wanted |
+  | `&&`, `--` and `~~` inside `[...]` | the characters, or a range | what both sides have, what only the left has, what only one has | the character once, "-" at the end |
+
+  The same holds for patterns in the settings file (OUTCOLOR-014).
 
 ### Speed and protection
 
@@ -216,7 +280,7 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
   | Setting | Default | Seen | Agent | Requirement |
   |---|---|---|---|---|
   | `output.color-lines` | on | not on the page | yes | OUTCOLOR-006 |
-  | `output.color-patterns` | the list of OUTCOLOR-012 | a list, not opened | yes | OUTCOLOR-010 |
+  | `output.color-patterns` | the list of OUTCOLOR-012 | the extension's own list | yes | OUTCOLOR-010 |
   | `output.color-build-message` | theme | Green | yes | OUTCOLOR-071 |
   | `output.color-build-text` | theme | Gray | yes | OUTCOLOR-071 |
   | `output.color-error` | theme | Red | yes | OUTCOLOR-071 |
@@ -300,13 +364,15 @@ THEMEDARK-210, calculated with the usual formula for web pages (WCAG 2).
 
 Defaults in this spec hold until the operator answers.
 
-The operator answered on 2026-12-19; only question 2 is still open, for the capture.
+The operator answered on 2026-12-19. Only one thing is left: whether there are patterns of the operator's own that the
+capture does not show (question 2).
 
 1. Should a pattern be able to recolor a line that is known to be an error or a warning? *Answered:* yes, with a note on
    the options page (OUTCOLOR-002, OUTCOLOR-016).
-2. Did you change the list of patterns? If so, please capture it open. *Answered:* yes, with patterns of the operator's
-   own; the capture is still to come. Until then the list of OUTCOLOR-012. The operator's own patterns are theirs and
-   come as their setting, not as Rustide's defaults, unless they say so.
+2. Did you change the list of patterns? If so, please capture it open. *Answered:* yes, and captured on 2026-12-19. The
+   captured list is the one the extension comes with, in an earlier version, without any change. If the operator had
+   patterns of their own, the capture does not show them. They would come as the operator's setting, not as Rustide's
+   defaults. Default: the list of OUTCOLOR-012.
 3. Do you use patterns that look ahead or behind, or refer back? They would be refused, which is what makes it
    impossible for a pattern to be slow. *Answered:* refused (OUTCOLOR-031).
 4. The last line of a build already gives the seconds. Should the extra line with the end time stay? Default: yes, off
