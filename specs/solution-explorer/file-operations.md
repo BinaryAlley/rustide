@@ -158,8 +158,12 @@ operations must look and work the same.
   `..`, a drive or a `/` at the start are refused: the dialog makes files below the folder it shows (decision). The
   message for them is "Only names and folders below this one are possible here.", and for nothing between two commas
   "A name is missing between two commas." The same name twice in one list, without regard to case where the disk makes no
-  difference, is refused with "Customer.cs is in the list twice." Nothing of a list is made when one entry is refused
-  (decision, 2026-12-19).
+  difference, is refused with "Customer.cs is in the list twice.", and so is one that would be a file and a folder, as in
+  `Data, Data/Order.cs`. A comma at the start or the end is refused like one with nothing beside it. Nothing of a list
+  is made when one entry is refused (decision, 2026-12-19).
+- **FILEOP-032** (stage 1) — **One dialog at a time** (decision, 2026-12-19). While the dialog for a new item is open, the
+  commands that would open it are disabled, and an agent that runs one is told "The dialog for a new item is open
+  already." Nothing in the open dialog changes.
 - **FILEOP-024** (stage 1) — **The message** follows the typing, and Add is disabled while there is one (decision). An
   empty box has no message, but Add is disabled. A bad name has that of FILEOP-075. For a name that exists it says
   "Customer.cs already exists here." Nothing is replaced from this dialog.
@@ -186,7 +190,7 @@ operations must look and work the same.
 
   The namespace is the project's root namespace and the folders below the project, each made into a valid name. The
   form with braces is used when the project's language version does not know the short one. The class is named after the
-  file up to its first dot, with characters that a name cannot have left out; if nothing usable is left, the file holds
+  file up to its first dot, with the characters that a name cannot have replaced as FILEOP-019 says; if nothing usable is left, the file holds
   the namespace only. New files are UTF-8 without a byte order mark and have the system's line breaks (decision; the
   product writes a byte order mark, observed).
 - **FILEOP-029** (stage 1) — **C# files use a file-scoped namespace**, `namespace Sample.Library.Models;`, without braces
@@ -531,7 +535,9 @@ operations must look and work the same.
   | Folder | as the project, without the rows of references |
 
   The product's submenu also has rows for a cloud orchestrator, a machine learning model and connected services, which
-  Rustide leaves out (operator: nothing that belongs to one vendor). The Dependencies node has no submenu: its menu
+  Rustide leaves out (operator: nothing that belongs to one vendor). The rows of references run the same commands as the
+  Dependencies node's rows, under the shorter names, since "Add" stands before them already (decision, 2026-12-19). The
+  Dependencies node has no submenu: its menu
   begins with Add Project Reference..., Add Shared Project Reference... and Add COM Reference... (observed).
 
   The published picture also has a row for a file of the product's own installer, which Rustide leaves out. Rows of
