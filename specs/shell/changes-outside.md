@@ -86,7 +86,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 - **OUTSIDE-011** (stage 1) — **Only what differs is replaced.** The new text is compared with the old one in the
   background, and the differences are applied to the document as edits. So everything that stands on unchanged text
   stays where it is: the carets and selections, collapsed regions, the places of the navigation history (NAVHIST-023),
-  and, later, breakpoints and bookmarks (decision).
+  and, later, breakpoints and bookmarks (decision). A place exactly where text is inserted goes along with the text
+  behind it when it is at the start of a line, so lines added above push it down. Everywhere else, and at the end of the
+  file, it stays with the text before it (decision, 2026-12-19).
 - **OUTSIDE-012** (stage 1) — **The caret** inside replaced text goes to the same line and column of the new text, or as
   near as it gets. **The view** does not scroll: the first visible line that still exists stays at its place on the
   screen. If none does, the line number counts (decision; the product does the same, also with lines added above the
@@ -100,8 +102,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 - **OUTSIDE-014** (stage 1) — **The save point** is then the loaded text: the document counts as saved there
   (decision; it adds to UNDOREDO-038).
 - **OUTSIDE-015** (stage 1) — Loading is no jump for the navigation history and never takes the focus, activates a tab
-  or closes a question, menu or list. Only the completion list closes when the loaded change touches the text it belongs
-  to (decision).
+  or closes a question, menu or list. Only two lists close: the completion list when the loaded change touches the text
+  it belongs to, and the list of steps of Undo or Redo of this document, because its steps are no longer right (decision).
 - **OUTSIDE-016** (stage 1) — The file's encoding and kind of line breaks are taken from the disk with the text, and
   undoing the step brings the old ones back (decision).
 - **OUTSIDE-017** (stage 1) — **A file that cannot be shown any more**, because it now holds no text or is too large for
@@ -132,14 +134,23 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   further. Its versions **differ**: `shell.documents` says so (OUTSIDE-100), and saving it asks (OUTSIDE-040). In stage
   1, before the question exists, every such document is left like this, and the status bar says "Customer.cs was
   changed by another program. Your unsaved edits are kept." (decision).
-- **OUTSIDE-023** (stage 2) — **Keep My Edits** leaves the document alone, and the user has decided: the version on disk
+  - A document without unsaved edits gets there too while loading by itself is switched off (OUTSIDE-090). The status bar
+    then says "Customer.cs was changed by another program. Rustide still shows the earlier version."
+  - If the user undoes the edits until the document stands at its save point, the versions go on differing and nothing is
+    loaded at that moment, because that would take away the edits that Redo can still bring back. The next outside
+    change is loaded (decisions, 2026-12-19).
+- **OUTSIDE-023** (stage 1, wherever the question of OUTSIDE-020 is asked) — **Keep My Edits** leaves the document alone, and the user has decided: the version on disk
   is the new base, and the next save writes over it without asking again. Only a later outside change asks again
   (decision; the product asks a second time when the file is saved, with No as the default, and No then opens Save As,
-  observed).
-- **OUTSIDE-024** (stage 2) — **Load from Disk** replaces the text as OUTSIDE-011 to OUTSIDE-016 say. The edits are not
+  observed). **When an agent gives this answer, it only closes the question**: the versions go on differing, and saving
+  asks. Otherwise an agent could replace the other program's version without the permission that "Save My Version" needs
+  (decision, 2026-12-19).
+- **OUTSIDE-024** (stage 1, as OUTSIDE-023) — **Load from Disk** replaces the text as OUTSIDE-011 to OUTSIDE-016 say. The edits are not
   lost for good: the step before holds them, and Undo brings them back (decision; observed in the product too). It is
-  the only answer that takes edits out of the document.
-- **OUTSIDE-025** (stage 2) — **The same text on both sides.** If the document's text, unsaved edits included, equals
+  the only answer that takes edits out of the document. Given while documents are being closed or Rustide exits, it loads
+  them, and closing goes on, since nothing is unsaved then; if one cannot be loaded (OUTSIDE-017), closing stops
+  (decision, 2026-12-19).
+- **OUTSIDE-025** (stage 1) — **The same text on both sides.** If the document's text, unsaved edits included, equals
   the new content of the file, nobody is asked: the document counts as saved and loses its "*" (decision).
 - **OUTSIDE-026** (stage 1) — If the user types while the new text is being read, the document has unsaved edits and is
   treated so; a result computed for an older version of the text is never applied over the typing (AGENTS.md rule 25).
@@ -151,7 +162,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   product instead closes the tab without a question, even when the document has unsaved edits, which are then lost, and
   does not open it again when the file comes back (observed in an SDK-style project). Rustide does not copy that.
   The status bar says "Customer.cs no longer exists on disk. Save it to write it again." (decision). No question is
-  asked.
+  asked. In stage 1 the document keeps its text and its `diskState`, and saving writes the file again without asking.
 - **OUTSIDE-031** (stage 2) — **Saving** such a document writes the file again, with its folders if they are gone too.
   Closing it shows the save prompt like any changed document, so that the text is not lost by accident (decision).
 - **OUTSIDE-032** (stage 2) — **The file comes back.** With the content of the base, the document is what it was before,
@@ -174,13 +185,14 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   | Part | Text |
   |---|---|
   | Title | "Save Changed Files" |
-  | Question | "Another program changed this file after you opened or last saved it. Saving replaces that version with yours, and it cannot be brought back." (for several: "these files", "those versions") |
+  | Question | "Another program changed this file after you opened or last saved it. Saving replaces that version with yours, and it cannot be brought back.", or "Another program changed these files after you opened or last saved them. Saving replaces those versions with yours, and they cannot be brought back." |
   | List | the files, each with its folder |
   | Buttons | "Save My Version", "Load from Disk" (OUTSIDE-024) and "Cancel", the default and the way out |
 
 - **OUTSIDE-041** (stage 1) — **Several files at once**, as with Save All: the files without this conflict are saved
   first, then one question covers the others (decision). When saving was part of closing or exiting, Cancel also stops
-  that, and the documents stay open.
+  that, and the documents stay open. It is the same when a build or a Git command saves the documents first: it starts
+  only after the question was answered, and Cancel means that it does not start (decision, 2026-12-19).
 - **OUTSIDE-042** (stage 1) — The check and the write follow each other directly, and the new file takes the old one's
   place in one step. A change in the instant between them cannot be ruled out (decision).
 - **OUTSIDE-043** (stage 2) — **Write-protected files can be edited**, and the user is told when saving (capture: "Allow
@@ -215,7 +227,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   Whatever it changes after that is treated like any outside change, with at most one question after the operation has
   ended, not one while it runs (decision).
 - **OUTSIDE-053** (stage 1) — **Typing is never slowed down.** Watching, reading, comparing and evaluating run away from
-  the UI thread, which only takes over finished edits, at most a few documents per frame (AGENTS.md rule 24). Targets
+  the UI thread, which only takes over finished edits, in each frame one document and then more until 4 milliseconds
+  have passed (AGENTS.md rule 24). Targets
   for `perf/budgets.toml` (decision; none was measured on the product):
 
   | What | Target |
@@ -286,7 +299,8 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   changes (capture, with the values seen): "Detect when file is changed outside the environment" (on), below it "Reload
   modified files unless there are unsaved changes" (on), and "Allow editing of read-only files; warn when attempting to
   save" (on). All three are on by default. Each is a setting that is built
-  together with the behavior it controls, also while the page is missing (operator, 2026-12-18; AGENTS.md rule 57).
+  together with the behavior it controls, also while the page is missing (operator, 2026-12-18; AGENTS.md rule 57). The
+  first two are `documents.detect-outside-changes` and `documents.load-changed-files` (decision).
 
 ### Automation
 
@@ -303,7 +317,7 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   |---|---|
   | `file.load-from-disk` with the optional `path` | harmless; its question's answers as below |
   | `file.save`, `file.save-all` | harmless; they can meet the questions of OUTSIDE-040 and OUTSIDE-043 |
-  | "Keep My Edits", "Cancel" | harmless |
+  | "Keep My Edits" (`keep`), "Cancel" | harmless, because `keep` decides nothing for an agent (OUTSIDE-023) |
   | "Load from Disk" (`load`), in every question | Discard Unsaved Work |
   | "Save My Version" (`save-mine`) | Delete Files: a file that exists is replaced by another |
   | "Remove Protection and Save" (`remove-protection`) | Delete Files |
