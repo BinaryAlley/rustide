@@ -211,9 +211,11 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   the user only. The state also has `places`, each with its name and whether it is implemented (QUICKFIND-030), and
   `width`.
 - **QUICKFIND-044** (stage 1) — **For agents** (decision). `edit.quick-find` opens the box for an agent with the last text:
-  it is not filled from the editor, it does not take the focus, and a box that is open stays as it is. A command that
-  finds nothing fails for an agent with the sentence that the status bar has, `"text" was not found.` as in Find in Files, so that nobody
-  takes it for a success (AGENTS.md rule 30).
+  it is not filled from the editor, it does not take the focus, and a box that is open stays as it is. Finding runs in
+  the background, so Find Next and Find Previous answer an agent with "started" and the number of the operation, as in
+  Find in Files, and the state has `lastStep` for each document: `operation`, `status` (`running`, `found`, `not-found`)
+  and `message`, which is `"text" was not found.` or null. If it is known already that there is nothing, the command may
+  fail at once with the same sentence. It never says "completed" when nothing was found (AGENTS.md rule 30).
 
 ## Measurements
 
