@@ -94,10 +94,11 @@ questions.
   - outer targets: a narrow window with a small arrow pointing outward (dock along that side, outside the pane's
     group).
 - **DOCK-056** — **Targets over the document area** (the nine targets observed, what they do decision, 2026-12-19). The outer
-  ones dock the window beside the document area, as a pane on that side. The center makes it a tab among the documents
+  ones dock the window beside the document area, as a pane on that side that takes 30% of it. The center makes it a tab among the documents
   (DOCK-024), and the inner ones would split the document area, so they count as not implemented as long as those two
   are: they are drawn in the not-implemented red (AGENTS.md rule 30), they have no drop preview, and a drop on one says
-  in the status bar that it is not implemented and leaves the window where it was before the drag.
+  in the status bar that it is not implemented and changes nothing: a docked window stays docked, and one that floats stays
+  where it was dropped.
 - **DOCK-015** — At the same time, four single edge targets appear at the four edges of the area that holds the panes,
   below the toolbars and between the strips of hidden windows, each centered along its edge, with a
   narrow-window-and-arrow glyph pointing to that edge (dock along the main window's edge). *Corrected (2026-12-19):* it
