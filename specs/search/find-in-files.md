@@ -251,7 +251,7 @@ Sizes are screen pixels at 100%, measured on captures.
 
 ## Out of scope
 
-- Finding in the current document with its small window (Ctrl+F, Ctrl+H): a spec of its own.
+- Finding in the current document with its small box (Ctrl+F, Ctrl+H): [quick-find.md](quick-find.md).
 - Finding classes, files and commands by name.
 - An index that makes searches faster, beyond what the targets of AGENTS.md rule 46 need.
 
