@@ -188,6 +188,9 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     becomes the file, without a question. When somebody else has changed the file since, the user decides (FILECMD-043).
   - A temporary file that is not complete, because the power failed while it was being written, does not take the file's
     place, since it would damage it. It is not deleted either, and the Output window names it (decision).
+  - When Rustide's own settings file is missing and only an incomplete temporary file lies beside it, the name of that file
+    decides. If there was no settings file before, there are no settings, and saving them works. If there was one, reading
+    and saving both fail, nothing is changed, and the message names the full path of the temporary file (decision).
   - A save that is just running, also in another Rustide, is not disturbed, although it looks the same for a moment.
   - Of several such files for one file the newest is finished first; an older one with another text is for the user to
     decide (FILECMD-043).
