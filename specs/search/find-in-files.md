@@ -221,6 +221,14 @@ All of this is decision, 2026-12-19, except where marked.
   and closing its window gives it up. The commands act on the results window that was used last. Append Results is
   disabled without a results window; new results come behind those that are there, a line that is there already is not
   listed twice, and Refresh runs all searches of that window again.
+  - Refresh in a kept window renews that window. Replace All uses another window too when the results are kept. A kept
+    window can always be given up, also while there are five.
+  - After appending, the title and the line that repeats the search are those of the latest one, the filters stay, and the
+    last line counts what is listed, without duplicates. Append Results is off again after a restart.
+  - Kept windows keep their results when the window layout is reset.
+  - Find All takes `appendResults` and `appendWindow`, the number of the window, by default the one that was used last.
+    `find-in-files.results-windows` is `{ windows: [{ window, toolWindow, title, isKept, isUsedLast }] }`, and the other
+    states of the results show the window that was used last.
 - **FINDFILES-074** (stage 2) — **List View** shows the lines that Copy writes, and everything else works as in the list. It is
   kept over a restart. **Context menu**: Show Columns has the four columns with check marks, of which Code cannot be
   hidden; with Lock column widths they cannot be dragged; both are kept. A right click selects the row under the pointer
