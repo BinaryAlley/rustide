@@ -3,7 +3,8 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling (inferred from the
 sizes); the status bar is on none of the captures of a search in the document
 Observer: agent session, 2026-12-19, from sixteen operator-provided captures, twelve of them of the
-box, the others of Find in Files (not kept in the repository)
+box, the others of Find in Files (not kept in the repository); the places, the current block and the selection also by an
+agent session, 2026-12-20, in the product (Visual Studio 2022, version not recorded) with our own sample files
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/using-regular-expressions-in-visual-studio?view=vs-2022;
@@ -201,14 +202,17 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 
 ### More places
 
-- **QUICKFIND-030** (stage 3; the list itself stage 1) — **Where to search**: "Current document", "All open documents",
-  "Current project" and "Entire solution", in this order (observed). Before them stands "Selection" while several lines
-  are selected (decision). Current document is the default, each time a box opens, so that Ctrl+F never searches more
-  than the user sees by surprise (decision). Until stage 3 the other places are drawn as not implemented (AGENTS.md
-  rule 30).
-  - With several lines selected, opening the box chooses Selection and does not take the selected text as search text; the
-    setting `find.limit-to-selection` ("Automatically limit search to selection", on) switches this off. The place stays
-    marked while its text is edited (decision).
+- **QUICKFIND-030** (stage 3; the list itself stage 1) — **Where to search**: "Current block (...)", "Selection",
+  "Current document", "All open documents", "Current project" and "Entire solution", in this order (observed,
+  2026-12-20). The block is there when there is one at the caret (QUICKFIND-038), Selection while something is selected,
+  also within one line (observed, 2026-12-20). The list is as wide as its longest row and may reach beyond the editor
+  (observed, 2026-12-20). Until stage 3 the other places are drawn as not implemented (AGENTS.md rule 30).
+  - The place that was chosen last is there again when a box opens, in another document too. "Current block" means the one
+    at the caret then. Where there is no block, and after a limited selection, it is Current document (observed,
+    2026-12-20). After a restart it is Current document (decision, 2026-12-20).
+  - With several lines selected, opening the box chooses Selection and does not take the selected text as search text
+    (observed, 2026-12-20); the setting `find.limit-to-selection` ("Automatically limit search to selection", on)
+    switches this off.
   - In the places that are wider than the document, Find Next, Find Previous, Find All and the replacing go through the
     files as in Find in Files, by its commands (FINDFILES-023, FINDFILES-050 to FINDFILES-059). Without that feature
     these places are not offered. Marks and number stay those of the document (decision).
@@ -221,17 +225,20 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-033** (stage 3) — **Carets at matches** (Shift+Alt+. for the next, Shift+Alt+; for all, public
   documentation) find what EDITOR-097 says, exactly and with the same capitals, whatever the options of the box are
   (decision, 2026-12-19).
-- **QUICKFIND-034** (stage 3) — **Selection in detail** (decision, 2026-12-19):
-  - It is the main selection when that goes over several lines. With a rectangle or several carets the place is Current
-    document.
+- **QUICKFIND-034** (stage 3) — **Selection in detail** (observed, 2026-12-20, where nothing else is said):
+  - Ctrl+F and Ctrl+H choose it by themselves when the selection goes over several lines, and for a rectangle; the search
+    text stays the last one. With a selection in one line the place is Current document and the selected text is searched
+    for. One whole line with its line break counts as one line: the text is the line with its indent, without the break.
+    With several carets the place is Current document (decision).
+  - It begins and ends exactly at the letters where the selection did, not at whole lines. It looks like the block of
+    QUICKFIND-038. The selection lies over it until a match is selected; then the area stays.
   - Only matches that are wholly inside count, for the marks, the number, the steps and where they begin again. `^` and `$`
-    stay the ends of lines.
-  - Text that is typed or replaced at its edges belongs to it. When nothing is left of it, the place is Current document.
-  - It stays until the box is closed, another place is chosen, or Ctrl+F is pressed with another selection. The search
-    text is the last one then.
-  - Replace All stays inside, and Undo brings the place back with the text.
-  - It looks like the block of QUICKFIND-038, with the colors of THEMEDARK-328 (observed for a block, inferred for a
-    selection). They are told apart from the selection and from the marks.
+    stay the ends of lines (decision; marks and steps observed).
+  - It ends, and the place is Current document, when the user clicks into the text, inside the area too. It also ends with
+    Ctrl+F while a match is selected, as that is a selection in one line; the match is the search text then. Find Next and
+    Find Previous do not end it.
+  - Replace All stays inside, the area grows and shrinks with the new texts and stays, and one Undo takes everything back,
+    with the area and the marks. When nothing is left of it, the place is Current document (decision).
   - Find All names "Selection" as the place, and Refresh searches the place where it has moved to.
   - In the state `place` is `selection`, and `searchedRange` is where it is; it is null for the places that are not a part
     of the document. Agents cannot choose it; they give Find in Files a text.
@@ -290,21 +297,29 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - The commands are `edit.incremental-search` and `edit.reverse-incremental-search`, for the user only. The state
     `quick-find.incremental-search` is `{ path, text, isBackwards, isFound }`, or null.
 - **QUICKFIND-038** (stage 3) — **Current block** is a place that limits the search to the block around the caret.
-  - **In the list**: the capture shows it as the chosen place, with the list closed (observed). The list with four entries
-    (QUICKFIND-030) did not have it, so it is not offered everywhere, probably not outside of every type (inferred). It
-    stands behind "Selection" and before "Current document" (public documentation of an older version; inferred for this
-    one).
-  - **Label**: for a class its name alone, without the namespace, as in "Current block (Cart)" (observed). For a method
-    "Current block (" and then the declaration: the return type and the name of the type without its namespace, such as
-    "Current block (void Cart" (observed). The name of the member, the types and names of its parameters and ")" follow,
-    as in "Current block (void Cart.Add(string name))" (inferred). What does not fit is cut off at the end of the
-    control, in the middle of a letter and without dots (observed).
-  - **Which block**: the procedure, module, paragraph or code block at the caret (public documentation of an older
-    version). With the caret in the body of a method it is the whole method, from the first word of its declaration to
-    its closing brace, and not only what is between the braces (observed). Comments above the method, with an empty line
-    between, do not belong to it (observed). With the caret in inner braces it is still the whole method (operator,
-    2026-12-19). With the caret outside of the methods it is the whole class (operator, 2026-12-19), with its comments,
-    the empty lines and its members (observed with the caret in the empty line above a method).
+  - **In the list** it is the first row, before "Selection" and "Current document" (observed, 2026-12-20).
+  - **Which block** (observed, 2026-12-20): the innermost declaration around the caret, also without a body: a method,
+    constructor, finalizer, operator, property, indexer, event, field, enum member, delegate, class, struct, record,
+    interface, enum or namespace. The accessors of a property belong to the property; a local function, a lambda and inner
+    braces belong to their member. Outside of every declaration, as among the `using` lines, there is none.
+  - **Where it begins and ends** (observed, 2026-12-20): at the first letter of the declaration with its attributes, and
+    directly behind its last character. Comments above it do not belong to it, plain ones and documentation alike. With the
+    caret directly before the first letter it is the member; with the caret in the indent in front of it, in a comment
+    above it or directly behind its closing brace it is the next outer block, so for a member its type and for a type its
+    namespace.
+  - **In a file without such a structure**, as a text file, it is the paragraph, the lines up to the next empty line, with
+    the label "Current block (Current Paragraph)". On an empty line there is none (observed, 2026-12-20).
+  - **Label** (observed, 2026-12-20): "Current block (...)" with the type of the result, the names of the types around it
+    without the namespace, the name, and the parameters with types and names:
+    "void Cart.Add(string name, int amount)", "Cart.Cart(int item)", "Cart.~Cart()", "int Cart.Total",
+    "string Cart.this[int index]", "Cart Cart.+(Cart left, int right)", "int Cart.Line.Price()" for a type inside a type,
+    "Cart", "Cart.Line", "Person(string item, int Age)" for a record with parameters, "void Handler(int item)" for a
+    delegate, and "Shop" for a namespace. An enum member shows only "?" in the brackets; Rustide shows its name there, as
+    in "Color.Red" (decision, 2026-12-20). The list shows the whole label;
+    in the box it is cut off at the end of the control, in the middle of a letter and without dots.
+  - **While its text is edited** (observed, 2026-12-20) it keeps to the text: what is typed inside belongs to it, what is
+    typed directly before or behind it does not. When all of it is deleted, nothing is marked and the label stays until the
+    next step or Ctrl+F, which take the block at the caret.
   - **The area**: every line has a rectangle of its own with a fill and a thin border on all four sides, so that two
     borders lie between two lines (observed). The first line begins at the first letter of the declaration; the others
     begin at column 1, so the indent belongs to them. Each ends one letter's width behind its text, the place of the
@@ -319,18 +334,12 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - **What is found**: matches are marked inside the area only, also in the scroll bar (two marks observed, both inside;
     that the text occurs outside too is inferred). The area has no mark of its own in the scroll bar (observed).
   - **In Rustide** (decision, 2026-12-19):
-    - The block is the innermost member around the caret that has a body: a method, constructor, finalizer, operator,
-      property, indexer or event with accessors, also with "=>". In a local function, a lambda or inner braces it is
-      still the member. Without such a member around the caret it is the innermost type around it: a class, struct,
-      record, interface or enum. Attributes belong to the block, comments above it do not. Outside of every type and in
-      files without such a structure the place is not offered. The structure is the one that the frontend has itself, so
-      it is there without the language host.
+    - The structure is the one that the frontend has itself, so the block is there without the language host.
     - **It follows the caret** (operator, 2026-12-20: the product keeps the block that was chosen, so that another method
       needs Esc and Ctrl+F again, "more like a bug"). When the user puts the caret into another member, or between the
       members of a type, that is the block from then on, with its label, its area, its marks and its number, without
-      opening the box anew. Where there is no block, as outside of every type, the last one stays. The steps from match to
+      opening the box anew. Where there is no block, as outside of every declaration, the last one stays. The steps from match to
       match and the replacing stay inside the block and do not change it.
-    - While its text is edited it keeps to the text under the rules of QUICKFIND-034.
     - Find All shows the label as the place, and Refresh searches where the block has moved to.
     - In the state `place` is `current-block`, with `searchedRange`; the entry in `places` has the whole label. Agents
       cannot choose it.
@@ -399,6 +408,7 @@ Sizes are screen pixels at 100%, measured on captures. Places inside the box cou
 | Selected match | the same place and size as a mark; its mark in the scroll bar too, with the caret's mark of 2 px across it, on top | pixel runs |
 | Searched block: lines | one rectangle for each line, as high as the line (about 15.3 px here); border about 1 px on each side, between two lines 2 to 3 px together; right end 7 px behind the text, one letter's width, in the last line 0 to 1 px | pixel rows and columns; text at about 90% zoom (inferred from the width of the letters) |
 | Searched block: empty line | 8 to 9 px wide with its borders, as high as every line, beginning at column 1 | pixel rows of three empty lines |
+| Searched block at 100% zoom | lines 17 px apart, each with 14 px of plain fill; between two lines 3 px, #47535D, #83858B, #47535D; right end 8 px behind the text, one letter's width; an empty line 10 px wide with its borders | pixel rows and columns, own capture of the product |
 | Searched block: left end | first line directly at the first letter; the others 3 px left of the first structure line, where column 1 begins | pixel rows |
 | Box on that capture | 252 px wide with its borders, inside 52 px high, search text 175 px wide, line of the focus 3 px: 90% of the sizes above, so the box probably follows the zoom of the editor (inferred) | pixel runs |
 | Tooltip of the search text | 77 × 26 px with "Search term", directly below the search text, from its left edge | pixel runs |
@@ -467,11 +477,13 @@ the mark beside it is weaker than the 80% measured before F3.
    Find Next is inferred.
 3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to
    QUICKFIND-055.
-4. Partly answered (operator and a second capture, 2026-12-19): inner braces, the whole class outside of its methods,
-   and empty lines (QUICKFIND-038). Still open for the current block: how the open list looks with it and where it
-   stands there; which block it is in a property or in a type inside a type, and whether there is one outside of every
-   type; where the area of a class begins and ends, since both are out of view on the capture; whether documentation
-   comments and attributes directly above belong to it; what happens while its text is edited; and whether a limited
-   selection looks the same. That the block does not follow the caret there is answered (operator, 2026-12-20). Rustide does as QUICKFIND-038
-   decides until a capture says otherwise.
+4. Answered (observed, 2026-12-20): the current block and the limited selection, QUICKFIND-030, QUICKFIND-034 and
+   QUICKFIND-038. That the block does not follow the caret in the product is confirmed: it changes only with Ctrl+F, with
+   Find Next and with opening the list of places. Rustide lets it follow (operator, 2026-12-20).
 5. Answered (operator, 2026-12-20): the box has the zoom of the editor (QUICKFIND-039).
+6. For the operator: in the product, typing selects the first match at once, Enter goes on to the second one, and Esc leaves
+   the match selected (observed, 2026-12-20). QUICKFIND-004 and QUICKFIND-010 say that the caret stays where it was until
+   Find Next, and is there again after Esc (operator, 2026-12-19). Until it is answered they hold.
+7. Answered (decision, 2026-12-20): the product also opens a dialog when nothing is found, when every match was visited and
+   after Replace All, and closes the list of places and the box with one Esc (observed). In Rustide the status bar says the
+   first (QUESTION-002), and each Esc does one thing (QUICKFIND-004).
