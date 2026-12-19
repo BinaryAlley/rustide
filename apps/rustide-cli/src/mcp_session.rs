@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, BufRead, Write},
-    path::{Path, PathBuf},
+    path::{self, Path, PathBuf},
     rc::Rc,
     thread,
     time::Duration,
@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{App, AppContext as _, FutureExt as _};
 use rustide::Workbench;
-use rustide_automation::{AutomationEndpoint, TcpAutomationClient, start_automation};
+use rustide_automation::{AutomationClient as _, AutomationEndpoint, TcpAutomationClient, start_automation};
 use rustide_git::GitServiceOptions;
 use rustide_user_interface::{DocumentEntry, ExitWork, exit_rustide, register_exit_work};
 use rustide_workspace::HostLaunchOptions;
@@ -29,7 +29,8 @@ const SESSION_PATIENCE: Duration = Duration::from_secs(10);
 ///
 /// # Errors
 ///
-/// Returns why the session cannot start: the workbench cannot be created or the thread cannot be started.
+/// Returns why the session cannot start: a folder that `arguments` give the agent cannot be found, the workbench cannot be created or the thread cannot be
+/// started.
 pub fn start_headless_mcp(
     app: &mut App,
     arguments: CliArguments,
@@ -37,12 +38,14 @@ pub fn start_headless_mcp(
     input: impl BufRead + Send + 'static,
     output: impl Write + Send + 'static,
 ) -> Result<(), String> {
+    let allowed_folders = full_paths(&arguments.allowed_folders)?;
+    let (client, answering) = start_automation(app);
+    // This looks at the disk, before there is anything that could wait for it.
+    client.announce_folders(&allowed_folders).map_err(|error| error.to_string())?;
     let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options).map_err(|error| error.to_string())?;
     if let Some(path) = arguments.solution {
         workbench.solution.update(app, |service, context| service.open(path, context));
     }
-    let (client, answering) = start_automation(app);
-    let allowed_folders = arguments.allowed_folders;
     thread::Builder::new()
         .name("mcp".to_owned())
         .spawn(move || {
@@ -102,10 +105,19 @@ fn report_unsaved(paths: &[PathBuf], output: &mut impl Write) -> io::Result<()> 
 ///
 /// # Errors
 ///
-/// Returns why, in a sentence, when no Rustide can be reached or the input or output fails.
+/// Returns why, in a sentence, when no Rustide can be reached, it cannot find a folder that `arguments` give the agent, or the input or output fails.
 pub fn serve_attached_mcp(arguments: &CliArguments, endpoint_file: &Path, input: impl BufRead, output: impl Write) -> Result<(), String> {
     let client = AutomationEndpoint::read(endpoint_file).and_then(|endpoint| TcpAutomationClient::connect(&endpoint)).map_err(|error| error.to_string())?;
-    serve_mcp(input, output, &client, &arguments.allowed_folders).map_err(|error| error.to_string())
+    serve_mcp(input, output, &client, &full_paths(&arguments.allowed_folders)?).map_err(|error| error.to_string())
+}
+
+/// Returns the full paths of `folders`, which can be written from the folder this program runs in. The desktop Rustide runs in another one.
+///
+/// # Errors
+///
+/// Returns which one has no full path, and why.
+fn full_paths(folders: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    folders.iter().map(|folder| path::absolute(folder).map_err(|error| format!("the folder {} cannot be used: {error}", folder.display()))).collect()
 }
 
 #[cfg(test)]

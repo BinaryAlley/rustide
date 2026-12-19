@@ -5,6 +5,8 @@ use std::{
     path::{MAIN_SEPARATOR_STR, Path, PathBuf},
 };
 
+use rustide_platform::PathDestination;
+
 use crate::{SolutionEntry, WorkspaceError, sln_reader, slnx_reader};
 
 /// A solution file as read from disk: its folders, projects and solution items.
@@ -12,6 +14,8 @@ use crate::{SolutionEntry, WorkspaceError, sln_reader, slnx_reader};
 pub struct SolutionFile {
     /// The absolute path of the solution file.
     path: PathBuf,
+    /// Where the path of the folder that holds the file led when the file was read.
+    followed_folder: Option<PathBuf>,
     /// The solution's name: the file name without its extension.
     name: String,
     /// The top-level entries.
@@ -27,7 +31,9 @@ impl SolutionFile {
     pub fn read(path: &Path) -> Result<Self, WorkspaceError> {
         let bytes = fs::read(path).map_err(|error| WorkspaceError::SolutionFileUnreadable { path: path.to_path_buf(), reason: error.to_string() })?;
         let text = String::from_utf8_lossy(&bytes);
-        Self::parse(path, &text)
+        let solution = Self::parse(path, &text)?;
+        let followed_folder = PathDestination::of(solution.folder()).path().map(Path::to_path_buf);
+        Ok(Self { followed_folder, ..solution })
     }
 
     /// Parses `text` as the solution file at `path`, choosing the format by the file's extension. Relative paths in the
@@ -48,7 +54,7 @@ impl SolutionFile {
         }
         .map_err(|reason| WorkspaceError::SolutionFileInvalid { path: path.to_path_buf(), reason })?;
         let name = path.file_stem().map_or_default(|stem| stem.to_string_lossy().into_owned());
-        Ok(Self { path: path.to_path_buf(), name, entries })
+        Ok(Self { path: path.to_path_buf(), followed_folder: None, name, entries })
     }
 
     /// Returns the absolute path of the solution file.
@@ -59,6 +65,12 @@ impl SolutionFile {
     /// Returns the folder that holds the solution file.
     pub fn folder(&self) -> &Path {
         self.path.parent().unwrap_or_else(|| Path::new(""))
+    }
+
+    /// Returns where the path of the folder that holds the solution file led when the file was read, since it can go through links. It is `None` when nobody
+    /// can say, and for a file that was not read from disk.
+    pub fn followed_folder(&self) -> Option<&Path> {
+        self.followed_folder.as_deref()
     }
 
     /// Returns the solution's name: the file name without its extension.

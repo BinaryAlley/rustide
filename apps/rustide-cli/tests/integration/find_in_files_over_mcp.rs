@@ -228,30 +228,38 @@ fn serve_mcp_when_an_agent_lists_the_tools_should_offer_only_the_options_of_the_
     }
 }
 
-/// Covers FINDFILES-064 and AGENTS.md rule 63: a person has a file outside open, whose folder is the current directory. Its neighbors stay closed to the
-/// agent and count as unread.
+/// Covers FINDFILES-064 and AGENTS.md rule 63: a person has a file outside open, whose folder is the current directory, or one that only a link leads to. No
+/// search runs there for an agent, and neither the answer nor the state tells it anything about the files there. What the person found stays.
 #[test]
 fn serve_mcp_when_the_current_directory_is_outside_should_not_search_its_files_for_an_agent() {
     // Arrange
     let files = solution_that_leads_outside();
     let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
-    shared.person_runs("file.open-file", &[("path", &files.path("Outside/Shared.cs").to_string_lossy())]);
-    let here = [("text", "Total"), ("lookIn", "current-directory")];
-    shared.person_runs("find-in-files.find-all", &here);
-    let person_found = shared.found_files();
+    let mut answers = Vec::new();
 
-    // Act
-    let (searched, search_failed) = shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "current-directory" }));
+    for (active, for_a_person) in [("Outside/Shared.cs", &["Neighbor.cs", "Shared.cs"][..]), ("Shop/App/Link/Linked.cs", &["Linked.cs"])] {
+        shared.person_runs("file.open-file", &[("path", &files.path(active).to_string_lossy())]);
+        shared.person_runs("find-in-files.find-all", &[("text", "Total"), ("lookIn", "current-directory")]);
+        let (person_found, before, open_before) = (shared.found_files(), shared.results(), shared.open_documents());
 
-    // Assert
-    let results = shared.results();
-    assert_eq!(person_found, ["Neighbor.cs", "Shared.cs"]);
-    assert!(!search_failed, "{searched}");
-    assert_eq!(
-        (&results["resultCount"], &results["counts"]["searchedFiles"], &results["counts"]["unreadFiles"]),
-        (&json!(0), &json!(0), &json!(2)),
-        "{results}"
-    );
+        for (command, arguments) in [
+            (FIND_ALL, json!({ "text": "Total", "lookIn": "current-directory" })),
+            ("command_find-in-files_refresh", json!({})),
+            ("command_find-in-files_find-next", json!({ "text": "Total", "lookIn": "current-directory" })),
+        ] {
+            // Act
+            let (answer, has_failed) = shared.agent_call(command, arguments);
+
+            // Assert
+            assert!(has_failed, "{active}, {command}: {answer}");
+            assert_eq!(shared.results(), before, "{active}, {command}: what the person found is gone");
+            assert_eq!(shared.open_documents(), open_before, "{active}, {command}");
+            answers.push(answer);
+        }
+        assert_eq!(person_found, for_a_person, "{active}");
+    }
+    assert!(answers.iter().all(|answer| *answer == answers[0]), "the answers tell the folders apart: {answers:?}");
+    assert!(answers[0].to_string().contains("AI agents cannot search that folder."), "{answers:?}");
 }
 
 /// Covers FINDFILES-064: an open document is in memory, and yet its text is that of a file outside, also when only a link leads there.

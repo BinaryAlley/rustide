@@ -4911,6 +4911,7 @@ dependencies = [
  "parking_lot",
  "proptest",
  "raw-window-handle",
+ "rustide-testkit",
  "rustix",
  "tempfile",
  "thiserror 2.0.21",
@@ -4954,6 +4955,9 @@ dependencies = [
 [[package]]
 name = "rustide-testkit"
 version = "0.0.0"
+dependencies = [
+ "tempfile",
+]
 
 [[package]]
 name = "rustide-text"

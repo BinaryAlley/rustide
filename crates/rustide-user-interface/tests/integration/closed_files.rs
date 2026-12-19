@@ -77,8 +77,10 @@ fn save_all_when_an_agent_runs_it_should_name_the_changed_documents_it_left_out(
     for is_closed_one_changed in [true, false] {
         // Arrange
         let shell = FileCommandShell::new().expect("the shell can be set up");
-        close_folder(&shell.context);
-        let [closed, ordinary] = [CLOSED, "closed-not.txt"].map(|name| shell.open(name));
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        shell.open_solution_in(folder.path()).expect("the solution can be written");
+        shell.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path().join("closed"), REFUSAL)));
+        let [closed, ordinary] = [CLOSED, "closed-not.txt"].map(|name| shell.open(&folder.path().join(name).to_string_lossy()));
         shell.change(&ordinary);
         if is_closed_one_changed {
             shell.change(&closed);
@@ -150,9 +152,12 @@ fn answer_when_an_agent_answers_a_question_that_no_agent_caused_should_go_on_for
 fn open_when_an_agent_opens_a_solution_should_look_first_whether_it_is_closed() {
     for is_closed in [true, false] {
         // Arrange
-        let context = TestAppContext::single();
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let context = &shell.context;
         let folder = tempfile::tempdir().expect("a temporary folder can be created");
-        let path = folder.path().join("Sample.slnx");
+        // The solution that the person opened lets the agent use the folder (MCPOPTIONS-059). The agent opens the other one in a service of its own.
+        shell.open_solution_in(folder.path()).expect("the solution can be written");
+        let path = folder.path().join("Other.slnx");
         fs::write(&path, "<Solution />").expect("the folder is writable");
         if is_closed {
             context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path(), REFUSAL)));

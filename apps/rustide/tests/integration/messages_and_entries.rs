@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService}
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::workbench::git_that_reads_nothing;
+use crate::workbench::{git_that_reads_nothing, open_solution_in};
 
 /// Returns the state `state`, as an agent reads it, or null when it cannot be read.
 fn read_state(context: &TestAppContext, state: &str) -> Value {
@@ -29,8 +29,9 @@ fn answer_request_when_an_agent_goes_to_a_message_and_an_entry_should_put_the_ca
     // Arrange
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    open_solution_in(&context, &workbench, folder.path()).expect("the solution opens");
     let path = folder.path().join("Notes.txt");
     fs::write(&path, "é𝄞 text\n".repeat(50)).expect("the file can be written");
     let (output, source) = context

@@ -1,13 +1,14 @@
 //! Integration tests for [`FindInFiles`]: what it registers, and how its parts work at the same time.
 
 use gpui::AppContext as _;
-use rustide_commands::{CommandError, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome};
 use rustide_find_in_files::FindInFiles;
 use rustide_platform::is_same_path;
-use rustide_user_interface::{DocumentWell, SolutionService};
-use rustide_workspace::HostLaunchOptions;
+use rustide_user_interface::{CommandDispatcher, DocumentWell, SolutionService};
+use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
+use serde_json::Value;
 
-use crate::find_shell::{FIND_NEXT, FindShell, GO_TO_RESULT, SEARCH, ids, needle_in_the_last_file, places, shop, value_at};
+use crate::find_shell::{FIND_ALL, FIND_NEXT, FindShell, GO_TO_RESULT, SEARCH, ids, needle_in_the_last_file, places, shop, value_at};
 
 /// A feature that is created twice would have two lists of results under one name.
 #[test]
@@ -144,4 +145,41 @@ fn go_to_result_when_the_file_is_open_under_another_spelling_should_use_that_doc
     assert_eq!(places(&shell.results())[index], ("CART.cs".to_owned(), 3, 5));
     let documents = shell.state("shell.documents");
     assert_eq!(value_at(&documents, "/documents").as_array().map(Vec::len), Some(1), "{documents}");
+}
+
+/// Covers FINDFILES-064: when no open document tells that the folder to look in leads outside, the search finds out before it lists a file. It ends without the
+/// names or the number of the files there, and so does a find step. A person's search is not limited.
+#[test]
+fn find_all_when_only_the_disk_tells_that_the_folder_leads_outside_should_list_nothing_for_an_agent() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "Total\n");
+    files.write("Elsewhere/Linked.cs", "Total\n");
+    files.link_folder("Shop/App/Link", "Elsewhere");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.open(&files.path("Shop/App/Link/Linked.cs"));
+    let for_a_person = shell.find("Total", &[("lookIn", "current-directory")]);
+    shell.run("window.close-document", &[]);
+    let arguments = CommandArguments::default().with("text", "Total").with("lookIn", "current-directory");
+
+    for command in [FIND_NEXT, FIND_ALL] {
+        // Act
+        let outcome = shell.context.update(|app| {
+            CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(command), &arguments, agent_app))
+        });
+        shell.settle();
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "{command}: {outcome:?}");
+        assert_eq!(shell.active_document(), Value::Null, "{command}");
+    }
+    let results = shell.results();
+    assert_eq!(places(&for_a_person), [("Linked.cs".to_owned(), 1, 1)]);
+    assert_eq!(value_at(&shell.state(SEARCH), "/step/status"), "stopped");
+    assert_eq!(value_at(&results, "/search/status"), "stopped", "{results}");
+    for number in ["/resultCount", "/counts/searchedFiles", "/counts/unreadFiles"] {
+        assert_eq!(value_at(&results, number), 0, "{number}: {results}");
+    }
+    assert!(!results.to_string().contains("Linked.cs"), "{results}");
 }

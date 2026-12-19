@@ -223,9 +223,19 @@ impl FileCommandShell {
     /// Returns why the solution's file could not be written.
     pub(crate) fn open_solution(&mut self) -> Result<(), String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
-        let path = folder.path().join("Sample.slnx");
-        fs::write(&path, "<Solution />").map_err(|error| error.to_string())?;
+        self.open_solution_in(folder.path())?;
         self.folders.push(folder);
+        Ok(())
+    }
+
+    /// Opens an empty solution in `folder`, whose files an agent may then use (MCPOPTIONS-059), and waits until it has loaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the solution's file could not be written.
+    pub(crate) fn open_solution_in(&self, folder: &Path) -> Result<(), String> {
+        let path = folder.join("Sample.slnx");
+        fs::write(&path, "<Solution />").map_err(|error| error.to_string())?;
         let (signal, loaded) = async_channel::bounded::<()>(1);
         let _subscription = self.context.update(|app| {
             app.observe(&self.solution, move |service, observer_app| {

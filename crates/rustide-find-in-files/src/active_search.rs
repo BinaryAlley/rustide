@@ -1,11 +1,9 @@
 //! The [`ActiveSearch`] type.
 
-use std::sync::Arc;
-
 use gpui::Task;
 use serde_json::{Value, json};
 
-use crate::{search_access::SearchAccess, search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
+use crate::{search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
 
 /// The search that the results belong to, running or ended.
 #[derive(Debug)]
@@ -18,8 +16,6 @@ pub(crate) struct ActiveSearch {
     pub(crate) choices: SearchChoices,
     /// Where it looks.
     pub(crate) place: SearchPlace,
-    /// Which files it may read.
-    pub(crate) access: Arc<SearchAccess>,
 }
 
 /// How far a search is.

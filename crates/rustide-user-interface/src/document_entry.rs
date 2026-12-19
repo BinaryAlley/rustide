@@ -186,6 +186,11 @@ impl DocumentEntry {
         (self.state)(app)
     }
 
+    /// Returns where the document's path was found to lead when its file was read, or `None` when nobody looked.
+    pub fn destination(&self, app: &App) -> Option<PathDestination> {
+        (self.destination)(app)
+    }
+
     /// Checks whether the one on whose behalf something happens right now may change and save the document (GITBASE-098, MCPOPTIONS-054).
     ///
     /// # Errors
@@ -193,7 +198,7 @@ impl DocumentEntry {
     /// Returns why not: the document is from a folder that is closed to agents.
     pub fn check_access(&self, app: &App) -> Result<(), String> {
         let access = FileAccess::now(app);
-        if access.is_unrestricted() { Ok(()) } else { access.check(&self.path, (self.destination)(app).as_ref()) }
+        if access.is_unrestricted() { Ok(()) } else { access.check(&self.path, self.destination(app).as_ref()) }
     }
 
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not

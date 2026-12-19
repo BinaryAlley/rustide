@@ -1,60 +1,51 @@
 //! The [`SearchAccess`] type.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::{path::Path, sync::OnceLock};
 
 use rustide_platform::PathDestination;
 use rustide_user_interface::FileAccess;
 
-use crate::solution_limit::SolutionLimit;
+/// What an agent is told that wants to search a folder outside those it may use (FINDFILES-064).
+pub(crate) const FOLDER_REFUSAL: &str = "This did not run. AI agents cannot search that folder.";
 
 /// Which files a search may read for whoever started it (FINDFILES-064).
 ///
-/// [`FileAccess`] decides that, as for everything else in Rustide. The search is stricter with agents for as long as that does not know the folders of an
-/// agent's connection: [`SolutionLimit`]. People may read everything.
+/// [`FileAccess`] decides that, as for everything else in Rustide: an agent may read what is in its folders, and people everything. A search asks for many
+/// files, so this looks up once what is the same for all of them.
 #[derive(Debug)]
 pub(crate) struct SearchAccess {
     /// What whoever started the search may use.
     files: FileAccess,
-    /// The same, with the closed folders where their names led when the search went to the background. Following them again for every file would take most of
+    /// The same, with its folders where their names led when the search went to the background. Following them again for every file would take most of
     /// the search's time.
     followed_files: OnceLock<FileAccess>,
-    /// What limits agents beside that.
-    limit: SolutionLimit,
 }
 
 impl SearchAccess {
-    /// Creates the access of somebody who may use `files`, while the solution in `solution_folder` is open.
-    pub(crate) const fn new(files: FileAccess, solution_folder: Option<PathBuf>) -> Self {
-        Self { files, followed_files: OnceLock::new(), limit: SolutionLimit::new(solution_folder) }
+    /// Creates the access of somebody who may use `files`.
+    pub(crate) const fn new(files: FileAccess) -> Self {
+        Self { files, followed_files: OnceLock::new() }
     }
 
-    /// Looks up what the other questions need to know. Call it off the user interface thread.
+    /// Finds out where the folders lead, before the first file is asked for. Call it off the user interface thread.
     pub(crate) fn prepare(&self) {
-        self.limit.prepare();
         self.followed_files();
     }
 
-    /// Checks whether the files in `folder` may be listed, without asking the disk.
+    /// Checks whether the files in `folder` may be listed as far as its name tells, without asking the disk. [`Self::follow`] tells the rest.
     ///
     /// # Errors
     ///
     /// Returns why not, in a sentence.
     pub(crate) fn check_folder(&self, folder: &Path) -> Result<(), String> {
-        if self.files.is_unrestricted() {
-            return Ok(());
-        }
-        self.limit.check_name(folder)?;
         self.files.check(folder, None)
     }
 
-    /// Returns where `path` leads when the file there may be read, or `None` for people, who may read it wherever that is. Call it off the user interface
-    /// thread, before anything else is done with the file.
+    /// Returns where `path` leads when the file or folder there may be read, or `None` for people, who may read it wherever that is. Call it off the user
+    /// interface thread, before anything else is done with the file.
     ///
-    /// For an agent the order is what makes it safe: whether the path names another computer is told from its text, since asking there would tell that computer
-    /// about it. Then links are followed, and only where they lead counts. What is read has to be that place, so that a link changed
+    /// For an agent the order is what makes it safe: the name alone has to allow it first, since asking for a path on another computer would tell that computer
+    /// about it (FINDFILES-018). Then links are followed, and only where they lead counts. What is read has to be that place, so that a link changed
     /// meanwhile leads nowhere else.
     ///
     /// # Errors
@@ -64,28 +55,25 @@ impl SearchAccess {
         if self.files.is_unrestricted() {
             return Ok(None);
         }
-        self.limit.check_name(path)?;
+        self.files.check(path, None)?;
         let destination = PathDestination::of(path);
         self.followed_files().check(path, Some(&destination))?;
-        self.limit.check(&destination)?;
         Ok(Some(destination))
     }
 
-    /// Checks whether somebody who may use `files` may open the file at `path`, in which this search found something and which leads to `destination`. Nothing
-    /// is asked of the disk, so a file that is asked about before [`Self::prepare`] was called is closed to agents.
+    /// Checks whether somebody who may use `files` may open the file at `path`, in which a search of anybody found something and which leads to `destination`.
+    /// Its name has to allow it too, because the file is opened by that. Nothing is asked of the disk, so a file is closed to an agent while nobody has looked
+    /// where the agent's folder leads, unless the folder's name tells.
     ///
     /// # Errors
     ///
     /// Returns why not, as the sentence that the agent gets.
-    pub(crate) fn check_for(&self, files: &FileAccess, path: &Path, destination: &PathDestination) -> Result<(), String> {
-        files.check(path, Some(destination))?;
-        if files.is_unrestricted() || self.limit.check(destination).is_ok() {
-            return Ok(());
-        }
-        Err("This did not run. The result is in a file outside the folders that AI agents may use.".to_owned())
+    pub(crate) fn check_for(files: &FileAccess, path: &Path, destination: &PathDestination) -> Result<(), String> {
+        files.check(path, None)?;
+        files.check(path, Some(destination))
     }
 
-    /// Returns what whoever started the search may use, with the closed folders followed.
+    /// Returns what whoever started the search may use, with its folders followed.
     fn followed_files(&self) -> &FileAccess {
         self.followed_files.get_or_init(|| self.files.with_followed_folders())
     }

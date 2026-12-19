@@ -156,6 +156,7 @@ async fn work(
 ) -> Result<(), String> {
     let ready_pattern = pattern.compile()?;
     access.prepare();
+    files.check(&access)?;
     let files = Arc::new(Mutex::new(files.into_ordered().enumerate()));
     let workers: Vec<Task<()>> = (0..worker_count(&executor))
         .map(|_| {

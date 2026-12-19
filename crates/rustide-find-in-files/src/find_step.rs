@@ -131,6 +131,7 @@ impl FindStep {
         let task = executor.spawn(async move {
             let ready_pattern = pattern.compile()?;
             access.prepare();
+            files.check(&access)?;
             let ordered: Vec<FileToSearch> = files.into_ordered().collect();
             let looks = looks(&ordered, direction, start);
             let shared = Arc::new(SharedStep {

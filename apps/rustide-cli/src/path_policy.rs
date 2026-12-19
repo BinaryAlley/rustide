@@ -3,8 +3,6 @@
 use std::path::{Path, PathBuf};
 
 use rustide_platform::PathDestination;
-#[cfg(test)]
-use rustide_platform::normalize_lexically;
 
 /// Decides which paths an agent may pass to a command: absolute paths inside the folders the server was given or
 /// inside the open solution's folder (AGENTS.md rule 63), but none in Git's own data folder (GITBASE-098).

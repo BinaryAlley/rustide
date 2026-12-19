@@ -2,12 +2,16 @@
 
 use std::{error::Error, fs, path::PathBuf};
 
-use gpui::TestAppContext;
+use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_platform::PathDestination;
+use rustide_workspace::HostLaunchOptions;
 use tempfile::TempDir;
 
-use crate::{ClosedFolder, ClosedFolders, CommandDispatcher, FileAccess, GIT_FOLDER_REFUSAL, file_access::UNKNOWN_PLACE_REFUSAL};
+use crate::{
+    ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, FileAccess, GIT_FOLDER_REFUSAL, SolutionService, StatusMessage,
+    file_access::UNKNOWN_PLACE_REFUSAL, register_shell_commands,
+};
 
 /// What an agent is told about the closed folder of these tests.
 const REFUSAL: &str = "This did not run. The folder is closed.";
@@ -15,24 +19,43 @@ const REFUSAL: &str = "This did not run. The folder is closed.";
 /// Somebody who runs a command with a connection of their own.
 const AGENT: CommandOrigin = CommandOrigin::Agent(Some(AgentConnectionId::new(3)));
 
-/// An application in which a folder is closed.
+/// An application with a solution open, in whose folder a folder is closed.
 struct ClosedShell {
     /// The application.
     context: TestAppContext,
-    /// The folder that holds the closed one, named `closed`.
+    /// The solution's folder, which holds the closed one, named `closed`.
     folder: TempDir,
 }
 
 impl ClosedShell {
-    /// Creates the folders and closes the one.
+    /// Creates the folders, opens the solution as a person, so that agents may use its folder (MCPOPTIONS-059), and closes the one folder.
     ///
     /// # Errors
     ///
-    /// Returns why a folder could not be made.
+    /// Returns why something could not be set up.
     fn new() -> Result<Self, Box<dyn Error>> {
         let folder = tempfile::tempdir()?;
         fs::create_dir_all(folder.path().join("closed"))?;
+        let solution_file = folder.path().join("Sample.slnx");
+        fs::write(&solution_file, "<Solution />")?;
         let context = TestAppContext::single();
+        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let (signal, loaded) = async_channel::bounded::<()>(1);
+        let _subscription = context.update(|app| {
+            app.set_global(StatusMessage::default());
+            let solution = app.new(|_| SolutionService::new(options));
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents)?;
+            let subscription = app.observe(&solution, move |service, observer_app| {
+                if service.read(observer_app).session().is_some() && !service.read(observer_app).is_loading() {
+                    signal.close();
+                }
+            });
+            solution.update(app, |service, service_context| service.open(solution_file, service_context));
+            Ok::<_, Box<dyn Error>>(subscription)
+        })?;
+        context.executor().allow_parking();
+        let _closed = context.foreground_executor().block_test(loaded.recv());
         context.update(|app| ClosedFolders::close(app, ClosedFolder::new(folder.path().join("closed"), REFUSAL)));
         Ok(Self { context, folder })
     }

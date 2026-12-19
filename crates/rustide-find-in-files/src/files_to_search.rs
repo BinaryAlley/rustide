@@ -16,6 +16,7 @@ use crate::{
     file_to_search::{FileToSearch, ON_ANOTHER_COMPUTER, TextSource},
     folder_walk::{FolderWalk, is_left_out},
     path_key::PathKey,
+    search_access::{FOLDER_REFUSAL, SearchAccess},
 };
 
 /// What a search looks at, taken from the solution and the open documents at the moment when it began. Nothing of it was looked up on the disk yet.
@@ -59,6 +60,19 @@ enum FileSequence {
 }
 
 impl FilesToSearch {
+    /// Checks whether `access` allows to look which files there are. A folder can lead elsewhere than its name says, and then not even the number of its files
+    /// is for an agent (FINDFILES-064). Call it off the user interface thread, before [`Self::into_ordered`].
+    ///
+    /// # Errors
+    ///
+    /// Returns that the folder is closed.
+    pub(crate) fn check(&self, access: &SearchAccess) -> Result<(), String> {
+        match &self.listing {
+            FileListing::Folder(folder) => access.follow(folder).map(drop).map_err(|_| FOLDER_REFUSAL.to_owned()),
+            FileListing::Tree(..) | FileListing::Files(_) => Ok(()),
+        }
+    }
+
     /// Finds the files and puts them in order. Call it off the user interface thread.
     pub(crate) fn into_ordered(self) -> OrderedFiles {
         let Self { listing, solution_folder, documents } = self;

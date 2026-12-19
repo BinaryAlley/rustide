@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{App, Entity};
-use rustide_platform::normalize_lexically;
+use rustide_platform::{PathDestination, is_same_path, normalize_lexically};
 use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, SolutionService};
 use rustide_workspace::{NodeId, SolutionTree};
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use crate::{
     find_step::StepStart,
     look_in::LookIn,
     path_key::PathKey,
-    search_access::SearchAccess,
+    search_access::{FOLDER_REFUSAL, SearchAccess},
     search_place::SearchPlace,
 };
 
@@ -105,13 +105,28 @@ impl PlacesToLookIn {
     ///
     /// # Errors
     ///
-    /// Returns why it may not even look which files there are: an agent does not reach another computer or a closed folder by it.
+    /// Returns that it may not even look which files there are, as far as that is known without asking the disk: an agent does not reach another computer or a
+    /// closed folder by it. [`FilesToSearch::check`] finds out the rest.
     pub(crate) fn access(&self, place: &SearchPlace, app: &App) -> Result<Arc<SearchAccess>, String> {
-        let access = SearchAccess::new(FileAccess::now(app), self.solution_folder(app));
-        if place.folder().is_some_and(|folder| access.check_folder(folder).is_err()) {
-            return Err("This did not run. AI agents cannot search that folder.".to_owned());
-        }
-        Ok(Arc::new(access))
+        let access = SearchAccess::new(FileAccess::now(app));
+        let is_closed = |folder| {
+            let destination = self.known_destination(folder, app);
+            access.check_folder(folder).is_err() || destination.is_some_and(|known| SearchAccess::check_for(&FileAccess::now(app), folder, &known).is_err())
+        };
+        if place.folder().is_some_and(is_closed) { Err(FOLDER_REFUSAL.to_owned()) } else { Ok(Arc::new(access)) }
+    }
+
+    /// Returns where `folder` leads if an open document in it tells: where its own path was found to lead, without the name of the file. A file with another
+    /// name there is behind a link of its own and tells nothing.
+    fn known_destination(&self, folder: &Path, app: &App) -> Option<PathDestination> {
+        self.documents.read(app).documents().into_iter().filter(|entry| entry.path().parent().is_some_and(|parent| is_same_path(parent, folder))).find_map(
+            |entry| {
+                let destination = entry.destination(app)?;
+                let path = destination.path()?;
+                let is_own_name = is_same_path(Path::new(path.file_name()?), Path::new(entry.path().file_name()?));
+                path.parent().filter(|_| is_own_name).map(PathDestination::by_name)
+            },
+        )
     }
 
     /// Returns where a find step starts: at the caret of the active document.

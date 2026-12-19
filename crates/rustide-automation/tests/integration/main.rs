@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-automation`.
 
+mod announcing_folders;
 mod exiting;
 mod fake_automation_client;
 mod questions;

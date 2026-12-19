@@ -123,7 +123,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   only with the permissions it needs, and a **user only** one never. What a command that **depends on the state** needs is
   worked out each time it is run (`CommandAgentNeeds`), such as for the answer to a question. People may always run all of
   them.
-- **Agent connection**: an AI agent's link to Rustide, from when it connects until it ends (`AgentConnectionId`).
+- **Agent connection**: an AI agent's link to Rustide, from when it connects until it ends (`AgentConnectionId`). The **agent
+  folders** are those whose files the agent may use: the ones it was given when it connected, and the open solution's
+  (`AgentFolders`).
 - **Origin**: on whose behalf a command runs or a question is asked: the user, an agent or Rustide itself
   (`CommandOrigin`).
 - **Closed folder**: a folder whose files AI agents cannot open, change or save, whatever their permissions, such as the

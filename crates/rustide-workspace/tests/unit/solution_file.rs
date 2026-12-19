@@ -1,6 +1,11 @@
 //! Unit tests for [`SolutionFile`].
 
-use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::{
+    fs,
+    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
+};
+
+use rustide_platform::PathDestination;
 
 use crate::{
     SolutionEntry, SolutionFile, WorkspaceError,
@@ -88,4 +93,21 @@ fn file_stem_text_when_called_should_drop_only_the_last_extension() {
         // Assert
         assert_eq!(stem, expected);
     }
+}
+
+/// Covers MCPOPTIONS-059, which needs to know where the solution's folder really is.
+#[test]
+fn followed_folder_when_the_file_was_read_should_be_where_its_folder_leads() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Shop.slnx");
+    fs::write(&path, "<Solution />").expect("the file can be written");
+
+    // Act
+    let read = SolutionFile::read(&path).expect("the file is a solution");
+    let parsed = SolutionFile::parse(&path, "<Solution />").expect("the text is a solution");
+
+    // Assert
+    assert_eq!(read.followed_folder(), PathDestination::of(folder.path()).path());
+    assert_eq!(parsed.followed_folder(), None, "nobody looked at the disk");
 }

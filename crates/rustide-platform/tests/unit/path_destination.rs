@@ -5,34 +5,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rustide_testkit::link_folder;
 use tempfile::TempDir;
 
-use crate::path_destination::PathDestination;
-
-/// Makes `link` lead to `folder`, which need not exist. Windows needs no special right for a junction, as it does for other links.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(windows)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::process::{Command, Stdio};
-
-    let status = Command::new("cmd").args(["/c", "mklink", "/J"]).args([link, folder]).stdout(Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("mklink did not work")) }
-}
-
-/// Makes `link` lead to `folder`, which need not exist.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(unix)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::os::unix::fs::symlink;
-
-    symlink(folder, link)
-}
+use crate::path_destination::{PathDestination, normalize_lexically};
 
 /// Returns a new folder that holds the folder `store`, and the path the disk has for it.
 ///
@@ -212,5 +188,24 @@ fn lies_in_when_windows_writes_the_start_in_another_way_should_not_make_a_differ
 
         // Assert
         assert_eq!(lies_in, expected, "case: {path} in {folder}");
+    }
+}
+
+#[test]
+fn normalize_lexically_when_path_has_dot_and_parent_segments_should_remove_them() {
+    // Arrange
+    let cases = [
+        ("current folder", Path::new("/solution/./source"), Path::new("/solution/source")),
+        ("parent folder", Path::new("/solution/source/../tests"), Path::new("/solution/tests")),
+        ("parent of the root", Path::new("/../solution"), Path::new("/solution")),
+        ("nothing to remove", Path::new("/solution/source"), Path::new("/solution/source")),
+    ];
+
+    for (case, path, expected) in cases {
+        // Act
+        let normalized = normalize_lexically(path);
+
+        // Assert
+        assert_eq!(normalized, expected, "case: {case}");
     }
 }

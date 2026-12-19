@@ -9,7 +9,7 @@ use std::{
 use gpui::{AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
 use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
 
-use crate::{ErrorListService, FileAccess, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
+use crate::{AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
@@ -66,8 +66,8 @@ impl SolutionService {
 
     /// Closes the open solution, if any, and starts opening the solution at `path` in the background.
     ///
-    /// For an agent it first looks in the background whether the file is closed to agents (GITBASE-098, MCPOPTIONS-054). When it is, the solution that is open
-    /// stays, and the status bar says why.
+    /// For an agent it first looks in the background whether it may use the file (GITBASE-098, MCPOPTIONS-054, MCPOPTIONS-059). When it may not, the solution
+    /// that is open stays, and the status bar says why.
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         let access = FileAccess::now(context);
         if access.is_unrestricted() {
@@ -133,6 +133,7 @@ impl SolutionService {
         self.build_task = None;
         self.load = None;
         self.outcome = None;
+        AgentFolders::set_solution(context, None);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
         context.notify();
@@ -166,6 +167,8 @@ impl SolutionService {
             match event {
                 SolutionLoadEvent::SolutionRead(solution) => {
                     StatusMessage::set(context, format!("Loading the projects of {}...", solution.name()));
+                    let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
+                    AgentFolders::set_solution(context, Some(folder));
                     self.session = Some(SolutionSession::new(solution));
                 }
                 SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {

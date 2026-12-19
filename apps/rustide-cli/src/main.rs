@@ -5,7 +5,7 @@
 use std::{
     env,
     io::{self, BufReader, Write as _},
-    process::ExitCode,
+    process::{self, ExitCode},
 };
 
 use gpui::App;
@@ -13,34 +13,34 @@ use rustide_automation::AutomationEndpoint;
 use rustide_cli::{CliArguments, USAGE, serve_attached_mcp, start_headless_mcp};
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
-use rustide_user_interface::{SettingsRegistry, exit_rustide};
+use rustide_user_interface::SettingsRegistry;
 
 fn main() -> ExitCode {
     let arguments = match CliArguments::parse(env::args_os().skip(1)) {
         Ok(arguments) => arguments,
-        Err(message) => return fail(&format!("{message}\n\n{USAGE}")),
+        Err(message) => return ExitCode::from(fail(&format!("{message}\n\n{USAGE}"))),
     };
     if arguments.is_attaching {
         return match serve_attached_mcp(&arguments, &AutomationEndpoint::default_file(), io::stdin().lock(), io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(message) => fail(&message),
+            Err(message) => ExitCode::from(fail(&message)),
         };
     }
     gpui_platform::headless().run(move |app: &mut App| {
         SettingsRegistry::start(app, configuration_folder());
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         if let Err(message) = start_headless_mcp(app, arguments, git_options, BufReader::new(io::stdin()), io::stdout()) {
-            let _code = fail(&message);
-            exit_rustide(app);
+            // Quitting instead would end the process with success on macOS. Nothing has started yet that must be finished.
+            process::exit(i32::from(fail(&message)));
         }
     });
     ExitCode::SUCCESS
 }
 
 /// Writes `message` to standard error and returns the failure exit code. Standard output belongs to the protocol.
-fn fail(message: &str) -> ExitCode {
+fn fail(message: &str) -> u8 {
     match writeln!(io::stderr(), "rustide-cli: {message}") {
-        Ok(()) => ExitCode::from(2),
-        Err(_) => ExitCode::from(3),
+        Ok(()) => 2,
+        Err(_) => 3,
     }
 }

@@ -5,14 +5,15 @@ use std::{
     error::Error,
     fs,
     path::{Component, MAIN_SEPARATOR, Path, PathBuf},
+    thread,
     time::Duration,
 };
 
 use gpui::TestAppContext;
 use rustide::Workbench;
-use rustide_automation::{AutomationResponse, RunOutcome};
+use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, RunOutcome, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, ErrorListService, LanguageHost, OutputService};
+use rustide_user_interface::{CommandDispatcher, ErrorListService, LanguageHost, OutputService, StatusMessage};
 use rustide_workspace::{
     EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity,
     fixtures::{FakeHostProgram, FakeLanguageHost},
@@ -27,6 +28,12 @@ const ORIGINAL: &str = "one\ntwo\n";
 
 /// What the tests type.
 const TYPED: &str = "typed ";
+
+/// What an agent types.
+const TYPED_BY_THE_AGENT: &str = "by an agent ";
+
+/// What an agent is told about a file outside its folders (MCPOPTIONS-059).
+const REFUSAL: &str = "The file is outside the folders AI agents may use.";
 
 /// The files beside the folder of the solution, which the solution, or a project in it, reaches with `..`.
 const LINKED_FILES: [&str; 2] = ["notes.txt", "Shared.cs"];
@@ -165,21 +172,19 @@ impl LinkedFiles {
         self.folder.path().join("SHARED").join("NOTES.TXT").exists()
     }
 
-    /// Opens the file at `path`, as an agent does, and Open File.
+    /// Opens the file at `path`, as Open File does.
     fn open_file(&self, path: &str) {
-        let response = run_command(&self.context, "file.open-file", &[("path", path)]);
-        assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{path}: {response:?}");
+        assert_eq!(self.run_as_a_person("file.open-file", &[("path", path)]), CommandOutcome::Completed, "{path}");
     }
 
     /// Opens the shared file `name` from its row in the Solution Explorer.
     fn open_in_the_explorer(&self, name: &str) {
         let key = tree_row_key(&read_state(&self.context, "solution-explorer.tree"), name);
-        let response = run_command(&self.context, "solution-explorer.open", &[("node", &key)]);
-        assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{name}: {response:?}");
+        assert_eq!(self.run_as_a_person("solution-explorer.open", &[("node", &key)]), CommandOutcome::Completed, "{name}");
     }
 
     /// Goes to the place in the shared file `name` with `command`, that of the Error List or that of the output.
-    fn go(&self, name: &str, command: &str) {
+    fn go(&self, name: &str, command: &'static str) {
         let (state, list, text, argument) = if command == "output.go-to-message" {
             ("output.text", "lines", "text", "line")
         } else {
@@ -189,8 +194,7 @@ impl LinkedFiles {
         let index = all.iter().position(|each| each.get(text) == Some(&json!(name))).unwrap_or(usize::MAX);
         let value =
             if argument == "line" { index.to_string() } else { all.get(index).and_then(|entry| entry.get("id")).map_or_else(String::new, Value::to_string) };
-        let response = run_command(&self.context, command, &[(argument, &value)]);
-        assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{name}: {response:?}");
+        assert_eq!(self.run_as_a_person(command, &[(argument, &value)]), CommandOutcome::Completed, "{name}");
     }
 
     /// Returns the open documents, as the state shows them.
@@ -200,15 +204,44 @@ impl LinkedFiles {
 
     /// Closes the active document without saving it.
     fn close_without_saving(&self) {
-        self.run_as_a_person("window.close-document", &CommandArguments::default());
+        self.run_as_a_person("window.close-document", &[]);
         let question = read_state(&self.context, "shell.question").get("id").map_or_else(String::new, Value::to_string);
-        self.run_as_a_person("window.answer-question", &CommandArguments::default().with("question", question).with("answer", "dont-save"));
+        self.run_as_a_person("window.answer-question", &[("question", &question), ("answer", "dont-save")]);
     }
 
-    /// Runs the command `id` as a person does, who needs no permission to lose what was typed.
-    fn run_as_a_person(&self, id: &'static str, arguments: &CommandArguments) {
-        self.context.update(|app| CommandDispatcher::run(CommandId::new(id), arguments, app));
+    /// Runs the command `id` with the arguments `pairs` as a person does, who may use every file and needs no permission to lose what was typed.
+    fn run_as_a_person(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
         self.context.run_until_parked();
+        outcome
+    }
+
+    /// Runs `commands`, each with one argument, one after the other as an agent with a connection of its own that was given `folders`, and returns the answers.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the connection failed.
+    fn run_as_an_agent_with(&self, folders: Vec<PathBuf>, commands: &[(&str, &str, &str)]) -> Result<Vec<AutomationResponse>, Box<dyn Error>> {
+        let requests: Vec<AutomationRequest> = commands
+            .iter()
+            .map(|&(command, name, value)| AutomationRequest::RunCommand {
+                command: command.to_owned(),
+                arguments: [(name.to_owned(), value.to_owned())].into_iter().collect(),
+            })
+            .collect();
+        let (client, answering) = self.context.update(start_automation);
+        answering.detach();
+        let (sender, receiver) = async_channel::bounded(1);
+        let agent = thread::spawn(move || {
+            let answers = client.announce_folders(&folders).and_then(|()| requests.into_iter().map(|request| client.send(request)).collect());
+            let _is_sent = sender.send_blocking(answers).is_ok();
+        });
+        self.context.executor().allow_parking();
+        let answers = self.context.foreground_executor().block_test(receiver.recv())?;
+        let _joined = agent.join();
+        self.settle();
+        Ok(answers?)
     }
 }
 
@@ -227,7 +260,7 @@ fn open_when_the_file_is_open_under_another_spelling_should_go_to_the_open_docum
         for (first_name, open_first) in WAYS_TO_OPEN {
             // Arrange
             open_first(&files, name);
-            run_command(&files.context, "editor.insert-text", &[("text", TYPED)]);
+            files.run_as_a_person("editor.insert-text", &[("text", TYPED)]);
 
             for (second_name, open_second) in WAYS_TO_OPEN {
                 // Act
@@ -253,13 +286,13 @@ fn save_all_when_the_file_was_opened_by_two_paths_should_write_everything_that_w
     // Arrange
     let files = LinkedFiles::open("Work/Shop.slnx").expect("the workbench can be created");
     files.open_in_the_explorer("notes.txt");
-    run_command(&files.context, "editor.insert-text", &[("text", "first ")]);
+    files.run_as_a_person("editor.insert-text", &[("text", "first ")]);
     files.open_file(&files.plain("notes.txt"));
-    run_command(&files.context, "editor.insert-text", &[("text", "second ")]);
+    files.run_as_a_person("editor.insert-text", &[("text", "second ")]);
     files.context.executor().allow_parking();
 
     // Act
-    run_command(&files.context, "file.save-all", &[]);
+    files.run_as_a_person("file.save-all", &[]);
     files.settle();
 
     // Assert
@@ -319,4 +352,41 @@ fn open_when_the_names_differ_in_case_only_should_open_what_the_disk_holds() {
 
     // Assert
     assert_eq!(files.documents().len(), if is_one_file { 1 } else { 2 });
+}
+
+/// Covers MCPOPTIONS-059 for the same file under two paths: an agent that was given the folder `Shared` reaches the document that a person has open, however it
+/// spells the path. One that was not given it may go to that document too, but neither change it nor open a file there, and for neither does a second document
+/// appear.
+#[test]
+fn run_when_an_agent_names_a_file_by_another_spelling_should_reach_the_one_document_only_in_its_folders() {
+    for is_given_the_folder in [true, false] {
+        // Arrange
+        let files = LinkedFiles::open("Work/Shop.slnx").expect("the workbench can be created");
+        files.open_file(&files.plain("notes.txt"));
+        files.run_as_a_person("editor.insert-text", &[("text", TYPED)]);
+        let folders = if is_given_the_folder { vec![files.folder.path().join("Shared")] } else { Vec::new() };
+        let (open_document, closed_file) = (files.through_parent("notes.txt"), files.through_parent("Shared.cs"));
+        let commands =
+            [("file.open-file", "path", open_document.as_str()), ("editor.insert-text", "text", TYPED_BY_THE_AGENT), ("file.open-file", "path", &closed_file)];
+
+        // Act
+        let answers = files.run_as_an_agent_with(folders, &commands).expect("the agent can connect");
+
+        // Assert
+        let mut opened: Vec<(PathBuf, String)> = files.documents().iter().map(path_and_text).collect();
+        opened.sort();
+        let status = files.context.read(StatusMessage::text);
+        // Where only the disk can tell what `..` means, the status bar says why a file was not opened.
+        let [typing, opening] = [1, 2].map(|index| format!("{:?}", answers.get(index)));
+        let is_refused = [typing.contains(REFUSAL), opening.contains(REFUSAL) || status.contains(REFUSAL)];
+        let [notes, shared] = ["notes.txt", "Shared.cs"].map(|name| PathBuf::from(files.plain(name)));
+        let expected = if is_given_the_folder {
+            vec![(shared, ORIGINAL.to_owned()), (notes, format!("{TYPED}{TYPED_BY_THE_AGENT}{ORIGINAL}"))]
+        } else {
+            vec![(notes, format!("{TYPED}{ORIGINAL}"))]
+        };
+        assert_eq!(opened, expected, "{answers:?}");
+        assert!(matches!(answers.first(), Some(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } })), "{answers:?}");
+        assert_eq!(is_refused, [!is_given_the_folder; 2], "{answers:?}, status bar: {status}");
+    }
 }

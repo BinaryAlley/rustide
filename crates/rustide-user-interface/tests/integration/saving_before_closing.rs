@@ -177,7 +177,10 @@ fn answer_question_when_a_save_before_exiting_fails_should_keep_the_documents_an
 fn answer_question_when_the_question_of_an_agent_is_shown_again_should_still_name_the_agent() {
     for is_changed_while_saving in [false, true] {
         // Arrange
-        let (shell, [first, second]) = shell_with(["a.txt", "b.txt"]).expect("the shell can be set up");
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        shell.open_solution_in(folder.path()).expect("the solution can be written");
+        let [first, second] = ["a.txt", "b.txt"].map(|name| shell.open(&folder.path().join(name).to_string_lossy()));
         shell.change(&first);
         let exit = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(EXIT), &CommandArguments::default(), app);
         shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), exit));

@@ -1,7 +1,8 @@
 //! The automation interface: run any command and read any registered state, in process or from another process.
 //!
 //! Requests and responses are [`AutomationRequest`] and [`AutomationResponse`], written as one JSON object per line
-//! between processes. The MCP server of `rustide-cli` turns them into tools (AGENTS.md rules 61 to 63).
+//! between processes, after a first one that can say which folders the agent was given. The MCP server of `rustide-cli` turns them into tools (AGENTS.md rules
+//! 61 to 63).
 
 mod agent_access_description;
 mod automation_client;
@@ -13,6 +14,7 @@ mod automation_request;
 mod automation_response;
 mod channel_automation_client;
 mod command_description;
+mod connect_message;
 mod parameter_description;
 mod permission_description;
 mod state_description;

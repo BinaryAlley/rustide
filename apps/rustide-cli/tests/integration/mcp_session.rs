@@ -21,7 +21,7 @@ use rustide_cli::{CliArguments, serve_attached_mcp, start_headless_mcp};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_platform::FolderWatch;
-use rustide_testkit::Override;
+use rustide_testkit::{Override, link_folder};
 use rustide_user_interface::{CommandDispatcher, ExitProgress, ExitWork, StateRegistry, StatusMessage, exit_progress, register_exit_work};
 use rustide_workspace::{
     HostLaunchOptions,
@@ -274,6 +274,78 @@ fn serve_attached_mcp_when_a_rustide_listens_should_serve_it_and_otherwise_fail(
     assert_eq!(attached, Ok(()));
     assert_eq!(response_ids(&output), [1, 2], "output: {output}");
     assert!(missing.is_err());
+}
+
+/// Returns the arguments that allow the folder `usable` and then `refused`.
+fn allowing(usable: &Path, refused: &Path) -> CliArguments {
+    CliArguments { solution: None, allowed_folders: vec![usable.to_path_buf(), refused.to_path_buf()], is_attaching: false }
+}
+
+/// Creates the folder `usable` and the link `broken` to a folder that does not exist in `root`. Returns the usable folder, and the ones that keep a session
+/// from starting: one that is missing, and the link.
+///
+/// # Errors
+///
+/// Returns why something could not be made.
+fn usable_and_refused_folders(root: &Path) -> io::Result<(PathBuf, [PathBuf; 2])> {
+    let [usable, broken] = ["usable", "broken"].map(|name| root.join(name));
+    fs::create_dir_all(&usable)?;
+    link_folder(&root.join("gone"), &broken)?;
+    Ok((usable, [root.join("missing"), broken]))
+}
+
+/// Covers MCPOPTIONS-059, its sentence about a folder of the command line that does not exist or cannot be followed to its end, for a headless Rustide.
+#[test]
+fn start_headless_mcp_when_an_allowed_folder_leads_nowhere_should_not_start_and_name_it() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder can be created");
+    let (usable, refused_folders) = usable_and_refused_folders(root.path()).expect("the folders can be made");
+    for refused in refused_folders {
+        let context = TestAppContext::single();
+
+        // Act
+        let started = context
+            .update(|app| start_headless_mcp(app, allowing(&usable, &refused), git_that_reads_nothing(), BufReader::new(SESSION.as_bytes()), io::sink()));
+
+        // Assert
+        let message = started.expect_err("the session does not start");
+        assert!(message.contains(&refused.display().to_string()), "{message}");
+        assert!(!message.contains(&usable.display().to_string()), "only the one that leads nowhere is named: {message}");
+    }
+}
+
+/// Covers MCPOPTIONS-059, its sentence about a folder of the command line that does not exist or cannot be followed to its end, for the desktop Rustide.
+#[test]
+fn serve_attached_mcp_when_an_allowed_folder_leads_nowhere_should_not_start_and_name_it() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder can be created");
+    let (usable, refused_folders) = usable_and_refused_folders(root.path()).expect("the folders can be made");
+    let context = TestAppContext::single();
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let endpoint = listen_for_automation(client).expect("a loopback port can be opened");
+    let endpoint_file = root.path().join("endpoint.json");
+    endpoint.write(&endpoint_file).expect("the endpoint file can be written");
+    for refused in refused_folders {
+        let (arguments, session_endpoint_file) = (allowing(&usable, &refused), endpoint_file.clone());
+        let (sender, receiver) = async_channel::bounded(1);
+
+        // Act
+        let worker = thread::spawn(move || {
+            let mut output = Vec::new();
+            let served = serve_attached_mcp(&arguments, &session_endpoint_file, SESSION.as_bytes(), &mut output);
+            let _sent = sender.send_blocking((served, String::from_utf8_lossy(&output).into_owned()));
+        });
+        context.executor().allow_parking();
+        let (served, output) = context.foreground_executor().block_test(receiver.recv()).expect("the worker answers");
+        let _joined = worker.join();
+
+        // Assert
+        let message = served.expect_err("the session does not start");
+        assert!(message.contains(&refused.display().to_string()), "{message}");
+        assert!(!message.contains(&usable.display().to_string()), "only the one that leads nowhere is named: {message}");
+        assert_eq!(output, "", "the agent is answered nothing");
+    }
 }
 
 /// Returns the lines of a session that initializes and then sends `messages`.

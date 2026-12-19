@@ -1,16 +1,21 @@
 //! Integration tests for agents that use Find in Files (FINDFILES-064) beside a person, told apart by the origin of the command.
 
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace};
 use rustide_workspace::fixtures::SolutionOnDisk;
 
 use crate::find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, SEARCH, file_name, found_files, ids, items, shop, value_at};
 
-/// Runs the command `id` with the arguments `pairs`, as an agent does, to its end.
+/// Runs the command `id` with the arguments `pairs`, as an agent that was given no folder does, to its end.
 fn run_as_agent(shell: &FindShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    run_as(shell, None, id, pairs)
+}
+
+/// Runs the command `id` with the arguments `pairs`, as the agent of `connection` does, to its end.
+fn run_as(shell: &FindShell, connection: Option<AgentConnectionId>, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
     let outcome = shell.context.update(|app| {
-        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(connection), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
     });
     shell.settle();
     outcome
@@ -157,4 +162,45 @@ fn go_to_result_when_the_file_is_in_a_closed_folder_should_refuse_an_agent_only(
     for id in ids(&found) {
         assert_eq!(shell.run(GO_TO_RESULT, &[("result", &id)]), CommandOutcome::Completed, "what limits the agent limits the person too");
     }
+}
+
+/// Covers FINDFILES-064 and MCPOPTIONS-059: each agent finds and reaches what is in the folders that it was given and in the solution's, whoever searched
+/// before.
+#[test]
+fn find_all_when_two_agents_have_different_folders_should_search_for_each_only_its_own() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "First/One.cs", "First2/Alike.cs", "Second/Two.cs"];
+    for name in names {
+        files.write(name, "Total\n");
+    }
+    files.add_project("App", &names);
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    let agents = [(1, "First", "One.cs"), (2, "Second", "Two.cs")].map(|(number, folder, own)| (AgentConnectionId::new(number), folder, own));
+    for (connection, folder, _) in agents {
+        let place = FolderPlace::new(files.path(folder)).follow();
+        shell.context.update(|app| AgentFolders::give(app, connection, vec![place]));
+    }
+
+    for (command, arguments) in [(FIND_ALL, &[("text", "Total"), ("lookIn", "entire-solution")][..]), (REFRESH, &[])] {
+        for (connection, _, own) in agents {
+            // Act
+            let outcome = run_as(&shell, Some(connection), command, arguments);
+
+            // Assert
+            let results = shell.results();
+            assert!(matches!(outcome, CommandOutcome::Started { .. }), "{command}: {outcome:?}");
+            assert_eq!(found_files(&results), ["Cart.cs", own], "{command}: {results}");
+            assert_eq!(value_at(&results, "/counts/unreadFiles"), 2, "{command}: {results}");
+        }
+    }
+    let found = shell.find("Total", &[]);
+    for (item, id) in items(&found).iter().zip(ids(&found)) {
+        for (connection, _, own) in agents {
+            let outcome = run_as(&shell, Some(connection), GO_TO_RESULT, &[("result", &id)]);
+            let is_allowed = ["Cart.cs", own].contains(&file_name(item).as_str());
+            assert_eq!(outcome == CommandOutcome::Completed, is_allowed, "{own}, {}: {outcome:?}", file_name(item));
+        }
+    }
+    assert_eq!(found_files(&found).len(), names.len());
 }

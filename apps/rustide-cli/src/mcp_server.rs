@@ -180,13 +180,16 @@ impl fmt::Debug for McpServer<'_> {
 /// and writing answers to `output`, one JSON-RPC message per line, until `input` ends.
 ///
 /// Tools are generated from the commands and states the running Rustide registers. Path arguments are refused
-/// unless they are absolute and lie inside one of `allowed_folders` or the open solution's folder.
+/// unless they are absolute and lie inside one of `allowed_folders` or the open solution's folder. Rustide is told about
+/// `allowed_folders` before any message is read, so it refuses files outside however they are named (MCPOPTIONS-059).
 ///
 /// # Errors
 ///
-/// Returns an [`McpServerError`] when reading `input` or writing `output` fails. Malformed or hostile messages
+/// Returns an [`McpServerError`] when Rustide does not accept one of `allowed_folders`, which it then names, before anything is
+/// read, and when reading `input` or writing `output` fails. Malformed or hostile messages
 /// never end the server: they are answered with JSON-RPC errors.
 pub fn serve_mcp(input: impl BufRead, output: impl Write, client: &dyn AutomationClient, allowed_folders: &[PathBuf]) -> Result<(), McpServerError> {
+    client.announce_folders(allowed_folders)?;
     McpServer::new(client, allowed_folders).serve(input, output)
 }
 

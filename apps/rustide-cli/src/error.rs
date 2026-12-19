@@ -2,11 +2,19 @@
 
 use std::io;
 
+use rustide_automation::AutomationError;
 use serde_json::{Value, json};
 
 /// Why the MCP server stopped before its input ended.
 #[derive(Debug, thiserror::Error)]
 pub enum McpServerError {
+    /// Rustide was not told which folders the agent was given.
+    #[error("{source}")]
+    FoldersRefused {
+        /// Why, with the folder's name when it is about one of them.
+        #[from]
+        source: AutomationError,
+    },
     /// Reading the next message from the input failed.
     #[error("cannot read the next message: {source}")]
     ReadFailed {

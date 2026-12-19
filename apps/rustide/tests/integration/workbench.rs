@@ -6,14 +6,17 @@ use std::{
     env,
     error::Error,
     fs,
+    io::{self, BufRead as _, BufReader, Write as _},
+    net::{Ipv4Addr, TcpStream},
     path::{Path, PathBuf},
     sync::Arc,
+    thread,
     time::Duration,
 };
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
-use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
+use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request, listen_for_automation, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_platform::FolderWatch;
@@ -265,6 +268,51 @@ fn answer_request_when_the_solution_node_is_selected_should_show_which_build_row
     assert_eq!(started, CommandOutcome::Started { operation: 1 }, "the row's command builds");
 }
 
+/// Opens an empty solution in `folder` as a person, so that an agent may use the files there (MCPOPTIONS-059), and waits for it to load.
+///
+/// # Errors
+///
+/// Returns why the solution's file could not be written, or the outcome of the command when it did not open it.
+pub(crate) fn open_solution_in(context: &TestAppContext, workbench: &Workbench, folder: &Path) -> Result<(), String> {
+    let path = folder.join("Sample.slnx");
+    fs::write(&path, "<Solution />").map_err(|error| error.to_string())?;
+    let outcome = open_solution_as_a_person(context, &path);
+    if outcome != CommandOutcome::Completed {
+        return Err(format!("{outcome:?}"));
+    }
+    wait_until_loaded(context, workbench);
+    Ok(())
+}
+
+/// Opens the file at `path` as an agent does that was given `folder` when its program was started (MCPOPTIONS-059), with no solution open. The agent has a
+/// connection of its own, whose first line says which folders it was given.
+///
+/// # Errors
+///
+/// Returns why the connection failed.
+fn open_file_as_an_agent_with(context: &TestAppContext, folder: &Path, path: &Path) -> Result<AutomationResponse, Box<dyn Error>> {
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let endpoint = listen_for_automation(client)?;
+    let (port, token) = (endpoint.port, endpoint.token);
+    let connect = serde_json::json!({ "type": "connect", "body": { "folders": [folder] } });
+    let open = serde_json::json!({ "type": "runCommand", "body": { "command": "file.open-file", "arguments": { "path": path } } });
+    let (sender, receiver) = async_channel::bounded(1);
+    let agent = thread::spawn(move || {
+        let exchange = || {
+            let mut connection = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+            write!(connection, "{token}\n{connect}\n{open}\n")?;
+            BufReader::new(connection).lines().take(2).collect::<io::Result<Vec<String>>>()
+        };
+        let _is_sent = sender.send_blocking(exchange()).is_ok();
+    });
+    context.executor().allow_parking();
+    let answers = context.foreground_executor().block_test(receiver.recv())??;
+    let _joined = agent.join();
+    context.run_until_parked();
+    Ok(serde_json::from_str(answers.last().ok_or("nothing was answered")?)?)
+}
+
 /// Runs the command `command` with the arguments `pairs` of names and values, as automation does, and lets what it
 /// started settle.
 pub(crate) fn run_command(context: &TestAppContext, command: &str, pairs: &[(&str, &str)]) -> AutomationResponse {
@@ -384,7 +432,7 @@ fn answer_request_when_an_agent_opens_a_solution_or_project_file_as_a_file_shoul
         fs::write(&path, "<Solution />\n").expect("the file can be written");
 
         // Act
-        let opened = run_command(&context, "file.open-file", &[("path", &path.display().to_string())]);
+        let opened = open_file_as_an_agent_with(&context, folder.path(), &path).expect("the agent can connect");
 
         // Assert
         assert!(matches!(opened, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{name}: {opened:?}");
@@ -455,9 +503,10 @@ fn answer_request_when_navigating_back_to_the_solution_explorer_should_activate_
 fn answer_request_when_the_solution_explorer_is_activated_should_record_a_place_for_it_after_the_document() {
     // Arrange
     let context = TestAppContext::single();
-    let _workbench =
+    let workbench =
         context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    open_solution_in(&context, &workbench, folder.path()).expect("the solution opens");
     let notes = folder.path().join("Notes.txt");
     fs::write(&notes, "first line\n").expect("the file can be written");
     run_command(&context, "file.open-file", &[("path", &notes.display().to_string())]);
@@ -484,6 +533,7 @@ fn answer_request_when_a_solution_is_opened_should_empty_the_navigation_history(
     let workbench =
         context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    open_solution_in(&context, &workbench, folder.path()).expect("the solution opens");
     let notes = folder.path().join("Notes.txt");
     fs::write(&notes, "first line\n").expect("the file can be written");
     run_command(&context, "file.open-file", &[("path", &notes.display().to_string())]);

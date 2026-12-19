@@ -25,7 +25,6 @@ mod search_progress;
 mod search_result;
 mod search_run;
 mod searched_file;
-mod solution_limit;
 mod text_pattern;
 mod text_query;
 

@@ -19,7 +19,7 @@ use crate::{
 /// Returns what `origin` may read while no solution is open.
 fn access_of(origin: CommandOrigin) -> SearchAccess {
     let files = TestAppContext::single().update(|app| CommandDispatcher::run_for(app, origin, |origin_app| FileAccess::now(origin_app)));
-    SearchAccess::new(files, None)
+    SearchAccess::new(files)
 }
 
 /// Covers FINDFILES-011 and FINDFILES-064: an open document is searched without its file, but an agent gets nothing of one outside its folder.

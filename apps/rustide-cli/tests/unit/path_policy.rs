@@ -6,9 +6,10 @@ use std::{
     slice,
 };
 
+use rustide_testkit::link_folder;
 use tempfile::TempDir;
 
-use crate::path_policy::{PathPolicy, normalize_lexically};
+use crate::path_policy::PathPolicy;
 
 /// What lies at the path `.git` of a folder.
 #[derive(Debug, Clone, Copy)]
@@ -52,31 +53,6 @@ fn usable(folder: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
     let solution = PathPolicy::new(&[]);
     let by_folder = paths.iter().filter(|path| given.allows(path, None));
     by_folder.chain(paths.iter().filter(|path| solution.allows(path, Some(folder)))).cloned().collect()
-}
-
-/// Makes `link` lead to `folder`. Windows needs no special right for a junction, as it does for other links.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(windows)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::process::{Command, Stdio};
-
-    let status = Command::new("cmd").args(["/c", "mklink", "/J"]).args([link, folder]).stdout(Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("mklink did not work")) }
-}
-
-/// Makes `link` lead to `folder`.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(unix)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::os::unix::fs::symlink;
-
-    symlink(folder, link)
 }
 
 #[test]
@@ -245,25 +221,6 @@ fn allows_when_path_spells_the_allowed_folder_in_another_case_should_follow_the_
 
     // Assert
     assert_eq!(is_allowed, is_same_folder);
-}
-
-#[test]
-fn normalize_lexically_when_path_has_dot_and_parent_segments_should_remove_them() {
-    // Arrange
-    let cases = [
-        ("current folder", Path::new("/solution/./source"), Path::new("/solution/source")),
-        ("parent folder", Path::new("/solution/source/../tests"), Path::new("/solution/tests")),
-        ("parent of the root", Path::new("/../solution"), Path::new("/solution")),
-        ("nothing to remove", Path::new("/solution/source"), Path::new("/solution/source")),
-    ];
-
-    for (case, path, expected) in cases {
-        // Act
-        let normalized = normalize_lexically(path);
-
-        // Assert
-        assert_eq!(normalized, expected, "case: {case}");
-    }
 }
 
 /// Covers GITBASE-098 on every platform: the entry `.git` and everything in it, at any depth, whatever is there now, and however the way to it is written.

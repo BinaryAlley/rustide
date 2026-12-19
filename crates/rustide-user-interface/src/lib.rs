@@ -2,6 +2,7 @@
 
 mod active_theme;
 mod agent_connections;
+mod agent_folders;
 mod agent_permissions;
 mod asked_question;
 mod asset_folder_source;
@@ -48,6 +49,7 @@ mod exiting;
 mod file_access;
 mod floating_tool_window;
 mod focus_holder;
+mod folder_place;
 mod group_place;
 mod icon;
 mod key_bindings;
@@ -135,6 +137,7 @@ mod work_in_progress;
 
 pub use active_theme::ActiveTheme;
 pub use agent_connections::AgentConnections;
+pub use agent_folders::AgentFolders;
 pub use agent_permissions::{DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
@@ -182,6 +185,7 @@ pub use exit_work::{ExitFinisher, ExitWork};
 pub use exiting::{exit_progress, exit_rustide, exit_works, register_exit_work};
 pub use file_access::{FileAccess, GIT_FOLDER_REFUSAL};
 pub use floating_tool_window::FloatingToolWindow;
+pub use folder_place::FolderPlace;
 pub use group_place::GroupPlace;
 pub use icon::{file_icon, icon, icon_asset_path, severity_icon};
 pub use key_bindings::{RunCommandAction, install_key_bindings};

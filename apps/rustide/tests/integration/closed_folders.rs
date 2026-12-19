@@ -1,14 +1,7 @@
 //! Integration tests for the folders that are closed to AI agents: Git's own data folder (GITBASE-098) and the folder of Rustide's settings (MCPOPTIONS-054).
 //! The agents here reach Rustide directly, not through the program that serves MCP, because the check is in Rustide itself (MCPOPTIONS-055).
 
-use std::{
-    error::Error,
-    fmt::Debug,
-    fs, io,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{error::Error, fmt::Debug, fs, path::PathBuf, sync::Arc, time::Duration};
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome, ParameterKind};
@@ -17,7 +10,7 @@ use rustide_git::{
     fixtures::{FakeRepositoryReader, RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
 use rustide_platform::FolderWatch;
-use rustide_testkit::Override;
+use rustide_testkit::{Override, link_folder};
 use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService, SettingsRegistry};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
@@ -759,31 +752,6 @@ fn answer_request_when_the_repository_is_read_meanwhile_should_not_change_what_a
     // Assert
     assert_eq!(Some(shell.content(STORED_HOOK)), opened, "outcomes: {outcomes:?}");
     assert_eq!(shell.content(STORED_HOOK).on_disk.as_deref(), Some(TEXT), "outcomes: {outcomes:?}");
-}
-
-/// Makes `link` lead to `folder`. Windows needs no special right for a junction, as it does for other links.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(windows)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::process::{Command, Stdio};
-
-    let status = Command::new("cmd").args(["/c", "mklink", "/J"]).args([link, folder]).stdout(Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("mklink did not work")) }
-}
-
-/// Makes `link` lead to `folder`.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(unix)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::os::unix::fs::symlink;
-
-    symlink(folder, link)
 }
 
 /// Covers GITBASE-098 and MCPOPTIONS-054 for a link with an ordinary name, which only the disk can tell. An agent may be refused at once or when the file was

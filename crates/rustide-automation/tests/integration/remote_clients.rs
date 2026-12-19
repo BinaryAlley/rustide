@@ -16,7 +16,7 @@ use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::json;
 
 /// Runs `work` on another thread while `context` answers automation requests, and returns what `work` returned.
-fn on_another_thread<T: Send + 'static>(context: &TestAppContext, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) fn on_another_thread<T: Send + 'static>(context: &TestAppContext, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (sender, receiver) = async_channel::bounded(1);
     let worker = thread::spawn(move || {
         let result = work();

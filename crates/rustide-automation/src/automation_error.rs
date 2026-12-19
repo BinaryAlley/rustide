@@ -15,6 +15,12 @@ pub enum AutomationError {
         /// Why.
         reason: String,
     },
+    /// The folders that an agent was given were not accepted.
+    #[error("{reason}")]
+    FoldersRefused {
+        /// Why, with the folder's name when it is about one of them.
+        reason: String,
+    },
     /// A message could not be encoded or decoded.
     #[error("invalid automation message: {reason}")]
     InvalidMessage {

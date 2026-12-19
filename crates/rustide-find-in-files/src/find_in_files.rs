@@ -1,6 +1,6 @@
 //! The [`FindInFiles`] type.
 
-use std::{collections::BTreeSet, mem, path::PathBuf, rc::Rc, slice, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, mem, path::PathBuf, rc::Rc, slice, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
@@ -21,6 +21,7 @@ use crate::{
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     result_list::{MovedPlaces, PlacesToMove, ResultList},
+    search_access::SearchAccess,
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_run::SearchRun,
@@ -252,7 +253,7 @@ impl FindInFiles {
         let files = self.places.files_in(&place, context)?;
         let access = self.places.access(&place, context)?;
         self.empty_results(context);
-        let mut run = SearchRun::start(pattern, files, Arc::clone(&access), context.background_executor());
+        let mut run = SearchRun::start(pattern, files, access, context.background_executor());
         let (news, ending) = (run.news(), run.take_ending());
         let following = context.spawn(async move |service, task_context| {
             while news.recv().await.is_ok() {
@@ -270,7 +271,7 @@ impl FindInFiles {
             }
         });
         let operation = self.next_operation();
-        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, place, access });
+        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, place });
         context.notify();
         Ok(operation)
     }
@@ -467,8 +468,8 @@ impl FindInFiles {
     ///
     /// Returns why not, or that there is no such result.
     fn check_result(&self, position: usize, app: &App) -> Result<(), String> {
-        let Some((search, listed)) = self.search.as_ref().zip(self.results.at(position)) else { return Err(NO_RESULT.to_owned()) };
-        search.access.check_for(&FileAccess::now(app), &listed.file.path, &listed.file.destination)
+        let listed = self.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
+        SearchAccess::check_for(&FileAccess::now(app), &listed.file.path, &listed.file.destination)
     }
 
     /// Goes to the result at `position` and selects it.

@@ -1,12 +1,10 @@
 //! Integration tests for [`GitProgram`]: which repository it finds, and what it says when there is none that can be read.
 
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::PathBuf};
 
 use rustide_git::{GitProgram, GitVersion, RepositoryPath, RepositoryReader as _, RepositoryReading, fixtures::TestRepository};
 use rustide_platform::{FolderDepth, FolderWatch};
+use rustide_testkit::link_folder;
 
 use crate::reading::{read, snapshot, snapshot_from};
 
@@ -58,31 +56,6 @@ fn start_read_when_the_folder_is_inside_a_repository_should_find_the_nearest_one
 
     // Assert
     assert_eq!(top_folders, [Ok(repository.folder()), Ok(repository.folder()), Ok(inner)]);
-}
-
-/// Makes `link` lead to `folder`. Windows needs no special right for a junction, as it does for other links.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(windows)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::process::{Command, Stdio};
-
-    let status = Command::new("cmd").args(["/c", "mklink", "/J"]).args([link, folder]).stdout(Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(io::Error::other("mklink did not work")) }
-}
-
-/// Makes `link` lead to `folder`.
-///
-/// # Errors
-///
-/// Returns why it could not be made.
-#[cfg(unix)]
-fn link_folder(folder: &Path, link: &Path) -> io::Result<()> {
-    use std::os::unix::fs::symlink;
-
-    symlink(folder, link)
 }
 
 /// Covers GITBASE-001 for a solution that is opened through a link: the folders above the link have nothing to do with the repository.

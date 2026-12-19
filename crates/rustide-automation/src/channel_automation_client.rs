@@ -1,6 +1,8 @@
 //! The [`ChannelAutomationClient`] type and [`start_automation`].
 
 use std::{
+    fs,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -10,8 +12,9 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Global, Task};
+use parking_lot::Mutex;
 use rustide_commands::AgentConnectionId;
-use rustide_user_interface::{AgentConnections, ExitWork, WorkGuard, WorkInProgress, register_exit_work};
+use rustide_user_interface::{AgentConnections, AgentFolders, ExitWork, FolderPlace, WorkGuard, WorkInProgress, register_exit_work};
 
 use crate::{AutomationClient, AutomationError, AutomationRequest, AutomationResponse, automation_host::answer_request_of};
 
@@ -30,6 +33,13 @@ impl Global for Exchanges {}
 /// What a connection sends to the user interface thread, in the order it happens.
 #[derive(Debug)]
 enum ConnectionMessage {
+    /// The agent was given folders.
+    Folders {
+        /// The connection it uses.
+        connection: AgentConnectionId,
+        /// The folders, with where they lead.
+        folders: Vec<FolderPlace>,
+    },
     /// The agent asks for something.
     Request {
         /// The connection it uses.
@@ -52,12 +62,14 @@ struct Connection {
     sender: async_channel::Sender<ConnectionMessage>,
     /// What agents wait for.
     exchanges: WorkInProgress,
+    /// The folders that were announced, or `None` while nothing has been said.
+    announced_folders: Mutex<Option<Vec<PathBuf>>>,
 }
 
 impl Connection {
     /// Opens a connection that sends to `sender` and notes what its agent waits for in `exchanges`.
     fn open(sender: async_channel::Sender<ConnectionMessage>, exchanges: WorkInProgress) -> Arc<Self> {
-        Arc::new(Self { id: AgentConnectionId::new(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)), sender, exchanges })
+        Arc::new(Self { id: AgentConnectionId::new(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)), sender, exchanges, announced_folders: Mutex::new(None) })
     }
 }
 
@@ -102,6 +114,7 @@ pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
                         tracing::debug!("an automation client stopped waiting for its answer");
                     }
                 }
+                ConnectionMessage::Folders { connection, folders } => task_app.update(|update_app| AgentFolders::give(update_app, connection, folders)),
                 ConnectionMessage::Ended(connection) => task_app.update(|update_app| AgentConnections::end(update_app, connection)),
             }
         }
@@ -131,7 +144,26 @@ fn exchanges(app: &mut App) -> WorkInProgress {
 }
 
 impl AutomationClient for ChannelAutomationClient {
+    /// Says which folders the agent was given. This looks at the disk on the calling thread. Several sessions can use the connection one after another, so an
+    /// announcement that names only folders announced before succeeds and changes nothing.
+    fn announce_folders(&self, folders: &[PathBuf]) -> Result<(), AutomationError> {
+        {
+            let mut announced = self.connection.announced_folders.lock();
+            if let Some(known) = announced.as_ref() {
+                return if folders.iter().all(|folder| known.contains(folder)) { Ok(()) } else { Err(already_said()) };
+            }
+            // This was the one time, whatever comes of it.
+            *announced = Some(Vec::new());
+        }
+        let places = folders.iter().map(|folder| find_folder(folder)).collect::<Result<Vec<_>, _>>()?;
+        let message = ConnectionMessage::Folders { connection: self.connection.id, folders: places };
+        self.connection.sender.send_blocking(message).map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped answering".to_owned() })?;
+        *self.connection.announced_folders.lock() = Some(folders.to_vec());
+        Ok(())
+    }
+
     fn send(&self, request: AutomationRequest) -> Result<AutomationResponse, AutomationError> {
+        self.connection.announced_folders.lock().get_or_insert_default();
         let (reply, answer) = async_channel::bounded(1);
         let message = ConnectionMessage::Request { connection: self.connection.id, request, reply };
         self.connection.sender.send_blocking(message).map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped answering".to_owned() })?;
@@ -141,4 +173,24 @@ impl AutomationClient for ChannelAutomationClient {
     fn begin_exchange(&self) -> Option<WorkGuard> {
         Some(self.connection.exchanges.begin())
     }
+}
+
+/// Returns the error that says that folders are announced only once, before anything else.
+pub(crate) fn already_said() -> AutomationError {
+    AutomationError::FoldersRefused { reason: "the folders of an agent are said once, before anything else is sent".to_owned() }
+}
+
+/// Returns `folder` with where it leads now. Changing a link later does not change the folder.
+///
+/// # Errors
+///
+/// Returns why an agent cannot be given it: the path is not a full one, it cannot be followed to its end, or no folder is there.
+fn find_folder(folder: &Path) -> Result<FolderPlace, AutomationError> {
+    let refused = |reason: &str| AutomationError::FoldersRefused { reason: format!("an agent cannot be given the folder {}: {reason}", folder.display()) };
+    if !folder.is_absolute() {
+        return Err(refused("it is not a full path"));
+    }
+    let place = FolderPlace::new(folder).follow();
+    let end = place.followed_path().ok_or_else(|| refused("nobody can say where it leads"))?;
+    if fs::metadata(end).is_ok_and(|metadata| metadata.is_dir()) { Ok(place) } else { Err(refused("there is no such folder")) }
 }

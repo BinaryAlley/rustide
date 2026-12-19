@@ -1,5 +1,7 @@
 //! The [`AutomationClient`] trait.
 
+use std::path::PathBuf;
+
 use rustide_user_interface::WorkGuard;
 
 use crate::{AutomationError, AutomationRequest, AutomationResponse};
@@ -8,6 +10,18 @@ use crate::{AutomationError, AutomationRequest, AutomationResponse};
 /// the same process and for one reached over a local connection. Calls block the calling thread, never the user
 /// interface thread of the Rustide that answers.
 pub trait AutomationClient: Send + Sync {
+    /// Says which folders the agent was given that uses this client, by their full paths, so that it may use the files there besides those of the open solution
+    /// (MCPOPTIONS-059). It is said once, before anything else is sent, and holds until the connection ends. A client through which no agent is
+    /// connected has nobody to say it for, so without an implementation nothing happens.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AutomationError::FoldersRefused`] when one of them is no folder that can be found, or something else was said before, and otherwise why
+    /// nothing could be said. The agent gets none of the folders then.
+    fn announce_folders(&self, _folders: &[PathBuf]) -> Result<(), AutomationError> {
+        Ok(())
+    }
+
     /// Sends `request` and returns the answer.
     ///
     /// # Errors

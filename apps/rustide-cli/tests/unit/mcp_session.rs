@@ -1,11 +1,12 @@
-//! Unit tests for what an MCP session says at its end (EXITING-021).
+//! Unit tests for the folders that a session gives its agent, and for what it says at its end (EXITING-021).
 
 use std::{
+    env,
     io::{self, Write},
     path::PathBuf,
 };
 
-use super::report_unsaved;
+use super::{full_paths, report_unsaved};
 
 /// An output that takes nothing.
 struct FullOutput;
@@ -59,4 +60,26 @@ fn report_unsaved_when_nothing_can_be_written_should_return_the_error() {
 
     // Assert
     assert_eq!(result.map_err(|error| error.kind()), Err(io::ErrorKind::StorageFull));
+}
+
+/// Covers MCPOPTIONS-059 for a folder that is written from the folder the program runs in, which the desktop Rustide does not share.
+#[test]
+fn full_paths_when_a_folder_is_relative_should_start_from_the_current_folder() {
+    // Arrange
+    let current = env::current_dir().expect("the tests run in a folder");
+
+    // Act
+    let paths = full_paths(&[PathBuf::from("shared"), current.clone()]);
+
+    // Assert
+    assert_eq!(paths, Ok(vec![current.join("shared"), current]));
+}
+
+#[test]
+fn full_paths_when_a_folder_has_no_name_should_fail() {
+    // Act
+    let paths = full_paths(&[PathBuf::new()]);
+
+    // Assert
+    assert!(paths.is_err(), "paths: {paths:?}");
 }

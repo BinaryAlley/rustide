@@ -13,7 +13,7 @@ use rustide_user_interface::{ErrorListService, OutputService};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::workbench::git_that_reads_nothing;
+use crate::workbench::{git_that_reads_nothing, open_solution_in};
 
 /// Goes to the first line of the chosen output.
 const GO_TO_MESSAGE: &str = "output.go-to-message";
@@ -38,12 +38,13 @@ fn run(context: &TestAppContext, command: &str, name: &str, value: &str) -> bool
     matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } })
 }
 
-/// Returns the application with a message in the chosen output and an entry in the Error List, both at line 30, column 4 of the file at `path`, and the
-/// entry's id.
+/// Returns the application with an empty solution open in the file's folder, a message in the chosen output and an entry in the Error List, both at line 30,
+/// column 4 of the file at `path`, and the entry's id.
 fn application_with_places_in(path: &Path) -> Result<(TestAppContext, String), String> {
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
+    open_solution_in(&context, &workbench, path.parent().unwrap_or(path))?;
     let output = context.update(|app| OutputService::register(app, "Example")).map_err(str::to_owned)?;
     let source = context.update(|app| ErrorListService::source(app, "Example")).map_err(str::to_owned)?;
     let place = FilePlace { path: path.to_path_buf(), line: 30, column: Some(4) };
