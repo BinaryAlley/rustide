@@ -153,7 +153,8 @@ commit details reuse it.
   GITBASE-022, and the status bar's text names it, with what Git reports about its progress, for example "Fetching from
   origin: 45%" (decision).
 - **GITBASE-032** (stage 1) — **Cancel.** While an operation runs, `git.cancel-operation` stops it. The message bar
-  (GITBASE-034) holds a "Cancel" link from the moment the operation has run for two seconds (decision). Cancelling
+  (GITBASE-034) holds a "Cancel" link from the moment the operation has run for two seconds (decision). Its text then
+  names the operation as the status bar does, for example "Committing..." (decision, 2026-12-19). Cancelling
   leaves the repository in a state Git can go on from, and the state is read again afterwards:
   - fetch, push, and the fetching part of pull: stopped; what had already arrived stays;
   - commit: stopped while the user's hooks run; no commit is made, and the message stays in its box;

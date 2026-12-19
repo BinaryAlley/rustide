@@ -191,7 +191,9 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   folders that hold changed files, and the files (capture). The rows are 20 px high and each level is indented by
   16 px; chevron, glyph and name follow each other (capture). All rows start expanded (inferred from the capture).
 - **GITCHANGES-046** (stage 1) — **A folder that holds nothing but one folder is joined with it** into one row, the
-  names divided by a backslash, for example `samples\images` (capture; on other systems by "/", decision).
+  names divided by a backslash, for example `samples\images` (capture; on other systems by "/", decision). Whether the
+  row is expanded belongs to the last folder in it. When a change elsewhere divides the row again, that folder stays as
+  it was, and the folders that get rows of their own are expanded (decision, 2026-12-19).
 - **GITCHANGES-047** (stage 1) — Within a folder, folders come first, then files, each by name without regard to case
   (capture).
 - **GITCHANGES-048** (stage 1) — **A file row** shows the glyph of its file type, its name in near-white, and at the
@@ -233,7 +235,10 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   that the file is deleted (decision). A double click on a folder expands or collapses it (inferred).
 - **GITCHANGES-055** (stage 1) — What is expanded and the scroll position stay when the state is read again
   (GITBASE-015). When a staged or unstaged file leaves its section, the selection goes to the row after it, so that
-  several files can be staged one after the other with the keyboard (decision).
+  several files can be staged one after the other with the keyboard (decision). The same holds when it goes because
+  another program changed something. Without a row after it the selection goes to the one before it, and in a section
+  that has become empty there is none. When a folder around the selected row is collapsed, the folder is selected
+  (decision, 2026-12-19).
 
 ### Staging
 
@@ -328,7 +333,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 
   In Staged Changes: Open and Unstage, a separator, rows 4 to 6, a separator and row 7 (observed). Open is disabled for
   a deleted file (inferred). For a file that Git does not know yet, row 3 is missing, rows 4 to 6 are disabled, and row
-  7 is replaced by "Delete" with a red cross and the key Delete, "Ignore this local item" and "Ignore this extension"
+  7 is replaced by "Delete" with a red cross (the product also shows the key Delete there; Rustide does not, because the
+  key does nothing here, GITCHANGES-053; decision, 2026-12-19), "Ignore this local item" and "Ignore this extension"
   (observed). The two last ones add the file's path, or a pattern for its extension, to `.gitignore` (inferred; stage
   2).
 - **GITCHANGES-084** (stage 1) — **A folder's and the repository row's context menu** (observed): that of a file without
@@ -338,7 +344,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 ### Automation
 
 - **GITCHANGES-090** (stage 1, or the stage in the table) — The window's commands. `path` is a file or folder, absolute
-  (GITBASE-093); without it they act on the selected row:
+  (GITBASE-093); without it they act on the selected row: `git.stage` and `git.undo-changes` on that of Changes,
+  `git.unstage` on that of Staged Changes, and the others on that of the section that had the focus last (decision, 2026-12-19):
 
   | Command | Arguments | What it does | Stage |
   |---|---|---|---|
@@ -353,6 +360,7 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   | `git.select-change`, `git.toggle-changes-node` | `section`, `path` | selects a row; expands or collapses it | 1 |
   | `git.toggle-changes-section` | `section` | expands or collapses a section | 1 |
   | `git.open-changed-file` | `path` | opens the file | 1 |
+  | `git.collapse-all-changes`, `git.expand-all-changes` | `section` | GITCHANGES-084 | 1 |
   | `git.undo-changes` | `path` | GITCHANGES-062, after its question | 2 |
   | `git.toggle-amend` | | GITCHANGES-070 | 2 |
   | `git.ignore-and-untrack` | `path` | GITCHANGES-065 | 2 |
@@ -363,8 +371,8 @@ image pixels from the pane's left and top border in the main capture, a pane 448
   Two commands for committing, instead of one that does what the button says, keep an agent from committing everything
   when the last staged file was unstaged a moment before (decision). Ctrl+Enter runs the one that is enabled.
 - **GITCHANGES-091** (stage 1) — **State `git.changes`**, a long state (LONGSTATE-001). Its list is `rows`, the rows of
-  the sections as a person sees them from top to bottom, each with its section, kind, name, depth, letter, and whether
-  it is expanded and selected; `rowCount` and `firstRow` are as LONGSTATE-020 says. In full it holds the message text,
+  the sections as a person sees them from top to bottom, each with its section, kind, name, path, depth, letter, tooltip,
+  kind of conflict, and whether it is expanded and selected; `rowCount` and `firstRow` are as LONGSTATE-020 says. In full it holds the message text,
   the Commit button's label and whether it is enabled, Amend, each section with its number and whether it is expanded,
   the filter, the view, and the window's text and link when there is no repository.
 - **GITCHANGES-092** (stage 1) — **State `git.changed-files`**, a long state for agents that want the files without the
