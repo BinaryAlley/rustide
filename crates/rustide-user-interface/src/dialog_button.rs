@@ -137,7 +137,11 @@ impl RenderOnce for DialogButton {
             (true, false) => colors.dialog_disabled_button_text,
             (true, true) => colors.text_primary,
         };
-        let border = if self.focus_handle.is_focused(window) { to_color(colors.focus_outline) } else { border };
+        let is_focused = self.focus_handle.is_focused(window);
+        let border = if is_focused { to_color(colors.focus_outline) } else { border };
+        // The border of the default button is as light as the outline, so the focus shows as a second one inside it.
+        let inner_outline = (is_focused && self.role == DialogButtonRole::Default)
+            .then(|| div().absolute().inset_0p5().border_1().border_color(to_color(colors.focus_outline)));
         let (width, height) = self.size.map_or_else(
             || {
                 let minimum = self.minimum_width.map_or(px(0.0), to_pixels);
@@ -151,6 +155,7 @@ impl RenderOnce for DialogButton {
             div()
                 .id(ElementId::Name(selector.clone()))
                 .debug_selector(move || selector.to_string())
+                .relative()
                 .size_full()
                 .flex()
                 .items_center()
@@ -160,6 +165,7 @@ impl RenderOnce for DialogButton {
                 .border_color(border)
                 .text_color(to_color(text))
                 .child(div().min_w_0().truncate().child(self.label))
+                .children(inner_outline)
                 .when(is_enabled, |button| {
                     button.on_click(move |_, click_window, click_app| {
                         if let Some(press) = &press {

@@ -87,6 +87,14 @@ impl FindChoice {
         }
     }
 
+    /// Returns whether a check box changes the choice.
+    pub(crate) const fn is_check_box(self) -> bool {
+        match self {
+            Self::Option(_) | Self::PreserveCase | Self::IncludeExternalItems | Self::IncludeMiscellaneousFiles | Self::AppendResults => true,
+            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::FileTypes => false,
+        }
+    }
+
     /// Returns whether `page` shows the choice.
     pub(crate) fn is_on_page(self, page: FindPage) -> bool {
         page == FindPage::Replace || !matches!(self, Self::NewText | Self::PreserveCase)

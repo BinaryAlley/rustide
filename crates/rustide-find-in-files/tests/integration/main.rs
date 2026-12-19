@@ -29,5 +29,6 @@ mod stand_ins;
 mod text_pattern;
 mod undo_question;
 mod undo_replacement;
+mod window_keys;
 mod window_layout;
 mod window_shell;

@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    Context, Div, Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    Context, Div, Entity, InteractiveElement, IntoElement, ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
@@ -15,6 +15,7 @@ use rustide_user_interface::{
 use crate::{
     find_choice::FindChoice,
     find_commands::FIND_KEY_CONTEXT,
+    find_control::FindControl,
     find_page::FindPage,
     find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, set_choice},
     window_commands::CHOOSE_FOLDERS,
@@ -22,12 +23,12 @@ use crate::{
 
 impl FindWindow {
     /// Returns the names of the two pages, with a line under the one that is `chosen`.
-    fn render_pages(chosen: FindPage, theme: &Theme) -> Div {
+    fn render_pages(&self, chosen: FindPage, theme: &Theme, context: &Context<'_, Self>) -> Div {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let name = |page: FindPage| {
             let line = if page == chosen { colors.accent } else { colors.tool_window_background };
             let selector = format!("find-window-page-{}", page.name());
-            div()
+            let shown = div()
                 .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
                 .h(to_pixels(metrics.find_page_height))
@@ -37,7 +38,8 @@ impl FindWindow {
                 .border_color(to_color(line))
                 .text_color(to_color(colors.text_primary))
                 .child(page.label())
-                .on_click(move |_, _, app| set_choice(FindChoice::Page, page.name(), app))
+                .on_click(move |_, _, app| set_choice(FindChoice::Page, page.name(), app));
+            self.focusable(FindControl::Page(page), shown, context)
         };
         div().flex_none().flex().gap(to_pixels(metrics.find_window_left_inset)).children(FindPage::ALL.map(name))
     }
@@ -63,7 +65,12 @@ impl FindWindow {
             .flex()
             .items_center()
             .child(icon("dropdown-arrow", window))
-            .on_click(context.listener(move |this, _, click_window, click_context| this.open_list(choice, click_window, click_context)));
+            .on_click(context.listener(move |this, _, click_window, click_context| {
+                if let Some(handle) = this.focus_of(FindControl::Choice(choice), click_context) {
+                    click_window.focus(&handle, click_context);
+                }
+                this.open_list(choice, click_window, click_context);
+            }));
         dialog_text_box(&text_box.field, example.into(), window, context)
             .debug_selector(move || name.to_owned())
             .flex_none()
@@ -86,8 +93,23 @@ impl FindWindow {
             .children(self.message.clone())
     }
 
+    /// Returns `shown`, which is `control`, in an element that has its focus and draws the outline around it while it has (THEMEDARK-245). gpui clicks the
+    /// focused element itself when Enter or Space is released, so the focus is not on the element with the click.
+    fn focusable(&self, control: FindControl, shown: Stateful<Div>, context: &Context<'_, Self>) -> Div {
+        let outline = div().absolute().inset_0().border_1().border_color(to_color(ActiveTheme::of(context).colors.focus_outline));
+        let around = self.without_focus_unless_usable(control, context);
+        around
+            .when_some(self.control_focus.of(control), InteractiveElement::track_focus)
+            .child(shown.relative().children((self.focused == Some(control)).then_some(outline)))
+    }
+
+    /// Returns the element around `control`, in which a press of the mouse leaves the focus where it is while the control cannot be used.
+    fn without_focus_unless_usable(&self, control: FindControl, context: &Context<'_, Self>) -> Div {
+        div().flex_none().when(!self.is_usable(control, context), |unusable| unusable.capture_any_mouse_down(|_, window, _| window.prevent_default()))
+    }
+
     /// Returns the check box of `choice`, `left` further in than the others.
-    fn render_check_box(&self, choice: FindChoice, left: LogicalPixels, context: &Context<'_, Self>) -> Stateful<Div> {
+    fn render_check_box(&self, choice: FindChoice, left: LogicalPixels, context: &Context<'_, Self>) -> Div {
         let theme = ActiveTheme::of(context);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let name = SharedString::from(format!("find-window-check-box-{}", choice.name()));
@@ -100,18 +122,19 @@ impl FindWindow {
             (true, true) => (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark),
         };
         let size = (metrics.find_check_box_size, metrics.find_check_box_size);
-        div()
+        let shown = div()
             .id(name.clone())
             .debug_selector(move || selector)
             .flex_none()
             .h(to_pixels(metrics.find_check_box_pitch))
-            .ml(to_pixels(left))
             .flex()
             .items_center()
             .gap(to_pixels(metrics.find_button_gap))
             .when(is_enabled, |enabled| enabled.on_click(move |_, _, app| set_choice(choice, if is_on { "false" } else { "true" }, app)))
             .child(outlined_check_box(is_on, name, size, outline, mark))
-            .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(choice.label()))
+            .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(choice.label()));
+        // The outline goes around the box and its label, so the row is no wider than they are.
+        div().flex_none().flex().ml(to_pixels(left)).child(self.focusable(FindControl::Choice(choice), shown, context))
     }
 
     /// Returns the row with the label of `choice` and `drop_down_box` behind it.
@@ -127,15 +150,17 @@ impl FindWindow {
         let look_in_box = dialog_drop_down_box(self.look_in_label(context).into(), true, window, context)
             .id("find-window-look-in")
             .debug_selector(|| "find-window-look-in".to_owned())
-            .flex_1()
-            .min_w_0()
             .on_click(context.listener(|this, _, click_window, click_context| this.open_list(FindChoice::LookIn, click_window, click_context)))
+            .when(self.focused == Some(FindControl::Choice(FindChoice::LookIn)), |focused| focused.border_color(to_color(theme.colors.focus_outline)))
             .child(recorder(&self.look_in_box));
-        let (label, size) = (CHOOSE_FOLDERS_LABEL.into(), metrics.dialog_text_box_height);
-        let choose_folders = DialogButton::new(label, CHOOSE_FOLDERS, CommandArguments::default(), DialogButtonRole::Plain, self.button_focus.clone());
-        Self::render_labelled(FindChoice::LookIn, look_in_box, theme)
+        // It takes the focus around the box, as `Self::focusable` says.
+        let focus = self.control_focus.of(FindControl::Choice(FindChoice::LookIn));
+        let focused_box = div().flex_1().min_w_0().when_some(focus, InteractiveElement::track_focus).child(look_in_box);
+        let (label, size) = (CHOOSE_FOLDERS_LABEL, metrics.dialog_text_box_height);
+        let choose_folders = self.render_button((CHOOSE_FOLDERS, label), DialogButtonRole::Plain, context, |button| button.with_size(size, size));
+        Self::render_labelled(FindChoice::LookIn, focused_box, theme)
             .gap(to_pixels(LogicalPixels::new(0.0)))
-            .child(self.without_focus(CHOOSE_FOLDERS, choose_folders.with_size(size, size)).ml(to_pixels(metrics.find_button_gap)))
+            .child(choose_folders.ml(to_pixels(metrics.find_button_gap)))
     }
 
     /// Returns the row File types.
@@ -153,11 +178,14 @@ impl FindWindow {
         let button = |(command, label): (CommandId, &'static str)| {
             let pressed: Entity<Self> = window.clone();
             let role = if command == default_command { DialogButtonRole::Default } else { DialogButtonRole::Plain };
-            let drawn = DialogButton::new(label.into(), command, CommandArguments::default(), role, self.button_focus.clone())
-                .with_size(metrics.find_button_width, metrics.find_button_height)
-                .pressed_by(move |_, app| Self::press(&pressed, command, app))
-                .enabled_when(self.can_run(command, context));
-            self.without_focus(command, drawn).h(to_pixels(metrics.find_button_pitch))
+            let is_enabled = self.can_run(command, context);
+            let drawn = self.render_button((command, label), role, context, |shown| {
+                shown
+                    .with_size(metrics.find_button_width, metrics.find_button_height)
+                    .pressed_by(move |_, app| Self::press(&pressed, command, app))
+                    .enabled_when(is_enabled)
+            });
+            drawn.h(to_pixels(metrics.find_button_pitch))
         };
         let row = || div().flex().flex_wrap().justify_end().gap_x(to_pixels(metrics.find_button_gap));
         div()
@@ -168,24 +196,26 @@ impl FindWindow {
             .child(row().children(self.last_buttons(context).iter().copied().map(button)))
     }
 
-    /// Returns `button`, which runs `command`, in a box that keeps the focus in the box that has it when the button is pressed, or gives it to the one with the
-    /// search text.
-    fn without_focus(&self, command: CommandId, button: DialogButton) -> Div {
-        let (text_focus, other_boxes) = (self.text_box.field.clone(), [self.new_text_box.field.clone(), self.file_types_box.field.clone()]);
-        div()
-            .flex_none()
-            .capture_any_mouse_down(move |_, window, app| {
-                if !other_boxes.iter().any(|field| field.focus_handle(app).is_focused(window)) {
-                    window.focus(&text_focus.focus_handle(app), app);
-                }
-                window.prevent_default();
-            })
-            .child(button.with_selector(format!("{command}-button")))
+    /// Returns the button that runs `command` and says `label`, after `adapt` gave it its size and what it does.
+    fn render_button(
+        &self,
+        (command, label): (CommandId, &'static str),
+        role: DialogButtonRole,
+        context: &Context<'_, Self>,
+        adapt: impl FnOnce(DialogButton) -> DialogButton,
+    ) -> Div {
+        let control = FindControl::Button(command);
+        let button = self.control_focus.of(control).map(|handle| {
+            let plain = DialogButton::new(label.into(), command, CommandArguments::default(), role, handle.clone());
+            adapt(plain).with_selector(format!("{command}-button"))
+        });
+        self.without_focus_unless_usable(control, context).children(button)
     }
 }
 
 impl Render for FindWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.focused = self.focused_control(window, context);
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let (none, indented) = (LogicalPixels::new(0.0), metrics.find_label_width);
@@ -194,7 +224,7 @@ impl Render for FindWindow {
         let mut controls = div().flex().flex_col();
         for choice in FindChoice::ALL.into_iter().filter(|choice| choice.is_on_page(page)) {
             controls = match choice {
-                FindChoice::Page => controls.child(Self::render_pages(page, &theme)).child(gap()),
+                FindChoice::Page => controls.child(self.render_pages(page, &theme, context)).child(gap()),
                 FindChoice::Text => {
                     let text_box = self.render_text_box((choice, "find-window-text"), &theme, window, context);
                     let is_wrong = self.message.is_some();
@@ -222,6 +252,7 @@ impl Render for FindWindow {
         div()
             .id("find-window")
             .key_context(FIND_KEY_CONTEXT)
+            .on_key_down(context.listener(Self::press_key))
             .size_full()
             .overflow_y_scroll()
             .pl(to_pixels(metrics.find_window_left_inset))

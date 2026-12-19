@@ -96,6 +96,8 @@ pub struct TextField {
     scroll_left: Rc<Cell<Pixels>>,
     /// What held the focus before a click gave it to the field; Enter and Esc give it back.
     previous_focus: Option<FocusHandle>,
+    /// Whether Enter and Esc leave the focus in the field.
+    is_keeping_focus: bool,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -131,7 +133,16 @@ impl TextField {
             drawn: Rc::default(),
             scroll_left: Rc::default(),
             previous_focus: None,
+            is_keeping_focus: false,
         }
+    }
+
+    /// Returns the field as one in which the focus stays after Enter and Esc, for a window with several controls that the user goes through with Tab. Its owner
+    /// decides where the focus goes then.
+    #[must_use]
+    pub const fn keeping_focus(mut self) -> Self {
+        self.is_keeping_focus = true;
+        self
     }
 
     /// Selects the text in `range`, given as byte offsets, with the caret at its end, so that typing replaces it. What lies outside the text is left out, and
@@ -225,7 +236,7 @@ impl TextField {
     }
 
     /// Handles a key: the caret keys, Backspace, Delete, Ctrl+A, the clipboard keys, the keys of Undo and Redo (UNDOREDO-009), Enter and Esc. Enter and
-    /// Esc give the focus back to what held it before the field was clicked. Other keys go on to the views around the
+    /// Esc give the focus back to what held it before the field was clicked, unless it is one [`Self::keeping_focus`]. Other keys go on to the views around the
     /// field.
     pub fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let modifiers = event.keystroke.modifiers;
@@ -278,7 +289,7 @@ impl TextField {
 
     /// Gives the focus back to what held it before the field was clicked.
     fn give_back_focus(&mut self, window: &mut Window, app: &mut App) {
-        if let Some(previous) = self.previous_focus.take() {
+        if let Some(previous) = self.previous_focus.take().filter(|_| !self.is_keeping_focus) {
             window.focus(&previous, app);
         }
     }

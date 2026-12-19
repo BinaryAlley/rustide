@@ -95,7 +95,8 @@ impl FindInFiles {
         self.show_text(at_hand, context);
     }
 
-    /// Puts the text and the options of the search that the results belong to into the window (FINDFILES-038).
+    /// Puts the text and the options of the search that the results belong to into the window, on the page for finding, or on that for replacing with the new
+    /// text when it was a replacement (FINDFILES-038, FINDFILES-080).
     ///
     /// # Errors
     ///
@@ -108,6 +109,12 @@ impl FindInFiles {
         search.choices.keep_all_but_text(context);
         self.typed_file_types = None;
         let text = search.choices.query.text.clone();
+        self.page = FindPage::Find;
+        if let Some(new_text) = search.new_text.clone() {
+            NewText::keep_preserve_case(context, new_text.should_preserve_case);
+            self.typed_new_text = Some(new_text.text);
+            self.page = FindPage::Replace;
+        }
         self.show_text(Some(text), context);
         Ok(())
     }

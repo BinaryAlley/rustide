@@ -14,6 +14,7 @@ use crate::{
     file_types::FileTypes,
     find_choice::FindChoice,
     find_commands::{FIND_ALL, FIND_NEXT, FIND_PREVIOUS, REPLACE_ALL, REPLACE_NEXT, SKIP_FILE, STOP},
+    find_control::{ControlFocus, FindControl},
     find_page::FindPage,
     new_text::NewText,
     search_choices::SearchChoices,
@@ -55,7 +56,7 @@ pub(crate) struct TextBox {
 /// The window "Find and Replace". What the user has chosen in it belongs to [`FindInFiles`], so that the commands change it without a window; the window draws
 /// it and runs the commands.
 ///
-/// One of the boxes with a text has the focus whenever the window has: they are what keys are for, and nothing else in the window takes them.
+/// The box with the search text has the focus when the window opens. Tab and clicks move it to the other controls (FINDFILES-079).
 #[derive(Debug)]
 pub(crate) struct FindWindow {
     /// Find in Files.
@@ -68,8 +69,10 @@ pub(crate) struct FindWindow {
     pub(crate) new_text_box: TextBox,
     /// The box with the file types.
     pub(crate) file_types_box: TextBox,
-    /// The focus handles that the buttons ask for. They never get the focus.
-    pub(crate) button_focus: FocusHandle,
+    /// The focus handles of the other controls.
+    pub(crate) control_focus: ControlFocus,
+    /// The control that had the focus when the window was drawn last.
+    pub(crate) focused: Option<FindControl>,
     /// What the search looks for that [`Self::message`] is about.
     query: Option<TextQuery>,
     /// What is wrong with the search text alone.
@@ -101,7 +104,8 @@ impl FindWindow {
             text_box,
             new_text_box,
             file_types_box,
-            button_focus: context.focus_handle(),
+            control_focus: ControlFocus::new(context),
+            focused: None,
             query: None,
             pattern_message: None,
             message: None,
@@ -203,7 +207,7 @@ impl FindWindow {
                     Self::press(&window, command, app);
                 });
             }
-            TextFieldEvent::Cancelled => context.defer(|app| run(CLOSE_TOOL_WINDOW, &of_this_window(), app)),
+            TextFieldEvent::Cancelled => context.defer(close),
         }
     }
 
@@ -222,7 +226,52 @@ impl FindWindow {
         };
         let outcome = CommandDispatcher::run(command, &arguments, app);
         if closes && matches!(outcome, CommandOutcome::Started { .. }) {
-            run(CLOSE_TOOL_WINDOW, &of_this_window(), app);
+            close(app);
+        }
+    }
+
+    /// Returns the controls in the order in which the window shows them, which is also that of Tab.
+    pub(crate) fn controls(&self, app: &App) -> Vec<FindControl> {
+        let page = self.page(app);
+        let mut controls = Vec::new();
+        for choice in FindChoice::ALL.into_iter().filter(|choice| choice.is_on_page(page)) {
+            match choice {
+                FindChoice::Page => controls.extend(FindPage::ALL.map(FindControl::Page)),
+                FindChoice::LookIn => controls.extend([FindControl::Choice(choice), FindControl::Button(CHOOSE_FOLDERS)]),
+                FindChoice::Text
+                | FindChoice::NewText
+                | FindChoice::Option(_)
+                | FindChoice::PreserveCase
+                | FindChoice::IncludeExternalItems
+                | FindChoice::IncludeMiscellaneousFiles
+                | FindChoice::FileTypes
+                | FindChoice::AppendResults => controls.push(FindControl::Choice(choice)),
+            }
+        }
+        controls.extend(FIRST_BUTTONS.iter().chain(self.last_buttons(app)).map(|(command, _)| FindControl::Button(*command)));
+        controls
+    }
+
+    /// Returns the box with a text that `control` is, if it is one.
+    pub(crate) fn text_box_of(&self, control: FindControl) -> Option<&TextBox> {
+        [(FindChoice::Text, &self.text_box), (FindChoice::NewText, &self.new_text_box), (FindChoice::FileTypes, &self.file_types_box)]
+            .into_iter()
+            .find_map(|(choice, text_box)| (control == FindControl::Choice(choice)).then_some(text_box))
+    }
+
+    /// Returns whether `control` does something now.
+    pub(crate) fn is_usable(&self, control: FindControl, app: &App) -> bool {
+        let (is_implemented, is_enabled) = self.usability(control, app);
+        is_implemented && is_enabled
+    }
+
+    /// Returns whether `control` is implemented, and whether it is enabled.
+    fn usability(&self, control: FindControl, app: &App) -> (bool, bool) {
+        match control {
+            FindControl::Page(_) => (true, true),
+            FindControl::Choice(choice) => (choice.is_implemented(), choice.is_enabled(self.choices(app).look_in)),
+            FindControl::Button(CHOOSE_FOLDERS) => (CommandDispatcher::is_implemented(app, CHOOSE_FOLDERS), CommandDispatcher::is_enabled(app, CHOOSE_FOLDERS)),
+            FindControl::Button(command) => (CommandDispatcher::is_implemented(app, command), self.can_run(command, app)),
         }
     }
 
@@ -285,7 +334,7 @@ impl FindWindow {
     }
 
     /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the file types,
-    /// the open list, what is wrong with the text, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
+    /// the open list, what is wrong with the text, the control with the focus, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
     pub(crate) fn state(&self, app: &App) -> Value {
         let field = self.text_box.field.read(app);
         let page = self.page(app);
@@ -298,44 +347,41 @@ impl FindWindow {
             "fileTypes": self.file_types_box.field.read(app).text(),
             "openList": self.open_list.as_ref().map(|(choice, ..)| choice.name()),
             "message": self.message,
+            "focusedControl": self.focused_state(app),
             "controls": self.controls_state(app),
         })
     }
 
+    /// Returns the control with the focus, while the window can be seen: the one whose list is open, or else the one that has it itself.
+    fn focused_state(&self, app: &App) -> Option<&'static str> {
+        let with_list = self.open_list.as_ref().map(|(choice, ..)| FindControl::Choice(*choice));
+        with_list.or(self.focused).filter(|_| self.docking.read(app).is_shown(FIND_WINDOW)).map(FindControl::id)
+    }
+
     /// Returns the controls as state, from top to bottom.
-    fn controls_state(&self, app: &App) -> Value {
+    fn controls_state(&self, app: &App) -> Vec<Value> {
         let (choices, new_text) = (self.choices(app), self.new_text(app));
-        let button = |(command, label): (CommandId, &str), is_enabled: bool| {
-            control_state("button", (command.as_str(), label), CommandDispatcher::is_implemented(app, command), is_enabled)
-        };
-        let mut controls = Vec::new();
-        for choice in FindChoice::ALL.into_iter().filter(|choice| choice.is_on_page(self.page(app))) {
-            let names = (choice.name(), choice.label());
-            let control = |kind| control_state(kind, names, choice.is_implemented(), choice.is_enabled(choices.look_in));
-            match choice {
-                FindChoice::Page => controls.extend(FindPage::ALL.map(|page| control_state("page", (page.name(), page.label()), true, true))),
-                FindChoice::Text | FindChoice::NewText => controls.push(control("textBox")),
-                FindChoice::LookIn => {
-                    controls.push(control("dropDownBox"));
-                    controls.push(button((CHOOSE_FOLDERS, CHOOSE_FOLDERS_LABEL), CommandDispatcher::is_enabled(app, CHOOSE_FOLDERS)));
-                }
-                FindChoice::FileTypes => controls.push(control("dropDownBox")),
-                FindChoice::Option(_)
-                | FindChoice::PreserveCase
-                | FindChoice::IncludeExternalItems
-                | FindChoice::IncludeMiscellaneousFiles
-                | FindChoice::AppendResults => {
-                    let mut check_box = control("checkBox");
-                    if let Some(fields) = check_box.as_object_mut() {
-                        fields.insert("isChecked".to_owned(), choice.is_on(&choices, &new_text).into());
-                    }
-                    controls.push(check_box);
-                }
+        let control_state = |control: FindControl| {
+            let (is_implemented, is_enabled) = self.usability(control, app);
+            let (kind, text) = match control {
+                FindControl::Page(page) => ("page", page.label()),
+                FindControl::Button(command) => ("button", self.button_label(command, app)),
+                FindControl::Choice(choice) if choice.is_check_box() => ("checkBox", choice.label()),
+                FindControl::Choice(choice @ (FindChoice::LookIn | FindChoice::FileTypes)) => ("dropDownBox", choice.label()),
+                FindControl::Choice(choice) => ("textBox", choice.label()),
+            };
+            let mut state = json!({ "kind": kind, "id": control.id(), "text": text, "isImplemented": is_implemented, "isEnabled": is_enabled });
+            if let (FindControl::Choice(choice), Some(fields)) = (control, state.as_object_mut().filter(|_| kind == "checkBox")) {
+                fields.insert("isChecked".to_owned(), choice.is_on(&choices, &new_text).into());
             }
-        }
-        let buttons = FIRST_BUTTONS.iter().chain(self.last_buttons(app));
-        controls.extend(buttons.map(|shown| button(*shown, self.can_run(shown.0, app))));
-        Value::Array(controls)
+            state
+        };
+        self.controls(app).into_iter().map(control_state).collect()
+    }
+
+    /// Returns what the button that runs `command` says.
+    fn button_label(&self, command: CommandId, app: &App) -> &'static str {
+        FIRST_BUTTONS.iter().chain(self.last_buttons(app)).find(|(known, _)| *known == command).map_or(CHOOSE_FOLDERS_LABEL, |(_, label)| *label)
     }
 }
 
@@ -343,7 +389,7 @@ impl TextBox {
     /// Creates an empty box.
     fn new(context: &mut Context<'_, FindWindow>) -> Self {
         let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::new("", style, field_context));
+        let field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
         Self { field, shown_text: String::new(), bounds: ToolbarButtonBounds::default() }
     }
 
@@ -372,11 +418,6 @@ impl Focusable for FindWindow {
     }
 }
 
-/// Returns a control of the kind `kind` as state.
-fn control_state(kind: &str, (id, text): (&str, &str), is_implemented: bool, is_enabled: bool) -> Value {
-    json!({ "kind": kind, "id": id, "text": text, "isImplemented": is_implemented, "isEnabled": is_enabled })
-}
-
 /// Changes `choice` to `value` by its command.
 pub(crate) fn set_choice(choice: FindChoice, value: &str, app: &mut App) {
     run(SET_CHOICE, &CommandArguments::default().with("choice", choice.name()).with("value", value), app);
@@ -386,6 +427,11 @@ pub(crate) fn set_choice(choice: FindChoice, value: &str, app: &mut App) {
 pub(crate) fn run(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
     tracing::debug!(%command, ?outcome, "Find and Replace");
+}
+
+/// Closes the window.
+pub(crate) fn close(app: &mut App) {
+    run(CLOSE_TOOL_WINDOW, &of_this_window(), app);
 }
 
 /// Returns the arguments that make a docking command act on this window.

@@ -53,7 +53,7 @@ pub fn register_find_windows(service: &Entity<FindInFiles>, docking: &Entity<Doc
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, the file types, which list is open (text, newText, lookIn, fileTypes or null), what is wrong with the texts or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled. The id of a button is its command, and a check box says whether it is checked.",
+        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, the file types, which list is open (text, newText, lookIn, fileTypes or null), what is wrong with the texts or null, the id of the control that has the focus or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled. The id of a button is its command, and a check box says whether it is checked.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -96,7 +96,7 @@ fn show_replace(service: &Entity<FindInFiles>, docking: &Entity<DockingService>,
     })
 }
 
-/// Returns what Modify Find does: it shows the window with the search of the results (FINDFILES-038).
+/// Returns what Modify Find does: it shows the window with the search or the replacement of the results (FINDFILES-038, FINDFILES-080).
 fn modify_find(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, window: &Entity<FindWindow>) -> CommandHandler {
     let (modified, shown_in, opened) = (service.clone(), docking.clone(), window.clone());
     Rc::new(move |_, app| {
