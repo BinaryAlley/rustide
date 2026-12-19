@@ -52,16 +52,15 @@ THEMEDARK-164.
 
   | Situation | Fetch | Pull | Push | Sync |
   |---|---|---|---|---|
-  | The branch follows one on the server | yes | yes | yes | yes |
-  | It follows none | yes | no | yes | no |
+  | The branch follows one on the server (observed) | yes | yes | yes | yes |
+  | It follows none (observed) | yes | no | yes | no |
   | No branch is checked out | yes | no | no | no |
   | The repository has no remote | no | no | no | no |
-  | A merge or the like is in progress | no | no | no | no |
+  | A merge or the like is in progress (observed) | no | no | no | no |
 
-  The last row is public documentation (published screenshot with a merge in conflict). Without a remote the product
-  shows one button with the text "Push" instead of the four, about 74 × 22 px, and "..." after it (observed); Rustide
-  keeps the four, disabled, unless the operator decides otherwise (open question 5). An operation that is running
-  disables all four (GITBASE-030).
+  Without a remote the product shows one button with the text "Push" instead of the four, about 74 × 22 px, and "..."
+  after it (observed); Rustide keeps the four, disabled, unless the operator decides otherwise (open question 5). An
+  operation that is running disables all four (GITBASE-030).
 
 ### The "..." menu
 
@@ -85,10 +84,11 @@ THEMEDARK-164.
   | — | | | | |
   | 12 | Show Toolbar Actions ▸ | none | GITREMOTE-002 | 4 |
 
-  The remotes are listed by name (capture with one, "origin"; the order is inferred). When the button for an operation
-  is disabled, its submenu still opens and its remotes are disabled (capture: Pull from). Submenus open to the left
-  when there is no room at the right of the screen (capture), their right border lying over the parent menu's left one.
-  The open submenu's parent row is highlighted as in MENUBAR-014 (capture).
+  Row 9 is missing when the server is no hosting service with a page of its own, here a folder on the same computer
+  (observed). The remotes are listed by name (capture with one, "origin"; the order is inferred). When the button for an
+  operation is disabled, its submenu still opens and its remotes are disabled (capture: Pull from). Submenus open to the
+  left when there is no room at the right of the screen (capture), their right border lying over the parent menu's left
+  one. The open submenu's parent row is highlighted as in MENUBAR-014 (capture).
 - **GITREMOTE-021** (stage 4) — **Open in Browser** works out the page from the address of the remote the branch
   follows, or else of "origin": the same host and path over HTTPS, without user name and password. It is disabled when
   the address is no web or SSH address of a host (inferred). Nothing is sent before the browser opens the page.
@@ -100,7 +100,9 @@ THEMEDARK-164.
 - **GITREMOTE-030** (stage 4) — **Fetch** gets the new commits and branches of the remote without changing the branch
   or any file (public documentation). Afterwards the number of incoming commits is up to date, and the message bar says
   what came, for example "Fetched from origin: 3 new commits for main." or "Fetched from origin: nothing new."
-  (inferred). Branches that were deleted on the server are removed from the list only if the user's Git configuration
+  (decision; the product says nothing when nothing is new, observed). While it runs, the line under the branch box says
+  that the fetch has begun, the four buttons give way to a "Cancel" button, and the Commit button is disabled
+  (observed). Branches that were deleted on the server are removed from the list only if the user's Git configuration
   says so (public documentation: `fetch.prune`).
 - **GITREMOTE-031** (stage 4) — **Which remote:** the one the branch follows; without one, the only remote there is, or
   "origin" (inferred). Rustide never contacts a server on its own: it does not fetch at start or from time to time
@@ -123,9 +125,12 @@ THEMEDARK-164.
 - **GITREMOTE-041** (stage 4) — **Which remote:** the one set in the user's configuration for pushing, then as
   GITREMOTE-031 (inferred).
 - **GITREMOTE-042** (stage 4) — **When the server has commits the branch does not have**, the push is refused, and a
-  dialog says that the server's branch is ahead and has to be pulled first (public documentation). Its buttons (public
-  documentation): "Pull then Push", the default; "Pull"; and "Cancel". With force push switched on, "Force Push" takes
-  the place of "Pull".
+  dialog, "Git - Push failed", says that the server's branch is ahead and has to be pulled first, and points to the
+  Output window (observed). Its buttons are "Pull then Push", the default (public documentation), "Pull" and "Cancel"
+  (observed). It comes also when the fetched state already says so, since the product tries the push all the same
+  (observed). While a push or a checkout runs for longer, the product shows a balloon at the status bar's left end that
+  names the task (observed); Rustide names it in the status bar (GITBASE-031). With force push switched on, "Force Push"
+  takes the place of "Pull".
 - **GITREMOTE-043** (stage 4) — **Force push is off** until the user switches it on (public documentation: the setting
   "Enable push --force-with-lease"). While there is no settings window, it is the setting `git.allow-force-push` in the
   settings file (ADR 0004), and the dialog does not mention it (decision).
@@ -149,10 +154,12 @@ THEMEDARK-164.
 ### Remotes
 
 - **GITREMOTE-060** (stage 4) — **Manage Remotes...** opens the list of the repository's remotes with the buttons
-  "Add", "Edit" and "Remove" (public documentation: a page of the options window). Until Rustide has an options window
-  it is a dialog of its own, with a table of name, address for fetching and address for pushing (decision). Add and
-  Edit ask for these three, the third being the same as the second unless it is changed. Remove asks first and says
-  that the branches seen on that server will no longer be listed (decision).
+  "Add", "Remove" and "Edit" (observed: the page "Remotes" of the repository's settings in the options window). Above
+  the list are the repository's name and its path as a link; each remote shows its name in bold and, below it, the
+  addresses for fetching and for pushing; Remove and Edit are disabled until one is selected (observed). Until Rustide
+  has an options window it is a dialog of its own, with a table of name, address for fetching and address for pushing
+  (decision). Add and Edit ask for these three, the third being the same as the second unless it is changed. Remove asks
+  first and says that the branches seen on that server will no longer be listed (decision).
 
 ### Automation
 
@@ -201,6 +208,7 @@ Image pixels at 100% display scaling (inferred). The buttons are in git-changes.
 | Item | Value | How measured |
 |---|---|---|
 | "..." menu | 238 × 285 px, twelve rows and three separators; its top border 11 px below the dots | pixel row and column |
+| Push refused dialog | 425 × 153 px; title bar #2E2E2E, fill #242424, 1 px border #707070 | window size, most common pixel (observed) |
 | Submenu with one remote | 126 px wide | pixel row |
 | Show Toolbar Actions submenu | 206 × 94 px, four rows; check mark 8 × 8 px, 18 px from the left border | pixel row and column |
 
@@ -228,6 +236,6 @@ Rows, columns and separators are those of CTXMENU-001 to CTXMENU-009, also in th
    branch box, then a button "Push" and "..."; the line below shows a ring, the glyph of a commit, with the number of
    commits, and "View all commits" (GITREMOTE-010).
 3. *Answered (operator, 2026-12-18):* agents do not push by default (GITBASE-087).
-4. Please open Manage Remotes... and capture the page.
+4. Please open Manage Remotes... and capture the page. *Answered (observed, 2026-12-19):* GITREMOTE-060.
 5. For the operator: without a remote, should Rustide show the product's one "Push" button, which offers to make a
    repository on a server, instead of the four disabled ones? Default: no, since making one there is a later stage.

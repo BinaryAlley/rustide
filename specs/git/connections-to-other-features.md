@@ -32,7 +32,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 ### L1: comparing
 
 - **GITLINK-010** (L1) — **Compare with Unmodified** shows a file's last committed version and its present text side by
-  side in a document tab (public documentation). It is run from the Git Changes window (a double click, GITCHANGES-054,
+  side in a document tab (observed). It is run from the Git Changes window (a double click, GITCHANGES-054,
   or the context menu), the Git submenu of Solution Explorer and that of the editor (GITLINK-025).
 - **GITLINK-011** (L1) — The comparison itself, with its colors, its side-by-side and inline modes, its navigation (F8
   and Shift+F8 for the next and previous difference, public documentation) and its margins, is a feature of the editor
@@ -50,7 +50,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   | a deleted file | the committed version | empty |
 
 - **GITLINK-012** (L1) — The tab's title names the file and what is compared, for example "Customer.cs (last commit)"
-  (inferred). Choosing the same comparison again goes to its tab (inferred).
+  (decision; the product writes "Diff - " and the file's name, with a commit's short id after it for an older version,
+  observed). It is a preview tab (observed). Choosing the same comparison again goes to its tab (inferred).
 - **GITLINK-013** (L1) — The present text is that of the open document, unsaved changes included, and the comparison
   follows each edit; the comparing runs away from the UI thread (AGENTS.md rule 24; decision).
 - **GITLINK-014** (L1) — A file that is no text, or larger than the editor opens, is compared as a whole only: a line
@@ -59,7 +60,8 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   two branches, as the tree of GITCHANGES-045, beside the comparison of the chosen one (public documentation).
   **Compare Commits** is the same for two commits.
 - **GITLINK-018** (L1) — **Staging parts of a file**: pointing at a difference offers to stage it (public
-  documentation); unstaging and undoing just that difference are offered the same way (inferred). It needs the
+  documentation); unstaging and undoing just that difference are offered the same way (observed for undoing, in the view
+  of GITLINK-033). It needs the
   comparison first and can come after it.
 - **GITLINK-019** (L1) — Automation: `git.compare-with-unmodified` (`path`), `git.compare-branches` and
   `git.compare-commits` (the two names). What is compared and the differences are state of the comparison feature.
@@ -74,7 +76,7 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   | blue padlock | known to Git and unchanged | capture for the glyph; meaning from an older version's documentation |
   | red check mark | modified | the same |
   | green plus | new | capture for the glyph; meaning inferred |
-  | red disc with a dark bar | ignored by Git | capture for the glyph; meaning inferred, open question 1 |
+  | red disc with a dark bar | ignored by Git | observed |
 
   A renamed file shows the red check mark, a file in conflict a warning triangle (decision). This answers question 16
   of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
@@ -87,17 +89,20 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 - **GITLINK-022** (L2) — The glyphs come and change without moving any row, as the slot is always kept (SETREE-008).
   Only visible rows ask for their glyph, so a solution of 111,000 rows scrolls as before (AGENTS.md rule 24; decision).
   While the first state is being read the slots are empty.
-- **GITLINK-023** (L2) — The glyph's tooltip says the state in words, for example "Modified" (inferred). The rows of
+- **GITLINK-023** (L2) — The glyph's tooltip says the state in words, for example "Modified" (decision; the product
+  says "Pending edit", "Pending add", "Checked in" and "Ignored", observed). A staged file looks like any other modified
+  one (observed). The rows of
   `solution-explorer.tree` carry the state as `status` (AGENTS.md rule 61; decision).
 - **GITLINK-024** (L2) — **The pending changes filter** (SETOOL-011) shows only the files that have changes, with the
   nodes above them (public documentation). It follows the state as files change, and the search works inside it
   (inferred). The Solution Explorer feature offers the filter, and Git gives it the files.
 - **GITLINK-025** (L2) — **The "Git" submenu** of the Solution Explorer context menus (SECTX-018, SECTX-020 and
-  others), and of the editor's context menu (public documentation), holds for a file: Stage or Unstage, Undo Changes,
-  View History, Compare with Unmodified..., Blame (Annotate), Ignore and Untrack item (public documentation for View
-  History and Blame; the rest inferred, open question 2). For the solution, a project and a folder: Stage, Undo Changes
-  and View History for everything under them, and for the solution also Commit or Stash... (inferred). The rows are the
-  commands of GITCHANGES-090 with the node's path, and follow their stages.
+  others), and of the editor's context menu, holds (observed for the editor): Commit or Stash..., Undo Changes; a line;
+  View History, Compare with Unmodified..., Blame (Annotate); a line; Ignore and Untrack item. Rustide puts Stage or
+  Unstage before Undo Changes for a file (decision). A folder has only the first two and View History (observed). For
+  the solution, a project and a folder: Stage, Undo Changes and View History for everything under them, and for the
+  solution also Commit or Stash... (inferred). The rows are the commands of GITCHANGES-090 with the node's path, and
+  follow their stages.
 - **GITLINK-026** (L2) — A file renamed, moved or deleted in Solution Explorer is renamed, moved or deleted on disk as
   ever. It is not staged by itself (GITCHANGES-066) (inferred).
 
@@ -114,22 +119,34 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   committed version (decision).
 - **GITLINK-032** (L3) — The committed text is read once for each file and commit; the differences are worked out in
   Rustide after each edit, away from the UI thread, so typing never waits (AGENTS.md rule 24; decision).
-- **GITLINK-033** (L3) — A click on a mark opens a small view in the text with the committed lines and a button to
-  stage the change (public documentation). It needs L1 and comes after it.
+- **GITLINK-033** (L3) — A click on a mark, or Alt+F8, opens a view in the text under the change, over the width of the
+  text (observed). It holds the comparison of GITLINK-010 for the whole file, scrolled to this change; in its upper line
+  are the buttons for the previous and the next difference, the number of changes, of deleted and of added lines, and
+  buttons that stage or undo just these lines and name them, such as "Stage Line 10" and "Undo Lines 12-13" (observed).
+  The mark's bar runs on beside the view, whose upper right corner has a tab with the file's name, a pushpin and a
+  cross; Esc closes it (observed). The tooltip of a mark says "Added" or "Deleted" and the shortcut (observed). It needs
+  L1 and comes after it.
 - **GITLINK-034** (L3) — Files outside the repository, ignored files and new files get the marks of "File changes"
   (EDITOR-134). Files above the size the editor colors have no marks (decision).
 
 ### L4: annotate
 
-- **GITLINK-040** (L4) — **Blame (Annotate)** shows, left of the text, for each line its last commit: author, date and
-  a link to the commit (public documentation). Lines of the same commit that follow each other show it once (inferred).
+- **GITLINK-040** (L4) — **Blame (Annotate)** shows, left of the text, for each line its last commit: the commit's short
+  id as a link, author and date (observed). Lines of the same commit that follow each other form one block, which shows
+  it once, at its first line (observed). The blocks have two fills in turn, and the block with the caret's line a blue
+  one (observed; #383838, #252526 and #007ACC, the column 200 px wide).
 - **GITLINK-041** (L4) — It is run from the context menus of the Git Changes window (capture), Solution Explorer and
-  the editor (public documentation), and run again it goes away (inferred). It is disabled for a file without commits
-  and for one that is no text (public documentation).
-- **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (inferred). While the user types, the
-  notes move with their lines (AGENTS.md rule 25; decision).
-- **GITLINK-043** (L4) — A click on a note shows the commit's details (public documentation; GITHISTORY-050), from
-  stage 6 on; its tooltip is the whole message (inferred).
+  the editor (observed), and opens a tab of its own, whose title holds the file's name, the commit and "(Annotated)";
+  its text cannot be changed and has no change marks or reference counts (observed). Running it again goes to that tab,
+  and closing the tab ends it (inferred). It is disabled for a file without commits and for one that is no text (public
+  documentation).
+- **GITLINK-042** (L4) — Lines changed since the last commit show "Not committed" (decision; the product "Local",
+  observed).
+- **GITLINK-043** (L4) — A click on the id shows the commit's details in a tab (observed; GITHISTORY-050), from
+  stage 6 on. A block's tooltip gives the whole id, author and committer with e-mail addresses and dates, whether the
+  lines were added or changed, their numbers, the repository's and the file's path, and the whole message (observed).
+  Its context menu holds "View Commit Details"; "View History", "Compare with Previous..." and "Annotate This Version"
+  (observed).
 - **GITLINK-044** (L4) — The notes appear in parts, from the visible lines on, and the work can be cancelled
   (decision). They need an extension point for a margin with text in the editor.
 - **GITLINK-045** (L4) — Automation: `git.toggle-annotate` (`path`); the notes are a long state, `git.annotations`, for
@@ -151,16 +168,26 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 1. Please capture Solution Explorer in a test repository with one changed, one new, one ignored and one staged file,
    with their project expanded, and rest the pointer on each glyph to see its tooltip. *Answered in part (observed,
    2026-12-19):* a changed file has a small red check mark, a new one a green plus, also after a rename, an unchanged
-   one the blue padlock; unsaved edits already count as a change. Ignored and staged files and the tooltips are still
-   open.
+   one the blue padlock; unsaved edits already count as a change. *Answered (observed, 2026-12-19):* ignored and staged
+   files and the tooltips are in GITLINK-020 and GITLINK-023.
 2. Please capture the open Git submenu in the context menus of a file and of the solution in Solution Explorer, and of
    the editor. *Answered for the solution (observed, 2026-12-18):* Commit or Stash..., Undo Changes, —, View History,
-   Compare with Unmodified..., Blame (Annotate), —, Ignore and Untrack item.
+   Compare with Unmodified..., Blame (Annotate), —, Ignore and Untrack item. *For the editor and a file in
+   Solution Explorer (observed, 2026-12-19):* the same rows (GITLINK-025).
 3. Please capture the editor with one added, one changed and one deleted line in a file that has commits, before saving
    and after. Published screenshots show most of it (EDITOR-133); open are changed lines after saving and deleted ones
    before. *Answered in part (observed, 2026-12-18):* a changed line has a blue bar of slanted stripes, #0078D4 and 5 px
    wide, which is only outlined until the file is saved; an added one a solid green bar; in a file without any commit
-   the outline is gold. All are repeated in the scroll bar. Deleted lines are still open.
+   the outline is gold. All are repeated in the scroll bar. *Answered (observed,
+   2026-12-19):* where lines were deleted, a small triangle, 7 px wide and 9 px high, #DF6262, points at the text from
+   the margin, on the border between the two lines; the scroll bar has a mark of that color there. Not saved, both are
+   outlines only.
 4. Please capture a file with Blame (Annotate) on, and a comparison opened by a double click in the Git Changes window.
+   *Answered (observed, 2026-12-19):* GITLINK-040 to GITLINK-043 for the first. The comparison has the file's name and
+   "(Working tree)" above the text, and in the line over it the previous and next difference, the number of changes, of
+   deleted and of added lines, "Stage All" and "Undo All", and at the right "Show Staging Controls", "Summary" and a
+   gear. The gear's menu: "Inline Mode" (Ctrl+\, Ctrl+1), "Side-By-Side Mode" (Ctrl+\, Ctrl+2), "Left File Only"
+   (Ctrl+\, Ctrl+3), "Right File Only" (Ctrl+\, Ctrl+4), a line, "Ignore Trim Whitespace" (Ctrl+\, Ctrl+Space) and
+   "Auto-Synchronize Views" (Ctrl+\, Ctrl+Down Arrow), both on.
 5. For the operator: should a folder, a project and the solution show the red check mark when anything under them has
    changed, although the product does not (GITLINK-021)? Default: yes, as it stands there.

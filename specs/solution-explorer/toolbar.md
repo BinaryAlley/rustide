@@ -94,7 +94,7 @@ same.
   ordinary 22 px button without a drop-down arrow, and the other buttons move 66 px to the right (observed).
 - **SETOOL-016** — **When they show.** They are missing until the first search starts, then appear together, and stay
   after the search is cleared (observed). Closing the solution or opening another takes them away until the next search
-  (inferred). After a restart they are missing again (observed).
+  (observed). After a restart they are missing again (observed).
 - **SETOOL-017** — **When they are enabled.** Back is enabled when there is a place to go back to and Forward when there
   is one to go forward to (SESEARCH-093; observed). Home is always enabled (observed, also with the full tree shown).
   So:
@@ -107,11 +107,11 @@ same.
   | after Back from there, with the search shown | enabled | enabled | observed |
 
 - **SETOOL-018** — **What they do.** A click on Back, Forward or Home does what SESEARCH-093 and SESEARCH-094 say. The
-  keyboard focus stays where it was, in the document, the tree or the search box (observed for Home and for Forward with
-  the focus in the document; in one capture Back moved it to the tree, which Rustide does not copy; open question 12). A
-  disabled button does nothing. Unlike other clicks into a tool window (NAVHIST-024), a click on these three records no
-  place in the navigation history (SESEARCH-090). Under the pointer and pressed they look like every other toolbar button (MAINWIN-043;
-  observed for Forward and Home under the pointer).
+  keyboard focus stays where it was, in the document, the tree or the search box (decision; in the product a click on
+  any of the three moves it to the tree, from the document and from the search box alike, observed). A disabled button
+  does nothing. Unlike other clicks into a tool window (NAVHIST-024), a click on these three records no place in the
+  navigation history (SESEARCH-090). Under the pointer and pressed they look like every other toolbar button
+  (MAINWIN-043; observed for Forward and Home under the pointer).
 - **SETOOL-019** — **No shortcuts.** The documentation lists none for them (documented: its Solution Explorer shortcuts
   do not include them), and Rustide binds none. The mouse's side buttons stay with the navigation history, also over
   Solution Explorer (NAVHIST-039).
@@ -182,7 +182,8 @@ the PNG captures.
    (2026-12-18):* they are missing after a start and appear, before Switch Views, with the first search, and then stay
    (SETOOL-015, SETOOL-016). Scope to This was not tried.
 2. Which buttons are disabled (rather than hidden) with no solution open, with no selection, and with several nodes
-   selected? How does a disabled button look?
+   selected? How does a disabled button look? *Answered in part (observed, 2026-12-19):* with no solution open only the
+   wrench of Properties is left, and the search box is gone too.
 3. How do buttons look on hover and while pressed? Please capture a hovered button and a hovered checked button.
 4. Show All Files: how do files that are not in the project look (icon, text color, dotted outline)? Is the button
    drawn checked while it is on? Is its state remembered per solution?
@@ -197,8 +198,11 @@ the PNG captures.
 11. Is the toolbar the same with the solution, a folder, a file and a Dependencies node selected? Please capture the
     toolbar with each selected.
 12. Where is the keyboard focus after a click on Back, Forward and Home, started once from the document, once from the
-    search box and once from the tree? Rustide leaves it where it was (SETOOL-018).
+    search box and once from the tree? *Answered (observed, 2026-12-19):* always in the tree. Rustide leaves it where it
+    was (SETOOL-018).
 13. Do Back, Forward and Home go away when the solution is closed or another is opened? Rustide takes them away
-    (SETOOL-016).
+    (SETOOL-016). *Answered (observed, 2026-12-19):* yes, they go away.
 14. Do Alt+Left Arrow and Alt+Right Arrow, which the documentation lists as general backward and forward keys, or the
     mouse's side buttons run Back and Forward while Solution Explorer has the focus? Rustide binds none (SETOOL-019).
+    *Answered in part (observed, 2026-12-19):* the two shortcuts do nothing there. The mouse's side buttons were not
+    tried.

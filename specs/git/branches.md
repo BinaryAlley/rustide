@@ -1,7 +1,7 @@
 # Branches
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
-Observer: agent session, 2026-12-18
+Observer: agent session, 2026-12-18; a second session, 2026-12-19, marked "observed"
 Sources: operator-provided captures of the product (not kept in the repository): the branch picker of the Git Changes
 window open on its Locals tab, on its Remotes tab, and with its "..." menu open;
 https://learn.microsoft.com/en-us/visualstudio/version-control/git-create-branch,
@@ -28,7 +28,8 @@ another. The branch tree of the Git Repository window offers the same commands
 - **GITBRANCH-001** (stage 3) — Clicking the branch box, or its arrow, opens the picker (capture). It hangs from the
   box: it starts directly under the box's bottom border, their left borders are in line, and it is wider than the box,
   reaching under the buttons beside it (capture). While it is open the box has a lighter fill (capture; THEMEDARK-163).
-  A second click, Esc, a click elsewhere or choosing a branch closes it (inferred).
+  A second click, Esc, a click elsewhere or choosing a branch closes it (Esc and choosing: observed). From the status
+  bar the same picker opens above the bar, at the right edge of the main window, 350 px wide (observed).
 - **GITBRANCH-002** (stage 3) — From top to bottom it holds (capture): a line with the filter box, the button "New
   Branch" and a "..." button; two tabs, "Locals" and "Remotes", in bold; a 1 px line across; and the list. The selected
   tab has a 2 px light gray line under it, as wide as its label plus 1 px on each side. A tab under the pointer has
@@ -38,8 +39,9 @@ another. The branch tree of the Git Repository window offers the same commands
   (inferred). With more than one remote all their branches are in one list (inferred).
 - **GITBRANCH-004** (stage 3) — **A row** is the branch glyph and the branch's whole name in near-white, 26 px high
   (capture). Rows of Remotes have a small blue disc on the glyph (capture). Rows of Locals that follow a branch on the
-  server have the green disc of GITBAR-004 (public documentation). The current branch is in bold (public
-  documentation). The tooltip is the whole name, the last commit's message, author and date (inferred).
+  server have the green disc of GITBAR-004, the others no disc (observed). The current branch is in bold (observed).
+  The tooltip has a line each for the whole name, the last commit's whole id, its author with e-mail address and its
+  date, then an empty line and the commit's message (observed).
 - **GITBRANCH-005** (stage 3) — The rows are sorted by name without regard to case (capture). The order does not depend
   on which is the current one (inferred). Opening the picker scrolls the current branch into view (inferred).
 - **GITBRANCH-006** (stage 3) — A name that does not fit is shortened in the middle with "...", so that its start and
@@ -56,7 +58,8 @@ another. The branch tree of the Git Repository window offers the same commands
   menu.
 - **GITBRANCH-010** (stage 3) — **The "..." button** opens a menu with one row, "Manage Branches", with the glyph of
   the Git Repository window (capture). It opens that window (stage 6; public documentation), and is red until then.
-- **GITBRANCH-011** (stage 3) — **A row's context menu** (public documentation: published screenshot):
+- **GITBRANCH-011** (stage 3) — **A row's context menu** (observed). It opens under the row, or above it when there is
+  no room below; Esc closes the menu first and then the picker (observed):
 
   | Row | Label | Icon | What it does | Stage |
   |---|---|---|---|---|
@@ -72,7 +75,10 @@ another. The branch tree of the Git Repository window offers the same commands
   | 7 | Delete | red cross | GITBRANCH-052 | 3 |
   | 8 | Pin to Top | pushpin | keeps the branch at the top of the list, in a group of its own | 7 |
 
-  For the current branch, rows 1 to 3, 5 and 7 are disabled; a branch of Remotes has no Rename (inferred). Of the rows
+  For the current branch, rows 1 to 3, 5 and 7 are disabled (decision; the product opens no menu on the current branch,
+  observed); a branch of Remotes has no Rename (inferred). While a merge or rebase is in progress, rows 1, 2, 3, 6 and 7
+  and the button "New Branch" are disabled (observed). The row under the pointer shows a pushpin at its right end, which
+  does what row 8 does (observed; stage 7). Of the rows
   for several repositories in the same screenshot, "Common branches" and "All branches", Rustide shows none before
   stage 7.
 
@@ -84,13 +90,17 @@ another. The branch tree of the Git Repository window offers the same commands
   message bar shows nothing for a success, as the box says it (inferred).
 - **GITBRANCH-021** (stage 3) — **Uncommitted changes** are taken along when the two branches do not differ in the
   files concerned (public documentation: branches can be checked out with uncommitted changes). Nothing is asked then
-  (inferred).
+  (inferred; the product asks whenever a tracked file is changed, observed, see question 5).
 - **GITBRANCH-022** (stage 3) — **When changes are in the way**, Git refuses, and nothing has changed (public
   documentation). In stage 3 Rustide says that the changes must be committed or undone first, and lists the files Git
   names. From stage 5 on a question offers "Stash and Reapply", which stashes the changes, checks the branch out and
   applies them there, "Stash and Leave", which keeps them in a stash, and "Cancel" (public documentation: the product
   offers to reapply changes after the checkout; the wording and the second button are ours). When reapplying meets
-  conflicts, GITCONFLICT applies and the stash is kept.
+  conflicts, GITCONFLICT applies and the stash is kept (observed). The product's dialog (observed) is called "Checkout
+  'name'", says how many files are uncommitted, not counting new ones, and has three choices with a line of explanation
+  each: bring the changes along (chosen at first), stash them, or discard them. Under the first choice it says
+  beforehand whether conflicts are expected: a green tick and one line when not, otherwise a warning glyph with the
+  number of files and an arrow that opens their tree. The buttons are "Continue checkout" and "Cancel"; see question 5.
 - **GITBRANCH-023** (stage 3) — **A branch of Remotes**: when no local branch has its name, checking it out creates one
   that follows it, and switches to it. When one has, that one is checked out, if it follows this remote branch;
   otherwise Rustide opens the New Branch dialog with the remote branch as its base (inferred).
@@ -106,20 +116,21 @@ another. The branch tree of the Git Repository window offers the same commands
 ### New branch
 
 - **GITBRANCH-040** (stage 3) — "New Branch" in the picker, "New Branch..." in the "..." menu of the Git Changes window
-  (GITREMOTE-020) and in the Git menu open the dialog **Create a new branch** (public documentation; drawn as
-  GITBASE-064 says):
+  (GITREMOTE-020) and in the Git menu open the dialog **Create a new branch** (observed; drawn as GITBASE-064 says):
 
   | Part | What it is |
   |---|---|
   | "Branch name:" | a text box, with the focus; empty it shows "Enter a branch name (Required)" in gray |
-  | "Based on:" | a drop-down list of the local and remote branches; the current branch is chosen |
+  | "Based on:" | a drop-down with the filter box, the two tabs and the list of the picker, as wide as the field; the current branch is chosen |
   | "Checkout branch" | a check box, ticked |
-  | "Track remote branch" | a check box, shown only when a remote branch is chosen; ticked when the names match |
+  | "Track remote branch" | a check box, shown only when a remote branch is chosen; ticked when the names match, not ticked when they differ |
   | "Create", "Cancel" | Create is disabled until the name can be used |
 
 - **GITBRANCH-041** (stage 3) — **The name is checked while typing**, against Git's rules for names and the existing
   branches. Below the box a line says what is wrong, for example "A branch with this name exists already." Spaces are
-  turned into "-" while typing (decision).
+  turned into "-" while typing (decision). In the product the line has a red disc with an exclamation mark, its text and
+  the box's border are pale red, and Create is disabled; a space stays in the box, and a line with a warning glyph says
+  which name will be made, with "-" for the space (observed).
 - **GITBRANCH-042** (stage 3) — Create makes the branch, and checks it out when the box is ticked. The changes not yet
   committed stay as they are when it starts at the current commit; otherwise GITBRANCH-021 and GITBRANCH-022 hold. On
   failure the dialog stays open and shows Git's message (decision).
@@ -128,13 +139,15 @@ another. The branch tree of the Git Repository window offers the same commands
 
 ### Rename and delete
 
-- **GITBRANCH-050** (stage 3) — **Rename** opens a small dialog with the present name selected, checked as
-  GITBRANCH-041 says (inferred). Only the local name changes. When the branch follows one on the server, the dialog
+- **GITBRANCH-050** (stage 3) — **Rename** opens a small dialog, "Rename Branch" and the branch's name, with a line
+  "Name:" that holds the present name, and the buttons "Rename" (default) and "Cancel" (observed). The name is checked
+  as GITBRANCH-041 says (inferred). Only the local name changes. When the branch follows one on the server, the dialog
   says that the one there keeps its old name (decision).
 - **GITBRANCH-052** (stage 3) — **Delete** always asks (GITBASE-060), with Cancel as the default button. When commits
   are on this branch only, on no other branch here and none on the server, the question gives their number and the
   newest five, and the button reads "Delete Branch and 3 Commits" (decision). The local branch goes; the one on the
-  server stays.
+  server stays. The product deletes a branch that is merged into the current one without asking, and warns for one that
+  is not, with Cancel as the default button; afterwards a line in the message bar says which branch is gone (observed).
 - **GITBRANCH-053** (stage 4) — **Deleting a branch of Remotes** deletes it on the server. The question says so and
   names the remote, also when the branch has no commits of its own (decision).
 - **GITBRANCH-054** (stage 3) — After deleting a local branch the message bar offers "Undo" until the next operation,
@@ -142,12 +155,15 @@ another. The branch tree of the Git Repository window offers the same commands
 
 ### Merge and rebase
 
-- **GITBRANCH-060** (stage 5) — **Merge into Current Branch** asks first, naming both branches (public documentation),
+- **GITBRANCH-060** (stage 5) — **Merge into Current Branch** asks first, naming both branches (observed),
   and then merges the chosen branch into the current one. It makes a merge commit by itself, unless the setting "Commit
-  changes after merge by default" is off (public documentation); it is on by default (inferred). When the current
-  branch has no commits of its own, it only moves forward (public documentation of Git). Conflicts: GITCONFLICT.
-- **GITBRANCH-061** (stage 5) — **Rebase Current Branch onto** asks first, and then puts the current branch's own
-  commits on top of the chosen one (public documentation).
+  changes after merge by default" is off (public documentation); it is on by default (inferred). The dialog (observed)
+  is called "Merge branches": "Merge into 'main':" with a drop-down of the branches, in which the chosen one stands;
+  below it, when files will conflict, a line with a warning glyph, their number and an arrow that opens their tree; a
+  check box that commits by itself when there is no conflict, ticked; and the buttons "Merge" and "Cancel". When the
+  current branch has no commits of its own, it only moves forward (public documentation of Git). Conflicts: GITCONFLICT.
+- **GITBRANCH-061** (stage 5) — **Rebase Current Branch onto** asks first, in a question box that names both branches
+  (observed), and then puts the current branch's own commits on top of the chosen one (public documentation).
 - **GITBRANCH-062** (stage 5) — When some of these commits are already on the server, the question says that they will
   be replaced by new ones, that others may have the old ones, and that pushing then needs force (decision).
 - **GITBRANCH-063** (stage 5) — With uncommitted changes, merging is left to Git, which refuses only when they are in
@@ -205,7 +221,11 @@ border.
 | Line above the list | y 63 | pixel column |
 | Rows | 26 px high; glyph 11 px and name 31 px from the picker's left border; a highlighted row starts 2 px and ends 18 px inside the borders | pixel rows |
 | Scroll bar | 17 px wide, THEMEDARK-017 | pixel row |
-| Create dialog | 500 × 243 px, half of a published screenshot made at 200% (the scale is inferred) | image size |
+| Create dialog | 500 × 239 px | window size (observed) |
+| Picker from the status bar | 350 × 320 px, its bottom on the status bar's top | window size (observed) |
+| Checkout question | 550 × 275 px; with conflicts 279, and 341 with their tree open (one file) | window size (observed) |
+| Merge dialog | 500 × 211 px with the line about conflicts | window size (observed) |
+| Rename dialog | 484 × 111 px | pixel rows (observed) |
 
 ## Edge cases
 
@@ -225,7 +245,17 @@ border.
 ## Open questions
 
 1. Please capture the picker with the current branch in view, and the menu that a right click on another branch opens.
+   *Answered (observed, 2026-12-19):* GITBRANCH-004 and GITBRANCH-011.
 2. Please switch branches in a test repository with a changed file that differs between them, and capture what is
-   asked.
+   asked. *Answered (observed, 2026-12-19):* the dialog described in GITBRANCH-022. Bringing the changes along stashes
+   them, switches and applies them; when that conflicts, the message bar says so and the stash stays.
 3. Please delete a branch that has commits of its own in a test repository, and capture what is asked.
+   *Answered (observed, 2026-12-19):* GITBRANCH-052. The warning says that the branch is not fully merged and that
+   commits may be lost, with "OK" and "Cancel"; it does not count them.
 4. Is the branch glyph with the green disc right for "follows a branch on the server"? (GITBAR-004)
+   *Answered (observed, 2026-12-19):* yes. A branch that follows none has the plain glyph.
+5. The product's checkout question differs from GITBRANCH-021 and GITBRANCH-022: it comes for every changed tracked
+   file, also when nothing is in the way and for a new branch at the same commit, it says beforehand whether conflicts
+   are expected, and it offers to discard the changes. Should Rustide do the same? Default: ask only when changes are in
+   the way, as now, but say which files will conflict, and leave discarding out.
+

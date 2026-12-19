@@ -199,7 +199,10 @@ commit details reuse it.
 
 - **GITBASE-050** (stage 1) — **Before an operation that reads files** (stage, commit all, stash): when open documents
   that it covers have unsaved changes, Rustide shows the save prompt (EDITOR-121) with those documents. Save saves them
-  and goes on; Don't Save goes on with what is on disk; Cancel stops the operation (inferred, open question 2).
+  and goes on; Don't Save goes on with what is on disk; Cancel stops the operation (observed for committing). The
+  product's own dialog "Commit" says that the unsaved changes would not be part of the commit, lists the files in a
+  tree, and has "Save and commit" (default), "Don't save and commit" and "Cancel" (observed). After committing without
+  saving, the file is listed as changed, with a star after its name (observed).
 - **GITBASE-053** (stage 1) — **The setting `git.ask-before-using-unsaved-files`**, on by default, decides about the
   question of GITBASE-050 only. Off: the documents are saved without asking, and when one cannot be saved, the operation
   does not start (decision, 2026-12-18; AGENTS.md rule 57). The question of GITBASE-051, where work could be lost, always
@@ -406,8 +409,10 @@ Git program. This list is for checking a candidate; a number in brackets is the 
 1. *Answered (operator, 2026-12-18):* only with the permission of the action, which is off by default; it can always cancel
    (GITBASE-087).
 2. With unsaved changes in an open file, should Stage and Commit ask as GITBASE-050 says, or save without asking?
-   *Answered (operator, 2026-12-18):* ask. Please also try it in the product: change a file without saving, then press Commit All.
-3. Please capture the Git Changes window while a fetch or a push is running, best against a slow server.
+   *Answered (operator, 2026-12-18):* ask. Please also try it in the product: change a file without saving, then press
+   Commit All. *Answered (observed, 2026-12-19):* GITBASE-050; it asks.
+3. Please capture the Git Changes window while a fetch or a push is running, best against a slow server. *Answered
+   (observed, 2026-12-19):* GITREMOTE-020.
 4. The repository can be larger than the solution's folder. May an agent commit, pull or switch branches there, which
    touches files outside the solution's folder? *Answered (operator, 2026-12-18):* yes, within GITBASE-087, but it
    cannot stage or undo single files outside.

@@ -28,7 +28,7 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 
 - **GITCHANGES-001** (stage 1) — The tool window's title is "Git Changes - " and the repository's name, for example
   "Git Changes - Shop" (capture). Its tab reads "Git Changes" only (capture). Without a repository the title is "Git
-  Changes" (inferred).
+  Changes" (decision; the product says "Git Changes - 0 Repositories", observed).
 - **GITCHANGES-002** (stage 1) — **View > Git Changes** and Ctrl+0, Ctrl+G show it (MENUBAR-024, public documentation).
   By default it is a tab of Solution Explorer's pane, after Solution Explorer (capture; inferred as a default).
   Showing it by command puts the focus into the message box (inferred).
@@ -76,7 +76,9 @@ image pixels from the pane's left and top border in the main capture, a pane 448
 ### Without changes, without a repository
 
 - **GITCHANGES-010** (stage 1) — **No usable repository** (GITBASE-004). The window then holds no controls but a short
-  text at its top and, where something can be done, a link under it (decision; the product's look is open question 5):
+  text at its top and, where something can be done, a link under it (decision; for a solution in no
+  repository the product has two short texts with a button each, "Create Git Repository..." and "Clone Repository...",
+  and a link to its help, observed):
 
   | State | Text | Link |
   |---|---|---|
@@ -451,7 +453,8 @@ The three menus have the row height, columns and separators of CTXMENU-001 to CT
    GITCHANGES-081 and GITCHANGES-082.
 5. Please capture the window with no solution open, and with a solution that is in no repository. *Answered in part
    (observed, 2026-12-18):* after a solution is closed the window goes on showing its repository with all changes, and
-   its commands work. Rustide shows the text of "No solution open" instead. No repository at all is still open.
+   its commands work. Rustide shows the text of "No solution open" instead. *No repository (observed, 2026-12-19):*
+   GITCHANGES-010.
 6. What is the blue line above the Changes section? Please move the pointer slowly over the border between two sections
    and see whether the line appears and can be dragged. *Answered (observed, 2026-12-19):* it marks the header under the
    pointer; the pointer stays an arrow, so there is nothing to drag (GITCHANGES-006).

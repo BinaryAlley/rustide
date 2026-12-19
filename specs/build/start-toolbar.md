@@ -90,7 +90,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 ### Hot Reload and linked browsers
 
 - **STARTBAR-030** (stage R) — **Hot Reload** (Alt+F10) applies the code changes made since the program started to the
-  running program, without restarting it (public documentation). Its list was not captured (open question 1).
+  running program, without restarting it (public documentation). Its list
+  (observed): Hot Reload (flame), Restart Application (blue round arrow), separator, Hot Reload on File Save (a switch,
+  OPTDEBUG-002), Settings (gear).
 - **STARTBAR-031** (stage 2) — **The linked browsers button's list** (capture) is a menu with these rows. The feature
   connects the running web project with the browsers that show it, to refresh them all at once (public documentation).
   "Linked Browsers" is our name for it (AGENTS.md rule 19):
@@ -172,6 +174,8 @@ The operator confirmed all defaults of the questions below on 2026-12-18. What a
 product is still open.
 
 1. Please capture the Hot Reload button's list, and the toolbar while a program runs (STARTBAR-006, STARTBAR-030).
+   *Answered (observed, 2026-12-19, program paused):* the list is in STARTBAR-030, the toolbar in DEBUGRUN-010 to
+   DEBUGRUN-012. While the program runs and is not paused it was not captured.
 2. Should the row for the tunnel service be shown in red instead of left out? Default: left out (STARTBAR-021).
 3. Are the names "Linked Browsers" and "Hot Reload" right for Rustide? Default: both, the second because it is used by
    many tools as a general name.

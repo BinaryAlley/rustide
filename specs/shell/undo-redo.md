@@ -125,28 +125,30 @@ of which can be undone and some redone. A **global action** is one action that c
 
 - **UNDOREDO-020** — Clicking a button's drop-down part opens its list, hanging from the button as MAINWIN-041 says. The
   Undo list holds every step that can be undone, the most recent first. The Redo list holds every step that can be
-  redone, the one Redo would make next first, so the row order is the order in which they would happen (published
-  picture for Undo; Redo is inferred). Below the rows is a **count line** (UNDOREDO-024) (published picture).
+  redone, the one Redo would make next first, so the row order is the order in which they would happen (observed). Below
+  the rows is a **count line** (UNDOREDO-024) (published picture).
 - **UNDOREDO-021** — **The rows**: each is one line of text naming the step (UNDOREDO-030), with no icon, no number and
   no shortcut (published picture). Steps with the same name are separate rows, also when they follow each other
   (published picture: "Delete Character To Left" five times in a row).
 - **UNDOREDO-022** — **Selecting**: the selected rows are always the first row and every row down to a certain one,
   never a row on its own. When the list opens, the first row alone is selected (published picture). Moving the pointer
   over a row selects every row from the top down to it, and moving it up again selects fewer (published picture). When
-  the pointer leaves the rows, the selection stays (inferred).
+  the pointer leaves the rows, the selection stays (observed).
 - **UNDOREDO-023** — **Choosing**: a click on a row undoes or redoes all the selected steps at once and closes the list
   (public documentation). So a click on the first row does the same as the glyph part, and a click on the seventh the
   same as seven Ctrl+Z.
 - **UNDOREDO-024** — **The count line** stays in view below the rows while they scroll. It says what a click would do,
-  centered: "Undo 1 Action", "Undo 7 Actions", and in the other list "Redo 1 Action", "Redo 7 Actions" (published
-  picture for Undo; Redo is inferred). It changes with the selection. It is not a row: the pointer over it changes
-  nothing, and a click on it does nothing and leaves the list open (inferred).
+  centered: "Undo 1 Action", "Undo 7 Actions", and in the other list "Redo 1 Action", "Redo 7 Actions" (observed). It
+  changes with the selection. It is not a row: the pointer over it changes nothing, and a click on it does nothing and
+  leaves the list open (inferred).
 - **UNDOREDO-025** — **Size**: the list is 240 px wide, whatever its rows say; a name that does not fit ends with "..."
   (inferred; the published picture's list has a fixed width too, at an unknown scale). It shows up to ten rows and, with
   more steps, a scroll bar at its right side, in the look of the other scroll bars (published picture: ten rows and part
-  of an eleventh, with a scroll bar). With fewer steps it is as tall as they need (inferred). Rows are 22 px tall, as in
-  menus; their text starts 8 px from the list's left border, with no icon column; the count line is 24 px tall, under a
-  1 px line across the list (inferred).
+  of an eleventh, with a scroll bar). The product of today makes the list as wide as its widest name needs, 155 px for
+  "Delete Character To Left", with 19 px rows, a 22 px count line and nine and a half rows before it scrolls; 1 px of
+  toolbar stays between button and list (observed). With fewer steps it is as tall as they need (inferred). Rows are 22
+  px tall, as in menus; their text starts 8 px from the list's left border, with no icon column; the count line is 24 px
+  tall, under a 1 px line across the list (inferred).
 - **UNDOREDO-026** — **Long histories**: the list reaches every step, however many there are, by scrolling (operator:
   no limits). It opens as quickly with 100,000 steps as with ten, so only the rows in view are built (AGENTS.md rules 24
   and 46; not an observation). The mouse wheel scrolls it, and the row that comes to lie under the pointer decides the
@@ -154,13 +156,14 @@ of which can be undone and some redone. A **global action** is one action that c
 - **UNDOREDO-027** — **Keyboard**: while the list is open it has the keyboard. Down and Up select one row more or less,
   Page Down and Page Up a visible page more or less, End every row and Home the first row only; the last selected row is
   scrolled into view. At least one row is always selected. Enter does what a click on the last selected row does
-  (inferred).
+  (observed, except Page Down and Page Up).
 - **UNDOREDO-028** — **Closing** without doing anything: Esc, a click outside the list, a click on the button's
   drop-down part, or the main window losing the focus (inferred, as for menus). The list also closes when the history it
   shows changes in another way, for example because an agent edits the document, so a click never undoes other steps
   than the ones the user saw (inferred).
 - **UNDOREDO-029** — **Colors**: THEMEDARK-142 and THEMEDARK-143. The selected rows are one filled block, without a
-  border around each row (published picture for the single block).
+  border around each row (published picture for the single block; decision: the product of today draws a border around
+  each selected row, observed).
 
 ### The names of the steps
 
@@ -231,7 +234,8 @@ of which can be undone and some redone. A **global action** is one action that c
   before it, and one row in the lists (public documentation, 2010: one entry stands for a replacement in all files).
   Plain **Undo** that reaches this step, in any of the files, takes back the **whole** action, in every file it changed,
   not only that file's part (public documentation, 2010: Ctrl+Z backs out all the changes of a replacement across the
-  solution). Plain Redo makes it again in every file (inferred).
+  solution). Plain Redo makes it again in every file (inferred). Observed with a
+  rename in two files, both open: Ctrl+Z in one takes it back in both.
 - **UNDOREDO-047** — **Description**: the feature that makes a global action describes it in a few words, naming what
   changed, for example "Rename 'Customer' to 'Client'" (public documentation, 2008, for the form). The description is
   the step's name in the lists and is used in the menu rows and the question of UNDOREDO-050.
@@ -244,11 +248,12 @@ of which can be undone and some redone. A **global action** is one action that c
   The difference to plain Undo: plain Undo takes back the last step of the active document, whatever it is; the global
   command goes straight to the last global action, past everything else.
 - **UNDOREDO-049** — **When nothing was changed in the files since**, both ways do the same, without asking: the
-  action is taken back in all its files (inferred).
+  action is taken back in all its files (observed).
 - **UNDOREDO-050** — **When some of the files were edited since**, their later steps lie on top of the action, and it
-  cannot be taken back there without them. Rustide then asks before it changes anything (inferred; the 2010 author says
-  that the product warns before losing changes that cannot be recovered). The question is a dialog drawn by Rustide,
-  like the save prompt (EDITOR-121). It names the action, lists the files with later changes, and offers:
+  cannot be taken back there without them. Rustide then asks before it changes anything (observed: the product warns
+  that all later changes in the files of the action will be lost and offers Yes, the default, and No, with a check box
+  that switches the question off; after Yes the later changes are gone). The question is a dialog drawn by Rustide, like
+  the save prompt (EDITOR-121). It names the action, lists the files with later changes, and offers:
 
   | Button | What it does |
   |---|---|
@@ -261,16 +266,18 @@ of which can be undone and some redone. A **global action** is one action that c
   away that file's redo steps (UNDOREDO-013), and with them the global action's redo in all files: Redo Last Global
   Action no longer offers it, and the parts left in the other files are ordinary redo steps (all inferred).
 - **UNDOREDO-051** — **Saved, closed and changed files** (inferred, except where marked):
+  - The product saves the files of a rename at once, the open ones too, and saves them again when the rename is taken
+    back (observed). Rustide leaves open files unsaved (decision).
   - **Saved since**: no obstacle. An open file that is undone counts as changed again (UNDOREDO-038) and is not saved by
     the undo.
   - **Closed since**, or never opened: the action is taken back in the file on disk, which is written at once, since no
-    open document holds the change (public documentation, 2008: files changed by the undo are saved even if they are
-    closed). For this Rustide keeps what the action changed for as long as it runs, also after the solution is closed
-    (public documentation).
+    open document holds the change (observed for both cases). For this Rustide keeps what the action changed for as long
+    as it runs, also after the solution is closed (public documentation).
   - **Closed without saving**: the file on disk never got the action's change, so there is nothing to take back in it.
     It no longer belongs to the action.
   - **Changed on disk by another program, deleted or not writable**, while closed: the file is not touched. The command
-    takes back nothing anywhere, and the status bar says which file prevents it and why.
+    takes back nothing anywhere, and the status bar says which file prevents it and why (observed for a file changed by
+    another program: a message box names the file, nothing is taken back, and afterwards the global row is disabled).
 - **UNDOREDO-052** — **All or nothing**: after either command every file of the action has changed, or none has. If
   writing a file fails halfway, the files already changed are put back, and the status bar names the file that failed
   (inferred; public documentation, 2008: the updates are undone in one transaction).
@@ -282,7 +289,8 @@ of which can be undone and some redone. A **global action** is one action that c
   enabled; public documentation, 2008). They do not depend on the focus or the active document (inferred).
 - **UNDOREDO-055** — **The rows' labels**: disabled, "Undo Last Global Action" and "Redo Last Global Action" (capture).
   Enabled, the row names the action: "Global Undo " or "Global Redo " and its description, for example "Global Undo
-  Rename 'Customer' to 'Client'" (public documentation, 2008, for Undo; Redo is inferred). The rows of plain Undo and
+  Rename 'Customer' to 'Client'" (observed for Undo, where the product's description of a rename does not say what was
+  renamed; Redo is inferred). The rows of plain Undo and
   Redo never change their label (capture for Undo with an edit made; otherwise inferred).
 - **UNDOREDO-056** — The global commands have no shortcut and no toolbar button (capture of the Edit menu; public
   documentation, 2010: none by default, so that nobody runs them by accident).
@@ -367,7 +375,7 @@ Sizes are image pixels at 100% display scaling (inferred). Colors are in `dark.m
 | Redo glyph | x 234–245, y 39–52 (12 × 14 px) | pixel extents |
 | Redo drop-down arrow | 6 × 3 px, x 255–260, y 45–47 | pixel extents |
 | Separator after the group | 1 px at x 267, y 36–55 | pixel column |
-| List, opened | not captured in this version; UNDOREDO-025 gives Rustide's sizes | chosen to match the menus |
+| List, opened, in the product | 155 × 129 px with five rows, 155 × 210 px with more than nine | window size, observed; UNDOREDO-025 gives Rustide's sizes |
 
 The capture of the toolbar with both buttons disabled gives the same distances.
 
@@ -412,13 +420,19 @@ For someone who can use the product, on our own sample solution:
 
 5. The Undo list: its width, the number of rows, the colors, the names of the steps, and what the keyboard does. Type a
    word, press Enter, paste, press Backspace twice, then click the arrow beside Undo; capture it before moving the
-   pointer and with the pointer on the third row.
+   pointer and with the pointer on the third row. *Answered (observed, 2026-12-19):* UNDOREDO-022 to UNDOREDO-029. The
+   names were "Insert Text", "Insert new line", "Paste" and twice "Delete Character To Left"; Rustide's are in
+   UNDOREDO-030.
 6. After an edit in Customer.cs, click a file in Solution Explorer once: are Undo and Redo on the toolbar still enabled,
    and what does Ctrl+Z do? The same with the caret in the search box after typing there. *Answered in part (observed,
-   2026-12-18):* both buttons are disabled while the tree has the focus. The search box was not tried.
+   2026-12-18):* both buttons are disabled while the tree has the focus. *For the search box (observed, 2026-12-19):*
+   both buttons and all four rows of the Edit menu are disabled there, and Ctrl+Z takes back the typing in the box.
 7. Rename a class that two files use (Ctrl+R, Ctrl+R), with both files open. What do the global rows on the Edit menu
-   say? Press Ctrl+Z in one file: is the other one undone too?
+   say? Press Ctrl+Z in one file: is the other one undone too? *Answered (observed, 2026-12-19):* UNDOREDO-055 and
+   UNDOREDO-046; it is.
 8. The same rename, then type a word in the second file. Press Ctrl+Z in the first file; then repeat the whole and use
-   Undo Last Global Action instead. Is there a message, and what happens to the typed word?
+   Undo Last Global Action instead. Is there a message, and what happens to the typed word? *Answered for Ctrl+Z
+   (observed, 2026-12-19):* UNDOREDO-050; there is a question, and the word is lost.
 9. The same rename with the second file closed; once more with it open, saved and closed before the undo. Is it changed
-   back, on disk or as an open unsaved file? What if another program changes it in between?
+   back, on disk or as an open unsaved file? What if another program changes it in between? *Answered (observed,
+   2026-12-19):* UNDOREDO-051.

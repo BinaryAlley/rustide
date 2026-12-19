@@ -237,8 +237,9 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
 - **OUTSIDE-061** (stage 3) — **Projects that list their files** show the files they list. A new file on disk does not
   join them (public documentation); it only shows with Show All Files (SETOOL-008). A listed file that is missing on
   disk keeps its row, marked with a small warning triangle and dimmer text (THEMEDARK-282); opening it says in the
-  status bar that the file does not exist (decision; the product's look is open question 8). The same holds for solution
-  items and for files that an SDK-style project names one by one.
+  status bar that the file does not exist (decision; the product draws a dotted file outline
+  with a small red cross, keeps the text as it is, shows a red cross as the Git mark, and does nothing on a double
+  click, observed). The same holds for solution items and for files that an SDK-style project names one by one.
 - **OUTSIDE-062** (stage 3) — **Nothing jumps.** Rows are added and removed in place: expanded nodes stay expanded, the
   selection stays, and the rows on screen keep their place as far as possible. If the selected item goes, its next
   sibling is selected, else the previous one, else its parent, without opening anything (observed for the kept
@@ -375,10 +376,11 @@ For a session that may use the product, on our own sample solution, with a copy 
    once in both cases, without a question; nothing opens it again (OUTSIDE-030).
 6. Add an empty line to `Sample.Library.csproj` in a terminal, then a new project folder to `SampleSolution.slnx` and to
    `SampleSolution.sln`. For each: is there a message, and are open documents still open afterwards? *Answered
-   (observed, 2026-12-18) for the project and the `.sln`:* OUTSIDE-070 and OUTSIDE-073. A `.slnx` was not tried.
+   (observed, 2026-12-18, the `.slnx` on 2026-12-19):* OUTSIDE-070 and OUTSIDE-073; both solution files alike.
 7. Make Customer.cs read-only in its properties, type a word, press Ctrl+S. Capture the message. *Answered (observed,
    2026-12-18):* OUTSIDE-043 and OUTSIDE-045.
 8. In an older project that lists its files, rename a listed file on disk. Capture its row in the tree, and open it.
+   *Answered (observed, 2026-12-19):* OUTSIDE-061.
 9. Create `Order.cs` in the folder Models in a terminal: how long until it shows in the tree? Is the selection kept?
    Then delete it while it is selected: what is selected afterwards? *Answered (observed, 2026-12-18):* about 0.3
    seconds; the selection is kept; the next sibling (OUTSIDE-060, OUTSIDE-062).

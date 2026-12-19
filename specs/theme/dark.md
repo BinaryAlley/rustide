@@ -356,9 +356,10 @@ menus.
   Disabled drop-down arrow of a toolbar button: #5C5C5C.
 - **THEMEDARK-142** — Undo and Redo lists: fill, border and shadow as for menus (THEMEDARK-020, THEMEDARK-021,
   THEMEDARK-025), row text #D6D6D6 (THEMEDARK-023). The selected rows together: one block with fill #3D3D3D and a 1 px
-  border #707070 around the block, text #FAFAFA (the values of THEMEDARK-048) (inferred). Scroll bar as THEMEDARK-017.
+  border #707070 around the block, text #FAFAFA (the values of THEMEDARK-048) (fill and border observed). Scroll bar as
+  THEMEDARK-017.
 - **THEMEDARK-143** — Count line of these lists: the menu fill, text #D6D6D6, the 1 px line above it #3D3D3D
-  (THEMEDARK-022) (inferred).
+  (THEMEDARK-022) (inferred; the product has a strip in #1F1F1F without a line, observed).
 - **THEMEDARK-144** — Other Edit menu icons: the Delete cross red, sampled #E15460 on its thin strokes (the red of
   THEMEDARK-034 drawn thin, inferred); the Select All pointer blue #5DB9FF and its dots #D5D5D5; the rest in the neutral
   strokes of THEMEDARK-049.
@@ -390,8 +391,8 @@ token.
 - **THEMEDARK-168** — Header button under the pointer: fill #54545C, border #6A6A75, glyph #E9E9E9. Its tooltip is
   THEMEDARK-105.
 - **THEMEDARK-169** — Amend check box, not ticked: outline #FAFAFA, 1 px, no fill; label #FAFAFA.
-- **THEMEDARK-170** — Line at the top of the Changes section in one capture: #83BEEB. What it means is open
-  (git-changes.md, question 6); no token is needed before that.
+- **THEMEDARK-170** — Line along the top of a section's header while the pointer is on the header: #83BEEB, the link of
+  THEMEDARK-177 (observed).
 - **THEMEDARK-171** — Repository glyph: lid #E1E1E1, body #B1B1B1, inside #2E2E2E. Commit and stash glyphs in menus:
   #E4E4E4 and #B8B8B8, inside #3F3F3F.
 - **THEMEDARK-172** — Branch picker: fill #2E2E2E, border #424242, line above the list #3D3D3D; tab labels and branch
@@ -474,6 +475,16 @@ requirement names several roles, each is its own token.
   bar is 6 px tall; a warning dot is a disc of 6 px at the upper right corner of its glyph (decision).
 - **THEMEDARK-300** — The product's status bar while a build runs: fill #403582, its build glyph #FFFFFF, its text as
   THEMEDARK-047 (observed). Rustide keeps the fill of THEMEDARK-047 unless the operator decides otherwise (BUILD-053).
+
+- **THEMEDARK-302** — A field that is wrong, in Git Changes and the Git dialogs (observed): border #F1BBBD, text of the
+  line below it as the border, its disc #F14B5C in the window and #C50F1F in a dialog, each with a white exclamation
+  mark. Disc of a check that went well: #218D21.
+- **THEMEDARK-303** — Differences (observed): changed line, added or taken, fill #265E4D in a comparison and #215D4A in
+  the merge editor, changed words #256954; line not decided in the merge editor #5E2A23, its words #924339, in the
+  result
+  #853D34; number of deleted lines on #3C0000, of added ones on #265E4D.
+- **THEMEDARK-304** — Blocks of annotations beside the text (observed): #383838 and #252526 in turn, the one of the
+  caret's line #007ACC; text #F1F1F1, link #83BEEB.
 
 ### Output coloring
 
@@ -558,6 +569,28 @@ controls they name. The question dialog and the New Item dialog have no values o
 - **THEMEDARK-291** — Change marks of "Git changes" (EDITOR-133), in the margin and the scroll bar, each its own token:
   added green #55B155 and deleted red #FF6666 (published screenshots); changed blue #0078D4, its dark stripes #1C262D
   (capture). Hollow marks have an outline of 1 px in the same color.
+
+### Test Explorer
+
+- **THEMEDARK-305** — State glyphs (observed): passed #7EE07E, failed #F25767, skipped #FFDE91 with a black mark, not
+  run a #51B4FF outline around #242E35, waiting #E2E2E2. Outdated: an outline in the state's color around a dark fill,
+  for example #E04855 around #342426.
+- **THEMEDARK-306** — Text of tests that are not run, wait or are outdated (observed): #7B7B7B; of all others #D6D6D6.
+- **THEMEDARK-307** — Counter buttons (observed): fill #2E2E2E, border of those shown #7160E8. The progress line is
+  #7160E8 too. Selected row #383838.
+
+### Debugging
+
+For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is its own token.
+
+- **THEMEDARK-308** — Status bar during a debugging session (observed, paused): #861B2D.
+- **THEMEDARK-309** — Breakpoints (observed): dot #C3515C, the dot under the pointer before it is set #B9B9B9; fill of
+  the statement #762C2C with white text, with the caret in its line #7C3B3B with a 1 px border; a disabled one has a
+  ring in the dot's color and a gray border around the statement.
+- **THEMEDARK-310** — Breakpoint Settings (observed): background #001F33 with the focus, #252525 without.
+- **THEMEDARK-311** — Values that changed (observed): text #F7A1A1.
+- **THEMEDARK-312** — Statements (observed): next statement #C5C870 with black text, its arrow #B47F0D; call of another
+  current frame #71928E; calls of the other frames #4E4E4E.
 
 ### Code coverage
 

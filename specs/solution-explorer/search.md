@@ -250,8 +250,8 @@ own name matches. Names in the examples belong to the sample solution of [tree.m
   were expanded before the search (observed).
 - **SESEARCH-061** — The item selected in the results **stays selected** in the full tree. Its parents are expanded as
   needed to show it, and they stay expanded (observed); the item itself is expanded only if it was before (observed).
-  The tree scrolls so that the row is in view (inferred). If the search had no results, the item selected before the
-  search is selected again (observed).
+  The tree scrolls so that the row is in view, no further than needed (observed for Back). If the search had no results,
+  the item selected before the search is selected again (observed).
 
 ### Speed and progress
 
@@ -319,8 +319,8 @@ with Ctrl+- and Ctrl+Shift+-, never move through it, and using Back, Forward or 
   - from the full tree, every place ahead is dropped, the search is added after the full tree and becomes the current
     place. Back is then enabled and Forward disabled (observed);
   - from a search, the new search **replaces** the current one, so Back goes to the full tree and not to the earlier
-    text (documented 2012: searches are remembered one by one only with Home between them). Places ahead are dropped
-    (inferred).
+    text (observed; documented 2012: searches are remembered one by one only with Home between them). Places ahead are
+    dropped (observed for a search started after Back).
 
   So typing on from `custom` to `customer` leaves one place, `customer`. The place is recorded in the moment the search
   starts, not when it finishes (inferred). A search without matches is a place like any other (inferred).
@@ -340,16 +340,18 @@ with Ctrl+- and Ctrl+Shift+-, never move through it, and using Back, Forward or 
   starts the search at once, whatever the length of the text (inferred, as for a command, SESEARCH-080). It searches the
   solution as it is now, with the options as they are now (inferred). The item that was selected in the results when the
   search was left is selected again if it is still among the rows, as a match or as a parent of one, and otherwise the
-  first match is (inferred; observed for a first match). The same holds when a shown search runs again because an option
-  was turned on or off (SESEARCH-013; inferred). All parents of matches are expanded (SESEARCH-051).
+  first match is (decision; the product always selects the first match, observed for Back and Forward). The same holds
+  when a shown search runs again because an option was turned on or off (SESEARCH-013; inferred). All parents of matches
+  are expanded (SESEARCH-051).
 - **SESEARCH-097** — **Showing the full tree** by Back, Forward or Home empties the box, stops a running search and
   otherwise does what clearing does: the nodes expanded before are expanded, and the item selected in the results stays
   selected, with its parents expanded (SESEARCH-060, SESEARCH-061; observed for Home). The full tree is always the tree
-  of now: the history does not remember an earlier selection or earlier expanded nodes for it (inferred).
+  of now: the history does not remember an earlier selection or earlier expanded nodes for it (decision; in the product
+  Back collapsed a project that had been expanded after the first search and did not hold the selected item, observed).
 - **SESEARCH-098** — **Text that was not searched for yet** (SESEARCH-030) is dropped by Back, Forward and Home: the box
   takes the text of the place they show, and the wait ends (inferred). If Home is used with such text over the full
   tree, or with no solution open, it empties the box (inferred).
-- **SESEARCH-099** — **Closing the solution** or opening another empties the history (inferred). It is not kept after a
+- **SESEARCH-099** — **Closing the solution** or opening another empties the history (observed). It is not kept after a
   restart (observed). It has no limit on its number of places (inferred, as NAVHIST-035; in the 2012 product twelve
   searches were remembered).
 
@@ -447,9 +449,9 @@ single-pixel samples. *x* counts from the box's left border, *y* from its top bo
 3. *Answered (operator, 2026-12-18):* it depends on the length: Enter for one to three characters, one second for four or
    five, at once from six on (SESEARCH-030).
 4. In the product, does a search typed over another one still replace it in the history, as a 2012 article says, and
-   does typing it after Back drop the places ahead? Until it is tried, Rustide does both (SESEARCH-091).
-5. In the product, does Back to a search select the item chosen there before, or the first match? Rustide selects the
-   item chosen before (SESEARCH-096).
+   does typing it after Back drop the places ahead? *Answered (observed, 2026-12-19):* both are so (SESEARCH-091).
+5. In the product, does Back to a search select the item chosen there before, or the first match? *Answered (observed,
+   2026-12-19):* the first match. Rustide selects the item chosen before (SESEARCH-096).
 
 The ten questions of the first version are answered: how the focused box looks (SESEARCH-007), when it filters
 (SESEARCH-030), what matches (SESEARCH-035 to SESEARCH-039), how matches look (SESEARCH-040 to SESEARCH-044), no matches

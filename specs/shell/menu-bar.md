@@ -202,8 +202,8 @@ The File menu names the active document in some items; this spec writes it as Cu
 
   | Row | Label | Shortcut | Icon | Command |
   |---|---|---|---|---|
-  | 1 | Go To ▸ | | none | none yet |
-  | 2 | Find and Replace ▸ | | none | none yet |
+  | 1 | Go To ▸ | | none | submenu, MENUBAR-031 |
+  | 2 | Find and Replace ▸ | | none | submenu, MENUBAR-031 |
   | 3 | Go To Base | Alt+Home | none | none yet |
   | — | | | | |
   | 4 | Undo | Ctrl+Z | arrow curving over to the left, light gray | `edit.undo` |
@@ -222,11 +222,11 @@ The File menu names the active document in some items; this spec writes it as Cu
   | — | | | | |
   | 15 | Insert File As Text... | | none | none yet |
   | 16 | Advanced ▸ | | none | submenu, MENUBAR-031 |
-  | 17 | Bookmarks ▸ | | none | none yet |
+  | 17 | Bookmarks ▸ | | none | submenu, MENUBAR-031 |
   | 18 | Outlining ▸ | | none | submenu, MENUBAR-031 |
   | 19 | [Completion List] ▸ | | none | submenu, MENUBAR-031 |
   | 20 | Multiple Carets ▸ | | none | submenu, MENUBAR-031 |
-  | 21 | Refactor ▸ | | none | none yet |
+  | 21 | Refactor ▸ | | none | submenu, MENUBAR-031 |
   | 22 | [Repeated Edit Suggestions] ▸ | | none | none yet |
   | — | | | | |
   | 23 | Next Method | | none | none yet |
@@ -260,19 +260,33 @@ The File menu names the active document in some items; this spec writes it as Cu
   - With no document open and no text field focused, all rows with a command are disabled (inferred).
 
   An agent that names a document by its path runs these commands on that document, wherever the focus is.
-- **MENUBAR-031** — **Submenus.** None was captured open. The documentation names these rows in them, so Rustide lists
-  them, in this order (the order is the documentation's, not observed; shortcuts as the commands have them):
+- **MENUBAR-031** — **Submenus.** They hold these rows, in this order, with "—" for a separator (observed, with a C#
+  document active and nothing selected). A name in code style is the command of Rustide that the row runs; a row without
+  one is listed and red (MENUBAR-029). A row shows the shortcut its command has in Rustide; for the rows without a
+  command the product's shortcut is in parentheses:
 
-  | Submenu | Rows with a command | Rows listed without one |
-  |---|---|---|
-  | Advanced | Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection` | before these: Format Document, Format Selection, Tabify Selected Lines, Untabify Selected Lines; after Delete Horizontal White Space: View White Space, Word Wrap; at the end: Increase Line Indent, Decrease Line Indent |
-  | Outlining | Toggle Outlining Expansion `edit.toggle-outlining-expansion`, Toggle All Outlining `edit.toggle-all-outlining`, Stop Outlining `edit.stop-outlining`, Start Automatic Outlining `edit.start-automatic-outlining` | first: Hide Selection; after Stop Outlining: Stop Hiding Current, Collapse to Definitions (`edit.collapse-to-definitions` is registered as not implemented) |
-  | [Completion List] | List Members `edit.list-members`, Complete Word `edit.complete-word`, Toggle Completion Mode `edit.toggle-completion-mode` | between the first two: Parameter Info, Quick Info |
-  | Multiple Carets | Insert Next Matching Caret `edit.insert-next-matching-caret`, Skip Next Matching Caret `edit.skip-next-matching-caret`, Insert Carets at All Matching `edit.insert-carets-at-all-matching` | none known |
+  | Submenu | Rows |
+  |---|---|
+  | Go To | Go To Line... (Ctrl+G), Go To Text... (Shift+Alt+F), Go To All... (Ctrl+T), Go To File... (Ctrl+Shift+T), Go To Recent File... (Ctrl+1, Ctrl+R), Go To Type... (Ctrl+1, Ctrl+T), Go To Member... (Alt+\\), Go To Symbol... (Ctrl+1, Ctrl+S) — Go To Next Issue in File (Alt+PgDn), Go To Previous Issue in File (Alt+PgUp), Go To Last Edit Location (Ctrl+Shift+Bkspce) |
+  | Find and Replace | Quick Find (Ctrl+F), Quick Replace (Ctrl+H), Find in Files (Ctrl+Shift+F), Replace in Files (Ctrl+Shift+H) |
+  | Advanced | Format Document (Ctrl+E, D), Format Selection (Ctrl+E, F), Tabify Selected Lines, Untabify Selected Lines, Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Expand Selection to Containing Block (Shift+Alt+]), Expand Selection (Shift+Alt+=), Contract Selection (Shift+Alt+-), View White Space (Ctrl+E, S), Word Wrap (Ctrl+E, W), Incremental Search (Ctrl+I), Toggle Line Comment (Ctrl+/), Toggle Block Comment (Ctrl+Shift+/), Sort Lines (Shift+Alt+L, Shift+Alt+S), Join Lines (Shift+Alt+L, Shift+Alt+J), Next subword (Ctrl+Alt+Right Arrow), Previous subword (Ctrl+Alt+Left Arrow), Expand Selection to Line (Shift+Alt+E), Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection`, Increase Line Indent, Decrease Line Indent, Set End of Line Sequence ▸, Set Indentation ▸ |
+  | Bookmarks | Toggle Bookmark (Ctrl+B, T), Enable All Bookmarks, Enable Bookmark (Ctrl+B, E), Previous Bookmark (Ctrl+B, P), Next Bookmark (Ctrl+B, N), Clear Bookmarks (Ctrl+B, C) — Previous Bookmark In Folder, Next Bookmark In Folder — Previous Bookmark In Document, Next Bookmark In Document, Clear All Bookmarks In Document — Add Task List Shortcut (Ctrl+K, H) |
+  | Outlining | Toggle Outlining Expansion `edit.toggle-outlining-expansion`, Toggle All Outlining `edit.toggle-all-outlining`, Stop Outlining `edit.stop-outlining`, Stop Hiding Current (Ctrl+M, Ctrl+U), Collapse to Definitions `edit.collapse-to-definitions` |
+  | [Completion List] | Sort Usings, Remove and Sort Usings — List Members `edit.list-members`, Parameter Info (Ctrl+K, P), Quick Info (Ctrl+K, I), Complete Word `edit.complete-word`, Toggle Completion Mode `edit.toggle-completion-mode` — Surround With... (Ctrl+K, S), Insert Snippet... (Ctrl+K, X) |
+  | Multiple Carets | Insert Next Matching Caret `edit.insert-next-matching-caret`, Insert Carets at All Matching `edit.insert-carets-at-all-matching`, Remove Last Caret (Shift+Alt+,), Move Last Caret Down (Shift+Alt+/), Rotate Primary Caret Down, Rotate Primary Caret Up |
+  | Refactor | Rename... (F2) — Encapsulate Field... (Ctrl+R, E), Extract Interface... (Ctrl+R, I), Remove Parameters... (Ctrl+R, V), Reorder Parameters... (Ctrl+R, O) |
 
-  The submenus of rows 1, 2, 17, 21 and 22 have no rows yet, so their labels are red. Rustide's other editing commands,
-  such as Line Cut, Line Transpose and Expand Selection, get a row when a capture shows where they belong (open question
-  7).
+  Where Rustide and the product differ, or the menu depends on what is open:
+  - Rows the product did not show, from the documentation: Hide Selection, first in Outlining, with a selection
+    (inferred), and Start Automatic Outlining `edit.start-automatic-outlining`, in place of Stop Outlining while
+    outlining is off (inferred).
+  - What Rustide calls Skip Next Matching Caret, `edit.skip-next-matching-caret`, is the product's Move Last Caret Down
+    (inferred from its shortcut); it stands in that row's place.
+  - The product's Advanced begins with a row for a spelling checker, which Rustide does not have, and its Edit menu has a
+    submenu "Paste Special" after Show Clipboard History, with "Paste JSON As Classes" and "Paste XML As Classes"
+    (observed).
+  - The four last rows of Multiple Carets are disabled with a single caret, Contract Selection until something was
+    expanded (observed).
 - **MENUBAR-032** — **Names** (AGENTS.md rule 19). Two captured labels hold trademarks, which Rustide must not use:
   - row 19, the submenu of the commands that open and steer the completion list and the code information boxes. Rustide
     calls it "Completion List", the name recorded in `docs/feature-names.md`;
@@ -421,6 +435,6 @@ access key underlines inside a drop-down; the View menu's submenus open.
    (EDITOR-106). Which one should Rustide have, or both? Default: both, and the menu shows Ctrl+E, V
    (MENUBAR-029).
 7. Please capture the Edit menu's submenus open, one by one: Advanced, Outlining, the completion submenu and Multiple
-   Carets first, since Rustide has commands for them (MENUBAR-031).
+   Carets first, since Rustide has commands for them (MENUBAR-031). *Answered (observed, 2026-12-19):* MENUBAR-031.
 8. Which name should the submenu of row 22 have? Default: "Repeated Edit Suggestions" (MENUBAR-032).
 9. Which name should row 5 of the Tools menu have? Default: "Database Server" (MENUBAR-033).

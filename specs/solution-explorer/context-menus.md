@@ -300,8 +300,13 @@ item was drawn disabled in the capture. Items whose state depends on the node ar
   Runner Explorer** (icon: a right-pointing chevron) and **Configure External Tools...**.
 - **SECTX-022** — A container build file's menu is the C# file's menu (SECTX-020) without the Run Tests and Debug Tests
   group, and with a group of its own after **Open With...** holding **Build Docker Image**.
-- **SECTX-023** — Public documentation says that with exactly two files selected, the menu offers **Compare
-  Selected**, and that **Compare With...** asks for the other file with a file picker. (Not captured.)
+- **SECTX-023** — **Two files selected** (observed): Open, Open With...; Code Cleanup ▸; Run Tests, Debug Tests;
+  Collapse All Descendants and New Solution Explorer View, both dimmed; **Compare Selected**; Git ▸; Exclude From
+  Project; Cut, Copy, Delete, and Rename, dimmed; Copy Full Path, Open Containing Folder; Properties. A semicolon stands
+  for a separator. **Compare With...**, for one file, asks for the other file with a file picker (public documentation).
+- **SECTX-024** — **Different kinds selected** (observed): a file and a folder have Run Tests, Debug Tests; Compare
+  With...; Git ▸; Exclude From Project; Cut, Copy, Delete; Copy Full Path, Open Containing Folder; Properties. A file
+  and a project have only Git ▸; Properties. So the menu holds what all selected items have in common.
 
 ## Icons
 
@@ -375,7 +380,7 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
 3. Please capture the **File Nesting ▸**, **Build Dependencies ▸**, **View ▸** and **Debug ▸** submenus open, for
    their structure only.
 4. What does the menu look like with several nodes selected: two files; a file and a folder; two projects; a project
-   and a file? Please capture each.
+   and a file? Please capture each. *Answered (observed, 2026-12-19), except for two projects:* SECTX-023 and SECTX-024.
 5. Is Paste enabled after Cut or Copy of a file, on a folder, on a project, and on the solution? Is it ever enabled on a
    file's own menu (it has no Paste item)?
 6. Why is **View ▸** present for the test project and the web project but not for the class library? Is it tied to

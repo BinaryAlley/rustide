@@ -20,7 +20,8 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
 - **GITBAR-001** (stage 1) — The items are, from left to right: outgoing and incoming commits, changed files, branch,
   repository; the notifications bell follows (capture; MAINWIN-035). They are shown only while the solution has a
   usable repository (GITBASE-004) (decision; in the product they stay after the solution is closed, for the repository
-  it was in, observed). They are right-aligned, so a longer branch name moves those to its left
+  it was in, and for a solution in no repository they are replaced by "Add to Source Control" and "Select Repository",
+  observed). They are right-aligned, so a longer branch name moves those to its left
   (inferred).
 - **GITBAR-002** (stage 1) — Each item is a 16 px glyph, 8 px of space, its value in near-white, and, for all but the
   changed files, a small triangle pointing up, which says that it opens something above the bar (capture):
@@ -28,29 +29,34 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
   | Item | Glyph | Value | Example |
   |---|---|---|---|
   | Outgoing and incoming | two arrows, up and down | both numbers with " / " between them | "3 / 0" |
-  | Changed files | a pencil | the number of files with changes, staged, unstaged and in conflict, each file once (inferred) | "12" |
+  | Changed files | a pencil | the number of files with changes, staged, unstaged and in conflict, each file once (decision, see below) | "12" |
   | Branch | the branch glyph | the branch's name, or the commit's short id when there is none (inferred) | "feature/cart-total" |
   | Repository | an archive box | the repository's name | "Shop" |
 
+  In the product the number of changed files is the number that the Commit button would commit: the staged files as soon
+  as something is staged, otherwise the files in conflict and those in Changes together (observed).
 - **GITBAR-003** (stage 1) — Numbers over 99 show as "99+" (capture), each on its own.
 - **GITBAR-004** (stage 1) — **The branch glyph** tells whether the branch follows one on the server: if it does, a
-  small green disc with an arrow pointing up sits on its lower right corner (public documentation: published
-  screenshots; the meaning is inferred from comparing them with the capture, GITREMOTE-010). The archive box carries a
+  small green disc with an arrow pointing up sits on its lower right corner, otherwise there is none (observed; in the
+  status bar the product's disc is light gray, in lists green). The archive box carries a
   small light disc with an arrow (capture; that it stands for a repository with a remote is inferred).
 - **GITBAR-005** (stage 1) — A branch name longer than 40 characters is shortened in the middle with "..." (decision).
-- **GITBAR-006** (stage 1) — **Tooltips** (our own words; inferred): "3 outgoing and 0 incoming commits", "12 changed
+- **GITBAR-006** (stage 1) — **Tooltips** (our own words; the product's give the numbers, the staged and the other
+  changes apart, "Name:" and the branch, "Path:" and the folder, each with its shortcut in parentheses: Ctrl+E, Ctrl+C;
+  Ctrl+Alt+F7; Ctrl+Alt+F3; Ctrl+Alt+F4, observed): "3 outgoing and 0 incoming commits", "12 changed
   files", "Branch: feature/cart-total" with the whole name and, in a second line, the branch it follows or "Not on a
   server yet", and "Repository: C:\Projects\Shop". They open above the bar, with the look and timing of MAINWIN-042.
-- **GITBAR-007** (stage 1) — An item under the pointer gets a lighter fill over the bar's full height (inferred, open
-  question 1; THEMEDARK-301), if a click on it does something or will once it is built. An item without a command and
-  the text at the left do not change (decision).
-- **GITBAR-010** (stage 1) — **Clicking changed files** shows the Git Changes window (inferred).
-- **GITBAR-011** (stage 3) — **Clicking the branch**, or Ctrl+Alt+F3, opens the branch picker above the item (public
-  documentation). It is the list of the Git Changes window ([branches.md](branches.md), GITBRANCH-001), with its lower
-  right corner at the item (inferred, open question 1).
+- **GITBAR-007** (stage 1) — An item under the pointer gets a lighter fill over the bar's full height (observed;
+  THEMEDARK-301), and keeps it while what it opened is open (observed), if a click on it does something or will once it
+  is built. An item without a command and the text at the left do not change (decision).
+- **GITBAR-010** (stage 1) — **Clicking changed files** shows the Git Changes window (observed).
+- **GITBAR-011** (stage 3) — **Clicking the branch**, or Ctrl+Alt+F3, opens the branch picker above the bar (observed).
+  It is the list of the Git Changes window ([branches.md](branches.md), GITBRANCH-001), 350 × 320 px, with its lower
+  edge on the bar's top and its right edge at the main window's right edge (observed).
 - **GITBAR-012** (stage 6) — **Clicking outgoing and incoming** opens the Git Repository window at the current branch,
-  whose history starts with these commits (public documentation). The triangle suggests a menu instead; if a capture
-  shows one, this changes (open question 1).
+  whose history starts with these commits (public documentation). In the product it opens a menu above the bar instead
+  (observed): "View All Commits" (Ctrl+0, Ctrl+Y), a line, "Fetch", "Pull", "Push" and "Sync (Pull then Push)", each
+  with its glyph. Rustide opens the same menu (decision), from stage 4 on.
 - **GITBAR-013** (stage 7) — **Clicking the repository**, or Ctrl+Alt+F4, opens the repository picker, the list of the
   repositories known to Rustide, to switch to one of them (public documentation).
 - **GITBAR-014** (stage 1) — Until the stage of its command arrives, an item's value and triangle are drawn in the
@@ -107,4 +113,5 @@ Image pixels at 100% display scaling (inferred), from the capture.
 ## Open questions
 
 1. Please capture the status bar with the pointer on the branch, then after a click on each of the four items, one
-   capture for each list that opens.
+   capture for each list that opens. *Answered in part (observed, 2026-12-19):* GITBAR-006 to GITBAR-012. The list of
+   repositories was not opened, as it shows the operator's own ones.

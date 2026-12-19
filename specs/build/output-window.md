@@ -1,8 +1,9 @@
 # Output window
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, tried by a second session on 2026-12-18
-on a solution of our own (marked **observed**); the rest written from public documentation Observer: agent sessions,
-2026-12-18 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/output-window (page dated 2026-10-08: the
+on a solution of our own (marked **observed**); the rest written from public documentation
+Observer: agent sessions, 2026-12-18
+Sources: https://learn.microsoft.com/en-us/visualstudio/ide/output-window (page dated 2026-10-08: the
 toolbar, scrolling); https://learn.microsoft.com/en-us/visualstudio/ide/walkthrough-building-an-application
 (2026-10-20), with two published screenshots of the window in the Dark theme, at a larger display scale;
 https://learn.microsoft.com/en-us/visualstudio/ide/how-to-view-save-and-configure-build-log-files (2026-10-20: saving

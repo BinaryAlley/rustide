@@ -210,7 +210,8 @@ operations must look and work the same.
   only files the project does not include is not shown (decision; the documentation knows a placeholder entry for empty
   folders, which Rustide reads, and writes only in projects that list their files, FILEOP-091). The product writes that
   entry also for an SDK-style project when an empty folder is made in the tree, and does not show an empty folder that
-  another program made (observed).
+  another program made (observed, also when the solution is opened). A folder whose last file was moved away stays in
+  the product's tree for the time being (observed).
 
 ### Existing files and links
 
@@ -255,11 +256,12 @@ operations must look and work the same.
   too large for it, nothing is deleted for good on that account. Rustide asks again, with the text for no recycle bin
   and the reason (decision).
 - **FILEOP-054** (stage 2) — **Afterwards** the next sibling is selected, else the previous one, else the parent
-  (observed for the next one, the rest inferred). Documents of deleted files are closed without a save prompt, since the
-  question has said it (observed, decision;
-  this differs from a file deleted by another program, OUTSIDE-030).
+  (observed for the next and the previous one, the last inferred). Documents of deleted files are closed without a save
+  prompt, since the question has said it (observed, decision; this differs from a file deleted by another program,
+  OUTSIDE-030).
 - **FILEOP-055** (stage 2) — **What belongs to a file.** Files the project itself ties to it, such as the designer and
-  resource files of a form, are deleted with it (public documentation). The question then has the list. Files that only
+  resource files of a form, are deleted with it (public documentation; observed: the product's question names only the
+  file itself, and deletes the nested one and its entry too). The question then has the list. Files that only
   a nesting rule shows under it stay and move up in the tree, and the note says "The files shown under it stay."
   (decision).
 - **FILEOP-056** (stage 2) — **A link of the file system to a folder** elsewhere on the disk is deleted as a link; what
@@ -324,7 +326,7 @@ operations must look and work the same.
   copies the indentation and line breaks of its neighbors (decision). If nothing has to change, the file is not
   written, and its time stays the same.
 - **FILEOP-091** (stage 4) — **When something is written** for a .NET project (public documentation for what the
-  patterns include; the rest is a decision):
+  patterns include; observed for adding, renaming and deleting a file in both kinds; the rest is a decision):
 
   | The project | Operation | What is written |
   |---|---|---|
@@ -392,8 +394,9 @@ operations must look and work the same.
   or on the target folder, which is expanded, observed); they are not opened (observed). The text of a pasted or moved
   file is not changed.
 - **FILEOP-128** (stage 10) — **Namespace after moving.** The product adjusts the namespace of a moved file, and can ask
-  (capture: "Enable namespace update when moving files" is on, the prompt off; public documentation). It waits for the
-  language services.
+  (capture: "Enable namespace update when moving files" is on, the prompt off; public documentation; observed: without a
+  question when a file is dragged to another folder of its project, and not at all for a copy in another project). It
+  waits for the language services.
 - **FILEOP-129** (stage 5) — **Between the solution's structure and projects** nothing can be pasted in this version: no
   file of a solution folder into a project, and no file of a project into a solution folder. Paste is disabled
   (decision).
@@ -424,7 +427,9 @@ operations must look and work the same.
   saying which does what; the rest is inferred): inside one project it moves, into another project it copies. Ctrl
   copies, Shift moves, and Ctrl+Shift makes a link in the target project. Observed by the pointer inside one project,
   without dropping: no key and Shift show a move, Ctrl a copy, and Ctrl+Shift that nothing is possible. The keys can be
-  pressed and released while dragging.
+  pressed and released while dragging. Observed with a drop without a key: in the same project the file is moved, its
+  new folder opens and it is selected there; into another project it is copied, and the original stays selected; neither
+  asks.
 - **FILEOP-153** (stage 7) — **Files from the file manager** dropped on a project or folder are copied there (public
   documentation that they can be dragged), as by FILEOP-035; with Shift they are moved.
 - **FILEOP-154** (stage 7) — Esc, or dropping where nothing is possible, changes nothing. A drop does what cut or copy
@@ -667,7 +672,8 @@ each dialog and menu:
    FILEOP-029. `a?.cs` and `CON.cs` get one message with all the rules for names, `Customer.cs` one that it exists.
 6. Add > New Folder: its first name, and what Esc does. Is an entry written to the project file? After a restart, is the
    empty folder still in the tree? Make an empty folder in the file manager: does it show? *Answered (observed,
-   2026-12-19):* FILEOP-030 and FILEOP-031. A restart was not tried.
+   2026-12-19):* FILEOP-030 and FILEOP-031. After opening the solution again an empty folder
+   without an entry is not in the tree (observed).
 7. F2 on Customer.cs: capture the field; which part is selected? Then try an empty name, `a/b.cs`, the name of a file
    that exists, `customer.cs`, and a click elsewhere while the field is open. The same on a folder, a project and the
    solution: what is renamed on disk? *Answered (observed, 2026-12-19):* FILEOP-071 to FILEOP-076, FILEOP-175 and
@@ -679,22 +685,25 @@ each dialog and menu:
    back the change in that document only; the file keeps its new name, and the other files keep the new class name.
 10. Del on a file, on a folder with three files, on a file with unsaved edits, on a file with nested ones
     (`appsettings.json`): the messages, the default button, what is in the recycle bin, what is selected afterwards, and
-    what happens to open tabs. *Answered (observed, 2026-12-19), except for nested files:* FILEOP-050 to FILEOP-054.
+    what happens to open tabs. *Answered (observed, 2026-12-19):* FILEOP-050 to FILEOP-055.
 11. Del on a project, on a solution folder with a project in it, on an empty one, and on a file in a solution folder:
     the messages, and what changes in the solution file. Is it written at once or only with Save All? *Answered
-    (observed, 2026-12-19):* FILEOP-170 and FILEOP-172; only with Save All (FILEOP-162). Removing a project was not
-    confirmed.
+    (observed, 2026-12-19):* FILEOP-170 and FILEOP-172; only with Save All (FILEOP-162). When a project is
+    removed that has changes not saved yet, the product asks whether to save them first; its documents close, the
+    startup project is selected, and its files stay on disk.
 12. Copy Customer.cs and paste it into the same folder, into `Services`, then again into `Services`: names, messages and
     buttons. With a file selected, does Ctrl+V paste? How does a cut row look? *Answered (observed, 2026-12-19):*
     FILEOP-121 to FILEOP-127.
 13. Drag Customer.cs to `Services`, then into the other project, each with no key, Ctrl, Shift and Ctrl+Shift: which of
     move, copy and link does the pointer show? How does the target row look? Is the namespace changed? *Answered in part
-    (observed, 2026-12-19):* the pointer and the row inside one project (FILEOP-152, THEMEDARK-281). The other project,
-    a real drop and the namespace are still open.
+    (observed, 2026-12-19):* the pointer and the row inside one project, and drops without a key (FILEOP-152,
+    FILEOP-128, THEMEDARK-281). Drops with a key are still open.
 14. Select two files, then a file and a folder, then a file and a project: capture the rows and each context menu.
+    *Answered (observed, 2026-12-19):* SECTX-023 and SECTX-024.
 15. In a project that lists its files: add, rename and delete a file, and compare the project file before and after. In
     `Sample.Library.csproj`, write an entry that names Customer.cs, then rename and delete the file: what happens to the
-    entry?
+    entry? *Answered (observed, 2026-12-19):* as FILEOP-091 says, for both projects. The product writes the project
+    file only with Save All or when the solution is closed.
 
 For the operator to decide:
 

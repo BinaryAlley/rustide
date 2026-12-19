@@ -1,8 +1,9 @@
 # Error List
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, tried by a second session on 2026-12-18
-on a solution of our own (marked **observed**); the rest written from public documentation Observer: agent sessions,
-2026-12-18 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window (page dated 2026-10-14);
+on a solution of our own (marked **observed**); the rest written from public documentation
+Observer: agent sessions, 2026-12-18
+Sources: https://learn.microsoft.com/en-us/visualstudio/ide/error-list-window (page dated 2026-10-14);
 https://learn.microsoft.com/en-us/previous-versions/visualstudio/visual-studio-2015/ide/reference/error-list-window (an
 older version: the title and the counts while a filter applies);
 https://learn.microsoft.com/en-us/visualstudio/ide/find-and-fix-code-errors (2026-10-08), with published screenshots of

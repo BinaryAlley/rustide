@@ -31,7 +31,7 @@ THEMEDARK-175 to THEMEDARK-183.
   the well, a dark gray fill, and a bold near-white label (capture; THEMEDARK-182).
 - **GITHISTORY-003** (stage 6) — The window has two parts with a 3 px divider that can be dragged (capture; dragging
   inferred): the branches at the left, 290 px wide, and the history. A "<" button at the left part's upper right
-  collapses it to a narrow strip with a ">" that brings it back (capture for the button; the rest inferred).
+  collapses it to a strip 24 px wide with a ">" that brings it back and the branch glyph below it (observed).
 - **GITHISTORY-004** (stage 6) — When Rustide starts, the window is restored only if it was open and the user wants
   that (public documentation: a setting). Default: not restored (decision).
 
@@ -43,18 +43,28 @@ THEMEDARK-175 to THEMEDARK-183.
 - **GITHISTORY-011** (stage 6) — **The tree** (capture, except where marked): the first row is the repository, with the
   current branch in parentheses in dimmer text. Below are the local branches; a name with slashes is divided into
   folders, so `feature/cart-total` is `cart-total` in the folder `feature`. Then come "remotes/origin" with the
-  branches seen on the server, and "tags" (public documentation). Folders are drawn as in Solution Explorer. Rows are
-  20 px high, each level is indented by 16 px, and names that are too long end with "..." (capture).
-- **GITHISTORY-012** (stage 6) — The current branch is bold and shows its outgoing and incoming commits behind its name
-  (public documentation).
+  branches seen on the server, and "tags", both collapsed at first (observed). Folders are drawn as in Solution
+  Explorer. Rows are 20 px high, each level is indented by 16 px, and names that are too long end with "..." (capture).
+- **GITHISTORY-012** (stage 6) — The current branch is bold and shows its outgoing and incoming commits at the right of
+  its row, with the glyph of GITCHANGES-022 (observed).
 - **GITHISTORY-013** (stage 6) — **Selecting a branch or tag**, with a click or the arrow keys, shows its history at the
-  right without checking it out (public documentation). The context menu is GITBRANCH-011 with Checkout Tip Commit
-  (--detach) after Checkout for a branch of the server, and New Local Branch From..., Reset ▸ and Cherry-Pick added
-  (public documentation).
+  right without checking it out (observed). A right click selects the row too (observed). The context menu of a local
+  branch (observed):
+  - Checkout, Checkout Tip Commit (--detach);
+  - New Local Branch From..., Merge 'feature/x' into 'main', Rebase 'main' onto 'feature/x', Reset ▸, Cherry-Pick, Unset
+    Upstream Branch (only when it follows a branch on the server, inferred), Rename, Delete (Del);
+  - View History, Compare 'feature/x' with 'main'..., Toggle Branch in History;
+  - Fetch, Pull, Push, Sync (Pull then Push).
+
+  The two names are those of the chosen and of the current branch. For the current branch Checkout, Merge, Rebase,
+  Cherry-Pick, Delete and Compare are disabled (observed). A branch of the server has no Unset Upstream Branch and no
+  Rename, and Pull, Push and Sync are disabled (observed). On a folder of server branches only Fetch works (observed).
 - **GITHISTORY-017** (stage 6) — **A double click or Enter on a branch** does not check it out. This is the setting
   `git.check-out-branches-with-double-click-or-enter` (options page, "Automatically check out branches with double-click
   or Enter key"), **off by default** (operator, 2026-12-18; capture). It is for the user only (OPTIONS-081), since off
   protects from switching branches by a slip (decision).
+  - In the product the very first double click opens a dialog that offers the setting, with its box ticked and a button
+    "Save" (observed; it was closed without saving). Rustide does not ask (decision).
   - Off: a double click does no more than its first click, it selects the branch. Enter moves the focus to the history
     at the right, to its first commit, so that the keyboard goes on there (decision). Checkout is in the context menu.
   - On: both check the branch out, as GITBRANCH-020 to GITBRANCH-023 describe for local branches and those of the
@@ -64,17 +74,20 @@ THEMEDARK-175 to THEMEDARK-183.
   - The setting is about this window only. In the branch picker a click on a row is the choice of a branch and checks it
     out (GITBRANCH-020) (decision).
 - **GITHISTORY-014** (stage 6) — **A tag's context menu**: Checkout Tip Commit (--detach); New Local Branch From...,
-  Rebase the current branch onto it, Reset ▸, Cherry-Pick, Delete (Del); View History; Push (public documentation).
-- **GITHISTORY-015** (stage 6) — **Several branches at once:** an eye button appears on a branch under the pointer and
-  adds its commits to the history, or takes them out again (public documentation). The last button of the toolbar takes
-  all added ones out; it is disabled while there are none (inferred from the crossed-out eye in the capture).
+  Rebase the current branch onto it, Reset ▸, Cherry-Pick, Delete (Del); View History; Push (observed).
+- **GITHISTORY-015** (stage 6) — **Several branches at once:** an eye button appears at the right of a branch under the
+  pointer, and stays on the branches shown; it adds the branch's commits to the history, or takes them out again
+  (observed). The history then has the single band "Local History", without links, and Show Outgoing / Incoming Only is
+  disabled (observed). The last button of the toolbar takes all added ones out; it is disabled while there are none
+  (observed).
 - **GITHISTORY-016** (stage 6) — The filter keeps the branches and tags whose name contains the text, with their
-  folders (inferred). Alt+Up and Alt+Down move between the sections of the left part (public documentation).
+  folders, while one types (observed). Alt+Up and Alt+Down move between the sections of the left part (public
+  documentation).
 
 ### Toolbar
 
-- **GITHISTORY-020** (stage 6) — Above the history is a toolbar (capture for the glyphs; names from public
-  documentation, or inferred where marked):
+- **GITHISTORY-020** (stage 6) — Above the history is a toolbar (capture for the glyphs; the names are the tooltips,
+  with the shortcut in parentheses where there is one, observed):
 
   | Button | Glyph | What it does |
   |---|---|---|
@@ -90,15 +103,18 @@ THEMEDARK-175 to THEMEDARK-183.
   | Show Remote Branches | branch glyph with a blue disc | the same for branches of the server; off in the capture |
   | Show Tags | tag | the same for tags; on in the capture |
   | — | | |
-  | Show Current Branch Only (inferred) | a crossed-out eye | GITHISTORY-015 |
+  | Clear Toggled Branches in History | a crossed-out eye | GITHISTORY-015 |
 
   Buttons that are on have the look of THEMEDARK-007. At the right end is a box "Filter History" with a magnifier and a
   drop-down arrow (capture).
-- **GITHISTORY-021** (stage 6) — Below the toolbar a line reads "Branch / Tag:" and the names of the branches shown, as
-  links (capture). A click on a name scrolls to its newest commit (public documentation).
+- **GITHISTORY-021** (stage 6) — Below the toolbar a line reads "Branch / Tag:", or "Branches / Tags:" with more than
+  one (observed), and the names of the branches shown, as links (capture). A click on a name scrolls to its newest
+  commit (public documentation).
 - **GITHISTORY-022** (stage 6) — **Filter History** finds commits whose message contains the text, or whose id starts
-  with it; the arrow chooses what is searched: message, author, id, changed file (inferred, open question 3). The graph
-  is not drawn while a filter is on (inferred). Results appear while the search goes on, and Esc ends it (decision).
+  with it (observed for the message). It starts with Enter, not while one types (observed). The result is a plain list
+  without the bands and the graph; the magnifier turns into a cross, and Esc or the cross brings the whole history back
+  (observed for Esc). The arrow opens the list of earlier filters, empty at first (observed). Results appear while the
+  search goes on (decision).
 
 ### History
 
@@ -109,12 +125,15 @@ THEMEDARK-175 to THEMEDARK-183.
   that cannot be used now are gray (capture); they follow GITREMOTE-010. Incoming starts collapsed when it is empty
   (inferred).
 - **GITHISTORY-032** (stage 6) — **A commit's row** is 20 px high and holds (capture): the labels of branches and tags
-  that point at it; its place in the graph; for an outgoing commit an arrow pointing up, for an incoming one an arrow
-  pointing down (inferred); the first line of its message; the author's picture and name; date and time; and the first
-  eight characters of its id. Messages and dates that do not fit end with "..." (capture).
+  that point at it; its place in the graph; for an outgoing commit an arrow pointing up, for an incoming one nothing
+  (observed); the first line of its message; the author's picture and name; date and time; and the first eight
+  characters of its id. Messages and dates that do not fit end with "..." (capture).
 - **GITHISTORY-033** (stage 6) — **A label** is a rounded box in the color of its line in the graph, with the branch
   glyph and the name in dark text, shortened at its start so that its end can be read (capture). Labels of the server's
-  branches and of tags have their own glyph (public documentation).
+  branches and of tags have their own glyph, and are gray where another branch is shown (observed for a tag). The label
+  of a server's branch has a dark fill and a border in the line's color (observed). When several branches stand at one
+  commit, the first has a whole label and each other one a small gray label with the glyph only (observed). The tooltip
+  says what it is and the whole name, such as "Local Branch: main" (observed).
 - **GITHISTORY-034** (stage 6) — **The graph** draws each line of commits as a 2 px line in a color of its own, with a
   ring for each commit and a filled disc for a merge (capture for a single blue line; public documentation for the
   rest). The selected commit and its part of the line are near-white (capture).
@@ -132,27 +151,42 @@ THEMEDARK-175 to THEMEDARK-183.
 
 ### One commit
 
-- **GITHISTORY-050** (stage 6) — Selecting a commit shows its details below the history (public documentation); a
-  button opens them in a tab of their own. They hold the id, message, author and committer with dates, the links
-  "Revert" and "Reset", the changed files as the tree of GITCHANGES-045 (public documentation), and the comparison of
-  the chosen file with the version before it (stage L1). What a double click does is open question 2.
+- **GITHISTORY-050** (stage 6) — A double click on a commit, or View Commit Details in its menu, shows its details in
+  the lower half of the history's part (observed); while they are shown, selecting another commit changes them
+  (inferred). A single click only selects (observed). Their title is "Commit" and the short id; at its right end are
+  three buttons, "Open in New Tab", one that gives the details the whole height, and "Close" (observed). The tab is
+  called like the title (observed). At the left is the comparison of the chosen file, at first the topmost, with the
+  version before it (observed; stage L1). At the right, 355 px wide, are (observed): "ID:" and the short id, with the
+  links "Revert" and "Reset ▾" and a "..." button at the right end; "Message:" with a link "Edit" at the right, for a
+  commit that can be amended, and below it the message in a box; a line each for author and committer, with picture,
+  name, role and date, the committer only when it differs from the author in person or date (inferred for when); and the
+  section "Changes" with the number of files, the tree of GITCHANGES-045 without its repository row, and a "..." button.
+  - For a commit with a tag, a line "Tag:" with its label stands above the message (observed).
+  - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
+  - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and
+    "Copy Commit Details"; and "Go to Parent" (Alt+PgDn).
+  - "..." of Changes holds "Switch to List View" and "Show Filter" (GITCHANGES-081, GITCHANGES-082).
+  - A file's context menu holds "Open"; "View History", "Compare with Previous..." and "Blame (Annotate)".
+
+  Resting the pointer on a row of the history shows the whole id, author and committer with e-mail address and date, the
+  repository's path and the whole message (observed).
 - **GITHISTORY-051** (stage 6) — The message of the newest commit can be edited there and is saved with "Amend" (public
   documentation), under the rules of GITCHANGES-074.
 
 ### Commands on commits
 
-- **GITHISTORY-060** (stage 6) — **A commit's context menu** (public documentation: published screenshots):
+- **GITHISTORY-060** (stage 6) — **A commit's context menu** (observed):
 
   | Row | Label | What it does |
   |---|---|---|
-  | 1 | View Commit Details | GITHISTORY-050 |
+  | 1 | Checkout (--detach) | GITBRANCH-033 |
+  | 2 | View Commit Details | GITHISTORY-050 |
   | — | | |
-  | 2 | Compare Commits... | enabled with two commits selected with Ctrl (stage L1) |
+  | 3 | Compare Commits... | enabled with two commits selected with Ctrl (stage L1) |
   | — | | |
-  | 3 | New Branch... | GITBRANCH-040, based on the commit |
-  | 4 | New Tag... | a dialog with name and an optional message (inferred) |
+  | 4 | New Branch... | GITBRANCH-040, based on the commit |
+  | 5 | New Tag... | a dialog with name and an optional message (inferred) |
   | — | | |
-  | 5 | Checkout (--detach) | GITBRANCH-033 |
   | 6 | Revert | makes a new commit that undoes this one, after a question; disabled for a merge |
   | 7 | Reset ▸ | GITHISTORY-061 |
   | 8 | Cherry-Pick | copies the commit onto the current branch, after a question (inferred) |
@@ -160,9 +194,9 @@ THEMEDARK-175 to THEMEDARK-183.
   | — | | |
   | 10, 11 | Go to Child, Go to Parent | as the toolbar |
   | — | | |
-  | 12 | Refresh | as the toolbar |
+  | 12, 13 | Refresh, Show Outgoing / Incoming Only | as the toolbar |
 
-  The place of row 5 is inferred. After Revert, Reset and Cherry-Pick a message bar in this window says that it was
+  After Revert, Reset and Cherry-Pick a message bar in this window says that it was
   done (public documentation), and names the new commit.
 - **GITHISTORY-061** (stage 6) — **Reset** moves the current branch to the commit: "Keep Changes (--mixed)" leaves the
   files as they are, "Delete Changes (--hard)" also puts all files back to that commit (public documentation). Both ask
@@ -243,10 +277,12 @@ Image pixels at 100% display scaling (inferred), from the capture.
 ## Open questions
 
 1. Please capture the context menus of a local branch, a remote branch and a commit (the published ones are of an older
-   version).
+   version). *Answered (observed, 2026-12-19):* GITHISTORY-013, GITHISTORY-014 and GITHISTORY-060.
 2. Please capture the window with a commit selected, so that its details show, and say what a double click on the
-   commit does.
+   commit does. *Answered (observed, 2026-12-19):* GITHISTORY-050.
 3. Please capture the open drop-down of Filter History, and the window after collapsing the left part with "<".
+   *Answered (observed, 2026-12-19):* GITHISTORY-022 and GITHISTORY-003.
 4. Does a double click on a branch check it out in the operator's product? *Answered (capture of the options page,
    2026-12-18):* no (GITHISTORY-017).
-5. Please rest the pointer on each toolbar button and note its tooltip.
+5. Please rest the pointer on each toolbar button and note its tooltip. *Answered (observed, 2026-12-19):*
+   GITHISTORY-020.
