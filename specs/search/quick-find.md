@@ -145,7 +145,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   or Find Previous, and stays open then; while the user types, the view goes to its first line (decision).
 - **QUICKFIND-015** (stage 1) — **Expressions**: the same syntax and the same look of a wrong one as in Find in Files
   (FINDFILES-015, FINDFILES-017). One mechanism finds for both (AGENTS.md rule 58). The button "(a)+" of FINDFILES-016 is
-  here too (stage 2).
+  here too (stage 2): it stands behind the options while expressions are on, opens the same list for the search text, and
+  that for the new text while the focus is there (decision).
 - **QUICKFIND-016** (stage 1) — **Speed** (AGENTS.md rules 24 and 46): typing in the box and in the editor never waits for the
   search. What is on screen is marked first, the rest in the background; in a 100,000-line file too. A result for an
   older text is mapped or dropped (rule 25). The engine has a guaranteed run time, so there is no time limit; another text and closing the box stop a
@@ -216,7 +217,50 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   Backspace takes a letter back; Esc, Enter, an arrow key or a click ends it at the match (inferred). The status bar shows
   what is searched for.
 - **QUICKFIND-033** (stage 3) — **Carets at matches** (Shift+Alt+. for the next, Shift+Alt+; for all, public
-  documentation) use the same search as Find Next Selected.
+  documentation) find what EDITOR-097 says, exactly and with the same capitals, whatever the options of the box are
+  (decision, 2026-12-19).
+- **QUICKFIND-034** (stage 3) — **Selection in detail** (decision, 2026-12-19):
+  - It is the main selection when that goes over several lines. With a rectangle or several carets the place is Current
+    document.
+  - Only matches that are wholly inside count, for the marks, the number, the steps and where they begin again. `^` and `$`
+    stay the ends of lines.
+  - Text that is typed or replaced at its edges belongs to it. When nothing is left of it, the place is Current document.
+  - It stays until the box is closed, another place is chosen, or Ctrl+F is pressed with another selection. The search
+    text is the last one then.
+  - Replace All stays inside, and Undo brings the place back with the text.
+  - Its fill is a color of its own in the theme, which is not measured; it must be told apart from the selection and from
+    the marks.
+  - Find All names "Selection" as the place, and Refresh searches the place where it has moved to.
+  - In the state `place` is `selection`, with `selectionRange`. Agents cannot choose it; they give Find in Files a text.
+- **QUICKFIND-035** (stage 3) — **The wider places in detail** (decision, 2026-12-19):
+  - They run the commands of Find in Files with the text and the options of the box, the default file types, and
+    miscellaneous files. What the user has in the window Find and Replace stays as it is.
+  - Current project and Entire solution are only offered while there is one.
+  - When the next match is in another document, the box goes there with its text, its place and the focus. The order and
+    the messages are those of FINDFILES-023.
+  - While only other documents have matches, the number says "No matches in this document".
+  - Closing the box stops a step that runs. F3 without a box searches the current document.
+  - Agents use Find in Files.
+- **QUICKFIND-036** (stage 3) — **The Output window in detail** (decision, 2026-12-19):
+  - The box lies over the output that is shown. It has no form with Replace, so Ctrl+H is disabled there, and neither Find
+    All nor the places.
+  - Going to a match ends following the last line. New lines are searched, removed ones are dropped, and showing another
+    output searches that.
+  - F3 goes by where the focus is, and Esc gives it back to the output.
+  - The entry in the state has `output`, the name of the output, instead of `path`.
+  - The text of the output offers the same as that of the editor, so that one box serves both (AGENTS.md rule 58).
+- **QUICKFIND-037** (stage 3) — **Incremental search in detail** (decision, 2026-12-19):
+  - It goes by Match case and Match whole word as they are chosen, and never by expressions.
+  - Each letter selects the first match from where the search began. When there is none, the letter and the selection
+    stay, and the status bar says so. Backspace goes one step back.
+  - The same keys go to the next match, the other ones to the previous one, with the message about beginning again.
+    Pressed twice without a text they take the last one.
+  - Enter ends it and puts no line break into the text. Every other command and a click end it and do what they do. Esc
+    ends it at the match.
+  - Only the selected match is marked. Of several carets the main one stays.
+  - The text joins the earlier ones at the end.
+  - The commands are `edit.incremental-search` and `edit.reverse-incremental-search`, for the user only. The state
+    `quick-find.incremental-search` is `{ path, text, isBackwards, isFound }`, or null.
 
 ### Settings and automation
 

@@ -276,6 +276,21 @@ All of this is decision, 2026-12-19, except where marked.
   | `\` | the next character as it is, as in `\.` |
 
   The list at the new text has `$1`, `${name}`, `$0` for the whole match, `$$` for a dollar sign, `\n` and `\t`.
+
+  Each row also says in words what its text does. Afterwards the caret is behind the text that was put in, in the box, and
+  one Undo takes it back. In the state the two buttons are the controls `textExpressions` and `newTextExpressions`,
+  `openList` uses the same names, and `expressions` has the rows of the open list as `{ text, explanation }`, or null.
+- **FINDFILES-081** (stage 2) — **Folders in the box, in detail** (decision, 2026-12-19):
+  - The box takes whole paths, separated by ";"; spaces around them and empty pieces do not count. A path with a ";" in it
+    stands in double quotes. Relative paths, and folders mixed with a place such as "Entire solution", are refused at
+    once. A folder that is missing, or is a file, refuses the whole search and is named.
+  - A folder that was named is searched even if the file types of another one would leave it out, as in `A;A\bin`. Each file
+    is searched once. Two names for one folder, through a link, count as two.
+  - The dialog chooses one folder at a time. The first one takes the place of a place, the others are added; one that is
+    in the box already changes nothing, and neither does Cancel.
+  - The folders that were searched last stand after the five places, the latest first, at most 20, under the setting
+    `find-in-files.earlier-folders`. Those that an agent names do not join them.
+  - An agent that names a folder it may not search gets the same answer whether that folder exists or not.
 - **FINDFILES-076** (stage 2) — **Folders.** "..." opens the operating system's dialog for folders and adds the chosen one to
   those in the box, separated by ";"; it is for the user only. Each is searched with everything below it. One that is
   named twice or lies in another is searched once, and one that does not exist is refused by name. Agents may name only
