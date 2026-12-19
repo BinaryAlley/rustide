@@ -595,7 +595,7 @@ operations must look and work the same.
   current item. It needs no permission. When nothing runs, or that number does not, it is refused and changes nothing.
   Esc in the tree and Cancel in the dialog run the same command while an operation runs; otherwise they do what they
   always do (decision, 2026-12-19).
-- **FILEOP-215** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
+- **FILEOP-216** (stage 1) — After a list of items that failed or was stopped, what was made is in the tree, but is
   neither opened nor selected. While the New Item dialog is open, adding by name through a command is refused
   (decision, 2026-12-19).
 - **FILEOP-214** (stages 1, 3, 5 and 6) — **State** (AGENTS.md rule 61). `solution-explorer.new-item` holds the open
