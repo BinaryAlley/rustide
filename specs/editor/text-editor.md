@@ -453,6 +453,14 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 
 ### Bottom bar
 
+- **EDITOR-136** — **When the horizontal scroll bar shows, and how wide its thumb is** (operator, 2026-12-19). The bar
+  shows only while the text does not fit: while the widest line is wider than the text area, or the view is scrolled to
+  the right. Otherwise its place in the bottom bar is empty, the items around it stay where they are, and a row of its
+  own above the bottom bar (EDITOR-039) goes away. The width is that of the widest line of the whole document, not of the
+  lines on the screen, so scrolling up and down changes neither the bar nor its thumb. Lines hidden in a collapsed region
+  do not count (decision). It follows every edit, also when the widest line gets shorter or is deleted. In a very long
+  file the width may be worked out in the background after opening; until then the bar goes by the widest line known so
+  far, and typing and scrolling never wait for it (AGENTS.md rule 24; decision).
 - **EDITOR-041** — The editor's bottom bar is 17 px tall (at 90% zoom; question 1) with a gray fill (THEMEDARK-060),
   across the full width of the well. From left to right it holds: the zoom box (EDITOR-042), then the file health
   indicator (EDITOR-045), a 1 px vertical separator, a code cleanup button, the horizontal scroll bar (EDITOR-039),

@@ -87,6 +87,11 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   being there. A third click selects the line. Dragging a selection out of the text scrolls by one row or column for each
   movement of the mouse. Copied text has the line breaks of the operating system; more than 1 MiB is put together in the
   background and is on the clipboard a moment later. Both scroll bars are always drawn (decisions, 2026-12-19).
+- **OUTPUT-064** (stage 1) — **Width of the horizontal scroll bar's thumb** (operator, 2026-12-19). It goes by the widest
+  line of the whole output, not of the lines on the screen: scrolling up and down never changes it. It gets smaller only
+  when a wider line arrives, and larger again only when the widest line is gone (OUTPUT-042, Clear All, a new build) or
+  the window gets wider. The bar itself is always drawn (OUTPUT-030). While Word Wrap is on, there is nothing to scroll.
+  With hundreds of thousands of lines, neither scrolling nor arriving text looks at all lines again (OUTPUT-040).
 - **OUTPUT-031** (stage 1) — **Context menu** (decision): Copy "Ctrl+C", Select All "Ctrl+A", a separator, Find Message
   in Code, Go to Previous Message, Go to Next Message, a separator, Clear All, Word Wrap with a check mark. The product
   has Copy "Ctrl+C", a separator, Clear All, Delete "Del", Stop Search "Alt+F3, S", a separator, Go To Location, Go To
