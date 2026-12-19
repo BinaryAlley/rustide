@@ -257,11 +257,14 @@ impl Render for FindWindow {
                     let is_wrong = self.message.is_some();
                     let marked = text_box.when(is_wrong, |wrong_box| wrong_box.border_color(to_color(theme.colors.wrong_field)));
                     // On the other page the message comes after the second box.
-                    controls.child(marked).children((page == FindPage::Find).then(|| self.render_message(&theme)))
+                    controls
+                        .child(self.beside_expressions(choice, marked, &theme, context))
+                        .children((page == FindPage::Find).then(|| self.render_message(&theme)))
                 }
                 FindChoice::NewText => {
                     let text_box = self.render_text_box((choice, "find-window-new-text"), &theme, window, context);
-                    controls.child(text_box.mt(to_pixels(metrics.find_text_box_gap))).child(self.render_message(&theme))
+                    let row = self.beside_expressions(choice, text_box, &theme, context).mt(to_pixels(metrics.find_text_box_gap));
+                    controls.child(row).child(self.render_message(&theme))
                 }
                 FindChoice::LookIn => controls.child(gap()).child(self.render_look_in(&theme, window, context)),
                 FindChoice::FileTypes => controls.child(gap()).child(self.render_file_types(&theme, window, context)).child(gap()),
@@ -286,12 +289,12 @@ impl Render for FindWindow {
             .pl(to_pixels(metrics.find_window_left_inset))
             .pr(to_pixels(metrics.find_window_right_inset))
             .child(controls.child(gap()).child(self.render_buttons(&theme, context)))
-            .children(self.open_list.as_ref().map(|(_, popup, _)| popup.clone()))
+            .children(self.open_list.as_ref().map(|list| list.popup.clone()))
     }
 }
 
 /// Returns an element that fills the one it is in and records in `bounds` where that is, so that a list can hang from it.
-fn recorder(bounds: &ToolbarButtonBounds) -> impl IntoElement + use<> {
+pub(crate) fn recorder(bounds: &ToolbarButtonBounds) -> impl IntoElement + use<> {
     let recorded = Rc::clone(bounds);
     canvas(move |drawn_at, _, _| recorded.set(Some(drawn_at)), |_, (), _, _| {}).absolute().inset_0()
 }

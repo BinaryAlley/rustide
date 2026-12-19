@@ -25,6 +25,7 @@ mod error_list_service;
 mod example_feature;
 mod exiting;
 mod exiting_windows;
+mod expression_list;
 mod fake_document_view;
 mod feature_dialogs;
 mod file_command_shell;

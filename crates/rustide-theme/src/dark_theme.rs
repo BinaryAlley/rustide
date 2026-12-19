@@ -434,6 +434,7 @@ const fn dark_metrics() -> ThemeMetrics {
         find_check_box_size: LogicalPixels::new(15.0),
         find_check_box_pitch: LogicalPixels::new(24.0),
         find_label_width: LogicalPixels::new(62.0),
+        find_expressions_button_width: LogicalPixels::new(28.0),
         find_button_width: LogicalPixels::new(106.0),
         find_button_height: LogicalPixels::new(23.0),
         find_button_gap: LogicalPixels::new(8.0),

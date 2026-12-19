@@ -1,11 +1,11 @@
 //! The [`FindWindow`] type: the window "Find and Replace" (FINDFILES-001 to FINDFILES-007).
 
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window, point, px};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window, point, px};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_text_search::{TextPattern, TextQuery};
+use rustide_text_search::{SearchOption, TextPattern, TextQuery};
 use rustide_user_interface::{
-    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, NewText, SettingsRegistry, SharedSearch,
-    TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width,
+    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, EXPRESSIONS_LABEL, ExpressionTarget, MenuChoice, MenuPopup, MenuPopupEvent, NewText,
+    SettingsRegistry, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width,
 };
 use serde_json::{Value, json};
 
@@ -38,7 +38,7 @@ const REPLACING_BUTTONS: &[(CommandId, &str)] = &[(REPLACE_NEXT, "Replace Next")
 pub(crate) const CHOOSE_FOLDERS_LABEL: &str = "...";
 
 /// What tests find the rows of an open list by.
-const LIST_ROW_NAME: &str = "find-window-list-row";
+pub(crate) const LIST_ROW_NAME: &str = "find-window-list-row";
 
 /// The most characters of a text that are measured to shorten it for a list.
 const MOST_MEASURED: usize = 500;
@@ -52,6 +52,19 @@ pub(crate) struct TextBox {
     shown_text: String,
     /// Where the box was drawn last.
     pub(crate) bounds: ToolbarButtonBounds,
+    /// Where the button "(a)+" beside it was drawn last, if it has one.
+    pub(crate) expressions_button: ToolbarButtonBounds,
+}
+
+/// A list that is open in the window.
+#[derive(Debug)]
+pub(crate) struct OpenList {
+    /// The control that opened it.
+    pub(crate) control: FindControl,
+    /// The list.
+    pub(crate) popup: AnyView,
+    /// The subscription to its events.
+    pub(crate) _subscription: Subscription,
 }
 
 /// The window "Find and Replace". What the user has chosen in it belongs to [`FindInFiles`], so that the commands change it without a window; the window draws
@@ -80,8 +93,8 @@ pub(crate) struct FindWindow {
     pattern_message: Option<String>,
     /// What is wrong with the texts (FINDFILES-017), or `None` when nothing is or when there is no text to look for.
     pub(crate) message: Option<String>,
-    /// The list that is open, whose it is, and the subscription to its events.
-    pub(crate) open_list: Option<(FindChoice, Entity<MenuPopup>, Subscription)>,
+    /// The list that is open.
+    pub(crate) open_list: Option<OpenList>,
     /// Where the box Look in was drawn last.
     pub(crate) look_in_box: ToolbarButtonBounds,
     /// Where the box below Append Results was drawn last.
@@ -261,9 +274,11 @@ impl FindWindow {
             match choice {
                 FindChoice::Page => controls.extend(FindPage::ALL.map(FindControl::Page)),
                 FindChoice::LookIn => controls.extend([FindControl::Choice(choice), FindControl::Button(CHOOSE_FOLDERS)]),
-                FindChoice::Text
-                | FindChoice::NewText
-                | FindChoice::Option(_)
+                FindChoice::Text | FindChoice::NewText => {
+                    controls.push(FindControl::Choice(choice));
+                    controls.extend(self.expressions_of(choice, app).map(FindControl::Expressions));
+                }
+                FindChoice::Option(_)
                 | FindChoice::PreserveCase
                 | FindChoice::IncludeExternalItems
                 | FindChoice::IncludeMiscellaneousFiles
@@ -274,6 +289,13 @@ impl FindWindow {
         }
         controls.extend(FIRST_BUTTONS.iter().chain(self.last_buttons(app)).map(|(command, _)| FindControl::Button(*command)));
         controls
+    }
+
+    /// Returns what the button "(a)+" beside the box of `choice` offers, which is there while regular expressions are on (FINDFILES-016).
+    pub(crate) fn expressions_of(&self, choice: FindChoice, app: &App) -> Option<ExpressionTarget> {
+        let targets = [(FindChoice::Text, ExpressionTarget::Text), (FindChoice::NewText, ExpressionTarget::NewText)];
+        let target = targets.into_iter().find_map(|(known, target)| (known == choice).then_some(target));
+        target.filter(|_| self.is_on(FindChoice::Option(SearchOption::UseRegularExpressions), app))
     }
 
     /// Returns the box with a text that `control` is, if it is one.
@@ -292,7 +314,7 @@ impl FindWindow {
     /// Returns whether `control` is implemented, and whether it is enabled.
     fn usability(&self, control: FindControl, app: &App) -> (bool, bool) {
         match control {
-            FindControl::Page(_) => (true, true),
+            FindControl::Page(_) | FindControl::Expressions(_) => (true, true),
             FindControl::Choice(choice) => (choice.is_implemented(), self.is_enabled(choice, app)),
             FindControl::Button(CHOOSE_FOLDERS) => (CommandDispatcher::is_implemented(app, CHOOSE_FOLDERS), CommandDispatcher::is_enabled(app, CHOOSE_FOLDERS)),
             FindControl::Button(command) => (CommandDispatcher::is_implemented(app, command), self.can_run(command, app)),
@@ -328,7 +350,7 @@ impl FindWindow {
                 popup_context.notify();
             }
         });
-        self.open_list = Some((choice, popup, subscription));
+        self.open_list = Some(OpenList { control: FindControl::Choice(choice), popup: popup.into(), _subscription: subscription });
         context.notify();
     }
 
@@ -367,8 +389,8 @@ impl FindWindow {
     }
 
     /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the file types,
-    /// the title of the window that results are added to, the open list, what is wrong with the text, the control with the focus, and the controls from top to
-    /// bottom (FINDFILES-062, NOTDONE-006).
+    /// the title of the window that results are added to, the open list, its expressions if it has some (FINDFILES-075), what is wrong with the text, the
+    /// control with the focus, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
     pub(crate) fn state(&self, app: &App) -> Value {
         let field = self.text_box.field.read(app);
         let page = self.page(app);
@@ -380,7 +402,8 @@ impl FindWindow {
             "lookIn": self.choices(app).look_in.name(),
             "fileTypes": self.file_types_box.field.read(app).text(),
             "appendWindow": self.append_label(app),
-            "openList": self.open_list.as_ref().map(|(choice, ..)| choice.name()),
+            "openList": self.open_list.as_ref().map(|list| list.control.id()),
+            "expressions": self.listed_expressions().map(ExpressionTarget::state),
             "message": self.message,
             "focusedControl": self.focused_state(app),
             "controls": self.controls_state(app),
@@ -389,7 +412,7 @@ impl FindWindow {
 
     /// Returns the control with the focus, while the window can be seen: the one whose list is open, or else the one that has it itself.
     fn focused_state(&self, app: &App) -> Option<&'static str> {
-        let with_list = self.open_list.as_ref().map(|(choice, ..)| FindControl::Choice(*choice));
+        let with_list = self.open_list.as_ref().map(|list| list.control);
         with_list.or(self.focused).filter(|_| self.docking.read(app).is_shown(FIND_WINDOW)).map(FindControl::id)
     }
 
@@ -400,6 +423,7 @@ impl FindWindow {
             let (kind, text) = match control {
                 FindControl::Page(page) => ("page", page.label()),
                 FindControl::Button(command) => ("button", self.button_label(command, app)),
+                FindControl::Expressions(_) => ("button", EXPRESSIONS_LABEL),
                 FindControl::Choice(choice) if choice.is_check_box() => ("checkBox", choice.label()),
                 FindControl::Choice(choice @ (FindChoice::LookIn | FindChoice::FileTypes | FindChoice::AppendWindow)) => ("dropDownBox", choice.label()),
                 FindControl::Choice(choice) => ("textBox", choice.label()),
@@ -424,7 +448,7 @@ impl TextBox {
     fn new(context: &mut Context<'_, FindWindow>) -> Self {
         let style = dialog_text_field_style(context);
         let field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
-        Self { field, shown_text: String::new(), bounds: ToolbarButtonBounds::default() }
+        Self { field, shown_text: String::new(), bounds: ToolbarButtonBounds::default(), expressions_button: ToolbarButtonBounds::default() }
     }
 
     /// Shows `text` and selects it, unless it is there already.

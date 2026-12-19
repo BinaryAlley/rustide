@@ -17,6 +17,7 @@ mod find_in_files;
 mod find_page;
 mod find_step;
 mod find_window;
+mod find_window_expressions;
 mod find_window_keys;
 mod find_window_parts;
 mod find_windows;

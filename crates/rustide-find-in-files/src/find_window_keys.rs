@@ -16,13 +16,13 @@ impl FindWindow {
         let focused = self.focused_control(window, context);
         match DialogKey::of(event) {
             Some(key @ (DialogKey::NextControl | DialogKey::PreviousControl)) => self.move_focus(key == DialogKey::NextControl, window, context),
-            Some(DialogKey::Confirm) => self.press_control(focused, true, context),
+            Some(DialogKey::Confirm) => self.press_control(focused, true, window, context),
             Some(DialogKey::Press) => {
                 if focused.is_none_or(|control| self.text_box_of(control).is_some()) {
                     // It is typed.
                     return;
                 }
-                self.press_control(focused, false, context);
+                self.press_control(focused, false, window, context);
             }
             Some(DialogKey::GiveUp) => context.defer(close),
             None => {
@@ -55,11 +55,12 @@ impl FindWindow {
     }
 
     /// Does what Enter means in `control`, when it `is_enter`, or Space. Enter presses the default button unless the control is a button or a page.
-    fn press_control(&self, control: Option<FindControl>, is_enter: bool, context: &mut Context<'_, Self>) {
-        let window = context.entity();
+    fn press_control(&mut self, control: Option<FindControl>, is_enter: bool, window: &mut Window, context: &mut Context<'_, Self>) {
+        let find_window = context.entity();
         match control {
             Some(FindControl::Page(page)) => context.defer(move |app| set_choice(FindChoice::Page, page.name(), app)),
-            Some(FindControl::Button(command)) => context.defer(move |app| Self::press(&window, command, app)),
+            Some(FindControl::Expressions(target)) => self.open_expressions(target, window, context),
+            Some(FindControl::Button(command)) => context.defer(move |app| Self::press(&find_window, command, app)),
             Some(FindControl::Choice(choice)) if !is_enter => {
                 if choice.is_check_box() && self.is_usable(FindControl::Choice(choice), context) {
                     let value = (!self.is_on(choice, context)).to_string();
@@ -69,7 +70,7 @@ impl FindWindow {
             Some(FindControl::Choice(_)) | None => {
                 if is_enter {
                     let command = self.default_command(context);
-                    context.defer(move |app| Self::press(&window, command, app));
+                    context.defer(move |app| Self::press(&find_window, command, app));
                 }
             }
         }
@@ -84,7 +85,7 @@ impl FindControl {
                 let has_list = matches!(choice, FindChoice::Text | FindChoice::NewText | FindChoice::LookIn | FindChoice::FileTypes | FindChoice::AppendWindow);
                 has_list.then_some(choice)
             }
-            Self::Page(FindPage::Find | FindPage::Replace) | Self::Button(_) => None,
+            Self::Page(FindPage::Find | FindPage::Replace) | Self::Expressions(_) | Self::Button(_) => None,
         }
     }
 }

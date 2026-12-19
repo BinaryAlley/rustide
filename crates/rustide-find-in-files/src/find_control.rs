@@ -2,6 +2,7 @@
 
 use gpui::{App, FocusHandle};
 use rustide_commands::CommandId;
+use rustide_user_interface::ExpressionTarget;
 
 use crate::{
     find_choice::FindChoice,
@@ -18,6 +19,8 @@ pub(crate) enum FindControl {
     Page(FindPage),
     /// What changes a choice.
     Choice(FindChoice),
+    /// The button "(a)+" beside a box, which opens the list of expressions for it (FINDFILES-016).
+    Expressions(ExpressionTarget),
     /// The button that runs a command.
     Button(CommandId),
 }
@@ -30,11 +33,13 @@ pub(crate) struct ControlFocus {
 }
 
 impl FindControl {
-    /// Returns what states call the control: the name of the page or the choice, or the command of the button.
+    /// Returns what states call the control: the name of the page, the choice or the list, or the command of the button.
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Page(page) => page.name(),
             Self::Choice(choice) => choice.name(),
+            Self::Expressions(ExpressionTarget::Text) => "textExpressions",
+            Self::Expressions(ExpressionTarget::NewText) => "newTextExpressions",
             Self::Button(command) => command.as_str(),
         }
     }
@@ -50,7 +55,8 @@ impl ControlFocus {
     /// Creates a handle for each control.
     pub(crate) fn new(app: &App) -> Self {
         let buttons = FIRST_BUTTONS.map(|(command, _)| command).into_iter().chain([FIND_ALL, REPLACE_NEXT, REPLACE_ALL, CHOOSE_FOLDERS]);
-        let controls = FindPage::ALL.map(FindControl::Page).into_iter().chain(FindChoice::ALL.map(FindControl::Choice)).chain(buttons.map(FindControl::Button));
+        let choices = FindPage::ALL.map(FindControl::Page).into_iter().chain(FindChoice::ALL.map(FindControl::Choice));
+        let controls = choices.chain(ExpressionTarget::ALL.map(FindControl::Expressions)).chain(buttons.map(FindControl::Button));
         Self { handles: controls.map(|control| (control, app.focus_handle())).collect() }
     }
 

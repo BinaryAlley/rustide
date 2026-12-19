@@ -441,6 +441,8 @@ pub struct ThemeMetrics {
     pub find_check_box_pitch: LogicalPixels,
     /// How far a box with a label begins behind the beginning of its label.
     pub find_label_width: LogicalPixels,
+    /// The width of the button "(a)+" beside a box of the window Find and Replace.
+    pub find_expressions_button_width: LogicalPixels,
     /// The buttons, which are as wide as each other.
     pub find_button_width: LogicalPixels,
     /// The height of the buttons.
