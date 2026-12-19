@@ -220,11 +220,14 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
     would be left, everything here moves to the left as far as needed, and does not go back while something runs.
   - Changing the window's width sets the place anew; it goes with the right edge of the window.
   - When it appears or goes, text and items at the right stay where they are. Only a long text is cut off earlier.
-  - If a second thing runs at the same time, it stands at the left of the first, so the first does not move.
+  - If a second thing runs at the same time, it stands at the left of the first, so the first does not move. When the
+    first ends, the second stays where it is.
+  - These gaps, and that of MAINWIN-046, are between the items' boxes, which include the room around their contents.
 - **MAINWIN-048** — **Narrow windows** (decision). First the text is cut off, down to 160 px, enough for the beginning
   of a build's text with its numbers and time. Then whole items leave, the least important first, whatever part they
   stand in: what informs all the time, then the progress of what runs, then what stops it. Only when nothing more can
-  leave, the text gets less than 160 px.
+  leave, the text gets less than 160 px. The 160 px are kept free for a short text too, since otherwise the text would
+  decide which items leave (MAINWIN-046).
 - **MAINWIN-049** (Windows stage 1, others stage 2) — **Progress on the taskbar button.** What stands in the place of
   MAINWIN-047 with a progress bar can show the same progress on the main window's button in the taskbar (operator,
   2026-12-19, for the build), so that it is seen while the user works in another program. There is one way to do this
