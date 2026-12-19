@@ -75,14 +75,18 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   while text goes on arriving below (public documentation). That covers scrolling up, clicking into the text, selecting
   and moving the caret (inferred). Lines that arrive then never move what is on screen (decision).
 - **OUTPUT-022** (stage 1) — Ctrl+End goes to the end and follows again (public documentation). Scrolling down to the
-  last line does the same (inferred).
+  last line does the same (inferred). Reaching the last line with the arrow keys does not, and a click into an empty
+  output does not stop the following (decision, 2026-12-19).
 - **OUTPUT-023** (stage 1) — An output that is emptied for a new build follows again (inferred).
 
 ### Reading and copying
 
 - **OUTPUT-030** (stage 1) — The text can be selected and copied but not changed (inferred). It works with the mouse and
   keys of the editor for moving, scrolling, selecting and copying; typing, pasting and deleting do nothing. A blinking
-  caret shows the place while the window has the focus (observed).
+  caret shows the place while the window has the focus (observed). While the view follows the end, the caret counts as
+  being there. A third click selects the line. Dragging a selection out of the text scrolls by one row or column for each
+  movement of the mouse. Copied text has the line breaks of the operating system; more than 1 MiB is put together in the
+  background and is on the clipboard a moment later. Both scroll bars are always drawn (decisions, 2026-12-19).
 - **OUTPUT-031** (stage 1) — **Context menu** (decision): Copy "Ctrl+C", Select All "Ctrl+A", a separator, Find Message
   in Code, Go to Previous Message, Go to Next Message, a separator, Clear All, Word Wrap with a check mark. The product
   has Copy "Ctrl+C", a separator, Clear All, Delete "Del", Stop Search "Alt+F3, S", a separator, Go To Location, Go To
