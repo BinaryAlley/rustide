@@ -44,6 +44,8 @@ pub fn start_headless_mcp(
     app.spawn(async move |task_app| {
         answering.await;
         task_app.update(|quit_app| quit_app.quit());
+        // Nothing else keeps the services, such as the one for Git, whose states the agent reads until the end.
+        drop(workbench);
     })
     .detach();
     Ok(())

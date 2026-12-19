@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{self, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
 };
 
@@ -11,6 +12,8 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{listen_for_automation, start_automation};
 use rustide_cli::{CliArguments, serve_attached_mcp, start_headless_mcp};
+use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
+use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{StateRegistry, StatusMessage};
 use rustide_workspace::{
@@ -59,6 +62,43 @@ fn start_headless_mcp_when_input_ends_should_have_answered_and_quit() {
     assert_eq!(started, Ok(()));
     assert_eq!(response_ids(&output), [1, 2], "output: {output}");
     assert!(output.contains("state_solution-explorer_tree"), "output: {output}");
+}
+
+/// Covers GITBASE-080 for the whole session: nothing but the session keeps the workbench, and with it the Git service, whose state an agent reads.
+#[test]
+fn start_headless_mcp_when_the_session_goes_on_should_still_show_the_repository() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false };
+    let reader = FakeRepositoryReader::default();
+    let (watch, events, _) = FolderWatch::with_reporter();
+    let git_options = GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events);
+    let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
+    let (opened_sender, opened) = async_channel::bounded::<()>(1);
+    let _subscription = context.update(|app| {
+        app.observe_global::<StatusMessage>(move |observer_app| {
+            if StateRegistry::read(observer_app, "workspace.solution").is_some_and(|solution| !solution.is_null()) {
+                opened_sender.close();
+            }
+        })
+    });
+
+    // Act
+    let started = context.update(|app| start_headless_mcp(app, arguments, git_options, BufReader::new(input_reader), io::sink()));
+
+    // Assert
+    context.executor().allow_parking();
+    let _closed = context.foreground_executor().block_test(opened.recv());
+    context.run_until_parked();
+    let was_read = reader.next_read().is_some_and(|read| read.answer(RepositoryReading::NoRepository));
+    context.run_until_parked();
+    let repository = context.read(|app| StateRegistry::read(app, "git.repository")).unwrap_or_default();
+    drop(input_writer);
+    assert_eq!(started, Ok(()));
+    assert!(was_read, "the repository of the solution is read");
+    assert_eq!(repository.get("status"), Some(&json!("no-repository")), "state: {repository}");
 }
 
 #[test]
