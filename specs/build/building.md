@@ -99,7 +99,13 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   last good build. When in doubt the project is built, and MSBuild decides again what there is to do (public
   documentation). [up-to-date.md](up-to-date.md) has the details.
 - **BUILD-013** (stage 2) — **Rebuild** deletes what earlier builds produced for the project and builds it from scratch;
-  for the solution, for all its projects (public documentation).
+  for the solution, for all its projects (public documentation). It is Clean followed by Build: "clean" the solution
+  "and then build all project files and components"
+  (https://learn.microsoft.com/en-us/visualstudio/ide/building-and-cleaning-projects-and-solutions-in-visual-studio).
+  Whether the product cleans all projects first or each one right before building it is not documented. Rustide cleans
+  all that take part first and then builds them, so that a project cannot delete what another one has just written to
+  the same folder (decision, 2026-12-19). Whether the restore is needed is decided as for Build; the documentation says
+  nothing about it (decision, 2026-12-19).
 - **BUILD-014** (stage 2) — **Clean** deletes the intermediate and final output files that builds produced, and builds
   nothing (public documentation). It leaves other files in those folders alone (inferred).
 - **BUILD-015** (stage 2) — **One project.** Build and Rebuild of a project first build the projects it needs, where
