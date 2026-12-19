@@ -6,7 +6,9 @@ use std::{
     sync::Arc,
 };
 
-use crate::{NodeId, NodeKey, NodeKind, SolutionNode, project_tree_builder::normalize_path};
+use rustide_platform::normalize_lexically;
+
+use crate::{NodeId, NodeKey, NodeKind, SolutionNode};
 
 /// The normalized paths of files that belong together, shared by every tree built while they stay the same.
 pub(crate) type SharedFiles = Arc<HashSet<PathBuf>>;
@@ -78,11 +80,11 @@ impl SolutionTree {
     /// dependency. The answer comes from the projects' shared sets of files, so it does not walk the tree.
     pub fn contains_file(&self, node_id: NodeId, path: &Path) -> bool {
         let Some(node) = self.node(node_id) else { return false };
-        let file = normalize_path(path);
+        let file = normalize_lexically(path);
         match node.kind() {
             NodeKind::Solution => self.solution_files.contains(&file) || self.project_files.values().any(|files| files.contains(&file)),
             NodeKind::Project(_) | NodeKind::FailedProject | NodeKind::File(_) => {
-                node.path().is_some_and(|own| normalize_path(own) == file) || self.project_files.get(&node_id).is_some_and(|files| files.contains(&file))
+                node.path().is_some_and(|own| normalize_lexically(own) == file) || self.project_files.get(&node_id).is_some_and(|files| files.contains(&file))
             }
             NodeKind::SolutionFolder
             | NodeKind::Dependencies
@@ -99,7 +101,7 @@ impl SolutionTree {
     /// belongs to several projects counts for the first of them. The answer takes a look at every project's shared set of files at most, so it does not walk
     /// the tree.
     pub fn project_position(&self, path: &Path) -> Option<usize> {
-        let file = normalize_path(path);
+        let file = normalize_lexically(path);
         self.projects_by_name
             .iter()
             .position(|project| project.path == file)
@@ -108,7 +110,7 @@ impl SolutionTree {
 
     /// Records that the node `node_id` is the project `name`, whose file is at `path`.
     pub(crate) fn add_named_project(&mut self, node_id: NodeId, name: &str, path: &Path) {
-        let project = NamedProject { lower_case_name: name.to_lowercase(), path: normalize_path(path), node_id };
+        let project = NamedProject { lower_case_name: name.to_lowercase(), path: normalize_lexically(path), node_id };
         let index = self.projects_by_name.partition_point(|other| *other <= project);
         self.projects_by_name.insert(index, project);
     }

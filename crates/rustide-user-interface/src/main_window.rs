@@ -9,12 +9,12 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
-    DockArea, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, ModalDialog, NAVIGATE_BACKWARD, NAVIGATE_FORWARD,
-    NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, RunCommandAction, SolutionService, StatusMessage,
-    ToolbarItem, UNDO_LIST, UndoDirection, dot_grip, icon, menu_group::menus_with_groups, modal_dialog::modal_blocker, new_project_commands::NewProjectList,
-    question_dialog::QuestionDialog, save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse,
-    to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator,
-    undo_list_popup::UndoListPopup, undo_service::UndoService,
+    DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
+    NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
+    ToolbarItem, UNDO_LIST, UndoDirection, dot_grip, focus_holder::FocusHolder, icon, key_bindings::run_shortcut, menu_group::menus_with_groups,
+    modal_dialog::modal_blocker, new_project_commands::NewProjectList, question_dialog::QuestionDialog, save_service::SaveService, shell_commands::EXIT,
+    status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups,
+    toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup, undo_service::UndoService,
 };
 
 /// The window title when no solution is open.
@@ -29,7 +29,7 @@ const SEARCH_GAP: f32 = 15.0;
 /// The space between the Search button and the solution name badge.
 const BADGE_GAP: f32 = 22.0;
 
-/// Runs `command` without arguments, as a click or a key does.
+/// Runs `command` without arguments, as a click does.
 fn run_command(command: CommandId, app: &mut App) {
     let outcome = CommandDispatcher::run(command, &CommandArguments::default(), app);
     tracing::debug!(%command, ?outcome, "command run from the main window");
@@ -55,8 +55,12 @@ pub struct MainWindow {
     undo_list: ToolbarList<UndoListPopup>,
     /// The list under Redo (UNDOREDO-020).
     redo_list: ToolbarList<UndoListPopup>,
-    /// The main window's own focus, for when no tool window holds it.
+    /// The open documents, of which the active one gets the focus when its place is gone.
+    documents: Entity<DocumentWell>,
+    /// The main window's own focus, for when neither a document nor a tool window holds it.
     focus_handle: FocusHandle,
+    /// What held the focus last.
+    focus_holder: FocusHolder,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -75,7 +79,8 @@ impl MainWindow {
     ) -> Self {
         let menus = menus_with_groups(context);
         let menu_strip = context.new(|_| MenuStrip::new(menus));
-        let dock_area = context.new(|area_context| DockArea::new(docking, documents, window, area_context));
+        let focus_subscriptions = Self::watch_focus(&docking, window, context);
+        let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
         window
             .on_window_should_close(context, |_, close_app| CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app) == CommandOutcome::Completed);
         let focus_handle = context.focus_handle();
@@ -98,6 +103,7 @@ impl MainWindow {
                 TextFieldInUse::follow_focus(window, context);
             }),
         ];
+        subscriptions.extend(focus_subscriptions);
         subscriptions.extend(Self::watch_questions(context));
         if let Some(navigation) = NavigationService::global(context) {
             subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
@@ -125,9 +131,45 @@ impl MainWindow {
             new_project_list: ToolbarList::default(),
             undo_list: ToolbarList::default(),
             redo_list: ToolbarList::default(),
+            documents,
             focus_handle,
+            focus_holder: FocusHolder::default(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Moves the focus on when its place is gone (DOCK-044): what held it is no longer in this window, or the floating window closed that had the keyboard. In
+    /// that case the user goes on in the main window, where a tool window that docked again keeps the focus it was given.
+    fn watch_focus(docking: &Entity<DockingService>, window: &mut Window, context: &mut Context<'_, Self>) -> [Subscription; 2] {
+        [
+            context.on_focus_lost(window, |this, window, context| {
+                if !this.focus_holder.is_gone(window, context) {
+                    return;
+                }
+                let left = window.focused(context);
+                // The window is being drawn now, and a focus that moves meanwhile is not drawn until something else is.
+                context.defer_in(window, move |main_window, drawn_window, main_context| {
+                    if drawn_window.focused(main_context) == left {
+                        main_window.focus_where_work_goes_on(drawn_window, main_context);
+                    }
+                });
+            }),
+            context.subscribe_in(docking, window, |this, _, event: &DockingEvent, window, context| match event {
+                DockingEvent::WorkGoesOnInMainWindow => {
+                    window.activate_window();
+                    if ToolWindowInUse::current(context).is_none() {
+                        this.focus_where_work_goes_on(window, context);
+                    }
+                }
+                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) => {}
+            }),
+        ]
+    }
+
+    /// Gives the focus to the active document, or to this window when no document is open.
+    fn focus_where_work_goes_on(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let handle = self.documents.read(context).active().map_or_else(|| self.focus_handle.clone(), |entry| entry.focus_handle().clone());
+        window.focus(&handle, context);
     }
 
     /// Opens the history list's popup under Navigate Backward when `navigation` says the list is open, and closes it when
@@ -275,6 +317,7 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.focus_holder.record(window, context);
         let theme = ActiveTheme::of(context);
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -283,7 +326,7 @@ impl Render for MainWindow {
         div()
             .id("main-window")
             .track_focus(&self.focus_handle)
-            .on_action(|action: &RunCommandAction, _, action_app| run_command(action.command, action_app))
+            .on_action(run_shortcut)
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), |_, _, mouse_app| run_command(NAVIGATE_BACKWARD, mouse_app))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), |_, _, mouse_app| run_command(NAVIGATE_FORWARD, mouse_app))
             .flex()

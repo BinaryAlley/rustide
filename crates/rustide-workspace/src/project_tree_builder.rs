@@ -6,6 +6,7 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
+use rustide_platform::normalize_lexically;
 
 use crate::{DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree, file_nesting::nest_files, solution_file::file_stem_text};
 
@@ -143,7 +144,7 @@ impl FolderContents {
     /// Places `item` where it shows in the project: at its `Link` path, or at its path relative to `project_folder`, or
     /// at the top by its file name when it lies outside the project folder.
     fn add_item(&mut self, project_folder: &Path, item: &ProjectItem) {
-        let path = normalize_path(Path::new(&item.path));
+        let path = normalize_lexically(Path::new(&item.path));
         let shown_path = item.link.as_ref().map_or_else(
             || path.strip_prefix(project_folder).map_or_else(|_| PathBuf::from(path.file_name().unwrap_or_default()), Path::to_path_buf),
             PathBuf::from,
@@ -175,22 +176,6 @@ impl FolderContents {
     fn take_folder(&mut self, name: &str) -> Option<(String, PathBuf, Self)> {
         self.folders.remove(&name.trim_matches(['\\', '/']).to_lowercase())
     }
-}
-
-/// Returns `path` with `.` segments removed and each `..` segment applied to the segment before it, without touching
-/// the disk, so that two ways to write the path of a file compare equal.
-pub(crate) fn normalize_path(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::CurDir => {}
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component),
-        }
-    }
-    normalized
 }
 
 #[cfg(test)]

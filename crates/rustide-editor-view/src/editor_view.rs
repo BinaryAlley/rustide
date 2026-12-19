@@ -64,6 +64,8 @@ pub struct EditorView {
     pub(crate) scroll_top: f32,
     /// How many columns the view is scrolled right.
     pub(crate) scroll_left: f32,
+    /// Whether the caret was sent to a place before the text was drawn for the first time, which shows the place as soon as it is. Scrolling ends it.
+    pub(crate) is_place_waiting: bool,
     /// Where the text area was drawn last, for hit testing; set while painting.
     pub(crate) text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The geometry of the last frame.
@@ -215,6 +217,7 @@ impl EditorView {
                 focus_handle: context.focus_handle(),
                 scroll_top: 0.0,
                 scroll_left: 0.0,
+                is_place_waiting: false,
                 text_bounds: Rc::new(Cell::new(None)),
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
@@ -699,6 +702,20 @@ impl EditorView {
         let last_row = self.model().map_or(0, |current| current.outlining().display_map().row_count().saturating_sub(1));
         self.scroll_top = top.clamp(0.0, to_float(last_row));
         self.scroll_left = left.max(0.0);
+        self.is_place_waiting = false;
+    }
+
+    /// Scrolls so that the place the caret was sent to is inside the view, at once or, when the text was never drawn, as soon as it is.
+    pub(crate) fn reveal_place(&mut self) {
+        self.reveal_caret();
+        self.is_place_waiting = self.geometry.is_none() || self.text_bounds.get().is_none();
+    }
+
+    /// Scrolls to the place that waits for the text to be drawn, if there is one.
+    pub(crate) fn reveal_waiting_place(&mut self) {
+        if self.is_place_waiting {
+            self.reveal_caret();
+        }
     }
 
     /// Scrolls so that the caret is inside the view.

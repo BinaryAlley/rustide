@@ -265,7 +265,12 @@ fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, s
             let before = recorded.replace(Some(area));
             if before.is_none_or(|known| known.size.width != area.size.width) {
                 // What is drawn follows the width, such as the place of the horizontal scroll bar, but this frame was made for the width before.
-                prepaint_window.defer(app, move |_, deferred_app| view.update(deferred_app, |_, view_context| view_context.notify()));
+                prepaint_window.defer(app, move |_, deferred_app| {
+                    view.update(deferred_app, |drawn, view_context| {
+                        drawn.reveal_waiting_place();
+                        view_context.notify();
+                    });
+                });
             }
             let margins = px(text_left).min(area.size.width);
             let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, area.size.height));

@@ -16,6 +16,8 @@ mod error_list_service;
 mod example_feature;
 mod fake_document_view;
 mod file_command_shell;
+mod floating_tool_window;
+mod focus_after_closing;
 mod language_host;
 mod list_scroll_bar;
 mod loading_document_view;

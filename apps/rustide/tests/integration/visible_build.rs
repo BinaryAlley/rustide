@@ -46,7 +46,7 @@ impl Render for StandInWindow {
 /// # Errors
 ///
 /// Returns why a stand-in could not be added.
-fn close_windows(shell: &EditShell) -> Result<(), CommandError> {
+pub(crate) fn close_windows(shell: &EditShell) -> Result<(), CommandError> {
     for (id, title, show) in WINDOWS {
         shell.context.update(|app| {
             if shell.workbench.docking.read(app).tool_window(id).is_some() {

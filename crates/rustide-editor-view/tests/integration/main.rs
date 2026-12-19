@@ -5,5 +5,6 @@ mod completion_list_view;
 mod editor_fixture;
 mod hostile_input;
 mod language_support;
+mod opening_at_places;
 mod text_editor;
 mod undo_redo;

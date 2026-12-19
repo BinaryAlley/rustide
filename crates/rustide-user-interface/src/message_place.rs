@@ -9,7 +9,7 @@ use rustide_workspace::SourcePosition;
 
 use crate::{
     DocumentEntry, DocumentWell, NavigationService,
-    document_commands::{activating, open_or_activate},
+    document_commands::{activating, open_or_activate, with_plain_path},
     error_list_commands::register_error_list_commands,
     output_commands::register_output_commands,
 };
@@ -42,13 +42,15 @@ pub(crate) fn register_message_commands(app: &mut App, documents: &Entity<Docume
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub(crate) fn open_at_place(documents: &Entity<DocumentWell>, path: &Path, position: Option<SourcePosition>, app: &mut App) -> Result<(), String> {
-    activating(app, |open_app| {
-        open_or_activate(documents, path.to_path_buf(), open_app)?;
-        open_app.set_global(PlaceToShow::default());
-        if let (Some(position), Some(entry)) = (position, documents.read(open_app).find(path).cloned()) {
-            show_place(documents, &entry, position, open_app);
-        }
-        Ok(())
+    with_plain_path(documents, path, app, move |well, plain, path_app| {
+        activating(path_app, |open_app| {
+            open_or_activate(well, plain.to_path_buf(), open_app)?;
+            open_app.set_global(PlaceToShow::default());
+            if let (Some(position), Some(entry)) = (position, well.read(open_app).find(plain).cloned()) {
+                show_place(well, &entry, position, open_app);
+            }
+            Ok(())
+        })
     })
 }
 

@@ -7,11 +7,11 @@ use std::{
 };
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
+use rustide_platform::normalize_lexically;
 
 use crate::{
     FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
-    project_tree_builder::{add_project_contents, normalize_path},
-    solution_tree::SharedFiles,
+    project_tree_builder::add_project_contents, solution_tree::SharedFiles,
 };
 
 /// An open solution and what is known so far about each of its projects.
@@ -50,7 +50,7 @@ impl SolutionSession {
         let project_states = solution.project_paths().into_iter().map(|path| (path.into(), ProjectState::Loading)).collect();
         let mut file_paths = vec![solution.path().to_path_buf()];
         SolutionEntry::collect_file_paths(solution.entries(), &mut file_paths);
-        let solution_files = file_paths.iter().map(|path| normalize_path(path)).collect::<HashSet<_>>().into();
+        let solution_files = file_paths.iter().map(|path| normalize_lexically(path)).collect::<HashSet<_>>().into();
         Self { solution: Arc::new(solution), project_states, solution_files, version: 1 }
     }
 

@@ -1,6 +1,6 @@
 //! Unit tests for [`BuildReporter`].
 
-use std::{path::PathBuf, sync::Arc};
+use std::{env, path::PathBuf, sync::Arc};
 
 use gpui::TestAppContext;
 use rustide_host_protocol::{
@@ -120,7 +120,7 @@ fn finish_project_when_its_code_was_not_compiled_should_remove_its_earlier_error
     let (mut reporter, _output) = reporter_in(&context).expect("the names are new");
     let (first, second) = (record(1), record(2));
     let mut warning = batch(&[Some(1)], 4);
-    warning.outputs.iter_mut().filter_map(|output| output.diagnostic.as_mut()).for_each(|diagnostic| diagnostic.severity = BuildSeverity::Warning);
+    warning.outputs.iter_mut().filter_map(|reported| reported.diagnostic.as_mut()).for_each(|diagnostic| diagnostic.severity = BuildSeverity::Warning);
     reporter.begin(&first);
     reporter.start_project(&first, &project());
     reporter.add_outputs(&first, batch(&[Some(1)], 3));
@@ -182,4 +182,29 @@ fn finish_when_no_project_was_finished_should_say_that_the_solution_was_built() 
 
     // Assert
     assert_eq!((while_running, has_reports()), (false, true));
+}
+
+/// The place follows the edits of the document at the same path, and documents are open by plain paths.
+#[test]
+fn add_outputs_when_the_file_is_written_with_parent_folders_should_name_its_plain_path() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (mut reporter, output) = reporter_in(&context).expect("the names are new");
+    let build = record(1);
+    reporter.begin(&build);
+    let folder = env::temp_dir().join("rustide-missing");
+    let mut named = batch(&[None], 3);
+    for diagnostic in named.outputs.iter_mut().filter_map(|reported| reported.diagnostic.as_mut()) {
+        diagnostic.file = Some(folder.join("..").join("a.cs").display().to_string());
+    }
+
+    // Act
+    reporter.add_outputs(&build, named);
+
+    // Assert
+    reporter.publish();
+    let expected = env::temp_dir().join("a.cs");
+    assert_eq!(entries(&context)[0]["file"], json!(expected.display().to_string()));
+    let place = output.snapshot().line(0).and_then(|line| line.message.and_then(|message| message.place.clone()));
+    assert_eq!(place.map(|known| known.path), Some(expected));
 }

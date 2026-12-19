@@ -120,6 +120,7 @@ impl DockArea {
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
                 DockingEvent::FocusRequested(id) => this.focus(id, window, context),
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
+                DockingEvent::WorkGoesOnInMainWindow => {}
             }),
         ];
         let mut focus_watch = ToolWindowFocusWatch::default();
@@ -171,7 +172,7 @@ impl DockArea {
     }
 
     /// Opens a window for every floating group that has none and an open window, and closes the windows of groups
-    /// that no longer float (DOCK-009, DOCK-031).
+    /// that no longer float (DOCK-009, DOCK-031). When one of those had the keyboard, the main window gets it (DOCK-044).
     fn sync_floating_windows(&mut self, context: &mut Context<'_, Self>) {
         let service = self.docking.read(context);
         let wanted: Vec<(GroupId, crate::FloatingBounds)> = service
@@ -184,6 +185,9 @@ impl DockArea {
         let stale: Vec<GroupId> = self.floating_windows.keys().copied().filter(|group| !wanted.iter().any(|(wanted_group, _)| wanted_group == group)).collect();
         for group in stale {
             if let Some(handle) = self.floating_windows.remove(&group) {
+                if context.active_window() == Some(handle) {
+                    self.docking.update(context, |_, docking_context| docking_context.emit(DockingEvent::WorkGoesOnInMainWindow));
+                }
                 let closed = handle.update(context, |_, window, _| window.remove_window());
                 if closed.is_err() {
                     tracing::debug!(group = group.0, "a floating window was already closed");

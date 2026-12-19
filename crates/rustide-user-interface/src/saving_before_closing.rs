@@ -74,11 +74,11 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
 /// Returns why nothing happened: a question is open, or no document has this path.
 pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
     QuestionService::check_none_open(app).map_err(|error| error.to_string())?;
-    if documents.read(app).find(path).is_none() {
+    let Some(document) = documents.read(app).find(path).map(|entry| entry.path().to_path_buf()) else {
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
-    }
+    };
     let origin = CommandDispatcher::origin(app);
-    Leaving { documents: documents.clone(), document: Some(path.to_path_buf()), origin }.leave_or_ask(app)
+    Leaving { documents: documents.clone(), document: Some(document), origin }.leave_or_ask(app)
 }
 
 /// Exits Rustide when no document has unsaved changes; otherwise asks first whether to save those that have. File > Exit and closing the main window both

@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
-use rustide_commands::{CommandId, shortcut_keystrokes};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Window};
+use rustide_commands::{CommandArguments, CommandId, shortcut_keystrokes};
 
 use crate::CommandDispatcher;
 
-/// The gpui action every key binding dispatches: run one command. The main window handles it.
+/// The gpui action every key binding dispatches: run one command. The main window and every floating window handle it.
 #[derive(Debug, Clone, PartialEq, Eq, Action)]
 #[action(namespace = rustide, no_json, no_register)]
 pub struct RunCommandAction {
@@ -37,6 +37,12 @@ pub fn install_key_bindings(app: &mut App) -> usize {
     let count = bindings.len();
     app.bind_keys(bindings);
     count
+}
+
+/// Runs the command of `action`, whose shortcut was pressed in a window.
+pub(crate) fn run_shortcut(action: &RunCommandAction, _: &mut Window, app: &mut App) {
+    let outcome = CommandDispatcher::run(action.command, &CommandArguments::default(), app);
+    tracing::debug!(command = %action.command, ?outcome, "shortcut pressed");
 }
 
 #[cfg(test)]

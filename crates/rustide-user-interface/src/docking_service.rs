@@ -83,6 +83,9 @@ pub enum DockingEvent {
     FocusRequested(ToolWindowId),
     /// Open the window position menu of this tool window (DOCK-004).
     PositionMenuRequested(ToolWindowId),
+    /// Bring the main window to the front and let the user go on working there: a floating window that had the keyboard closed, or lost what had its focus
+    /// (DOCK-044).
+    WorkGoesOnInMainWindow,
 }
 
 /// The registered tool windows and their [`DockLayout`]. Every change comes from a command, so agents can make

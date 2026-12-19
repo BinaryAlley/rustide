@@ -46,7 +46,7 @@ fn state_value(response: AutomationResponse) -> Option<serde_json::Value> {
 }
 
 /// Waits until the solution of `workbench` has loaded: its tree exists and nothing is loading.
-fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
+pub(crate) fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
     let (signal, done) = async_channel::bounded::<()>(1);
     let is_loaded = |service: &SolutionService| service.tree().is_some() && !service.is_loading();
     if context.read(|app| is_loaded(workbench.solution.read(app))) {
@@ -64,7 +64,7 @@ fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
 }
 
 /// Opens the solution at `path` as a person does with File > Open, which needs no permission (ADR 0006, point 2), and lets what it started settle.
-fn open_solution_as_a_person(context: &TestAppContext, path: &Path) -> CommandOutcome {
+pub(crate) fn open_solution_as_a_person(context: &TestAppContext, path: &Path) -> CommandOutcome {
     let arguments = CommandArguments::default().with("path", path.to_string_lossy());
     let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("file.open-project-solution"), &arguments, app));
     context.run_until_parked();
@@ -263,7 +263,7 @@ fn answer_request_when_the_solution_node_is_selected_should_show_which_build_row
 
 /// Runs the command `command` with the arguments `pairs` of names and values, as automation does, and lets what it
 /// started settle.
-fn run_command(context: &TestAppContext, command: &str, pairs: &[(&str, &str)]) -> AutomationResponse {
+pub(crate) fn run_command(context: &TestAppContext, command: &str, pairs: &[(&str, &str)]) -> AutomationResponse {
     let arguments = pairs.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
     let response = context.update(|app| answer_request(AutomationRequest::RunCommand { command: command.to_owned(), arguments }, app));
     context.run_until_parked();
@@ -271,13 +271,13 @@ fn run_command(context: &TestAppContext, command: &str, pairs: &[(&str, &str)]) 
 }
 
 /// Returns the value of the state `state`, as automation reads it, or `null` when it is not registered.
-fn read_state(context: &TestAppContext, state: &str) -> serde_json::Value {
+pub(crate) fn read_state(context: &TestAppContext, state: &str) -> serde_json::Value {
     state_value(context.update(|app| answer_request(AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None }, app)))
         .unwrap_or_default()
 }
 
 /// Returns the key of the Solution Explorer row whose text is `text` in the tree state `tree`.
-fn tree_row_key(tree: &serde_json::Value, text: &str) -> String {
+pub(crate) fn tree_row_key(tree: &serde_json::Value, text: &str) -> String {
     tree.get("rows")
         .and_then(serde_json::Value::as_array)
         .and_then(|rows| rows.iter().find(|row| row.get("text") == Some(&serde_json::json!(text))))

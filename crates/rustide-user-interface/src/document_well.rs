@@ -6,6 +6,7 @@ use std::{
 };
 
 use gpui::{Context, Entity, EventEmitter, Subscription};
+use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
@@ -74,6 +75,8 @@ enum OverflowHint {
 }
 
 /// The open documents in tab order, and which one is active.
+///
+/// A file is open once at most. Every path given to the well can be another spelling of the document's ([`is_same_path`]), and means that document.
 #[derive(Debug, Default)]
 pub struct DocumentWell {
     /// The documents in tab order.
@@ -135,17 +138,19 @@ impl DocumentWell {
     /// Adds `entry` as the last unpinned tab and activates it; when its file is already open, activates that tab.
     pub fn open(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
         let path = entry.path().to_path_buf();
-        if self.position(&path).is_none() {
-            let well = context.entity().downgrade();
-            let redraw: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |changed_app| {
-                if well.update(changed_app, |_, well_context| well_context.notify()).is_err() {
-                    tracing::debug!("a document changed after the well was closed");
-                }
-            });
-            let subscription = entry.observe(context, redraw);
-            let color = self.coloring.color_of(&path, context);
-            self.documents.push(OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
+        if let Ok(open) = self.own_path(&path) {
+            self.make_active(open, context);
+            return;
         }
+        let well = context.entity().downgrade();
+        let redraw: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |changed_app| {
+            if well.update(changed_app, |_, well_context| well_context.notify()).is_err() {
+                tracing::debug!("a document changed after the well was closed");
+            }
+        });
+        let subscription = entry.observe(context, redraw);
+        let color = self.coloring.color_of(&path, context);
+        self.documents.push(OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
         self.make_active(path, context);
     }
 
@@ -155,8 +160,8 @@ impl DocumentWell {
     ///
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn activate(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
-        self.require(path)?;
-        self.make_active(path.to_path_buf(), context);
+        let path = self.own_path(path)?;
+        self.make_active(path, context);
         Ok(())
     }
 
@@ -181,19 +186,20 @@ impl DocumentWell {
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn close(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let index = self.require(path)?;
+        let own_path = self.own_path(path)?;
         let closed = self.documents.remove(index);
         if closed.entry.is_dirty(context) {
-            context.emit(DocumentWellEvent::ChangesDiscarded(path.to_path_buf()));
+            context.emit(DocumentWellEvent::ChangesDiscarded(own_path.clone()));
         }
-        let was_active = self.recent.first().is_some_and(|active| active == path);
-        self.recent.retain(|recent| recent != path);
-        self.drawn.hidden.retain(|hidden| hidden != path);
+        let was_active = self.recent.first().is_some_and(|active| *active == own_path);
+        self.recent.retain(|recent| *recent != own_path);
+        self.drawn.hidden.retain(|hidden| *hidden != own_path);
         for row in &mut self.drawn.rows {
-            row.retain(|drawn| drawn != path);
+            row.retain(|drawn| *drawn != own_path);
         }
         self.drawn.rows.retain(|row| !row.is_empty());
         self.is_tab_list_open &= !self.documents.is_empty();
-        context.emit(DocumentWellEvent::Closed(path.to_path_buf()));
+        context.emit(DocumentWellEvent::Closed(own_path));
         if was_active && let Some(next) = self.recent.first().cloned() {
             Self::request_focus(next, context);
         }
@@ -295,10 +301,10 @@ impl DocumentWell {
     ///
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn choose_from_tab_list(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
-        self.require(path)?;
+        let path = self.own_path(path)?;
         self.is_tab_list_open = false;
-        self.bring_into_view(path, context);
-        self.make_active(path.to_path_buf(), context);
+        self.bring_into_view(&path, context);
+        self.make_active(path, context);
         Ok(())
     }
 
@@ -457,9 +463,19 @@ impl DocumentWell {
         self.documents.iter().take_while(|document| document.is_pinned).count()
     }
 
-    /// Returns the tab index of the document at `path`.
+    /// Returns the path by which the document at `path` is open, or an error.
+    fn own_path(&self, path: &Path) -> Result<PathBuf, DocumentError> {
+        let not_open = || DocumentError::NotOpen { path: path.display().to_string() };
+        self.find(path).map(|entry| entry.path().to_path_buf()).ok_or_else(not_open)
+    }
+
+    /// Returns the tab index of the document at `path`, in any spelling.
     fn position(&self, path: &Path) -> Option<usize> {
-        self.documents.iter().position(|document| document.entry.path() == path)
+        let mut own_paths = self.documents.iter().map(|document| document.entry.path());
+        own_paths.clone().position(|own| own == path).or_else(|| {
+            let plain = plain_path(path)?;
+            own_paths.position(|own| is_same_path(own, &plain))
+        })
     }
 
     /// Returns the tab index of the document at `path`, or an error.

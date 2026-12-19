@@ -7,7 +7,8 @@ use crate::SourcePosition;
 /// The place in a file that a message of the output names.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct FilePlace {
-    /// The file.
+    /// The file, its path written plainly ([`rustide_platform::plain_path_on_disk`]) as that of its document is, so that the place follows the edits made
+    /// there.
     pub path: PathBuf,
     /// The line, counted from 1.
     pub line: u32,

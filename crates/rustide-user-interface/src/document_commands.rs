@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, Entity, PathPromptOptions, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_platform::{plain_path, plain_path_on_disk};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, FileAccess, NavigationService, SolutionService, StateRegistry,
@@ -100,7 +101,7 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
     let open_documents = documents.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {
-            return open_path(&open_documents, PathBuf::from(path), handler_app);
+            return open_path(&open_documents, Path::new(path), handler_app);
         }
         prompt_and_open(&open_documents, handler_app);
         Ok(())
@@ -143,7 +144,7 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     let close_documents = documents.clone();
     let close: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = document_path(&close_documents, arguments, handler_app)?;
-        close_or_ask(&close_documents, &path, handler_app)
+        with_plain_path(&close_documents, &path, handler_app, close_or_ask)
     });
     CommandDispatcher::register(
         app,
@@ -152,9 +153,8 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     )?;
     let activate_documents = documents.clone();
     let activate: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let path = PathBuf::from(arguments.get("path").unwrap_or_default());
-        activating(handler_app, |activate_app| {
-            activate_documents.update(activate_app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string())
+        with_plain_path(&activate_documents, argument_path(arguments), handler_app, |well, path, path_app| {
+            activating(path_app, |activate_app| well.update(activate_app, |opened, context| opened.activate(path, context)).map_err(|error| error.to_string()))
         })
     });
     CommandDispatcher::register(app, Command::new(ACTIVATE_DOCUMENT, "Activate Document").with_parameters(DOCUMENT_PARAMETERS), Some(activate))?;
@@ -172,7 +172,9 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     let pin_documents = documents.clone();
     let pin: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = document_path(&pin_documents, arguments, handler_app)?;
-        pin_documents.update(handler_app, |well, context| well.toggle_pinned(&path, context)).map_err(|error| error.to_string())
+        with_plain_path(&pin_documents, &path, handler_app, |well, plain, pin_app| {
+            well.update(pin_app, |opened, context| opened.toggle_pinned(plain, context)).map_err(|error| error.to_string())
+        })
     });
     CommandDispatcher::register(app, Command::new(PIN_TAB, "Pin Tab").with_icon("pin").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(pin))?;
     register_tab_strip_commands(app, documents)?;
@@ -191,9 +193,10 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
 fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let move_documents = documents.clone();
     let move_tab: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let path = PathBuf::from(arguments.get("path").unwrap_or_default());
         let index = arguments.get("index").unwrap_or_default().parse::<usize>().map_err(|_| "index must be a whole number".to_owned())?;
-        move_documents.update(handler_app, |well, context| well.move_tab(&path, index, context)).map_err(|error| error.to_string())
+        with_plain_path(&move_documents, argument_path(arguments), handler_app, move |well, path, move_app| {
+            well.update(move_app, |opened, context| opened.move_tab(path, index, context)).map_err(|error| error.to_string())
+        })
     });
     CommandDispatcher::register(app, Command::new(MOVE_TAB, "Move Tab").with_parameters(MOVE_TAB_PARAMETERS), Some(move_tab))?;
     let list_documents = documents.clone();
@@ -208,9 +211,10 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
     CommandDispatcher::register(app, Command::new(CLOSE_TAB_LIST, "Close Tab List"), Some(close_list))?;
     let choose_documents = documents.clone();
     let choose: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let path = PathBuf::from(arguments.get("path").unwrap_or_default());
-        activating(handler_app, |choose_app| {
-            choose_documents.update(choose_app, |well, context| well.choose_from_tab_list(&path, context)).map_err(|error| error.to_string())
+        with_plain_path(&choose_documents, argument_path(arguments), handler_app, |well, path, path_app| {
+            activating(path_app, |choose_app| {
+                well.update(choose_app, |opened, context| opened.choose_from_tab_list(path, context)).map_err(|error| error.to_string())
+            })
         })
     });
     CommandDispatcher::register(app, Command::new(CHOOSE_FROM_TAB_LIST, "Choose from Tab List").with_parameters(DOCUMENT_PARAMETERS), Some(choose))?;
@@ -232,13 +236,54 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
 
 /// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, and
 /// records the jump to it (NAVHIST-020).
-fn open_path(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
-    activating(app, |open_app| open_or_activate(documents, path, open_app))
+fn open_path(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
+    with_plain_path(documents, path, app, |well, plain, path_app| activating(path_app, |open_app| open_or_activate(well, plain.to_path_buf(), open_app)))
+}
+
+/// Runs `action` with `documents` and with `path` written plainly, so that every way to write the path of a file means the same document, which is shown and
+/// saved under a path without `..`. A command that is given the path of a document comes here first.
+///
+/// Where only the disk can tell what `..` means ([`plain_path`]), `action` runs once a background thread has looked, on behalf of whoever asked for it. The
+/// status bar then says why it failed, as its outcome comes too late for the command's.
+///
+/// # Errors
+///
+/// Returns why `action` failed, if it ran at once.
+pub(crate) fn with_plain_path(
+    documents: &Entity<DocumentWell>,
+    path: &Path,
+    app: &mut App,
+    action: impl FnOnce(&Entity<DocumentWell>, &Path, &mut App) -> Result<(), String> + 'static,
+) -> Result<(), String> {
+    if let Some(plain) = plain_path(path) {
+        return action(documents, &plain, app);
+    }
+    let well = documents.clone();
+    ask_the_disk(path.to_path_buf(), app, move |plain, found_app| action(&well, plain, found_app));
+    Ok(())
+}
+
+/// Runs `action` with `path` written plainly, once a background thread has looked at the disk for it.
+fn ask_the_disk(path: PathBuf, app: &mut App, action: impl FnOnce(&Path, &mut App) -> Result<(), String> + 'static) {
+    let looking = app.background_executor().spawn(async move {
+        plain_path_on_disk(&path).ok_or_else(|| format!("{} leads nowhere: its links lead to each other, or cannot be read", path.display()))
+    });
+    let origin = CommandDispatcher::origin(app);
+    app.spawn(async move |task_app| {
+        let found = looking.await;
+        task_app.update(|action_app| {
+            let outcome = found.and_then(|plain| CommandDispatcher::run_for(action_app, origin, |origin_app| action(&plain, origin_app)));
+            if let Err(message) = outcome {
+                StatusMessage::set(action_app, message);
+            }
+        });
+    })
+    .detach();
 }
 
 /// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already. The caller
-/// records the jump ([`activating`]). Every way to open a file comes here, so this is where a file that is closed to an agent
-/// is refused to it (GITBASE-098, MCPOPTIONS-054). A file that the user has open can be read, so an agent may go to it.
+/// records the jump ([`activating`]) and writes the path plainly ([`with_plain_path`]). Every way to open a file comes here, so this is where a file that is
+/// closed to an agent is refused to it (GITBASE-098, MCPOPTIONS-054). A file that the user has open can be read, so an agent may go to it.
 pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
@@ -283,7 +328,7 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
         };
         if let Some(path) = path {
             task_app.update(|open_app| {
-                let opened = CommandDispatcher::run_for(open_app, origin, |origin_app| open_path(&chosen_documents, path, origin_app));
+                let opened = CommandDispatcher::run_for(open_app, origin, |origin_app| open_path(&chosen_documents, &path, origin_app));
                 if let Err(message) = opened {
                     StatusMessage::set(open_app, message);
                 }
@@ -338,6 +383,11 @@ pub(crate) fn save_failure_message(path: &Path, error: &str) -> String {
     format!("{} could not be saved: {error}", path.display())
 }
 
+/// Returns the path the `path` argument names, which is empty when it is left out.
+fn argument_path(arguments: &CommandArguments) -> &Path {
+    Path::new(arguments.get("path").unwrap_or_default())
+}
+
 /// Returns the path the `path` argument names, or the active document's when it is left out.
 fn document_path(documents: &Entity<DocumentWell>, arguments: &CommandArguments, app: &App) -> Result<PathBuf, String> {
     match arguments.get("path") {
@@ -345,3 +395,7 @@ fn document_path(documents: &Entity<DocumentWell>, arguments: &CommandArguments,
         None => documents.read(app).active().map(|entry| entry.path().to_path_buf()).ok_or_else(|| DocumentError::NoDocument.to_string()),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/document_commands.rs"]
+mod tests;

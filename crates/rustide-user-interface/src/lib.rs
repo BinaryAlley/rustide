@@ -44,6 +44,7 @@ mod error_list_source;
 mod exiting;
 mod file_access;
 mod floating_tool_window;
+mod focus_holder;
 mod group_place;
 mod icon;
 mod key_bindings;

@@ -12,6 +12,9 @@ const GIT_FOLDER_NAME: &str = ".git";
 /// How often a path is followed on from the place that a link names before nobody can say where it leads, as for links that lead to each other.
 const MOST_DETOURS: usize = 40;
 
+/// Whether the disks of this operating system usually find a file by its name in other upper and lower case.
+pub(crate) const DISKS_USUALLY_IGNORE_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
 /// Where a path leads, and whether that is Git's own data folder: an entry named `.git`, or something in one or behind one.
 ///
 /// [`PathDestination::of`] follows the path as the operating system would: each link leads on to its target, also when nothing is there yet, every entry that
@@ -181,7 +184,7 @@ const fn is_invisible(character: char) -> bool {
 }
 
 /// Returns what two parts of paths have in common when they mean the same.
-fn part_key(component: Component<'_>) -> String {
+pub(crate) fn part_key(component: Component<'_>) -> String {
     let text = match component {
         Component::Prefix(prefix) => match prefix.kind() {
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),
@@ -190,7 +193,7 @@ fn part_key(component: Component<'_>) -> String {
         },
         Component::RootDir | Component::CurDir | Component::ParentDir | Component::Normal(_) => component.as_os_str().to_string_lossy().into_owned(),
     };
-    if cfg!(any(windows, target_os = "macos")) { text.to_lowercase() } else { text }
+    if DISKS_USUALLY_IGNORE_CASE { text.to_lowercase() } else { text }
 }
 
 #[cfg(test)]

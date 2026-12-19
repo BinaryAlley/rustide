@@ -7,6 +7,7 @@ use rustide_host_protocol::{
     BuildDiagnostic, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, BuildStartedNotification, ProjectBuildFinishedNotification,
     ProjectBuildOutcome, ProjectNumber,
 };
+use rustide_platform::plain_path_on_disk;
 use rustide_user_interface::ErrorListSource;
 use rustide_workspace::{
     EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, OutputText, Severity, SourcePosition,
@@ -224,9 +225,10 @@ fn error_list_entry(diagnostic: BuildDiagnostic, project: Option<EntryProject>) 
     }
 }
 
-/// Returns the file that `diagnostic` names, if it names one.
+/// Returns the file that `diagnostic` names, if it names one, by the path its document has.
 fn file_of(diagnostic: &BuildDiagnostic) -> Option<PathBuf> {
-    diagnostic.file.as_ref().filter(|file| !file.is_empty()).map(PathBuf::from)
+    let path = diagnostic.file.as_ref().filter(|file| !file.is_empty()).map(PathBuf::from)?;
+    Some(plain_path_on_disk(&path).unwrap_or(path))
 }
 
 /// Returns the position in `line` and `column`, which are counted from 1. A tool that does not know one can say 0.

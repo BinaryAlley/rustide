@@ -44,7 +44,7 @@ impl EditorView {
         let offset = model.snapshot().offset_of(position);
         expand_regions_hiding(model, offset);
         model.set_selection(Selection::caret(offset));
-        self.reveal_caret();
+        self.reveal_place();
         self.follow_navigation(false, context);
         self.restart_caret_blink(context);
         context.notify();
