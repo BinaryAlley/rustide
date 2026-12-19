@@ -172,7 +172,7 @@ questions.
 - **DOCK-034** — While an auto-hidden window is slid into view, its pin docks it again, so that it stays visible
   (public documentation: the slid-out window can be pinned to stay fully visible). Until then its title bar shows the
   pin lying on its side (DOCK-002), and afterwards the upright one.
-- **DOCK-043** — **A window slid into view is alone in its pane**: it has its title bar and its content, and no tabs at
+- **DOCK-048** — **A window slid into view is alone in its pane**: it has its title bar and its content, and no tabs at
   the bottom, also when it was hidden together with the others of its tab group. Their names are on the edge of the main
   window already (DOCK-041), right beside it, and the user changes between them there (operator, 2026-12-19). When the
   group is docked again, its tabs are back, with the window that was in view selected.
