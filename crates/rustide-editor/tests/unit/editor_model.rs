@@ -1106,6 +1106,22 @@ fn expand_and_contract_selection_when_repeated_should_grow_through_units_and_bac
 }
 
 #[test]
+fn can_contract_selection_when_the_selection_was_expanded_should_be_true_until_it_is_back() {
+    // Arrange
+    let mut editor = outlined("fn a() {\n    let value = 1;\n}\n");
+    editor.set_selection(caret(18));
+    let before = editor.can_contract_selection();
+    editor.expand_selection();
+
+    // Act
+    let expanded = editor.can_contract_selection();
+
+    // Assert
+    editor.contract_selection();
+    assert_eq!((before, expanded, editor.can_contract_selection()), (false, true, false), "EDITOR-108");
+}
+
+#[test]
 fn expand_to_containing_block_when_inside_braces_should_select_the_block() {
     // Arrange
     let mut editor = outlined("fn a() {\n    b;\n}\n");

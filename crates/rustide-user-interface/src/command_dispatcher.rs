@@ -21,6 +21,9 @@ type AnyCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<Comman
 /// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
 pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
 
+/// Says whether menus list a command's rows right now, such as Hide Selection only while something is selected.
+pub type CommandVisibility = Rc<dyn Fn(&App) -> bool>;
+
 /// Says whether a command has something to do right now, and if it does not, why. It is asked when the command is run.
 pub type CommandRunCheck = Rc<dyn Fn(&App) -> Result<(), String>>;
 
@@ -51,6 +54,10 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 /// command, without a message, and the outcome has the check's reason. The check of a disabled command is asked too, so that the outcome can say why it is
 /// disabled, such as which operation is running (GITBASE-030).
 ///
+/// A command whose menu rows come and go, such as Start Automatic Outlining in the place of Stop Outlining (MENUBAR-031), gets a visibility with
+/// [`CommandDispatcher::set_visibility`]. The menu names both commands in their order, whoever brings the rows, and every menu leaves out the rows of the
+/// commands that are not visible when it opens.
+///
 /// And it is the one place that says what a command is called. A command whose label names what it applies to, such as
 /// Save Selected Items (FILECMD-025), gets a computed label with [`CommandDispatcher::set_label`]. Every menu row and
 /// tooltip that names the command asks [`CommandDispatcher::label`] when it is drawn.
@@ -64,6 +71,8 @@ pub struct CommandDispatcher {
     handlers: HashMap<CommandId, AnyCommandHandler>,
     /// The enablement of each command that can only run in some states.
     enablements: HashMap<CommandId, CommandEnablement>,
+    /// The visibility of each command whose menu rows come and go.
+    visibilities: HashMap<CommandId, CommandVisibility>,
     /// The check of each command that can be enabled and have nothing to do.
     run_checks: HashMap<CommandId, CommandRunCheck>,
     /// The label of each command whose label is computed when it is drawn.
@@ -78,6 +87,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("placeholder_count", &self.placeholders.len())
             .field("handler_count", &self.handlers.len())
             .field("enablement_count", &self.enablements.len())
+            .field("visibility_count", &self.visibilities.len())
             .field("run_check_count", &self.run_checks.len())
             .field("label_count", &self.labels.len())
             .finish()
@@ -166,6 +176,25 @@ impl CommandDispatcher {
     pub fn is_enabled(app: &App, id: CommandId) -> bool {
         let enablement = app.try_global::<Self>().and_then(|dispatcher| dispatcher.enablements.get(&id).map(Rc::clone));
         enablement.is_none_or(|enablement| enablement(app))
+    }
+
+    /// Makes menus list the command `id` only while `visibility` says so; it replaces an earlier visibility of the same command. The command may be registered
+    /// later, or never.
+    ///
+    /// It is asked when a menu that names the command opens and when automation reads such a menu, never while menus are only drawn, so an open menu keeps its
+    /// rows. It answers from what is in memory, and not from the view that opens the menu, which cannot be read at that moment.
+    ///
+    /// A separator that is left with no rows on one of its sides goes too, and a submenu left with no rows is drawn as an empty one. The title of a menu of
+    /// the menu strip is marked by all the rows the menu can have (NOTDONE-002). Only menu rows follow the visibility: the command's shortcuts and runs from
+    /// elsewhere go by its enablement.
+    pub fn set_visibility(app: &mut App, id: CommandId, visibility: CommandVisibility) {
+        app.default_global::<Self>().visibilities.insert(id, visibility);
+    }
+
+    /// Returns whether menus list the command `id` right now: it has no visibility, or its visibility says so.
+    pub fn is_visible(app: &App, id: CommandId) -> bool {
+        let visibility = app.try_global::<Self>().and_then(|dispatcher| dispatcher.visibilities.get(&id).map(Rc::clone));
+        visibility.is_none_or(|visibility| visibility(app))
     }
 
     /// Makes the command `id` do nothing, silently, whenever `check` says that it has nothing to do; it replaces an earlier check of the same command. Unlike

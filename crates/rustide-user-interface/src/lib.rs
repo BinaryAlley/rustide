@@ -105,7 +105,7 @@ pub use agent_permissions::{DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OP
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
-pub use command_dispatcher::{CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, StartingCommandHandler};
+pub use command_dispatcher::{CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, StartingCommandHandler};
 pub use dock_area::DockArea;
 pub use dock_guides::{DockCross, DockGuide, cross_guides, drop_preview, edge_guides, guide_at};
 pub use dock_layout::DockLayout;

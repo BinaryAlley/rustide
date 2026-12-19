@@ -23,6 +23,9 @@ fn shortcut_keystrokes_when_text_is_a_shortcut_should_return_its_keystrokes() {
         ("Shift+Esc", "shift-escape"),
         ("Ctrl+Shift+Page Down", "ctrl-shift-pagedown"),
         ("Page Up", "pageup"),
+        ("Alt+PgUp", "alt-pageup"),
+        ("Alt+PgDn", "alt-pagedown"),
+        ("Ctrl+Shift+Bkspce", "ctrl-shift-backspace"),
         ("Ctrl+Ins", "ctrl-insert"),
         ("Ctrl+M, Ctrl+M", "ctrl-m ctrl-m"),
     ];

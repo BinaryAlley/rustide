@@ -5,6 +5,7 @@ use std::{path::Path, rc::Rc};
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_editor::EditorModel;
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, active_document, open_document};
 
 use crate::{EditorView, focused_commands::FocusedAction};
@@ -378,6 +379,22 @@ const COLLAPSE_TO_DEFINITIONS: CommandId = CommandId::new("edit.collapse-to-defi
 /// What also runs Duplicate, whose menu row shows the other shortcut (MENUBAR-029).
 const DUPLICATE_MORE_SHORTCUTS: &[&str] = &["Ctrl+D"];
 
+/// Says whether a command applies to the text of the active document, or to `None` when there is none.
+type TextCondition = fn(Option<&EditorModel>) -> bool;
+
+/// The commands that need more than a text document, and when they are enabled (MENUBAR-031).
+const ENABLED_WHEN: [(&str, TextCondition); 2] = [
+    ("edit.skip-next-matching-caret", |model| model.is_some_and(|text| !text.selections().is_single())),
+    ("edit.contract-selection", |model| model.is_some_and(EditorModel::can_contract_selection)),
+];
+
+/// The commands whose menu rows come and go, and when they are visible (MENUBAR-031). Hide Selection is the shell's until it is implemented.
+const VISIBLE_WHEN: [(&str, TextCondition); 3] = [
+    ("edit.hide-selection", |model| model.is_some_and(|text| text.selections().all().any(|selection| !selection.is_empty()))),
+    ("edit.stop-outlining", |model| model.is_none_or(|text| text.settings().should_show_outlining)),
+    ("edit.start-automatic-outlining", |model| model.is_some_and(|text| !text.settings().should_show_outlining)),
+];
+
 /// Returns every editor command.
 pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
     let mut commands: Vec<(Command, Option<EditorAction>)> = EDITOR_COMMANDS
@@ -414,7 +431,7 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
     commands
 }
 
-/// Registers every editor command with its handler, and when it is enabled (MENUBAR-030).
+/// Registers every editor command with its handler, when it is enabled (MENUBAR-030) and when menus list it.
 ///
 /// # Errors
 ///
@@ -430,7 +447,19 @@ pub(crate) fn register_editor_commands(app: &mut App) -> Result<(), CommandError
         }
         CommandDispatcher::register(app, command, action.map(handler_for))?;
     }
+    for (id, condition) in ENABLED_WHEN {
+        CommandDispatcher::set_enablement(app, CommandId::new(id), Rc::new(move |enabled_app| holds_for_active_text(condition, enabled_app)));
+    }
+    for (id, condition) in VISIBLE_WHEN {
+        CommandDispatcher::set_visibility(app, CommandId::new(id), Rc::new(move |visible_app| holds_for_active_text(condition, visible_app)));
+    }
     Ok(())
+}
+
+/// Returns what `condition` says about the text of the active document.
+fn holds_for_active_text(condition: TextCondition, app: &App) -> bool {
+    let editor = target_editor(None, app).ok();
+    condition(editor.as_ref().and_then(|view| view.read(app).model()))
 }
 
 /// Returns the handler that runs `action` on the target editor, or on the text field in use when no document is named.

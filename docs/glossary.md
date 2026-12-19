@@ -123,6 +123,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   lines or more at once.
 - **Enablement**: whether a registered command can run right now (`CommandEnablement`); a disabled command draws
   disabled and does nothing when its shortcut is pressed.
+- **Visibility**: whether menus list a command's rows right now (`CommandVisibility`), such as Start Automatic Outlining
+  in the place of Stop Outlining while outlining is off. A menu asks when it opens.
 - **Run check**: whether an enabled command has something to do right now (`CommandRunCheck`); one that has not draws as
   usual, does nothing and shows no message, and only its outcome says why, such as Home in the Solution Explorer while
   the whole solution is shown.

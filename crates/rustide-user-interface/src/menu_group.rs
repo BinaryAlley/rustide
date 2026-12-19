@@ -6,7 +6,7 @@ use gpui::App;
 use rustide_commands::MenuItem;
 
 use crate::{
-    GroupPlace, RegistrationError, TopLevelMenu,
+    CommandDispatcher, GroupPlace, RegistrationError, TopLevelMenu,
     contributed_groups::{ContributedGroup, ContributedGroups, merge_groups},
     main_menus,
 };
@@ -14,7 +14,8 @@ use crate::{
 /// Rows that a feature adds to a menu of the menu strip or to one of its submenus, with a separator before and after them where other groups stand.
 ///
 /// A row asks the command registry for its command's label, shortcut and state each time it is drawn or read, so a row may name a command that is registered
-/// later, or never: it is then drawn as not implemented.
+/// later, or never: it is then drawn as not implemented. A row that is there only in some states names a command with a visibility
+/// ([`CommandDispatcher::set_visibility`]), which is asked each time the menu opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuGroup {
     /// The group's identifier, unique among menu groups, such as `git.commit`.
@@ -73,6 +74,21 @@ fn rows_with_groups(own: Vec<MenuItem>, path: &[&'static str], groups: &[MenuGro
         }
     }
     rows
+}
+
+/// Returns the rows of `items` that a menu lists right now, at any depth: those whose commands are visible ([`CommandDispatcher::set_visibility`]), without
+/// the separators that the others leave behind.
+pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
+    let all_count = items.len();
+    let rows: Vec<MenuItem> = items
+        .into_iter()
+        .filter_map(|item| match item {
+            MenuItem::Command(id) | MenuItem::DisabledCommand(id) => CommandDispatcher::is_visible(app, id).then_some(item),
+            MenuItem::Submenu { label, items: submenu_items } => Some(MenuItem::Submenu { label, items: visible_rows(submenu_items, app) }),
+            MenuItem::Separator => Some(item),
+        })
+        .collect();
+    if rows.len() == all_count { rows } else { merge_groups(rows, [], |item| *item == MenuItem::Separator).join(&MenuItem::Separator) }
 }
 
 #[cfg(test)]

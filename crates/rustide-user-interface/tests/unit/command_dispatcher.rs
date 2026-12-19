@@ -348,6 +348,26 @@ fn is_enabled_when_the_command_has_no_enablement_or_one_that_says_so_should_foll
     assert!(after);
 }
 
+#[test]
+fn is_visible_when_the_command_has_no_visibility_or_one_that_says_so_should_follow_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let plain = CommandId::new("test.plain");
+    let switched = CommandId::new("test.switched");
+    let is_on = Rc::new(Cell::new(false));
+    let visibility_on = Rc::clone(&is_on);
+    let without_any = context.read(|app| CommandDispatcher::is_visible(app, switched));
+    context.update(|app| CommandDispatcher::set_visibility(app, switched, Rc::new(move |_| visibility_on.get())));
+
+    // Act
+    let before = context.read(|app| (CommandDispatcher::is_visible(app, plain), CommandDispatcher::is_visible(app, switched)));
+    is_on.set(true);
+    let after = context.read(|app| CommandDispatcher::is_visible(app, switched));
+
+    // Assert
+    assert_eq!((without_any, before, after), (true, (true, false), true));
+}
+
 /// Covers NAVHIST-033: a disabled command does nothing and shows no message; only its outcome says it did not run.
 #[test]
 fn run_when_the_command_is_disabled_should_fail_without_calling_its_handler_or_showing_a_message() {

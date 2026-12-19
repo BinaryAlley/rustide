@@ -13,6 +13,7 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, icon,
+    menu_group::visible_rows,
     popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color,
@@ -128,10 +129,11 @@ enum RowAction {
 }
 
 impl MenuPopup {
-    /// Creates a menu of `items` whose top left corner is at `origin` in `window`, and gives it the focus.
+    /// Creates a menu of those of `items` whose commands are visible now ([`CommandDispatcher::set_visibility`]), whose top left corner is at `origin` in
+    /// `window`, and gives it the focus.
     pub fn new(items: Vec<MenuItem>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let focus = PopupFocus::take(window, context);
-        Self { content: MenuContent::Items(items), origin, open_path: Vec::new(), focus, scroll: UniformListScrollHandle::new() }
+        Self { content: MenuContent::Items(visible_rows(items, context)), origin, open_path: Vec::new(), focus, scroll: UniformListScrollHandle::new() }
     }
 
     /// Creates a list of `choices` whose top left corner is at `origin` in `window`, scrolled so that its first checked

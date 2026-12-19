@@ -1,6 +1,8 @@
 //! Integration tests for the Edit menu: its rows, when they are enabled and what they act on (MENUBAR-028 to MENUBAR-032).
 
-use rustide_commands::{CommandId, CommandOutcome};
+use std::collections::BTreeSet;
+
+use rustide_commands::{Command, CommandId, CommandOutcome, shortcut_keystrokes};
 use rustide_user_interface::CommandDispatcher;
 use serde_json::{Value, json};
 
@@ -11,8 +13,8 @@ use crate::edit_shell::{EditShell, Place};
 enum Row {
     /// A row that runs the command with this identifier: its label, shortcut and icon.
     Runs(&'static str, &'static str, Option<&'static str>, Option<&'static str>),
-    /// A red row whose command does nothing yet: its label, shortcut and icon.
-    Red(&'static str, Option<&'static str>, Option<&'static str>),
+    /// A red row that runs the command with this identifier, which does nothing yet: its label, shortcut and icon.
+    Red(&'static str, &'static str, Option<&'static str>, Option<&'static str>),
     /// A submenu: its label, and whether something in it works.
     Submenu(&'static str, bool),
     /// A separator line.
@@ -23,23 +25,23 @@ enum Row {
 const EDIT_ROWS: [Row; 29] = [
     Row::Submenu("Go To", false),
     Row::Submenu("Find and Replace", false),
-    Row::Red("Go To Base", Some("Alt+Home"), None),
+    Row::Red("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
     Row::Line,
     Row::Runs("edit.undo", "Undo", Some("Ctrl+Z"), Some("undo")),
     Row::Runs("edit.redo", "Redo", Some("Ctrl+Y"), Some("redo")),
-    Row::Red("Undo Last Global Action", None, Some("undo")),
-    Row::Red("Redo Last Global Action", None, Some("redo")),
+    Row::Red("edit.undo-last-global-action", "Undo Last Global Action", None, Some("undo")),
+    Row::Red("edit.redo-last-global-action", "Redo Last Global Action", None, Some("redo")),
     Row::Line,
     Row::Runs("edit.cut", "Cut", Some("Ctrl+X"), Some("cut")),
     Row::Runs("edit.copy", "Copy", Some("Ctrl+C"), Some("copy")),
     Row::Runs("edit.paste", "Paste", Some("Ctrl+V"), Some("paste")),
-    Row::Red("Show Clipboard History", Some("Ctrl+Shift+V"), Some("paste")),
+    Row::Red("edit.show-clipboard-history", "Show Clipboard History", Some("Ctrl+Shift+V"), Some("paste")),
     Row::Runs("edit.duplicate", "Duplicate", Some("Ctrl+E, V"), Some("copy")),
     Row::Runs("edit.delete", "Delete", Some("Del"), Some("remove")),
     Row::Line,
     Row::Runs("edit.select-all", "Select All", Some("Ctrl+A"), Some("select-all")),
     Row::Line,
-    Row::Red("Insert File As Text...", None, None),
+    Row::Red("edit.insert-file-as-text", "Insert File As Text...", None, None),
     Row::Submenu("Advanced", true),
     Row::Submenu("Bookmarks", false),
     Row::Submenu("Outlining", true),
@@ -48,66 +50,153 @@ const EDIT_ROWS: [Row; 29] = [
     Row::Submenu("Refactor", false),
     Row::Submenu("Repeated Edit Suggestions", false),
     Row::Line,
-    Row::Red("Next Method", None, None),
-    Row::Red("Previous Method", None, None),
+    Row::Red("edit.next-method", "Next Method", None, None),
+    Row::Red("edit.previous-method", "Previous Method", None, None),
 ];
 
-/// A submenu: its label, and the label of each of its rows with the row's command when it works.
-type Submenu = (&'static str, &'static [(&'static str, Option<&'static str>)]);
-
-/// The rows of the submenus that have some (MENUBAR-031): each row's label, and its command when it works.
-const SUBMENU_ROWS: [Submenu; 4] = [
+/// The rows of the submenus (MENUBAR-031), except Repeated Edit Suggestions, which has none. Their icons are not specified and not compared.
+///
+/// A red row shows the product's shortcut, unless Rustide uses those keys for something else, since a shortcut a menu shows also runs its row: Ctrl+Shift+T
+/// (Go To File) is Word Transpose (EDITOR-111), and Ctrl+Alt+Left and Right Arrow (the subword rows) stay free (EDITOR-115).
+const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
+    (
+        "Go To",
+        &[
+            Row::Red("edit.go-to-line", "Go To Line...", Some("Ctrl+G"), None),
+            Row::Red("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
+            Row::Red("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
+            Row::Red("edit.go-to-file", "Go To File...", None, None),
+            Row::Red("edit.go-to-recent-file", "Go To Recent File...", Some("Ctrl+1, Ctrl+R"), None),
+            Row::Red("edit.go-to-type", "Go To Type...", Some("Ctrl+1, Ctrl+T"), None),
+            Row::Red("edit.go-to-member", "Go To Member...", Some("Alt+\\"), None),
+            Row::Red("edit.go-to-symbol", "Go To Symbol...", Some("Ctrl+1, Ctrl+S"), None),
+            Row::Line,
+            Row::Red("edit.go-to-next-issue-in-file", "Go To Next Issue in File", Some("Alt+PgDn"), None),
+            Row::Red("edit.go-to-previous-issue-in-file", "Go To Previous Issue in File", Some("Alt+PgUp"), None),
+            Row::Red("edit.go-to-last-edit-location", "Go To Last Edit Location", Some("Ctrl+Shift+Bkspce"), None),
+        ],
+    ),
+    (
+        "Find and Replace",
+        &[
+            Row::Red("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
+            Row::Red("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
+            Row::Red("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
+            Row::Red("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
+        ],
+    ),
     (
         "Advanced",
         &[
-            ("Format Document", None),
-            ("Format Selection", None),
-            ("Tabify Selected Lines", None),
-            ("Untabify Selected Lines", None),
-            ("Make Uppercase", Some("edit.make-uppercase")),
-            ("Make Lowercase", Some("edit.make-lowercase")),
-            ("Move Selected Lines Up", Some("edit.move-selected-lines-up")),
-            ("Move Selected Lines Down", Some("edit.move-selected-lines-down")),
-            ("Delete Horizontal White Space", Some("edit.delete-horizontal-white-space")),
-            ("View White Space", None),
-            ("Word Wrap", None),
-            ("Comment Selection", Some("edit.comment-selection")),
-            ("Uncomment Selection", Some("edit.uncomment-selection")),
-            ("Increase Line Indent", None),
-            ("Decrease Line Indent", None),
+            Row::Red("edit.format-document", "Format Document", Some("Ctrl+E, D"), None),
+            Row::Red("edit.format-selection", "Format Selection", Some("Ctrl+E, F"), None),
+            Row::Red("edit.tabify-selected-lines", "Tabify Selected Lines", None, None),
+            Row::Red("edit.untabify-selected-lines", "Untabify Selected Lines", None, None),
+            Row::Runs("edit.make-uppercase", "Make Uppercase", Some("Ctrl+Shift+U"), None),
+            Row::Runs("edit.make-lowercase", "Make Lowercase", Some("Ctrl+U"), None),
+            Row::Runs("edit.move-selected-lines-up", "Move Selected Lines Up", Some("Alt+Up Arrow"), None),
+            Row::Runs("edit.move-selected-lines-down", "Move Selected Lines Down", Some("Alt+Down Arrow"), None),
+            Row::Runs("edit.delete-horizontal-white-space", "Delete Horizontal White Space", Some("Ctrl+K, Ctrl+\\"), None),
+            Row::Runs("edit.expand-selection-to-containing-block", "Expand Selection to Containing Block", Some("Shift+Alt+]"), None),
+            Row::Runs("edit.expand-selection", "Expand Selection", Some("Shift+Alt+="), None),
+            Row::Runs("edit.contract-selection", "Contract Selection", Some("Shift+Alt+-"), None),
+            Row::Red("edit.view-white-space", "View White Space", Some("Ctrl+E, S"), None),
+            Row::Red("edit.word-wrap", "Word Wrap", Some("Ctrl+E, W"), None),
+            Row::Red("edit.incremental-search", "Incremental Search", Some("Ctrl+I"), None),
+            Row::Runs("edit.toggle-line-comment", "Toggle Line Comment", Some("Ctrl+/"), None),
+            Row::Red("edit.toggle-block-comment", "Toggle Block Comment", Some("Ctrl+Shift+/"), None),
+            Row::Red("edit.sort-lines", "Sort Lines", Some("Shift+Alt+L, Shift+Alt+S"), None),
+            Row::Red("edit.join-lines", "Join Lines", Some("Shift+Alt+L, Shift+Alt+J"), None),
+            Row::Red("edit.next-subword", "Next subword", None, None),
+            Row::Red("edit.previous-subword", "Previous subword", None, None),
+            Row::Red("edit.expand-selection-to-line", "Expand Selection to Line", Some("Shift+Alt+E"), None),
+            Row::Runs("edit.comment-selection", "Comment Selection", Some("Ctrl+K, Ctrl+C"), None),
+            Row::Runs("edit.uncomment-selection", "Uncomment Selection", Some("Ctrl+K, Ctrl+U"), None),
+            Row::Red("edit.increase-line-indent", "Increase Line Indent", None, None),
+            Row::Red("edit.decrease-line-indent", "Decrease Line Indent", None, None),
+            Row::Submenu("Set End of Line Sequence", false),
+            Row::Submenu("Set Indentation", false),
+        ],
+    ),
+    (
+        "Bookmarks",
+        &[
+            Row::Red("edit.toggle-bookmark", "Toggle Bookmark", Some("Ctrl+B, T"), None),
+            Row::Red("edit.enable-all-bookmarks", "Enable All Bookmarks", None, None),
+            Row::Red("edit.enable-bookmark", "Enable Bookmark", Some("Ctrl+B, E"), None),
+            Row::Red("edit.previous-bookmark", "Previous Bookmark", Some("Ctrl+B, P"), None),
+            Row::Red("edit.next-bookmark", "Next Bookmark", Some("Ctrl+B, N"), None),
+            Row::Red("edit.clear-bookmarks", "Clear Bookmarks", Some("Ctrl+B, C"), None),
+            Row::Line,
+            Row::Red("edit.previous-bookmark-in-folder", "Previous Bookmark In Folder", None, None),
+            Row::Red("edit.next-bookmark-in-folder", "Next Bookmark In Folder", None, None),
+            Row::Line,
+            Row::Red("edit.previous-bookmark-in-document", "Previous Bookmark In Document", None, None),
+            Row::Red("edit.next-bookmark-in-document", "Next Bookmark In Document", None, None),
+            Row::Red("edit.clear-all-bookmarks-in-document", "Clear All Bookmarks In Document", None, None),
+            Row::Line,
+            Row::Red("edit.add-task-list-shortcut", "Add Task List Shortcut", Some("Ctrl+K, H"), None),
         ],
     ),
     (
         "Outlining",
         &[
-            ("Hide Selection", None),
-            ("Toggle Outlining Expansion", Some("edit.toggle-outlining-expansion")),
-            ("Toggle All Outlining", Some("edit.toggle-all-outlining")),
-            ("Stop Outlining", Some("edit.stop-outlining")),
-            ("Stop Hiding Current", None),
-            ("Collapse to Definitions", None),
-            ("Start Automatic Outlining", Some("edit.start-automatic-outlining")),
+            Row::Runs("edit.toggle-outlining-expansion", "Toggle Outlining Expansion", Some("Ctrl+M, Ctrl+M"), None),
+            Row::Runs("edit.toggle-all-outlining", "Toggle All Outlining", Some("Ctrl+M, Ctrl+L"), None),
+            Row::Runs("edit.stop-outlining", "Stop Outlining", Some("Ctrl+M, Ctrl+P"), None),
+            Row::Red("edit.stop-hiding-current", "Stop Hiding Current", Some("Ctrl+M, Ctrl+U"), None),
+            Row::Red("edit.collapse-to-definitions", "Collapse to Definitions", Some("Ctrl+M, Ctrl+O"), None),
         ],
     ),
     (
         "Completion List",
         &[
-            ("List Members", Some("edit.list-members")),
-            ("Parameter Info", None),
-            ("Quick Info", None),
-            ("Complete Word", Some("edit.complete-word")),
-            ("Toggle Completion Mode", Some("edit.toggle-completion-mode")),
+            Row::Red("edit.sort-usings", "Sort Usings", None, None),
+            Row::Red("edit.remove-and-sort-usings", "Remove and Sort Usings", None, None),
+            Row::Line,
+            Row::Runs("edit.list-members", "List Members", Some("Ctrl+J"), None),
+            Row::Red("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
+            Row::Red("edit.quick-info", "Quick Info", Some("Ctrl+K, I"), None),
+            Row::Runs("edit.complete-word", "Complete Word", Some("Ctrl+Space"), None),
+            Row::Runs("edit.toggle-completion-mode", "Toggle Completion Mode", Some("Ctrl+Alt+Space"), None),
+            Row::Line,
+            Row::Red("edit.surround-with", "Surround With...", Some("Ctrl+K, S"), None),
+            Row::Red("edit.insert-snippet", "Insert Snippet...", Some("Ctrl+K, X"), None),
         ],
     ),
     (
         "Multiple Carets",
         &[
-            ("Insert Next Matching Caret", Some("edit.insert-next-matching-caret")),
-            ("Skip Next Matching Caret", Some("edit.skip-next-matching-caret")),
-            ("Insert Carets at All Matching", Some("edit.insert-carets-at-all-matching")),
+            Row::Runs("edit.insert-next-matching-caret", "Insert Next Matching Caret", Some("Shift+Alt+."), None),
+            Row::Runs("edit.insert-carets-at-all-matching", "Insert Carets at All Matching", Some("Shift+Alt+;"), None),
+            Row::Red("edit.remove-last-caret", "Remove Last Caret", Some("Shift+Alt+,"), None),
+            Row::Runs("edit.skip-next-matching-caret", "Skip Next Matching Caret", Some("Ctrl+Shift+Alt+."), None),
+            Row::Red("edit.rotate-primary-caret-down", "Rotate Primary Caret Down", None, None),
+            Row::Red("edit.rotate-primary-caret-up", "Rotate Primary Caret Up", None, None),
+        ],
+    ),
+    (
+        "Refactor",
+        &[
+            Row::Red("edit.rename", "Rename...", Some("F2"), None),
+            Row::Line,
+            Row::Red("edit.encapsulate-field", "Encapsulate Field...", Some("Ctrl+R, E"), None),
+            Row::Red("edit.extract-interface", "Extract Interface...", Some("Ctrl+R, I"), None),
+            Row::Red("edit.remove-parameters", "Remove Parameters...", Some("Ctrl+R, V"), None),
+            Row::Red("edit.reorder-parameters", "Reorder Parameters...", Some("Ctrl+R, O"), None),
         ],
     ),
 ];
+
+/// The first row of Outlining while something is selected (MENUBAR-031).
+const HIDE_SELECTION: Row = Row::Red("edit.hide-selection", "Hide Selection", None, None);
+
+/// The row in the place of Stop Outlining while outlining is off (MENUBAR-031).
+const START_AUTOMATIC_OUTLINING: Row = Row::Runs("edit.start-automatic-outlining", "Start Automatic Outlining", None, None);
+
+/// The working rows that need more than a text document (MENUBAR-031): what makes each one enabled.
+const ROWS_WITH_A_CONDITION: [(&str, &str); 2] =
+    [("edit.skip-next-matching-caret", "edit.insert-next-matching-caret"), ("edit.contract-selection", "edit.expand-selection")];
 
 /// The commands that act on what has the focus (MENUBAR-030), in the order the cases below list whether they are enabled.
 const FOCUSED_COMMANDS: [&str; 6] = ["edit.cut", "edit.copy", "edit.paste", "edit.duplicate", "edit.delete", "edit.select-all"];
@@ -134,6 +223,41 @@ fn command_rows(rows: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// Returns whether `row` is what `expected` says, apart from its icon.
+fn is_as_expected(row: &Value, expected: &Row) -> bool {
+    let shown = (text(row, "kind"), text(row, "command"), text(row, "label"), row.get("shortcut").and_then(Value::as_str), row.get("isImplemented"));
+    match *expected {
+        Row::Runs(command, label, shortcut, _) => shown == ("command", command, label, shortcut, Some(&json!(true))),
+        Row::Red(command, label, shortcut, _) => shown == ("command", command, label, shortcut, Some(&json!(false))),
+        Row::Submenu(label, is_implemented) => shown == ("submenu", "", label, None, Some(&json!(is_implemented))),
+        Row::Line => shown == ("separator", "", "", None, None),
+    }
+}
+
+/// Returns the rows of the submenu `label` of the Edit menu.
+fn submenu_rows(shell: &EditShell, label: &str) -> Vec<Value> {
+    let rows = shell.edit_menu();
+    rows.iter().find(|row| text(row, "label") == label).and_then(|row| row.get("rows")).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// Returns the labels of `rows`, with an empty one for a separator.
+fn labels_of(rows: &[Value]) -> Vec<&str> {
+    rows.iter().map(|row| text(row, "label")).collect()
+}
+
+/// Returns the keys of every shortcut of `command`, each as its key presses in order, or `None` when one of them cannot be pressed.
+fn keys_of(command: &Command) -> Option<Vec<Vec<String>>> {
+    let shortcuts = command.shortcut.iter().chain(command.more_shortcuts);
+    shortcuts.map(|shortcut| shortcut_keystrokes(shortcut).map(|keys| keys.split(' ').map(str::to_owned).collect())).collect()
+}
+
+/// Returns whether the same key press can reach `first` and `second`: the place where the shortcuts of one work is inside that of the other.
+fn can_meet(first: &Command, second: &Command) -> bool {
+    let [first, second] =
+        [first, second].map(|command| -> BTreeSet<&str> { command.shortcut_context.iter().flat_map(|context| context.split(" && ")).collect() });
+    first.is_subset(&second) || second.is_subset(&first)
+}
+
 /// Returns whether the row that runs `command` is enabled, or `None` when there is no such row or the command itself does not agree.
 fn is_enabled(shell: &EditShell, command: &'static str) -> Option<bool> {
     let rows = command_rows(&shell.edit_menu());
@@ -153,49 +277,101 @@ fn menus_state_when_read_should_list_every_row_of_the_edit_menu_in_order() {
     // Assert
     assert_eq!(rows.len(), EDIT_ROWS.len(), "{rows:#?}");
     for (index, (row, expected)) in rows.iter().zip(&EDIT_ROWS).enumerate() {
-        let shown = (text(row, "label"), row.get("shortcut").and_then(Value::as_str), icon_of(&shell, row), row.get("isImplemented"));
-        let case = format!("row {index}: {row}");
-        match *expected {
-            Row::Runs(command, label, shortcut, icon) => {
-                assert_eq!((text(row, "command"), shown), (command, (label, shortcut, icon, Some(&json!(true)))), "{case}");
-            }
-            Row::Red(label, shortcut, icon) => assert_eq!((text(row, "kind"), shown), ("command", (label, shortcut, icon, Some(&json!(false)))), "{case}"),
-            Row::Submenu(label, is_implemented) => {
-                assert_eq!((text(row, "kind"), shown), ("submenu", (label, None, None, Some(&json!(is_implemented)))), "{case}");
-            }
-            Row::Line => assert_eq!(text(row, "kind"), "separator", "{case}"),
+        assert!(is_as_expected(row, expected), "row {index}: {row} is not {expected:?}");
+        if let Row::Runs(_, _, _, icon) | Row::Red(_, _, _, icon) = expected {
+            assert_eq!(icon_of(&shell, row), *icon, "row {index}: {row}");
         }
     }
 }
 
-/// Covers MENUBAR-029, MENUBAR-031 and NOTDONE-001: each submenu lists its rows in order, the ones that do nothing yet in red; the other submenus are empty.
+/// Covers MENUBAR-029, MENUBAR-031, MENUBAR-032, NOTDONE-001, NOTDONE-002 and NOTDONE-006: each submenu lists its rows in order, the ones that do nothing
+/// yet in red.
 #[test]
 fn menus_state_when_read_should_list_the_rows_of_the_edit_menus_submenus() {
     // Arrange
     let shell = EditShell::new().expect("the workbench opens");
+    shell.open("Sample.cs", "class Sample\n{\n}\n").expect("the file opens");
+    let mut differences = Vec::new();
 
     // Act
-    let rows = shell.edit_menu();
+    let menu = shell.edit_menu();
 
     // Assert
-    let submenus: Vec<&Value> = rows.iter().filter(|row| text(row, "kind") == "submenu").collect();
-    assert_eq!(submenus.len(), 9, "{rows:#?}");
-    for submenu in submenus {
+    for submenu in menu.iter().filter(|row| text(row, "kind") == "submenu") {
         let label = text(submenu, "label");
-        let expected = SUBMENU_ROWS.iter().find(|(name, _)| *name == label).map_or_else(|| [].as_slice(), |(_, expected)| *expected);
-        let inside = submenu.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
-        let commands: Vec<&Value> = inside.iter().filter(|row| text(row, "kind") == "command").collect();
-        let labels: Vec<&str> = commands.iter().map(|row| text(row, "label")).collect();
-        assert_eq!(labels, expected.iter().map(|(name, _)| *name).collect::<Vec<_>>(), "submenu: {label}");
-        for (row, (_, command)) in commands.into_iter().zip(expected) {
-            assert_eq!(row.get("isImplemented"), Some(&json!(command.is_some())), "submenu: {label}: {row}");
-            if let Some(command) = command {
-                let registered = shell.context.read(CommandDispatcher::commands).into_iter().find(|registered| registered.id.as_str() == *command);
-                let shortcut = registered.and_then(|registered| registered.shortcut);
-                assert_eq!((text(row, "command"), row.get("shortcut").and_then(Value::as_str)), (*command, shortcut), "submenu: {label}");
+        let expected = SUBMENU_ROWS.iter().find(|(name, _)| *name == label).map_or_else(|| [].as_slice(), |(_, rows)| *rows);
+        let rows = submenu_rows(&shell, label);
+        let wrong = rows.iter().zip(expected).enumerate().find(|(_, (row, expected_row))| !is_as_expected(row, expected_row));
+        if let Some((index, (row, expected_row))) = wrong {
+            differences.push(format!("{label}, row {index}: {row} is not {expected_row:?}"));
+        } else if rows.len() != expected.len() {
+            differences.push(format!("{label} has {} rows, not {}: {:?}", rows.len(), expected.len(), labels_of(&rows)));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+/// Covers MENUBAR-031: Hide Selection is there with a selection only, and Start Automatic Outlining stands in the place of Stop Outlining while outlining is
+/// off, in the state and in the open menu.
+#[test]
+fn menus_state_when_the_document_changes_should_list_the_rows_of_outlining_that_apply() {
+    let usual: Vec<&Row> = SUBMENU_ROWS.iter().filter(|(label, _)| *label == "Outlining").flat_map(|(_, rows)| *rows).collect();
+    let with_selection: Vec<&Row> = [&HIDE_SELECTION].into_iter().chain(usual.iter().copied()).collect();
+    let while_off: Vec<&Row> =
+        usual.iter().map(|row| if matches!(row, Row::Runs("edit.stop-outlining", ..)) { &START_AUTOMATIC_OUTLINING } else { *row }).collect();
+    let cases = [(None, usual), (Some("edit.select-all"), with_selection), (Some("edit.stop-outlining"), while_off)];
+
+    for (command, expected) in cases {
+        // Arrange
+        let mut shell = EditShell::new().expect("the workbench opens");
+        shell.open("Sample.cs", "class Sample\n{\n}\n").expect("the file opens");
+
+        // Act
+        let outcome = command.map(|id| shell.run(id, &[]));
+
+        // Assert
+        assert!(outcome.is_none_or(|outcome| outcome == CommandOutcome::Completed), "case: {command:?}");
+        let rows = submenu_rows(&shell, "Outlining");
+        let is_listed = rows.len() == expected.len() && rows.iter().zip(&expected).all(|(row, expected_row)| is_as_expected(row, expected_row));
+        assert!(is_listed, "case: {command:?}: {:?} are not {expected:?}", labels_of(&rows));
+        assert!(rows.iter().all(|row| row.get("isEnabled") == Some(&json!(true))), "case: {command:?}: {rows:?}");
+        let was_drawn = shell.click("menu-strip-Edit") && shell.click("menu-0-row-21");
+        let drawn = ["menu-1-row-4", "menu-1-row-5"].map(|selector| shell.window.debug_bounds(selector).is_some());
+        assert!(was_drawn, "case: {command:?}");
+        assert_eq!(drawn, [true, expected.len() > 5], "case: {command:?}: the open menu has the rows of the state");
+    }
+}
+
+/// Covers MENUBAR-029 and MENUBAR-031: the keys a red row shows can be pressed, and no other command that can get the same key press uses them.
+#[test]
+fn create_when_called_should_give_the_red_rows_of_the_edit_menu_keys_of_their_own() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    let rows = EDIT_ROWS.iter().chain(SUBMENU_ROWS.iter().flat_map(|(_, rows)| *rows));
+    let red: Vec<&str> = rows.filter_map(|row| if let Row::Red(id, ..) = row { Some(*id) } else { None }).collect();
+
+    // Act
+    let commands = shell.context.read(CommandDispatcher::commands);
+
+    // Assert
+    let mut differences = Vec::new();
+    for id in red {
+        let Some(command) = commands.iter().find(|command| command.id.as_str() == id) else {
+            differences.push(format!("{id} is not registered"));
+            continue;
+        };
+        let Some(keys) = keys_of(command) else {
+            differences.push(format!("{id} has a shortcut that cannot be pressed: {:?}", command.shortcut));
+            continue;
+        };
+        for other in commands.iter().filter(|other| other.id != command.id && can_meet(command, other)) {
+            let taken = keys_of(other).unwrap_or_default();
+            if keys.iter().any(|own| taken.iter().any(|others| own.starts_with(others) || others.starts_with(own))) {
+                differences.push(format!("{id} shares the keys {:?} with {}", command.shortcut, other.id));
             }
         }
     }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
 /// Covers MENUBAR-029: Duplicate works with the shortcut its row shows and with Ctrl+D.
@@ -257,11 +433,30 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
         // Assert
         let case = format!("document: {has_document}, focus: {place:?}, selected: {is_selected}, clipboard: {has_clipboard_text}");
         assert_eq!(FOCUSED_COMMANDS.map(|command| is_enabled(&shell, command)), expected.map(Some), "case: {case}");
-        for (label, rows) in SUBMENU_ROWS {
-            for command in rows.iter().filter_map(|(_, command)| *command) {
-                assert_eq!(is_enabled(&shell, command), Some(is_editor_enabled), "case: {case}: {label}: {command}");
-            }
+        for row in SUBMENU_ROWS.iter().flat_map(|(_, rows)| *rows) {
+            let Row::Runs(command, ..) = *row else { continue };
+            let is_expected = is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            assert_eq!(is_enabled(&shell, command), Some(is_expected), "case: {case}: {command}");
         }
+    }
+}
+
+/// Covers MENUBAR-031: Skip Next Matching Caret needs a second caret, and Contract Selection something that was expanded.
+#[test]
+fn is_enabled_when_a_row_needs_more_than_a_document_should_follow_the_carets_and_the_selection() {
+    for (command, condition) in ROWS_WITH_A_CONDITION {
+        // Arrange
+        let shell = EditShell::new().expect("the workbench opens");
+        shell.open("Sample.cs", "class Sample\n{\n    Sample Next;\n}\n").expect("the file opens");
+        shell.run("editor.set-selection", &[("anchor", "6"), ("head", "12")]);
+        let before = is_enabled(&shell, command);
+
+        // Act
+        let outcome = shell.run(condition, &[]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {command}");
+        assert_eq!((before, is_enabled(&shell, command)), (Some(false), Some(true)), "case: {command}");
     }
 }
 

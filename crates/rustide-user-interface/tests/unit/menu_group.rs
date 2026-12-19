@@ -1,9 +1,15 @@
 //! Unit tests for [`MenuGroup`].
 
+use std::rc::Rc;
+
 use gpui::TestAppContext;
 use rustide_commands::{CommandId, MenuItem};
 
-use crate::{GroupPlace, MenuGroup, menu_group::menus_with_groups, register_menu_group};
+use crate::{
+    CommandDispatcher, GroupPlace, MenuGroup,
+    menu_group::{menus_with_groups, visible_rows},
+    register_menu_group,
+};
 
 /// The documented answer to a group that holds separators all the same: they are dropped among its own rows, and kept as they are inside its submenus.
 #[test]
@@ -23,4 +29,40 @@ fn menus_with_groups_when_a_group_holds_separators_should_drop_them_and_keep_tho
     // Assert
     let analyze = menus.into_iter().find(|menu| menu.label == "Analyze").map(|menu| menu.items);
     assert_eq!(analyze, Some(vec![first, submenu, second]));
+}
+
+#[test]
+fn visible_rows_when_commands_are_not_visible_should_leave_out_their_rows_and_the_separators_they_leave_behind() {
+    // Arrange
+    let context = TestAppContext::single();
+    let [shown, other, hidden] = ["test.shown", "test.other", "test.hidden"].map(|id| MenuItem::Command(CommandId::new(id)));
+    let dimmed = MenuItem::DisabledCommand(CommandId::new("test.hidden"));
+    let submenu = |items: Vec<MenuItem>| MenuItem::Submenu { label: "Reports", items };
+    context.update(|app| CommandDispatcher::set_visibility(app, CommandId::new("test.hidden"), Rc::new(|_| false)));
+    let cases = [
+        ("nothing", Vec::new(), Vec::new()),
+        ("no hidden row", vec![shown.clone(), MenuItem::Separator], vec![shown.clone(), MenuItem::Separator]),
+        ("only hidden rows", vec![hidden.clone(), MenuItem::Separator, dimmed.clone()], Vec::new()),
+        (
+            "a hidden row in a group",
+            vec![hidden.clone(), shown.clone(), MenuItem::Separator, other.clone()],
+            vec![shown.clone(), MenuItem::Separator, other.clone()],
+        ),
+        (
+            "a hidden group between two",
+            vec![shown.clone(), MenuItem::Separator, hidden.clone(), MenuItem::Separator, other.clone()],
+            vec![shown.clone(), MenuItem::Separator, other.clone()],
+        ),
+        ("a hidden group at the end", vec![shown.clone(), MenuItem::Separator, dimmed], vec![shown.clone()]),
+        ("a hidden row in a submenu", vec![submenu(vec![hidden.clone(), other.clone()])], vec![submenu(vec![other])]),
+        ("a submenu of hidden rows", vec![shown.clone(), submenu(vec![hidden])], vec![shown, submenu(Vec::new())]),
+    ];
+
+    for (case, items, expected) in cases {
+        // Act
+        let rows = context.read(|app| visible_rows(items, app));
+
+        // Assert
+        assert_eq!(rows, expected, "case: {case}");
+    }
 }

@@ -5,9 +5,43 @@ use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 
 use crate::{CommandDispatcher, REDO, UNDO};
 
+/// One row of the Edit menu as written in the spec: a command, a submenu or a separator.
+#[derive(Debug, Clone, Copy)]
+enum Row {
+    /// A command, by identifier. Those of the text editor go by theirs, as the row of Solution Explorer on the View menu does.
+    Run(&'static str),
+    /// A submenu with this label and these rows.
+    Submenu(&'static str, &'static [Self]),
+    /// A separator.
+    Line,
+}
+
+use Row::{Line, Run, Submenu};
+
+/// Edit > Refactor > Rename...
+const RENAME: &str = "edit.rename";
+
+/// Where the shortcut of Rename works: in the text editor, because Solution Explorer has a Rename of its own with the same key.
+const RENAME_CONTEXT: &str = "Editor";
+
 /// The Edit menu's commands that do nothing yet: identifier, label, shortcut text and icon. The text editor registers its own commands, one that does nothing
-/// yet among them.
-const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 19] = [
+/// yet among them. A command whose keys in the product do something else in Rustide has no shortcut (MENUBAR-031).
+const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
+    ("edit.go-to-line", "Go To Line...", Some("Ctrl+G"), None),
+    ("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
+    ("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
+    ("edit.go-to-file", "Go To File...", None, None),
+    ("edit.go-to-recent-file", "Go To Recent File...", Some("Ctrl+1, Ctrl+R"), None),
+    ("edit.go-to-type", "Go To Type...", Some("Ctrl+1, Ctrl+T"), None),
+    ("edit.go-to-member", "Go To Member...", Some("Alt+\\"), None),
+    ("edit.go-to-symbol", "Go To Symbol...", Some("Ctrl+1, Ctrl+S"), None),
+    ("edit.go-to-next-issue-in-file", "Go To Next Issue in File", Some("Alt+PgDn"), None),
+    ("edit.go-to-previous-issue-in-file", "Go To Previous Issue in File", Some("Alt+PgUp"), None),
+    ("edit.go-to-last-edit-location", "Go To Last Edit Location", Some("Ctrl+Shift+Bkspce"), None),
+    ("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
+    ("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
+    ("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
+    ("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
     ("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
     ("edit.undo-last-global-action", "Undo Last Global Action", None, Some("undo")),
     ("edit.redo-last-global-action", "Redo Last Global Action", None, Some("redo")),
@@ -15,55 +49,193 @@ const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 19] = [
     ("edit.insert-file-as-text", "Insert File As Text...", None, None),
     ("edit.next-method", "Next Method", None, None),
     ("edit.previous-method", "Previous Method", None, None),
-    ("edit.format-document", "Format Document", None, None),
-    ("edit.format-selection", "Format Selection", None, None),
+    ("edit.format-document", "Format Document", Some("Ctrl+E, D"), None),
+    ("edit.format-selection", "Format Selection", Some("Ctrl+E, F"), None),
     ("edit.tabify-selected-lines", "Tabify Selected Lines", None, None),
     ("edit.untabify-selected-lines", "Untabify Selected Lines", None, None),
-    ("edit.view-white-space", "View White Space", None, None),
-    ("edit.word-wrap", "Word Wrap", None, None),
+    ("edit.view-white-space", "View White Space", Some("Ctrl+E, S"), None),
+    ("edit.word-wrap", "Word Wrap", Some("Ctrl+E, W"), None),
+    ("edit.incremental-search", "Incremental Search", Some("Ctrl+I"), None),
+    ("edit.toggle-block-comment", "Toggle Block Comment", Some("Ctrl+Shift+/"), None),
+    ("edit.sort-lines", "Sort Lines", Some("Shift+Alt+L, Shift+Alt+S"), None),
+    ("edit.join-lines", "Join Lines", Some("Shift+Alt+L, Shift+Alt+J"), None),
+    ("edit.next-subword", "Next subword", None, None),
+    ("edit.previous-subword", "Previous subword", None, None),
+    ("edit.expand-selection-to-line", "Expand Selection to Line", Some("Shift+Alt+E"), None),
     ("edit.increase-line-indent", "Increase Line Indent", None, None),
     ("edit.decrease-line-indent", "Decrease Line Indent", None, None),
+    ("edit.toggle-bookmark", "Toggle Bookmark", Some("Ctrl+B, T"), None),
+    ("edit.enable-all-bookmarks", "Enable All Bookmarks", None, None),
+    ("edit.enable-bookmark", "Enable Bookmark", Some("Ctrl+B, E"), None),
+    ("edit.previous-bookmark", "Previous Bookmark", Some("Ctrl+B, P"), None),
+    ("edit.next-bookmark", "Next Bookmark", Some("Ctrl+B, N"), None),
+    ("edit.clear-bookmarks", "Clear Bookmarks", Some("Ctrl+B, C"), None),
+    ("edit.previous-bookmark-in-folder", "Previous Bookmark In Folder", None, None),
+    ("edit.next-bookmark-in-folder", "Next Bookmark In Folder", None, None),
+    ("edit.previous-bookmark-in-document", "Previous Bookmark In Document", None, None),
+    ("edit.next-bookmark-in-document", "Next Bookmark In Document", None, None),
+    ("edit.clear-all-bookmarks-in-document", "Clear All Bookmarks In Document", None, None),
+    ("edit.add-task-list-shortcut", "Add Task List Shortcut", Some("Ctrl+K, H"), None),
     ("edit.hide-selection", "Hide Selection", None, None),
-    ("edit.stop-hiding-current", "Stop Hiding Current", None, None),
-    ("edit.parameter-info", "Parameter Info", None, None),
-    ("edit.quick-info", "Quick Info", None, None),
+    ("edit.stop-hiding-current", "Stop Hiding Current", Some("Ctrl+M, Ctrl+U"), None),
+    ("edit.sort-usings", "Sort Usings", None, None),
+    ("edit.remove-and-sort-usings", "Remove and Sort Usings", None, None),
+    ("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
+    ("edit.quick-info", "Quick Info", Some("Ctrl+K, I"), None),
+    ("edit.surround-with", "Surround With...", Some("Ctrl+K, S"), None),
+    ("edit.insert-snippet", "Insert Snippet...", Some("Ctrl+K, X"), None),
+    ("edit.remove-last-caret", "Remove Last Caret", Some("Shift+Alt+,"), None),
+    ("edit.rotate-primary-caret-down", "Rotate Primary Caret Down", None, None),
+    ("edit.rotate-primary-caret-up", "Rotate Primary Caret Up", None, None),
+    (RENAME, "Rename...", Some("F2"), None),
+    ("edit.encapsulate-field", "Encapsulate Field...", Some("Ctrl+R, E"), None),
+    ("edit.extract-interface", "Extract Interface...", Some("Ctrl+R, I"), None),
+    ("edit.remove-parameters", "Remove Parameters...", Some("Ctrl+R, V"), None),
+    ("edit.reorder-parameters", "Reorder Parameters...", Some("Ctrl+R, O"), None),
 ];
+
+/// The rows of the Edit menu (MENUBAR-028).
+const EDIT: &[Row] = &[
+    Submenu("Go To", GO_TO),
+    Submenu("Find and Replace", FIND_AND_REPLACE),
+    Run("edit.go-to-base"),
+    Line,
+    Run(UNDO.as_str()),
+    Run(REDO.as_str()),
+    Run("edit.undo-last-global-action"),
+    Run("edit.redo-last-global-action"),
+    Line,
+    Run("edit.cut"),
+    Run("edit.copy"),
+    Run("edit.paste"),
+    Run("edit.show-clipboard-history"),
+    Run("edit.duplicate"),
+    Run("edit.delete"),
+    Line,
+    Run("edit.select-all"),
+    Line,
+    Run("edit.insert-file-as-text"),
+    Submenu("Advanced", ADVANCED),
+    Submenu("Bookmarks", BOOKMARKS),
+    Submenu("Outlining", OUTLINING),
+    Submenu("Completion List", COMPLETION_LIST),
+    Submenu("Multiple Carets", MULTIPLE_CARETS),
+    Submenu("Refactor", REFACTOR),
+    Submenu("Repeated Edit Suggestions", &[]),
+    Line,
+    Run("edit.next-method"),
+    Run("edit.previous-method"),
+];
+
+/// The rows of Edit > Go To (MENUBAR-031).
+const GO_TO: &[Row] = &[
+    Run("edit.go-to-line"),
+    Run("edit.go-to-text"),
+    Run("edit.go-to-all"),
+    Run("edit.go-to-file"),
+    Run("edit.go-to-recent-file"),
+    Run("edit.go-to-type"),
+    Run("edit.go-to-member"),
+    Run("edit.go-to-symbol"),
+    Line,
+    Run("edit.go-to-next-issue-in-file"),
+    Run("edit.go-to-previous-issue-in-file"),
+    Run("edit.go-to-last-edit-location"),
+];
+
+/// The rows of Edit > Find and Replace (MENUBAR-031).
+const FIND_AND_REPLACE: &[Row] = &[Run("edit.quick-find"), Run("edit.quick-replace"), Run("edit.find-in-files"), Run("edit.replace-in-files")];
 
 /// The rows of Edit > Advanced (MENUBAR-031).
-const ADVANCED: [&str; 15] = [
-    "edit.format-document",
-    "edit.format-selection",
-    "edit.tabify-selected-lines",
-    "edit.untabify-selected-lines",
-    "edit.make-uppercase",
-    "edit.make-lowercase",
-    "edit.move-selected-lines-up",
-    "edit.move-selected-lines-down",
-    "edit.delete-horizontal-white-space",
-    "edit.view-white-space",
-    "edit.word-wrap",
-    "edit.comment-selection",
-    "edit.uncomment-selection",
-    "edit.increase-line-indent",
-    "edit.decrease-line-indent",
+const ADVANCED: &[Row] = &[
+    Run("edit.format-document"),
+    Run("edit.format-selection"),
+    Run("edit.tabify-selected-lines"),
+    Run("edit.untabify-selected-lines"),
+    Run("edit.make-uppercase"),
+    Run("edit.make-lowercase"),
+    Run("edit.move-selected-lines-up"),
+    Run("edit.move-selected-lines-down"),
+    Run("edit.delete-horizontal-white-space"),
+    Run("edit.expand-selection-to-containing-block"),
+    Run("edit.expand-selection"),
+    Run("edit.contract-selection"),
+    Run("edit.view-white-space"),
+    Run("edit.word-wrap"),
+    Run("edit.incremental-search"),
+    Run("edit.toggle-line-comment"),
+    Run("edit.toggle-block-comment"),
+    Run("edit.sort-lines"),
+    Run("edit.join-lines"),
+    Run("edit.next-subword"),
+    Run("edit.previous-subword"),
+    Run("edit.expand-selection-to-line"),
+    Run("edit.comment-selection"),
+    Run("edit.uncomment-selection"),
+    Run("edit.increase-line-indent"),
+    Run("edit.decrease-line-indent"),
+    Submenu("Set End of Line Sequence", &[]),
+    Submenu("Set Indentation", &[]),
 ];
 
-/// The rows of Edit > Outlining (MENUBAR-031).
-const OUTLINING: [&str; 7] = [
-    "edit.hide-selection",
-    "edit.toggle-outlining-expansion",
-    "edit.toggle-all-outlining",
-    "edit.stop-outlining",
-    "edit.stop-hiding-current",
-    "edit.collapse-to-definitions",
-    "edit.start-automatic-outlining",
+/// The rows of Edit > Bookmarks (MENUBAR-031).
+const BOOKMARKS: &[Row] = &[
+    Run("edit.toggle-bookmark"),
+    Run("edit.enable-all-bookmarks"),
+    Run("edit.enable-bookmark"),
+    Run("edit.previous-bookmark"),
+    Run("edit.next-bookmark"),
+    Run("edit.clear-bookmarks"),
+    Line,
+    Run("edit.previous-bookmark-in-folder"),
+    Run("edit.next-bookmark-in-folder"),
+    Line,
+    Run("edit.previous-bookmark-in-document"),
+    Run("edit.next-bookmark-in-document"),
+    Run("edit.clear-all-bookmarks-in-document"),
+    Line,
+    Run("edit.add-task-list-shortcut"),
+];
+
+/// The rows of Edit > Outlining (MENUBAR-031). The text editor says which of Hide Selection, Stop Outlining and Start Automatic Outlining are visible.
+const OUTLINING: &[Row] = &[
+    Run("edit.hide-selection"),
+    Run("edit.toggle-outlining-expansion"),
+    Run("edit.toggle-all-outlining"),
+    Run("edit.stop-outlining"),
+    Run("edit.start-automatic-outlining"),
+    Run("edit.stop-hiding-current"),
+    Run("edit.collapse-to-definitions"),
 ];
 
 /// The rows of Edit > Completion List (MENUBAR-031).
-const COMPLETION_LIST: [&str; 5] = ["edit.list-members", "edit.parameter-info", "edit.quick-info", "edit.complete-word", "edit.toggle-completion-mode"];
+const COMPLETION_LIST: &[Row] = &[
+    Run("edit.sort-usings"),
+    Run("edit.remove-and-sort-usings"),
+    Line,
+    Run("edit.list-members"),
+    Run("edit.parameter-info"),
+    Run("edit.quick-info"),
+    Run("edit.complete-word"),
+    Run("edit.toggle-completion-mode"),
+    Line,
+    Run("edit.surround-with"),
+    Run("edit.insert-snippet"),
+];
 
 /// The rows of Edit > Multiple Carets (MENUBAR-031).
-const MULTIPLE_CARETS: [&str; 3] = ["edit.insert-next-matching-caret", "edit.skip-next-matching-caret", "edit.insert-carets-at-all-matching"];
+const MULTIPLE_CARETS: &[Row] = &[
+    Run("edit.insert-next-matching-caret"),
+    Run("edit.insert-carets-at-all-matching"),
+    Run("edit.remove-last-caret"),
+    Run("edit.skip-next-matching-caret"),
+    Run("edit.rotate-primary-caret-down"),
+    Run("edit.rotate-primary-caret-up"),
+];
+
+/// The rows of Edit > Refactor (MENUBAR-031).
+const REFACTOR: &[Row] =
+    &[Run(RENAME), Line, Run("edit.encapsulate-field"), Run("edit.extract-interface"), Run("edit.remove-parameters"), Run("edit.reorder-parameters")];
 
 /// Registers the Edit menu's commands that do nothing yet.
 ///
@@ -72,45 +244,24 @@ const MULTIPLE_CARETS: [&str; 3] = ["edit.insert-next-matching-caret", "edit.ski
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandError> {
     for (id, label, shortcut, icon) in EDIT_NOT_IMPLEMENTED {
-        CommandDispatcher::register_placeholder(app, Command { shortcut, icon, ..Command::new(CommandId::new(id), label).not_implemented() })?;
+        let shortcut_context = (id == RENAME).then_some(RENAME_CONTEXT);
+        CommandDispatcher::register_placeholder(app, Command { shortcut, shortcut_context, icon, ..Command::new(CommandId::new(id), label) })?;
     }
     Ok(())
 }
 
-/// Returns the rows of the Edit menu (MENUBAR-028). Those of the text editor's commands go by their identifiers, as the row of Solution Explorer on the View
-/// menu does.
+/// Returns the rows of the Edit menu (MENUBAR-028).
 pub(crate) fn edit_menu() -> Vec<MenuItem> {
-    let command = |id: &'static str| MenuItem::Command(CommandId::new(id));
-    let submenu = |label: &'static str, rows: &[&'static str]| MenuItem::Submenu { label, items: rows.iter().copied().map(command).collect() };
-    vec![
-        submenu("Go To", &[]),
-        submenu("Find and Replace", &[]),
-        command("edit.go-to-base"),
-        MenuItem::Separator,
-        MenuItem::Command(UNDO),
-        MenuItem::Command(REDO),
-        command("edit.undo-last-global-action"),
-        command("edit.redo-last-global-action"),
-        MenuItem::Separator,
-        command("edit.cut"),
-        command("edit.copy"),
-        command("edit.paste"),
-        command("edit.show-clipboard-history"),
-        command("edit.duplicate"),
-        command("edit.delete"),
-        MenuItem::Separator,
-        command("edit.select-all"),
-        MenuItem::Separator,
-        command("edit.insert-file-as-text"),
-        submenu("Advanced", &ADVANCED),
-        submenu("Bookmarks", &[]),
-        submenu("Outlining", &OUTLINING),
-        submenu("Completion List", &COMPLETION_LIST),
-        submenu("Multiple Carets", &MULTIPLE_CARETS),
-        submenu("Refactor", &[]),
-        submenu("Repeated Edit Suggestions", &[]),
-        MenuItem::Separator,
-        command("edit.next-method"),
-        command("edit.previous-method"),
-    ]
+    menu_items(EDIT)
+}
+
+/// Returns `rows` as menu rows.
+fn menu_items(rows: &[Row]) -> Vec<MenuItem> {
+    rows.iter()
+        .map(|row| match *row {
+            Run(id) => MenuItem::Command(CommandId::new(id)),
+            Submenu(label, rows_inside) => MenuItem::Submenu { label, items: menu_items(rows_inside) },
+            Line => MenuItem::Separator,
+        })
+        .collect()
 }

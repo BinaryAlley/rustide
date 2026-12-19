@@ -995,6 +995,11 @@ impl EditorModel {
         true
     }
 
+    /// Returns whether [`EditorModel::contract_selection`] has an expansion to undo.
+    pub const fn can_contract_selection(&self) -> bool {
+        !self.expansions.is_empty()
+    }
+
     /// Takes the regions `regions`, found in the text at `version`, moving them to the current version first.
     pub fn set_regions(&mut self, regions: Vec<StructureRegion>, version: TextVersion) {
         let map = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Right);

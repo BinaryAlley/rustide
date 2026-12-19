@@ -9,8 +9,11 @@ use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, ErrorListService, OutputService, SolutionService, StateRegistry, menu_group::menus_with_groups, status_bar::status_bar_state,
-    toolbar_group::toolbar_with_groups, toolbar_state,
+    CommandDispatcher, ErrorListService, OutputService, SolutionService, StateRegistry,
+    menu_group::{menus_with_groups, visible_rows},
+    status_bar::status_bar_state,
+    toolbar_group::toolbar_with_groups,
+    toolbar_state,
 };
 
 /// Registers the shell's states, reading the open solution from `solution`.
@@ -61,9 +64,14 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     )
 }
 
-/// Returns the rows of a menu as state: each row's kind, command, label, shortcut, whether it is enabled, and, for
-/// command and submenu rows, whether it is implemented (NOTDONE-006).
+/// Returns the rows that a menu of `items` lists now ([`CommandDispatcher::set_visibility`]) as state: each row's kind, command, label, shortcut, whether it is
+/// enabled, and, for command and submenu rows, whether it is implemented (NOTDONE-006).
 pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
+    rows_state(&visible_rows(items.to_vec(), app), app)
+}
+
+/// Returns `items`, all of which are listed, as state.
+fn rows_state(items: &[MenuItem], app: &App) -> Value {
     Value::Array(
         items
             .iter()
@@ -83,7 +91,7 @@ pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
                     "kind": "submenu",
                     "label": label,
                     "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
-                    "rows": menu_rows_state(submenu_items, app),
+                    "rows": rows_state(submenu_items, app),
                 }),
                 MenuItem::Separator => json!({ "kind": "separator" }),
             })
