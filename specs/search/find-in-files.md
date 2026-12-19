@@ -108,7 +108,8 @@ Examples use the solution `Shop`.
   the files (public documentation). Typing and all other windows stay usable (AGENTS.md rules 24 and 46).
 - **FINDFILES-021** (stage 1) — **Stop** is a red cross in the results window, enabled only during a search, with
   Alt+F3, S (observed); Ctrl+Break does the same (public documentation). What was found so far stays, and the last line
-  says that the search was stopped (decision).
+  says that the search was stopped (decision). While a build runs too, Ctrl+Break stops the search if the focus is in
+  the results or in the window "Find and Replace", and the build otherwise (decision, 2026-12-19).
 - **FINDFILES-022** (stage 1) — A new search stops the one that writes into the same window (inferred).
 - **FINDFILES-023** (stage 1) — **Find Next and Find Previous** go to the next match in the files that are searched, one
   at a time, opening them, with the match selected; Skip File goes to the first match in the next file (inferred). After
@@ -121,7 +122,9 @@ Examples use the solution `Shop`.
 - **FINDFILES-031** (stage 1) — From top to bottom (observed): a toolbar; a line that repeats the search with its
   options; the list; and a last line with the numbers, such as "Matching lines: 6  Matching files: 2  Files searched:
   9", after a replacement also the number of replacements. A search without matches has an empty list and zeros there,
-  and no message (observed).
+  and no message (observed). The line that repeats the search is, for example, `Find all "Total", Match case, Entire
+  solution`, with the options that are on. While a search runs, the last line begins with "Searching..." and its numbers
+  grow; nothing else in the window looks different. Numbers have no separators (decision, 2026-12-19).
 - **FINDFILES-032** (stage 1, or the stage in the table) — **Toolbar** (observed, names are the tooltips). "|" marks a
   separator after the row:
 
@@ -148,6 +151,7 @@ Examples use the solution `Shop`.
 - **FINDFILES-034** (stage 1) — **Going to a match**: a click on a row, or moving the selection with the keyboard, shows
   the file with the caret at the match and leaves the focus in the list; a double click or Enter also moves the focus
   into the document (observed for the clicks). Files open in the preview tab (inferred).
+  **Copy** writes one line for each selected row, in the form of FINDFILES-036 (decision, 2026-12-19).
 - **FINDFILES-035** (stage 1) — **F8 and Shift+F8** go to the next and previous row, wherever the focus is, and begin
   again at the other end (observed for F8). They belong to the list that was used last: results, Error List or Output
   (inferred).
@@ -197,7 +201,9 @@ Examples use the solution `Shop`.
 - **FINDFILES-060** (stage 2) — The settings of Environment > Find and Replace and "Use indexing with Find in Files" in
   the options catalog are part of the work on the stage that can honor them (AGENTS.md rule 57).
 - **FINDFILES-061** (stage 1) — Every command works headless and through MCP (AGENTS.md rules 22, 61 and 62): find with
-  all options of FINDFILES-003, stop, refresh, go to a result, replace all, and replace one.
+  all options of FINDFILES-003, stop, refresh, go to a result, replace all, and replace one. The controls of the window
+  run `find-in-files.set-choice` (`choice`, `value`), which changes one of them without searching. It is for the user
+  only, because an agent's search takes its own options and leaves the user's alone (FINDFILES-064; decision, 2026-12-19).
 - **FINDFILES-062** (stage 1) — **State**: the search with its options, whether it is still running, the numbers, and
   the matches with path, line, column and text, as a long state
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)).
@@ -251,5 +257,7 @@ Sizes are screen pixels at 100%, measured on captures.
 
 1. For the operator: may an agent replace text in files that are not open without a permission? *Answered (operator, 2026-12-19):*
    it needs the permission Change Closed Files (FINDFILES-063).
-2. What does the results window look like while a long search runs? Our sample was searched too quickly.
-3. What fills the search text when text is selected in the editor, or only the caret stands in a word?
+2. What does the results window look like while a long search runs? Our sample was searched too quickly. Default:
+   FINDFILES-031.
+3. What fills the search text when text is selected in the editor, or only the caret stands in a word? Default:
+   FINDFILES-005.

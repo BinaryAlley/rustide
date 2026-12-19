@@ -121,7 +121,9 @@ questions.
   Alt+- opens the window position menu from the keyboard (DOCK-004).
 - **DOCK-023** — **Float** takes the window out of the main window's layout and shows it as a floating window
   (DOCK-009). **Dock** puts a floating window back at its most recent docked place (the meaning of the two commands
-  follows from their labels and from DOCK-029; inferred).
+  follows from their labels and from DOCK-029; inferred). A window that floats by default, such as "Find and Replace",
+  and was never docked goes into the group of Solution Explorer, as its last tab (decision, 2026-12-19). Reset Window Layout closes such
+  a window, and it floats again when it is opened the next time (decision, 2026-12-19).
 - **DOCK-024** — **Dock as Tabbed Document** moves the tool window into the document well, where it shows as a tab
   among the documents and gets the well's room (public documentation: some tool windows, large ones in particular,
   can be docked as tabbed windows in the editor area).
