@@ -1,8 +1,8 @@
 # Quick Find and Quick Replace
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling (inferred from the
-sizes); no capture has a match in the open document (open question 1)
-Observer: agent session, 2026-12-19, from eleven operator-provided captures, seven of them of the
+sizes); no capture shows a selected match or a text that is not found (open question 1)
+Observer: agent session, 2026-12-19, from twelve operator-provided captures, eight of them of the
 box, the others of Find in Files (not kept in the repository)
 Sources: https://learn.microsoft.com/en-us/visualstudio/ide/finding-and-replacing-text?view=vs-2022;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=vs-2022;
@@ -131,10 +131,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-013** (stage 1) — **How many**: the box shows which match is selected and how many there are, such as
   "3 of 17", or "17 matches" while none is exactly the selection, and "..." until the whole text has been searched
   (decision). Nothing found gives the text box the look of a wrong field; after a command the status bar says it too.
-- **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (decision for
-  the scroll bar). They follow every edit. A collapsed region with a match is opened only when the user goes to that
-  match with Find Next or Find Previous, and stays open then; while the user types, the view goes to its first line
-  (decision).
+- **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (observed).
+  They follow every edit. A collapsed region with a match is opened only when the user goes to that match with Find Next
+  or Find Previous, and stays open then; while the user types, the view goes to its first line (decision).
 - **QUICKFIND-015** (stage 1) — **Expressions**: the same syntax and the same look of a wrong one as in Find in Files
   (FINDFILES-015, FINDFILES-017). One mechanism finds for both (AGENTS.md rule 58). The button "(a)+" of FINDFILES-016 is
   here too (stage 2).
@@ -229,6 +228,8 @@ Sizes are screen pixels at 100%, measured on captures. Places inside the box cou
 | Grip | six dots in a triangle, 7 × 7 px, in the lower left corner | glyph extent |
 | List of earlier texts | 190 px wide, 65 px high with one text; rows 20 px, the line after the texts 1 px; the list of the new text as wide | pixel runs, row pitch from the text |
 | Menu of Find Next | 206 × 72 px, rows 22 px, 2 px above and below them, border 1 px; icons 8 px, names 39 px, shortcuts 139 px from the left edge | pixel runs, glyph and text extent |
+| Mark behind a match | as wide as its letters and as high as the line, here 46 × 17 px for six letters, so marks in two lines one above the other touch; a thin dark edge all around, about half a pixel | pixel runs of two marks |
+| Mark of a match in the scroll bar | 5 × 6 px, 12 px from the left edge of the scroll bar, which is 23 px wide; drawn over the thumb | pixel runs of two marks |
 | List of places | 162 × 74 px with four entries, rows 18 px, border 1 px | pixel runs |
 
 Colors, in the Dark theme. Letters and glyphs are the brightest sample:
@@ -250,6 +251,9 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 | List of earlier texts: fill, border, line; texts and entry; heading | #2E2E2E, #424242, #3D3D3D; #FAFAFA; #D6D6D6; a shadow of 4 px at the right and the bottom | pixel runs, brightest sample |
 | Menu of Find Next: fill, border; icons; names; shortcuts | #2E2E2E, #424242; #999999; #D6D6D6; #A4A4A4 | pixel runs, brightest sample |
 | List of places: fill, border; row of the present choice; letters | #2E2E2E, #707070; #1A1A1A; #FAFAFA | pixel runs, brightest sample |
+| Mark behind a match; its edge | #653306, which is #773800 at 80% over the editor's background; #4C2604 inside and #161616 outside | pixel runs |
+| Letters of a match | as without the mark: a keyword has #569CD6 in both | fully covered pixels |
+| Mark in the scroll bar | #773800 | pixel runs |
 | In the editor while the focus is in the box: frame of the current line; mark of the caret in the scroll bar | #464646, 2 px; #DCDCDC, both still there | pixel runs |
 
 ## Edge cases
@@ -264,10 +268,11 @@ Colors, in the Dark theme. Letters and glyphs are the brightest sample:
 ## Open questions
 
 1. Answered from captures (2026-12-19): where the box is, how big its parts are with and without Replace, its icons and
-   its lists (QUICKFIND-050 to QUICKFIND-052, "Measurements"). Still open, since no capture has a match in the open
-   document: the marks behind the matches, the selected match, marks in the scroll bar, the look when nothing is found,
-   and the tooltips. Wanted: captures of the box with "Current document" chosen, once with a text that the document has
-   several times, and once with one that it does not have.
+   its lists (QUICKFIND-050 to QUICKFIND-052), the marks behind the matches and in the scroll bar ("Measurements"). On
+   the capture with two matches the caret stands in another line, no match is selected, and both marks look the same.
+   Still open: how a match looks that Find Next has selected, the look when nothing is found, and the tooltips. Wanted: a
+   capture after pressing F3 with the box open, one with a text that is found nowhere, and one with the pointer resting
+   on a button of the box.
 2. Answered (operator, 2026-12-19): Esc leaves the caret where it was (QUICKFIND-004). That it stays at the match after
    Find Next is inferred.
 3. Answered (decision, 2026-12-19): the cross, the grip and the two entries of the captures are QUICKFIND-053 to

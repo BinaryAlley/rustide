@@ -620,9 +620,15 @@ are there.
 - **THEMEDARK-323** — Where to search: letters #FAFAFA; with its list open fill #333333, the arrow's part #3D3D3D. List:
   fill #2E2E2E, border #707070, row of the present choice #1A1A1A. The other lists of the box are as menus; the shortcuts
   in the menu of Find Next are #A4A4A4.
-
-The marks behind the matches, the selected match, the marks in the scroll bar and the look when nothing is found are not
-measured yet (open question 1 of the spec of the box).
+- **THEMEDARK-324** — Mark behind a match: #773800 at 80% opacity, which gives #653306 over the editor's background
+  #1E1E1E, with a thin dark edge (#4C2604 inside, #161616 outside). The letters keep their colors; a keyword is #569CD6
+  (THEMEDARK-066) with and without the mark.
+- **THEMEDARK-325** — Mark of a match in the vertical scroll bar: #773800, opaque, over the thumb, and over the
+  track the same (inferred).
+- **THEMEDARK-326** — Not measured yet, decisions until a capture shows them (open question 1 of the spec of the box): the
+  selected match has the fill of the selection, #264F78 (THEMEDARK-056), in place of the mark, as a token of its own, and
+  the same mark in the scroll bar as the others. When nothing is found, the search text has the border of a box with
+  wrong input (THEMEDARK-244).
 
 ## Measurements
 
@@ -646,6 +652,7 @@ measured yet (open question 1 of the spec of the box).
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | THEMEDARK-280 and THEMEDARK-281: pixels of our own captures; the others taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
 | Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
+| Search box in the editor, THEMEDARK-324 and THEMEDARK-325 | as listed | pixel runs, operator's capture; the opacity calculated from the two values, which agree in all three channels |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 
 ## Edge cases
