@@ -215,7 +215,11 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     single file is opened without a solution, the nearest `.rt/saves` above it is looked at too, for this file only.
   - **A solution from somebody else can bring such a folder.** A save is only finished when the file's real place is below
     the folder that has the `.rt`; an absolute path, one with "..", and one that leads out through a link are left alone
-    and named in the pane "Files".
+    and named in the pane "Files" as `failed`.
+  - **No save is ever finished into `.git` or `.rt`**, at any depth and in any spelling that the operating system takes for
+    these names, and none whose file itself has such a name. A repository cannot bring files in `.git`, but it can bring
+    `.rt/saves`, and a hook or a setting put into `.git` that way would run a program. This holds for temporary files
+    beside their file too.
   - The folder is made by the first save and stays; after a save there is nothing left in it.
 - **FILECMD-043** — **The user decides between two versions** (operator, 2026-12-19). When a save was cut off and the file was
   changed since by something else, a dialog says so in our own words: which file, that its last save was not finished, and
