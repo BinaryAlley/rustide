@@ -1,10 +1,52 @@
 //! Unit tests for [`TextFile`].
 
-use std::fs;
+use std::{collections::BTreeSet, ffi::OsString, fs, io, path::Path};
 
+use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineEnding, TextEncoding, TextError};
 
 use crate::{TextFile, TextFileError};
+
+/// Returns the names of everything in `folder`.
+fn names_in(folder: &Path) -> BTreeSet<OsString> {
+    fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.file_name()).collect()
+}
+
+/// Returns whether something at `path` is a link itself.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink())
+}
+
+/// Makes `link` lead to `file`.
+///
+/// # Errors
+///
+/// Returns why the link could not be made, such as that the right to make links is missing on Windows.
+fn link_file(file: &Path, link: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+
+    symlink(file, link)
+}
+
+/// Lets nobody write the file at `path` any more, or everybody who could before, as the user does with the box "Read-only" or with `chmod`.
+///
+/// # Errors
+///
+/// Returns why the file cannot be protected.
+fn protect_against_writing(path: &Path, is_protected: bool) -> io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        permissions.set_mode(if is_protected { 0o444 } else { 0o644 });
+    }
+    #[cfg(windows)]
+    permissions.set_readonly(is_protected);
+    fs::set_permissions(path, permissions)
+}
 
 #[test]
 fn read_when_the_file_is_text_should_keep_its_encoding_and_line_ending() {
@@ -67,4 +109,271 @@ fn write_when_the_folder_is_missing_should_fail() {
 
     // Assert
     assert!(matches!(written, Err(TextFileError::Unwritable { .. })), "{written:?}");
+}
+
+/// Covers FILECMD-038: also a first save, for which there is nothing to keep.
+#[test]
+fn write_when_the_file_is_new_should_create_it_and_nothing_else() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("new.txt");
+
+    // Act
+    let written = TextFile::write(&path, "text", TextEncoding::Utf8);
+
+    // Assert
+    assert_eq!(written, Ok(()));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("text"));
+    assert_eq!(names_in(folder.path()), BTreeSet::from(["new.txt".into()]));
+}
+
+/// Covers FILECMD-038: no other file is touched, whatever its name is.
+#[test]
+fn write_when_a_neighbor_has_the_name_of_an_earlier_temporary_file_should_not_touch_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (path, neighbor) = (folder.path().join("notes.txt"), folder.path().join("notes.txt.rustide-save"));
+    fs::write(&path, "old").expect("the file can be written");
+    fs::write(&neighbor, "the user's own").expect("the file can be written");
+
+    // Act
+    let written = TextFile::write(&path, "new", TextEncoding::Utf8);
+
+    // Assert
+    assert_eq!(written, Ok(()));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"));
+    assert_eq!(fs::read_to_string(&neighbor).ok().as_deref(), Some("the user's own"));
+}
+
+/// Covers FILECMD-038 and FILECMD-035.
+#[test]
+fn write_when_the_file_is_protected_against_writing_should_say_so_and_leave_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("protected.txt");
+    fs::write(&path, "old").expect("the file can be written");
+    protect_against_writing(&path, true).expect("the file can be protected");
+
+    // Act
+    let written = TextFile::write(&path, "new", TextEncoding::Utf8);
+
+    // Assert
+    let text = fs::read_to_string(&path);
+    let names = names_in(folder.path());
+    protect_against_writing(&path, false).expect("the protection can be taken away, so that the folder can be deleted");
+    assert_eq!(written, Err(TextFileError::Unwritable { path, reason: "the file is protected against writing".to_owned() }));
+    assert_eq!(text.ok().as_deref(), Some("old"));
+    assert_eq!(names, BTreeSet::from(["protected.txt".into()]));
+}
+
+/// Covers FILECMD-038: what is at the path has to be a file.
+#[test]
+fn write_when_the_path_is_a_folder_should_fail_and_leave_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("empty");
+    fs::create_dir_all(&path).expect("the folder can be created");
+
+    // Act
+    let written = TextFile::write(&path, "text", TextEncoding::Utf8);
+
+    // Assert
+    assert!(matches!(written, Err(TextFileError::Unwritable { .. })), "{written:?}");
+    assert!(path.is_dir());
+    assert_eq!(names_in(folder.path()), BTreeSet::from(["empty".into()]));
+}
+
+/// Covers FILECMD-038: a symbolic link stays one, also when it leads to the file over a second one in another folder.
+#[test]
+#[cfg_attr(windows, ignore = "a link to a file needs a right that most accounts on Windows do not have")]
+fn write_when_the_path_is_a_link_should_write_the_file_that_it_leads_to() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (shared, project) = (folder.path().join("shared"), folder.path().join("project"));
+    fs::create_dir_all(&shared).expect("the folder can be created");
+    fs::create_dir_all(&project).expect("the folder can be created");
+    let file = shared.join("settings.txt");
+    fs::write(&file, "old").expect("the file can be written");
+    let (middle, link) = (project.join("middle.txt"), project.join("link.txt"));
+    link_file(&Path::new("..").join("shared").join("settings.txt"), &middle).expect("this account may make links");
+    link_file(Path::new("middle.txt"), &link).expect("this account may make links");
+
+    for path in [&middle, &link] {
+        let text = format!("written to {}", path.display());
+
+        // Act
+        let written = TextFile::write(path, &text, TextEncoding::Utf8);
+
+        // Assert
+        assert_eq!(written, Ok(()));
+        assert!(is_link(&middle), "the first link, after {text}");
+        assert!(is_link(&link), "the second link, after {text}");
+        assert_eq!(fs::read_to_string(&file).ok(), Some(text));
+        assert_eq!(names_in(&shared), BTreeSet::from(["settings.txt".into()]));
+        assert_eq!(names_in(&project), BTreeSet::from(["link.txt".into(), "middle.txt".into()]));
+    }
+}
+
+/// Covers FILECMD-038: a link to nothing is written like a link to a file. The links are made as those to folders are, which Windows lets everybody make.
+#[test]
+fn write_when_links_lead_to_a_file_that_is_missing_should_create_it_there() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let shared = folder.path().join("shared");
+    fs::create_dir_all(&shared).expect("the folder can be created");
+    let (file, middle, link) = (shared.join("missing.txt"), folder.path().join("middle.txt"), folder.path().join("link.txt"));
+    link_folder(&file, &middle).expect("a link can be made");
+    link_folder(&middle, &link).expect("a link can be made");
+
+    // Act
+    let written = TextFile::write(&link, "text", TextEncoding::Utf8);
+
+    // Assert
+    assert_eq!(written, Ok(()));
+    assert!(is_link(&middle) && is_link(&link));
+    assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("text"));
+    assert_eq!(names_in(&shared), BTreeSet::from(["missing.txt".into()]));
+    assert_eq!(names_in(folder.path()), BTreeSet::from(["link.txt".into(), "middle.txt".into(), "shared".into()]));
+}
+
+/// Covers FILECMD-038: nobody can say which file is meant, so there is an error, and the links stay.
+#[test]
+fn write_when_links_lead_to_each_other_should_fail_and_leave_them() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (first, second) = (folder.path().join("first.txt"), folder.path().join("second.txt"));
+    link_folder(&second, &first).expect("a link can be made");
+    link_folder(&first, &second).expect("a link can be made");
+
+    // Act
+    let written = TextFile::write(&first, "text", TextEncoding::Utf8);
+
+    // Assert
+    assert!(matches!(&written, Err(TextFileError::Unwritable { path, .. }) if *path == first), "{written:?}");
+    assert!(is_link(&first) && is_link(&second));
+    assert_eq!(names_in(folder.path()), BTreeSet::from(["first.txt".into(), "second.txt".into()]));
+}
+
+/// Covers FILECMD-038: the permission bits, such as the one for running a script.
+#[cfg(unix)]
+#[test]
+fn write_when_the_file_has_permission_bits_should_keep_them() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    for mode in [0o755, 0o600, 0o664, 0o4750] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("build.sh");
+        fs::write(&path, "old").expect("the file can be written");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("the bits can be set");
+
+        // Act
+        let written = TextFile::write(&path, "new", TextEncoding::Utf8);
+
+        // Assert
+        let kept = fs::metadata(&path).map(|metadata| metadata.permissions().mode() & 0o7777);
+        assert_eq!(written, Ok(()), "mode {mode:o}");
+        assert_eq!(kept.ok(), Some(mode), "mode {mode:o}");
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"), "mode {mode:o}");
+    }
+}
+
+/// Covers FILECMD-038: attributes such as hidden, the time of creation, and what other programs have attached to the file.
+#[cfg(windows)]
+#[test]
+fn write_when_the_file_has_attributes_should_keep_them() {
+    use std::{
+        os::windows::fs::{FileTimesExt as _, MetadataExt as _},
+        process::Command,
+        time::{Duration, SystemTime},
+    };
+
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("hidden.txt");
+    let attached = folder.path().join("hidden.txt:origin");
+    fs::write(&path, "old and longer than the new text").expect("the file can be written");
+    fs::write(&attached, "attached").expect("a stream can be written");
+    let created = SystemTime::UNIX_EPOCH + Duration::from_hours(300_000);
+    let file = fs::File::options().write(true).open(&path).expect("the file can be opened");
+    file.set_times(fs::FileTimes::new().set_created(created).set_modified(created)).expect("the times can be set");
+    drop(file);
+    let status = Command::new("attrib").args(["+h", "+s"]).arg(&path).status().expect("attrib can be started");
+    assert!(status.success(), "attrib ended with {status}");
+    let before = fs::metadata(&path).expect("the file is there");
+
+    // Act
+    let written = TextFile::write(&path, "new", TextEncoding::Utf8);
+
+    // Assert
+    let after = fs::metadata(&path).expect("the file is there");
+    assert_eq!(written, Ok(()));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"));
+    assert_eq!(after.file_attributes(), before.file_attributes(), "the attributes");
+    assert_eq!(after.created().ok(), Some(created), "the time of creation");
+    assert!(after.modified().is_ok_and(|modified| modified > created), "the time of the last change is the one of the save");
+    assert_eq!(fs::read_to_string(&attached).ok().as_deref(), Some("attached"));
+}
+
+/// Covers FILECMD-038: the access rights, whether the file has them from its folder or of its own.
+#[cfg(windows)]
+#[test]
+fn write_when_the_file_has_access_rights_should_keep_them() {
+    use std::process::Command;
+
+    let cases: [(&str, &[&str]); 3] = [
+        ("one more of its own", &["/grant", "*S-1-5-32-546:(RX)"]),
+        ("only its own", &["/inheritance:d", "/grant", "*S-1-5-32-546:(R)"]),
+        ("from the folder", &["/reset"]),
+    ];
+    for (case, arguments) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("rights.txt");
+        fs::write(&path, "old").expect("the file can be written");
+        let icacls = |options: &[&str]| {
+            let output = Command::new("icacls").arg(&path).args(options).output().expect("icacls can be started");
+            assert!(output.status.success(), "case: {case}: {output:?}");
+        };
+        icacls(arguments);
+        let lists = tempfile::tempdir().expect("a temporary folder can be created");
+        let rights_as_text = |name: &str| {
+            let list = lists.path().join(name);
+            icacls(&["/save", &list.to_string_lossy()]);
+            TextFile::read(&list).map(|file| file.text).ok()
+        };
+        let before = rights_as_text("before.txt");
+
+        // Act
+        let written = TextFile::write(&path, "new", TextEncoding::Utf8);
+
+        // Assert
+        assert_eq!(written, Ok(()), "case: {case}");
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new"), "case: {case}");
+        assert!(before.is_some(), "case: {case}: the rights can be read");
+        assert_eq!(rights_as_text("after.txt"), before, "case: {case}");
+    }
+}
+
+/// Covers FILECMD-038: a save that another program prevents because it does not let the file go.
+#[cfg(windows)]
+#[test]
+fn write_when_the_file_cannot_be_replaced_should_leave_it_and_nothing_beside_it() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("held.txt");
+    fs::write(&path, "old").expect("the file can be written");
+    let share_reading_and_writing = 3;
+    let holder = fs::File::options().read(true).share_mode(share_reading_and_writing).open(&path).expect("the file can be opened");
+
+    // Act
+    let written = TextFile::write(&path, "new", TextEncoding::Utf8);
+
+    // Assert
+    drop(holder);
+    assert!(matches!(written, Err(TextFileError::Unwritable { .. })), "{written:?}");
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("old"));
+    assert_eq!(names_in(folder.path()), BTreeSet::from(["held.txt".into()]));
 }

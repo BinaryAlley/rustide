@@ -1,12 +1,13 @@
 //! Integration tests for [`FolderWatch`]: the one watcher for documents, the tree, the projects and Git (OUTSIDE-001, GITBASE-011).
 
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
     thread,
 };
 
-use rustide_platform::{FolderDepth, FolderWatch, FolderWatchError, FolderWatchEvent};
+use rustide_platform::{FolderDepth, FolderWatch, FolderWatchError, FolderWatchEvent, write_whole_file};
 use tempfile::TempDir;
 
 use crate::watched_folders::{WatchedFolders, block_on, read_events};
@@ -54,6 +55,23 @@ fn watch_when_another_program_changes_files_should_report_their_paths() {
             missing.retain(|path| !reported.contains(path));
         }
     }
+}
+
+/// Covers FILECMD-038 and OUTSIDE-001: a save is reported as a change of the file, and nothing appears and goes beside it.
+#[test]
+fn watch_when_a_file_is_saved_should_report_it_and_no_temporary_file() {
+    // Arrange
+    let mut folders = WatchedFolders::new(&["project"]).expect("the watch starts");
+    folders.write("project/saved.txt", "old").expect("the folder is there");
+    folders.watch("project", FolderDepth::WithSubfolders).expect("the folder can be followed");
+
+    // Act
+    write_whole_file(&folders.path("project/saved.txt"), b"new").expect("the file can be saved");
+    let reported = folders.reported_until("project/marker.txt").expect("changes are reported");
+
+    // Assert
+    let expected = ["project/marker.txt", "project/saved.txt"].map(|name| folders.path(name));
+    assert_eq!(reported, BTreeSet::from(expected));
 }
 
 /// A folder that was reported is followed from then on, so that whoever looks into it after the report misses nothing.

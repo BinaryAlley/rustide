@@ -145,6 +145,7 @@ fn handle_event_when_given_each_kind_of_event_should_report_where_to_look_or_not
         ("created", EventKind::Create(CreateKind::File), "real/new.txt", look_at("given/new.txt"), true),
         ("changed", EventKind::Modify(ModifyKind::Data(DataChange::Any)), "real/inner/file.txt", look_at("given/inner/file.txt"), true),
         ("closed after writing", EventKind::Access(AccessKind::Close(AccessMode::Write)), "real/file.txt", look_at("given/file.txt"), true),
+        ("a save that is not finished", EventKind::Create(CreateKind::File), "real/.rustide-save-0123456789abcdef.tmp", None, true),
         ("next to the folder", EventKind::Create(CreateKind::File), "real-too/file.txt", None, true),
         ("the folder itself changed", EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)), "real", None, true),
         ("the folder appeared", EventKind::Modify(ModifyKind::Name(RenameMode::To)), "real", None, true),

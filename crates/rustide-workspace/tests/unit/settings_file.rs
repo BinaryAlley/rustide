@@ -91,12 +91,16 @@ fn write_when_the_new_file_cannot_be_put_in_place_should_fail_and_keep_the_old_o
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let file = SettingsFile::new(folder.path());
     fs::write(file.path(), "{\"explorer.is-on\": false}").expect("the file can be written");
-    fs::create_dir_all(folder.path().join("settings.json.rustide-save")).expect("the folder can be created");
+    let usual = fs::metadata(file.path()).expect("the file is there").permissions();
+    let mut protected = usual.clone();
+    protected.set_readonly(true);
+    fs::set_permissions(file.path(), protected).expect("the file can be protected against writing");
 
     // Act
     let written = file.write(&one("explorer.is-on", json!(true)));
 
     // Assert
+    fs::set_permissions(file.path(), usual).expect("the protection can be taken away, so that the folder can be deleted");
     assert!(matches!(&written, Err(SettingsFileError::Unwritable { path, .. }) if path == file.path()), "{written:?}");
     assert_eq!(file.read(), Ok(one("explorer.is-on", json!(false))));
 }

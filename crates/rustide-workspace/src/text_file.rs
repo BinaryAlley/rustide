@@ -1,11 +1,8 @@
 //! The [`TextFile`] type.
 
-use std::{
-    fs::{self, File},
-    io::{self, Write as _},
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
+use rustide_platform::write_whole_file;
 use rustide_text::{LineEnding, TextEncoding};
 
 use crate::TextFileError;
@@ -38,36 +35,15 @@ impl TextFile {
         Ok(Self { text: decoded.text, encoding: decoded.encoding, line_ending })
     }
 
-    /// Writes `text` to `path` in `encoding`. The bytes go to a new file next to it first, which then replaces the
-    /// file, so a failed save never leaves a half-written file behind. The new file is on the disk before it takes the
-    /// old one's place, so neither does a power failure right after the save.
+    /// Writes `text` to the file at `path` in `encoding`, or creates it. Only the text changes: [`write_whole_file`] says what that means for a save that
+    /// fails, for links and for the rights and attributes of the file (FILECMD-038).
     ///
     /// # Errors
     ///
-    /// Returns [`TextFileError::Unwritable`] when the file cannot be written.
+    /// Returns [`TextFileError::Unwritable`] when the file cannot be written. Then it is as it was.
     pub fn write(path: &Path, text: &str, encoding: TextEncoding) -> Result<(), TextFileError> {
-        let unwritable = |error: io::Error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() };
-        let temporary = temporary_path(path);
-        File::create(&temporary)
-            .and_then(|mut file| {
-                file.write_all(&encoding.encode(text))?;
-                file.sync_all()
-            })
-            .map_err(unwritable)?;
-        fs::rename(&temporary, path).map_err(|error| {
-            if let Err(cleanup) = fs::remove_file(&temporary) {
-                tracing::warn!(%cleanup, ?temporary, "a temporary save file could not be removed");
-            }
-            unwritable(error)
-        })
+        write_whole_file(path, &encoding.encode(text)).map_err(|error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() })
     }
-}
-
-/// Returns the path of the temporary file a save of `path` writes first.
-fn temporary_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().map_or_else(Default::default, ToOwned::to_owned);
-    name.push(".rustide-save");
-    path.with_file_name(name)
 }
 
 #[cfg(test)]

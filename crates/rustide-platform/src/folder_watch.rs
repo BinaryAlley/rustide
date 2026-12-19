@@ -24,6 +24,7 @@ use crate::{
 /// - Each path that waits to be read is there once. When more than [`Self::MAXIMUM_WAITING_PATHS`] would wait, or the operating system lost changes because too
 ///   many came at once, one [`ChangesLost`](crate::FolderWatchEvent::ChangesLost) replaces them all, and the watch goes on.
 /// - Reading files is not reported.
+/// - A file that [`write_whole_file`](crate::write_whole_file) writes is reported, and the temporary one beside it is not.
 /// - When a followed folder itself is deleted, renamed or moved, its own path is reported and it is no longer followed. It can be followed again once it is
 ///   back. The same happens when a folder above it goes, as long as both are inside another followed folder. Elsewhere that is not noticed.
 ///

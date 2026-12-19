@@ -14,7 +14,7 @@ use notify::{
 };
 use parking_lot::Mutex;
 
-use crate::{FolderChangeReporter, FolderDepth, followed_folder::FollowedFolder};
+use crate::{FolderChangeReporter, FolderDepth, followed_folder::FollowedFolder, temporary_file::is_temporary_file};
 
 /// Keeps the operating system reporting the changes in a folder, for every followed folder that it contains.
 #[derive(Debug)]
@@ -138,9 +138,12 @@ fn configuration() -> Config {
 }
 
 /// Returns the paths to report for an event of the kind `kind` at `real_path`, one for each of `folders` that it concerns. Folders that have gone with what was
-/// there are reported by their own path and taken out of `folders`.
+/// there are reported by their own path and taken out of `folders`. The files that Rustide itself needs for a moment while it saves are reported to nobody.
 fn reported_paths(folders: &mut Vec<FollowedFolder>, real_path: &Path, kind: EventKind) -> Vec<PathBuf> {
     let mut paths = Vec::new();
+    if is_temporary_file(real_path) {
+        return paths;
+    }
     folders.retain(|followed| {
         let has_gone = is_departure(kind) && followed.real_path.starts_with(real_path);
         paths.extend(if has_gone { Some(followed.path.clone()) } else { followed.reported_path(real_path) });
