@@ -170,17 +170,26 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     Windows the access rights and attributes, such as hidden, and the time of creation.
   - A file that is protected against writing is not written; the reason says so (FILECMD-035).
   - No other file is touched, whatever its name is.
-- **FILECMD-042** — **A save that was cut off is finished by itself** (operator, 2026-12-19). When the power fails, or
-  Rustide ends, after the new text was written completely and before it has the file's name, the file is missing and the new
-  text lies beside it under a temporary name.
-  - The temporary file tells which file it belongs to, whatever that file's name is, and whether it is complete.
-  - When Rustide opens the solution the next time, it finds such files and gives them their names, before it reads what they
-    hold: the solution file, project files, documents, and its own settings. The same happens when a single file is opened.
-  - Only a file that is missing is restored, and only from a complete text. A file that is there is never replaced. What is
-    left over beside a file that is there is deleted, because that save never took place and the old file is whole.
+- **FILECMD-042** — **A save that was cut off goes on by itself, as if it was never interrupted** (operator, 2026-12-19).
+  When the power fails, or Rustide ends, in the middle of a save, the new text can lie beside the file under a temporary
+  name, and the file itself can be missing.
+  - The temporary file tells which file it belongs to, whatever that file's name is, whether it is complete, and for which
+    state of the old file it was made.
+  - When Rustide opens the solution the next time, it finds such files and finishes the saves, without a question, before it
+    reads what they hold: the solution file, project files, documents, and its own settings. The same happens when a
+    single file is opened.
+
+    | The file | The temporary file | What happens |
+    |---|---|---|
+    | missing | complete | it gets the file's name |
+    | there, as it was when the save began | complete | it takes the file's place |
+    | there, but changed since | complete | both stay, and the Output window names them, so that no text is lost |
+    | there | not complete | it is deleted; the old file is whole |
+    | missing | not complete | it stays, and the Output window names it |
+
   - A save that is just running, also in another Rustide, is not disturbed, although it looks the same for a moment.
-  - The Output window names each file that was restored, so nothing happens unseen. Finding them must not hold up the
-    opening of a large solution, nor the user interface (AGENTS.md rule 24).
+  - The Output window names each file whose save was finished. Finding them must not hold up the opening of a large
+    solution, nor the user interface (AGENTS.md rule 24).
 
 ### Automation
 
