@@ -148,6 +148,8 @@ const fn dark_colors() -> ThemeColors {
         dialog_disabled_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),         // THEMEDARK-185
         dialog_disabled_button_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-185
         dialog_disabled_button_text: ThemeColor::rgb(0x5C, 0x5C, 0x5C),         // THEMEDARK-185
+        dialog_check_box_outline: ThemeColor::rgb(0x70, 0x70, 0x70),            // THEMEDARK-206
+        dialog_check_box_mark: ThemeColor::rgb(0xD6, 0xD6, 0xD6),               // THEMEDARK-206
         dialog_text_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                // THEMEDARK-185
         dialog_text_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),              // THEMEDARK-185
         wrong_field: ThemeColor::rgb(0xF1, 0xBB, 0xBD),                         // THEMEDARK-302

@@ -167,17 +167,17 @@ impl PageRenderer<'_> {
     /// Returns the check box `shown` with its label. A click on either switches it (OPTIONS-041).
     fn check_box(&mut self, shown: &ShownCheckBox) -> Div {
         let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
-        let color = match (shown.declared.is_implemented(), shown.is_enabled) {
-            (false, _) => colors.not_implemented_text,
-            (true, false) => colors.text_disabled,
-            (true, true) => colors.text_primary,
+        let (color, box_outline, box_mark) = match (shown.declared.is_implemented(), shown.is_enabled) {
+            (false, _) => (colors.not_implemented_text, colors.not_implemented_text, colors.not_implemented_text),
+            (true, false) => (colors.text_disabled, colors.text_disabled, colors.text_disabled),
+            (true, true) => (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark),
         };
         let label = shown.declared.label();
         let name = name_of(shown);
         let label = if shown.declared.is_restart_required() { format!("{label} (requires restart)").into() } else { SharedString::new_static(label) };
         let (box_size, line_height) = (metrics.options_check_box_size, metrics.options_row_height.get() - 2.0);
         let box_name = format!("options-check-box-{name}");
-        let square = outlined_check_box(shown.value == Some(true), box_name.clone(), (box_size, box_size), color)
+        let square = outlined_check_box(shown.value == Some(true), box_name.clone(), (box_size, box_size), box_outline, box_mark)
             .debug_selector(move || box_name)
             .mt(px((line_height - box_size.get()) / 2.0));
         let (focus_handle, outline, bounds) = self.next_control();

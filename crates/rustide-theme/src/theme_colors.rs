@@ -252,6 +252,10 @@ pub struct ThemeColors {
     pub dialog_disabled_button_border: ThemeColor,
     /// The label of a dialog button that does nothing now (THEMEDARK-185).
     pub dialog_disabled_button_text: ThemeColor,
+    /// The outline of a check box in a dialog (THEMEDARK-206).
+    pub dialog_check_box_outline: ThemeColor,
+    /// The mark of a check box in a dialog (THEMEDARK-206).
+    pub dialog_check_box_mark: ThemeColor,
     /// The fill of a text box in a dialog (THEMEDARK-185).
     pub dialog_text_box_fill: ThemeColor,
     /// The 1 px border of a text box in a dialog that does not have the focus (THEMEDARK-185).

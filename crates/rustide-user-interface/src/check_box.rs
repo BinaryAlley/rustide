@@ -11,7 +11,7 @@ use crate::{ActiveTheme, icon, to_color, to_pixels};
 /// The check mark of a filled box that is on.
 const CHECK_MARK_ICON: &str = "check-box-check";
 
-/// The corners of the line of a check mark that is drawn in the color of its box, as shares of the box's size.
+/// The corners of the line of a check mark that is drawn in a color of the theme, as shares of the box's size.
 const CHECK_MARK: [(f32, f32); 3] = [(0.2, 0.5), (0.42, 0.72), (0.8, 0.28)];
 
 /// How wide that line is, as a share of the box's size.
@@ -30,12 +30,18 @@ pub fn check_box(is_checked: bool, name: impl Into<SharedString>, (width, height
         .group_hover(name, move |style| style.bg(hover_fill).border_color(hover_border))
 }
 
-/// Returns the box of a check box in a dialog, `width` wide and `height` tall, with a check mark when it `is_checked` (THEMEDARK-206). The outline and the mark
-/// have the color `color`, and nothing fills the box, so that it follows the theme and shows whether it can be used as its label does. Tests find the mark as
+/// Returns the box of a check box in a dialog, `width` wide and `height` tall, with a check mark when it `is_checked` (THEMEDARK-206). Its outline has the
+/// color `outline` and its mark the color `mark`, which say whether it can be used, and nothing fills it, so that it follows the theme. Tests find the mark as
 /// `name` with `-check` behind it.
-pub fn outlined_check_box(is_checked: bool, name: impl Into<SharedString>, (width, height): (LogicalPixels, LogicalPixels), color: ThemeColor) -> Div {
-    let check_mark = is_checked.then(|| div().size_full().child(drawn_check_mark(to_color(color))));
-    framed_box(&name.into(), (width, height), color, check_mark)
+pub fn outlined_check_box(
+    is_checked: bool,
+    name: impl Into<SharedString>,
+    (width, height): (LogicalPixels, LogicalPixels),
+    outline: ThemeColor,
+    mark: ThemeColor,
+) -> Div {
+    let check_mark = is_checked.then(|| div().size_full().child(drawn_check_mark(to_color(mark))));
+    framed_box(&name.into(), (width, height), outline, check_mark)
 }
 
 /// Returns a box called `name`, `width` wide and `height` tall, with the outline `border` around `check_mark`.

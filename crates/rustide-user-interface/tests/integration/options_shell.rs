@@ -19,6 +19,9 @@ pub(crate) const IS_ON: Setting<bool> = Setting { name: "test.is-on", default: f
 /// A setting that depends on [`IS_ON`], and is on until the user switches it off.
 pub(crate) const IS_LOUD: Setting<bool> = Setting { name: "test.is-loud", default: true, description: "Whether it is loud." };
 
+/// The label of a setting that is not implemented.
+pub(crate) const PLANNED_LABEL: &str = "Make it round";
+
 /// A setting in a group.
 pub(crate) const IS_LARGE: Setting<bool> = Setting { name: "test.is-large", default: true, description: "Whether it is large." };
 
@@ -280,7 +283,7 @@ fn register_test_pages(app: &mut App) -> Result<(), RegistrationError> {
             heading: Some(OptionsHeading::Text("Look")),
             items: vec![
                 OptionsItem::Setting(OptionsSetting::check_box(&IS_LARGE, "Make it large")),
-                OptionsItem::Setting(OptionsSetting::planned("Make it round").with_description("It is square so far.")),
+                OptionsItem::Setting(OptionsSetting::planned(PLANNED_LABEL).with_description("It is square so far.")),
             ],
         },
         OptionsItem::Group {

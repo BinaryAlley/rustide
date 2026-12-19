@@ -453,8 +453,10 @@ requirement names several roles, each is its own token.
   focus THEMEDARK-122 (inferred from THEMEDARK-185, the menus and the tree).
 - **THEMEDARK-205** — Drop-down box in a dialog: as the toolbar's, THEMEDARK-042, THEMEDARK-200 and THEMEDARK-201. Focused
   text box or drop-down box: border #999999 (inferred from THEMEDARK-114). Selected text: THEMEDARK-116.
-- **THEMEDARK-206** — Check box in a dialog: outline #FAFAFA, 1 px, no fill, the value of THEMEDARK-169; check mark
-  #FAFAFA; disabled: outline and mark #5C5C5C, the disabled label of THEMEDARK-185 (inferred).
+- **THEMEDARK-206** — Check box in a dialog: outline #707070, 1 px, no fill; check mark #D6D6D6 (observed, "Colors of the
+  window" in [../search/find-in-files.md](../search/find-in-files.md)). Disabled: outline and mark #5C5C5C, the disabled
+  label of THEMEDARK-185 (inferred). *Corrected (2026-12-19):* outline and mark were #FAFAFA, inferred from
+  THEMEDARK-169.
 - **THEMEDARK-210** — Output window text area: fill #252526, text #F1F1F1 (published). Selected text as in the editor,
   THEMEDARK-056 (inferred).
 - **THEMEDARK-211** — Output toolbar glyphs (published): lines and letters #E0E0E0, arrows #55AAFF, cross #F44B56

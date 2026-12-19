@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, check_box, dialog_drop_down_box, dialog_text_box, icon, to_color, to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, to_color, to_pixels,
 };
 
 use crate::{
@@ -82,18 +82,21 @@ impl FindWindow {
     }
 
     /// Returns the check box of `choice`, `left` further in than the others.
-    fn render_check_box(&self, choice: FindChoice, left: LogicalPixels, window: &Window, context: &Context<'_, Self>) -> Stateful<Div> {
+    fn render_check_box(&self, choice: FindChoice, left: LogicalPixels, context: &Context<'_, Self>) -> Stateful<Div> {
         let theme = ActiveTheme::of(context);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let name = SharedString::from(format!("find-window-check-box-{}", choice.name()));
         let selector = name.to_string();
         let is_on = choice.is_on(&self.choices(context).query);
-        let label_color = if choice.is_implemented() { colors.text_primary } else { colors.not_implemented_text };
+        let (label_color, outline, mark) = if choice.is_implemented() {
+            (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark)
+        } else {
+            (colors.not_implemented_text, colors.not_implemented_text, colors.not_implemented_text)
+        };
         let size = (metrics.find_check_box_size, metrics.find_check_box_size);
         div()
             .id(name.clone())
             .debug_selector(move || selector)
-            .group(name.clone())
             .flex_none()
             .h(to_pixels(metrics.find_check_box_pitch))
             .ml(to_pixels(left))
@@ -101,7 +104,7 @@ impl FindWindow {
             .items_center()
             .gap(to_pixels(metrics.find_button_gap))
             .on_click(move |_, _, app| set_choice(choice, if is_on { "false" } else { "true" }, app))
-            .child(check_box(is_on, name, size, window, context))
+            .child(outlined_check_box(is_on, name, size, outline, mark))
             .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(choice.label()))
     }
 
@@ -189,10 +192,8 @@ impl Render for FindWindow {
                 FindChoice::Text => controls,
                 FindChoice::LookIn => controls.child(gap()).child(self.render_look_in(&theme, window, context)),
                 FindChoice::FileTypes => controls.child(gap()).child(Self::render_file_types(&theme, window, context)).child(gap()),
-                FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles => {
-                    controls.child(self.render_check_box(choice, indented, window, context))
-                }
-                FindChoice::Option(_) | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, window, context)),
+                FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles => controls.child(self.render_check_box(choice, indented, context)),
+                FindChoice::Option(_) | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, context)),
             };
         }
         div()

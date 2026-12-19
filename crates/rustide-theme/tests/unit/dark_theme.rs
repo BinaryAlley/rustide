@@ -446,12 +446,14 @@ fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_mea
     }
 }
 
-/// Covers OPTIONS-010, THEMEDARK-240 to THEMEDARK-243 and THEMEDARK-245. Only the two borders are values of their own.
+/// Covers OPTIONS-010, THEMEDARK-206, THEMEDARK-240 to THEMEDARK-243 and THEMEDARK-245. Only the two borders and the check boxes are values of their own.
 #[test]
 fn dark_theme_when_called_should_color_the_options_window_with_its_specified_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 8] = [
+    let cases: [(&str, ColorToken, ThemeColor); 10] = [
         ("THEMEDARK-240 grip", |colors| colors.grip_dots, ThemeColor::rgb(0x66, 0x66, 0x66)),
+        ("THEMEDARK-206 check box outline in a dialog", |colors| colors.dialog_check_box_outline, ThemeColor::rgb(0x70, 0x70, 0x70)),
+        ("THEMEDARK-206 check box mark in a dialog", |colors| colors.dialog_check_box_mark, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
         ("THEMEDARK-241 fill of the tree", |colors| colors.dialog_fill, ThemeColor::rgb(0x24, 0x24, 0x24)),
         ("THEMEDARK-241 border of the tree", |colors| colors.options_tree_border, ThemeColor::rgb(0x6A, 0x6A, 0x75)),
         ("THEMEDARK-241 names", |colors| colors.text_primary, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),

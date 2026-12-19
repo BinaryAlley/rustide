@@ -3,7 +3,8 @@
 use gpui::{Background, Hsla, Pixels, Quad, VisualTestContext, px};
 use rustide_commands::CommandOutcome;
 use rustide_find_in_files::{FIND_RESULTS_WINDOW, FIND_WINDOW};
-use rustide_user_interface::{CLOSE_TOOL_WINDOW, DOCK, RESET_WINDOW_LAYOUT};
+use rustide_theme::Theme;
+use rustide_user_interface::{CLOSE_TOOL_WINDOW, DOCK, RESET_WINDOW_LAYOUT, to_color};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -216,6 +217,27 @@ fn buttons_when_the_text_is_empty_should_be_disabled() {
     assert_eq!(enabled(&windows), [true; 4]);
     press(&mut find_window, "backspace");
     assert_eq!(enabled(&windows), [false; 4]);
+}
+
+/// Covers FINDFILES-003, THEMEDARK-206 and NOTDONE-004: the check boxes follow the theme, so none has a light fill, and those that do nothing yet are red.
+#[test]
+fn check_box_when_drawn_should_have_an_outline_in_the_color_of_its_state_and_no_light_fill() {
+    // Arrange
+    let (_windows, mut find_window, _files) = opened().expect("the shell can be set up");
+    let colors = Theme::dark().colors;
+    let choices = OPTIONS.map(|option| (option, colors.dialog_check_box_outline));
+    let planned = ["includeExternalItems", "includeMiscellaneousFiles", "appendResults"].map(|choice| (choice, colors.not_implemented_text));
+
+    for (choice, expected) in choices.into_iter().chain(planned) {
+        // Act
+        let row = bounds_of(&mut find_window, check_box(choice));
+        let (quads, scale_factor) = find_window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+
+        // Assert
+        let in_the_row: Vec<Quad> = quads.into_iter().filter(|quad| row.scale(scale_factor).contains(&quad.bounds.center())).collect();
+        assert!(in_the_row.iter().any(|quad| quad.border_color == to_color(expected)), "{choice}: {in_the_row:?}");
+        assert!(in_the_row.iter().all(|quad| quad.background.as_solid() != Some(to_color(colors.check_box_fill))), "{choice}: {in_the_row:?}");
+    }
 }
 
 /// Covers FINDFILES-003 and FINDFILES-004: what the window shows is what is searched for.

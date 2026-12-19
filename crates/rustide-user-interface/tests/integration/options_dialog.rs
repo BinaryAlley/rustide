@@ -11,7 +11,9 @@ use serde_json::{Value, json};
 
 use crate::{
     file_command_shell::EXPLORER,
-    options_shell::{IS_DEEP, IS_LARGE, IS_LATE, IS_LOUD, IS_ON, IS_PRECISE, IS_TRACKING, OptionsShell, bounds_of, click, drawn, entry_of, press},
+    options_shell::{
+        IS_DEEP, IS_LARGE, IS_LATE, IS_LOUD, IS_ON, IS_PRECISE, IS_TRACKING, OptionsShell, PLANNED_LABEL, bounds_of, click, drawn, entry_of, press,
+    },
 };
 
 /// The size the window opens with, its title bar included.
@@ -277,9 +279,9 @@ fn simulate_click_when_a_check_box_or_its_label_is_clicked_should_switch_it() {
 }
 
 /// Covers OPTIONS-041, THEMEDARK-206 and AGENTS.md rule 58: the page draws the check box that all dialogs share, with its mark only while the setting is on,
-/// and in the color of its label, which says whether it can be used.
+/// and in the colors that say whether it can be used.
 #[test]
-fn open_when_a_page_has_check_boxes_should_draw_the_shared_one_in_the_color_of_the_label() {
+fn open_when_a_page_has_check_boxes_should_draw_the_shared_one_in_the_color_of_its_state() {
     // Arrange
     let mut shell = OptionsShell::new().expect("the shell can be set up");
     let (_main_window, mut window) = shell.open_windows("alpha.general");
@@ -292,15 +294,15 @@ fn open_when_a_page_has_check_boxes_should_draw_the_shared_one_in_the_color_of_t
         let outline = quads.iter().find(|quad| quad.bounds.contains(&bounds.center()) && is_the_box(quad.bounds.size.width.0)).map(|quad| quad.border_color);
         (outline, bounds_of(shown, &format!("{}-check", box_of(name))).is_some())
     };
-    let before = [IS_ON.name, IS_LOUD.name].map(|name| look(&mut window, name));
+    let before = [IS_ON.name, IS_LOUD.name, PLANNED_LABEL].map(|name| look(&mut window, name));
 
     // Act
     click(&mut window, &control(IS_ON.name));
     let after = [IS_ON.name, IS_LOUD.name].map(|name| look(&mut window, name));
 
     // Assert
-    let (usable, disabled) = (Some(to_color(colors.text_primary)), Some(to_color(colors.text_disabled)));
-    assert_eq!(before, [(usable, false), (disabled, true)], "{before:?}");
+    let [usable, disabled, planned] = [colors.dialog_check_box_outline, colors.text_disabled, colors.not_implemented_text].map(|color| Some(to_color(color)));
+    assert_eq!(before, [(usable, false), (disabled, true), (planned, false)], "{before:?}");
     assert_eq!(after, [(usable, true), (usable, true)], "the second one depends on the first");
 }
 

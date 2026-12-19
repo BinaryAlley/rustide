@@ -8,6 +8,9 @@ use rustide_user_interface::{ActiveTheme, check_box, dialog_drop_down_box, outli
 /// The color of the outlined check boxes, which nothing else in the window has.
 const OUTLINE: ThemeColor = ThemeColor::rgb(0x12, 0x34, 0x56);
 
+/// The color of their marks.
+const MARK: ThemeColor = ThemeColor::rgb(0x65, 0x43, 0x21);
+
 /// A window with two check boxes of each look and two drop-down boxes.
 struct ControlWindow;
 
@@ -18,8 +21,8 @@ impl Render for ControlWindow {
             .w(px(300.0))
             .child(div().debug_selector(|| "on".to_owned()).child(check_box(true, "box-on", size, window, context)))
             .child(div().debug_selector(|| "off".to_owned()).child(check_box(false, "box-off", size, window, context)))
-            .child(div().debug_selector(|| "outlined-on".to_owned()).child(outlined_check_box(true, "outlined-box-on", size, OUTLINE)))
-            .child(div().debug_selector(|| "outlined-off".to_owned()).child(outlined_check_box(false, "outlined-box-off", size, OUTLINE)))
+            .child(div().debug_selector(|| "outlined-on".to_owned()).child(outlined_check_box(true, "outlined-box-on", size, OUTLINE, MARK)))
+            .child(div().debug_selector(|| "outlined-off".to_owned()).child(outlined_check_box(false, "outlined-box-off", size, OUTLINE, MARK)))
             .child(dialog_drop_down_box("chosen".into(), true, window, context).debug_selector(|| "works".to_owned()))
             .child(dialog_drop_down_box("chosen".into(), false, window, context).debug_selector(|| "later".to_owned()))
     }
@@ -52,12 +55,15 @@ fn outlined_check_box_when_drawn_should_have_an_outline_and_no_fill() {
     let quads = window.update(|drawn, _| drawn.painted_quads());
 
     // Assert
-    // gpui draws the sides of an outline as quads of their own, of which only the side shows.
-    let outlined: Vec<_> = quads.iter().filter(|quad| quad.border_color == to_color(OUTLINE)).collect();
-    let covers = |quad: &Quad, place| quad.bounds.intersect(&quad.content_mask.bounds).contains(place);
-    let middles: Vec<_> = outlined.iter().map(|quad| quad.bounds.center()).collect();
+    // gpui draws a fill and each side of an outline as quads of their own, and of those for the sides only the side shows.
+    let middles: Vec<_> = quads.iter().filter(|quad| quad.border_color == to_color(OUTLINE)).map(|quad| quad.bounds.center()).collect();
+    let fills = |quad: &&Quad, place| {
+        let is_seen = quad.background.as_solid().is_some_and(|fill| fill.a > 0.0);
+        is_seen && quad.bounds.intersect(&quad.content_mask.bounds).contains(place)
+    };
+    let filled: Vec<_> = middles.iter().filter_map(|middle| quads.iter().find(|quad| fills(quad, middle))).collect();
     assert!(!middles.is_empty(), "there is no outline");
-    assert!(middles.iter().all(|middle| !outlined.iter().any(|quad| covers(quad, middle))), "a box is filled: {outlined:?}");
+    assert!(filled.is_empty(), "a box is filled: {filled:?}");
 }
 
 /// Covers FINDFILES-003 and NOTDONE-003: the box is as tall as a text box and as wide as there is room, and its arrow is washed while nothing can be chosen.
