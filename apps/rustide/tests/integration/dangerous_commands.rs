@@ -12,7 +12,7 @@ use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationRe
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, PermissionNeed};
 use rustide_git::COMMIT;
 use rustide_user_interface::{
-    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService, RUN_PROGRAMS,
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService, READ_THE_CLIPBOARD, RUN_PROGRAMS,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -109,7 +109,6 @@ const HARMLESS: &[&str] = &[
     "edit.next-method",
     "edit.next-subword",
     "edit.parameter-info",
-    "edit.paste",
     "edit.previous-bookmark",
     "edit.previous-bookmark-in-document",
     "edit.previous-bookmark-in-folder",
@@ -356,6 +355,8 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("build.rebuild-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.run-code-analysis", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("edit.paste", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+    ("edit.show-clipboard-history", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("error-list.show-help", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("file.close-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.exit", &[PermissionNeed::Always(&EXIT_RUSTIDE)]),
@@ -378,6 +379,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.load-entire-dependency-tree", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.open-in-terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.pack", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("solution-explorer.paste", &[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
     ("solution-explorer.publish", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
     ("solution-explorer.rebuild", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -421,7 +423,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("edit.rename", "it can change closed files"),
     ("edit.reorder-parameters", "it can change closed files"),
     ("edit.replace-in-files", "it can change closed files"),
-    ("edit.show-clipboard-history", "it shows what the user copied in other programs"),
     ("edit.undo-last-global-action", "it can change many files at once"),
     ("file.account-settings", "what accounts Rustide will have is open"),
     ("file.clone-repository", "contacts a server and writes many files; it also needs Open Solutions if it opens what it cloned"),
@@ -441,7 +442,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.open-containing-folder", "starts another program"),
     ("solution-explorer.open-folder-in-file-explorer", "starts another program"),
     ("solution-explorer.open-with", "it can start another program"),
-    ("solution-explorer.paste", "writes files"),
     ("solution-explorer.remove-unused-references", "changes a project file"),
     ("solution-explorer.rename", "renames files"),
     ("solution-explorer.save-as-solution-filter", "it can replace another file"),
@@ -552,6 +552,57 @@ fn create_when_called_should_list_every_permission_a_command_names() {
     assert!(permissions.iter().all(|permission| !permission.description.trim().is_empty()), "permissions: {permissions:?}");
     assert!(OPEN_SOLUTIONS.description.contains("open and close solutions"), "MCPOPTIONS-022: {}", OPEN_SOLUTIONS.description);
     assert!(COMMIT.description.contains("make, change and remove commits in your name"), "MCPOPTIONS-022: {}", COMMIT.description);
+}
+
+/// Covers MCPOPTIONS-022 and MCPOPTIONS-060: the permissions that several features share come in the order of the page, with Read the Clipboard last, and Git
+/// adds its own after them. Permissions that nothing needs yet may be there or not, but in their place.
+#[test]
+fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
+    // Arrange
+    let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
+    let not_needed_yet = ["Rename and Move Files", "Change Closed Files"];
+
+    // Act
+    let permissions = with_workbench(|app| CommandDispatcher::permissions(app)).expect("the workbench is created once");
+
+    // Assert
+    let (early, needed): (Vec<AgentPermission>, Vec<AgentPermission>) =
+        permissions.iter().copied().partition(|permission| not_needed_yet.contains(&permission.name));
+    assert_eq!(needed, shared);
+    let place = |name: &str| permissions.iter().position(|permission| permission.name == name);
+    for permission in early {
+        assert!(place(DELETE_FILES.name) < place(permission.name) && place(permission.name) < place(PUSH.name), "{}: {permissions:?}", permission.name);
+    }
+}
+
+/// Covers MCPOPTIONS-022: the name and the text of the new permission are those that the user reads on the page.
+#[test]
+fn read_the_clipboard_when_shown_should_say_what_can_be_private() {
+    // Assert
+    assert_eq!(READ_THE_CLIPBOARD.name, "Read the Clipboard");
+    assert_eq!(READ_THE_CLIPBOARD.description, "Agents may read and paste what you copied, also in other programs. That can be private, such as a password.");
+}
+
+/// Covers MCPOPTIONS-060: every command that pastes needs the permission, also one that is added later or does nothing yet. Copying and cutting need none.
+#[test]
+fn create_when_called_should_limit_every_command_that_pastes() {
+    // Act
+    let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
+
+    // Assert
+    let needs_the_clipboard = |command: &Command| needs_of(command).contains(&PermissionNeed::Always(&READ_THE_CLIPBOARD));
+    let is_pasting = |command: &Command| {
+        let text = format!("{} {}", command.id, command.label).to_lowercase();
+        text.contains("paste") || text.contains("clipboard history")
+    };
+    let pasting: Vec<&Command> = commands.iter().filter(|command| is_pasting(command)).collect();
+    let open: Vec<&str> = pasting.iter().filter(|command| !needs_the_clipboard(command)).map(|command| command.id.as_str()).collect();
+    assert!(pasting.len() >= 3, "{pasting:?}");
+    assert_eq!(open, Vec::<&str>::new(), "these paste without the permission");
+    for id in ["edit.copy", "edit.cut", "edit.line-cut", "solution-explorer.copy", "solution-explorer.copy-full-path"] {
+        let access = commands.iter().find(|command| command.id.as_str() == id).map(|command| command.agent_access);
+        assert_eq!(access, Some(AgentAccess::Harmless), "{id}");
+    }
 }
 
 /// Covers ADR 0006, point 2: a permission for some values of an argument names an argument that the command takes, so a typing error cannot open a gap.

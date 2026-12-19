@@ -1,16 +1,30 @@
 //! The behavior tests of AGENTS.md rule 63 and ADR 0006: what an agent may not do through MCP until the user turns it on, against a real workbench.
 
-use std::{cell::Cell, fs, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-use gpui::TestAppContext;
+use gpui::{ClipboardItem, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
-use rustide_commands::{CommandArguments, CommandId};
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
 use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
+
+/// What a person copied in another program.
+const SECRET: &str = "hunter2-secret";
+
+/// The file of the session as the agent has changed it.
+const CHANGED: &str = "changed first line\n";
+
+/// The connection of an agent beside that of the session, whose own has a low number.
+const OTHER_CONNECTION: AgentConnectionId = AgentConnectionId::new(u64::MAX);
 
 /// A real workbench that an agent uses through MCP, with a file it has opened and changed but not saved.
 struct AgentSession {
@@ -66,6 +80,44 @@ impl AgentSession {
         self.context.run_until_parked();
         responses.drain(..1.min(responses.len()));
         responses
+    }
+
+    /// Puts `text` on the clipboard, as another program does.
+    fn copy_elsewhere(&self, text: &str) {
+        self.context.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    }
+
+    /// Returns the text on the clipboard.
+    fn clipboard(&self) -> Option<String> {
+        self.context.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// Returns the text of the open document.
+    fn text(&self) -> Option<String> {
+        self.context.read(|app| StateRegistry::read(app, "shell.documents"))?.pointer("/documents/0/state/text")?.as_str().map(str::to_owned)
+    }
+
+    /// Returns the names of the states that show `text` somewhere.
+    fn states_with(&self, text: &str) -> Vec<&'static str> {
+        self.context.read(|app| {
+            let shows_it = |id: &str| StateRegistry::read(app, id).is_some_and(|value| value.to_string().contains(text));
+            StateRegistry::states(app).into_iter().map(|(id, _)| id).filter(|id| shows_it(id)).collect()
+        })
+    }
+
+    /// Returns another agent with a connection of its own, which was given `folder` when it connected.
+    fn agent_with(&self, folder: &Path) -> CommandOrigin {
+        let place = FolderPlace::new(folder).follow();
+        self.context.update(|app| AgentFolders::give(app, OTHER_CONNECTION, vec![place]));
+        CommandOrigin::Agent(Some(OTHER_CONNECTION))
+    }
+
+    /// Pastes for `origin`, without asking for permissions, as if all were on.
+    fn paste_for(&self, origin: CommandOrigin) -> CommandOutcome {
+        let paste = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new("edit.paste"), &CommandArguments::default(), app);
+        let outcome = self.context.update(|app| CommandDispatcher::run_for(app, origin, paste));
+        self.context.run_until_parked();
+        outcome
     }
 }
 
@@ -225,8 +277,10 @@ fn serve_mcp_when_an_agent_lists_the_tools_should_say_which_are_off() {
     };
     let open = description("command_file_open-project-solution");
     let (exit, answer, save) = (description("command_file_exit"), description("command_window_answer-question"), description("command_file_save"));
+    let paste = description("command_edit_paste");
     assert!(exit.contains("Exit Rustide") && exit.contains("is off"), "exit: {exit}");
     assert!(open.contains("Open Solutions") && open.contains("is off"), "open: {open}");
+    assert!(paste.contains("Read the Clipboard") && paste.contains("is off"), "paste: {paste}");
     assert!(answer.contains("shell.question") && answer.contains("permission"), "what an answer needs depends on the question: {answer}");
     assert!(!save.is_empty() && !save.contains("permission"), "save: {save}");
 }
@@ -290,5 +344,101 @@ fn serve_mcp_when_the_agent_that_caused_a_question_goes_away_should_cancel_it() 
         let documents = context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
         assert_eq!(documents.pointer("/documents/0/isDirty"), Some(&json!(true)), "{documents}");
         assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("first line\n"));
+    }
+}
+
+/// Covers MCPOPTIONS-060 and MCPOPTIONS-043: an agent can paste in no way without Read the Clipboard, also not with a command that does nothing yet. Nothing
+/// changes, and neither an answer nor a state shows what is on the clipboard, which a person could have copied in another program.
+#[test]
+fn serve_mcp_when_an_agent_pastes_should_refuse_and_show_nothing_of_the_clipboard() {
+    // Arrange
+    let session = AgentSession::with_changed_file().expect("the session can be set up");
+    session.copy_elsewhere(SECRET);
+    let path = session.file.display().to_string();
+
+    for (tool, arguments) in [
+        ("command_edit_paste", json!({})),
+        ("command_edit_paste", json!({ "path": path })),
+        ("command_edit_show-clipboard-history", json!({})),
+        ("command_solution-explorer_paste", json!({})),
+    ] {
+        // Act
+        let results = session.call(&[(tool, arguments.clone()), ("state_shell_documents", json!({})), ("state_shell_status-bar", json!({}))]);
+
+        // Assert
+        assert!(is_refused(results.first(), "Read the Clipboard"), "{tool} {arguments}: {results:?}");
+        assert!(!format!("{results:?}").contains(SECRET), "{tool} {arguments}: {results:?}");
+        assert_eq!(session.states_with(SECRET), Vec::<&str>::new(), "{tool} {arguments}");
+        assert_eq!(session.text().as_deref(), Some(CHANGED), "{tool} {arguments}");
+    }
+    assert_eq!(session.clipboard().as_deref(), Some(SECRET), "the clipboard stays as it is");
+}
+
+/// Covers MCPOPTIONS-060: pasting works for a person, who needs nothing, and for an agent that has the permission and was given the folder of the file. The
+/// text is then part of the document, where an agent can read it.
+#[test]
+fn run_for_when_a_person_or_an_agent_with_the_permission_pastes_should_insert_the_text() {
+    for is_agent in [false, true] {
+        // Arrange
+        let session = AgentSession::with_changed_file().expect("the session can be set up");
+        session.copy_elsewhere(SECRET);
+        let origin = if is_agent { session.agent_with(session.folder.path()) } else { CommandOrigin::User };
+
+        // Act
+        let outcome = session.paste_for(origin);
+
+        // Assert
+        let read = session.call(&[("state_shell_documents", json!({}))]);
+        assert_eq!(outcome, CommandOutcome::Completed, "{origin:?}");
+        assert_eq!(session.text(), Some(CHANGED.replace("changed ", &format!("changed {SECRET}"))), "{origin:?}");
+        assert!(format!("{read:?}").contains(SECRET), "{origin:?}: {read:?}");
+        assert!(session.states_with(SECRET).contains(&"shell.documents"), "{origin:?}: the test would see it in a state");
+    }
+}
+
+/// Covers MCPOPTIONS-059 and MCPOPTIONS-060: the permission to paste opens no way around the folders. An agent that has it, but was given another folder or
+/// none, changes nothing in the document and learns nothing of the clipboard.
+#[test]
+fn run_for_when_an_agent_with_the_permission_pastes_outside_its_folders_should_refuse_and_change_nothing() {
+    for has_another_folder in [true, false] {
+        // Arrange
+        let session = AgentSession::with_changed_file().expect("the session can be set up");
+        session.copy_elsewhere(SECRET);
+        let other_folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let origin = if has_another_folder { session.agent_with(other_folder.path()) } else { CommandOrigin::Agent(None) };
+
+        // Act
+        let outcome = session.paste_for(origin);
+
+        // Assert
+        let refusal = "This did not run. The file is outside the folders AI agents may use.";
+        assert_eq!(outcome, CommandOutcome::Failed { message: refusal.to_owned() }, "{origin:?}");
+        assert_eq!(session.text().as_deref(), Some(CHANGED), "{origin:?}");
+        assert_eq!(session.states_with(SECRET), Vec::<&str>::new(), "{origin:?}");
+    }
+}
+
+/// Covers MCPOPTIONS-060: an agent may copy and cut without any permission, which puts its text on the clipboard and shows nothing of what was there. It
+/// cannot paste its own text either, because nobody can tell whose text it is.
+#[test]
+fn serve_mcp_when_an_agent_copies_or_cuts_should_do_it_without_a_permission() {
+    for (tool, left) in [("command_edit_copy", CHANGED), ("command_edit_cut", " first line\n")] {
+        // Arrange
+        let session = AgentSession::with_changed_file().expect("the session can be set up");
+        session.copy_elsewhere(SECRET);
+
+        // Act
+        let results = session.call(&[
+            ("command_editor_set-selection", json!({ "anchor": "0", "head": "7" })),
+            (tool, json!({})),
+            ("command_edit_paste", json!({})),
+            ("state_shell_documents", json!({})),
+        ]);
+
+        // Assert
+        assert_eq!(results.get(1).map(|(_, is_error)| *is_error), Some(false), "{tool}: {results:?}");
+        assert_eq!((session.clipboard().as_deref(), session.text().as_deref()), (Some("changed"), Some(left)), "{tool}");
+        assert!(is_refused(results.get(2), "Read the Clipboard"), "{tool}: {results:?}");
+        assert!(!format!("{results:?}").contains(SECRET), "{tool}: {results:?}");
     }
 }

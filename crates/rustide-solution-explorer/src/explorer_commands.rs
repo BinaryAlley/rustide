@@ -1,7 +1,7 @@
 //! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-022).
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
+use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RUN_PROGRAMS};
 
 /// Toolbar: Back, to the place before the current one in the search history (SETOOL-018).
 pub(crate) const BACK: CommandId = CommandId::new("solution-explorer.back");
@@ -244,6 +244,7 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.remove" | "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
+        "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"
         | "solution-explorer.unload-project"
         | "solution-explorer.load-direct-dependencies"

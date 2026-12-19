@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 
 use gpui::TestAppContext;
-use rustide_commands::CommandAvailability;
+use rustide_commands::{AgentAccess, CommandAvailability, PermissionNeed};
+use rustide_user_interface::READ_THE_CLIPBOARD;
 
 use crate::editor_commands::{EDITOR_COMMANDS, KEY_CONTEXT, editor_commands, target_editor};
 
@@ -47,4 +48,19 @@ fn target_editor_when_nothing_is_open_should_say_why() {
     // Assert
     assert_eq!(active, Err("No document is open.".to_owned()));
     assert_eq!(named, Err("C:/missing.cs is not open.".to_owned()));
+}
+
+/// Covers MCPOPTIONS-060: of all commands of the editor only Paste brings in what is on the clipboard, so only it is limited for agents.
+#[test]
+fn editor_commands_when_listed_should_need_read_the_clipboard_for_paste_only() {
+    // Act
+    let commands = editor_commands();
+
+    // Assert
+    let limited: Vec<(&str, AgentAccess)> = commands
+        .iter()
+        .filter(|(command, _)| command.agent_access != AgentAccess::Harmless)
+        .map(|(command, _)| (command.id.as_str(), command.agent_access))
+        .collect();
+    assert_eq!(limited, [("edit.paste", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]))]);
 }

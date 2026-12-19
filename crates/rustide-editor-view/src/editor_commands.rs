@@ -4,9 +4,9 @@
 use std::{path::Path, rc::Rc};
 
 use gpui::{App, Entity};
-use rustide_commands::{Command, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_editor::EditorModel;
-use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, active_document, open_document};
+use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
 
 use crate::{EditorView, focused_commands::FocusedAction};
 
@@ -423,6 +423,9 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
             }
             if let Some(focused) = FocusedAction::of(*action) {
                 command = command.with_icon(focused.icon());
+            }
+            if *action == EditorAction::Edit(EditAction::Paste) {
+                command = command.with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]));
             }
             if *action == EditorAction::Edit(EditAction::Duplicate) {
                 command = command.with_more_shortcuts(DUPLICATE_MORE_SHORTCUTS);

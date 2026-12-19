@@ -1,9 +1,9 @@
 //! The Edit menu (MENUBAR-028 to MENUBAR-032) and its commands that do nothing yet.
 
 use gpui::App;
-use rustide_commands::{Command, CommandError, CommandId, MenuItem};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 
-use crate::{CommandDispatcher, REDO, UNDO};
+use crate::{CommandDispatcher, READ_THE_CLIPBOARD, REDO, UNDO};
 
 /// One row of the Edit menu as written in the spec: a command, a submenu or a separator.
 #[derive(Debug, Clone, Copy)]
@@ -245,9 +245,18 @@ const REFACTOR: &[Row] =
 pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandError> {
     for (id, label, shortcut, icon) in EDIT_NOT_IMPLEMENTED {
         let shortcut_context = (id == RENAME).then_some(RENAME_CONTEXT);
-        CommandDispatcher::register_placeholder(app, Command { shortcut, shortcut_context, icon, ..Command::new(CommandId::new(id), label) })?;
+        let agent_access = agent_access(id);
+        CommandDispatcher::register_placeholder(app, Command { shortcut, shortcut_context, icon, agent_access, ..Command::new(CommandId::new(id), label) })?;
     }
     Ok(())
+}
+
+/// Returns what agents need for the command `id` (ADR 0006).
+fn agent_access(id: &str) -> AgentAccess {
+    match id {
+        "edit.show-clipboard-history" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
+        _ => AgentAccess::Harmless,
+    }
 }
 
 /// Returns the rows of the Edit menu (MENUBAR-028).

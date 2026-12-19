@@ -555,7 +555,6 @@ fn answer_request_when_an_agent_changes_a_closed_document_should_say_why_not() {
         for (id, pairs) in [
             ("editor.insert-text", vec![("text", "by an agent ")]),
             ("editor.delete-word-forward", Vec::new()),
-            ("edit.paste", Vec::new()),
             ("edit.undo", Vec::new()),
             ("edit.undo-steps", vec![("count", "1")]),
             ("file.save", Vec::new()),
@@ -567,6 +566,10 @@ fn answer_request_when_an_agent_changes_a_closed_document_should_say_why_not() {
             assert!(is_refused(&outcome, refusal), "case: {id}, {name}, outcome: {outcome:?}");
             assert_eq!(shell.content(name), before, "case: {id}, {name}");
         }
+        // Pasting needs Read the Clipboard (MCPOPTIONS-060), so this agent has the permission: it does not open the folder.
+        let pasting = shell.run_for(AGENT, "edit.paste", &CommandArguments::default());
+        assert!(matches!(&pasting, CommandOutcome::Failed { message } if message.contains(refusal)), "case: edit.paste, {name}, outcome: {pasting:?}");
+        assert_eq!(shell.content(name), before, "case: edit.paste, {name}");
         assert_eq!(before.text, Some(format!("by the user {TEXT}")), "it can be read");
         assert_eq!(before.is_dirty, Some(true));
     }

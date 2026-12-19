@@ -138,7 +138,7 @@ mod work_in_progress;
 pub use active_theme::ActiveTheme;
 pub use agent_connections::AgentConnections;
 pub use agent_folders::AgentFolders;
-pub use agent_permissions::{DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
+pub use agent_permissions::{DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RUN_PROGRAMS};
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
