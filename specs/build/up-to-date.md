@@ -65,6 +65,8 @@ project and choosing a configuration comes with those commands.
   the build ran; then no record is written. The next build is right at the latest then. What the evaluation of the
   project names is known before the start. What shows up only during the build, as in the first one, is taken at the end
   and counts only if it was certainly not touched since the start; otherwise there is no record until the next build.
+  Certain are a file of the SDK or of a package, a file that this build wrote itself, and one that looks exactly as in
+  the project's last record, also if that is void.
 - **UPTODATE-013** — **Files changed just before.** File systems keep times only to a certain precision, up to two
   seconds. For a file that was changed less than two seconds before its state was taken, the record also holds a
   checksum of the content, and the check compares that too. Files that the build saved itself (BUILD-020) are often
@@ -72,9 +74,12 @@ project and choosing a configuration comes with those commands.
   archives and some tools give to all files.
 - **UPTODATE-014** — **One for each way of building**: project, configuration, platform, and every other setting that
   Rustide gives to MSBuild. Building Release does not void the record for Debug. If both write the same file, the
-  outputs no longer match the record, and the project is started.
+  outputs no longer match the record, and the project is started. A value that Rustide makes anew for every build and
+  that does not change the result, such as the name under which a build finds its compiler server, is not a setting in
+  this sense; the host's README lists them with the reason.
 - **UPTODATE-015** — **Where it is kept**: with Rustide's own data for the solution on this computer, so that it
-  survives closing the solution and restarting Rustide. It is never in the solution's folder and never taken from there:
+  survives closing the solution and restarting Rustide. It does not follow the user to another computer. Everything in
+  it can be made again, so deleting it costs one slower build and nothing else. It is never in the solution's folder and never taken from there:
   a solution from elsewhere must not be able to claim that it is up to date. A record that is damaged, incomplete, from
   another version of Rustide, or for a solution at another path counts as none.
 
@@ -166,7 +171,14 @@ project and choosing a configuration comes with those commands.
   Nor can an older file be noticed that came back before Rustide had any record of the project, for example while it
   was only built in a terminal, or after the record was damaged or had an older format: the first build in Rustide then
   believes MSBuild, as every other program does. Building every solution from scratch when it is first opened would
-  cost minutes for something that is rare. Rebuild helps.
+  cost minutes for something that is rare. Rebuild helps. The same holds for
+  - a file that a tool opens without saying so: a source generator or an analyzer that reads on its own, or a step that
+    reads more than its `Inputs` name;
+  - an SDK whose files were changed without a new version;
+  - Git's own settings and `.gitignore`, which can decide which sources are put into the symbols, but not what the
+    program does.
+
+  The manual names these limits, with Rebuild as the remedy.
 
 ### Generated files and steps of one's own
 
@@ -245,7 +257,8 @@ project and choosing a configuration comes with those commands.
 ### Speed
 
 - **UPTODATE-110** — The check runs in the background and can be cancelled like the rest of the build (BUILD-040). Each
-  file is looked at once per build, however many projects read it. Independent projects are checked at the same time.
+  file is looked at once per build, however many projects read it, and again only after a project was built that wrote
+  it. Independent projects are checked at the same time.
 - **UPTODATE-111** — **If nothing has to be started, nothing is**: no MSBuild, no building process, no evaluation of
   projects, no restore. If some have to be started, only they and the process for them are.
 - **UPTODATE-112** — Projects that are in doubt are started while others are still being checked, in the order of
