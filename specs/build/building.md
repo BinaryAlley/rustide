@@ -64,12 +64,14 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   while that window has the focus, otherwise the project of the active document (observed). With several projects
   selected the rows read "Build Selection", "Rebuild Selection" and so on, and there is no Pack row (observed). With
   none, for example with the solution selected, they read the same, again without Pack, and are disabled (observed).
-  Until stage 2 they read "Build Selection" and so on, in the red (decision). A file that belongs to several projects
+  Until stage 2 they read "Build Selection" and so on, in the red, "Pack Selection" among them (decision). A file that belongs to several projects
   stands for the first of them in Solution Explorer's order (decision).
 - **BUILD-004** (stage 1) — **When rows are enabled**: the solution rows while a solution is open and no build runs, the
   project rows while they name a project and no build runs, Cancel while a build runs and is not being cancelled yet
   (observed, apart from the time while it is being cancelled). During a build rows 10 and 11 are disabled too
-  (observed). Opening the menu does not count as moving the focus, as in MENUBAR-030.
+  (observed). Opening the menu does not count as moving the focus, as in MENUBAR-030. Rows 10 and 11 need an open
+  solution. A red row that has no rule yet is enabled while a solution is open and no build runs, so that choosing it
+  says that it is not available yet (decision, 2026-12-19).
 
 ### Context menus
 
@@ -195,10 +197,12 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   failed, and clicking that text shows the list (decision; in the product it slides out in place of the Output window
   and stays open, observed). After a cancelled build the Output window stays in front (observed).
 - **BUILD-052** (stage 1) — A window the user has closed is opened again by these two rules, at its last place (public
-  documentation for the Error List: it opens; its place is inferred).
+  documentation for the Error List: it opens; its place is inferred). If its group is auto-hidden, its tab comes back at
+  the edge and it stays hidden. The keyboard focus stays where it is, also in a floating window; only when the window in
+  use is covered by the one that is shown, because both are in one group, the focus goes on to that one (decision, 2026-12-19).
 - **BUILD-053** (stage 1) — **Status bar** (MAINWIN-033, MAINWIN-034). While a build runs, the text names it and its
-  progress, and an animated glyph replaces the framed box (public documentation for an icon that shows a running build;
-  the texts are decisions):
+  progress (the texts are decisions). An animated glyph in place of the framed box (public documentation for an icon that
+  shows a running build) comes when the framed box itself is drawn, in stage 2 (decision, 2026-12-19):
 
   | State | Text, for example |
   |---|---|
@@ -212,13 +216,17 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | cancelled | Build cancelled |
 
   The first number is the number of projects that have ended, plus one; the name is that of the project started last.
-  The time is the running time, updated once a second. Rebuild and Clean use their own words. The result stays until
+  Until the first project starts the text stays "Build started...", and the first number is never more than the second.
+  Before a count of one stands "1 error" or "1 warning"; a failure without an error in the list reads "Build failed";
+  warnings are named rather than that everything is up to date, skipped projects do not count for either; when no project
+  takes part, it reads "Build succeeded, there was nothing to build" (decision, 2026-12-19).
+  The time is the running time, updated once a second, from an hour on as 1:02:41. Rebuild and Clean use their own words. The result stays until
   another message replaces it (observed). The product shows less: "Build started..." for about a second, then "Ready"
   until the end, then "Build succeeded", "Build failed" or "Build canceled"; its whole status bar has a violet fill
   while a build runs (THEMEDARK-300), and a glyph of small blocks moves at the right, before the Git items, without a
   tooltip (observed).
 - **BUILD-054** (stage 1) — After the text come a 100 px wide progress bar, filled by the share of projects that have
-  ended and never moving back, and a small cross that runs `build.cancel`. Both are shown only while a build runs
+  ended and never moving back, and a small cross that runs `build.cancel`, with the tooltip "Cancel Build (Ctrl+Break)". Both are shown only while a build runs
   (decision; colors THEMEDARK-219). Clicking the text shows the Output window, or after a failed build the Error List
   (decision). In a narrow window both stay longer than the items of other features, and the cross longest, so that a
   build can always be cancelled there (decision, 2026-12-19).
