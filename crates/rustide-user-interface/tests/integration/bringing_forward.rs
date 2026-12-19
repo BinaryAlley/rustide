@@ -3,12 +3,12 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{Entity, TestAppContext};
+use gpui::{Entity, Modifiers, TestAppContext, point, px};
 use rustide_commands::CommandOutcome;
 use rustide_user_interface::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK_TOOL_WINDOW, DockingError, DockingEvent, DockingService, FLOAT, SHOW_TOOL_WINDOW, ToolWindowId,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     docking::{EXPLORER, OUTPUT, docked_tool_windows, run_for},
@@ -75,35 +75,47 @@ fn bring_forward_when_the_window_is_out_of_sight_should_show_it_where_it_was_and
     }
 }
 
-/// Covers BUILD-050 and BUILD-051: a window hidden to an edge neither slides out nor slides in, and one that is slid out elsewhere stays out.
+/// Covers BUILD-050, BUILD-051 and BUILD-052: a window hidden to an edge slides out and stays auto-hidden, in place of another one that is out. Nothing asks
+/// for the focus, unless the user worked in the one whose place it takes.
 #[test]
-fn bring_forward_when_a_window_is_auto_hidden_should_not_slide_anything() {
-    // Arrange
-    let context = TestAppContext::single();
-    let docking = docked_tool_windows(&context).expect("the commands are new");
-    for id in [EXPLORER, OUTPUT] {
-        run_for(&context, AUTO_HIDE, id);
-    }
-    let state = || context.read(|app| (docking.read(app).slid_out(), docking.read(app).layout().is_auto_hidden(OUTPUT)));
-    let mut states = Vec::new();
+fn bring_forward_when_a_window_is_auto_hidden_should_slide_it_out_and_keep_it_auto_hidden() {
+    for (out_before, moves_focus) in [(None, false), (Some(OUTPUT), false), (Some(EXPLORER), true)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = docked_tool_windows(&context).expect("the commands are new");
+        for id in [EXPLORER, OUTPUT] {
+            run_for(&context, AUTO_HIDE, id);
+        }
+        if let Some(id) = out_before {
+            run_for(&context, SHOW_TOOL_WINDOW, id);
+        }
+        let state = || {
+            context.read(|app| {
+                let service = docking.read(app);
+                (service.slid_out(), service.active(), service.layout().to_json())
+            })
+        };
+        let (was_out, active_before, layout_before) = state();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        let _subscription = context.update(|app| app.subscribe(&docking, move |_, event: &DockingEvent, _| recorded.borrow_mut().push(*event)));
 
-    // Act
-    let hidden = bring_forward(&context, &docking, OUTPUT);
-    states.push(state());
-    for slid_out in [OUTPUT, EXPLORER] {
-        run_for(&context, SHOW_TOOL_WINDOW, slid_out);
-        bring_forward(&context, &docking, OUTPUT).expect("the window is registered");
-        states.push(state());
-    }
+        // Act
+        let result = bring_forward(&context, &docking, OUTPUT);
 
-    // Assert
-    assert_eq!(hidden, Ok(()));
-    assert_eq!(states, [(None, true), (Some(OUTPUT), true), (Some(EXPLORER), true)]);
+        // Assert
+        let case = format!("out before: {out_before:?}");
+        let (active, requests) = if moves_focus { (Some(OUTPUT), vec![DockingEvent::FocusRequested(OUTPUT)]) } else { (active_before, Vec::new()) };
+        assert_eq!((result, was_out), (Ok(()), out_before), "{case}");
+        assert_eq!(state(), (Some(OUTPUT), active, layout_before), "{case}");
+        assert_eq!(*events.borrow(), requests, "{case}");
+    }
 }
 
-/// Covers BUILD-052: a window that was closed while its group is hidden to an edge gets its tab there back, and stays hidden.
+/// Covers BUILD-052: a window that was closed while its group is hidden to an edge gets its tab there back and slides out, while the user goes on working in
+/// the explorer.
 #[test]
-fn bring_forward_when_a_window_was_closed_in_an_auto_hidden_group_should_bring_back_its_tab_only() {
+fn bring_forward_when_a_window_was_closed_in_an_auto_hidden_group_should_bring_back_its_tab_and_slide_it_out() {
     // Arrange
     let context = TestAppContext::single();
     let docking = docked_tool_windows(&context).expect("the commands are new");
@@ -124,7 +136,49 @@ fn bring_forward_when_a_window_was_closed_in_an_auto_hidden_group_should_bring_b
 
     // Assert
     assert_eq!(result, Ok(()));
-    assert_eq!((before, state()), ((false, None, Some(EXPLORER)), (true, None, Some(EXPLORER))));
+    assert_eq!((before, state()), ((false, None, Some(EXPLORER)), (true, Some(OUTPUT), Some(EXPLORER))));
+}
+
+/// Covers BUILD-050, BUILD-051 and BUILDBASE-004 in the main window: the user types on in the document while a hidden window is out, another hidden one takes
+/// its place without the focus too, and only a press of the mouse outside slides it in. Agents read the same in the state.
+#[test]
+fn bring_forward_when_the_user_types_in_a_document_should_leave_the_window_out_until_the_mouse_is_pressed_outside_it() {
+    // Arrange
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    for id in [file_command_shell::EXPLORER, file_command_shell::OUTPUT] {
+        shell.run(AUTO_HIDE.as_str(), &[("toolWindow", id.as_str())]);
+    }
+    shell.open("typed.txt");
+    window.run_until_parked();
+    let hidden_and_out = || {
+        let state = shell.state("shell.docking");
+        ["/layout/autoHidden", "/slidOut"].map(|pointer| state.pointer(pointer).cloned().unwrap_or_default())
+    };
+    let [hidden, out_before] = hidden_and_out();
+    let focus_before = window.update(|drawn, app| drawn.focused(app));
+    let document = window.debug_bounds("fake-document").expect("the document is drawn");
+
+    for (id, selector, other) in [(file_command_shell::OUTPUT, "output", "explorer"), (file_command_shell::EXPLORER, "explorer", "output")] {
+        // Act
+        bring_forward(&shell.context, &shell.docking, id).expect("the window is registered");
+        window.run_until_parked();
+        window.simulate_keystrokes("a b enter");
+        shell.settle();
+
+        // Assert
+        assert_eq!(hidden_and_out(), [hidden.clone(), json!(selector)], "{selector}");
+        assert_eq!((window.debug_bounds(selector).is_some(), window.debug_bounds(other).is_some()), (true, false), "{selector}: which one is drawn");
+        assert_eq!(window.update(|drawn, app| drawn.focused(app)), focus_before, "{selector}");
+    }
+
+    // Act
+    window.simulate_click(document.origin + point(px(5.0), px(5.0)), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert!(focus_before.is_some() && out_before.is_null(), "nothing had the focus, or a window was out: {out_before}");
+    assert_eq!(hidden_and_out(), [hidden, Value::Null], "after the press");
 }
 
 /// Covers BUILD-052 in the main window, with both tool windows in one group: the focus goes on to the window shown when the one it covers was in use, and stays

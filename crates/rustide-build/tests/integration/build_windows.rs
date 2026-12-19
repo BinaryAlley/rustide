@@ -3,7 +3,7 @@
 
 use rustide_commands::CommandArguments;
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{AUTO_HIDE, CLOSE_TOOL_WINDOW, DockingService, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, ToolWindowId};
+use rustide_user_interface::{AUTO_HIDE, CLOSE_TOOL_WINDOW, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, ToolWindowId};
 use serde_json::{Value, json};
 
 use crate::{
@@ -174,29 +174,73 @@ fn build_when_it_does_not_fail_should_leave_the_windows_alone() {
     }
 }
 
-/// Covers BUILD-050 and BUILD-051: windows that are hidden to an edge stay there, and neither slides out.
+/// Returns the auto-hidden window that is slid out, after checking that both windows of building are still auto-hidden.
+fn slid_out_while_hidden(shell: &BuildShell) -> Option<ToolWindowId> {
+    shell.context.read(|app| {
+        let service = shell.docking.read(app);
+        assert!([OUTPUT, ERROR_LIST].iter().all(|id| service.layout().is_auto_hidden(*id)), "a window is no longer auto-hidden");
+        service.slid_out()
+    })
+}
+
+/// Covers BUILD-050, BUILD-051, BUILDBASE-004 and OPTPROJ-001: an auto-hidden Output window slides out when the build starts and stays out after its end,
+/// unless the build failed and the Error List takes its place. Each does so only while its setting is on, and neither takes the focus.
 #[test]
-fn build_when_the_windows_are_auto_hidden_should_leave_them_hidden() {
+fn build_when_the_windows_are_auto_hidden_should_slide_out_the_ones_that_the_settings_name() {
+    let cases = [
+        (true, true, BuildOutcome::Failed, Some(OUTPUT), Some(ERROR_LIST)),
+        (true, true, BuildOutcome::Succeeded, Some(OUTPUT), Some(OUTPUT)),
+        (true, false, BuildOutcome::Failed, Some(OUTPUT), Some(OUTPUT)),
+        (false, true, BuildOutcome::Failed, None, Some(ERROR_LIST)),
+        (false, false, BuildOutcome::Failed, None, None),
+    ];
+    for (shows_output, shows_error_list, outcome, while_running, at_the_end) in cases {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        choose(&shell, SHOW_OUTPUT, shows_output);
+        choose(&shell, SHOW_ERROR_LIST, shows_error_list);
+        run_for(&shell, AUTO_HIDE.as_str(), OUTPUT);
+        let before = slid_out_while_hidden(&shell);
+
+        // Act
+        let mut build = shell.start_build().expect("the build starts");
+        shell.wait_until_shown(|waiting| slid_out_while_hidden(waiting) == while_running);
+        shell.settle();
+        let out_while_running = slid_out_while_hidden(&shell);
+        build.send_response(outcome, [0, 1, 0, 0]).expect("the engine reads");
+        shell.wait_for_end();
+        shell.wait_until_shown(|waiting| slid_out_while_hidden(waiting) == at_the_end);
+        shell.settle();
+
+        // Assert
+        let case = format!("output: {shows_output}, error list: {shows_error_list}, {outcome:?}");
+        assert_eq!((before, out_while_running, slid_out_while_hidden(&shell)), (None, while_running, at_the_end), "{case}");
+        assert_eq!(window_in_use(&shell), Some(EXPLORER), "{case}");
+    }
+}
+
+/// Covers BUILD-052: only one auto-hidden window can be out at a time, so the focus goes on from the one that was in use to the one that takes its place.
+#[test]
+fn build_when_the_window_in_use_is_slid_out_should_move_the_focus_to_the_one_that_takes_its_place() {
     // Arrange
     let shell = shell_with_windows().expect("the shell can be set up");
-    run_for(&shell, AUTO_HIDE.as_str(), OUTPUT);
-    let are_hidden = || {
-        let check = |service: &DockingService| service.slid_out().is_none() && [OUTPUT, ERROR_LIST].iter().all(|id| service.layout().is_auto_hidden(*id));
-        shell.context.read(|app| check(shell.docking.read(app)))
-    };
-    let before = are_hidden();
+    for id in [EXPLORER, OUTPUT] {
+        run_for(&shell, AUTO_HIDE.as_str(), id);
+    }
+    run_for(&shell, SHOW_TOOL_WINDOW.as_str(), EXPLORER);
+    let state = |shown: &BuildShell| (slid_out_while_hidden(shown), window_in_use(shown));
+    let before = state(&shell);
 
     // Act
     let mut build = shell.start_build().expect("the build starts");
-    shell.settle();
-    let while_running = are_hidden();
+    let after_start = shell.wait_until_shown(|waiting| state(waiting) == (Some(OUTPUT), Some(OUTPUT)));
     build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]).expect("the engine reads");
     shell.wait_for_end();
-    shell.settle();
+    let after_failure = shell.wait_until_shown(|waiting| state(waiting) == (Some(ERROR_LIST), Some(ERROR_LIST)));
 
     // Assert
-    assert_eq!((before, while_running, are_hidden()), (true, true, true));
-    assert_eq!(window_in_use(&shell), Some(EXPLORER));
+    assert_eq!(before, (Some(EXPLORER), Some(EXPLORER)));
+    assert_eq!((after_start, after_failure), (true, true), "out and in use: {:?}", state(&shell));
 }
 
 /// Covers BUILD-021 and BUILD-050: a build that does not start, because a file cannot be saved, shows no window, neither before nor after that is known.

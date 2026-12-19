@@ -94,9 +94,9 @@ pub enum DockingEvent {
 /// A feature that wants a tool window to be seen, its own or that of another feature, has two ways:
 ///
 /// - The user asks for the window: [`DockingService::show`] shows it, slides it out when it is auto-hidden, and moves the focus to it.
-/// - Something that goes on by itself has news in it, such as a build that failed: [`DockingService::bring_forward`] puts it where it can be seen and disturbs
-///   nobody. A feature that only knows the identifier of another one's window takes [`DockingError::UnknownToolWindow`] for an answer, because that feature may
-///   not be there.
+/// - Something that goes on by itself has news in it, such as a build that failed: [`DockingService::bring_forward`] puts it where it can be seen, sliding it
+///   out when it is auto-hidden, and leaves the focus where the user works. A feature that only knows the identifier of another one's window takes
+///   [`DockingError::UnknownToolWindow`] for an answer, because that feature may not be there.
 #[derive(Debug)]
 pub struct DockingService {
     /// Where every tool window is.
@@ -196,20 +196,22 @@ impl DockingService {
     }
 
     /// Brings `id` forward without disturbing the user: it opens where it last was and becomes the selected tab of its group (BUILD-052). An auto-hidden one
-    /// gets its tab at the edge back and stays hidden, and nothing slides in.
+    /// slides out and stays auto-hidden (BUILD-050), in place of the one that is out, since only one can be. It stays out until the user presses the mouse
+    /// outside it, or another window takes its place or gets the focus.
     ///
     /// The user goes on working where they are: the active window, the focus, the window of the operating system in front and the navigation history stay as
-    /// they are, and no [`DockingEvent`] is emitted. There is one exception: when the tool window the user works in is in the same group, so that `id` now
-    /// covers it, the focus moves on to `id`, since nobody can go on typing into something that is not there.
+    /// they are, and no [`DockingEvent`] is emitted. There is one exception: when `id` takes the place of the tool window the user works in, because
+    /// both are in one group or both are auto-hidden, the focus moves on to `id`, since nobody can go on typing into something that is not there.
     ///
     /// # Errors
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
     pub fn bring_forward(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let place = self.registered(id)?.default_place;
-        let in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group)).filter(|shown| *shown != id);
+        let in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group));
         self.layout.show(id, place);
-        if !self.layout.is_auto_hidden(id) && in_front.is_some() && in_front == ToolWindowInUse::current(context) {
+        let replaced = if self.layout.is_auto_hidden(id) { self.slid_out.replace(id) } else { in_front }.filter(|other| *other != id);
+        if replaced.is_some() && replaced == ToolWindowInUse::current(context) {
             self.active = Some(id);
             Self::request_focus(id, context);
         }
