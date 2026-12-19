@@ -15,7 +15,8 @@ use crate::{
     message_place::register_message_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
-    save_prompt_commands::exit_or_prompt,
+    question_commands::register_question_commands,
+    saving_before_closing::exit_or_ask,
     undo_commands::{register_undo_commands, undo_toolbar_group},
 };
 
@@ -95,6 +96,7 @@ const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 /// Returns [`CommandError::DuplicateId`] when one of the commands or settings is already registered, and [`CommandError::DuplicatePermission`] when one of the
 /// permissions is.
 pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    register_question_commands(app)?;
     register_new_project_commands(app)?;
     register_document_commands(app, documents, solution)?;
     register_document_well_settings(app)?;
@@ -115,7 +117,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
         Ok(())
     });
     let exit_documents = documents.clone();
-    let exit: CommandHandler = Rc::new(move |_, handler_app| exit_or_prompt(&exit_documents, handler_app));
+    let exit: CommandHandler = Rc::new(move |_, handler_app| exit_or_ask(&exit_documents, handler_app));
     CommandDispatcher::register(
         app,
         Command::new(OPEN_PROJECT_SOLUTION, "Project/Solution...")

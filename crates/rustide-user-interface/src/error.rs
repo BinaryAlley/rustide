@@ -2,6 +2,8 @@
 
 use rustide_commands::CommandError;
 
+use crate::QuestionId;
+
 /// Why a docking layout change cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DockingError {
@@ -77,17 +79,114 @@ pub enum DocumentError {
         /// How many documents are open.
         count: usize,
     },
-    /// The save prompt is open, so nothing else may close until it is answered (EDITOR-121).
-    #[error("the save prompt is open; answer it first")]
-    SavePromptOpen,
-    /// The save prompt was answered while it was not open.
-    #[error("no save prompt is open")]
-    NoSavePrompt,
-    /// The answer is not one the save prompt takes.
-    #[error("{answer} is not an answer to the save prompt; write save, dont-save or cancel")]
-    UnknownSaveAnswer {
+}
+
+/// Why a kind of question cannot be registered, a question is not asked, or an answer does not reach one.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum QuestionError {
+    /// A kind with this identifier is already registered.
+    #[error("a kind of question with the id {kind} is already registered")]
+    DuplicateKind {
+        /// The kind's identifier.
+        kind: &'static str,
+    },
+    /// The kind, or the question, names an answer twice.
+    #[error("the question {kind} names the answer {answer} twice")]
+    DuplicateAnswer {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// The answer's identifier.
+        answer: &'static str,
+    },
+    /// The kind does not have exactly one default answer (QUESTION-020).
+    #[error("the question {kind} needs exactly one default answer, not {count}")]
+    NotOneDefault {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// How many it has.
+        count: usize,
+    },
+    /// The kind does not have exactly one way out (QUESTION-021).
+    #[error("the question {kind} needs exactly one answer that is the way out, not {count}")]
+    NotOneWayOut {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// How many it has.
+        count: usize,
+    },
+    /// The way out is not the last answer, so its button would not stand last (QUESTION-014).
+    #[error("the way out of the question {kind} has to be its last answer")]
+    WayOutNotLast {
+        /// The kind's identifier.
+        kind: &'static str,
+    },
+    /// The default answer needs a permission of losing something (QUESTION-020).
+    #[error("the default answer of the question {kind} must not need the permission {permission}, since it would lose something")]
+    UnsafeDefault {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// The permission's name.
+        permission: &'static str,
+    },
+    /// The way out needs a permission (QUESTION-062).
+    #[error("the way out of the question {kind} must not need the permission {permission}, since it changes nothing")]
+    WayOutNeedsPermission {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// The permission's name.
+        permission: &'static str,
+    },
+    /// A kind has too few answers, or a question too few or too many (QUESTION-014).
+    #[error("a question has two to four answers; {kind} has {count}")]
+    AnswerCount {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// How many it has.
+        count: usize,
+    },
+    /// The question is of a kind that is not registered.
+    #[error("no kind of question has the id {kind}")]
+    UnknownKind {
+        /// The kind's identifier.
+        kind: &'static str,
+    },
+    /// The answer is not one of the kind's, or the question leaves it out.
+    #[error("{answer} is not an answer to the question {kind}")]
+    UnknownAnswer {
+        /// The kind's identifier.
+        kind: &'static str,
         /// The rejected answer.
         answer: String,
+    },
+    /// The question leaves out its default or its way out.
+    #[error("the question {kind} must not leave out the answer {answer}")]
+    MissingAnswer {
+        /// The kind's identifier.
+        kind: &'static str,
+        /// The answer's identifier.
+        answer: &'static str,
+    },
+    /// Another question is open, and there are never two (QUESTION-036).
+    #[error("question {question} is open, \"{title}\"; it has to be answered first")]
+    AlreadyOpen {
+        /// The number of the open question.
+        question: QuestionId,
+        /// Its title.
+        title: String,
+    },
+    /// Rustide is exiting, so nobody could answer any more.
+    #[error("Rustide is exiting and asks nothing more")]
+    Exiting,
+    /// An answer was given while no question was open.
+    #[error("no question is open")]
+    NotOpen,
+    /// An answer was given to another question than the open one (QUESTION-061).
+    #[error("question {question} is not open; the open question is {open}")]
+    OtherOpen {
+        /// The number the answer was for, as it was written.
+        question: String,
+        /// The number of the open question.
+        open: QuestionId,
     },
 }
 
@@ -166,6 +265,9 @@ pub enum RegistrationError {
     /// A command could not be registered.
     #[error(transparent)]
     Command(#[from] CommandError),
+    /// A kind of question could not be registered.
+    #[error(transparent)]
+    Question(#[from] QuestionError),
     /// A state with this identifier is already registered.
     #[error("a state with the id {id} is already registered")]
     DuplicateState {

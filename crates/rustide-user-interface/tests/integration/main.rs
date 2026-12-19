@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-user-interface`.
 
+mod asked_questions;
 mod chosen_settings;
 mod dock_area;
 mod docking;
@@ -22,6 +23,10 @@ mod message_place;
 mod navigation_commands;
 mod navigation_service;
 mod output_service;
+mod question_commands;
+mod question_dialog;
+mod question_service;
+mod saving_before_closing;
 mod settings_registry;
 mod shell_commands;
 mod shell_outline;

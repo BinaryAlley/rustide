@@ -44,7 +44,8 @@ fn open_entry_when_its_document_was_closed_should_go_where_the_code_is_in_the_fi
 
         // Act
         shell.run("window.close-document", &[]);
-        shell.run("window.answer-save-prompt", &[("answer", answer)]);
+        let question = shell.state("shell.question")["id"].to_string();
+        shell.run("window.answer-question", &[("question", &question), ("answer", answer)]);
         shell.settle();
 
         // Assert

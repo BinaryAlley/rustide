@@ -11,8 +11,8 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, NavigationService, SolutionService, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
-    save_prompt_commands::{close_or_prompt, register_save_prompt_commands},
     save_service::{SaveService, changed_documents},
+    saving_before_closing::{close_or_ask, register_saving_questions},
 };
 
 /// File > Open > File... (Ctrl+O): opens a file in the editor registered for it.
@@ -142,7 +142,7 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     let close_documents = documents.clone();
     let close: CommandHandler = Rc::new(move |arguments, handler_app| {
         let path = document_path(&close_documents, arguments, handler_app)?;
-        close_or_prompt(&close_documents, &path, handler_app)
+        close_or_ask(&close_documents, &path, handler_app)
     });
     CommandDispatcher::register(
         app,
@@ -175,7 +175,7 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     });
     CommandDispatcher::register(app, Command::new(PIN_TAB, "Pin Tab").with_icon("pin").with_parameters(OPTIONAL_DOCUMENT_PARAMETERS), Some(pin))?;
     register_tab_strip_commands(app, documents)?;
-    register_save_prompt_commands(app, documents)?;
+    register_saving_questions(app)?;
     let state_documents = documents.clone();
     StateRegistry::register(
         app,

@@ -12,6 +12,12 @@ pub enum AgentAccess {
     Harmless,
     /// Agents may run the command only while every permission that applies to its arguments is on.
     NeedsPermissions(&'static [PermissionNeed]),
+    /// What an agent needs depends on more than the command's arguments, such as on the question that is open. A check that the feature sets next to the
+    /// command's handler says it each time an agent asks to run the command; while there is no such check, agents are refused.
+    DependsOnState {
+        /// What it depends on, in a sentence that agents read.
+        explanation: &'static str,
+    },
     /// Agents may never run the command, and no permission changes that.
     UserOnly {
         /// Why, in a sentence that agents read.

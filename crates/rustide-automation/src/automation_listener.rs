@@ -6,20 +6,20 @@ use std::{
     thread,
 };
 
-use crate::{AutomationClient, AutomationEndpoint, AutomationError, AutomationRequest, AutomationResponse};
+use crate::{AutomationClient, AutomationEndpoint, AutomationError, AutomationRequest, AutomationResponse, ChannelAutomationClient};
 
 /// The longest line accepted from a client, in bytes. Longer lines end the connection.
 pub(crate) const MAXIMUM_LINE_LENGTH: usize = 16 * 1024 * 1024;
 
 /// Starts listening on a free loopback port and serves each connection on its own thread, passing requests to
-/// `client`. A connection must send the endpoint's token as its first line; then each line is one
+/// `client`, each connection as an agent of its own. A connection must send the endpoint's token as its first line; then each line is one
 /// [`AutomationRequest`] in JSON, answered by one line holding an [`AutomationResponse`]. Returns the endpoint to
 /// publish.
 ///
 /// # Errors
 ///
 /// Returns [`AutomationError::ConnectionFailed`] when no port can be opened.
-pub fn listen_for_automation(client: impl AutomationClient + Clone + 'static) -> Result<AutomationEndpoint, AutomationError> {
+pub fn listen_for_automation(client: ChannelAutomationClient) -> Result<AutomationEndpoint, AutomationError> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|error| AutomationError::ConnectionFailed { reason: error.to_string() })?;
     let port = listener.local_addr().map_err(|error| AutomationError::ConnectionFailed { reason: error.to_string() })?.port();
     let endpoint = AutomationEndpoint::new(port);
@@ -28,7 +28,7 @@ pub fn listen_for_automation(client: impl AutomationClient + Clone + 'static) ->
         .name("automation-listener".to_owned())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
-                let connection_client = client.clone();
+                let connection_client = client.new_connection();
                 let connection_token = token.clone();
                 let spawned = thread::Builder::new().name("automation-connection".to_owned()).spawn(move || {
                     if let Err(error) = serve_connection(stream, &connection_token, &connection_client) {

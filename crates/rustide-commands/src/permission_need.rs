@@ -7,7 +7,8 @@ use crate::{AgentPermission, CommandArguments};
 pub enum PermissionNeed {
     /// The command needs the permission whatever its arguments are.
     Always(&'static AgentPermission),
-    /// The command needs the permission only when an argument has one of some values, such as the answer Don't Save of the save prompt.
+    /// The command needs the permission only when an argument has one of some values, such as the way to reset a branch that
+    /// throws changes away.
     ForArgument {
         /// The permission.
         permission: &'static AgentPermission,

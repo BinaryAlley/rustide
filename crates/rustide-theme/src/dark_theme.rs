@@ -136,11 +136,14 @@ const fn dark_colors() -> ThemeColors {
         completion_description_fill: ThemeColor::rgb(0x42, 0x42, 0x42),         // THEMEDARK-099
         completion_description_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-100
         completion_description_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),         // THEMEDARK-101
+        dialog_border: ThemeColor::rgb(0x70, 0x70, 0x70),                       // THEMEDARK-185
+        dialog_title_bar_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),               // THEMEDARK-185
         dialog_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                         // EDITOR-121
         dialog_list_border: ThemeColor::rgb(0x42, 0x42, 0x42),                  // EDITOR-121
         dialog_button_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                  // EDITOR-121
         dialog_default_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),          // EDITOR-121
         dialog_default_button_border: ThemeColor::rgb(0x99, 0x99, 0x99),        // EDITOR-121
+        focus_outline: ThemeColor::rgb(0x99, 0x99, 0x99),                       // THEMEDARK-245
         not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),                // THEMEDARK-108
         not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C),    // THEMEDARK-109
         toolbar_split_button_divider: ThemeColor::rgb(0x66, 0x66, 0x66),        // THEMEDARK-103
@@ -268,15 +271,20 @@ const fn dark_metrics() -> ThemeMetrics {
         completion_description_padding_top: LogicalPixels::new(3.0),
         completion_description_padding_right: LogicalPixels::new(4.0),
         completion_description_line_height: LogicalPixels::new(16.0),
-        save_prompt_width: LogicalPixels::new(336.0),
-        save_prompt_height: LogicalPixels::new(292.0),
+        question_minimum_width: LogicalPixels::new(336.0),
+        question_maximum_width: LogicalPixels::new(560.0),
+        dialog_title_bar_height: LogicalPixels::new(30.0),
+        dialog_title_inset: LogicalPixels::new(8.0),
         dialog_content_inset: LogicalPixels::new(21.0),
         dialog_question_top: LogicalPixels::new(20.0),
         dialog_question_line_height: LogicalPixels::new(16.0),
         dialog_list_gap: LogicalPixels::new(6.0),
-        save_prompt_list_height: LogicalPixels::new(157.0),
+        question_list_height: LogicalPixels::new(157.0),
+        question_detail_gap: LogicalPixels::new(12.0),
         dialog_list_text_inset: LogicalPixels::new(7.0),
+        dialog_button_top: LogicalPixels::new(19.0),
         dialog_button_width: LogicalPixels::new(80.0),
+        dialog_button_padding: LogicalPixels::new(10.0),
         dialog_button_height: LogicalPixels::new(24.0),
         dialog_button_gap: LogicalPixels::new(10.0),
         dialog_button_bottom: LogicalPixels::new(20.0),

@@ -1,0 +1,59 @@
+//! The command that answers the open question, and the state that shows it (QUESTION-060, QUESTION-061).
+
+use std::rc::Rc;
+
+use gpui::App;
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
+
+use crate::{CommandDispatcher, CommandHandler, QuestionService, StateRegistry};
+
+/// Answers the open question, as its buttons do.
+pub const ANSWER_QUESTION: CommandId = CommandId::new("window.answer-question");
+
+/// The state that shows the open question.
+const QUESTION_STATE: &str = "shell.question";
+
+/// The inputs of [`ANSWER_QUESTION`].
+const ANSWER_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "question",
+        description: "The number of the question, the id that the state shell.question shows, in digits.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "answer",
+        description: "The id of one of the question's answers, as the state shell.question shows them.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// What agents need to answer a question.
+const ANSWER_ACCESS: AgentAccess = AgentAccess::DependsOnState {
+    explanation: "What an AI agent needs for it depends on the open question: read the state shell.question, which lists the permissions of each answer and whether an agent may give it now.",
+};
+
+/// Registers the command that answers the open question and the state `shell.question`. The shell does this with its other commands, before any feature
+/// registers its kinds of questions.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command or the state is already registered.
+pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
+    let answer: CommandHandler = Rc::new(|arguments, handler_app| {
+        let (question, answer) = (arguments.get("question").unwrap_or_default(), arguments.get("answer").unwrap_or_default());
+        QuestionService::answer(handler_app, question, answer).map_err(|error| error.to_string())
+    });
+    let command = Command::new(ANSWER_QUESTION, "Answer Question").with_parameters(ANSWER_PARAMETERS).with_agent_access(ANSWER_ACCESS);
+    CommandDispatcher::register(app, command, Some(answer))?;
+    CommandDispatcher::set_agent_needs(app, ANSWER_QUESTION, Rc::new(QuestionService::agent_needs));
+    StateRegistry::register_long(
+        app,
+        QUESTION_STATE,
+        "The open question, which every other window waits for: its number, kind, title, text and note, its answers with what an AI agent needs for each, who caused it, and its items. Every field is null or empty while no question is open.",
+        // Every permission is off until there are settings that hold the user's choices (ADR 0006, point 9).
+        Rc::new(|reader_app, part| QuestionService::state(reader_app, part, &|_| false)),
+    )
+    .map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })
+}

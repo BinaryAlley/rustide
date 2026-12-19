@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use crate::{
     DocumentEntry, DocumentError, SettingsRegistry, SolutionService, TabLayout,
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
-    save_prompt::SavePrompt,
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
     text_field_in_use::TextFieldInUse,
@@ -89,8 +88,6 @@ pub struct DocumentWell {
     is_tab_list_open: bool,
     /// The hint shown the first time the tabs overflow one row.
     overflow_hint: OverflowHint,
-    /// The save prompt, while it is open (EDITOR-121).
-    save_prompt: Option<SavePrompt>,
     /// What decides the colors of the tabs (DOCWELL-013).
     coloring: TabColoring,
 }
@@ -437,36 +434,6 @@ impl DocumentWell {
     /// Returns the rows of tabs as the tab strip last drew them, each with the paths of its tabs.
     pub(crate) fn drawn_rows(&self) -> &[Vec<PathBuf>] {
         &self.drawn.rows
-    }
-
-    /// Returns the save prompt, while it is open.
-    pub(crate) const fn save_prompt(&self) -> Option<&SavePrompt> {
-        self.save_prompt.as_ref()
-    }
-
-    /// Opens `prompt` (EDITOR-121).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DocumentError::SavePromptOpen`] when a save prompt is open already; it stays as it is.
-    pub(crate) fn open_save_prompt(&mut self, prompt: SavePrompt, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
-        if self.save_prompt.is_some() {
-            return Err(DocumentError::SavePromptOpen);
-        }
-        self.save_prompt = Some(prompt);
-        context.notify();
-        Ok(())
-    }
-
-    /// Closes the save prompt and returns it, to act on its answer.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DocumentError::NoSavePrompt`] when no save prompt is open.
-    pub(crate) fn take_save_prompt(&mut self, context: &mut Context<'_, Self>) -> Result<SavePrompt, DocumentError> {
-        let prompt = self.save_prompt.take().ok_or(DocumentError::NoSavePrompt)?;
-        context.notify();
-        Ok(prompt)
     }
 
     /// Makes the document at `path` the active one and asks the view to focus it.

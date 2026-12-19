@@ -1,0 +1,299 @@
+//! The [`QuestionService`] type: the extension point through which every feature asks the user (specs/shell/question-dialog.md).
+
+use std::{fmt, future, rc::Rc};
+
+use gpui::{App, Global, Subscription};
+use rustide_commands::{AgentPermission, CommandArguments};
+use serde_json::{Value, json};
+
+use crate::{AgentConnections, CommandDispatcher, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart, asked_question::AskedQuestion};
+
+/// What a feature does with the answer to its question: it gets the answer's identifier.
+type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
+
+/// Asks the user before Rustide loses something, deletes something or does anything else that cannot be taken back. Every feature asks through it, and none
+/// draws a question of its own (QUESTION-001).
+///
+/// A feature registers each kind of question that it has with [`QuestionService::register`], in its registration function, and asks one with
+/// [`QuestionService::ask`]. The shell shows the dialog, shows the question to agents as the state `shell.question`, takes the answer through the command
+/// [`crate::ANSWER_QUESTION`], and checks what an agent needs for it. The feature keeps no dialog and no state for it (QUESTION-052).
+///
+/// # What a feature gives
+///
+/// - For each kind, its answers: which is the default, which the way out, and what each one needs from an agent. Everything that follows from an answer counts:
+///   one that deletes a file with unsaved changes needs Delete Files and Discard Unsaved Work.
+/// - For each question, its texts, everything that is affected, and the labels of the buttons.
+/// - What it does with the answer, as a function that gets the answer's identifier.
+///
+/// # What a feature may rely on
+///
+/// - Asking returns at once. Every question that [`QuestionService::ask`] accepted gets exactly one answer, later: never before `ask` has returned, so a
+///   feature can ask while it changes its own entity. A question that `ask` refused gets none.
+/// - The answer is one that the question has. It is the way out when the user gives up, when the feature takes the question back with
+///   [`QuestionService::withdraw`], when the agent that caused it goes away, and when Rustide exits.
+/// - When the answer arrives, the question is closed. The feature can ask the next one from there, and what it does counts as done by whoever caused the
+///   question: [`CommandDispatcher::origin`] returns the question's origin, whoever answered.
+/// - A command whose handler asked and returned `Ok` ends as [`rustide_commands::CommandOutcome::Asked`]; the feature does nothing for that.
+/// - Characters that disguise a text are replaced, so names can be given as they are (QUESTION-068).
+///
+/// # What a feature must do
+///
+/// - Find out everything it has to ask about before it starts, and ask once (QUESTION-037). A command that would ask while another question is open does
+///   nothing and returns that error; [`QuestionService::check_none_open`] says so before any work.
+/// - Read [`CommandDispatcher::origin`] when its command starts, and keep it for the question if it first looks something up in the background.
+/// - Check, when the answer arrives, that what the question said is still true, and if not, do nothing and ask again with the new facts (QUESTION-022). Other
+///   windows, agents and programs go on while a question is open.
+/// - Do nothing at all when the answer is the way out.
+/// - Not expect a window: headless, the question exists as state and is answered through the command.
+///
+/// # Examples
+///
+/// ```
+/// use std::rc::Rc;
+///
+/// use gpui::App;
+/// use rustide_commands::{Command, CommandId};
+/// use rustide_user_interface::{
+///     CommandDispatcher, DISCARD_UNSAVED_WORK, Question, QuestionAnswer, QuestionKind,
+///     QuestionService, RegistrationError, StatusMessage,
+/// };
+///
+/// /// Whether the notes are cleared.
+/// const CLEAR_NOTES: QuestionKind = QuestionKind {
+///     id: "notes.clear",
+///     description: "Whether all notes are thrown away.",
+///     answers: &[
+///         QuestionAnswer {
+///             id: "clear",
+///             permissions: &[&DISCARD_UNSAVED_WORK],
+///             is_default: false,
+///             is_way_out: false,
+///         },
+///         QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true },
+///     ],
+///     user_only: None,
+/// };
+///
+/// /// Registers the notes feature.
+/// pub fn register_notes(app: &mut App) -> Result<(), RegistrationError> {
+///     QuestionService::register(app, CLEAR_NOTES)?;
+///     let clear = Rc::new(|_: &_, handler_app: &mut App| {
+///         let question = Question {
+///             kind: CLEAR_NOTES.id,
+///             origin: CommandDispatcher::origin(handler_app),
+///             title: "Clear Notes".into(),
+///             text: "All notes will be deleted for good.".into(),
+///             items: Vec::new(),
+///             note: None,
+///             labels: vec![("clear", "Clear".into()), ("cancel", "Cancel".into())],
+///         };
+///         QuestionService::ask(handler_app, question, |answer, answer_app| {
+///             if answer == "clear" {
+///                 StatusMessage::set(answer_app, "Notes cleared");
+///             }
+///         })
+///         .map(drop)
+///         .map_err(|error| error.to_string())
+///     });
+///     let command = Command::new(CommandId::new("notes.clear"), "Clear Notes...");
+///     CommandDispatcher::register(app, command, Some(clear))?;
+///     Ok(())
+/// }
+///
+/// let context = gpui::TestAppContext::single();
+/// assert_eq!(context.update(register_notes), Ok(()));
+/// assert_eq!(context.read(QuestionService::kinds), [CLEAR_NOTES]);
+/// ```
+#[derive(Default)]
+pub struct QuestionService {
+    /// The registered kinds, in the order they were registered.
+    kinds: Vec<QuestionKind>,
+    /// The open question, with what its feature does with the answer.
+    open: Option<(Rc<AskedQuestion>, Answered)>,
+    /// The number of the last question.
+    last_number: u64,
+    /// Whether Rustide is exiting.
+    is_exiting: bool,
+    /// Gives the open question the way out when Rustide exits.
+    exit_subscription: Option<Subscription>,
+}
+
+impl fmt::Debug for QuestionService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("QuestionService")
+            .field("kinds", &self.kinds)
+            .field("open", &self.open.as_ref().map(|(question, _)| question))
+            .field("last_number", &self.last_number)
+            .field("is_exiting", &self.is_exiting)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Global for QuestionService {}
+
+impl QuestionService {
+    /// Registers a kind of question. A feature does this once, at start-up, in its registration function.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuestionError::DuplicateKind`] when a kind with the same identifier is registered, and otherwise what makes the answers unsafe: there are
+    /// fewer than two, an identifier is used twice, there is not exactly one default or not exactly one way out, the way out is not the last answer, the
+    /// default needs Discard Unsaved Work or Delete Files, or the way out needs a permission.
+    pub fn register(app: &mut App, kind: QuestionKind) -> Result<(), QuestionError> {
+        let service = app.default_global::<Self>();
+        if service.kinds.iter().any(|registered| registered.id == kind.id) {
+            return Err(QuestionError::DuplicateKind { kind: kind.id });
+        }
+        kind.check_answers()?;
+        service.kinds.push(kind);
+        Ok(())
+    }
+
+    /// Returns every registered kind, in the order they were registered.
+    pub fn kinds(app: &App) -> Vec<QuestionKind> {
+        app.try_global::<Self>().map_or_default(|service| service.kinds.clone())
+    }
+
+    /// Asks `question` and returns its number; `answered` gets the identifier of the answer, exactly once and after this function has returned.
+    ///
+    /// When the question was caused by an agent whose connection has ended, nobody waits for it any more: no question opens and `answered` gets the way out.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the question is not asked, and `answered` is never called: it does not fit its kind, Rustide is exiting, or another question is open.
+    pub fn ask(app: &mut App, question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Result<QuestionId, QuestionError> {
+        let is_abandoned = AgentConnections::has_ended(app, question.origin);
+        Self::watch_exit(app);
+        let service = app.default_global::<Self>();
+        let kind = *service.kinds.iter().find(|kind| kind.id == question.kind).ok_or(QuestionError::UnknownKind { kind: question.kind })?;
+        let id = QuestionId::new(service.last_number.saturating_add(1));
+        let asked = AskedQuestion::new(id, kind, question)?;
+        if service.is_exiting {
+            return Err(QuestionError::Exiting);
+        }
+        if !is_abandoned && let Some((open, _)) = &service.open {
+            return Err(already_open(open));
+        }
+        service.last_number = id.get();
+        if is_abandoned {
+            Self::give_way_out_later(app, asked.into(), Box::new(answered));
+        } else {
+            service.open = Some((Rc::new(asked), Box::new(answered)));
+        }
+        Ok(id)
+    }
+
+    /// Takes the question `id` back because it has become pointless, such as when the solution it is about is closed. Its feature gets the way out, after
+    /// this function has returned. When that question is not open any more, nothing happens.
+    pub fn withdraw(app: &mut App, id: QuestionId) {
+        if Self::open(app).is_some_and(|question| question.id == id)
+            && let Some((question, answered)) = app.default_global::<Self>().open.take()
+        {
+            Self::give_way_out_later(app, question, answered);
+        }
+    }
+
+    /// Checks that a question could be asked now, for a command that may have to ask and must not begin when it could not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuestionError::AlreadyOpen`] with the question that is open.
+    pub fn check_none_open(app: &App) -> Result<(), QuestionError> {
+        Self::open(app).map_or(Ok(()), |question| Err(already_open(&question)))
+    }
+
+    /// Returns the open question.
+    pub(crate) fn open(app: &App) -> Option<Rc<AskedQuestion>> {
+        app.try_global::<Self>().and_then(|service| service.open.as_ref()).map(|(question, _)| Rc::clone(question))
+    }
+
+    /// Returns the number of the last question, or 0 before the first one.
+    pub(crate) fn last_number(app: &App) -> u64 {
+        app.try_global::<Self>().map_or(0, |service| service.last_number)
+    }
+
+    /// Gives `answer` to the question whose number `question` is, written in digits: closes it and lets its feature go on.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: no question is open, another one is, or it does not have this answer.
+    pub(crate) fn answer(app: &mut App, question: &str, answer: &str) -> Result<(), QuestionError> {
+        let answer = Self::find_answer(app, question, answer)?;
+        if let Some((asked, answered)) = app.default_global::<Self>().open.take() {
+            CommandDispatcher::run_for(app, asked.origin, |answer_app| answered(answer.id, answer_app));
+        }
+        Ok(())
+    }
+
+    /// Returns what an agent needs to run the command that answers a question with `arguments` now: the permissions of the answer (QUESTION-062). What does
+    /// not fit the open question needs nothing, since the command refuses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why only the user may answer the open question (QUESTION-066).
+    pub(crate) fn agent_needs(arguments: &CommandArguments, app: &App) -> Result<Vec<&'static AgentPermission>, &'static str> {
+        let (question, answer) = (arguments.get("question").unwrap_or_default(), arguments.get("answer").unwrap_or_default());
+        match Self::open(app).and_then(|open| open.kind.user_only) {
+            Some(reason) => Err(reason),
+            None => Ok(Self::find_answer(app, question, answer).map_or_default(|found| found.permissions.to_vec())),
+        }
+    }
+
+    /// Returns the value of the state `shell.question`, with the part `part` of the question's items; every field is null or empty while none is open
+    /// (QUESTION-060). `is_on` says whether a permission is on.
+    pub(crate) fn state(app: &App, part: StatePart, is_on: &dyn Fn(&AgentPermission) -> bool) -> Value {
+        Self::open(app).map_or_else(
+            || {
+                json!({
+                    "id": null, "kind": null, "title": null, "question": null, "note": null, "answers": [], "isUserOnly": null, "causedBy": null,
+                    "items": [], "itemCount": 0, "firstItem": 0,
+                })
+            },
+            |question| question.to_json(part, is_on),
+        )
+    }
+
+    /// Returns the answer `answer` of the open question if its number is `question`.
+    fn find_answer(app: &App, question: &str, answer: &str) -> Result<QuestionAnswer, QuestionError> {
+        let open = Self::open(app).ok_or(QuestionError::NotOpen)?;
+        // Compared as text, so that only the digits the state shows are the number: no sign, space or fraction.
+        if open.id.to_string() != question {
+            return Err(QuestionError::OtherOpen { question: question.to_owned(), open: open.id });
+        }
+        open.answer(answer).ok_or_else(|| QuestionError::UnknownAnswer { kind: open.kind.id, answer: answer.to_owned() })
+    }
+
+    /// Gives the closed question `question` the way out once what happens now is over.
+    fn give_way_out_later(app: &mut App, question: Rc<AskedQuestion>, answered: Answered) {
+        app.defer(move |answer_app| {
+            if let Some((way_out, _)) = question.answers.iter().find(|(answer, _)| answer.is_way_out) {
+                CommandDispatcher::run_for(answer_app, question.origin, |origin_app| answered(way_out.id, origin_app));
+            }
+        });
+    }
+
+    /// Makes sure that the open question gets the way out when Rustide exits, however that comes about, and that none is asked after that.
+    fn watch_exit(app: &mut App) {
+        if app.default_global::<Self>().exit_subscription.is_some() {
+            return;
+        }
+        let subscription = app.on_app_quit(|exit_app| {
+            exit_app.default_global::<Self>().is_exiting = true;
+            if let Some(question) = Self::open(exit_app) {
+                Self::withdraw(exit_app, question.id);
+            }
+            future::ready(())
+        });
+        app.default_global::<Self>().exit_subscription = Some(subscription);
+    }
+}
+
+/// Returns the error that says that `question` is open.
+fn already_open(question: &AskedQuestion) -> QuestionError {
+    QuestionError::AlreadyOpen { question: question.id, title: question.title.to_string() }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/question_service.rs"]
+mod tests;

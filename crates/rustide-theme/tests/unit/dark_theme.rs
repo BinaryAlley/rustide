@@ -345,20 +345,32 @@ fn dark_theme_when_called_should_fit_the_completion_list_parts_inside_each_other
     assert!((name_start - 22.0).abs() < f32::EPSILON, "COMPLETION-101: names start 22 px right of the list's outer edge, not {name_start}");
 }
 
+/// Covers EDITOR-121, QUESTION-030 and QUESTION-031.
 #[test]
-fn dark_theme_when_called_should_fit_the_save_prompt_list_and_buttons_inside_the_dialog() {
+fn dark_theme_when_called_should_fit_the_question_list_and_buttons_inside_the_dialog() {
     // Act
     let theme = dark_theme();
 
     // Assert
     let metrics = &theme.metrics;
-    let content_width = metrics.save_prompt_width.get() - 2.0 * metrics.dialog_content_inset.get();
+    let content_width = metrics.question_minimum_width.get() - 2.0 * metrics.dialog_content_inset.get();
     let buttons_width = 3.0 * metrics.dialog_button_width.get() + 2.0 * metrics.dialog_button_gap.get();
     assert!(buttons_width < content_width, "EDITOR-121: the three buttons end at the list box's right edge, inside the dialog");
-    let list_bottom =
-        metrics.dialog_question_top.get() + metrics.dialog_question_line_height.get() + metrics.dialog_list_gap.get() + metrics.save_prompt_list_height.get();
-    let buttons_top = metrics.save_prompt_height.get() - metrics.dialog_button_bottom.get() - metrics.dialog_button_height.get();
-    assert!(list_bottom < buttons_top, "EDITOR-121: the buttons sit below the list box");
+    let height = [
+        metrics.dialog_title_bar_height,
+        metrics.dialog_question_top,
+        metrics.dialog_question_line_height,
+        metrics.dialog_list_gap,
+        metrics.question_list_height,
+        metrics.dialog_button_top,
+        metrics.dialog_button_height,
+        metrics.dialog_button_bottom,
+    ];
+    let height: f32 = height.into_iter().map(LogicalPixels::get).sum();
+    assert!((height - 292.0).abs() < f32::EPSILON, "EDITOR-121: with one line of text and a list the dialog has the captured height, not {height}");
+    assert!(metrics.dialog_button_top.get() > 0.0, "EDITOR-121: the buttons sit below the list box");
+    assert!(metrics.question_maximum_width > metrics.question_minimum_width, "QUESTION-030: the dialog can grow");
+    assert!(metrics.question_detail_gap.get() > 0.0, "QUESTION-013: the dimmer text does not touch the item's text");
     assert!(metrics.dialog_list_text_inset < metrics.dialog_content_inset);
 }
 
@@ -374,6 +386,9 @@ fn dark_theme_when_called_should_set_the_dialog_text_and_default_button_apart_fr
     assert!(colors.dialog_button_fill.brightness() > colors.dialog_default_button_fill.brightness(), "EDITOR-121");
     assert!(colors.dialog_default_button_fill.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the buttons stand out from the body");
     assert!(colors.dialog_list_border.brightness() > colors.dialog_fill.brightness(), "EDITOR-121: the list box's border shows");
+    assert_eq!(colors.focus_outline, ThemeColor::rgb(0x99, 0x99, 0x99), "THEMEDARK-245: the outline of the focused control");
+    assert_eq!(colors.text_secondary, ThemeColor::rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-243: the dimmer text");
+    assert!(colors.text_secondary.brightness() < colors.text_primary.brightness(), "QUESTION-013: it is dimmer than the item's text");
 }
 
 /// Covers THEMEDARK-108, THEMEDARK-109, NOTDONE-001 and NOTDONE-003.

@@ -228,8 +228,11 @@ pub struct ThemeColors {
     pub completion_description_border: ThemeColor,
     /// The plain text of the completion item's description box (THEMEDARK-101).
     pub completion_description_text: ThemeColor,
-    /// The body of a dialog, below the title bar the operating system draws, and the fill of its list box
-    /// (EDITOR-121).
+    /// The 1 px border around a dialog (THEMEDARK-185).
+    pub dialog_border: ThemeColor,
+    /// The fill of a dialog's title bar (THEMEDARK-185).
+    pub dialog_title_bar_fill: ThemeColor,
+    /// The body of a dialog, below its title bar, and the fill of its list box (EDITOR-121).
     pub dialog_fill: ThemeColor,
     /// The 1 px border of a dialog's list box (EDITOR-121).
     pub dialog_list_border: ThemeColor,
@@ -239,6 +242,8 @@ pub struct ThemeColors {
     pub dialog_default_button_fill: ThemeColor,
     /// The 1 px border of a dialog's default button (EDITOR-121).
     pub dialog_default_button_border: ThemeColor,
+    /// The 1 px outline of the control in a dialog that has the focus (THEMEDARK-245).
+    pub focus_outline: ThemeColor,
     /// The text of a control whose command is not implemented yet: a menu row's label, shortcut and submenu arrow, or
     /// a placeholder (THEMEDARK-108).
     pub not_implemented_text: ThemeColor,

@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
+use futures_channel::oneshot;
+use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::DocumentView;
 use serde_json::{Value, json};
@@ -17,6 +18,8 @@ pub(crate) struct FakeDocumentView {
     pub(crate) save_outcome: Result<(), String>,
     /// How many times it was saved.
     pub(crate) saves: usize,
+    /// What its next save waits for before it ends, or `None` when it ends at once. What was there when the save began is what is written.
+    pub(crate) save_gate: Option<oneshot::Receiver<()>>,
     /// Its focus handle.
     pub(crate) focus_handle: FocusHandle,
     /// Where its caret is; going to a place in the document moves it there.
@@ -33,6 +36,7 @@ impl FakeDocumentView {
             is_dirty: false,
             save_outcome: Ok(()),
             saves: 0,
+            save_gate: None,
             focus_handle: context.focus_handle(),
             caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)),
             lines: Vec::new(),
@@ -71,7 +75,13 @@ impl DocumentView for FakeDocumentView {
             self.is_dirty = false;
             context.notify();
         }
-        Task::ready(self.save_outcome.clone())
+        let outcome = self.save_outcome.clone();
+        let Some(gate) = self.save_gate.take() else { return Task::ready(outcome) };
+        context.background_spawn(async move {
+            // A gate that was dropped is open too.
+            let _opened = gate.await;
+            outcome
+        })
     }
 
     fn state(&self, _app: &App) -> Value {

@@ -12,6 +12,10 @@ fn serialize_when_called_should_write_the_documented_wire_format() {
             AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } },
             r#"{"type":"commandRun","body":{"outcome":{"kind":"completed","statusMessage":"Ready"}}}"#,
         ),
+        (
+            AutomationResponse::CommandRun { outcome: RunOutcome::Asked { question: 7, message: "m".to_owned() } },
+            r#"{"type":"commandRun","body":{"outcome":{"kind":"asked","question":7,"message":"m"}}}"#,
+        ),
         (AutomationResponse::CommandRun { outcome: RunOutcome::UnknownCommand }, r#"{"type":"commandRun","body":{"outcome":{"kind":"unknownCommand"}}}"#),
         (
             AutomationResponse::CommandRun { outcome: RunOutcome::NotImplemented { message: "m".to_owned() } },
@@ -74,6 +78,8 @@ fn deserialize_when_message_is_hostile_should_fail() {
     // Arrange
     let cases = [
         r#"{"type":"commandRun","body":{"outcome":{"kind":"done"}}}"#,
+        r#"{"type":"commandRun","body":{"outcome":{"kind":"asked","question":-1,"message":"m"}}}"#,
+        r#"{"type":"commandRun","body":{"outcome":{"kind":"asked","message":"m"}}}"#,
         r#"{"type":"error","body":{"message":"m","code":1}}"#,
         r#"{"type":"states","body":{"states":[{"id":"a","description":"d","isLong":true,"rowCount":3}]}}"#,
         r#"{"type":"states","body":{"states":[{"id":"a","description":"d","isLong":"yes"}]}}"#,

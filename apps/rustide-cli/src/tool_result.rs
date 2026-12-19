@@ -25,10 +25,10 @@ impl ToolResult {
 
     /// Creates the result of running a command that ended with `outcome`, with the outcome as JSON for its text.
     ///
-    /// Only [`RunOutcome::Completed`] and [`RunOutcome::Started`] are successes.
+    /// Only [`RunOutcome::Completed`], [`RunOutcome::Started`] and [`RunOutcome::Asked`], which goes on once the question is answered, are no errors.
     pub(crate) fn from_run_outcome(outcome: &RunOutcome) -> Self {
         let is_error = match outcome {
-            RunOutcome::Completed { .. } | RunOutcome::Started { .. } => false,
+            RunOutcome::Completed { .. } | RunOutcome::Started { .. } | RunOutcome::Asked { .. } => false,
             RunOutcome::NotImplemented { .. } | RunOutcome::Failed { .. } | RunOutcome::UnknownCommand => true,
         };
         match serde_json::to_string(outcome) {

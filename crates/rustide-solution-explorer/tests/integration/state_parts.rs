@@ -44,12 +44,18 @@ fn marked_row(state: &Value) -> Option<usize> {
     rows_of(state).iter().position(|row| row.get("isSelected") == Some(&json!(true)))
 }
 
-/// Covers LONGSTATE-001, LONGSTATE-002 and UNDOREDO-063.
+/// Covers LONGSTATE-001, LONGSTATE-002, QUESTION-060 and UNDOREDO-063.
 #[test]
 fn create_when_called_should_register_the_tree_as_a_long_state() {
     // Arrange
-    let cases =
-        [("solution-explorer.tree", true), ("shell.undo-steps", true), ("shell.redo-steps", true), ("shell.docking", false), ("shell.documents", false)];
+    let cases = [
+        ("solution-explorer.tree", true),
+        ("shell.question", true),
+        ("shell.undo-steps", true),
+        ("shell.redo-steps", true),
+        ("shell.docking", false),
+        ("shell.documents", false),
+    ];
 
     // Act
     let shell = SearchShell::new().expect("the shell can be set up");

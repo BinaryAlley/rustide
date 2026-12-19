@@ -3,9 +3,12 @@
 use std::{collections::HashMap, fmt, rc::Rc};
 
 use gpui::{App, Global, SharedString};
-use rustide_commands::{AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandRegistry, MenuItem};
+use rustide_commands::{
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandRegistry,
+    MenuItem, PermissionNeed,
+};
 
-use crate::StatusMessage;
+use crate::{QuestionService, StatusMessage};
 
 /// What runs when a command is run: it gets the command's arguments and returns why it could not run, if it could
 /// not. Handlers need no window, so commands work headless (AGENTS.md rule 22).
@@ -29,6 +32,13 @@ pub type CommandRunCheck = Rc<dyn Fn(&App) -> Result<(), String>>;
 
 /// Returns a command's label as it is now, such as "Save Customer.cs" while that document is the active one.
 pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
+
+/// Says what an agent needs now to run a command with some arguments: the permissions, or the reason, in a sentence, why only the user may run it. It is asked
+/// before the command runs and changes nothing.
+pub type CommandAgentNeeds = Rc<dyn Fn(&CommandArguments, &App) -> Result<Vec<&'static AgentPermission>, &'static str>>;
+
+/// Why agents may not run a command that says that its needs depend on the state, while nothing says what they are.
+const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, so only the user can run it.";
 
 /// Runs commands by identifier. Every menu row, toolbar button, key binding and automation request goes through it.
 ///
@@ -61,6 +71,10 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 /// And it is the one place that says what a command is called. A command whose label names what it applies to, such as
 /// Save Selected Items (FILECMD-025), gets a computed label with [`CommandDispatcher::set_label`]. Every menu row and
 /// tooltip that names the command asks [`CommandDispatcher::label`] when it is drawn.
+///
+/// And it knows on whose behalf a command runs (QUESTION-065). A command that a window or a key runs comes from the user; automation runs an agent's commands
+/// inside [`CommandDispatcher::run_for`]. Commands that a command runs have the same origin. A feature that may have to ask reads
+/// [`CommandDispatcher::origin`] when its command starts and keeps it, since nothing that runs later knows it any more.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -77,6 +91,10 @@ pub struct CommandDispatcher {
     run_checks: HashMap<CommandId, CommandRunCheck>,
     /// The label of each command whose label is computed when it is drawn.
     labels: HashMap<CommandId, CommandLabel>,
+    /// What says what agents need now, of each command whose needs depend on the state.
+    agent_needs: HashMap<CommandId, CommandAgentNeeds>,
+    /// On whose behalf commands run now; `None` while none does.
+    origin: Option<CommandOrigin>,
 }
 
 impl fmt::Debug for CommandDispatcher {
@@ -90,6 +108,8 @@ impl fmt::Debug for CommandDispatcher {
             .field("visibility_count", &self.visibilities.len())
             .field("run_check_count", &self.run_checks.len())
             .field("label_count", &self.labels.len())
+            .field("agent_needs_count", &self.agent_needs.len())
+            .field("origin", &self.origin)
             .finish()
     }
 }
@@ -164,6 +184,45 @@ impl CommandDispatcher {
     /// Returns every permission, in the order they were added.
     pub fn permissions(app: &App) -> Vec<AgentPermission> {
         app.try_global::<Self>().map_or_default(|dispatcher| dispatcher.registry.permissions().to_vec())
+    }
+
+    /// Makes `needs` say what an agent needs to run the command `id`, whose access is [`AgentAccess::DependsOnState`]; it replaces an earlier one of the same
+    /// command. For every other access it changes nothing: what a command needs is fixed when it is registered and cannot be weakened later.
+    pub fn set_agent_needs(app: &mut App, id: CommandId, needs: CommandAgentNeeds) {
+        app.default_global::<Self>().agent_needs.insert(id, needs);
+    }
+
+    /// Returns the permissions that an agent needs to run `command` with `arguments` now. This is the one source of that (ADR 0006, point 5): automation
+    /// refuses the command while one of them is off.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no agent may run it whatever is on, in a sentence for agents: only the user may, or its access depends on the state and nothing says what
+    /// it needs.
+    pub fn agent_needs(app: &App, command: &Command, arguments: &CommandArguments) -> Result<Vec<&'static AgentPermission>, &'static str> {
+        match command.agent_access {
+            AgentAccess::Harmless => Ok(Vec::new()),
+            AgentAccess::NeedsPermissions(needs) => Ok(needs.iter().filter(|need| need.applies_to(arguments)).map(PermissionNeed::permission).collect()),
+            AgentAccess::DependsOnState { .. } => {
+                let needs = app.try_global::<Self>().and_then(|dispatcher| dispatcher.agent_needs.get(&command.id).map(Rc::clone));
+                needs.map_or(Err(UNKNOWN_NEEDS), |needs| needs(arguments, app))
+            }
+            AgentAccess::UserOnly { reason } => Err(reason),
+        }
+    }
+
+    /// Runs `work`, with every command in it, on behalf of `origin`, and returns what it returns. Automation does this for each request of an agent, and a
+    /// feature for what it finishes later than the command that started it.
+    pub fn run_for<T>(app: &mut App, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
+        let earlier = app.default_global::<Self>().origin.replace(origin);
+        let result = work(app);
+        app.default_global::<Self>().origin = earlier;
+        result
+    }
+
+    /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.
+    pub fn origin(app: &App) -> CommandOrigin {
+        app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin).unwrap_or(CommandOrigin::Rustide)
     }
 
     /// Makes the command `id` run only while `enablement` says it can; it replaces an earlier enablement of the same
@@ -252,7 +311,16 @@ impl CommandDispatcher {
     /// a status bar message saying so, and the outcome says the same. A command that is disabled right now and gets no
     /// arguments, or whose check says that it has nothing to do, does nothing and shows no message; only its outcome says
     /// it did not run. A run with arguments names what to act on, so whether that can be done is the handler's to say.
+    ///
+    /// The command runs for the user, unless something runs it on behalf of somebody else ([`CommandDispatcher::run_for`]). When it ended well and a question
+    /// opened meanwhile, the outcome is [`CommandOutcome::Asked`] (QUESTION-064).
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
+        let origin = app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin).unwrap_or(CommandOrigin::User);
+        Self::run_for(app, origin, |origin_app| Self::run_now(id, arguments, origin_app))
+    }
+
+    /// Runs the command `id` with `arguments`, once the origin is set.
+    fn run_now(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
         let Some(command) = Self::command(app, id) else {
             tracing::warn!(%id, "a command that is not registered was run");
             return CommandOutcome::Unknown;
@@ -264,7 +332,16 @@ impl CommandDispatcher {
                     return CommandOutcome::Failed { message };
                 }
                 match command.check_arguments(arguments) {
-                    Ok(()) => handler(arguments, app).unwrap_or_else(|message| CommandOutcome::Failed { message }),
+                    Ok(()) => {
+                        let last_question = QuestionService::last_number(app);
+                        match handler(arguments, app) {
+                            Ok(outcome) => {
+                                let asked = QuestionService::open(app).map(|question| question.id.get()).filter(|number| *number > last_question);
+                                asked.map_or(outcome, |question| CommandOutcome::Asked { question })
+                            }
+                            Err(message) => CommandOutcome::Failed { message },
+                        }
+                    }
                     Err(error) => CommandOutcome::Failed { message: error.to_string() },
                 }
             }
@@ -272,7 +349,7 @@ impl CommandDispatcher {
         };
         match &outcome {
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => StatusMessage::set(app, message.clone()),
-            CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Unknown => {}
+            CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => {}
         }
         outcome
     }

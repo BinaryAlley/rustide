@@ -2,7 +2,7 @@
 
 use crate::{AgentAccessDescription, PermissionDescription};
 
-/// Covers ADR 0006, points 6 and 7.
+/// Covers ADR 0006, points 6 and 7, and QUESTION-062.
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
@@ -10,6 +10,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
     let cases = [
         (AgentAccessDescription::Harmless, r#"{"kind":"harmless"}"#),
         (AgentAccessDescription::UserOnly { reason: "r".to_owned() }, r#"{"kind":"userOnly","reason":"r"}"#),
+        (AgentAccessDescription::DependsOnState { explanation: "e".to_owned() }, r#"{"kind":"dependsOnState","explanation":"e"}"#),
         (
             AgentAccessDescription::NeedsPermissions { permissions: vec![commit] },
             r#"{"kind":"needsPermissions","permissions":[{"name":"Commit","description":"d","isOn":false,"forArgument":null}]}"#,
@@ -33,6 +34,7 @@ fn deserialize_when_json_is_not_one_of_the_kinds_should_fail() {
         r#"{"kind":"allowed"}"#,
         "{}",
         r#"{"kind":"userOnly"}"#,
+        r#"{"kind":"dependsOnState"}"#,
         r#"{"kind":"needsPermissions"}"#,
         r#"{"kind":"needsPermissions","permissions":[],"extra":true}"#,
     ];

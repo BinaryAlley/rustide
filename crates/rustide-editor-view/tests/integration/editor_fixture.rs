@@ -134,6 +134,12 @@ impl EditorFixture {
         outcome
     }
 
+    /// Gives `answer` to the question that the command with the outcome `asked` opened, or returns `None` when it opened none.
+    pub(crate) fn answer_question(&self, asked: &CommandOutcome, answer: &str) -> Option<CommandOutcome> {
+        let CommandOutcome::Asked { question } = asked else { return None };
+        Some(self.run("window.answer-question", &[("question", &question.to_string()), ("answer", answer)]))
+    }
+
     /// Lets the structure be worked out again after edits.
     pub(crate) fn wait_for_structure(&self) {
         self.context.executor().advance_clock(STRUCTURE_WAIT);

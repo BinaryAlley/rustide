@@ -11,6 +11,12 @@ pub enum CommandOutcome {
         /// The operation's number, which is its own among the operations of the feature.
         operation: u64,
     },
+    /// The command asks something first (QUESTION-061) and has done nothing that the question is about. It goes on when the question with this number is
+    /// answered, or does nothing more when the answer is the way out.
+    Asked {
+        /// The number of the question, which is now open.
+        question: u64,
+    },
     /// The command does nothing yet; the message says so.
     NotImplemented {
         /// The message shown to the user.

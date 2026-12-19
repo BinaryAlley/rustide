@@ -35,6 +35,7 @@ impl ToolDefinition {
         let access_sentences = match &command.agent_access {
             AgentAccessDescription::Harmless => String::new(),
             AgentAccessDescription::NeedsPermissions { permissions } => permissions.iter().map(permission_sentences).collect(),
+            AgentAccessDescription::DependsOnState { explanation } => format!(" {explanation}"),
             AgentAccessDescription::UserOnly { reason } => format!(" It never runs for an AI agent. {reason}"),
         };
         let description = format!("Runs the command \"{}\".{shortcut_sentence}{implementation_sentence}{access_sentences}", command.label);

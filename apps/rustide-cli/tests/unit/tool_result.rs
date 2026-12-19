@@ -32,6 +32,20 @@ fn from_run_outcome_when_command_started_an_operation_should_say_so_and_not_be_a
     assert_eq!(result.text, r#"{"kind":"started","operation":7}"#);
 }
 
+/// Covers QUESTION-064: the agent reads that a question is open and which one, not that the command is done or has failed.
+#[test]
+fn from_run_outcome_when_command_asked_a_question_should_say_so_and_not_be_an_error() {
+    // Arrange
+    let outcome = RunOutcome::Asked { question: 7, message: "Question 7 is open.".to_owned() };
+
+    // Act
+    let result = ToolResult::from_run_outcome(&outcome);
+
+    // Assert
+    assert!(!result.is_error);
+    assert_eq!(result.text, r#"{"kind":"asked","question":7,"message":"Question 7 is open."}"#);
+}
+
 #[test]
 fn from_run_outcome_when_command_did_not_do_its_work_should_be_an_error() {
     // Arrange

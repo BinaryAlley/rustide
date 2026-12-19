@@ -5,6 +5,8 @@ use std::{cell::Cell, fs, path::PathBuf, rc::Rc};
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
+use rustide_commands::{CommandArguments, CommandId};
+use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
@@ -67,6 +69,22 @@ impl AgentSession {
     }
 }
 
+/// Returns the number of the question that `result`, the result of a command that asks, says is open.
+pub(crate) fn asked_question(result: Option<&(Value, bool)>) -> Option<String> {
+    let (outcome, _) = result.filter(|(outcome, is_error)| !is_error && outcome.get("kind") == Some(&json!("asked")))?;
+    outcome.get("question").and_then(Value::as_u64).map(|question| question.to_string())
+}
+
+/// Returns the number of the question that `state`, the state `shell.question`, shows.
+fn question_number(state: &Value) -> Option<String> {
+    state.get("id").and_then(Value::as_u64).map(|question| question.to_string())
+}
+
+/// Returns whether `state`, the result of reading the `shell.question` state, shows no open question.
+fn is_no_question_open(state: Option<&(Value, bool)>) -> bool {
+    state.is_some_and(|(question, is_error)| !is_error && question.get("id") == Some(&Value::Null))
+}
+
 /// Returns whether `result` is the refusal of a command that needs the permission `name`.
 fn is_refused(result: Option<&(Value, bool)>, name: &str) -> bool {
     result.is_some_and(|(value, is_error)| {
@@ -75,29 +93,33 @@ fn is_refused(result: Option<&(Value, bool)>, name: &str) -> bool {
     })
 }
 
-/// Covers ADR 0006, points 2 to 4, and EDITOR-121: an agent cannot answer Don't Save, and the question stays open for Save and Cancel.
+/// Covers ADR 0006, points 2 to 4, EDITOR-121, QUESTION-062 and QUESTION-063: an agent cannot answer Don't Save, and the question stays open for Save and
+/// Cancel.
 #[test]
 fn serve_mcp_when_an_agent_answers_dont_save_should_refuse_and_leave_the_prompt_open() {
     // Arrange
     let session = AgentSession::with_changed_file().expect("the session can be set up");
     let path = session.file.display().to_string();
-    let asked = session.call(&[("command_window_close-document", json!({ "path": path })), ("state_shell_save-prompt", json!({}))]);
+    let asked = session.call(&[("command_window_close-document", json!({ "path": path })), ("state_shell_question", json!({}))]);
+    let question = asked_question(asked.first()).expect("closing a changed document asks");
 
     // Act
     let results = session.call(&[
-        ("command_window_answer-save-prompt", json!({ "answer": "dont-save" })),
-        ("state_shell_save-prompt", json!({})),
-        ("command_window_answer-save-prompt", json!({ "answer": "cancel" })),
-        ("state_shell_save-prompt", json!({})),
+        ("command_window_answer-question", json!({ "question": question, "answer": "dont-save" })),
+        ("state_shell_question", json!({})),
+        ("command_window_answer-question", json!({ "question": question, "answer": "cancel" })),
+        ("state_shell_question", json!({})),
         ("state_shell_documents", json!({})),
     ]);
 
     // Assert
-    assert!(asked.get(1).is_some_and(|(prompt, _)| !prompt.is_null()), "{asked:?}");
+    assert!(asked.get(1).is_some_and(|(prompt, _)| question_number(prompt).as_ref() == Some(&question)), "{asked:?}");
+    let can_agent_give = |index: usize| asked.get(1).and_then(|(prompt, _)| prompt.pointer(&format!("/answers/{index}/canAgentGive")));
+    assert_eq!([0, 1, 2].map(can_agent_give), [Some(&json!(true)), Some(&json!(false)), Some(&json!(true))], "{asked:?}");
     assert!(is_refused(results.first(), "Discard Unsaved Work"), "{results:?}");
     assert_eq!(results.get(1), asked.get(1), "the prompt is still open as it was");
     assert_eq!(results.get(2).map(|(_, is_error)| *is_error), Some(false), "cancel: {results:?}");
-    assert_eq!(results.get(3), Some(&(Value::Null, false)));
+    assert!(is_no_question_open(results.get(3)), "{results:?}");
     assert_eq!(results.get(4).and_then(|(documents, _)| documents.pointer("/documents/0/isDirty")), Some(&json!(true)), "{results:?}");
     assert_eq!(fs::read_to_string(&session.file).ok().as_deref(), Some("first line\n"));
 }
@@ -108,15 +130,21 @@ fn serve_mcp_when_an_agent_writes_dont_save_differently_should_not_discard_anyth
     // Arrange
     let session = AgentSession::with_changed_file().expect("the session can be set up");
     let path = session.file.display().to_string();
-    session.call(&[("command_window_close-document", json!({ "path": path }))]);
+    let asked = session.call(&[("command_window_close-document", json!({ "path": path }))]);
+    let question = asked_question(asked.first()).expect("closing a changed document asks");
 
     for answer in ["DONT-SAVE", "Dont-Save", " dont-save", "dont-save ", "dont_save", "don't save", ""] {
         // Act
-        let results = session.call(&[("command_window_answer-save-prompt", json!({ "answer": answer })), ("state_shell_documents", json!({}))]);
+        let results = session.call(&[
+            ("command_window_answer-question", json!({ "question": question, "answer": answer })),
+            ("state_shell_documents", json!({})),
+            ("state_shell_question", json!({})),
+        ]);
 
         // Assert
         assert_eq!(results.first().map(|(_, is_error)| *is_error), Some(true), "answer: {answer:?}");
         assert_eq!(results.get(1).and_then(|(documents, _)| documents.pointer("/documents/0/isDirty")), Some(&json!(true)), "answer: {answer:?}");
+        assert!(results.get(2).is_some_and(|(prompt, _)| question_number(prompt).as_ref() == Some(&question)), "answer: {answer:?}");
     }
 }
 
@@ -130,11 +158,11 @@ fn serve_mcp_when_an_agent_exits_rustide_should_refuse_and_ask_nothing() {
     session.context.on_quit(move || quit.set(true));
 
     // Act
-    let results = session.call(&[("command_file_exit", json!({})), ("state_shell_save-prompt", json!({}))]);
+    let results = session.call(&[("command_file_exit", json!({})), ("state_shell_question", json!({}))]);
 
     // Assert
     assert!(is_refused(results.first(), "Exit Rustide"), "{results:?}");
-    assert_eq!(results.get(1), Some(&(Value::Null, false)), "no question opened");
+    assert!(is_no_question_open(results.get(1)), "no question opened: {results:?}");
     assert!(!has_quit.get());
 }
 
@@ -196,9 +224,71 @@ fn serve_mcp_when_an_agent_lists_the_tools_should_say_which_are_off() {
         tool.and_then(|tool| tool.get("description")).and_then(Value::as_str).unwrap_or_default().to_owned()
     };
     let open = description("command_file_open-project-solution");
-    let (exit, answer, save) = (description("command_file_exit"), description("command_window_answer-save-prompt"), description("command_file_save"));
+    let (exit, answer, save) = (description("command_file_exit"), description("command_window_answer-question"), description("command_file_save"));
     assert!(exit.contains("Exit Rustide") && exit.contains("is off"), "exit: {exit}");
     assert!(open.contains("Open Solutions") && open.contains("is off"), "open: {open}");
-    assert!(answer.contains("Discard Unsaved Work") && answer.contains("dont-save") && answer.contains("is off"), "answer: {answer}");
+    assert!(answer.contains("shell.question") && answer.contains("permission"), "what an answer needs depends on the question: {answer}");
     assert!(!save.is_empty() && !save.contains("permission"), "save: {save}");
+}
+
+/// Covers QUESTION-062, QUESTION-063 and ADR 0006, point 4: the person is asked before Rustide exits, and an agent can neither save and exit nor discard and
+/// exit, because both end in closing Rustide. It can give Cancel.
+#[test]
+fn serve_mcp_when_an_agent_answers_the_question_before_exiting_should_refuse_naming_exit_rustide() {
+    for (answer, needed) in [("save", ["Exit Rustide"].as_slice()), ("dont-save", &["Discard Unsaved Work", "Exit Rustide"])] {
+        // Arrange
+        let session = AgentSession::with_changed_file().expect("the session can be set up");
+        session.context.update(|app| CommandDispatcher::run(CommandId::new("file.exit"), &CommandArguments::default(), app));
+        session.context.run_until_parked();
+        let asked = session.call(&[("state_shell_question", json!({}))]);
+        let question = asked.first().and_then(|(state, _)| question_number(state)).expect("the person is asked");
+
+        // Act
+        let results = session.call(&[
+            ("command_window_answer-question", json!({ "question": question, "answer": answer })),
+            ("state_shell_question", json!({})),
+            ("state_shell_documents", json!({})),
+            ("command_window_answer-question", json!({ "question": question, "answer": "cancel" })),
+            ("state_shell_question", json!({})),
+        ]);
+
+        // Assert
+        assert!(needed.iter().all(|name| is_refused(results.first(), name)), "{answer}: {results:?}");
+        assert_eq!(results.get(1), asked.first(), "{answer}: the question is still open as it was");
+        assert_eq!(asked.first().and_then(|(state, _)| state.get("causedBy")), Some(&json!("user")), "{answer}");
+        assert_eq!(results.get(2).and_then(|(documents, _)| documents.pointer("/documents/0/isDirty")), Some(&json!(true)), "{answer}: {results:?}");
+        assert_eq!(fs::read_to_string(&session.file).ok().as_deref(), Some("first line\n"), "{answer}: nothing was saved");
+        assert_eq!(results.get(3).map(|(_, is_error)| *is_error), Some(false), "{answer}: cancel: {results:?}");
+        assert!(is_no_question_open(results.get(4)), "{answer}: {results:?}");
+    }
+}
+
+/// Covers QUESTION-065: when an agent that caused a question goes away without an answer, the question gets its way out: the document stays open and changed.
+/// The question of a person stays.
+#[test]
+fn serve_mcp_when_the_agent_that_caused_a_question_goes_away_should_cancel_it() {
+    for (is_caused_by_agent, is_expected_open) in [(true, false), (false, true)] {
+        // Arrange
+        let session = AgentSession::with_changed_file().expect("the session can be set up");
+        let path = session.file.display().to_string();
+        if is_caused_by_agent {
+            session.call(&[("command_window_close-document", json!({ "path": path }))]);
+        } else {
+            session.context.update(|app| CommandDispatcher::run(CommandId::new("window.close-document"), &CommandArguments::default(), app));
+        }
+        let before = session.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+        let AgentSession { context, client, file, .. } = session;
+
+        // Act
+        drop(client);
+        context.run_until_parked();
+
+        // Assert
+        let after = context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+        assert_eq!(before.get("causedBy"), Some(&json!(if is_caused_by_agent { "agent" } else { "user" })), "{before}");
+        assert_eq!(after.get("id").is_some_and(|id| !id.is_null()), is_expected_open, "{after}");
+        let documents = context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+        assert_eq!(documents.pointer("/documents/0/isDirty"), Some(&json!(true)), "{documents}");
+        assert_eq!(fs::read_to_string(&file).ok().as_deref(), Some("first line\n"));
+    }
 }

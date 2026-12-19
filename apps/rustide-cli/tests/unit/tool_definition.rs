@@ -126,7 +126,7 @@ fn from_command_when_the_command_needs_permissions_should_say_so_in_the_descript
 
     for (case, permissions, expected) in cases {
         let command = CommandDescription {
-            id: "window.answer-save-prompt".to_owned(),
+            id: "test.reply".to_owned(),
             label: "Reply".to_owned(),
             shortcut: None,
             is_implemented: true,
@@ -140,6 +140,27 @@ fn from_command_when_the_command_needs_permissions_should_say_so_in_the_descript
         // Assert
         assert!(expected.iter().all(|text| tool.description.contains(text)), "case: {case}, description: {}", tool.description);
     }
+}
+
+/// Covers QUESTION-062 and ADR 0006, point 6: what the command needs differs each time, so the tool says what it depends on.
+#[test]
+fn from_command_when_the_needs_depend_on_the_state_should_explain_that_in_the_description() {
+    // Arrange
+    let explanation = "Some answers need permissions; the state shell.question names them.";
+    let command = CommandDescription {
+        id: "window.answer-question".to_owned(),
+        label: "Answer Question".to_owned(),
+        shortcut: None,
+        is_implemented: true,
+        parameters: Vec::new(),
+        agent_access: AgentAccessDescription::DependsOnState { explanation: explanation.to_owned() },
+    };
+
+    // Act
+    let tool = ToolDefinition::from_command(&command).expect("the identifier is valid");
+
+    // Assert
+    assert!(tool.description.contains(explanation), "unexpected description: {}", tool.description);
 }
 
 /// Covers ADR 0006, points 6 and 7: the tool says that the command never runs for an agent, and does not speak of a permission that would change it.

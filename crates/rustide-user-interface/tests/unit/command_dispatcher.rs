@@ -4,8 +4,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{App, TestAppContext};
 use rustide_commands::{
-    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOutcome, CommandParameter, MenuItem,
-    ParameterKind, PermissionNeed,
+    AgentAccess, AgentConnectionId, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome,
+    CommandParameter, MenuItem, ParameterKind, PermissionNeed,
 };
 
 use crate::{
@@ -658,4 +658,116 @@ fn run_when_agents_may_not_run_the_command_should_run_it() {
         assert_eq!((outcome, runs.get()), (CommandOutcome::Completed, 1), "access: {access:?}");
         assert!(context.read(|app| CommandDispatcher::is_enabled(app, id) && CommandDispatcher::is_implemented(app, id)), "access: {access:?}");
     }
+}
+
+/// A permission of the tests of what agents need.
+const COMMIT: AgentPermission = AgentPermission { name: "Commit", description: "Changes the history." };
+
+/// Another permission of these tests.
+const PUSH: AgentPermission = AgentPermission { name: "Push", description: "Sends commits to others." };
+
+/// What a command of these tests needs when its argument `push` is `yes`.
+const FOR_PUSH: PermissionNeed = PermissionNeed::ForArgument { permission: &PUSH, parameter: "push", values: &["yes"] };
+
+/// Covers ADR 0006, points 2 and 7: what a command needs whenever it runs, or for some of its arguments, stays as it was registered, whatever is set later.
+#[test]
+fn agent_needs_when_the_access_is_fixed_should_follow_the_registration_and_nothing_else() {
+    // Arrange
+    let context = TestAppContext::single();
+    let pushing = CommandArguments::default().with("push", "yes");
+    let cases = [
+        ("harmless", AgentAccess::Harmless, CommandArguments::default(), Ok(vec![])),
+        ("always", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT)]), CommandArguments::default(), Ok(vec![&COMMIT])),
+        ("for another argument", AgentAccess::NeedsPermissions(&[FOR_PUSH]), CommandArguments::default(), Ok(vec![])),
+        ("two", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), FOR_PUSH]), pushing, Ok(vec![&COMMIT, &PUSH])),
+        ("user only", AgentAccess::UserOnly { reason: "Only the user can." }, CommandArguments::default(), Err("Only the user can.")),
+    ];
+
+    for (id, access, arguments, expected) in cases {
+        let command = Command::new(CommandId::new(id), id).with_agent_access(access);
+        context.update(|app| CommandDispatcher::register(app, command.clone(), None)).expect("the id is new");
+        context.update(|app| CommandDispatcher::set_agent_needs(app, command.id, Rc::new(|_, _| Ok(Vec::new()))));
+
+        // Act
+        let needs = context.read(|app| CommandDispatcher::agent_needs(app, &command, &arguments));
+
+        // Assert
+        assert_eq!(needs, expected, "case: {id}");
+    }
+}
+
+/// Covers QUESTION-062 and ADR 0006, point 4: a command whose danger depends on what Rustide is doing says so each time it is asked.
+#[test]
+fn agent_needs_when_the_access_depends_on_the_state_should_ask_the_feature_every_time() {
+    // Arrange
+    let context = TestAppContext::single();
+    let command = Command::new(CommandId::new("test.answer"), "Answer").with_agent_access(AgentAccess::DependsOnState { explanation: "It depends." });
+    context.update(|app| CommandDispatcher::register(app, command.clone(), None)).expect("the id is new");
+    let current: Rc<Cell<Option<&'static AgentPermission>>> = Rc::default();
+    let asked = Rc::clone(&current);
+    context.update(|app| {
+        let needs = Rc::new(move |arguments: &CommandArguments, _: &App| match (arguments.get("answer"), asked.get()) {
+            (Some("cancel"), _) => Ok(Vec::new()),
+            (_, Some(permission)) => Ok(vec![permission]),
+            (_, None) => Err("Only the user can."),
+        });
+        CommandDispatcher::set_agent_needs(app, command.id, needs);
+    });
+    let needs_of = |answer: &str| context.read(|app| CommandDispatcher::agent_needs(app, &command, &CommandArguments::default().with("answer", answer)));
+
+    // Act
+    let user_only = needs_of("go-on");
+    current.set(Some(&PUSH));
+    let dangerous = needs_of("go-on");
+    let harmless = needs_of("cancel");
+
+    // Assert
+    assert_eq!((user_only, dangerous, harmless), (Err("Only the user can."), Ok(vec![&PUSH]), Ok(vec![])));
+}
+
+/// Covers ADR 0006, point 3: a forgotten registration closes the command to agents instead of opening it.
+#[test]
+fn agent_needs_when_nothing_says_what_the_state_needs_should_refuse_agents() {
+    // Arrange
+    let context = TestAppContext::single();
+    let command = Command::new(CommandId::new("test.answer"), "Answer").with_agent_access(AgentAccess::DependsOnState { explanation: "It depends." });
+    context.update(|app| CommandDispatcher::register(app, command.clone(), None)).expect("the id is new");
+
+    // Act
+    let needs = context.read(|app| CommandDispatcher::agent_needs(app, &command, &CommandArguments::default()));
+
+    // Assert
+    assert!(needs.is_err_and(|reason| !reason.is_empty()));
+}
+
+/// Covers QUESTION-060 and QUESTION-065: a command finds out for whom it runs, also when it was run by another command.
+#[test]
+fn origin_when_commands_run_should_name_the_one_who_ran_the_first() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (outer, inner) = (CommandId::new("test.outer"), CommandId::new("test.inner"));
+    let seen: Rc<Cell<Option<CommandOrigin>>> = Rc::default();
+    let seen_by_inner = Rc::clone(&seen);
+    context.update(|app| {
+        let inner_handler: CommandHandler = Rc::new(move |_, handler_app| {
+            seen_by_inner.set(Some(CommandDispatcher::origin(handler_app)));
+            Err("a failure must not leave the origin behind".to_owned())
+        });
+        let outer_handler: CommandHandler = Rc::new(move |_, handler_app| {
+            CommandDispatcher::run(inner, &CommandArguments::default(), handler_app);
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(inner, "Inner"), Some(inner_handler)).expect("the id is new");
+        CommandDispatcher::register(app, Command::new(outer, "Outer"), Some(outer_handler)).expect("the id is new");
+    });
+    let agent = CommandOrigin::Agent(Some(AgentConnectionId::new(7)));
+    let run = |app: &mut App| CommandDispatcher::run(outer, &CommandArguments::default(), app);
+
+    // Act
+    let by_a_person = context.update(|app| (run(app), seen.take(), CommandDispatcher::origin(app)));
+    let by_an_agent = context.update(|app| (CommandDispatcher::run_for(app, agent, run), seen.take(), CommandDispatcher::origin(app)));
+
+    // Assert
+    assert_eq!(by_a_person, (CommandOutcome::Completed, Some(CommandOrigin::User), CommandOrigin::Rustide));
+    assert_eq!(by_an_agent, (CommandOutcome::Completed, Some(agent), CommandOrigin::Rustide), "nobody has caused what happens after the command");
 }

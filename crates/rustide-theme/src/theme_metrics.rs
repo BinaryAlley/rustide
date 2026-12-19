@@ -233,25 +233,36 @@ pub struct ThemeMetrics {
     pub completion_description_padding_right: LogicalPixels,
     /// The distance between lines of the description box (COMPLETION-142).
     pub completion_description_line_height: LogicalPixels,
-    /// The width of the save prompt (EDITOR-121).
-    pub save_prompt_width: LogicalPixels,
-    /// The height of the save prompt, its title bar included (EDITOR-121).
-    pub save_prompt_height: LogicalPixels,
+    /// The width of the question dialog, as long as its buttons and the longest row of its list fit (QUESTION-030).
+    pub question_minimum_width: LogicalPixels,
+    /// The width up to which the question dialog grows for its buttons and the longest row of its list (QUESTION-030).
+    pub question_maximum_width: LogicalPixels,
+    /// The height of the title bar of a dialog (EDITOR-121).
+    pub dialog_title_bar_height: LogicalPixels,
+    /// The space between a dialog's left edge and its title.
+    pub dialog_title_inset: LogicalPixels,
     /// The space between a dialog's left and right edges and its content: the question and the list box (EDITOR-121).
     pub dialog_content_inset: LogicalPixels,
     /// The space between the top of a dialog's body and the top of its question's line, which puts the capitals'
     /// tops 24 px below the title bar (EDITOR-121).
     pub dialog_question_top: LogicalPixels,
-    /// The height of a dialog's question line.
+    /// The height of each line of a dialog's texts.
     pub dialog_question_line_height: LogicalPixels,
-    /// The space between a dialog's question and the list box under it (EDITOR-121).
+    /// The space between a dialog's question and the list box under it (EDITOR-121), and between the list box and the note
+    /// under it (QUESTION-010).
     pub dialog_list_gap: LogicalPixels,
-    /// The height of the save prompt's list box (EDITOR-121).
-    pub save_prompt_list_height: LogicalPixels,
+    /// The height of the question dialog's list box (EDITOR-121).
+    pub question_list_height: LogicalPixels,
+    /// The space between an item of the question dialog's list and the dimmer text after it (QUESTION-013).
+    pub question_detail_gap: LogicalPixels,
     /// The space between a dialog list box's left border and its rows' text (EDITOR-121).
     pub dialog_list_text_inset: LogicalPixels,
-    /// The width of a dialog button (EDITOR-121).
+    /// The space between a dialog's last text or list box and its buttons (EDITOR-121).
+    pub dialog_button_top: LogicalPixels,
+    /// The width of a dialog button whose label fits (EDITOR-121).
     pub dialog_button_width: LogicalPixels,
+    /// The space on either side of the label of a dialog button that is wider for its label (QUESTION-030).
+    pub dialog_button_padding: LogicalPixels,
     /// The height of a dialog button (EDITOR-121).
     pub dialog_button_height: LogicalPixels,
     /// The space between neighbouring dialog buttons (EDITOR-121).

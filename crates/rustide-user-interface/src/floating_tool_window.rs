@@ -5,7 +5,9 @@ use std::fmt;
 use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, point, px};
 
 use crate::{
-    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, to_color,
+    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent,
+    modal_dialog::modal_blocker,
+    to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
     tool_window_in_use::ToolWindowFocusWatch,
 };
@@ -101,5 +103,6 @@ impl Render for FloatingToolWindow {
             .text_color(to_color(theme.colors.text_secondary))
             .children(frame)
             .children(self.position_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(modal_blocker(window, context))
     }
 }

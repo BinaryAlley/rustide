@@ -1,7 +1,8 @@
 //! The decision about every command of the [`Workbench`] whether agents may run it (AGENTS.md rule 63, ADR 0006).
 //!
-//! A new command fails the first test until it is added to one of the four lists here. Whoever adds it decides by ADR 0006, point 1: a command is dangerous
-//! when what it does cannot be undone, can cause harm or asks the user first, and when in doubt.
+//! A new command fails the first test until it is added to one of the five lists here. Whoever adds it decides by ADR 0006, point 1: a command is dangerous
+//! when what it does cannot be undone, can cause harm or asks the user first, and when in doubt. Every kind of question is decided in the same way, answer by
+//! answer: its dangerous answers need the permissions that what follows from them needs, and the way out needs none (QUESTION-062, QUESTION-063).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +10,9 @@ use gpui::{App, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, answer_request};
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
+use rustide_user_interface::{
+    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService, RUN_PROGRAMS,
+};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::workbench::git_that_reads_nothing;
@@ -344,7 +347,18 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.update-packages", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.view-in-browser", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("view.terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
-    ("window.answer-save-prompt", &[PermissionNeed::ForArgument { permission: &DISCARD_UNSAVED_WORK, parameter: "answer", values: &["dont-save"] }]),
+];
+
+/// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
+const DEPENDS_ON_STATE: &[&str] = &["window.answer-question"];
+
+/// The answers of a kind of question with the permissions each needs, or `None` when only the user can answer it.
+type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPermission])]>;
+
+/// Every kind of question a feature can ask, with what its answers need from agents. A new kind fails until it is decided here.
+const QUESTIONS: &[(&str, DecidedAnswers)] = &[
+    ("documents.save-changes", Some(&[("save", &[]), ("dont-save", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
+    ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist.
@@ -413,11 +427,14 @@ fn difference(command: &Command) -> Option<String> {
     if let Some((_, decided)) = DANGEROUS.iter().find(|(dangerous, _)| *dangerous == id) {
         return (access != AgentAccess::NeedsPermissions(decided)).then(|| format!("{id} is registered as {access:?}, but needs {decided:?}"));
     }
+    if DEPENDS_ON_STATE.contains(&id) {
+        return (!matches!(access, AgentAccess::DependsOnState { .. })).then(|| format!("{id} is registered as {access:?}, but depends on the state"));
+    }
     if USER_ONLY.contains(&id) {
         return (!matches!(access, AgentAccess::UserOnly { .. })).then(|| format!("{id} is registered as {access:?}, but is for the user only"));
     }
     if access != AgentAccess::Harmless {
-        return Some(format!("{id} is registered as {access:?}, but is in neither the list of dangerous commands nor that of those for the user only"));
+        return Some(format!("{id} is registered as {access:?}, but is not in the list that this belongs to"));
     }
     if UNDECIDED.iter().any(|(undecided, _)| *undecided == id) {
         return (command.availability == CommandAvailability::Available)
@@ -441,8 +458,14 @@ fn create_when_called_should_register_every_command_with_the_permissions_decided
 #[test]
 fn create_when_called_should_register_exactly_the_commands_that_are_decided() {
     // Arrange
-    let decided: Vec<&str> =
-        HARMLESS.iter().chain(USER_ONLY).copied().chain(DANGEROUS.iter().map(|(id, _)| *id)).chain(UNDECIDED.iter().map(|(id, _)| *id)).collect();
+    let decided: Vec<&str> = HARMLESS
+        .iter()
+        .chain(USER_ONLY)
+        .chain(DEPENDS_ON_STATE)
+        .copied()
+        .chain(DANGEROUS.iter().map(|(id, _)| *id))
+        .chain(UNDECIDED.iter().map(|(id, _)| *id))
+        .collect();
 
     // Act
     let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
@@ -459,7 +482,7 @@ fn create_when_called_should_register_exactly_the_commands_that_are_decided() {
 const fn needs_of(command: &Command) -> &'static [PermissionNeed] {
     match command.agent_access {
         AgentAccess::NeedsPermissions(needs) => needs,
-        AgentAccess::Harmless | AgentAccess::UserOnly { .. } => &[],
+        AgentAccess::Harmless | AgentAccess::DependsOnState { .. } | AgentAccess::UserOnly { .. } => &[],
     }
 }
 
@@ -500,6 +523,48 @@ fn create_when_called_should_tie_permissions_only_to_arguments_the_commands_take
                 assert!(!values.is_empty(), "{} names no value of {parameter}", command.id);
             }
         }
+    }
+}
+
+/// Returns what is wrong with how `kind` is registered, compared with [`QUESTIONS`], or `None` when it is as decided.
+fn question_difference(kind: &QuestionKind) -> Option<String> {
+    let id = kind.id;
+    let registered: Vec<(&str, &[&AgentPermission])> = kind.answers.iter().map(|answer| (answer.id, answer.permissions)).collect();
+    match QUESTIONS.iter().find(|(decided, _)| *decided == id) {
+        None => Some(format!("{id} is not in the list: decide which of its answers are dangerous")),
+        Some((_, None)) => kind.user_only.is_none().then(|| format!("{id} can be answered by agents, but is for the user only")),
+        Some((_, Some(decided))) => {
+            (kind.user_only.is_some() || registered != *decided).then(|| format!("{id} is registered with {registered:?}, but needs {decided:?}"))
+        }
+    }
+}
+
+/// Covers QUESTION-062, QUESTION-066 and ADR 0006, points 4 and 8: each kind of question is decided once, answer by answer.
+#[test]
+fn create_when_called_should_register_exactly_the_questions_that_are_decided() {
+    // Act
+    let kinds = with_workbench(|app| QuestionService::kinds(app)).expect("the workbench is created once");
+
+    // Assert
+    let differences: Vec<String> = kinds.iter().filter_map(question_difference).collect();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    let registered: BTreeSet<&str> = kinds.iter().map(|kind| kind.id).collect();
+    let decided: BTreeSet<&str> = QUESTIONS.iter().map(|(id, _)| *id).collect();
+    assert_eq!(registered, decided, "a decision is left over from a question that is gone");
+    assert!(kinds.iter().all(|kind| !kind.description.trim().is_empty()), "{kinds:?}");
+}
+
+/// Covers ADR 0006, point 5, for the answers of questions: each permission they name is in the one list.
+#[test]
+fn create_when_called_should_list_every_permission_an_answer_names() {
+    // Act
+    let (kinds, permissions) = with_workbench(|app| (QuestionService::kinds(app), CommandDispatcher::permissions(app))).expect("the workbench is created once");
+
+    // Assert
+    let named: Vec<&AgentPermission> = kinds.iter().flat_map(|kind| kind.answers).flat_map(|answer| answer.permissions).copied().collect();
+    assert_ne!(named, Vec::<&AgentPermission>::new());
+    for permission in named {
+        assert!(permissions.contains(permission), "{permission:?} is not in the list");
     }
 }
 

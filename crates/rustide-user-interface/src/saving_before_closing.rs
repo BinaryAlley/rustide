@@ -1,0 +1,208 @@
+//! Closing a document and exiting without losing unsaved changes: the save prompt, as a question, and what follows its answers (EDITOR-081, EDITOR-121,
+//! QUESTION-022, QUESTION-023).
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+};
+
+use gpui::{App, Entity};
+use rustide_commands::{CommandError, CommandId, CommandOrigin};
+
+use crate::{
+    CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionItem, QuestionKind,
+    QuestionService, StatusMessage,
+    document_commands::{SAVED_MESSAGE, save_failure_message},
+    exiting::exit_rustide,
+};
+
+/// The answer that saves the listed documents and goes on.
+const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_default: true, is_way_out: false };
+
+/// The answer that goes on and loses the changes.
+const DO_NOT_SAVE: QuestionAnswer = QuestionAnswer { id: "dont-save", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
+
+/// The answer that leaves everything as it is.
+const CANCEL: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: false, is_way_out: true };
+
+/// Whether documents are saved before they close.
+const SAVE_CHANGES: QuestionKind = QuestionKind {
+    id: "documents.save-changes",
+    description: "Whether documents with unsaved changes are saved before they close.",
+    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    user_only: None,
+};
+
+/// Whether documents are saved before Rustide exits. What goes on from here exits, so for an agent that counts too (QUESTION-062).
+const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
+    id: "documents.save-changes-before-exit",
+    description: "Whether documents with unsaved changes are saved before Rustide exits.",
+    answers: &[
+        QuestionAnswer { permissions: &[&EXIT_RUSTIDE], ..SAVE },
+        QuestionAnswer { permissions: &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE], ..DO_NOT_SAVE },
+        CANCEL,
+    ],
+    user_only: None,
+};
+
+/// What the user or an agent wants to leave: a document, or Rustide.
+#[derive(Debug, Clone)]
+struct Leaving {
+    /// The open documents.
+    documents: Entity<DocumentWell>,
+    /// The path of the document that closes; `None` when Rustide exits.
+    document: Option<PathBuf>,
+    /// Who wants it, which a question that is asked again still says.
+    origin: CommandOrigin,
+}
+
+/// Registers the questions about unsaved changes.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
+    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT]
+        .into_iter()
+        .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
+}
+
+/// Closes the document at `path` when it has no unsaved changes; otherwise asks first whether to save it.
+///
+/// # Errors
+///
+/// Returns why nothing happened: a question is open, or no document has this path.
+pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
+    QuestionService::check_none_open(app).map_err(|error| error.to_string())?;
+    if documents.read(app).find(path).is_none() {
+        return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
+    }
+    let origin = CommandDispatcher::origin(app);
+    Leaving { documents: documents.clone(), document: Some(path.to_path_buf()), origin }.leave_or_ask(app)
+}
+
+/// Exits Rustide when no document has unsaved changes; otherwise asks first whether to save those that have. File > Exit and closing the main window both
+/// come here.
+///
+/// # Errors
+///
+/// Returns why nothing happened: a question is open.
+pub(crate) fn exit_or_ask(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
+    QuestionService::check_none_open(app).map_err(|error| error.to_string())?;
+    let origin = CommandDispatcher::origin(app);
+    Leaving { documents: documents.clone(), document: None, origin }.leave_or_ask(app)
+}
+
+impl Leaving {
+    /// Returns the documents whose unsaved changes would be lost, in tab order: the one that closes, or any when Rustide exits.
+    fn unsaved(&self, app: &App) -> Vec<DocumentEntry> {
+        let documents = self.documents.read(app).documents();
+        let is_left = |entry: &DocumentEntry| self.document.as_ref().is_none_or(|path| entry.path() == path);
+        documents.into_iter().filter(|entry| is_left(entry) && entry.is_dirty(app)).cloned().collect()
+    }
+
+    /// Closes the document or exits when nothing unsaved would be lost, and asks otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not ask.
+    fn leave_or_ask(self, app: &mut App) -> Result<(), String> {
+        let unsaved = self.unsaved(app);
+        if unsaved.is_empty() {
+            self.leave(app);
+            return Ok(());
+        }
+        let kind = if self.document.is_some() { SAVE_CHANGES } else { SAVE_CHANGES_BEFORE_EXIT };
+        let question = Question {
+            kind: kind.id,
+            origin: self.origin,
+            title: "Rustide".into(),
+            text: "Do you want to save the changes to these items?".into(),
+            items: question_items(&unsaved, app),
+            note: None,
+            labels: vec![(SAVE.id, "Save".into()), (DO_NOT_SAVE.id, "Don't Save".into()), (CANCEL.id, "Cancel".into())],
+        };
+        let asked = paths_of(&unsaved);
+        QuestionService::ask(app, question, move |answer, answer_app| self.answered(&asked, answer, answer_app)).map(drop).map_err(|error| error.to_string())
+    }
+
+    /// Carries out `answer` to the question that named the documents at `asked`. When others are unsaved by now, nothing happens and the question comes again;
+    /// when none is, there is nothing left to ask (QUESTION-022).
+    fn answered(self, asked: &BTreeSet<PathBuf>, answer: &str, app: &mut App) {
+        if answer == CANCEL.id {
+            return;
+        }
+        let unsaved = self.unsaved(app);
+        if unsaved.is_empty() || paths_of(&unsaved) != *asked {
+            self.leave_or_show_why_not(app);
+        } else if answer == SAVE.id {
+            self.save_and_leave(unsaved, app);
+        } else {
+            self.leave(app);
+        }
+    }
+
+    /// Saves `unsaved` one after another, then looks again: what was changed while the files were written is asked about, and nothing closes before
+    /// (QUESTION-023). When a save fails, the documents stay open, Rustide does not exit, and the status bar says why.
+    fn save_and_leave(self, unsaved: Vec<DocumentEntry>, app: &App) {
+        app.spawn(async move |task_app| {
+            for entry in unsaved {
+                let saving = task_app.update(|save_app| entry.save(save_app));
+                if let Err(error) = saving.await {
+                    task_app.update(|status_app| StatusMessage::set(status_app, save_failure_message(entry.path(), &error)));
+                    return;
+                }
+            }
+            task_app.update(|saved_app| {
+                StatusMessage::set(saved_app, SAVED_MESSAGE);
+                self.leave_or_show_why_not(saved_app);
+            });
+        })
+        .detach();
+    }
+
+    /// Does what [`Leaving::leave_or_ask`] does where no command is there to say that it could not ask; the status bar says it then.
+    fn leave_or_show_why_not(self, app: &mut App) {
+        if let Err(message) = self.leave_or_ask(app) {
+            StatusMessage::set(app, message);
+        }
+    }
+
+    /// Closes the document, or exits Rustide.
+    fn leave(&self, app: &mut App) {
+        let Some(path) = &self.document else {
+            exit_rustide(app);
+            return;
+        };
+        if let Err(error) = self.documents.update(app, |well, context| well.close(path, context)) {
+            tracing::debug!(%error, "the document was closed already");
+        }
+    }
+}
+
+/// Returns the paths of `entries`.
+fn paths_of(entries: &[DocumentEntry]) -> BTreeSet<PathBuf> {
+    entries.iter().map(|entry| entry.path().to_path_buf()).collect()
+}
+
+/// Returns the list of the question: the name of each of `entries`, marked as changed, with the folder of those whose name is in the list more than once
+/// (QUESTION-013).
+fn question_items(entries: &[DocumentEntry], app: &App) -> Vec<QuestionItem> {
+    let labels: Vec<_> = entries.iter().map(|entry| entry.label(app)).collect();
+    let mut counts: HashMap<_, usize> = HashMap::new();
+    for label in &labels {
+        *counts.entry(label.clone()).or_default() += 1;
+    }
+    entries
+        .iter()
+        .zip(labels)
+        .map(|(entry, label)| {
+            let is_alone = counts.get(&label) == Some(&1);
+            let item = QuestionItem::new(label).with_path(entry.path().to_path_buf());
+            match entry.path().parent().filter(|_| !is_alone) {
+                Some(folder) => item.with_detail(folder.display().to_string()),
+                None => item,
+            }
+        })
+        .collect()
+}

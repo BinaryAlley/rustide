@@ -1,22 +1,20 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
-use std::mem;
-
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, div, px, size,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
-    DockArea, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST,
-    NEW_PROJECT_LIST, NavigationService, REDO_LIST, RunCommandAction, SolutionService, StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, dot_grip, icon,
-    menu_group::menus_with_groups, new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService, shell_commands::EXIT,
-    status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups,
-    toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup, undo_service::UndoService,
+    DockArea, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, ModalDialog, NAVIGATE_BACKWARD, NAVIGATE_FORWARD,
+    NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, RunCommandAction, SolutionService, StatusMessage,
+    ToolbarItem, UNDO_LIST, UndoDirection, dot_grip, icon, menu_group::menus_with_groups, modal_dialog::modal_blocker, new_project_commands::NewProjectList,
+    question_dialog::QuestionDialog, save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse,
+    to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator,
+    undo_list_popup::UndoListPopup, undo_service::UndoService,
 };
 
 /// The window title when no solution is open.
@@ -37,17 +35,6 @@ fn run_command(command: CommandId, app: &mut App) {
     tracing::debug!(%command, ?outcome, "command run from the main window");
 }
 
-/// Where the window of the save prompt is in its life.
-#[derive(Debug)]
-enum SavePromptWindow {
-    /// No save prompt window is open.
-    Closed,
-    /// The window is being opened.
-    Opening,
-    /// The window is open.
-    Open(WindowHandle<SavePromptDialog>),
-}
-
 /// The main window: menu strip, toolbar row, dock area with the document well and the tool window pane, auto-hide
 /// strips and status bar.
 #[derive(Debug)]
@@ -58,10 +45,8 @@ pub struct MainWindow {
     dock_area: Entity<DockArea>,
     /// The open solution.
     solution: Entity<SolutionService>,
-    /// The open documents, whose save prompt the main window shows in a dialog window.
-    documents: Entity<DocumentWell>,
-    /// The window of the save prompt.
-    save_prompt_window: SavePromptWindow,
+    /// The question whose dialog is open, and that dialog.
+    question_dialog: Option<(QuestionId, ModalDialog)>,
     /// The history list under Navigate Backward (NAVHIST-010).
     history_list: ToolbarList,
     /// The list under New Project (FILECMD-011).
@@ -78,8 +63,9 @@ pub struct MainWindow {
 
 impl MainWindow {
     /// Creates the main window's content, with the tool windows of `docking`. Closing the main window runs File >
-    /// Exit: Rustide quits, floating tool windows included, unless documents have unsaved changes, in which case the
-    /// save prompt decides (EDITOR-121). While `documents` holds a save prompt, it shows in a modal dialog window.
+    /// Exit: Rustide quits, floating tool windows included, unless documents have unsaved changes, in which case a
+    /// question decides (EDITOR-121). While a question is open, it shows in a dialog, and every other window takes no
+    /// clicks and keys (QUESTION-035).
     pub fn new(
         solution: Entity<SolutionService>,
         docking: Entity<DockingService>,
@@ -89,12 +75,9 @@ impl MainWindow {
     ) -> Self {
         let menus = menus_with_groups(context);
         let menu_strip = context.new(|_| MenuStrip::new(menus));
-        let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
-        let closing_documents = documents.clone();
-        window.on_window_should_close(context, move |_, close_app| {
-            let outcome = CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app);
-            outcome == CommandOutcome::Completed && closing_documents.read(close_app).save_prompt().is_none()
-        });
+        let dock_area = context.new(|area_context| DockArea::new(docking, documents, window, area_context));
+        window
+            .on_window_should_close(context, |_, close_app| CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app) == CommandOutcome::Completed);
         let focus_handle = context.focus_handle();
         let mut subscriptions = vec![
             context.observe_in(&solution, window, |_, solution, window, context| {
@@ -106,7 +89,6 @@ impl MainWindow {
                 context.notify();
             }),
             context.observe_global_in::<StatusMessage>(window, |_, _, context| context.notify()),
-            context.observe_in(&documents, window, |this, _, window, context| this.sync_save_prompt_window(window, context)),
             context.observe_global_in::<NewProjectList>(window, |this, window, context| {
                 this.sync_new_project_list(window, context);
                 context.notify();
@@ -116,6 +98,7 @@ impl MainWindow {
                 TextFieldInUse::follow_focus(window, context);
             }),
         ];
+        subscriptions.extend(Self::watch_questions(context));
         if let Some(navigation) = NavigationService::global(context) {
             subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
                 this.sync_history_list(&navigation, window, context);
@@ -132,12 +115,12 @@ impl MainWindow {
             }));
         }
         window.set_window_title(PRODUCT_NAME);
+        ModalDialog::set_main_window(context, window.window_handle());
         Self {
             menu_strip,
             dock_area,
             solution,
-            documents,
-            save_prompt_window: SavePromptWindow::Closed,
+            question_dialog: None,
             history_list: ToolbarList::default(),
             new_project_list: ToolbarList::default(),
             undo_list: ToolbarList::default(),
@@ -220,68 +203,31 @@ impl MainWindow {
             .children(items)
     }
 
-    /// Opens the save prompt's dialog window when the document well holds a prompt and none is open, and closes it
-    /// once the prompt is answered.
-    fn sync_save_prompt_window(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let is_wanted = self.documents.read(context).save_prompt().is_some();
-        match (&self.save_prompt_window, is_wanted) {
-            (SavePromptWindow::Closed, true) => self.open_save_prompt_window(window, context),
-            (SavePromptWindow::Open(_), false) => self.close_save_prompt_window(context),
-            (SavePromptWindow::Closed | SavePromptWindow::Opening, false) | (SavePromptWindow::Opening | SavePromptWindow::Open(_), true) => {}
-        }
-    }
-
-    /// Opens the save prompt's dialog window, centered on the main window. The operating system makes the active
-    /// window its parent, so the main window is activated first. The size is the dialog's whole size, title bar
-    /// included, which is what the pinned gpui sizes for a dialog window on Windows.
-    fn open_save_prompt_window(&mut self, window: &Window, context: &mut Context<'_, Self>) {
-        let metrics = ActiveTheme::of(context).metrics;
-        let dialog_size = size(px(metrics.save_prompt_width.get()), px(metrics.save_prompt_height.get()));
-        let bounds = Bounds::centered_at(window.bounds().center(), dialog_size);
-        window.activate_window();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some(PRODUCT_NAME.into()), ..TitlebarOptions::default() }),
-            kind: WindowKind::Dialog,
-            is_resizable: false,
-            is_minimizable: false,
-            ..WindowOptions::default()
-        };
-        let documents = self.documents.clone();
-        let opening = context.open_window(options, move |dialog_window, dialog_app| {
-            dialog_app.new(|dialog_context| SavePromptDialog::new(documents, dialog_window, dialog_context))
-        });
-        self.save_prompt_window = SavePromptWindow::Opening;
-        context
-            .spawn(async move |this, task_context| {
-                let opened = opening.await;
-                let recorded = this.update(task_context, |this, this_context| match opened {
-                    Ok(handle) => {
-                        this.save_prompt_window = SavePromptWindow::Open(handle);
-                        if this.documents.read(this_context).save_prompt().is_none() {
-                            this.close_save_prompt_window(this_context);
-                        }
-                    }
-                    Err(error) => {
-                        // The prompt stays answerable through automation, as it is without a window.
-                        tracing::warn!(%error, "the save prompt window could not be opened");
-                        this.save_prompt_window = SavePromptWindow::Closed;
-                    }
-                });
-                if recorded.is_err() {
-                    tracing::debug!("the main window closed while the save prompt window opened");
+    /// Keeps the question's dialog in step with the open question, and stops every key that goes to another window than the open dialog's, before a shortcut
+    /// can take it (QUESTION-035).
+    fn watch_questions(context: &mut Context<'_, Self>) -> [Subscription; 2] {
+        [
+            context.observe_global::<QuestionService>(Self::sync_question_dialog),
+            context.intercept_keystrokes(|_, key_window, key_app| {
+                if ModalDialog::blocks(key_window, key_app) {
+                    key_app.stop_propagation();
                 }
-            })
-            .detach();
+            }),
+        ]
     }
 
-    /// Closes the save prompt's dialog window.
-    fn close_save_prompt_window(&mut self, context: &mut Context<'_, Self>) {
-        if let SavePromptWindow::Open(handle) = mem::replace(&mut self.save_prompt_window, SavePromptWindow::Closed)
-            && handle.update(context, |_, dialog_window, _| dialog_window.remove_window()).is_err()
-        {
-            tracing::debug!("the save prompt window was closed already");
+    /// Shows the open question in its dialog, and closes the dialog once the question is answered. A question that follows from an answer gets a dialog of its
+    /// own, over the same window.
+    fn sync_question_dialog(&mut self, context: &mut Context<'_, Self>) {
+        let open = QuestionService::open(context);
+        let wanted = open.as_ref().map(|question| question.id);
+        if wanted == self.question_dialog.map(|(shown, _)| shown) {
+            return;
         }
+        if let Some((_, dialog)) = self.question_dialog.take() {
+            dialog.close(context);
+        }
+        self.question_dialog = open.and_then(|question| Some((question.id, QuestionDialog::open(question, context)?)));
     }
 
     /// Returns the row that holds the menu strip, the Search button and the solution name badge.
@@ -355,5 +301,6 @@ impl Render for MainWindow {
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
+            .children(modal_blocker(window, context))
     }
 }

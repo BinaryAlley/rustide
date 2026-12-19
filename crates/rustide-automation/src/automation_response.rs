@@ -56,6 +56,13 @@ pub enum RunOutcome {
         /// The operation's number.
         operation: u64,
     },
+    /// The command asks something first and has done nothing yet that the question is about. It goes on once the question is answered (QUESTION-064).
+    Asked {
+        /// The question's number.
+        question: u64,
+        /// What that means and how to go on, in sentences.
+        message: String,
+    },
     /// The command does nothing yet.
     NotImplemented {
         /// The message the user would see.

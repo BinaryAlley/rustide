@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use futures_channel::oneshot;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, Styled as _, TestAppContext,
     VisualTestContext, Window, div,
@@ -152,6 +153,13 @@ impl FileCommandShell {
     /// Makes saving the document at `path` fail because of `reason`.
     pub(crate) fn fail_saving(&self, path: &Path, reason: &str) {
         self.update_document(path, |view| view.save_outcome = Err(reason.to_owned()));
+    }
+
+    /// Makes the next save of the document at `path` last until the returned sender is used or dropped.
+    pub(crate) fn hold_saving(&self, path: &Path) -> oneshot::Sender<()> {
+        let (opener, gate) = oneshot::channel();
+        self.update_document(path, |view| view.save_gate = Some(gate));
+        opener
     }
 
     /// Makes `lines` the text of the document at `path`, without reporting an edit.

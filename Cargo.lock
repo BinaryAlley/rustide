@@ -4865,6 +4865,7 @@ dependencies = [
  "async-channel",
  "notify",
  "parking_lot",
+ "raw-window-handle",
  "rustix",
  "tempfile",
  "thiserror 2.0.21",

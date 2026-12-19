@@ -202,9 +202,10 @@ fn open_save_prompt(context: &TestAppContext, opened: &mut ChangedDocumentWindow
     Some(dialog)
 }
 
-/// Returns the `shell.save-prompt` state.
+/// Returns the open question as the `shell.question` state shows it, or `null` when none is open.
 fn save_prompt(context: &TestAppContext) -> Value {
-    context.read(|app| StateRegistry::read(app, "shell.save-prompt")).unwrap_or_default()
+    let state = context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_else(|| json!("the state is not registered"));
+    if state.get("id").is_some_and(Value::is_null) { Value::Null } else { state }
 }
 
 /// Returns whether the document of `opened` is still open, and how many times it was saved.
@@ -230,6 +231,7 @@ fn simulate_close_when_a_document_has_unsaved_changes_should_keep_the_main_windo
     // Assert
     assert!(!is_closed, "EDITOR-121: the save prompt decides whether the main window closes");
     let prompt = save_prompt(&context);
+    assert_eq!(prompt.get("kind"), Some(&json!("documents.save-changes-before-exit")), "{prompt}");
     assert_eq!(prompt.pointer("/items/0/path"), Some(&json!(opened.path.to_string_lossy())), "{prompt}");
     assert_eq!(context.windows().len(), 2, "the prompt shows in a window of its own");
 }

@@ -3,8 +3,13 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, StatePart, StateRegistry, StatusMessage};
+use rustide_commands::{
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome, CommandParameter, ParameterKind, PermissionNeed,
+};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, Question, QuestionAnswer, QuestionKind, QuestionService, StatePart, StateRegistry, StatusMessage,
+    register_question_commands,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -554,9 +559,190 @@ fn answer_request_when_listing_commands_should_say_that_every_permission_is_off(
         .into_iter()
         .flat_map(|command| match command.agent_access {
             AgentAccessDescription::NeedsPermissions { permissions } => permissions,
-            AgentAccessDescription::Harmless | AgentAccessDescription::UserOnly { .. } => Vec::new(),
+            AgentAccessDescription::Harmless | AgentAccessDescription::DependsOnState { .. } | AgentAccessDescription::UserOnly { .. } => Vec::new(),
         })
         .collect();
     assert_eq!(permissions.len(), 5);
     assert!(permissions.iter().all(|permission| !permission.is_on), "{permissions:?}");
+}
+
+/// What a command needs now in a test: its name, the needs, the names of the permissions that are on, and the refusal after its first sentence, if any.
+type NeedsCase = (&'static str, Result<Vec<&'static AgentPermission>, &'static str>, &'static [&'static str], Option<&'static str>);
+
+/// Covers QUESTION-062 and ADR 0006, points 3 to 5: what a command needs in the state Rustide is in now is checked where everything else is, so the refusal
+/// reads the same, names what is missing, and leaves the command untouched.
+#[test]
+fn answer_request_with_when_the_needs_depend_on_the_state_should_refuse_what_is_missing_now() {
+    // Arrange
+    let needs_now: [NeedsCase; 6] = [
+        ("nothing", Ok(vec![]), &[], None),
+        ("one", Ok(vec![&COMMIT]), &[], Some("It needs the permission Commit, which is off for AI agents. Only the user can turn it on.")),
+        ("one that is on", Ok(vec![&COMMIT]), &["Commit"], None),
+        (
+            "two",
+            Ok(vec![&DISCARD, &PUSH]),
+            &[],
+            Some("It needs the permissions Discard Unsaved Work and Push, which are off for AI agents. Only the user can turn them on."),
+        ),
+        (
+            "two, one on",
+            Ok(vec![&DISCARD, &PUSH]),
+            &["Push"],
+            Some("It needs the permission Discard Unsaved Work, which is off for AI agents. Only the user can turn it on."),
+        ),
+        ("only the user", Err(ENABLE_ALL_REASON), &["Commit", "Push", "Discard Unsaved Work"], Some(ENABLE_ALL_REASON)),
+    ];
+
+    for (case, needs, names_on, expected) in needs_now {
+        let context = TestAppContext::single();
+        let ran = context.update(register_limited_commands);
+        let count = Rc::clone(&ran);
+        context.update(|app| {
+            let id = CommandId::new("test.depends");
+            let handler: CommandHandler = Rc::new(move |_, _| {
+                count.borrow_mut().push("test.depends");
+                Ok(())
+            });
+            let command = Command::new(id, "Depends").with_agent_access(AgentAccess::DependsOnState { explanation: "It depends." });
+            CommandDispatcher::register(app, command, Some(handler)).expect("the id is new");
+            CommandDispatcher::set_agent_needs(app, id, Rc::new(move |_, _| needs.clone()));
+        });
+        let is_on = |permission: &AgentPermission| names_on.contains(&permission.name);
+
+        // Act
+        let response = context.update(|app| answer_request_with(run_request("test.depends", &[]), &is_on, app));
+
+        // Assert
+        assert_eq!(refusal(&response), expected.map(|reason| format!("This did not run. {reason}")).as_deref(), "case: {case}");
+        assert_eq!(ran.borrow().len(), usize::from(expected.is_none()), "case: {case}");
+    }
+}
+
+/// Covers ADR 0006, points 2, 3 and 6: agents see that the needs of a command change, and a command that does not say what it needs now stays closed to them.
+#[test]
+fn answer_request_when_the_needs_depend_on_the_state_should_describe_that_and_refuse_without_an_answer() {
+    // Arrange
+    let context = TestAppContext::single();
+    let command = Command::new(CommandId::new("test.depends"), "Depends").with_agent_access(AgentAccess::DependsOnState { explanation: "It depends." });
+    context.update(|app| CommandDispatcher::register(app, command, Some(Rc::new(|_, _| Ok(()))))).expect("the id is new");
+
+    // Act
+    let listed = context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+    let response = context.update(|app| answer_request(run_request("test.depends", &[]), app));
+
+    // Assert
+    let AutomationResponse::Commands { commands } = listed else { panic!("unexpected response: {listed:?}") };
+    let access: Vec<&AgentAccessDescription> = commands.iter().map(|described| &described.agent_access).collect();
+    assert_eq!(access, [&AgentAccessDescription::DependsOnState { explanation: "It depends.".to_owned() }]);
+    assert!(refusal(&response).is_some_and(|message| message.starts_with("This did not run.")), "{response:?}");
+}
+
+/// The answers of the question of these tests. Going on needs two permissions, and the way out none.
+const GO_ON_OR_CANCEL: &[QuestionAnswer] = &[
+    QuestionAnswer { id: "go-on", permissions: &[&DISCARD, &PUSH], is_default: false, is_way_out: false },
+    QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true },
+];
+
+/// Asks a question with the answers [`GO_ON_OR_CANCEL`] that only the user can answer when `user_only` says why. Returns its number and the answers it gets.
+fn ask(context: &TestAppContext, user_only: Option<&'static str>) -> (String, Rc<RefCell<Vec<&'static str>>>) {
+    let answers: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let given = Rc::clone(&answers);
+    let question = Question {
+        kind: "test.kind",
+        origin: CommandOrigin::User,
+        title: "Go On".into(),
+        text: "Go on?".into(),
+        items: Vec::new(),
+        note: None,
+        labels: vec![("go-on", "Go On".into()), ("cancel", "Cancel".into())],
+    };
+    let id = context.update(|app| {
+        register_question_commands(app).expect("the ids are new");
+        QuestionService::register(app, QuestionKind { id: "test.kind", description: "d", answers: GO_ON_OR_CANCEL, user_only }).expect("the kind is valid");
+        QuestionService::ask(app, question, move |answer, _| given.borrow_mut().push(answer)).expect("no question is open")
+    });
+    (id.to_string(), answers)
+}
+
+/// Covers QUESTION-062 and QUESTION-063: an agent needs every permission of the answer it gives, and never one for the way out.
+#[test]
+fn answer_request_with_when_an_agent_answers_a_question_should_ask_for_the_permissions_of_that_answer() {
+    // Arrange
+    let cases: [(&str, &[&str], &[&str]); 5] = [
+        ("go-on", &[], &["Discard Unsaved Work", "Push"]),
+        ("go-on", &["Push"], &["Discard Unsaved Work"]),
+        ("go-on", &["Discard Unsaved Work"], &["Push"]),
+        ("go-on", &["Discard Unsaved Work", "Push"], &[]),
+        ("cancel", &[], &[]),
+    ];
+
+    for (answer, names_on, missing) in cases {
+        let context = TestAppContext::single();
+        let (question, answers) = ask(&context, None);
+        let is_on = |permission: &AgentPermission| names_on.contains(&permission.name);
+        let request = run_request("window.answer-question", &[("question", &question), ("answer", answer)]);
+
+        // Act
+        let response = context.update(|app| answer_request_with(request, &is_on, app));
+
+        // Assert
+        let message = refusal(&response);
+        let named: Vec<&str> = ["Discard Unsaved Work", "Push"].into_iter().filter(|name| message.is_some_and(|text| text.contains(name))).collect();
+        assert_eq!(named, missing, "{answer} with {names_on:?}: {response:?}");
+        assert_eq!(answers.borrow().as_slice(), if missing.is_empty() { vec![answer] } else { vec![] }, "{answer} with {names_on:?}");
+    }
+}
+
+/// Covers QUESTION-066: no permission lets an agent answer a question that only the user can answer, not even with the way out.
+#[test]
+fn answer_request_with_when_only_the_user_may_answer_should_refuse_every_answer_whatever_is_on() {
+    for answer in ["go-on", "cancel"] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (question, answers) = ask(&context, Some(ENABLE_ALL_REASON));
+        let request = run_request("window.answer-question", &[("question", &question), ("answer", answer)]);
+
+        // Act
+        let response = context.update(|app| answer_request_with(request, &|_| true, app));
+
+        // Assert
+        assert_eq!(refusal(&response), Some("This did not run. Only the user can change what AI agents may do."), "{answer}");
+        assert_eq!(*answers.borrow(), Vec::<&str>::new(), "{answer}");
+        let arguments = CommandArguments::default().with("question", question.as_str()).with("answer", answer);
+        let by_a_person = context.update(|app| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app));
+        assert_eq!(by_a_person, CommandOutcome::Completed, "{answer}");
+        assert_eq!(*answers.borrow(), [answer]);
+    }
+}
+
+/// Covers QUESTION-064: the result of a command that asked is no "done": it names the question and says that nothing has happened yet.
+#[test]
+fn answer_request_when_the_command_asks_should_say_that_a_question_is_open() {
+    // Arrange
+    let context = TestAppContext::single();
+    let origins: Rc<RefCell<Vec<CommandOrigin>>> = Rc::default();
+    let seen = Rc::clone(&origins);
+    context.update(|app| {
+        register_question_commands(app).expect("the ids are new");
+        QuestionService::register(app, QuestionKind { id: "test.kind", description: "d", answers: GO_ON_OR_CANCEL, user_only: None })
+            .expect("the kind is valid");
+        let handler: CommandHandler = Rc::new(move |_, handler_app| {
+            let origin = CommandDispatcher::origin(handler_app);
+            seen.borrow_mut().push(origin);
+            let labels = vec![("go-on", "Go On".into()), ("cancel", "Cancel".into())];
+            let question = Question { kind: "test.kind", origin, title: "Go On".into(), text: "Go on?".into(), items: Vec::new(), note: None, labels };
+            QuestionService::ask(handler_app, question, |_, _| {}).map(drop).map_err(|error| error.to_string())
+        });
+        CommandDispatcher::register(app, Command::new(CommandId::new("test.ask"), "Ask"), Some(handler)).expect("the id is new");
+    });
+
+    // Act
+    let response = context.update(|app| answer_request(run_request("test.ask", &[]), app));
+
+    // Assert
+    let state = context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+    let AutomationResponse::CommandRun { outcome: RunOutcome::Asked { question, message } } = &response else { panic!("unexpected response: {response:?}") };
+    assert_eq!((state.get("id"), state.get("causedBy")), (Some(&json!(question)), Some(&json!("agent"))));
+    assert!(message.contains(&question.to_string()) && message.contains("shell.question") && message.contains("window.answer-question"), "{message}");
+    assert_eq!(*origins.borrow(), [CommandOrigin::Agent(None)]);
 }

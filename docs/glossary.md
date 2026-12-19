@@ -84,8 +84,14 @@ this list (see `docs/technical/templates/RustConventions.md`).
   user chose (`ColorTabsBy`). A tab can be **uncolored**.
 - **Pinned row**: the row of their own that pinned tabs have above the others when the user chose so
   (`TabStripLayout::with_pinned_row`).
-- **Save prompt**: the modal dialog that asks whether to save documents with unsaved changes before they close or
-  Rustide quits (`SavePrompt`); headless, it is state that a command answers.
+- **Modal dialog**: a dialog that Rustide draws in a window of its own (`ModalDialog`); every other window waits until it
+  closes. A question is shown in one.
+- **Question**: what Rustide asks before it loses something or does anything else that cannot be taken back
+  (`Question`); every other window waits until it is answered, and headless it is state that a command answers. Each is of
+  a **kind** that a feature registers (`QuestionKind`), and lists the **items** it is about (`QuestionItem`).
+- **Answer**: one of the things a question can be answered with, each with a button (`QuestionAnswer`). The **default
+  answer** never loses anything and has the focus at first; the **way out** changes nothing, and Esc gives it.
+- **Save prompt**: the question whether to save documents with unsaved changes before they close or Rustide exits.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
 - **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc
@@ -101,11 +107,16 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Placeholder**: a command that the shell lists as not implemented until a feature registers the real one, which takes
   its place (`CommandDispatcher::register_placeholder`).
 - **Agent access**: whether AI agents may run a command (`AgentAccess`): a **harmless** command always, a **dangerous** one
-  only with the permissions it needs, and a **user only** one never. People may always run all of them.
+  only with the permissions it needs, and a **user only** one never. What a command that **depends on the state** needs is
+  worked out each time it is run (`CommandAgentNeeds`), such as for the answer to a question. People may always run all of
+  them.
+- **Agent connection**: an AI agent's link to Rustide, from when it connects until it ends (`AgentConnectionId`).
+- **Origin**: on whose behalf a command runs or a question is asked: the user, an agent or Rustide itself
+  (`CommandOrigin`).
 - **Permission**: something dangerous that the user can allow AI agents to do, such as Run Programs (`AgentPermission`).
   All are off until the user turns them on by hand.
 - **Permission need**: a permission that a command names, for any arguments or only for some values of one argument, such
-  as the answer Don't Save of the save prompt (`PermissionNeed`).
+  as the way to reset a branch that throws changes away (`PermissionNeed`).
 - **Group**: the rows of a menu, the buttons of the main toolbar or the items of the status bar that one feature adds
   together (`MenuGroup`, `ToolbarGroup`, `StatusBarGroup`). The shell's own rows and buttons form groups too, split by
   separators.

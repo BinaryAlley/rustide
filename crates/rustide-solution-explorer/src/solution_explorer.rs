@@ -428,7 +428,7 @@ fn open_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, 
     let path = explorer.read(app).path_to_open(arguments.get("node"), wanted)?;
     NavigationService::record_tool_window_activation(app, SOLUTION_EXPLORER_WINDOW);
     match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app) {
-        CommandOutcome::Completed | CommandOutcome::Started { .. } => Ok(()),
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
         CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
         CommandOutcome::Unknown => Err("no editor is installed to open files".to_owned()),
     }
@@ -514,7 +514,7 @@ fn focus_search_box(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Resul
     }
     match CommandDispatcher::run(SHOW_SOLUTION_EXPLORER, &CommandArguments::default(), app) {
         // The explorer also works without a docking service that could show it.
-        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Unknown => {}
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => {}
         CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => return Err(message),
     }
     explorer.update(app, |this, context| {

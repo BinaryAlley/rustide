@@ -14,7 +14,11 @@ const UNTOUCHED: &str = "nothing has changed this message";
 fn refusal(outcome: CommandOutcome) -> Option<String> {
     match outcome {
         CommandOutcome::Failed { message } => Some(message),
-        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::NotImplemented { .. } | CommandOutcome::Unknown => None,
+        CommandOutcome::Completed
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::Started { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown => None,
     }
 }
 
