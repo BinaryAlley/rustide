@@ -45,9 +45,10 @@ project and choosing a configuration comes with those commands.
   or newer (public documentation). So if a source file is replaced by an older one, starting the project would not be
   enough: nothing would be compiled, and the record would call the old code good from then on. If a file that the
   project reads is different, the project is therefore built from scratch, as by Rebuild, but only that one, unless the
-  file is later than every output that the project wrote itself. The same is done if an output in the intermediate
-  folder was changed by somebody else. For this the void record of UPTODATE-011 is kept, marked as void: it proves
-  nothing, but still tells which files are different.
+  file is later than every output that the project wrote itself, wherever it wrote it. For this the void record of
+  UPTODATE-011 is kept, marked as void: it proves nothing, but still tells which files are different. When nothing tells
+  what was compiled last, because Rustide's own build of the project ended without a report, for example in a crash, it
+  is built from scratch too. After a build by another program UPTODATE-060 holds instead.
 - **UPTODATE-006** — **The content decides when the time does not** (idea of the operator, 2026-12-19). For every file a
   project reads, except those of the SDK and of packages, the record also holds a checksum of the content. If size and
   checksum are the same, the file is unchanged, whatever its time says, and the record takes over the new time. So
@@ -72,7 +73,8 @@ project and choosing a configuration comes with those commands.
   also after MSBuild was started for it and found nothing to do (BUILDBASE-058). Rebuild writes it too.
 - **UPTODATE-011** — **When it is void**: it is marked so before the project is started, by Rebuild and by Clean. So after
   a failure, a cancelled build, a crash or a power cut there is none, and the project is started next time, as are those
-  that were not reached because of it.
+  that were not reached because of it. After a failure or a cancelled build the void record also tells what the project
+  read and wrote until then, as far as it is known.
 - **UPTODATE-012** — **How files are taken in.** The state of what a project reads is taken before the project is
   started, that of what it writes after it ended. If something it read looks different at the end, it was changed while
   the build ran; then no record is written. The next build is right at the latest then. What the evaluation of the
@@ -82,7 +84,12 @@ project and choosing a configuration comes with those commands.
   exactly those in the project's last record, also if that is void. The checksum of UPTODATE-006 does not help here: a
   file that was changed during the build and changed back has the right content at the end, and another one was compiled.
   When only this keeps a record from being written after a good build, the void record gets the states just taken, so
-  that the next build can be certain.
+  that the next build can be certain. A file that may have been changed while the build ran is marked in it as
+  uncertain, and counts as different next time (UPTODATE-005); otherwise the next build would join the new file to the
+  old result.
+  The states of what the evaluation, the choice of the SDK and the restore read are taken before each of these begins,
+  not only before the project is started. So a `Directory.Packages.props` that is saved while a build runs is never
+  joined to the packages of the version before.
 - **UPTODATE-013** — **Files changed just before.** File systems keep times only to a certain precision, up to two
   seconds. For a file that was changed less than two seconds before its state was taken, the record also holds a
   checksum of the content, and the check compares that too. Files that the build saved itself (BUILD-020) are often
@@ -176,7 +183,11 @@ project and choosing a configuration comes with those commands.
 
 - **UPTODATE-060** — **A build in a terminal** or in another program: if it wrote something, the outputs do not match
   the record, and the next build in Rustide starts MSBuild once, which finds nothing to do, and writes a new record.
-  Rustide does not guess that the other build was good.
+  It is started normally and not from scratch (UPTODATE-005), since a terminal is used beside Rustide every day, and it
+  would cost minutes each time. Rustide then believes MSBuild, as in the first build of UPTODATE-063, and the limit
+  named there holds.
+- **UPTODATE-064** — **Two Rustides building the same solution at once**: a record is written only by the one that marked
+  it as void last. If another one did so meanwhile, there is none until the next build.
 - **UPTODATE-061** — **Changes while the check runs** are like changes during a build: they count for the next one, and
   UPTODATE-012 makes sure that it notices them.
 - **UPTODATE-062** — **Clocks** do not matter, since only equality counts (UPTODATE-002). A time in the future, a
@@ -191,6 +202,8 @@ project and choosing a configuration comes with those commands.
   - a file that a tool opens without saying so: a source generator or an analyzer that reads on its own, or a step that
     reads more than its `Inputs` name;
   - an SDK whose files were changed without a new version;
+  - a build in a terminal that runs at the same time as one in Rustide, or an older file that came back just before one;
+  - a power cut right after a build, which can leave an output with the right size and time but damaged content;
   - Git's own settings and `.gitignore`, which can decide which sources are put into the symbols, but not what the
     program does.
 
@@ -274,7 +287,8 @@ project and choosing a configuration comes with those commands.
 
 - **UPTODATE-110** — The check runs in the background and can be cancelled like the rest of the build (BUILD-040). Each
   file is looked at once per build, however many projects read it, and again only after a project was built that wrote
-  it. Independent projects are checked at the same time.
+  it, and after one that was in doubt, failed or gave no report, since it may have written files without saying so.
+  Independent projects are checked at the same time.
   Contents are read several at a time on a solid state drive, and one after the other on a mechanical one, which is
   faster there (idea of the operator, 2026-12-19). When the kind of drive is not known, it counts as mechanical once
   reading several at a time has turned out to be slower.

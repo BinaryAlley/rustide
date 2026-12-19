@@ -66,8 +66,10 @@ For the **records of builds** there is more:
     `.json`, which is one step, so after a crash a record is either valid or void. A void one never proves that nothing
     changed, but still tells which files are different (UPTODATE-005, UPTODATE-012). If both are there, the valid one
     counts, since it is written last.
-14. **Two processes at once need no lock.** The last one to finish a project leaves its record. That is safe because a
-    record only claims how files looked, and the disk decides.
+14. **Two processes at once.** Whoever marks a record as void puts a random number into it. A valid record is written
+    only if the void one still has that number, and looking and writing happen under one lock of the folder, held by the
+    operating system so that it ends with the process. Otherwise one process could join the files of one build to the
+    result of the other. Open documents need none of this: the last one to write counts.
 15. **Checksums of files are SHA-256**, of the whole content and never of samples, because one changed letter between
     two samples would go unnoticed. The record has one for every file a project reads, except those of the SDK and of
     packages, and none for what the project writes (UPTODATE-006). Rustide computes them after the project has ended, so
