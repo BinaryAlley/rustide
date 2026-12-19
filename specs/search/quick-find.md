@@ -166,6 +166,30 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   they can. Text that was put in is not searched again.
 - **QUICKFIND-022** (stage 2) — `$1`, `${name}` and Preserve case work as in FINDFILES-056. The document stays unsaved. One
   that cannot be changed has the buttons disabled (decision).
+- **QUICKFIND-023** (stage 2) — **The box with Replace** (decision, 2026-12-19). Ctrl+H always shows the form with Replace and
+  Ctrl+F the one without, also while the box is open; both fill the search text and put the focus there (QUICKFIND-003).
+  Tab goes from the search text to the new text and Shift+Tab back. Alt+R, Alt+A, Enter in the new text and the buttons
+  leave the focus where it is. For the user the replacing needs the row for the new text to be there, so that nobody
+  replaces with a text that they cannot see.
+- **QUICKFIND-024** (stage 2) — **Replacing in detail** (decision, 2026-12-19):
+  - **Replace Next** replaces the selection only if it is exactly a match of the present search. The next match is searched
+    behind the new text; at the end it begins again as Find Next does. After the only match was replaced, the caret is
+    behind the new text, nothing is selected, and no message says that nothing was found. Each press is one step of
+    Undo, "Replace Next"; Replace All is one, "Replace All".
+  - **Replace All** says "3 matches were replaced." or "1 match was replaced.", whatever the settings for messages are,
+    since it changed the text. A caret outside of the matches stays at its text, the first line in view stays, regions
+    stay collapsed, and it is no jump of the navigation history. Matches beyond the first 1,000,000 are replaced too.
+  - It works in the background with the texts and options of the moment when it was started, so changing them or closing
+    the box does not stop it; closing the document does. If the text is edited meanwhile, it is worked out again for the
+    new text. It replaces everything or nothing. The limits are those of FINDFILES-057.
+  - A new text joins the earlier ones when it is used. An empty one works but is not listed. Earlier new texts and Preserve
+    case are shared with Replace in Files under its settings (QUICKFIND-005).
+- **QUICKFIND-025** (stage 2) — **Names** (decision): each entry of `quick-find.boxes` also has `isReplaceShown`, `newText` and
+  `preserveCase`, which are choices of `quick-find.set-choice` too. `quick-find.replace-next` and `quick-find.replace-all`
+  take what Find Next takes, with `newText` and `preserveCase`; `lastStep` then has `replacements` too, the number of that
+  step. For agents they are harmless, answer "started", leave the user's box, texts and options alone, and are refused
+  when `newText` is missing; an empty one is allowed. `edit.quick-replace` opens the box for them as in QUICKFIND-044.
+  "Replace In Files..." is `quick-find.replace-in-files`, for the user only.
 
 ### More places
 
