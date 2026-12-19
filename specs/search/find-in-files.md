@@ -131,9 +131,9 @@ Examples use the solution `Shop`.
 - **FINDFILES-030** (stage 1) — Results show in a tool window at the bottom titled `Find "text"`, or
   `Replace "old" with "new"` (observed). The next search uses the same window unless its results are kept (observed).
 - **FINDFILES-031** (stage 1) — From top to bottom (observed): a toolbar; a line that repeats the search with its
-  options; the list; and a last line with the numbers, such as "Matching lines: 6  Matching files: 2  Files searched:
-  9", after a replacement also the number of replacements. A search without matches has an empty list and zeros there,
-  and no message (observed). The line that repeats the search is, for example, `Find all "Total", Match case, Entire
+  options; the list; and a last line with the numbers, such as "Matching lines: 6  Matching files: 2  Total files
+  searched: 9", after a replacement also the number of replacements. A search without matches has an empty list, zeros for
+  the first two numbers, and no message (observed). After Find All the list has the focus (observed). The line that repeats the search is, for example, `Find all "Total", Match case, Entire
   solution`, with the options that are on. While a search runs, the last line begins with "Searching..." and its numbers
   grow; nothing else in the window looks different. Numbers have no separators (decision, 2026-12-19).
 - **FINDFILES-032** (stage 1, or the stage in the table) — **Toolbar** (observed, names are the tooltips). "|" marks a
