@@ -15,7 +15,7 @@ use rustide_editor::TextMarks;
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, SettingsRegistry, SharedSearch, TextMarkKind, TextSurfaceFocus, TextSurfaceHandle,
+    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, NewText, SettingsRegistry, SharedSearch, TextMarkKind, TextSurfaceFocus, TextSurfaceHandle,
     drop_in_background,
 };
 
@@ -43,7 +43,7 @@ pub(crate) const TEXT_KEY_CONTEXT: &str = "QuickFindBox";
 /// How long edits are collected before the text is searched again. The marks move with them at once.
 const SEARCH_AGAIN_DELAY: Duration = Duration::from_millis(100);
 
-/// The search in one open document: its box while that is open, the steps from match to match, and the one search that runs.
+/// The search in one open document: its box while that is open, the steps from match to match and the replacements, and the one search that runs.
 ///
 /// Whatever is needed is asked for by changing what the box looks for or by adding a step. [`Self::go_on`] then compares that with what was found, and starts a
 /// search for what is missing only when none runs. So never more than one runs, and nothing waits but the newest need, however fast somebody types
@@ -51,21 +51,21 @@ const SEARCH_AGAIN_DELAY: Duration = Duration::from_millis(100);
 #[derive(Debug)]
 pub(crate) struct DocumentSearch {
     /// The path of the document.
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     /// The open documents.
-    documents: Entity<DocumentWell>,
+    pub(crate) documents: Entity<DocumentWell>,
     /// The text, as the user may use it.
     surface: TextSurfaceHandle,
     /// The box, while it is open.
-    open: Option<OpenBox>,
+    pub(crate) open: Option<OpenBox>,
     /// What was found last for a step that looked for something else than the box.
     found_for_steps: Option<Found>,
     /// The steps that wait for matches, in the order in which they were asked for.
-    steps: VecDeque<SearchStep>,
+    pub(crate) steps: VecDeque<SearchStep>,
     /// How the last step went.
-    last_step: Option<LastStep>,
+    pub(crate) last_step: Option<LastStep>,
     /// The search that runs.
-    running: Option<RunningSearch>,
+    pub(crate) running: Option<RunningSearch>,
     /// Searches again after edits, while there are some that the matches do not know.
     collecting_edits: Option<Task<()>>,
     /// The text and the selection when the search looked at them last.
@@ -76,11 +76,11 @@ pub(crate) struct DocumentSearch {
 
 /// The state of a text that the search compares with the one before.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SeenText {
+pub(crate) struct SeenText {
     /// The version.
-    version: TextVersion,
+    pub(crate) version: TextVersion,
     /// What is selected at the main caret.
-    selected: Range<ByteOffset>,
+    pub(crate) selected: Range<ByteOffset>,
 }
 
 /// What the matches say about a step.
@@ -142,12 +142,14 @@ impl DocumentSearch {
         let begin = start.or_else(|| self.caret(context)).unwrap_or_default();
         if self.open.is_none() {
             let search = context.entity();
-            let view = context.new(|box_context| FindBox::new(&search, &query.text, box_context));
+            let new_text = NewText::chosen_last(context).text;
+            let view = context.new(|box_context| FindBox::new(&search, (&query.text, &new_text), box_context));
             let focus_handle = view.focus_handle(context);
             let corner_box = CornerBox { view: view.clone().into(), focus_handle, key_context: TEXT_KEY_CONTEXT };
             self.surface.set_corner_box(Some(corner_box), context);
             let nothing = TextQuery { text: String::new(), ..query };
-            self.open = Some(OpenBox { pattern: TextPattern::new(&nothing), query: nothing, start: begin, found: None, view });
+            let pattern = TextPattern::new(&nothing);
+            self.open = Some(OpenBox { pattern, query: nothing, new_text, is_replace_shown: false, start: begin, found: None, view });
         }
         if let Some(open) = &mut self.open {
             open.start = begin;
@@ -198,7 +200,8 @@ impl DocumentSearch {
         self.follow_text(context);
         let step = SearchStep { goal, query, pattern, start };
         if let Some(operation) = step.operation() {
-            self.last_step = Some(LastStep { operation, status: LastStepStatus::Running });
+            let replacement_count = step.replacement().map(|_| 0);
+            self.last_step = Some(LastStep { operation, status: LastStepStatus::Running, replacement_count });
         }
         self.steps.push_back(step);
         self.go_on(context);
@@ -295,12 +298,17 @@ impl DocumentSearch {
         }));
     }
 
-    /// Takes the steps whose matches are known, and then searches for the next thing that is needed, if no search runs. One that nobody needs is stopped.
-    fn go_on(&mut self, context: &mut Context<'_, Self>) {
+    /// Takes the steps whose matches are known, and then searches for the next thing that is needed, if no search runs. One that nobody needs is stopped, and
+    /// so is one that a replacement would have to wait for, because it has to be repeated afterwards anyway.
+    pub(crate) fn go_on(&mut self, context: &mut Context<'_, Self>) {
         while self.running.is_none()
             && let Some(step) = self.steps.front().cloned()
-            && let Some(answer) = self.answer(&step, context)
         {
+            if let Some(replacement) = step.replacement() {
+                self.start_replacement(&step, replacement, context);
+                return;
+            }
+            let Some(answer) = self.answer(&step, context) else { break };
             let outcome = match answer {
                 StepAnswer::Certain(found) => Ok(found),
                 StepAnswer::Refused(message) => Err(message),
@@ -313,7 +321,8 @@ impl DocumentSearch {
             self.finish_step(&step, outcome, context);
         }
         if let Some(running) = &self.running {
-            if !self.needs(&running.query) {
+            let is_in_the_way = self.steps.front().is_some_and(|step| step.replacement().is_some()) || !self.needs(&running.query);
+            if is_in_the_way && !running.is_replacement {
                 running.stop();
             }
         } else if let Some((query, pattern)) = self.next_need(context) {
@@ -493,13 +502,13 @@ impl DocumentSearch {
 
     /// Ends `step` with `outcome`: the match, or `None` when there is none, or why nothing could be looked for.
     fn finish_step(&mut self, step: &SearchStep, outcome: Result<Option<MatchInStep>, String>, context: &mut Context<'_, Self>) {
-        let StepGoal::Select { operation, direction, origin } = step.goal else {
+        let StepGoal::Select { operation, direction, origin, replacement_count } = step.goal else {
             if let Ok(Some(found)) = outcome {
                 self.surface.show_range(found.place, context);
             }
             return;
         };
-        let selected = outcome.and_then(|found| found.ok_or_else(|| format!("\"{}\" was not found.", step.query.quoted()))).and_then(|found| {
+        let selected = outcome.and_then(|found| found.ok_or_else(|| not_found(&step.query))).and_then(|found| {
             // It is still what was asked for then, by whoever asked, so this looks again at what they may use.
             CommandDispatcher::run_for(context, origin, |app| self.select(found.place.clone(), app)).map(|()| found)
         });
@@ -516,6 +525,8 @@ impl DocumentSearch {
                 }
                 LastStepStatus::Found
             }
+            // What was asked for is done. That there is no other match is nothing to complain about.
+            Err(_) if replacement_count > Some(0) => LastStepStatus::Found,
             Err(message) => {
                 if step.is_of_the_user() {
                     SharedSearch::warn(context, message.clone());
@@ -523,8 +534,13 @@ impl DocumentSearch {
                 LastStepStatus::NotFound(message)
             }
         };
-        if self.last_step.as_ref().is_some_and(|last| last.operation == operation) {
-            self.last_step = Some(LastStep { operation, status });
+        self.set_last_step(LastStep { operation, status, replacement_count });
+    }
+
+    /// Makes `step` the state of the last step, unless another one was asked for since.
+    pub(crate) fn set_last_step(&mut self, step: LastStep) {
+        if self.last_step.as_ref().is_some_and(|last| last.operation == step.operation) {
+            self.last_step = Some(step);
         }
     }
 
@@ -534,18 +550,20 @@ impl DocumentSearch {
     ///
     /// Returns why they may not do that.
     fn select(&self, place: Range<ByteOffset>, app: &mut App) -> Result<(), String> {
-        let entry = self.documents.read(app).find(&self.path).ok_or("The document was closed.")?;
+        let entry = self.document(app)?;
         let surface = entry.text_surface(app)?.ok_or("The document shows no text.")?;
         surface.select_range(place, app);
         Ok(())
     }
 
-    /// Ends the steps that the user asked for, when they look for something else now or close the box.
+    /// Ends the steps that the user asked for, when they look for something else now or close the box. Replacements are carried out all the same
+    /// (QUICKFIND-024).
     fn end_steps_of_the_user(&mut self) {
-        let ended: Vec<u64> = self.steps.iter().filter(|step| step.is_of_the_user()).filter_map(SearchStep::operation).collect();
-        self.steps.retain(|step| !step.is_of_the_user());
-        if self.last_step.as_ref().is_some_and(|last| ended.contains(&last.operation)) {
-            self.last_step = None;
+        let (ended, left): (VecDeque<_>, VecDeque<_>) =
+            mem::take(&mut self.steps).into_iter().partition(|step| step.is_of_the_user() && step.replacement().is_none());
+        self.steps = left;
+        if let Some(last) = self.last_step.take_if(|last| ended.iter().any(|step| step.operation() == Some(last.operation))) {
+            self.last_step = (last.replacement_count > Some(0)).then_some(LastStep { status: LastStepStatus::Found, ..last });
         }
     }
 
@@ -556,9 +574,14 @@ impl DocumentSearch {
     }
 
     /// Returns the version of the text and what is selected, or `None` while there is no text.
-    fn text_now(&self, app: &App) -> Option<SeenText> {
+    pub(crate) fn text_now(&self, app: &App) -> Option<SeenText> {
         Some(SeenText { version: self.surface.text_snapshot(app)?.version(), selected: self.surface.selected_range(app)? })
     }
+}
+
+/// Returns the sentence that says that nothing was found for `query`.
+pub(crate) fn not_found(query: &TextQuery) -> String {
+    format!("\"{}\" was not found.", query.quoted())
 }
 
 #[cfg(test)]

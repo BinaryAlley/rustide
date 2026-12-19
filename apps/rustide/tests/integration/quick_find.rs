@@ -149,3 +149,71 @@ fn find_next_menu_when_there_is_room_should_begin_at_its_arrow() {
     assert!(was_drawn && (menu.left() - arrow.left()).abs() < px(2.5), "{menu:?}, {arrow:?}");
     assert!(menu.right() > editor.right(), "{menu:?} over {editor:?}");
 }
+
+/// Covers QUICKFIND-022 to QUICKFIND-024 and UNDOREDO-030: from Ctrl+H to the replaced text with the keyboard alone, and back with Ctrl+Z in the document.
+#[test]
+fn alt_a_when_both_texts_were_typed_should_replace_everything_as_one_step() {
+    // Arrange
+    let mut shell = EditShell::new().expect("the workbench opens");
+    shell.open("Shop.txt", SHOP).expect("the file opens");
+    shell.press("ctrl-h");
+    shell.window.simulate_input("cart");
+    shell.press("tab");
+    shell.window.simulate_input("bag");
+
+    // Act
+    shell.press("alt-a");
+    let replaced = shell.text();
+    shell.press("escape");
+    shell.press("ctrl-z");
+
+    // Assert
+    assert_eq!(replaced, "bag one\nbag two\nbag three\n");
+    assert_eq!(shell.text(), SHOP);
+}
+
+/// Covers QUICKFIND-024: the new text that was used last and Preserve case are those of Replace in Files too, in both directions.
+#[test]
+fn replace_all_when_one_feature_replaced_should_share_the_new_text_with_the_other() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    shell.open("Shop.txt", SHOP).expect("the file opens");
+    shell.run("edit.quick-replace", &[]);
+    for (choice, value) in [("text", "one"), ("newText", "1"), ("preserveCase", "true")] {
+        shell.run("quick-find.set-choice", &[("choice", choice), ("value", value)]);
+    }
+
+    // Act
+    shell.run("quick-find.replace-all", &[]);
+    let in_find_in_files = shell.state("find-in-files.search");
+    let options = [("text", "two"), ("newText", "2"), ("preserveCase", "false"), ("lookIn", "current-document")];
+    shell.run("find-in-files.replace-all", &options);
+    shell.open("Other.txt", SHOP).expect("the file opens");
+    shell.run("edit.quick-replace", &[]);
+
+    // Assert
+    assert_eq!((&in_find_in_files["earlierNewTexts"], &in_find_in_files["preserveCase"]), (&json!(["1"]), &json!(true)), "{in_find_in_files}");
+    let boxes = shell.state("quick-find.boxes");
+    let of_the_other = boxes.as_array().into_iter().flatten().find(|shown| shown["path"].as_str().is_some_and(|path| path.ends_with("Other.txt")));
+    let shown = of_the_other.expect("the document has a box");
+    assert_eq!((&shown["newText"], &shown["preserveCase"]), (&json!("2"), &json!(false)), "{shown}");
+}
+
+/// Covers QUICKFIND-025 and QUICKFIND-055: Find in Files opens on its page for replacing, with the text and the options of the box.
+#[test]
+fn replace_in_files_when_run_from_the_box_should_open_the_page_for_replacing() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    shell.open("Shop.txt", SHOP).expect("the file opens");
+    shell.run("edit.quick-replace", &[]);
+    for (choice, value) in [("text", "t.o"), ("useRegularExpressions", "true"), ("newText", "2")] {
+        shell.run("quick-find.set-choice", &[("choice", choice), ("value", value)]);
+    }
+
+    // Act
+    shell.run("quick-find.replace-in-files", &[]);
+
+    // Assert
+    let window = shell.state("find-in-files.window");
+    assert_eq!([&window["page"], &window["text"], &window["newText"]], [&json!("replace"), &json!("t.o"), &json!("2")], "{window}");
+}

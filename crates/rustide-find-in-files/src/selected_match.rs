@@ -1,8 +1,8 @@
 //! The [`SelectedMatch`] type.
 
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
-use rustide_text::{ByteOffset, LineEnding, TextEdit, TextSnapshot};
+use rustide_text::{TextEdit, TextSnapshot};
 use rustide_text_search::{ReplacementText, TextPattern};
 
 use crate::{files_to_search::FilesToSearch, find_step::StepStart, search_access::SearchAccess};
@@ -31,19 +31,12 @@ impl SelectedMatch {
     /// document that is searched. It reads the text and can read folders, so it runs off the user interface thread.
     pub(crate) fn replace(self) -> Option<TextEdit> {
         let Self { start, path, text, pattern, new_text, files, access } = self;
-        let Range { start: from, end } = start.selection;
-        if from == end {
-            return None;
-        }
         let pattern = pattern.compile().ok()?;
-        let whole = text.to_text();
-        let found = pattern.captures_at(&whole, whole.floor_char_boundary(from)).filter(|captures| captures.get_match().range() == (from..end))?;
-        let line_break = LineEnding::detect(&whole).unwrap_or_else(LineEnding::of_system).as_str();
-        let replaced = new_text.for_pattern(&pattern).for_match(&found, line_break);
+        let edit = new_text.for_pattern(&pattern).edit_at(&text.to_text(), &pattern, &start.selection)?;
         access.prepare();
         files.check(&access).and_then(|()| access.follow(&path).map(drop)).ok()?;
         let is_searched = files.into_ordered(&Arc::default()).any(|file| file.key == start.key);
-        is_searched.then(|| TextEdit::new(ByteOffset::new(from)..ByteOffset::new(end), replaced))
+        is_searched.then_some(edit)
     }
 }
 

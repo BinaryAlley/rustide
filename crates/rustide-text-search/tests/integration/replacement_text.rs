@@ -1,7 +1,11 @@
 //! Integration tests for [`ReplacementText`]: what takes the place of a match (FINDFILES-056, FINDFILES-058 and QUICKFIND-022). What replacing in files makes
 //! of it is tested there.
 
-use rustide_text_search::{ReplacementText, TextPattern, TextQuery};
+use std::{ops::Range, sync::atomic::AtomicBool};
+
+use regex::Regex;
+use rustide_text::{ByteOffset, TextEdit};
+use rustide_text_search::{PatternReplacement, ReplacementText, TextPattern, TextQuery};
 
 /// How a replacement is made: what it does not name is off.
 #[derive(Debug, Clone, Copy, Default)]
@@ -162,5 +166,63 @@ fn for_match_when_preserving_case_should_follow_the_capitals_of_the_match() {
 
         // Assert
         assert_eq!(text, expected, "{case}");
+    }
+}
+
+/// Returns what puts `<$1>` in the place of the matches of `expression`, and the expression.
+fn marking(expression: &str) -> Result<(PatternReplacement, Regex), regex::Error> {
+    let pattern = Regex::new(expression)?;
+    let new_text = ReplacementText { text: "<$1>".to_owned(), should_use_expressions: true, should_preserve_case: false };
+    Ok((new_text.for_pattern(&pattern), pattern))
+}
+
+/// Returns the edit that puts `text` in the place of `range`.
+fn edit(range: Range<usize>, text: &str) -> TextEdit {
+    TextEdit::new(ByteOffset::new(range.start)..ByteOffset::new(range.end), text)
+}
+
+/// Covers QUICKFIND-021: every match has its own edit, in the order of the text, and nobody gets any after the work was stopped.
+#[test]
+fn edits_when_there_are_matches_should_return_one_for_each_unless_stopped() {
+    // Arrange
+    let (replacement, pattern) = marking("(a|b)x").expect("the expression is right");
+    let cases = [
+        ("ax \u{e9} bx ax", false, Some(Ok(vec![edit(0..2, "<a>"), edit(6..8, "<b>"), edit(9..11, "<a>")]))),
+        ("none", false, Some(Ok(Vec::new()))),
+        ("ax", true, None),
+    ];
+
+    for (text, is_stopped, expected) in cases {
+        // Act
+        let edits = replacement.edits(text, &pattern, &AtomicBool::new(is_stopped));
+
+        // Assert
+        assert_eq!(edits, expected, "{text}");
+    }
+}
+
+/// Covers QUICKFIND-024: only a place that is a match when they are counted from the start of the text is replaced, and any other place is safe to ask for.
+#[test]
+fn edit_at_when_the_place_is_exactly_a_match_should_return_its_edit_only() {
+    // Arrange
+    let cases = [
+        ("the first match", "(aa)", "aaaa", 0..2, true),
+        ("the second one", "(aa)", "aaaa", 2..4, true),
+        ("letters that two matches share", "(aa)", "aaaa", 1..3, false),
+        ("a part of a match", "(aa)", "aaaa", 0..1, false),
+        ("an empty match", "(a*)", "b", 0..0, false),
+        ("a place behind the end", "(aa)", "aaaa", 40..42, false),
+        ("the inside of a character", "(a)", "\u{e9}a", 1..3, false),
+        ("the same letters where they are no word", "\\b(aa)", "xaa", 1..3, false),
+    ];
+
+    for (case, expression, text, place, is_match) in cases {
+        let (replacement, pattern) = marking(expression).expect("the expression is right");
+
+        // Act
+        let found = replacement.edit_at(text, &pattern, &place);
+
+        // Assert
+        assert_eq!(found, is_match.then(|| edit(place, "<aa>")), "{case}");
     }
 }

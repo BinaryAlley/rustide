@@ -1,8 +1,9 @@
 //! The [`FindChoice`] type.
 
 use rustide_text_search::SearchOption;
+use rustide_user_interface::NewText;
 
-use crate::{find_page::FindPage, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
+use crate::{find_page::FindPage, look_in::LookIn, search_choices::SearchChoices};
 
 /// What the window and the results call the choice whether the new text takes over capitals.
 pub(crate) const PRESERVE_CASE_LABEL: &str = "Preserve case";

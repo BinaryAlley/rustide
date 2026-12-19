@@ -4,12 +4,12 @@ use std::ops::Range;
 
 use rustide_commands::CommandOrigin;
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_text_search::{TextPattern, TextQuery};
+use rustide_text_search::{ReplacementText, TextPattern, TextQuery};
 
-/// Something that waits for the matches of a text, to go to one of them.
+/// Something that waits for its turn in a text: to go to one of the matches, or to replace them.
 #[derive(Debug, Clone)]
 pub(crate) struct SearchStep {
-    /// What it does with the match.
+    /// What it does with the matches.
     pub(crate) goal: StepGoal,
     /// What to look for.
     pub(crate) query: TextQuery,
@@ -19,7 +19,7 @@ pub(crate) struct SearchStep {
     pub(crate) start: StepStart,
 }
 
-/// What a step does with the match it finds.
+/// What a step does with the matches it finds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StepGoal {
     /// It shows the match, as after a letter that was typed in the box, and leaves the caret (QUICKFIND-010).
@@ -32,7 +32,34 @@ pub(crate) enum StepGoal {
         direction: StepDirection,
         /// On whose behalf.
         origin: CommandOrigin,
+        /// How many matches were replaced before it goes on to the next one, or `None` when it only looks for one. A replacement is done whether there is
+        /// another match or not.
+        replacement_count: Option<usize>,
     },
+    /// It replaces matches.
+    Replace(Box<Replacement>),
+}
+
+/// The replacement of matches in a document, with everything as it was when the user or an agent asked for it (QUICKFIND-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Replacement {
+    /// The number of the operation.
+    pub(crate) operation: u64,
+    /// On whose behalf.
+    pub(crate) origin: CommandOrigin,
+    /// What takes the place of a match.
+    pub(crate) new_text: ReplacementText,
+    /// Which matches are replaced.
+    pub(crate) scope: ReplacementScope,
+}
+
+/// Which matches a replacement replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReplacementScope {
+    /// The selected one, after which the next one is selected (QUICKFIND-020).
+    Selected,
+    /// All of them (QUICKFIND-021).
+    All,
 }
 
 /// Which way a step goes.
@@ -57,25 +84,36 @@ pub(crate) enum StepStart {
 
 impl SearchStep {
     /// Returns whether the step belongs to what the user does in the document, and not to an agent.
-    pub(crate) const fn is_of_the_user(&self) -> bool {
-        match self.goal {
-            StepGoal::Show => true,
-            StepGoal::Select { origin, .. } => !matches!(origin, CommandOrigin::Agent(_)),
+    pub(crate) fn is_of_the_user(&self) -> bool {
+        let origin = match &self.goal {
+            StepGoal::Show => return true,
+            StepGoal::Select { origin, .. } => origin,
+            StepGoal::Replace(replacement) => &replacement.origin,
+        };
+        !matches!(origin, CommandOrigin::Agent(_))
+    }
+
+    /// Returns the replacement, if the step is one.
+    pub(crate) const fn replacement(&self) -> Option<&Replacement> {
+        match &self.goal {
+            StepGoal::Show | StepGoal::Select { .. } => None,
+            StepGoal::Replace(replacement) => Some(replacement),
         }
     }
 
     /// Returns the number of the operation, if it is one.
     pub(crate) const fn operation(&self) -> Option<u64> {
-        match self.goal {
+        match &self.goal {
             StepGoal::Show => None,
-            StepGoal::Select { operation, .. } => Some(operation),
+            StepGoal::Select { operation, .. } => Some(*operation),
+            StepGoal::Replace(replacement) => Some(replacement.operation),
         }
     }
 
     /// Returns which way the step goes.
     pub(crate) const fn direction(&self) -> StepDirection {
         match self.goal {
-            StepGoal::Show => StepDirection::Next,
+            StepGoal::Show | StepGoal::Replace(_) => StepDirection::Next,
             StepGoal::Select { direction, .. } => direction,
         }
     }

@@ -267,6 +267,8 @@ const HARMLESS: &[&str] = &[
     "quick-find.find-next-selected",
     "quick-find.find-previous",
     "quick-find.find-previous-selected",
+    "quick-find.replace-all",
+    "quick-find.replace-next",
     "solution-explorer.add-class",
     "solution-explorer.add-editor-config",
     "solution-explorer.add-existing-item",
@@ -468,6 +470,7 @@ const USER_ONLY: &[&str] = &[
     "options.select-page",
     "options.set-value",
     "quick-find.find-in-files",
+    "quick-find.replace-in-files",
     "quick-find.set-choice",
     "tools.options",
 ];

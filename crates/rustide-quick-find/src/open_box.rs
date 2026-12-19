@@ -16,6 +16,10 @@ pub(crate) struct OpenBox {
     pub(crate) query: TextQuery,
     /// The same, checked, or why it cannot be looked for.
     pub(crate) pattern: Result<TextPattern, String>,
+    /// What takes the place of the matches (QUICKFIND-006).
+    pub(crate) new_text: String,
+    /// Whether it has the row for that (QUICKFIND-023).
+    pub(crate) is_replace_shown: bool,
     /// Where the search begins (QUICKFIND-010, QUICKFIND-018), in the text as the search saw it last.
     pub(crate) start: ByteOffset,
     /// What was found last, which can be for another query or an older text.

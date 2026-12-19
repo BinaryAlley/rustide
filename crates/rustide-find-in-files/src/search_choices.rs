@@ -2,9 +2,9 @@
 
 use gpui::App;
 use rustide_text_search::TextQuery;
-use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch};
+use rustide_user_interface::{NewText, Setting, SettingsRegistry, SharedSearch};
 
-use crate::{file_types::FileTypes, look_in::LookIn, new_text::NewText};
+use crate::{file_types::FileTypes, look_in::LookIn};
 
 /// Where the next search looks.
 const LOOK_IN: Setting<LookIn> = Setting {
@@ -41,7 +41,7 @@ impl SearchChoices {
     /// Returns the name of a setting that is already registered.
     pub(crate) fn register_settings(app: &mut App) -> Result<(), &'static str> {
         SharedSearch::register(app)?;
-        NewText::register_settings(app)?;
+        NewText::register(app)?;
         FileTypes::register_settings(app)?;
         SettingsRegistry::register(app, &LOOK_IN)?;
         SettingsRegistry::register(app, &INCLUDE_MISCELLANEOUS_FILES)

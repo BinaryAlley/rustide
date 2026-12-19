@@ -137,6 +137,9 @@ const fn dark_colors() -> ThemeColors {
         find_box_option_frame: ThemeColor::rgb(0x70, 0x70, 0x70),               // THEMEDARK-321
         find_box_text_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                  // THEMEDARK-322
         find_box_text_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-322
+        find_box_new_text_fill: ThemeColor::rgb(0x38, 0x38, 0x38),              // THEMEDARK-322
+        find_box_new_text_border: ThemeColor::rgb(0x42, 0x42, 0x42),            // THEMEDARK-322
+        find_box_new_text_hint: ThemeColor::rgb(0xD6, 0xD6, 0xD6),              // THEMEDARK-322
         find_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                       // THEMEDARK-322
         find_box_heading: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                    // measured
         find_box_place_open_fill: ThemeColor::rgb(0x33, 0x33, 0x33),            // THEMEDARK-323
@@ -445,6 +448,8 @@ const fn dark_metrics() -> ThemeMetrics {
         find_box_text_left: LogicalPixels::new(22.0),
         find_box_text_height: LogicalPixels::new(22.0),
         find_box_text_inset: LogicalPixels::new(6.0),
+        find_box_buttons_width: LogicalPixels::new(61.0),
+        find_box_new_text_gap: LogicalPixels::new(3.0),
         find_box_caret_height: LogicalPixels::new(16.0),
         find_box_text_button_width: LogicalPixels::new(18.0),
         find_box_arrow_width: LogicalPixels::new(12.0),

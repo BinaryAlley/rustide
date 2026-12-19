@@ -4,11 +4,9 @@ use gpui::{App, Context, Entity};
 use rustide_commands::CommandOrigin;
 use rustide_editor::text_at_hand;
 use rustide_text_search::MAXIMUM_TEXT_LENGTH;
-use rustide_user_interface::{CommandDispatcher, SharedSearch};
+use rustide_user_interface::{CommandDispatcher, NewText, SharedSearch};
 
-use crate::{
-    FindInFiles, file_types::FileTypes, find_choice::FindChoice, find_page::FindPage, look_in::LookIn, new_text::NewText, search_choices::SearchChoices,
-};
+use crate::{FindInFiles, file_types::FileTypes, find_choice::FindChoice, find_page::FindPage, look_in::LookIn, search_choices::SearchChoices};
 
 impl FindInFiles {
     /// Returns what the window shows: the user's last choices, with the text typed since the last search if there is one.

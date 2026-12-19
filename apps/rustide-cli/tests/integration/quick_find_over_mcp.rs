@@ -1,6 +1,8 @@
 //! Behavior tests of AGENTS.md rule 62 for Quick Find: an agent searches in the open document and reads what is selected and what the user's box shows,
 //! through MCP alone (QUICKFIND-041, QUICKFIND-042).
 
+use std::fs;
+
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -80,4 +82,31 @@ fn serve_mcp_when_an_agent_finds_nothing_in_the_document_should_tell_it() {
     let told = if has_failed { answer.to_string() } else { boxes.pointer("/0/lastStep").map_or_else(String::new, ToString::to_string) };
     assert!(told.contains("bicycle") && told.contains("was not found."), "{answer}, {boxes}");
     assert!(has_failed || boxes.pointer("/0/lastStep/status") == Some(&Value::from("not-found")), "{answer}, {boxes}");
+}
+
+/// Covers QUICKFIND-025, QUICKFIND-041 and AGENTS.md rules 62 and 63: an agent replaces in the open document, reads how many it were, and takes it back. The
+/// file is not written, so it needs no permission.
+#[test]
+fn serve_mcp_when_an_agent_replaces_in_the_document_should_replace_and_take_it_back() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let path = files.write("Shop/App/Cart.cs", SHOP);
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.person_runs("file.open-file", &[("path", &path.to_string_lossy())]);
+    let text = || shared.agent_call("state_shell_documents", json!({})).0.pointer("/documents/0/state/text").cloned();
+
+    // Act
+    let (refused, forgot_the_new_text) = shared.agent_call("command_quick-find_replace-all", json!({ "text": "total" }));
+    let (answer, has_failed) = shared.agent_call("command_quick-find_replace-all", json!({ "text": "total", "newText": "sum" }));
+
+    // Assert
+    assert!(forgot_the_new_text && !has_failed, "{refused}, {answer}");
+    let (boxes, _) = shared.agent_call(BOXES, json!({}));
+    assert_eq!(boxes.pointer("/0/lastStep/replacements"), Some(&Value::from(2)), "{boxes}");
+    assert_eq!(text(), Some(Value::from("cart sum\ncart sum\n")));
+    assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(SHOP), "the file was written");
+    let (undone, undo_failed) = shared.agent_call("command_edit_undo", json!({}));
+    assert!(!undo_failed, "{undone}");
+    assert_eq!(text(), Some(Value::from(SHOP)));
 }

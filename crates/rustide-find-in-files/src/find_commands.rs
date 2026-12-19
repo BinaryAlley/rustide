@@ -5,11 +5,11 @@ use std::rc::Rc;
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{
-    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, SelectionChange, SharedSearch,
+    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, NewText, SelectionChange, SharedSearch,
     StartingCommandHandler,
 };
 
-use crate::{FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
+use crate::{FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices};
 
 /// Lists every match (FINDFILES-020).
 pub(crate) const FIND_ALL: CommandId = CommandId::new("find-in-files.find-all");
@@ -43,66 +43,33 @@ const REPLACE_ACCESS: AgentAccess = AgentAccess::DependsOnState {
 };
 
 /// The input of the commands that search.
-const SEARCH_PARAMETERS: [CommandParameter; 7] = [
-    CommandParameter {
-        name: "text",
-        description: "The text to search for; the one that was searched for last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
-        name: "matchCase",
-        description: "Whether capitals and small letters differ: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
-        name: "matchWholeWord",
-        description: "Whether only whole words match: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
-        name: "useRegularExpressions",
-        description: "Whether the text is a regular expression: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
+const SEARCH_PARAMETERS: [CommandParameter; 7] = {
+    let [text, match_case, match_whole_word, use_regular_expressions] = SharedSearch::PARAMETERS;
+    let look_in = CommandParameter {
         name: "lookIn",
         description: "Where to search: entire-solution, current-project, current-directory, all-open-documents or current-document; as the user chose last when left out. The state find-in-files.search says which of them there are.",
         kind: ParameterKind::Text,
         is_required: false,
-    },
-    CommandParameter {
+    };
+    let file_types = CommandParameter {
         name: "fileTypes",
         description: "Which files to search: patterns separated by ;, of at most 10000 characters in all. * is any number of characters, also across folders, and ? is one. A pattern with ! before it leaves files out, and one with a folder in it is compared with the path from the searched folder on, such as *.cs;!*\\obj\\*. An empty text means all files; as the user chose last when left out. The current document is searched whatever they are.",
         kind: ParameterKind::Text,
         is_required: false,
-    },
-    CommandParameter {
+    };
+    let include_miscellaneous_files = CommandParameter {
         name: "includeMiscellaneousFiles",
         description: "Whether open documents that belong to no project are searched with entire-solution: true or false; as the user chose last when left out.",
         kind: ParameterKind::Text,
         is_required: false,
-    },
-];
+    };
+    [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files]
+};
 
 /// The input of the commands that replace.
 const REPLACE_PARAMETERS: [CommandParameter; 9] = {
     let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files] = SEARCH_PARAMETERS;
-    let new_text = CommandParameter {
-        name: "newText",
-        description: "The text that takes the place of what is found, of at most 10000 characters. An empty one deletes what is found. With regular expressions $1 and ${name} stand for what the groups matched, $0 for the whole match, $$ for a $, and \\n, \\t and \\\\ for a line break, a tab and a backslash.",
-        kind: ParameterKind::Text,
-        is_required: true,
-    };
-    let preserve_case = CommandParameter {
-        name: "preserveCase",
-        description: "Whether the new text takes over the capitals of what is found: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    };
+    let [new_text, preserve_case] = NewText::PARAMETERS;
     [text, new_text, match_case, match_whole_word, use_regular_expressions, preserve_case, look_in, file_types, include_miscellaneous_files]
 };
 
@@ -195,14 +162,14 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
     CommandDispatcher::set_agent_needs(app, REPLACE_ALL, needs);
     let replaced = service.clone();
     let replace_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let (choices, new_text) = (choices_of(arguments, handler_app)?, new_text_of(arguments, handler_app)?);
+        let (choices, new_text) = (choices_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
         replaced.update(handler_app, |find, context| find.replace_all(choices, new_text, context))
     });
     let all_command = Command::new(REPLACE_ALL, "Replace All in Files").with_parameters(&REPLACE_PARAMETERS).with_agent_access(REPLACE_ACCESS);
     CommandDispatcher::register_starting(app, all_command, replace_all)?;
     let stepping = service.clone();
     let replace_next: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let (choices, new_text) = (choices_of(arguments, handler_app)?, new_text_of(arguments, handler_app)?);
+        let (choices, new_text) = (choices_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
         stepping.update(handler_app, |find, context| find.replace_next(choices, &new_text, context))
     });
     CommandDispatcher::register_starting(app, Command::new(REPLACE_NEXT, "Replace Next in Files").with_parameters(&REPLACE_PARAMETERS), replace_next)
@@ -244,29 +211,8 @@ fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, 
     if let Some(text) = arguments.get("fileTypes") {
         choices.file_types = FileTypes::new(text);
     }
-    if let Some(is_on) = flag_of(arguments, "includeMiscellaneousFiles")? {
-        choices.should_include_miscellaneous_files = is_on;
+    if let Some(value) = arguments.get("includeMiscellaneousFiles") {
+        choices.should_include_miscellaneous_files = value.parse().map_err(|_| "includeMiscellaneousFiles is either true or false.".to_owned())?;
     }
     Ok(choices)
-}
-
-/// Returns the new text that `arguments` give, with Preserve case as the user chose it last when they do not say.
-///
-/// # Errors
-///
-/// Returns that there is none, because deleting every match is nothing that should happen by mistake (FINDFILES-059), or which argument makes no sense.
-fn new_text_of(arguments: &CommandArguments, app: &App) -> Result<NewText, String> {
-    let text = arguments.get("newText").ok_or_else(|| "newText is missing. An empty one deletes what is found.".to_owned())?.to_owned();
-    let should_preserve_case = flag_of(arguments, "preserveCase")?.unwrap_or_else(|| NewText::chosen_last(app).should_preserve_case);
-    Ok(NewText { text, should_preserve_case })
-}
-
-/// Returns whether the argument `name` is on, or `None` when it is left out.
-///
-/// # Errors
-///
-/// Returns that it is neither on nor off.
-fn flag_of(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, String> {
-    let is_on = |text: &str| text.parse().map_err(|_| format!("{name} is either true or false."));
-    arguments.get(name).map(is_on).transpose()
 }

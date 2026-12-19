@@ -47,6 +47,7 @@ mod message_place;
 mod modal_dialog;
 mod navigation_commands;
 mod navigation_service;
+mod new_text;
 mod options_dialog;
 mod options_pages;
 mod options_shell;

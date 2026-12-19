@@ -6,13 +6,13 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
-    DocumentEntry, DocumentWell, DocumentWellEvent, GroupPlace, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SharedSearch,
-    StateRegistry, register_options_page,
+    DocumentEntry, DocumentWell, DocumentWellEvent, GroupPlace, NewText, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, RegistrationError,
+    SharedSearch, StateRegistry, register_options_page,
 };
 use serde_json::{Map, Value, json};
 
 use crate::{
-    box_look::BoxLook,
+    box_look::{BoxLook, ReplaceLook},
     box_place::BoxPlace,
     document_search::DocumentSearch,
     find_commands::register_find_commands,
@@ -97,6 +97,8 @@ impl QuickFind {
         let is_open = shown.is_some();
         let closed = || BoxLook { query: SharedSearch::last_query(app), error: None, number: None, has_lines_selected: false };
         let BoxLook { query, error, number, has_lines_selected } = shown.unwrap_or_else(closed);
+        let no_row = || ReplaceLook { is_shown: false, new_text: NewText::chosen_last(app) };
+        let ReplaceLook { is_shown, new_text } = search.and_then(|open_search| open_search.replace_look(app)).unwrap_or_else(no_row);
         let places: Vec<Value> = BoxPlace::available(has_lines_selected, app).map(BoxPlace::to_json).collect();
         let mut fields = Map::from_iter([
             ("path".to_owned(), entry.path().display().to_string().into()),
@@ -105,6 +107,9 @@ impl QuickFind {
         ]);
         fields.extend(SearchOption::ALL.map(|option| (option.name().to_owned(), query.is_on(option).into())));
         let rest = json!({
+            "isReplaceShown": is_shown,
+            "newText": new_text.text,
+            "preserveCase": new_text.should_preserve_case,
             "place": BoxLook::place().name(),
             "places": places,
             "width": box_width(app),
@@ -135,7 +140,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         BOXES_STATE,
-        "The box of Quick Find of each open document: its path, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, the place that is searched, the places to choose from, each with its name and whether it is implemented, the width of the box, the list that is open (earlier-texts, find-next or places) or null, the number of matches, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, and the last Find Next or Find Previous with its operation, status (running, found or not-found) and message, or null when there was none. While the box is closed, text and options are those that were used last.",
+        "The box of Quick Find of each open document: its path, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name and whether it is implemented, the width of the box, the list that is open (earlier-texts, earlier-new-texts, find-next or places) or null, the number of matches, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last.",
         Rc::new(move |reader_app| quick_find.read(reader_app).boxes_state(reader_app)),
     )
     .map_err(duplicate)

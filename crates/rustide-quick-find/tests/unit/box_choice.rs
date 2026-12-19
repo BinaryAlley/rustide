@@ -15,6 +15,9 @@ fn from_arguments_when_the_choice_exists_should_return_it_with_its_value() {
         ("useRegularExpressions", "false", BoxChoice::Option(SearchOption::UseRegularExpressions, false)),
         ("place", "current-document", BoxChoice::Place(BoxPlace::CurrentDocument)),
         ("width", "312.5", BoxChoice::Width(312.5)),
+        ("newText", "", BoxChoice::NewText(String::new())),
+        ("preserveCase", "true", BoxChoice::PreserveCase(true)),
+        ("isReplaceShown", "false", BoxChoice::ReplaceShown(false)),
     ];
 
     for (name, value, expected) in cases {
@@ -35,6 +38,8 @@ fn from_arguments_when_the_choice_or_its_value_makes_no_sense_should_say_why() {
         ("matchWholeWord", "yes", "matchWholeWord"),
         ("place", "moon", "moon"),
         ("place", "entire-solution", "not implemented"),
+        ("preserveCase", "yes", "preserveCase"),
+        ("isReplaceShown", "", "isReplaceShown"),
         ("width", "wide", "number"),
         ("width", "NaN", "number"),
         ("width", "inf", "number"),

@@ -5,7 +5,7 @@ use std::{cell::RefCell, env, path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext, Window, div, px};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
+use rustide_text::{ByteOffset, EditedText, LineIndex, TextChange, TextEdit, TextPosition, TextSnapshot, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, NAVIGATE_BACKWARD,
@@ -197,6 +197,26 @@ fn report_edit_when_lines_are_inserted_above_places_should_move_them_and_record_
 
     // Assert
     assert_eq!(lines(&context), [Some(16), Some(36), Some(1)], "rows: {:?}", rows(&context));
+}
+
+/// Covers NAVHIST-023 and QUICKFIND-024: a change that a feature makes moves the document's places with their text, but is no place itself.
+#[test]
+fn report_change_when_lines_are_inserted_above_places_should_move_them_and_record_nothing() {
+    // Arrange
+    let context = TestAppContext::single();
+    shell(&context).expect("the shell can be set up");
+    let path = open(&context, "service-changes.txt");
+    context.update(|app| NavigationService::report_caret_movement(app, &path, at(0, 0), at(30, 0)));
+    let before = TextSnapshot::new(&"\n".repeat(40), TextVersion::default());
+    let place = ByteOffset::new(10);
+    let edited = EditedText::new(&before, &[TextEdit::new(place..place, "\n".repeat(5))]).expect("the place is in the text");
+    let change = TextChange { start: place, old_end: place, new_end: ByteOffset::new(15) };
+
+    // Act
+    context.update(|app| NavigationService::report_change(app, &path, &before, edited.after(), change));
+
+    // Assert
+    assert_eq!(lines(&context), [Some(36), Some(1)], "rows: {:?}", rows(&context));
 }
 
 /// Covers NAVHIST-024: showing a participating tool window records it with its selected item, a new selection in it

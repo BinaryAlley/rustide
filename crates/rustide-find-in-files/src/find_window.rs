@@ -4,8 +4,8 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{
-    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, SettingsRegistry, SharedSearch, TextField,
-    TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width, to_pixels,
+    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, NewText, SettingsRegistry, SharedSearch,
+    TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width, to_pixels,
 };
 use serde_json::{Value, json};
 
@@ -16,7 +16,6 @@ use crate::{
     find_commands::{FIND_ALL, FIND_NEXT, FIND_PREVIOUS, REPLACE_ALL, REPLACE_NEXT, SKIP_FILE, STOP},
     find_control::{ControlFocus, FindControl},
     find_page::FindPage,
-    new_text::NewText,
     search_choices::SearchChoices,
     window_commands::{CHOOSE_FOLDERS, SET_CHOICE},
 };

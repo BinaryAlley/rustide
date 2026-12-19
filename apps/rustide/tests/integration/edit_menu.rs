@@ -80,7 +80,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
         "Find and Replace",
         &[
             Row::Runs("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
-            Row::Red("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
+            Row::Runs("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
             Row::Runs("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
             Row::Runs("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
         ],

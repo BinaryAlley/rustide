@@ -41,6 +41,7 @@ use crate::{
     editor_corner::EditorCorner,
     editor_geometry::{EditorGeometry, to_count, to_float},
     editor_marks::EditorMarks,
+    editor_navigation::NavigationReport,
     failed_requests::FailedRequests,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
     language_support::{
@@ -425,7 +426,7 @@ impl EditorView {
             });
         }
         self.refresh_semantics(context);
-        self.follow_navigation(false, context);
+        self.follow_navigation(NavigationReport::Edits, context);
         context.notify();
     }
 
@@ -564,7 +565,7 @@ impl EditorView {
     /// Follows text replaced outside the editor commands, as committing a completion does: works out the structure,
     /// colors and semantics of the new text, and shows the caret.
     pub(crate) fn text_replaced(&mut self, context: &mut Context<'_, Self>) {
-        self.follow_navigation(true, context);
+        self.follow_navigation(NavigationReport::MovementsAndEdits, context);
         self.marked = None;
         self.schedule_structure(STRUCTURE_DELAY, context);
         self.schedule_classification(context);
@@ -745,16 +746,20 @@ impl EditorView {
                 return Ok(());
             }
         }
-        let is_caret_or_edit = matches!(action, EditorAction::Caret(_) | EditorAction::Edit(_));
-        self.follow_action(version, is_caret_or_edit, anchor, context);
+        let report = match action {
+            EditorAction::Caret(_) | EditorAction::Edit(_) => NavigationReport::MovementsAndEdits,
+            EditorAction::Outlining(_) | EditorAction::View(_) => NavigationReport::Edits,
+        };
+        self.follow_action(version, report, anchor, context);
         Ok(())
     }
 
     /// Brings everything that follows the text and the caret up to date after an action that found the text at `version`: the navigation history, which hears
-    /// of a moved caret when `has_moved_caret` holds, the colors, the structure and the semantic pass, once each, and the scroll position, which keeps the line
+    /// of what `report` says, the colors, the structure and the semantic pass, once each, and the scroll position, which keeps the line
     /// of `anchor` where it was, or else shows the caret.
-    pub(crate) fn follow_action(&mut self, version: TextVersion, has_moved_caret: bool, anchor: Option<(LineIndex, f32)>, context: &mut Context<'_, Self>) {
-        self.follow_navigation(has_moved_caret && !self.is_following_pointer, context);
+    pub(crate) fn follow_action(&mut self, version: TextVersion, report: NavigationReport, anchor: Option<(LineIndex, f32)>, context: &mut Context<'_, Self>) {
+        let is_of_pointer = self.is_following_pointer && report == NavigationReport::MovementsAndEdits;
+        self.follow_navigation(if is_of_pointer { NavigationReport::Edits } else { report }, context);
         if let Some(discarded) = self.model_mut().ok().and_then(EditorModel::take_discarded_steps) {
             drop_in_background(discarded, context);
         }

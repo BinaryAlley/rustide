@@ -4,9 +4,9 @@ use std::sync::atomic::AtomicBool;
 
 use regex::Regex;
 use rustide_text::apply_edits;
-use rustide_text_search::ReplacementText;
+use rustide_text_search::{MAXIMUM_REPLACED_LENGTH as MAXIMUM_LENGTH, ReplacementText};
 
-use crate::replaced_text::{MAXIMUM_LENGTH, ReplacedText};
+use crate::replaced_text::ReplacedText;
 
 /// A text, the expression, the new text, what comes out, how many matches are replaced, and the lines that the results show.
 type Case = (&'static str, &'static str, &'static str, &'static str, u64, &'static [(u32, &'static str)]);

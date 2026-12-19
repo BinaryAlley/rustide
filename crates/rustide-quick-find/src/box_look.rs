@@ -1,6 +1,7 @@
 //! The [`BoxLook`] type.
 
 use rustide_text_search::TextQuery;
+use rustide_user_interface::NewText;
 
 use crate::box_place::BoxPlace;
 
@@ -26,6 +27,15 @@ pub(crate) struct MatchNumber {
     pub(crate) count: usize,
     /// Whether there are no more.
     pub(crate) is_complete: bool,
+}
+
+/// What the box has for replacing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplaceLook {
+    /// Whether it has the row for the new text (QUICKFIND-023).
+    pub(crate) is_shown: bool,
+    /// What takes the place of the matches, which stays while the row is not there.
+    pub(crate) new_text: NewText,
 }
 
 impl BoxLook {

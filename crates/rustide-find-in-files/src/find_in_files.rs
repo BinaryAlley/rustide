@@ -8,7 +8,7 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_text::{TextEdit, TextSnapshot, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SettingsRegistry, SharedSearch, SolutionService, StatePart,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, NewText, SettingsRegistry, SharedSearch, SolutionService, StatePart,
     StateRegistry, StatusMessage, TextStep, drop_in_background, open_at_place,
 };
 use rustide_workspace::EditLog;
@@ -23,7 +23,6 @@ use crate::{
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, StepDirection, StepStart},
     grouping::{GROUP_BY_SETTING, Grouping},
-    new_text::NewText,
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     replacement::{ReplacementRequest, start_replacing},

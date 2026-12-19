@@ -1,0 +1,255 @@
+//! How [`DocumentSearch`] replaces matches (QUICKFIND-020, QUICKFIND-021, QUICKFIND-024): what becomes of the text is worked out in the background, and put in
+//! place only when the document is still the same. Otherwise it is worked out again.
+
+use std::{
+    ops::Range,
+    sync::{Arc, atomic::AtomicBool},
+};
+
+use gpui::{App, AppContext as _, Context};
+use rustide_editor::{PreparedChange, TextToChange};
+use rustide_text::{ByteOffset, TextEdit, TextVersion};
+use rustide_text_search::{ReplacementText, TextPattern};
+use rustide_user_interface::{CommandDispatcher, DocumentEntry, NewText, SharedSearch, StatusMessage, TextStep, drop_in_background};
+
+use crate::{
+    box_look::ReplaceLook,
+    document_search::{DocumentSearch, not_found},
+    last_step::{LastStep, LastStepStatus},
+    running_search::RunningSearch,
+    search_step::{Replacement, ReplacementScope, SearchStep, StepDirection, StepGoal, StepStart},
+};
+
+/// A document as it was when a replacement began to be worked out, and what is replaced in it.
+struct DocumentToReplace {
+    /// The text with everything that follows it.
+    document: TextToChange,
+    /// What was selected.
+    selected: Range<ByteOffset>,
+    /// What is looked for.
+    pattern: TextPattern,
+    /// What takes its place.
+    new_text: ReplacementText,
+    /// Which matches are replaced.
+    scope: ReplacementScope,
+}
+
+/// What a replacement comes to.
+enum PreparedReplacement {
+    /// What becomes of the selection in the text at this version, or `None` when it is no match.
+    Selected {
+        /// The version.
+        version: TextVersion,
+        /// The selection.
+        selected: Range<ByteOffset>,
+        /// What becomes of it.
+        edit: Option<TextEdit>,
+    },
+    /// What becomes of the whole text.
+    All {
+        /// The change.
+        change: Box<PreparedChange>,
+        /// How many matches it replaces.
+        count: usize,
+    },
+}
+
+impl DocumentToReplace {
+    /// Works out the replacement, off the user interface thread. It returns `None` when `is_stopped` was set meanwhile.
+    fn prepare(self, is_stopped: &AtomicBool) -> Option<Result<PreparedReplacement, String>> {
+        let Self { document, selected, pattern, new_text, scope } = self;
+        let text = document.snapshot().to_text();
+        let pattern = match pattern.compile() {
+            Ok(compiled) => compiled,
+            Err(reason) => return Some(Err(reason)),
+        };
+        let replacement = new_text.for_pattern(&pattern);
+        match scope {
+            ReplacementScope::Selected => {
+                let edit = replacement.edit_at(&text, &pattern, &(selected.start.get()..selected.end.get()));
+                Some(Ok(PreparedReplacement::Selected { version: document.snapshot().version(), selected, edit }))
+            }
+            ReplacementScope::All => Some(replacement.edits(&text, &pattern, is_stopped)?.and_then(|edits| {
+                let count = edits.len();
+                let change = document.change(edits).map_err(|error| format!("{error}."))?;
+                Ok(PreparedReplacement::All { change: Box::new(change), count })
+            })),
+        }
+    }
+}
+
+impl DocumentSearch {
+    /// Returns what the open box has for replacing, or `None` while it is closed.
+    pub(crate) fn replace_look(&self, app: &App) -> Option<ReplaceLook> {
+        let open = self.open.as_ref()?;
+        let new_text = NewText { text: open.new_text.clone(), ..NewText::chosen_last(app) };
+        Some(ReplaceLook { is_shown: open.is_replace_shown, new_text })
+    }
+
+    /// Shows the row for the new text in the open box, or takes it away (QUICKFIND-023).
+    pub(crate) fn show_replace(&mut self, is_shown: bool, context: &mut Context<'_, Self>) {
+        if let Some(open) = &mut self.open {
+            open.is_replace_shown = is_shown;
+            context.notify();
+        }
+    }
+
+    /// Makes `text` the new text of the open box.
+    pub(crate) fn set_new_text(&mut self, text: String, context: &mut Context<'_, Self>) {
+        if let Some(open) = &mut self.open {
+            open.new_text = text;
+            context.notify();
+        }
+    }
+
+    /// Begins to work out `replacement`, which `step` is, for the text as it is now. While there is none the step waits.
+    pub(crate) fn start_replacement(&mut self, step: &SearchStep, replacement: &Replacement, context: &mut Context<'_, Self>) {
+        let document = self.document(context).ok().and_then(|entry| entry.text_to_change(context));
+        let Some((document, seen)) = document.zip(self.text_now(context)) else { return };
+        let work = DocumentToReplace {
+            document,
+            selected: seen.selected,
+            pattern: step.pattern.clone(),
+            new_text: replacement.new_text.clone(),
+            scope: replacement.scope,
+        };
+        let is_stopped = Arc::new(AtomicBool::new(false));
+        let stops = Arc::clone(&is_stopped);
+        let following = context.spawn(async move |search, task_context| {
+            let prepared = task_context.background_spawn(async move { work.prepare(&stops) }).await;
+            if search.update(task_context, |this, update_context| this.end_replacement(prepared, update_context)).is_err() {
+                tracing::debug!("a replacement ended after its document was closed");
+            }
+        });
+        self.running = Some(RunningSearch::for_replacement(step.query.clone(), is_stopped, following));
+    }
+
+    /// Puts `prepared` in place, the replacement of the first step, and goes on. When the document has changed since, the step begins again.
+    fn end_replacement(&mut self, prepared: Option<Result<PreparedReplacement, String>>, context: &mut Context<'_, Self>) {
+        self.running = None;
+        let first = self.steps.front().cloned();
+        if let Some(step) = first
+            && let Some(replacement) = step.replacement()
+            && let Some(outcome) = prepared
+        {
+            match outcome {
+                Ok(PreparedReplacement::Selected { version, selected, edit }) => {
+                    if self.text_now(context).is_some_and(|now| now.version == version && now.selected == selected) {
+                        self.steps.pop_front();
+                        self.replace_selected(&step, replacement, (edit, version), context);
+                    }
+                }
+                Ok(PreparedReplacement::All { change, count }) => self.replace_all(&step, replacement, (*change, count), context),
+                Err(reason) => {
+                    self.steps.pop_front();
+                    refuse(&step, reason.clone(), context);
+                    self.set_last_step(LastStep { operation: replacement.operation, status: LastStepStatus::NotFound(reason), replacement_count: Some(0) });
+                }
+            }
+        }
+        self.go_on(context);
+        context.notify();
+    }
+
+    /// Makes `edit` of the selected match in the text at `version`, if it is one, and then goes to the next match (QUICKFIND-020).
+    fn replace_selected(
+        &mut self,
+        step: &SearchStep,
+        replacement: &Replacement,
+        (edit, version): (Option<TextEdit>, TextVersion),
+        context: &mut Context<'_, Self>,
+    ) {
+        let Replacement { operation, origin, .. } = *replacement;
+        let has_replaced = edit.is_some();
+        let start = match edit {
+            None => step.start.clone(),
+            Some(made) => {
+                let replaced = CommandDispatcher::run_for(context, origin, |app| self.put_selected(made, version, app));
+                match replaced {
+                    Ok(behind) => behind,
+                    Err(reason) => {
+                        refuse(step, reason.clone(), context);
+                        self.set_last_step(LastStep { operation, status: LastStepStatus::NotFound(reason), replacement_count: Some(0) });
+                        return;
+                    }
+                }
+            }
+        };
+        if has_replaced && step.is_of_the_user() {
+            NewText::keep_text(context, &replacement.new_text.text);
+        }
+        // Somebody who has closed the box or looks for something else by now does not want to go to a match of this any more.
+        if step.is_of_the_user() && self.box_query() != Some(&step.query) {
+            let last = self.last_step.take_if(|last| last.operation == operation);
+            if has_replaced && last.is_some() {
+                self.last_step = Some(LastStep { operation, status: LastStepStatus::Found, replacement_count: Some(1) });
+            }
+            return;
+        }
+        self.set_last_step(LastStep { operation, status: LastStepStatus::Running, replacement_count: Some(usize::from(has_replaced)) });
+        let goal = StepGoal::Select { operation, direction: StepDirection::Next, origin, replacement_count: Some(usize::from(has_replaced)) };
+        self.steps.push_front(SearchStep { goal, query: step.query.clone(), pattern: step.pattern.clone(), start });
+    }
+
+    /// Makes `edit` in the text at `version` for whoever asks now, with the caret behind the new text, and returns that place.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed.
+    fn put_selected(&self, edit: TextEdit, version: TextVersion, app: &mut App) -> Result<StepStart, String> {
+        let entry = self.document(app)?;
+        let surface = entry.text_surface(app)?.ok_or("The document shows no text.")?;
+        let end = ByteOffset::new(edit.range.start.get().saturating_add(edit.text.len()));
+        entry.change_text(TextStep { name: "Replace Next".into(), version, edits: vec![edit] }, app)?;
+        surface.select_range(end..end, app);
+        let version_after = entry.text_snapshot(app).ok_or("The document shows no text.")?.version();
+        Ok(StepStart::Beside(end..end, version_after))
+    }
+
+    /// Puts `change` in place, which replaces `count` matches, and says how many it were (QUICKFIND-021). When the document has changed since, the step
+    /// stays and begins again.
+    fn replace_all(&mut self, step: &SearchStep, replacement: &Replacement, (change, count): (PreparedChange, usize), context: &mut Context<'_, Self>) {
+        let Replacement { operation, origin, .. } = *replacement;
+        let Ok(entry) = self.document(context) else { return };
+        if !entry.takes_change(&change, context) {
+            drop_in_background(change, context);
+            return;
+        }
+        self.steps.pop_front();
+        let replaced = if count == 0 {
+            if step.is_of_the_user() {
+                SharedSearch::warn(context, not_found(&step.query));
+            }
+            Err(not_found(&step.query))
+        } else {
+            let put = CommandDispatcher::run_for(context, origin, |app| entry.put_change(change, "Replace All".into(), app));
+            put.inspect_err(|reason| refuse(step, reason.clone(), context))
+        };
+        let (status, replacement_count) = match replaced {
+            Ok(_) => (LastStepStatus::Found, count),
+            Err(reason) => (LastStepStatus::NotFound(reason), 0),
+        };
+        if replacement_count > 0 && step.is_of_the_user() {
+            NewText::keep_text(context, &replacement.new_text.text);
+            let message = if count == 1 { "1 match was replaced.".to_owned() } else { format!("{count} matches were replaced.") };
+            StatusMessage::set(context, message);
+        }
+        self.set_last_step(LastStep { operation, status, replacement_count: Some(replacement_count) });
+    }
+
+    /// Returns the document.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is closed.
+    pub(crate) fn document(&self, app: &App) -> Result<DocumentEntry, String> {
+        self.documents.read(app).find(&self.path).cloned().ok_or_else(|| "The document was closed.".to_owned())
+    }
+}
+
+/// Says `reason` in the status bar, for which nothing was replaced, when `step` is one of the user.
+fn refuse(step: &SearchStep, reason: String, app: &mut App) {
+    if step.is_of_the_user() {
+        StatusMessage::set(app, reason);
+    }
+}

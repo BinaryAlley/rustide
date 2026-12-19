@@ -10,6 +10,7 @@ use rustide_user_interface::{TextStep, UndoDirection};
 use crate::{
     EditorView,
     editor_geometry::{to_count, to_float},
+    editor_navigation::NavigationReport,
 };
 
 /// What the model calls every step that a feature makes. What the feature calls it is kept beside the model.
@@ -107,7 +108,7 @@ impl EditorView {
     fn follow_change(&mut self, version: TextVersion, top_line: Option<TopLine>, context: &mut Context<'_, Self>) {
         self.close_completion(context);
         let anchor = top_line.and_then(|(seen_version, start, offset)| Some((self.model().and_then(|model| line_now(model, seen_version, start))?, offset)));
-        self.follow_action(version, false, anchor, context);
+        self.follow_action(version, NavigationReport::Nothing, anchor, context);
     }
 }
 

@@ -3,6 +3,7 @@
 mod box_choice;
 mod box_look;
 mod box_place;
+mod document_replacement;
 mod document_search;
 mod find_box;
 mod find_box_lists;

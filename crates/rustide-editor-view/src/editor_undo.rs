@@ -3,7 +3,10 @@
 use gpui::Context;
 use rustide_user_interface::UndoDirection;
 
-use crate::{EditorView, editor_navigation::expand_regions_hiding};
+use crate::{
+    EditorView,
+    editor_navigation::{NavigationReport, expand_regions_hiding},
+};
 
 impl EditorView {
     /// Undoes, or redoes, the next `count` steps as one change of the text (UNDOREDO-035 to UNDOREDO-041): the completion list closes, the carets are where the
@@ -29,7 +32,7 @@ impl EditorView {
         expand_regions_hiding(model, caret);
         // A large step brings back the text from before it as it was kept, and that was perhaps not measured yet.
         self.measure_lines(context);
-        self.follow_action(version, true, None, context);
+        self.follow_action(version, NavigationReport::MovementsAndEdits, None, context);
         Ok(())
     }
 }

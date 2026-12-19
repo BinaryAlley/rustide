@@ -117,11 +117,8 @@ impl NavigationService {
     /// Reports that `change` made `after`, the text of the document at `path`, out of `before`, and that the main caret stands at `caret` now (NAVHIST-020,
     /// NAVHIST-023). Everybody who follows [`DocumentEdits`] is told too.
     pub fn report_edit(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, change: TextChange, caret: TextPosition) {
-        DocumentEdits::report_edit(app, path, &DocumentEdit::new(before, after, change), after);
+        Self::report_change(app, path, before, after, change);
         let Some(service) = Self::global(app) else { return };
-        let replaced = before.position_of(change.start)..before.position_of(change.old_end);
-        let new_end = after.position_of(change.new_end);
-        service.update(app, |this, _| this.history.map_through_edit(path, replaced, new_end));
         let this = service.read(app);
         if this.is_navigating || !this.is_active_document(path, app) {
             return;
@@ -132,6 +129,16 @@ impl NavigationService {
             Some(left) => changed.history.record_jump(Some(left), place),
             None => changed.history.record_edit(place),
         });
+    }
+
+    /// Reports that `change` made `after`, the text of the document at `path`, out of `before`, without the user going anywhere: places follow it
+    /// (NAVHIST-023), but it is none itself. Everybody who follows [`DocumentEdits`] is told too.
+    pub fn report_change(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, change: TextChange) {
+        DocumentEdits::report_edit(app, path, &DocumentEdit::new(before, after, change), after);
+        let Some(service) = Self::global(app) else { return };
+        let replaced = before.position_of(change.start)..before.position_of(change.old_end);
+        let new_end = after.position_of(change.new_end);
+        service.update(app, |this, _| this.history.map_through_edit(path, replaced, new_end));
     }
 
     /// Records that the user works in the tool window `id`, as showing it or clicking into it does (NAVHIST-024): a

@@ -10,7 +10,7 @@ mod text_pattern;
 mod text_query;
 
 pub use found_matches::{FoundMatches, MAXIMUM_MATCH_COUNT};
-pub use replacement_text::{PatternReplacement, ReplacementText};
+pub use replacement_text::{MAXIMUM_REPLACED_LENGTH, PatternReplacement, ReplacementText};
 pub use search_option::SearchOption;
 pub use snapshot_search::SnapshotSearch;
 pub use text_pattern::{MAXIMUM_TEXT_LENGTH, TextPattern};

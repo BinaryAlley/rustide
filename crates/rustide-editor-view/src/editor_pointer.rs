@@ -10,6 +10,7 @@ use crate::{
     EditorView,
     editor_commands::{CaretAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorArea, scroll_for_thumb, to_count, to_float, vertical_thumb},
+    editor_navigation::NavigationReport,
     editor_view::{PointerDrag, report},
 };
 
@@ -198,7 +199,7 @@ impl EditorView {
     /// Selects what `select` picks in the model, such as the word or the line at the pointer.
     fn select_with(&mut self, context: &mut Context<'_, Self>, select: impl FnOnce(&mut EditorModel)) -> Result<(), String> {
         select(self.model_mut()?);
-        self.follow_navigation(true, context);
+        self.follow_navigation(NavigationReport::MovementsAndEdits, context);
         self.restart_caret_blink(context);
         context.notify();
         Ok(())

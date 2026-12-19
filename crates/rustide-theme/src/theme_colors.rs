@@ -228,6 +228,12 @@ pub struct ThemeColors {
     pub find_box_text_fill: ThemeColor,
     /// The search text while its list is open (THEMEDARK-322), and the line in that list.
     pub find_box_text_open_fill: ThemeColor,
+    /// The fill of the new text in the form with Replace.
+    pub find_box_new_text_fill: ThemeColor,
+    /// Its border.
+    pub find_box_new_text_border: ThemeColor,
+    /// The hint in it while it is empty.
+    pub find_box_new_text_hint: ThemeColor,
     /// The letters in the box and in its lists (THEMEDARK-322, THEMEDARK-323).
     pub find_box_text: ThemeColor,
     /// The heading in the list of earlier texts (specs/search/quick-find.md, Measurements).

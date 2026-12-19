@@ -6,31 +6,34 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, RowHighlight, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds,
+    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, NewText, RowHighlight, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds,
     dialog_text_field_style,
 };
 
 use crate::{
     box_choice::BoxChoice,
-    box_look::BoxLook,
+    box_look::{BoxLook, ReplaceLook},
     box_place::BoxPlace,
     document_search::DocumentSearch,
-    find_commands::{CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, SET_CHOICE, has_find_in_files},
+    find_commands::{
+        CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT, SET_CHOICE, has_find_in_files,
+        has_replace_in_files,
+    },
     quick_find_settings::box_width,
 };
 
 /// The box of one document as it is drawn. What it looks for belongs to [`DocumentSearch`], so that the commands change it without a window; the box draws that
 /// and runs the commands.
 ///
-/// The search text has the focus whenever the box has.
+/// The search text or the new text has the focus whenever the box has.
 #[derive(Debug)]
 pub(crate) struct FindBox {
     /// The search in the document. It holds the box, not the other way round.
     pub(crate) search: WeakEntity<DocumentSearch>,
     /// The search text.
-    pub(crate) field: Entity<TextField>,
-    /// The text that the search had when the box looked last. The field is given another one only when that changes, so never an older one than was typed.
-    known_text: String,
+    pub(crate) text: BoxField,
+    /// The text that takes the place of the matches. It is kept while its row is not there.
+    pub(crate) new_text: BoxField,
     /// The list that is open.
     pub(crate) open_list: Option<BoxList>,
     /// The highlighted row of that list.
@@ -41,12 +44,21 @@ pub(crate) struct FindBox {
     pub(crate) drag: Option<GripDrag>,
     /// Where the box was drawn last.
     pub(crate) bounds: ToolbarButtonBounds,
-    /// Where the search text was drawn last.
-    pub(crate) text_bounds: ToolbarButtonBounds,
     /// Where the arrow of the menu of Find Next was drawn last.
     pub(crate) menu_button_bounds: ToolbarButtonBounds,
-    /// The subscriptions to the search and the field.
+    /// The subscriptions to the search and the fields.
     _subscriptions: Vec<Subscription>,
+}
+
+/// A text that the user types in the box.
+#[derive(Debug)]
+pub(crate) struct BoxField {
+    /// What the text is typed in.
+    pub(crate) field: Entity<TextField>,
+    /// The text that the search had when the box looked last. The field is given another one only when that changes, so never an older one than was typed.
+    known_text: String,
+    /// Where it was drawn last, with its border.
+    pub(crate) bounds: ToolbarButtonBounds,
 }
 
 /// A list that opens from the box.
@@ -54,6 +66,8 @@ pub(crate) struct FindBox {
 pub(crate) enum BoxList {
     /// The texts that were searched for before.
     EarlierTexts,
+    /// The new texts that were used before.
+    EarlierNewTexts,
     /// The places to search.
     Places,
 }
@@ -63,6 +77,7 @@ impl BoxList {
     const fn name(self) -> &'static str {
         match self {
             Self::EarlierTexts => "earlier-texts",
+            Self::EarlierNewTexts => "earlier-new-texts",
             Self::Places => "places",
         }
     }
@@ -75,6 +90,10 @@ pub(crate) enum ListRow {
     Text(String),
     /// "Find In Files..." (QUICKFIND-055).
     FindInFiles,
+    /// A new text that was used before.
+    NewText(String),
+    /// "Replace In Files..." (QUICKFIND-055).
+    ReplaceInFiles,
     /// A place to search.
     Place(BoxPlace),
 }
@@ -90,25 +109,54 @@ pub(crate) struct GripDrag {
     width: f32,
 }
 
-impl FindBox {
-    /// Creates the box of `search` with `text` in it.
-    pub(crate) fn new(search: &Entity<DocumentSearch>, text: &str, context: &mut Context<'_, Self>) -> Self {
+impl BoxField {
+    /// Creates the field with `text` in it.
+    fn new(text: &str, context: &mut Context<'_, FindBox>) -> Self {
         let style = dialog_text_field_style(context);
         let field = context.new(|field_context| TextField::new(text, style, field_context));
-        let subscriptions = vec![
-            context.observe(search, |this, followed, observer_context| this.follow_search(&followed, observer_context)),
-            context.subscribe(&field, |_, typed_in, event: &TextFieldEvent, field_context| Self::handle_field_event(&typed_in, event, field_context)),
-        ];
+        Self { field, known_text: text.to_owned(), bounds: ToolbarButtonBounds::default() }
+    }
+
+    /// Puts `text`, which the search has now, into the field, unless it is there already.
+    fn show(&mut self, text: &str, context: &mut Context<'_, FindBox>) {
+        text.clone_into(&mut self.known_text);
+        if self.field.read(context).text() != text {
+            self.field.update(context, |field, field_context| field.set_text(text, field_context));
+        }
+    }
+
+    /// Takes over `text`, which the search has now, after something else than the box changed it.
+    fn follow(&mut self, text: &str, context: &mut Context<'_, FindBox>) {
+        if text != self.known_text {
+            self.show(text, context);
+        }
+    }
+
+    /// Returns whether the keyboard focus is in the field.
+    pub(crate) fn is_focused(&self, window: &Window, app: &App) -> bool {
+        self.field.focus_handle(app).is_focused(window)
+    }
+}
+
+impl FindBox {
+    /// Creates the box of `search` with the search text `text` and the new text `new_text` in it.
+    pub(crate) fn new(search: &Entity<DocumentSearch>, (text, new_text): (&str, &str), context: &mut Context<'_, Self>) -> Self {
+        let (text, new_text) = (BoxField::new(text, context), BoxField::new(new_text, context));
+        let mut subscriptions = vec![context.observe(search, |this, followed, observer_context| this.follow_search(&followed, observer_context))];
+        for (typed_in, choice) in [(&text, BoxChoice::TEXT), (&new_text, BoxChoice::NEW_TEXT)] {
+            subscriptions.push(context.subscribe(&typed_in.field, move |_, field, event: &TextFieldEvent, field_context| {
+                Self::handle_field_event(choice, &field, event, field_context);
+            }));
+        }
         Self {
             search: search.downgrade(),
-            field,
-            known_text: text.to_owned(),
+            text,
+            new_text,
             open_list: None,
             highlight: RowHighlight::default(),
             menu: None,
             drag: None,
             bounds: ToolbarButtonBounds::default(),
-            text_bounds: ToolbarButtonBounds::default(),
             menu_button_bounds: ToolbarButtonBounds::default(),
             _subscriptions: subscriptions,
         }
@@ -116,8 +164,8 @@ impl FindBox {
 
     /// Puts `text` into the box with all of it selected, so that typing replaces it (QUICKFIND-003).
     pub(crate) fn select_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
-        self.show_text(text, context);
-        self.field.update(context, TextField::select_all);
+        self.text.show(text, context);
+        self.text.field.update(context, TextField::select_all);
     }
 
     /// Returns how wide the box is where there is room, in logical pixels.
@@ -134,7 +182,7 @@ impl FindBox {
     pub(crate) fn toggle_list(&mut self, list: BoxList, context: &mut Context<'_, Self>) {
         self.open_list = if self.open_list == Some(list) { None } else { Some(list) };
         self.highlight = match list {
-            BoxList::EarlierTexts => RowHighlight::default(),
+            BoxList::EarlierTexts | BoxList::EarlierNewTexts => RowHighlight::default(),
             BoxList::Places => RowHighlight::starting_at(self.rows_of(list, context).iter().position(|row| *row == ListRow::Place(BoxLook::place()))),
         };
         context.notify();
@@ -146,6 +194,10 @@ impl FindBox {
             BoxList::EarlierTexts => {
                 let earlier = SharedSearch::earlier_texts(app);
                 earlier.texts().iter().cloned().map(ListRow::Text).chain(has_find_in_files(app).then_some(ListRow::FindInFiles)).collect()
+            }
+            BoxList::EarlierNewTexts => {
+                let earlier = NewText::earlier_texts(app);
+                earlier.texts().iter().cloned().map(ListRow::NewText).chain(has_replace_in_files(app).then_some(ListRow::ReplaceInFiles)).collect()
             }
             BoxList::Places => {
                 let has_lines_selected = self.search.upgrade().is_some_and(|search| search.read(app).has_lines_selected(app));
@@ -160,6 +212,8 @@ impl FindBox {
         match chosen {
             ListRow::Text(text) => set_choice_later(BoxChoice::TEXT, text, context),
             ListRow::FindInFiles => run_later(FIND_IN_FILES, context),
+            ListRow::NewText(text) => set_choice_later(BoxChoice::NEW_TEXT, text, context),
+            ListRow::ReplaceInFiles => run_later(REPLACE_IN_FILES, context),
             ListRow::Place(place) => set_choice_later(BoxChoice::PLACE, place.name().to_owned(), context),
         }
     }
@@ -178,7 +232,7 @@ impl FindBox {
 
     /// Opens the menu of Find Next, which begins at its arrow and below the first row (QUICKFIND-052).
     pub(crate) fn open_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let Some((button, text)) = self.menu_button_bounds.get().zip(self.text_bounds.get()) else { return };
+        let Some((button, text)) = self.menu_button_bounds.get().zip(self.text.bounds.get()) else { return };
         let row = |command| if CommandDispatcher::is_enabled(context, command) { MenuItem::Command(command) } else { MenuItem::DisabledCommand(command) };
         let rows = [FIND_NEXT, FIND_PREVIOUS, FIND_ALL].map(row).to_vec();
         let popup = context.new(|menu_context| MenuPopup::new(rows, point(button.left(), text.bottom()), window, menu_context));
@@ -194,13 +248,16 @@ impl FindBox {
     }
 
     /// Handles a key before the field gets it (QUICKFIND-004, QUICKFIND-008, QUICKFIND-011). The field would give the focus away after Enter and Esc. An open
-    /// menu has the focus itself and handles its keys.
-    pub(crate) fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, context: &mut Context<'_, Self>) {
+    /// menu has the focus itself and handles its keys. The keys that replace do nothing without the row for the new text, not even in the menu bar
+    /// (QUICKFIND-023).
+    pub(crate) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if self.menu.is_some() {
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        if !modifiers.modified() && self.list_key_down(event.keystroke.key.as_str(), context) {
+        let is_in_new_text = self.new_text.is_focused(window, context);
+        let list = if is_in_new_text { BoxList::EarlierNewTexts } else { BoxList::EarlierTexts };
+        if !modifiers.modified() && self.list_key_down(event.keystroke.key.as_str(), list, context) {
             context.stop_propagation();
             return;
         }
@@ -208,8 +265,17 @@ impl FindBox {
         let (is_plain, is_shift, is_alt) = (!modifiers.modified(), only(modifiers.shift), only(modifiers.alt));
         match event.keystroke.key.as_str() {
             "escape" if is_plain => run_later(CLOSE, context),
-            "enter" if is_plain => run_later(FIND_NEXT, context),
+            "enter" if is_plain => run_later(if is_in_new_text { REPLACE_NEXT } else { FIND_NEXT }, context),
             "enter" if is_shift => run_later(FIND_PREVIOUS, context),
+            "tab" if (is_plain || is_shift) && self.is_replace_shown(context) => {
+                let other = if is_in_new_text { &self.text } else { &self.new_text };
+                window.focus(&other.field.focus_handle(context), context);
+            }
+            "r" | "a" if is_alt => {
+                if self.is_replace_shown(context) {
+                    run_later(if event.keystroke.key == "r" { REPLACE_NEXT } else { REPLACE_ALL }, context);
+                }
+            }
             "c" if is_alt => self.switch_option(SearchOption::MatchCase, context),
             "w" if is_alt => self.switch_option(SearchOption::MatchWholeWord, context),
             "e" if is_alt => self.switch_option(SearchOption::UseRegularExpressions, context),
@@ -218,13 +284,14 @@ impl FindBox {
         context.stop_propagation();
     }
 
-    /// Handles `key` for the lists (QUICKFIND-056): Down opens that of the earlier texts. In an open list Up and Down go from row to row, Enter takes the row,
-    /// and Esc closes the list. Enter without a row closes it too and goes on as without a list. Returns whether the key has done its work.
-    fn list_key_down(&mut self, key: &str, context: &mut Context<'_, Self>) -> bool {
+    /// Handles `key` for the lists (QUICKFIND-056): Down opens `list_of_field`, that of the text with the focus. In an open list Up and Down go from row to
+    /// row, Enter takes the row, and Esc closes the list. Enter without a row closes it too and goes on as without a list. Returns whether the key has done its
+    /// work.
+    fn list_key_down(&mut self, key: &str, list_of_field: BoxList, context: &mut Context<'_, Self>) -> bool {
         let Some(list) = self.open_list else {
             let opens = key == "down";
             if opens {
-                self.toggle_list(BoxList::EarlierTexts, context);
+                self.toggle_list(list_of_field, context);
             }
             return opens;
         };
@@ -246,13 +313,41 @@ impl FindBox {
         true
     }
 
-    /// Gives the focus to the search text after a press on anything in the box that does not take it itself. The text below gets no press.
+    /// Gives the focus to the search text after a press on anything in the box that does not take it itself, unless the new text has it. The text below gets no
+    /// press.
     pub(crate) fn pressed(&mut self, _: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if !window.default_prevented() {
-            window.focus(&self.field.focus_handle(context), context);
+            if !self.new_text.is_focused(window, context) {
+                window.focus(&self.text.field.focus_handle(context), context);
+            }
             window.prevent_default();
         }
         context.stop_propagation();
+    }
+
+    /// Returns whether the box has the row for the new text.
+    pub(crate) fn is_replace_shown(&self, app: &App) -> bool {
+        self.replace_look(app).is_some_and(|look| look.is_shown)
+    }
+
+    /// Returns what the search has for replacing.
+    pub(crate) fn replace_look(&self, app: &App) -> Option<ReplaceLook> {
+        self.search.upgrade()?.read(app).replace_look(app)
+    }
+
+    /// Switches between the form with the row for the new text and the one without (QUICKFIND-001). A focus in that row goes to the search text with it.
+    pub(crate) fn switch_replace(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let is_shown = self.is_replace_shown(context);
+        if is_shown && self.new_text.is_focused(window, context) {
+            window.focus(&self.text.field.focus_handle(context), context);
+        }
+        set_choice_later(BoxChoice::IS_REPLACE_SHOWN, (!is_shown).to_string(), context);
+    }
+
+    /// Switches Preserve case on or off.
+    pub(crate) fn switch_preserve_case(&self, context: &mut Context<'_, Self>) {
+        let Some(look) = self.replace_look(context) else { return };
+        set_choice_later(BoxChoice::PRESERVE_CASE, (!look.new_text.should_preserve_case).to_string(), context);
     }
 
     /// Switches `option` on or off.
@@ -291,25 +386,19 @@ impl FindBox {
 
     /// Shows what the search looks for now, after something else than the box changed it.
     fn follow_search(&mut self, search: &Entity<DocumentSearch>, context: &mut Context<'_, Self>) {
-        let text = search.read(context).box_query().map(|query| query.text.clone());
-        if let Some(changed) = text.filter(|text| *text != self.known_text) {
-            self.show_text(&changed, context);
+        let followed = search.read(context);
+        if let Some((query, look)) = followed.box_query().cloned().zip(followed.replace_look(context)) {
+            self.text.follow(&query.text, context);
+            self.new_text.follow(&look.new_text.text, context);
         }
         context.notify();
     }
 
-    /// Puts `text`, which the search has now, into the field, unless it is there already.
-    fn show_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
-        text.clone_into(&mut self.known_text);
-        if self.field.read(context).text() != text {
-            self.field.update(context, |field, field_context| field.set_text(text, field_context));
-        }
-    }
-
-    /// Looks for what the user typed, by the command that does so (AGENTS.md rule 22). The keys that the other events stand for do not come to the field.
-    fn handle_field_event(field: &Entity<TextField>, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
+    /// Makes what the user typed in `field` the choice `name` of the box, by the command that does so (AGENTS.md rule 22). The keys that the other events stand
+    /// for do not come to the field.
+    fn handle_field_event(name: &'static str, field: &Entity<TextField>, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
         match event {
-            TextFieldEvent::Changed => set_choice_later(BoxChoice::TEXT, field.read(context).text().to_owned(), context),
+            TextFieldEvent::Changed => set_choice_later(name, field.read(context).text().to_owned(), context),
             TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
         }
     }
@@ -317,7 +406,7 @@ impl FindBox {
 
 impl Focusable for FindBox {
     fn focus_handle(&self, app: &App) -> FocusHandle {
-        self.field.focus_handle(app)
+        self.text.field.focus_handle(app)
     }
 }
 

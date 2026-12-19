@@ -470,6 +470,10 @@ pub struct ThemeMetrics {
     pub find_box_text_height: LogicalPixels,
     /// The space before its letters.
     pub find_box_text_inset: LogicalPixels,
+    /// The room after the search text and the new text, for the buttons beside them.
+    pub find_box_buttons_width: LogicalPixels,
+    /// The space below the new text.
+    pub find_box_new_text_gap: LogicalPixels,
     /// The height of the caret in it.
     pub find_box_caret_height: LogicalPixels,
     /// The room for the magnifier or the cross in it.

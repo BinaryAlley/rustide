@@ -10,12 +10,23 @@ use rustide_user_interface::NavigationService;
 
 use crate::{EditorView, editor_view::PlaceToShow};
 
+/// What the navigation history may record of an action in the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NavigationReport {
+    /// Where the caret moved to, and edits.
+    MovementsAndEdits,
+    /// Edits only.
+    Edits,
+    /// Nothing, because a feature changed the text without the user going anywhere (QUICKFIND-024). Places still follow the change.
+    Nothing,
+}
+
 impl EditorView {
     /// Tells the navigation history what changed since it last heard from this editor: an edit, with the range it
     /// replaced and where the main caret stands after it (NAVHIST-020, NAVHIST-023), or, when
-    /// `should_report_caret_movement` holds, the main caret's single movement (NAVHIST-020). Anything else, such as a
+    /// `report` has movements in it, the main caret's single movement (NAVHIST-020). Anything else, such as a
     /// caret moved by outlining or by going to a place, is only remembered.
-    pub(crate) fn follow_navigation(&mut self, should_report_caret_movement: bool, context: &mut Context<'_, Self>) {
+    pub(crate) fn follow_navigation(&mut self, report: NavigationReport, context: &mut Context<'_, Self>) {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let caret = snapshot.position_of(model.selection().head);
@@ -27,8 +38,11 @@ impl EditorView {
         let previous_caret = self.navigation_point.as_ref().filter(|(previous, _)| previous.version() == snapshot.version()).map(|(_, previous)| *previous);
         self.navigation_point = Some((snapshot.clone(), caret));
         match (change, previous_caret) {
+            (Some((before, change)), _) if report == NavigationReport::Nothing => {
+                NavigationService::report_change(context, self.file_path(), &before, &snapshot, change);
+            }
             (Some((before, change)), _) => NavigationService::report_edit(context, self.file_path(), &before, &snapshot, change, caret),
-            (None, Some(from)) if should_report_caret_movement && from != caret => {
+            (None, Some(from)) if report == NavigationReport::MovementsAndEdits && from != caret => {
                 NavigationService::report_caret_movement(context, self.file_path(), from, caret);
             }
             (None, Some(_) | None) => {}
@@ -49,7 +63,7 @@ impl EditorView {
         }
         model.set_selection(Selection::new(anchor, head));
         self.show_place(PlaceToShow::Caret);
-        self.follow_navigation(false, context);
+        self.follow_navigation(NavigationReport::Edits, context);
         self.restart_caret_blink(context);
         context.notify();
     }

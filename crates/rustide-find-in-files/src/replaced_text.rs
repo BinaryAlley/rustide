@@ -1,21 +1,12 @@
 //! The [`ReplacedText`] type.
 
-use std::{
-    ops::Range,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::AtomicBool;
 
 use regex::Regex;
-use rustide_text::{ByteOffset, LineEnding, ReversibleEdits, TextEdit, apply_edits};
+use rustide_text::{ReversibleEdits, apply_edits};
 use rustide_text_search::PatternReplacement;
 
 use crate::{matching_lines::MatchingLines, result_list::to_number};
-
-/// The most bytes that a text has after a replacement: 64 MB (FINDFILES-057).
-const MAXIMUM_LENGTH: usize = 64_000_000;
-
-/// Why a file is left as it is that would be larger than that.
-const TOO_LARGE: &str = "It would be larger than 64 MB afterwards.";
 
 /// A text after its matches were replaced, before anybody has put it into the file or the document.
 #[derive(Debug)]
@@ -43,26 +34,10 @@ impl ReplacedText {
         should_keep_results: bool,
         is_stopped: &AtomicBool,
     ) -> Option<Result<Self, String>> {
-        let line_break = LineEnding::detect(text).unwrap_or_else(LineEnding::of_system).as_str();
-        let mut edits: Vec<TextEdit> = Vec::new();
-        let mut inserted_length = 0_usize;
-        let mut removed_length = 0_usize;
-        for found in pattern.captures_iter(text) {
-            if is_stopped.load(Ordering::Relaxed) {
-                return None;
-            }
-            let Range { start, end } = found.get_match().range();
-            let new_text = replacement.for_match(&found, line_break);
-            inserted_length = inserted_length.saturating_add(new_text.len());
-            removed_length = removed_length.saturating_add(end.saturating_sub(start));
-            if inserted_length > MAXIMUM_LENGTH {
-                return Some(Err(TOO_LARGE.to_owned()));
-            }
-            edits.push(TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), new_text));
-        }
-        if !edits.is_empty() && text.len().saturating_sub(removed_length).saturating_add(inserted_length) > MAXIMUM_LENGTH {
-            return Some(Err(TOO_LARGE.to_owned()));
-        }
+        let edits = match replacement.edits(text, pattern, is_stopped)? {
+            Ok(edits) => edits,
+            Err(reason) => return Some(Err(reason)),
+        };
         let made = apply_edits(text, &edits).and_then(|changed| Ok((changed, ReversibleEdits::new(text, edits)?)));
         let (changed, change) = match made {
             Ok(made) => made,

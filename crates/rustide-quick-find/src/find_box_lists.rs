@@ -10,26 +10,34 @@ use rustide_user_interface::{popup_backdrop, popup_panel, to_color, to_pixels};
 use crate::{
     box_look::BoxLook,
     find_box::{BoxList, FindBox, ListRow},
-    find_commands::FIND_IN_FILES,
+    find_commands::{FIND_IN_FILES, REPLACE_IN_FILES},
 };
+
+/// What the parts of the list of earlier texts are known as.
+const TEXT_LIST: &str = "quick-find-text-list";
+
+/// What the parts of the list of earlier new texts are known as.
+const NEW_TEXT_LIST: &str = "quick-find-new-text-list";
 
 /// The most characters of an earlier text that its row draws. More never fit, and a text can be long.
 const MOST_DRAWN: usize = 200;
 
 impl FindBox {
-    /// Returns the list of the earlier texts, the latest first, and "Find In Files..." at its end, below the heading.
-    pub(crate) fn render_text_list(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+    /// Returns `list`, which is that of the earlier texts or of the earlier new ones: the latest first, and "Find In Files..." or "Replace In Files..." at its
+    /// end, below the heading.
+    pub(crate) fn render_text_list(&self, list: BoxList, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let width = self.text_bounds.get().map_or_default(|bounds| bounds.size.width) - to_pixels(metrics.find_box_text_list_difference);
+        let (name, text) = if list == BoxList::EarlierNewTexts { (NEW_TEXT_LIST, &self.new_text) } else { (TEXT_LIST, &self.text) };
+        let width = text.bounds.get().map_or_default(|bounds| bounds.size.width) - to_pixels(metrics.find_box_text_list_difference);
         let (texts, others): (Vec<_>, Vec<_>) =
-            self.rows_of(BoxList::EarlierTexts, context).into_iter().enumerate().partition(|(_, row)| matches!(row, ListRow::Text(_)));
+            self.rows_of(list, context).into_iter().enumerate().partition(|(_, row)| matches!(row, ListRow::Text(_) | ListRow::NewText(_)));
         let line = (!texts.is_empty()).then(|| div().flex_none().h(px(1.0)).bg(to_color(colors.find_box_text_open_fill)));
         let heading = row_shape(metrics.find_box_text_row_height, metrics.find_box_text_inset)
-            .debug_selector(|| "quick-find-text-list-heading".to_owned())
+            .debug_selector(move || format!("{name}-heading"))
             .text_color(to_color(colors.find_box_heading))
             .child("Search options");
-        let list = popup_panel(theme)
-            .debug_selector(|| "quick-find-text-list".to_owned())
+        let panel = popup_panel(theme)
+            .debug_selector(move || name.to_owned())
             .occlude()
             .absolute()
             // It hangs from the inside of the border.
@@ -42,7 +50,7 @@ impl FindBox {
             .children(line)
             .child(heading)
             .children(others.into_iter().map(|(index, row)| self.render_list_row(index, row, theme, context)));
-        deferred(list).with_priority(2).into_any_element()
+        deferred(panel).with_priority(2).into_any_element()
     }
 
     /// Returns the list of the places that can be searched, as wide as their control.
@@ -69,12 +77,14 @@ impl FindBox {
         let text_size = (metrics.find_box_text_row_height, metrics.find_box_text_inset);
         let place_size = (metrics.find_box_place_row_height, metrics.find_box_place_inset);
         let (name, label, (height, inset)) = match &row {
-            ListRow::Text(text) => (format!("quick-find-text-list-row-{index}"), text.chars().take(MOST_DRAWN).collect::<String>(), text_size),
+            ListRow::Text(text) => (format!("{TEXT_LIST}-row-{index}"), text.chars().take(MOST_DRAWN).collect::<String>(), text_size),
+            ListRow::NewText(text) => (format!("{NEW_TEXT_LIST}-row-{index}"), text.chars().take(MOST_DRAWN).collect(), text_size),
             ListRow::FindInFiles => (format!("{FIND_IN_FILES}-row"), "Find In Files...".to_owned(), text_size),
+            ListRow::ReplaceInFiles => (format!("{REPLACE_IN_FILES}-row"), "Replace In Files...".to_owned(), text_size),
             ListRow::Place(place) => (format!("quick-find-place-list-row-{index}"), place.label().to_owned(), place_size),
         };
         let (is_red, is_chosen) = match row {
-            ListRow::Text(_) | ListRow::FindInFiles => (false, false),
+            ListRow::Text(_) | ListRow::FindInFiles | ListRow::NewText(_) | ListRow::ReplaceInFiles => (false, false),
             ListRow::Place(place) => (!place.is_implemented(), place == BoxLook::place()),
         };
         let (selector, red_selector) = (name.clone(), format!("{name}-not-implemented"));

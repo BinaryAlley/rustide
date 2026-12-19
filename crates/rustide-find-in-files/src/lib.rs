@@ -25,7 +25,6 @@ mod grouping;
 mod line_cursor;
 mod look_in;
 mod matching_lines;
-mod new_text;
 mod path_key;
 mod places_to_look_in;
 mod replaced_files;

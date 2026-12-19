@@ -1,9 +1,10 @@
 //! The [`ActiveSearch`] type.
 
 use gpui::Task;
+use rustide_user_interface::NewText;
 use serde_json::{Value, json};
 
-use crate::{new_text::NewText, search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
+use crate::{search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
 
 /// The search that the results belong to, running or ended.
 #[derive(Debug)]

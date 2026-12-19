@@ -7,7 +7,11 @@ use rustide_editor::{EditorModel, Selection, TextMarks};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
 
-use crate::{EditorView, editor_navigation::expand_regions_hiding, editor_view::PlaceToShow};
+use crate::{
+    EditorView,
+    editor_navigation::{NavigationReport, expand_regions_hiding},
+    editor_view::PlaceToShow,
+};
 
 impl EditorView {
     /// Gives the focus to what was to get it with the next drawing, which is this one.
@@ -56,7 +60,7 @@ impl TextSurface for EditorView {
         }
         model.set_selection(Selection::new(range.start, range.end));
         self.show_text(range);
-        self.follow_navigation(true, context);
+        self.follow_navigation(NavigationReport::MovementsAndEdits, context);
         self.restart_caret_blink(context);
         context.notify();
     }

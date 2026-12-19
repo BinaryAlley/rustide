@@ -1,8 +1,20 @@
 //! The [`ReplacementText`] type and the [`PatternReplacement`] made of it.
 
-use std::{iter::Peekable, str::CharIndices};
+use std::{
+    iter::Peekable,
+    ops::Range,
+    str::CharIndices,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use regex::{Captures, Regex};
+use rustide_text::{ByteOffset, LineEnding, TextEdit};
+
+/// The most bytes that a text has after its matches were replaced: 64 MB (FINDFILES-057).
+pub const MAXIMUM_REPLACED_LENGTH: usize = 64_000_000;
+
+/// Why a text is left as it is that would be larger than that.
+const TOO_LARGE: &str = "The text would be larger than 64 MB afterwards.";
 
 /// What takes the place of a match, as a person typed it, and how it is meant (FINDFILES-056, FINDFILES-058).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +56,42 @@ impl PatternReplacement {
             });
         }
         if self.should_preserve_case { with_capitals_of(found.get_match().as_str(), text) } else { text }
+    }
+
+    /// Returns the edits that put the new text in the place of every match of `pattern` in `text`, or `None` when `is_stopped` was set meanwhile. It reads the
+    /// whole text, so it runs off the user interface thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns in a sentence that the text would be too large afterwards.
+    pub fn edits(&self, text: &str, pattern: &Regex, is_stopped: &AtomicBool) -> Option<Result<Vec<TextEdit>, String>> {
+        let line_break = line_break_of(text);
+        let mut edits: Vec<TextEdit> = Vec::new();
+        let (mut inserted_length, mut removed_length) = (0_usize, 0_usize);
+        for found in pattern.captures_iter(text) {
+            if is_stopped.load(Ordering::Relaxed) {
+                return None;
+            }
+            let place = found.get_match().range();
+            let new_text = self.for_match(&found, line_break);
+            inserted_length = inserted_length.saturating_add(new_text.len());
+            removed_length = removed_length.saturating_add(place.len());
+            if inserted_length > MAXIMUM_REPLACED_LENGTH {
+                return Some(Err(TOO_LARGE.to_owned()));
+            }
+            edits.push(TextEdit::new(ByteOffset::new(place.start)..ByteOffset::new(place.end), new_text));
+        }
+        let length = text.len().saturating_sub(removed_length).saturating_add(inserted_length);
+        Some(if !edits.is_empty() && length > MAXIMUM_REPLACED_LENGTH { Err(TOO_LARGE.to_owned()) } else { Ok(edits) })
+    }
+
+    /// Returns the edit that puts the new text in the place of the match of `pattern` at `place` in `text`, or `None` when exactly that place is none of the
+    /// matches, which are counted from the start of the text, or is empty. It reads the text up to there, so it runs off the user interface thread.
+    pub fn edit_at(&self, text: &str, pattern: &Regex, place: &Range<usize>) -> Option<TextEdit> {
+        let is_match = !place.is_empty() && pattern.find_iter(text).take_while(|found| found.start() <= place.start).any(|found| found.range() == *place);
+        // A place that is no match can be outside of the text, where looking for one is not allowed.
+        let found = is_match.then(|| pattern.captures_at(text, place.start))??;
+        Some(TextEdit::new(ByteOffset::new(place.start)..ByteOffset::new(place.end), self.for_match(&found, line_break_of(text))))
     }
 }
 
@@ -156,6 +204,11 @@ impl<'a> PartReader<'a> {
         self.parts.append(&mut plain_parts(&self.plain));
         self.plain.clear();
     }
+}
+
+/// Returns the line break that `text` has, or that of the system when it has none.
+fn line_break_of(text: &str) -> &'static str {
+    LineEnding::detect(text).unwrap_or_else(LineEnding::of_system).as_str()
 }
 
 /// Returns the parts of `text`, in which only line breaks mean something: each stands for that of the text that is changed.

@@ -1,7 +1,7 @@
 //! The setting that only Quick Find has (QUICKFIND-054).
 
 use gpui::App;
-use rustide_user_interface::{ActiveTheme, Setting, SettingsRegistry, SharedSearch};
+use rustide_user_interface::{ActiveTheme, NewText, Setting, SettingsRegistry, SharedSearch};
 
 /// How wide the box is (QUICKFIND-054), or `None` for as narrow as it can be.
 const BOX_WIDTH: Setting<Option<f32>> =
@@ -14,6 +14,7 @@ const BOX_WIDTH: Setting<Option<f32>> =
 /// Returns the name of a setting that something else has registered.
 pub(crate) fn register_settings(app: &mut App) -> Result<(), &'static str> {
     SharedSearch::register(app)?;
+    NewText::register(app)?;
     SettingsRegistry::register(app, &BOX_WIDTH)
 }
 

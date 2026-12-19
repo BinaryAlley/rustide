@@ -1,6 +1,6 @@
 //! The commands of Quick Find and what they take (QUICKFIND-042, QUICKFIND-043).
 
-use std::rc::Rc;
+use std::{iter, rc::Rc};
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandParameter, ParameterKind};
@@ -8,7 +8,7 @@ use rustide_editor::place_at_hand;
 use rustide_text::ByteOffset;
 use rustide_text_search::{MAXIMUM_TEXT_LENGTH, SearchOption, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, SharedSearch, StartingCommandHandler,
+    CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, NewText, SharedSearch, StartingCommandHandler,
 };
 
 use crate::{
@@ -17,11 +17,19 @@ use crate::{
     document_search::DocumentSearch,
     quick_find::QuickFind,
     quick_find_settings::keep_box_width,
-    search_step::{StepDirection, StepGoal, StepStart},
+    search_step::{Replacement, ReplacementScope, StepDirection, StepGoal, StepStart},
 };
 
 /// Edit > Find and Replace > Quick Find: opens the box (QUICKFIND-001).
 const QUICK_FIND: CommandId = CommandId::new("edit.quick-find");
+/// Edit > Find and Replace > Quick Replace: opens the box with the row for the new text (QUICKFIND-001).
+pub(crate) const QUICK_REPLACE: CommandId = CommandId::new("edit.quick-replace");
+/// Replaces the selected match and goes to the next one (QUICKFIND-020).
+pub(crate) const REPLACE_NEXT: CommandId = CommandId::new("quick-find.replace-next");
+/// Replaces every match (QUICKFIND-021).
+pub(crate) const REPLACE_ALL: CommandId = CommandId::new("quick-find.replace-all");
+/// Opens Replace in Files with what is in the box (QUICKFIND-055).
+pub(crate) const REPLACE_IN_FILES: CommandId = CommandId::new("quick-find.replace-in-files");
 /// Goes to the next match (QUICKFIND-011).
 pub(crate) const FIND_NEXT: CommandId = CommandId::new("quick-find.find-next");
 /// Goes to the previous match (QUICKFIND-011).
@@ -41,6 +49,8 @@ pub(crate) const FIND_IN_FILES: CommandId = CommandId::new("quick-find.find-in-f
 
 /// The command of Find in Files that shows its window.
 const SHOW_FIND_IN_FILES: CommandId = CommandId::new("edit.find-in-files");
+/// The command of Find in Files that shows its window with the page for replacing.
+const SHOW_REPLACE_IN_FILES: CommandId = CommandId::new("edit.replace-in-files");
 /// The command of Find in Files that changes what its window shows.
 const SET_FIND_IN_FILES_CHOICE: CommandId = CommandId::new("find-in-files.set-choice");
 
@@ -48,26 +58,34 @@ const SET_FIND_IN_FILES_CHOICE: CommandId = CommandId::new("find-in-files.set-ch
 const CLOSE_CONTEXT: &str = "Editor && QuickFindBox && !CompletionList";
 
 /// Why no agent runs [`SET_CHOICE`].
-const CHOICES_ARE_THE_USERS: &str = "It changes what the user has in the box of Quick Find. Find Next takes a text and options of its own.";
+const CHOICES_ARE_THE_USERS: &str = "It changes what the user has in the box of Quick Find. Find Next and Replace All take texts and options of their own.";
 
-/// Why no agent runs [`FIND_IN_FILES`].
-const SEARCH_IS_THE_USERS: &str = "It changes what the user has in the window Find and Replace. find-in-files.find-all takes a text and options of its own.";
+/// Why no agent runs [`FIND_IN_FILES`] and [`REPLACE_IN_FILES`].
+const SEARCH_IS_THE_USERS: &str =
+    "It changes what the user has in the window Find and Replace. find-in-files.find-all and find-in-files.replace-all take texts and options of their own.";
 
 /// The input of [`SET_CHOICE`].
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "choice",
-        description: "What to change: text, matchCase, matchWholeWord, useRegularExpressions, place or width.",
+        description: "What to change: text, matchCase, matchWholeWord, useRegularExpressions, place, width, isReplaceShown, newText or preserveCase.",
         kind: ParameterKind::Text,
         is_required: true,
     },
     CommandParameter {
         name: "value",
-        description: "What it becomes: any text for text, true or false for the three options, the name of a place for place, and a number of pixels for width.",
+        description: "What it becomes: any text for text and newText, true or false for the options and for isReplaceShown, the name of a place for place, and a number of pixels for width.",
         kind: ParameterKind::Text,
         is_required: true,
     },
 ];
+
+/// The input of the commands that replace. The user's new text is that of the box, so only an agent has to give one.
+const REPLACE_PARAMETERS: [CommandParameter; 6] = {
+    let [text, match_case, match_whole_word, use_regular_expressions] = SharedSearch::PARAMETERS;
+    let [new_text, preserve_case] = NewText::PARAMETERS;
+    [text, CommandParameter { is_required: false, ..new_text }, match_case, match_whole_word, use_regular_expressions, preserve_case]
+};
 
 /// Registers the commands, which keep `quick_find` alive.
 ///
@@ -76,10 +94,14 @@ const CHOICE_PARAMETERS: &[CommandParameter] = &[
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFind>) -> Result<(), CommandError> {
     let has_document = |this: &QuickFind, enabled_app: &App| this.active_document(enabled_app).is_some();
-    let opened = quick_find.clone();
-    let open: CommandHandler = Rc::new(move |_, handler_app| open_box(&opened, handler_app));
-    CommandDispatcher::register(app, Command::new(QUICK_FIND, "Quick Find").with_shortcut("Ctrl+F"), Some(open))?;
-    enable_while(app, QUICK_FIND, quick_find, has_document);
+    let forms =
+        [(Command::new(QUICK_FIND, "Quick Find").with_shortcut("Ctrl+F"), false), (Command::new(QUICK_REPLACE, "Quick Replace").with_shortcut("Ctrl+H"), true)];
+    for (command, shows_replace) in forms {
+        let (id, opened) = (command.id, quick_find.clone());
+        let open: CommandHandler = Rc::new(move |_, handler_app| open_box(&opened, shows_replace, handler_app));
+        CommandDispatcher::register(app, command, Some(open))?;
+        enable_while(app, id, quick_find, has_document);
+    }
     let steps = [
         (Command::new(FIND_NEXT, "Find Next").with_shortcut("F3").with_icon("find-next"), StepDirection::Next),
         (Command::new(FIND_PREVIOUS, "Find Previous").with_shortcut("Shift+F3").with_icon("find-previous"), StepDirection::Previous),
@@ -100,7 +122,26 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
         CommandDispatcher::register_starting(app, command, step)?;
         enable_while(app, id, quick_find, has_document);
     }
+    register_replacements(app, quick_find)?;
     register_box_commands(app, quick_find)
+}
+
+/// Registers the commands that replace matches in the document.
+fn register_replacements(app: &mut App, quick_find: &Entity<QuickFind>) -> Result<(), CommandError> {
+    let replacements = [
+        (Command::new(REPLACE_NEXT, "Replace Next").with_icon("replace-next"), ReplacementScope::Selected),
+        (Command::new(REPLACE_ALL, "Replace All").with_icon("replace-all"), ReplacementScope::All),
+    ];
+    for (command, scope) in replacements {
+        let (id, replaced) = (command.id, quick_find.clone());
+        let replace: StartingCommandHandler = Rc::new(move |arguments, handler_app| replace_matches(&replaced, scope, arguments, handler_app));
+        CommandDispatcher::register_starting(app, command.with_parameters(&REPLACE_PARAMETERS), replace)?;
+        // A document without a text that can be changed has the buttons disabled (QUICKFIND-022).
+        enable_while(app, id, quick_find, |this, enabled_app| {
+            this.active_document(enabled_app).is_some_and(|entry| entry.text_snapshot(enabled_app).is_some())
+        });
+    }
+    Ok(())
 }
 
 /// Registers the commands that the box has besides.
@@ -125,17 +166,26 @@ fn register_box_commands(app: &mut App, quick_find: &Entity<QuickFind>) -> Resul
         .with_parameters(CHOICE_PARAMETERS)
         .with_agent_access(AgentAccess::UserOnly { reason: CHOICES_ARE_THE_USERS });
     CommandDispatcher::register(app, set_command, Some(set_choice))?;
-    let searched = quick_find.clone();
+    let (searched, replaced) = (quick_find.clone(), quick_find.clone());
     let find_in_files: CommandHandler = Rc::new(move |_, handler_app| open_find_in_files(&searched, handler_app));
-    let files_command = Command::new(FIND_IN_FILES, "Find In Files...").with_agent_access(AgentAccess::UserOnly { reason: SEARCH_IS_THE_USERS });
-    CommandDispatcher::register(app, files_command, Some(find_in_files))?;
+    let replace_in_files: CommandHandler = Rc::new(move |_, handler_app| open_replace_in_files(&replaced, handler_app));
+    for (id, label, handler) in [(FIND_IN_FILES, "Find In Files...", find_in_files), (REPLACE_IN_FILES, "Replace In Files...", replace_in_files)] {
+        let command = Command::new(id, label).with_agent_access(AgentAccess::UserOnly { reason: SEARCH_IS_THE_USERS });
+        CommandDispatcher::register(app, command, Some(handler))?;
+    }
     enable_while(app, FIND_IN_FILES, quick_find, |_, enabled_app| has_find_in_files(enabled_app));
+    enable_while(app, REPLACE_IN_FILES, quick_find, |_, enabled_app| has_replace_in_files(enabled_app));
     Ok(())
 }
 
 /// Returns whether Find in Files is there, with a window that can be opened.
 pub(crate) fn has_find_in_files(app: &App) -> bool {
     CommandDispatcher::is_implemented(app, SHOW_FIND_IN_FILES)
+}
+
+/// Returns whether Find in Files is there, with a page for replacing that can be opened.
+pub(crate) fn has_replace_in_files(app: &App) -> bool {
+    CommandDispatcher::is_implemented(app, SHOW_REPLACE_IN_FILES)
 }
 
 /// Enables the command `id` while `condition` holds for `quick_find`.
@@ -158,9 +208,9 @@ fn text_at_caret(entry: &DocumentEntry, app: &App) -> Option<(String, (ByteOffse
     Some((text.text_in(place).ok()?.into_owned(), ends))
 }
 
-/// Opens the box of the active document (QUICKFIND-003). For an agent it is not filled from the editor and does not get the focus, and one that is open stays
-/// as it is (QUICKFIND-044).
-fn open_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
+/// Opens the box of the active document (QUICKFIND-003), in the form that `shows_replace` says (QUICKFIND-023). For an agent it is not filled from the editor
+/// and does not get the focus, and one that is open stays as it is (QUICKFIND-044).
+fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) -> Result<(), String> {
     let (entry, search) = QuickFind::search_active_document(quick_find, app)?;
     let is_user = !is_for_an_agent(app);
     if !is_user && search.read(app).box_query().is_some() {
@@ -172,7 +222,10 @@ fn open_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String>
         Some((text, (start, _))) => (TextQuery { text, ..last }, Some(start)),
         None => (last, None),
     };
-    search.update(app, |this, context| this.open(query, start, is_user, context));
+    search.update(app, |this, context| {
+        this.open(query, start, is_user, context);
+        this.show_replace(shows_replace, context);
+    });
     Ok(())
 }
 
@@ -196,13 +249,42 @@ fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, argument
     let query = SharedSearch::query_with(in_box.unwrap_or_else(|| SharedSearch::last_query(app)), arguments)?;
     let pattern = TextPattern::new(&query)?;
     if is_for_an_agent(app) {
-        return Ok(start_step(quick_find, &search, (direction, StepStart::Caret), (query, pattern), app));
+        return Ok(start_step(quick_find, &search, select(direction), (query, pattern, StepStart::Caret), app));
     }
     SharedSearch::keep_text(app, &query.text);
     SharedSearch::keep_options(app, &query);
     search.update(app, |this, context| this.look_for(query.clone(), false, context));
     let start = if search.read(app).box_query().is_some() { StepStart::Box } else { StepStart::Caret };
-    Ok(start_step(quick_find, &search, (direction, start), (query, pattern), app))
+    Ok(start_step(quick_find, &search, select(direction), (query, pattern, start), app))
+}
+
+/// Replaces the matches that `scope` says of what `arguments` say, and for the rest of what is in the box, and returns the number of the operation. The user
+/// can only replace with a new text that is on the screen (QUICKFIND-023). An agent has to give one, needs no box, and changes nothing that the user has in it.
+fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
+    let (_, search) = QuickFind::search_active_document(quick_find, app)?;
+    let in_box = search.read(app).box_query().cloned();
+    let query = SharedSearch::query_with(in_box.unwrap_or_else(|| SharedSearch::last_query(app)), arguments)?;
+    let is_agent = is_for_an_agent(app);
+    let new_text = if is_agent {
+        NewText::from_arguments(arguments, app)?
+    } else {
+        let shown = search.read(app).replace_look(app).filter(|look| look.is_shown);
+        shown.ok_or("The box of Quick Find does not show a new text. Open it with Quick Replace.")?.new_text.with(arguments)?
+    };
+    let pattern = TextPattern::new(&query)?;
+    new_text.check()?;
+    if !is_agent {
+        SharedSearch::keep_text(app, &query.text);
+        SharedSearch::keep_options(app, &query);
+        NewText::keep_preserve_case(app, new_text.should_preserve_case);
+        search.update(app, |this, context| {
+            this.look_for(query.clone(), false, context);
+            this.set_new_text(new_text.text.clone(), context);
+        });
+    }
+    let goal = |operation, origin| StepGoal::Replace(Box::new(Replacement { operation, origin, new_text: new_text.for_query(&query), scope }));
+    let start = if is_agent { StepStart::Caret } else { StepStart::Box };
+    Ok(start_step(quick_find, &search, goal, (query.clone(), pattern, start), app))
 }
 
 /// Goes to the next or previous place with the text that is selected, or the word at the caret, as the options say, but never as an expression (QUICKFIND-012).
@@ -218,20 +300,26 @@ fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: 
         SharedSearch::keep_text(app, &chosen.text);
         search.update(app, |this, context| this.look_for(chosen, false, context));
     }
-    Ok(start_step(quick_find, &search, (direction, StepStart::Beside(start..end, version)), (query, pattern), app))
+    Ok(start_step(quick_find, &search, select(direction), (query, pattern, StepStart::Beside(start..end, version)), app))
 }
 
-/// Starts the step in a direction from its start in `search`, to a match of a query and its pattern, and returns the number of the operation.
+/// Returns what makes the goal of a step that selects the match in `direction`, of the number of its operation and whoever asks for it.
+fn select(direction: StepDirection) -> impl FnOnce(u64, CommandOrigin) -> StepGoal {
+    move |operation, origin| StepGoal::Select { operation, direction, origin, replacement_count: None }
+}
+
+/// Starts the step with `goal`, which gets the number of its operation and who asks for it, in `search`, for a query with its pattern and where it begins. It
+/// returns the number of the operation.
 fn start_step(
     quick_find: &Entity<QuickFind>,
     search: &Entity<DocumentSearch>,
-    (direction, start): (StepDirection, StepStart),
-    looked_for: (TextQuery, TextPattern),
+    goal: impl FnOnce(u64, CommandOrigin) -> StepGoal,
+    (query, pattern, start): (TextQuery, TextPattern, StepStart),
     app: &mut App,
 ) -> u64 {
     let operation = quick_find.update(app, |this, _| this.next_operation());
-    let goal = StepGoal::Select { operation, direction, origin: CommandDispatcher::origin(app) };
-    search.update(app, |this, context| this.add_step(goal, looked_for, start, context));
+    let made = goal(operation, CommandDispatcher::origin(app));
+    search.update(app, |this, context| this.add_step(made, (query, pattern), start, context));
     operation
 }
 
@@ -259,8 +347,25 @@ fn find_all_in_document(quick_find: &Entity<QuickFind>, app: &mut App) -> Result
 fn open_find_in_files(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
     let in_box = quick_find.read(app).active_search(app).and_then(DocumentSearch::box_query).map(|query| query.text.clone());
     let text = in_box.unwrap_or_else(|| SharedSearch::last_query(app).text);
-    let arguments = CommandArguments::default().with("choice", BoxChoice::TEXT).with("value", text);
-    for (command, given) in [(SHOW_FIND_IN_FILES, CommandArguments::default()), (SET_FIND_IN_FILES_CHOICE, arguments)] {
+    show_in_find_in_files(SHOW_FIND_IN_FILES, [(BoxChoice::TEXT, text)], app)
+}
+
+/// Opens the page for replacing of Find in Files with both texts of the box (QUICKFIND-055).
+fn open_replace_in_files(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
+    let search = quick_find.read(app).active_search(app);
+    let in_box = search.and_then(|open_search| Some((open_search.box_query()?.text.clone(), open_search.replace_look(app)?.new_text.text)));
+    let (text, new_text) = in_box.unwrap_or_else(|| (SharedSearch::last_query(app).text, NewText::chosen_last(app).text));
+    show_in_find_in_files(SHOW_REPLACE_IN_FILES, [(BoxChoice::TEXT, text), (BoxChoice::NEW_TEXT, new_text)], app)
+}
+
+/// Opens the window of Find in Files with its command `show`, and puts `texts` into it, each with the name of its choice.
+///
+/// # Errors
+///
+/// Returns why that did not work.
+fn show_in_find_in_files(show: CommandId, texts: impl IntoIterator<Item = (&'static str, String)>, app: &mut App) -> Result<(), String> {
+    let choices = texts.into_iter().map(|(choice, text)| (SET_FIND_IN_FILES_CHOICE, CommandArguments::default().with("choice", choice).with("value", text)));
+    for (command, given) in iter::once((show, CommandArguments::default())).chain(choices) {
         match CommandDispatcher::run(command, &given, app) {
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => {}
             CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => return Err(message),
@@ -282,6 +387,9 @@ fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut Ap
         BoxChoice::Text(text) => search.update(app, |this, context| this.look_for(TextQuery { text, ..query }, true, context)),
         // Every open box follows the settings that keep the options.
         BoxChoice::Option(option, is_on) => SharedSearch::keep_option(app, option, is_on),
+        BoxChoice::NewText(text) => search.update(app, |this, context| this.set_new_text(text, context)),
+        BoxChoice::PreserveCase(is_on) => NewText::keep_preserve_case(app, is_on),
+        BoxChoice::ReplaceShown(is_shown) => search.update(app, |this, context| this.show_replace(is_shown, context)),
         BoxChoice::Place(place) => tracing::debug!(place = place.name(), "Quick Find searches there already"),
         BoxChoice::Width(width) => keep_box_width(app, width),
     }
