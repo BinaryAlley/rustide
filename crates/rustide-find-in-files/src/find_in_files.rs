@@ -5,6 +5,7 @@ use std::{collections::BTreeSet, mem, path::PathBuf, rc::Rc, slice, time::Durati
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_text::TextSnapshot;
+use rustide_text_search::TextPattern;
 use rustide_user_interface::{
     CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SolutionService, StatePart, StateRegistry, StatusMessage,
     drop_in_background, open_at_place,
@@ -25,7 +26,6 @@ use crate::{
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_run::SearchRun,
-    text_pattern::TextPattern,
 };
 
 /// How long results are collected before the next time they are shown: about a frame. The first ones show at once.

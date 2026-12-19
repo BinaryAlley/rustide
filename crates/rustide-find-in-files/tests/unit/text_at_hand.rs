@@ -1,10 +1,9 @@
 //! Unit tests for [`text_at_hand`].
 
 use rustide_text::{ByteOffset, LineIndex, TextPosition, TextSnapshot, TextVersion};
+use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 
 use super::text_at_hand;
-use crate::text_pattern::MAXIMUM_TEXT_LENGTH;
-
 /// Returns the text that `selected`, the line and the column of both ends, leads to in `text`.
 fn at_hand(text: &str, [start, end]: [(usize, usize); 2]) -> Option<String> {
     let position = |(line, column)| TextPosition::new(LineIndex::new(line), ByteOffset::new(column));

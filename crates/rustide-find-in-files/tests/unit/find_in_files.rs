@@ -3,13 +3,11 @@
 use std::time::Duration;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
+use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{DocumentWell, SolutionService, StatePart, StatusMessage};
 use rustide_workspace::HostLaunchOptions;
 
-use crate::{
-    find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices, search_place::SearchPlace, text_pattern::TextPattern,
-    text_query::TextQuery,
-};
+use crate::{find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices, search_place::SearchPlace};
 
 /// Returns Find in Files with nothing open, what it searches for, and a pattern that the check would not let through, because it is too large.
 fn find_with_a_pattern_that_is_too_large(context: &TestAppContext) -> (Entity<FindInFiles>, SearchChoices, TextPattern) {

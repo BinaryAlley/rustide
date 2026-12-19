@@ -13,6 +13,7 @@ use async_channel::{Receiver, Sender};
 use gpui::{BackgroundExecutor, Priority, Task};
 use parking_lot::Mutex;
 use regex::Regex;
+use rustide_text_search::TextPattern;
 
 use crate::{
     edited_files::{EditedFile, EditedFiles},
@@ -22,7 +23,6 @@ use crate::{
     search_access::SearchAccess,
     search_progress::{SearchBatch, SearchProgress},
     searched_file::SearchedFile,
-    text_pattern::TextPattern,
 };
 
 /// The most files that are searched at the same time, however many processors there are. More threads would wait for the same disk.

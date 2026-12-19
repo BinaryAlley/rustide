@@ -4,12 +4,12 @@ use regex::{Regex, RegexBuilder};
 use regex_syntax::ast::parse::ParserBuilder;
 
 use crate::{
+    TextQuery,
     expression_check::{MAXIMUM_NESTING, check_expression},
-    text_query::TextQuery,
 };
 
 /// The most characters of a search text.
-pub(crate) const MAXIMUM_TEXT_LENGTH: usize = 10_000;
+pub const MAXIMUM_TEXT_LENGTH: usize = 10_000;
 
 /// The most characters of a regular expression. Checking one takes time that the user interface waits for.
 const MAXIMUM_EXPRESSION_LENGTH: usize = 2_000;
@@ -19,11 +19,11 @@ const MAXIMUM_COMPILED_SIZE: usize = 64 * 1024 * 1024;
 
 /// What is looked for, checked and not yet ready for searching, which can take long.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TextPattern {
+pub struct TextPattern {
     /// The regular expression that finds it.
-    pub(crate) expression: String,
+    pub expression: String,
     /// Whether capitals and small letters differ.
-    pub(crate) should_match_case: bool,
+    pub should_match_case: bool,
 }
 
 impl TextPattern {
@@ -32,7 +32,7 @@ impl TextPattern {
     /// # Errors
     ///
     /// Returns what is wrong with it, in one line (FINDFILES-004, FINDFILES-017).
-    pub(crate) fn new(query: &TextQuery) -> Result<Self, String> {
+    pub fn new(query: &TextQuery) -> Result<Self, String> {
         if query.text.is_empty() {
             return Err("There is no text to search for.".to_owned());
         }
@@ -58,7 +58,7 @@ impl TextPattern {
     /// # Errors
     ///
     /// Returns that the pattern is too large.
-    pub(crate) fn compile(&self) -> Result<Regex, String> {
+    pub fn compile(&self) -> Result<Regex, String> {
         RegexBuilder::new(&self.expression)
             .case_insensitive(!self.should_match_case)
             .multi_line(true)

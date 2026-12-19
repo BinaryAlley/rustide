@@ -4,8 +4,7 @@ use std::iter;
 
 use rustide_editor::word_lengths_around;
 use rustide_text::{ByteOffset, TextPosition, TextSnapshot};
-
-use crate::text_pattern::MAXIMUM_TEXT_LENGTH;
+use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 
 /// Returns what is selected in `text` between `start` and `end`, or the word at the caret when nothing is, or `None` when there is neither. The box holds one
 /// line, so a selection that goes on over several is not taken, and neither is one that is too long to search for.

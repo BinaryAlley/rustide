@@ -1,9 +1,10 @@
 //! The [`SearchChoices`] type, and the settings that keep it (FINDFILES-007).
 
 use gpui::App;
+use rustide_text_search::{SearchOption, TextQuery};
 use rustide_user_interface::{Setting, SettingsRegistry};
 
-use crate::{earlier_texts::EarlierTexts, look_in::LookIn, search_option::SearchOption, text_query::TextQuery};
+use crate::{earlier_texts::EarlierTexts, look_in::LookIn};
 
 /// The texts that were searched for last.
 const EARLIER_TEXTS: Setting<EarlierTexts> = Setting {

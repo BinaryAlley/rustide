@@ -1,6 +1,6 @@
 //! The [`FindChoice`] type.
 
-use crate::{search_option::SearchOption, text_query::TextQuery};
+use rustide_text_search::{SearchOption, TextQuery};
 
 /// What the user chooses in the window "Find and Replace", from top to bottom (FINDFILES-003). [`Self::is_implemented`] is the one place that knows which of
 /// them do something yet: the window marks the others and the command that changes a choice refuses them by it.

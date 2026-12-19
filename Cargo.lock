@@ -4852,13 +4852,13 @@ dependencies = [
  "gpui",
  "parking_lot",
  "regex",
- "regex-syntax",
  "rustide-commands",
  "rustide-editor",
  "rustide-editor-view",
  "rustide-platform",
  "rustide-testkit",
  "rustide-text",
+ "rustide-text-search",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
@@ -4996,6 +4996,15 @@ dependencies = [
  "proptest",
  "ropey",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rustide-text-search"
+version = "0.0.0"
+dependencies = [
+ "regex",
+ "regex-syntax",
+ "tracing",
 ]
 
 [[package]]

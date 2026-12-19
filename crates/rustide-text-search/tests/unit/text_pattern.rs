@@ -1,6 +1,6 @@
 //! Unit tests for [`TextPattern`].
 
-use crate::{text_pattern::TextPattern, text_query::TextQuery};
+use crate::{TextPattern, TextQuery};
 
 /// Returns the query for the regular expression `text`.
 fn expression(text: &str) -> TextQuery {

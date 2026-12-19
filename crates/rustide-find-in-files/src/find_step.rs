@@ -13,6 +13,7 @@ use std::{
 use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use regex::Regex;
+use rustide_text_search::TextPattern;
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -25,7 +26,6 @@ use crate::{
     search_access::SearchAccess,
     search_run::worker_count,
     searched_file::{CurrentText, text_of},
-    text_pattern::TextPattern,
 };
 
 /// Which match a find step goes to (FINDFILES-023).

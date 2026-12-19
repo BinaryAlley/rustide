@@ -22,6 +22,7 @@ members = [
     "crates/rustide-syntax",
     "crates/rustide-testkit",
     "crates/rustide-text",
+    "crates/rustide-text-search",
     "crates/rustide-theme",
     "crates/rustide-user-interface",
     "crates/rustide-workspace",
@@ -69,6 +70,7 @@ rustide-language = { path = "crates/rustide-language" }
 rustide-syntax = { path = "crates/rustide-syntax" }
 rustide-testkit = { path = "crates/rustide-testkit" }
 rustide-text = { path = "crates/rustide-text" }
+rustide-text-search = { path = "crates/rustide-text-search" }
 rustide-theme = { path = "crates/rustide-theme" }
 rustide-user-interface = { path = "crates/rustide-user-interface" }
 rustide-workspace = { path = "crates/rustide-workspace" }

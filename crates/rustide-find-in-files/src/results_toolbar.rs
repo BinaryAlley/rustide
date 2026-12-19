@@ -1,5 +1,6 @@
 //! The toolbar of the results (FINDFILES-032), the title, and the lines above and below the list (FINDFILES-030, FINDFILES-031).
 
+use rustide_text_search::SearchOption;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox};
 
@@ -8,7 +9,6 @@ use crate::{
     find_commands::{NEXT_RESULT, PREVIOUS_RESULT, REFRESH, STOP},
     find_in_files::quoted,
     result_list::ResultList,
-    search_option::SearchOption,
     search_place::SearchPlace,
     window_commands::{CLEAR_ALL_FILTERS, COPY, FILTER_RESULTS, GROUP_BY, KEEP_RESULTS, LIST_VIEW, MODIFY_FIND, SEARCH_RESULTS},
 };

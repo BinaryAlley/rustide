@@ -2,6 +2,7 @@
 
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window, point, px};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{
     ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, SettingsRegistry, TextField, TextFieldEvent,
     ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width, to_pixels,
@@ -13,8 +14,6 @@ use crate::{
     find_choice::FindChoice,
     find_commands::{FIND_ALL, FIND_NEXT, FIND_PREVIOUS, SKIP_FILE},
     search_choices::SearchChoices,
-    text_pattern::TextPattern,
-    text_query::TextQuery,
     window_commands::{CHOOSE_FOLDERS, REPLACE_IN_FILES, SET_CHOICE},
 };
 

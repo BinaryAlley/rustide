@@ -1,6 +1,6 @@
 //! The [`EarlierTexts`] type.
 
-use crate::text_pattern::MAXIMUM_TEXT_LENGTH;
+use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 
 /// How many earlier texts are kept (FINDFILES-003).
 const MAXIMUM_COUNT: usize = 20;
