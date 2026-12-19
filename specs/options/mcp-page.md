@@ -226,6 +226,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   - an operation on a whole repository that could write there, such as a checkout, when the repository's folder contains
     it.
 
+  The same holds for the folder `.rt` beside a solution and for the secret that marks its files (SOLSTATE-006), and
+  there for reading too.
+
   The result says "This did not run. AI agents cannot change Rustide's own settings files." Text of such a document that
   the user has opened can be read like any other.
 - **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the

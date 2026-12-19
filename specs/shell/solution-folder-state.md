@@ -1,0 +1,118 @@
+# What Rustide remembers about a solution
+
+Observed in: not operated for this spec; two captured options of the options window name the behavior
+Observer: none; the coordinating session wrote it from the operator's decisions of 2026-12-19
+Sources: the operator; two operator-provided captures of the page Projects and Solutions > General (not kept in the
+repository); [../options/pages/projects-and-solutions.md](../options/pages/projects-and-solutions.md)
+
+## Summary
+
+Whoever opens a solution again wants to go on where they stopped: the same files open, at the same place. Rustide keeps
+what it remembers about a solution in a hidden folder named `.rt` beside it (operator, 2026-12-19). The records of
+builds are there too ([../build/up-to-date.md](../build/up-to-date.md)). This spec covers the folder and what comes back
+when a solution is opened. Settings for the whole IDE are not in it; they stay where ADR 0004 puts them.
+
+Each requirement names its **stage** and its source: **operator**, **capture** or **decision** (a choice of this
+project, 2026-12-19).
+
+| Stage | What the user gets |
+|---|---|
+| 1 | the folder, and the open documents with their places |
+| 2 | the expanded nodes and the place of the tree; the active configuration and platform, once they can be chosen |
+
+## Requirements
+
+### The folder
+
+- **SOLSTATE-001** (stage 1) — **`.rt` is beside the solution file** (operator). In it, each solution has a folder with the
+  name of its file, extension included, because several can be in one folder (decision).
+- **SOLSTATE-002** (stage 1) — It is **hidden**: by its name, and on Windows by the attribute as well (operator). Rustide
+  does not show it in the Solution Explorer, not with Show All Files either, does not search it and takes no change in it
+  for an outside change (decision).
+- **SOLSTATE-003** (stage 1) — **It stays out of Git by itself.** It holds a file `.gitignore` that leaves out everything
+  in the folder, itself included. Rustide never changes the user's own `.gitignore` for this (decision).
+- **SOLSTATE-004** (stage 1) — It is created when there is something to remember, not by opening a solution and looking
+  around (decision). What is in it can be deleted at any time, also while the solution is open: Rustide then starts
+  afresh and reports no error. Everything a user would miss is elsewhere.
+- **SOLSTATE-005** (stage 1) — **Only what this computer wrote is believed.** A solution from somebody else can bring such a
+  folder. It must not be able to open files of the user or to claim that a project needs no build. So every file in it is
+  marked with a secret that only this user's Rustide on this computer has. Without the right mark it counts as not there,
+  silently, and is written anew. The same holds for one that is damaged, cut off or from a version of Rustide that this
+  one does not understand (decision).
+- **SOLSTATE-006** (stage 1) — **Agents cannot reach it**, whatever their permissions: it is closed like Rustide's settings
+  folder (MCPOPTIONS-054), and so is the secret (decision).
+- **SOLSTATE-007** (stage 1) — **Where Rustide may not write**, for example on a read-only drive, nothing is remembered.
+  There is no message; the log says it once (decision).
+- **SOLSTATE-008** (stage 1) — Files in it are replaced as a whole, in the background (AGENTS.md rule 24). When two
+  Rustides have the same solution open, the one that writes last counts (decision).
+
+### Open documents
+
+- **SOLSTATE-020** (stage 1) — **Opening a solution opens the documents again that were open when it was closed**
+  (operator; capture): in the same order, pinned ones pinned, with the same one active. The focus is in the active one,
+  unless the user has put it elsewhere meanwhile (decision).
+- **SOLSTATE-021** (stage 1) — **Each is where it was**: carets and selections, and the scroll position both ways
+  (operator for the scroll position). The place is remembered as lines and columns. If the file has changed since, each
+  is as near as the new text allows, and the first visible line is the same number or the last there is (decision).
+- **SOLSTATE-022** (stage 1) — **Quick, however many there are.** The tabs are there at once. The documents on screen are
+  read first, the others afterwards in the background, and one that the user chooses is read next. Opening a solution
+  takes no longer to the first usable document because forty others were open (decision).
+- **SOLSTATE-023** (stage 1) — **A file that is gone** is left out. The status bar says once "3 files that were open no
+  longer exist." or "Customer.cs no longer exists." (decision). One that cannot be read at the moment, because a drive is
+  not there, is left out too, but remembered until the solution is closed with other documents.
+- **SOLSTATE-024** (stage 1) — **When it is remembered**: when the solution is closed, when Rustide exits, and within ten
+  seconds after documents were opened, closed, moved or activated, so that a crash or a power cut loses little
+  (decision). Scrolling and moving the caret alone are written with the next of these.
+- **SOLSTATE-025** (stage 1) — **Not remembered**: text that was not saved, the steps of Undo, and documents that have no
+  file (decision).
+- **SOLSTATE-026** (stage 1) — **The user goes first.** A document that the user opens while the others come back stays the
+  active one. Coming back is no jump of the navigation history, and no step of it (decision).
+- **SOLSTATE-027** (stage 1) — **Documents outside the solution's folder** come back as well. If an agent opened the
+  solution, only documents in the folders it may use do (MCPOPTIONS-059), because it could read the others. A Rustide
+  without a window neither opens documents again nor changes what is remembered about them; records of builds it uses
+  like any other (decision).
+
+### The tree
+
+- **SOLSTATE-040** (stage 2) — The nodes that were expanded are expanded again, and the tree is at the same place
+  (capture: "Restore Solution Explorer project hierarchy state on solution load" is on). Nodes that are gone are left
+  out. A project is not read earlier only because its node was expanded (decision).
+
+### Settings and automation
+
+- **SOLSTATE-050** (stages 1 and 2) — `documents.reopen-with-solution` ("Reopen documents on solution load") and
+  `solution-explorer.restore-expanded-nodes` ("Restore Solution Explorer project hierarchy state on solution load"), both
+  on by default, as captured (OPTPROJ-001; AGENTS.md rule 57). Each comes with its behavior. While one is off, nothing
+  comes back, but it is still remembered, so that switching it on is of use at once (decision).
+- **SOLSTATE-051** (stage 1) — **Agents** see the documents that came back in `shell.documents` like all others. There is no
+  command for this; closing and opening a solution need their permission as ever (ADR 0006).
+
+## Measurements
+
+None.
+
+## Edge cases
+
+- **The solution's folder is renamed or moved**: documents inside it are remembered relative to it, so they come back.
+  The records of builds belong to a path and count as none (UPTODATE-015).
+- **The solution's file is renamed**: it starts afresh; the old folder stays until somebody deletes it.
+- **A copy of the solution on another computer** starts afresh (SOLSTATE-005).
+- **`git clean` with ignored files** deletes the folder: as SOLSTATE-004.
+- **The file was opened through the command line together with the solution**: it is the active one, the others come back
+  beside it.
+- **Hundreds of open documents**: all come back; tabs that do not fit are in the list (DOCWELL-017).
+- **A file that cannot be shown as text any more**: as one that is gone, with "Customer.cs can no longer be shown."
+
+## Out of scope
+
+- Opening the last solution by itself when Rustide starts.
+- Keeping unsaved text over an exit or a crash.
+- The places of tool windows, which are the same for all solutions.
+- Breakpoints and bookmarks, which join the folder with their own specs.
+
+## Open questions
+
+For a session that may use the product, on our own sample solution:
+
+1. Are the caret, the selection and the scroll position restored in each document, or only in the active one?
+2. Does a document come back whose file was deleted meanwhile, and what is said about it?

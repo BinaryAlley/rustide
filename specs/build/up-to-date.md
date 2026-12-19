@@ -90,10 +90,10 @@ project and choosing a configuration comes with those commands.
   outputs no longer match the record, and the project is started. A value that Rustide makes anew for every build and
   that does not change the result, such as the name under which a build finds its compiler server, is not a setting in
   this sense; the host's README lists them with the reason.
-- **UPTODATE-015** — **Where it is kept**: with Rustide's own data for the solution on this computer, so that it
-  survives closing the solution and restarting Rustide. It does not follow the user to another computer. Everything in
-  it can be made again, so deleting it costs one slower build and nothing else. It is never in the solution's folder and never taken from there:
-  a solution from elsewhere must not be able to claim that it is up to date. A record that is damaged, incomplete, from
+- **UPTODATE-015** — **Where it is kept**: in the hidden folder `.rt` beside the solution (operator, 2026-12-19;
+  SOLSTATE-001), so that it survives closing the solution and restarting Rustide. Everything in it can be made again, so
+  deleting it costs one slower build and nothing else. It is believed only if this user's Rustide on this computer wrote
+  it (SOLSTATE-005): a solution from elsewhere must not be able to claim that it is up to date. A record that is damaged, incomplete, from
   another version of Rustide, or for a solution at another path counts as none.
 
 ### What a project reads
