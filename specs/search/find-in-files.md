@@ -161,7 +161,9 @@ Examples use the solution `Shop`.
   (observed).
 - **FINDFILES-034** (stage 1) — **Going to a match**: a click on a row, or moving the selection with the keyboard, shows
   the file with the caret at the match and leaves the focus in the list; a double click or Enter also moves the focus
-  into the document (observed for the clicks). Files open in the preview tab (inferred).
+  into the document (observed for the clicks). Files open in the preview tab (inferred). A results window that is not
+  pinned slides in again then, since it has lost the focus; after a single click it stays out (operator, 2026-12-19, for
+  the double click).
   **Copy** writes one line for each selected row, in the form of FINDFILES-036, and is disabled while no row with a
   result is selected (decision, 2026-12-19). The results window is closed until the first search, and Reset Window
   Layout closes it again; the results stay (decision, 2026-12-19).
