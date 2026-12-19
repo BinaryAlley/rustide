@@ -3,9 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    PathBuilder, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px,
-    transparent_black,
+    AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
@@ -17,14 +16,8 @@ use crate::{
     options_dialog::{OptionsDialog, run, switch},
     options_tree::OptionsNode,
     options_window::OptionsWindow,
-    to_color,
+    outlined_check_box, to_color,
 };
-
-/// The corners of the line of a check mark, as shares of the check box's size.
-const CHECK_MARK: [(f32, f32); 3] = [(0.2, 0.5), (0.42, 0.72), (0.8, 0.28)];
-
-/// How wide the line of a check mark is, as a share of the check box's size.
-const CHECK_MARK_WIDTH: f32 = 0.12;
 
 /// The page that is shown, with where it is scrolled to and the focus of its controls.
 #[derive(Debug, Default)]
@@ -179,20 +172,14 @@ impl PageRenderer<'_> {
             (true, false) => colors.text_disabled,
             (true, true) => colors.text_primary,
         };
-        let color = to_color(color);
         let label = shown.declared.label();
         let name = name_of(shown);
         let label = if shown.declared.is_restart_required() { format!("{label} (requires restart)").into() } else { SharedString::new_static(label) };
-        let (box_size, row_height) = (metrics.options_check_box_size.get(), metrics.options_row_height.get());
-        let line_height = row_height - 2.0;
-        let square = div()
-            .debug_selector(move || format!("options-check-box-{name}"))
-            .size(px(box_size))
-            .flex_none()
-            .mt(px((line_height - box_size) / 2.0))
-            .border_1()
-            .border_color(color)
-            .when(shown.value == Some(true), |ticked| ticked.child(check_mark(color)));
+        let (box_size, line_height) = (metrics.options_check_box_size, metrics.options_row_height.get() - 2.0);
+        let box_name = format!("options-check-box-{name}");
+        let square = outlined_check_box(shown.value == Some(true), box_name.clone(), (box_size, box_size), color)
+            .debug_selector(move || box_name)
+            .mt(px((line_height - box_size.get()) / 2.0));
         let (focus_handle, outline, bounds) = self.next_control();
         let new_mark = shown.declared.is_new().then(|| {
             div().debug_selector(move || format!("options-new-mark-{name}")).flex_none().text_color(to_color(self.theme.colors.options_new_mark)).child("New")
@@ -207,7 +194,7 @@ impl PageRenderer<'_> {
             .gap(px(metrics.options_check_box_label_gap.get()))
             .border_1()
             .border_color(outline)
-            .text_color(color)
+            .text_color(to_color(color))
             .line_height(px(line_height))
             .child(square)
             .child(div().min_w_0().child(label))
@@ -321,21 +308,4 @@ fn render_notice(name: &'static str, notice: &'static str, theme: &Theme) -> Div
         .gap(px(theme.metrics.options_item_gap.get()))
         .child(div().font_weight(FontWeight::BOLD).child(name))
         .child(div().text_color(to_color(theme.colors.text_secondary)).child(notice))
-}
-
-/// Returns the mark in a ticked check box, drawn in `color` so that it follows the theme and the state of the box.
-fn check_mark(color: Hsla) -> AnyElement {
-    let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
-        let corner = |(x, y): (f32, f32)| bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
-        let [start, low, end] = CHECK_MARK.map(corner);
-        let mut builder = PathBuilder::stroke(bounds.size.width * CHECK_MARK_WIDTH);
-        builder.move_to(start);
-        builder.line_to(low);
-        builder.line_to(end);
-        match builder.build() {
-            Ok(path) => window.paint_path(path, color),
-            Err(error) => tracing::debug!(%error, "a check mark could not be drawn"),
-        }
-    };
-    canvas(|_, _, _| {}, paint).size_full().into_any_element()
 }

@@ -276,6 +276,34 @@ fn simulate_click_when_a_check_box_or_its_label_is_clicked_should_switch_it() {
     assert!(!shell.in_force(&IS_ON), "OPTIONS-052");
 }
 
+/// Covers OPTIONS-041, THEMEDARK-206 and AGENTS.md rule 58: the page draws the check box that all dialogs share, with its mark only while the setting is on,
+/// and in the color of its label, which says whether it can be used.
+#[test]
+fn open_when_a_page_has_check_boxes_should_draw_the_shared_one_in_the_color_of_the_label() {
+    // Arrange
+    let mut shell = OptionsShell::new().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("alpha.general");
+    let colors = Theme::dark().colors;
+    let box_of = |name: &str| format!("options-check-box-{name}");
+    let look = |shown: &mut VisualTestContext, name: &str| {
+        let (quads, scale_factor) = shown.update(|drawn_window, _| (drawn_window.painted_quads(), drawn_window.scale_factor()));
+        let bounds = drawn(shown, &box_of(name)).scale(scale_factor);
+        let is_the_box = |width: f32| (width - bounds.size.width.0).abs() < 1.5;
+        let outline = quads.iter().find(|quad| quad.bounds.contains(&bounds.center()) && is_the_box(quad.bounds.size.width.0)).map(|quad| quad.border_color);
+        (outline, bounds_of(shown, &format!("{}-check", box_of(name))).is_some())
+    };
+    let before = [IS_ON.name, IS_LOUD.name].map(|name| look(&mut window, name));
+
+    // Act
+    click(&mut window, &control(IS_ON.name));
+    let after = [IS_ON.name, IS_LOUD.name].map(|name| look(&mut window, name));
+
+    // Assert
+    let (usable, disabled) = (Some(to_color(colors.text_primary)), Some(to_color(colors.text_disabled)));
+    assert_eq!(before, [(usable, false), (disabled, true)], "{before:?}");
+    assert_eq!(after, [(usable, true), (usable, true)], "the second one depends on the first");
+}
+
 /// Covers OPTIONS-015, OPTIONS-040 and OPTIONS-041: where the parts of a page stand, also at the smallest size, where long texts wrap.
 #[test]
 fn open_when_a_page_is_drawn_should_place_its_parts_below_each_other_inside_the_page() {
