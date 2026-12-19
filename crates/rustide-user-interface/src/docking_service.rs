@@ -11,12 +11,12 @@ use crate::{
     ToolWindowSaving, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
-/// A tool window a feature registered, with the place it docks to when first shown.
+/// A tool window a feature registered, with the place it has when first shown.
 #[derive(Clone)]
 pub struct RegisteredToolWindow {
     /// The title and content.
     pub entry: ToolWindowEntry,
-    /// Where it is docked the first time it is shown, and after Reset Window Layout.
+    /// Where it is the first time it is shown, and after Reset Window Layout.
     pub default_place: DefaultPlace,
     /// How it takes part in the navigation history, or `None` when it does not (NAVHIST-024).
     pub navigation: Option<ToolWindowNavigation>,
@@ -156,7 +156,7 @@ impl DockingService {
         is_in_front && (!self.layout.is_auto_hidden(id) || self.slid_out == Some(id))
     }
 
-    /// Adds the tool window `id` and shows it docked at its default place.
+    /// Adds the tool window `id` at its default place, shown unless it floats there.
     pub fn register(&mut self, id: ToolWindowId, tool_window: RegisteredToolWindow, context: &mut Context<'_, Self>) {
         let place = tool_window.default_place;
         self.tool_windows.insert(id, tool_window);
@@ -334,13 +334,17 @@ impl DockingService {
         Ok(())
     }
 
-    /// Puts every registered tool window back at its default place, open, as at the first start.
+    /// Puts every registered tool window back at its default place, as at the first start: open, but for those that float there (DOCK-036).
     pub fn reset(&mut self, context: &mut Context<'_, Self>) {
         self.layout = DockLayout::new(self.edge_share);
         for (id, tool_window) in &self.tool_windows {
             self.layout.add(*id, tool_window.default_place);
         }
         self.slid_out = None;
+        self.active = self.active.filter(|id| self.layout.is_open(*id));
+        for id in self.tool_windows.keys().filter(|id| !self.layout.is_open(**id)) {
+            ToolWindowInUse::leave_tool_window(context, *id);
+        }
         context.notify();
     }
 

@@ -391,3 +391,43 @@ fn dock_back_when_the_group_below_the_documents_is_gone_should_go_below_them_aga
     assert!(!layout.is_floating(PROPERTIES));
     assert_eq!(group_below_documents(&layout).map(|(windows, _)| windows), Some(vec![OUTPUT, PROPERTIES]));
 }
+
+/// The place of a window that floats by default and docks beside the explorer.
+const FLOATING_PLACE: DefaultPlace = DefaultPlace::Floating { width: 538, height: 569, dock_beside: EXPLORER };
+
+/// Covers DOCK-023: the window is in the layout from the start, so that every command finds it, but closed, and it takes no space.
+#[test]
+fn add_when_the_window_floats_by_default_should_add_it_closed() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+
+    // Act
+    layout.add(PROPERTIES, FLOATING_PLACE);
+
+    // Assert
+    assert!(layout.is_floating(PROPERTIES) && !layout.is_open(PROPERTIES));
+    assert_eq!(layout.root(), &DockNode::DocumentWell);
+    assert_eq!(layout.to_json()["closed"], serde_json::json!(["properties"]));
+}
+
+/// Covers DOCK-023: without its neighbor the window gets a pane of its own at the right, and from then on that is its docked place.
+#[test]
+fn dock_back_when_the_window_floats_by_default_and_has_no_neighbor_should_make_a_pane_at_the_right() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(PROPERTIES, FLOATING_PLACE);
+    layout.show(OUTPUT, DockSide::Bottom);
+
+    // Act
+    let docked = layout.dock_back(PROPERTIES, FLOATING_PLACE);
+    let group = group_number(&layout, PROPERTIES);
+    layout.add(EXPLORER, DockSide::Left);
+    let floated = layout.float(PROPERTIES, BOUNDS);
+    let docked_again = layout.dock_back(PROPERTIES, FLOATING_PLACE);
+
+    // Assert
+    assert_eq!((docked, floated, docked_again), (Ok(()), Ok(()), Ok(())));
+    assert!(layout.is_open(PROPERTIES) && !layout.is_floating(PROPERTIES));
+    assert_eq!(group.map(|number| layout.auto_hide_side(number)), Some(DockSide::Right));
+    assert_eq!(group_number(&layout, PROPERTIES), group, "it goes back where it was docked last, not beside the explorer");
+}

@@ -57,6 +57,9 @@ pub struct FloatingGroup {
     pub bounds: FloatingBounds,
 }
 
+/// Where a floating window opens when nobody says where.
+pub(crate) const FLOATING_ORIGIN: (f32, f32) = (200.0, 150.0);
+
 /// The position and size of a floating window, in logical pixels on the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatingBounds {

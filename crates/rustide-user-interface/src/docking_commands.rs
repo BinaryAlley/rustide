@@ -8,7 +8,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, Setting,
-    SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, save_service::SaveService,
+    SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, dock_node::FLOATING_ORIGIN, save_service::SaveService,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -36,9 +36,6 @@ pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
 
 /// The size a tool window gets when it floats from a menu or command that gives none.
 const FLOATING_SIZE: (f32, f32) = (360.0, 520.0);
-
-/// Where a floating window opens when no position is given.
-const FLOATING_ORIGIN: (f32, f32) = (200.0, 150.0);
 
 /// The optional tool window argument of the commands that act on the active tool window by default.
 const TOOL_WINDOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -208,11 +205,12 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
 }
 
-/// Registers the tool window `id` with `docking`, shown at once at its default place, and registers `show_command`,
-/// which shows it again after it was closed (MENUBAR-026).
+/// Registers the tool window `id` with `docking` at its default place, shown at once unless it floats there, and registers `show_command`,
+/// which shows it, also after it was closed (MENUBAR-026).
 ///
 /// This is the whole tool window extension point. A feature gives a stable `id`, a [`ToolWindowEntry`] (its title,
-/// view and focus handle), the place it docks to at first, an edge or the group below the documents ([`DefaultPlace`]), and the command for its View menu row.
+/// view and focus handle), the place it has at first, docked at an edge or below the documents or floating ([`DefaultPlace`], which says what each does), and
+/// the command for its menu row.
 /// In return the shell draws it in a group frame with the title bar, tabs and buttons, and every docking command works on it: float, dock,
 /// auto hide, close, drag to the dock guides, resize, reset. A closed or floating window keeps its place in the
 /// layout, so showing or docking it again puts it back where it was. The feature never sees the layout; it shows up in
@@ -250,7 +248,7 @@ fn show_and_record(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut
     docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())
 }
 
-/// Returns a registration for a tool window showing `entry`, docked at `default_place` at first.
+/// Returns a registration for a tool window showing `entry`, which is at `default_place` at first.
 pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace>) -> RegisteredToolWindow {
     RegisteredToolWindow { entry, default_place: default_place.into(), edit_commands: &[], navigation: None, saving: None, savable_check: None }
 }

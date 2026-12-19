@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPlace, GroupPosition, SplitAxis,
-    SplitChild, ToolWindowGroup, ToolWindowId,
+    SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
 };
 
 /// The smallest share of two neighbors' space a splitter leaves either of them.
@@ -144,7 +144,8 @@ impl DockLayout {
         }
     }
 
-    /// Docks `id` at `default_place`, open, unless the layout has it already. Below the documents the first tab is selected, whichever window came last.
+    /// Puts `id` at `default_place`, unless the layout has it already. It is open there, unless it floats. Below the documents the first tab is selected,
+    /// whichever window came last.
     pub fn add(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) {
         if self.contains(id) {
             return;
@@ -152,10 +153,11 @@ impl DockLayout {
         match default_place.into() {
             DefaultPlace::Edge(side) => self.insert_at_edge(id, side),
             DefaultPlace::BelowDocuments(place) => self.insert_below_documents(id, place),
+            DefaultPlace::Floating { width, height, .. } => self.insert_floating(id, width, height),
         }
     }
 
-    /// Opens `id` again where it was, selecting it in its group. A window never shown before is docked at `default_place`.
+    /// Opens `id` again where it was, selecting it in its group. A window never shown before is shown at `default_place`.
     pub fn show(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) {
         self.add(id, default_place);
         self.closed.remove(&id);
@@ -277,8 +279,8 @@ impl DockLayout {
         Ok(())
     }
 
-    /// Docks a floating `id` back into the group it left, or at `default_place` when that group is gone.
-    /// Does nothing to a docked window.
+    /// Docks a floating `id` back into the group it left, or at `default_place` when that group is gone. A window that floats there too goes beside the tool
+    /// window that the place names (DOCK-023). Does nothing to a docked window.
     ///
     /// # Errors
     ///
@@ -292,7 +294,10 @@ impl DockLayout {
             return self.dock(id, DockTarget::Group { group, position: GroupPosition::Center });
         }
         self.leave_place(id, None);
-        self.show(id, default_place);
+        match default_place.into() {
+            DefaultPlace::Floating { dock_beside, .. } => self.insert_beside_tool_window(id, dock_beside),
+            docked @ (DefaultPlace::Edge(_) | DefaultPlace::BelowDocuments(_)) => self.show(id, docked),
+        }
         Ok(())
     }
 
@@ -427,6 +432,25 @@ impl DockLayout {
             docked.windows.push(id);
             docked.selected = Some(id);
         }
+    }
+
+    /// Adds `id` as the last tab of the docked group that holds `neighbor`, and selects it. When `neighbor` is docked nowhere, `id` gets a pane of its own at
+    /// the right, where Solution Explorer is by default.
+    fn insert_beside_tool_window(&mut self, id: ToolWindowId, neighbor: ToolWindowId) {
+        let group = self.root.groups().into_iter().find(|group| group.windows.contains(&neighbor)).map(|group| group.id);
+        match group {
+            Some(docked) => self.insert_as_tab(id, docked),
+            None => self.insert_at_edge(id, DockSide::Right),
+        }
+    }
+
+    /// Adds `id` in a floating group of its own with this size, closed.
+    fn insert_floating(&mut self, id: ToolWindowId, width: u32, height: u32) {
+        let group = self.new_group(id);
+        let [width, height] = [width, height].map(|pixels| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)));
+        let bounds = FloatingBounds { x: FLOATING_ORIGIN.0, y: FLOATING_ORIGIN.1, width, height };
+        self.floating.push(FloatingGroup { group, bounds });
+        self.closed.insert(id);
     }
 
     /// Docks `id` in a new group along the `side` edge of the main window.

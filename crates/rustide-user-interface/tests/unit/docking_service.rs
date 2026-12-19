@@ -1,8 +1,10 @@
 //! Unit tests for [`DockingService`].
 
-use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
 
-use crate::{DockSide, DockingError, DockingService, FloatingBounds, ToolWindowEntry, ToolWindowId, tool_window};
+use crate::{
+    DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, ToolWindowEntry, ToolWindowId, tool_window, tool_window_in_use::ToolWindowInUse,
+};
 
 /// The tool window that floats.
 const OUTPUT: ToolWindowId = ToolWindowId::new("output");
@@ -31,6 +33,13 @@ impl Render for BlankToolWindow {
     }
 }
 
+/// Registers the tool window `id` at `place`.
+fn register(docking: &Entity<DockingService>, id: ToolWindowId, place: impl Into<DefaultPlace>, app: &mut App) {
+    let view = app.new(|view_context| BlankToolWindow { focus_handle: view_context.focus_handle() });
+    let entry = ToolWindowEntry::new(id.as_str(), &view, app);
+    docking.update(app, |service, docking_context| service.register(id, tool_window(entry, place), docking_context));
+}
+
 /// Covers BUILD-052 for a floating window that opens: it is in front of the others only when the user asked for it.
 #[test]
 fn takes_focus_when_opened_when_a_floating_window_opens_should_be_so_only_when_the_user_asked_for_it() {
@@ -44,9 +53,7 @@ fn takes_focus_when_opened_when_a_floating_window_opens_should_be_so_only_when_t
         let docking = context.update(|app| {
             let docking = app.new(|_| DockingService::new(0.25));
             for (id, side) in [(FILES, DockSide::Right), (OUTPUT, DockSide::Bottom)] {
-                let view = app.new(|view_context| BlankToolWindow { focus_handle: view_context.focus_handle() });
-                let entry = ToolWindowEntry::new(id.as_str(), &view, app);
-                docking.update(app, |service, docking_context| service.register(id, tool_window(entry, side), docking_context));
+                register(&docking, id, side, app);
             }
             docking
         });
@@ -70,4 +77,27 @@ fn takes_focus_when_opened_when_a_floating_window_opens_should_be_so_only_when_t
         assert_eq!(result, Ok(()), "{name}");
         assert_eq!(takes_focus, Some(expected), "{name}");
     }
+}
+
+/// Covers DOCK-023 and DOCK-036: a window that the reset closes is not the one that commands act on any more.
+#[test]
+fn reset_when_the_window_in_use_floats_by_default_should_leave_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = context.update(|app| {
+        let docking = app.new(|_| DockingService::new(0.25));
+        register(&docking, FILES, DockSide::Right, app);
+        register(&docking, OUTPUT, DefaultPlace::Floating { width: 300, height: 200, dock_beside: FILES }, app);
+        docking
+    });
+    let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(OUTPUT, docking_context)));
+    let used_before = context.read(|app| (docking.read(app).active(), ToolWindowInUse::current(app)));
+
+    // Act
+    context.update(|app| docking.update(app, DockingService::reset));
+
+    // Assert
+    assert_eq!(shown, Ok(()));
+    assert_eq!(used_before, (Some(OUTPUT), Some(OUTPUT)));
+    assert_eq!(context.read(|app| (docking.read(app).active(), ToolWindowInUse::current(app))), (None, None));
 }

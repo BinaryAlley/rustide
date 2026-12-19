@@ -100,8 +100,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   being saved, which an exit work can wait for.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
-- **Default place**: where a tool window is docked until the user moves it, and again after Reset Window Layout
-  (`DefaultPlace`): at an edge of the main window or **below the documents**.
+- **Default place**: where a tool window is until the user moves it, and again after Reset Window Layout
+  (`DefaultPlace`): docked at an edge of the main window or **below the documents**, or floating, and then closed until
+  it is shown.
 - **List with columns**: the control for tool windows that list things with several properties (`ColumnList`): **headings**
   over the **columns** (`ListColumn`), and under them rows of one **cell** for each (`ListCell`). Its rows are known by
   their **keys** (`ListRows`), so that the selection and the place on the screen stay while rows come and go.
