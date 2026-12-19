@@ -204,7 +204,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-051** (stage 1) — **When a build fails**, the Error List is shown (public documentation: on by default, only
   if a project failed). When it succeeds, with warnings too, or is cancelled, no window is shown (public documentation
   for success; inferred for cancelled). An auto-hidden Error List slides out as the Output window does (BUILD-050), in
-  place of it if that is out (observed; operator, 2026-12-19). The status bar says that the build failed, and clicking
+  place of it if that is out (observed; operator, 2026-12-19). If the Error List is docked and a window that is out
+  lies over the edge it is docked at, that one slides in, so that the errors can be seen (decision). The status bar says that the build failed, and clicking
   that text shows the list. After a cancelled build the Output window stays in front (observed).
 - **BUILD-052** (stage 1) — A window the user has closed is opened again by these two rules, at its last place (public
   documentation for the Error List: it opens; its place is inferred). If its group is auto-hidden, its tab comes back at
