@@ -91,6 +91,16 @@ Examples use the solution `Shop`.
 - **FINDFILES-017** (stage 1) — **An expression that is not valid** gets the look of a wrong field, and a line under the
   box says what is wrong; the buttons are disabled (decision; the product shows a message box after Find All, observed).
 
+- **FINDFILES-018** (stage 1) — **What counts as searched** (decision, 2026-12-19):
+  - Project and solution files are not part of "Entire solution" and "Current project"; in "Current directory" they are
+    searched like any other file.
+  - The default file types are compared with the path below the searched folder, so a solution that lies in a folder
+    named `bin` or `.work` is searched.
+  - Links to folders are not followed, so each file is found once.
+  - A file that cannot be read, or whose text does not fit its encoding, counts as unread, with the reason; binary files
+    are left out without a word. A file of any size is searched.
+  - A file that a project names on another computer than the solution's is not touched and counts as unread.
+
 ### Searching
 
 - **FINDFILES-020** (stage 1) — **Find All** runs in the background. Results appear while it goes on, in the order of
@@ -151,6 +161,15 @@ Examples use the solution `Shop`.
 - **FINDFILES-040** (stage 2) — **Context menu** of the list (observed): Show Columns ▸, Grouping ▸, Lock column widths;
   Copy (Ctrl+C); Go To Previous Location (Shift+F8), Go To Next Location (F8). Ctrl+C copies the selected rows.
 
+- **FINDFILES-041** (stage 1) — **Results in detail** (decision, 2026-12-19):
+  - A result is one line of a file, however many matches it has; a match over several lines belongs to the first. An empty
+    match counts too. Columns count as in the Error List.
+  - The order is that of the paths, and a result that shows never moves.
+  - At most 100,000 results are kept; the search goes on counting, and the last line says that some are left out. At most
+    1,000 unread files are named. Of a long line, the part around the first match is shown, up to 10,000 characters.
+  - Closing the solution ends the search and empties the results.
+  - Refresh with "Current document" searches the same document again, not the one that is active by then.
+
 ### Replacing
 
 - **FINDFILES-050** (stage 3) — **Replace Next** replaces the selected match and goes to the next one (inferred).
@@ -182,6 +201,10 @@ Examples use the solution `Shop`.
 - **FINDFILES-063** (stage 1) — **Permissions for agents**: finding is harmless, within the folders of AGENTS.md rule
   63. Replacing in open documents is harmless, since Undo takes it back. Replacing in closed files overwrites them;
   whether that needs a permission is open question 1, and until it is answered agents cannot do it.
+- **FINDFILES-064** (stage 1) — **An agent's search stays in its folders** (AGENTS.md rule 63; decision, 2026-12-19). Files outside them are
+  not read and count as unread, open documents too; links are resolved before the check. An agent cannot go to a result
+  outside its folders that a person's search found. What an agent leaves out is as the user chose last, but what it
+  chooses does not change the user's choices and earlier texts.
 
 ## Measurements
 
