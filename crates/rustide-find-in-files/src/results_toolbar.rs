@@ -43,7 +43,7 @@ pub(crate) fn toolbar_items(
         ToolbarItem::Button(ToolbarButton::new(STOP, "stop-search", "Stop (Alt+F3, S)")),
         ToolbarItem::Button(ToolbarButton::new(REFRESH, "refresh", "Refresh")),
         ToolbarItem::Button(ToolbarButton::new(KEEP_RESULTS, "status-padlock", "Keep Results").with_text("Keep Results").checked(set.is_kept)),
-        ToolbarItem::Button(ToolbarButton::new(LIST_VIEW, "list-view", "List View").with_text("List View")),
+        ToolbarItem::Button(ToolbarButton::new(LIST_VIEW, "list-view", "List View").with_text("List View").checked(set.is_list_view)),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(MODIFY_FIND, "pencil", "Modify Find").with_text("Modify Find")),
         ToolbarItem::SearchBox(search_box),

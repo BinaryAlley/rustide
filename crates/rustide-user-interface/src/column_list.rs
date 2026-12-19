@@ -12,7 +12,7 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, TooltipView, drop_in_background, icon,
+    ActiveTheme, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, TooltipView, drop_in_background, editor_font, icon,
     list_scroll_bar::ListScrollBar, single_line::CUT_OFF_MARK, to_color,
 };
 
@@ -28,6 +28,16 @@ pub struct ColumnListContent<R: ListRows> {
     /// Returns the whole text behind the cell in the column with an id, of the row at a position, or `None` when there is none. It is called when the pointer
     /// rests on a cell of a column that has tooltips.
     pub full_text: fn(&R, usize, &'static str) -> Option<SharedString>,
+}
+
+/// How a [`ColumnList`] looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColumnListLook {
+    /// A table, with a heading over each column.
+    #[default]
+    Table,
+    /// Plain text without headings, in the font of the Output window. Such a list has one column.
+    Text,
 }
 
 /// What a list with columns tells its owner. Rows are named by their keys, because they may have moved until the owner hears of it.
@@ -70,6 +80,8 @@ pub struct ColumnList<R: ListRows> {
     name: &'static str,
     /// The columns and what stands in them.
     content: ColumnListContent<R>,
+    /// How it looks.
+    look: ColumnListLook,
     /// The rows.
     rows: R,
     /// Reads the selection.
@@ -120,6 +132,7 @@ impl<R: ListRows> ColumnList<R> {
         Self {
             name,
             content,
+            look: ColumnListLook::default(),
             rows,
             selection: Rc::new(selection),
             focus_handle,
@@ -148,6 +161,13 @@ impl<R: ListRows> ColumnList<R> {
         self.keep_place(&rows, self.row_height(context));
         self.message = message;
         drop_in_background(mem::replace(&mut self.rows, rows), context);
+        context.notify();
+    }
+
+    /// Shows `shown` of the rows from now on, as `look` says. The rows stay.
+    pub fn set_content(&mut self, shown: ColumnListContent<R>, look: ColumnListLook, context: &mut Context<'_, Self>) {
+        self.content = shown;
+        self.look = look;
         context.notify();
     }
 
@@ -209,9 +229,14 @@ impl<R: ListRows> ColumnList<R> {
         true
     }
 
-    /// Returns the columns as state, left to right: the id and the heading of each.
+    /// Returns the columns as state, left to right: the id and the heading of each. Plain text has none.
     pub fn columns_state(&self) -> Value {
-        self.content.columns.iter().map(|column| json!({ "column": column.id, "heading": column.heading })).collect()
+        self.content
+            .columns
+            .iter()
+            .filter(|_| self.look == ColumnListLook::Table)
+            .map(|column| json!({ "column": column.id, "heading": column.heading }))
+            .collect()
     }
 
     /// Returns the rows on the screen as state, top down: the text of each column by its id, or the meaning of the icon there. They are those of the last
@@ -393,7 +418,7 @@ impl<R: ListRows> ColumnList<R> {
 }
 
 impl<R: ListRows> Render for ColumnList<R> {
-    fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
         let name = self.name;
         let entity = context.entity();
@@ -402,16 +427,22 @@ impl<R: ListRows> Render for ColumnList<R> {
             self.scroll_bar.render(&self.scroll.0.borrow().base_handle, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, &theme, context)
         });
         let right_inset = if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 };
-        let rows = uniform_list(SharedString::from(format!("{name}-row-list")), self.rows.row_count(), move |range, window, app| {
-            Self::render_rows(&entity, range, &list_theme, window, app)
+        let rows = uniform_list(SharedString::from(format!("{name}-row-list")), self.rows.row_count(), move |range, row_window, app| {
+            Self::render_rows(&entity, range, &list_theme, row_window, app)
         })
         .track_scroll(&self.scroll)
         .size_full();
+        let headings = match self.look {
+            ColumnListLook::Table => Some(self.render_headings(right_inset, &theme, context)),
+            ColumnListLook::Text => None,
+        };
+        let text_font = (self.look == ColumnListLook::Text).then(|| editor_font(&theme.fonts, window, context));
         let area = div()
             .debug_selector(move || format!("{name}-rows"))
             .relative()
             .flex_1()
             .min_h_0()
+            .when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get())))
             .child(div().size_full().pr(px(right_inset)).child(rows))
             .children(self.render_message(&theme))
             .children(scroll_bar);
@@ -422,7 +453,7 @@ impl<R: ListRows> Render for ColumnList<R> {
             .size_full()
             .bg(to_color(theme.colors.tool_window_background))
             .text_color(to_color(theme.colors.text_primary))
-            .child(self.render_headings(right_inset, &theme, context))
+            .children(headings)
             .child(area)
     }
 }

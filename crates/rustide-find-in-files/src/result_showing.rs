@@ -10,7 +10,7 @@ use rustide_user_interface::{SettingsRegistry, drop_in_background};
 
 use crate::{
     file_filter::FileFilter,
-    grouping::{GROUP_BY_SETTING, Grouping},
+    grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
     result_filters::ResultFilters,
     result_rows::ResultRows,
     result_set::ResultSet,
@@ -88,24 +88,37 @@ impl ResultSet {
         }
     }
 
-    /// Follows the setting with the groups.
-    pub(crate) fn follow_grouping(&mut self, context: &mut Context<'_, Self>) {
-        let grouping = SettingsRegistry::get(context, &GROUP_BY_SETTING);
-        if self.grouping != grouping {
-            self.grouping = grouping;
+    /// Follows the settings with the groups and with List View.
+    pub(crate) fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
+        let before = (self.grouping, self.is_list_view, self.shown_grouping());
+        self.grouping = SettingsRegistry::get(context, &GROUP_BY_SETTING);
+        self.is_list_view = SettingsRegistry::get(context, &LIST_VIEW_SETTING);
+        if before.2 != self.shown_grouping() {
             self.show_anew(context);
+        } else if before != (self.grouping, self.is_list_view, before.2) {
+            context.notify();
         }
     }
 
-    /// Returns which groups the results stand in.
+    /// Returns which groups the user chose for the results.
     pub(crate) const fn grouping(&self) -> Grouping {
         self.grouping
+    }
+
+    /// Returns which groups the results stand in: those that the user chose, or none in List View (FINDFILES-036).
+    pub(crate) const fn shown_grouping(&self) -> Grouping {
+        if self.is_list_view { Grouping::None } else { self.grouping }
+    }
+
+    /// Returns whether the rows that are shown are plain text. While very many results are taken out of their groups, the list stays as it was.
+    pub(crate) fn is_shown_as_text(&self) -> bool {
+        self.is_list_view && self.results.rows().grouping() == Grouping::None
     }
 
     /// Shows those of the results that fit the filters, in the groups that the user chose. What is shown stays until that is known.
     fn show_anew(&mut self, context: &mut Context<'_, Self>) {
         self.showing = None;
-        self.show(self.results.rows().with_nothing_shown(self.grouping), context);
+        self.show(self.results.rows().with_nothing_shown(self.shown_grouping()), context);
         context.notify();
     }
 

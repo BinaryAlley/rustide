@@ -9,6 +9,13 @@ pub(crate) const GROUP_BY_SETTING: Setting<Grouping> = Setting {
     description: "How the results of Find in Files are grouped: path, path-then-file or none.",
 };
 
+/// Whether the results are shown as plain text, in every window with results.
+pub(crate) const LIST_VIEW_SETTING: Setting<bool> = Setting {
+    name: "find-in-files.list-view",
+    default: false,
+    description: "Whether the results of Find in Files are shown as plain text, one line for each, instead of as a list with columns and groups.",
+};
+
 /// Which groups the results stand in (FINDFILES-032).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]

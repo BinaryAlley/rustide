@@ -3,7 +3,7 @@
 use gpui::{App, ClipboardItem, Entity};
 use rustide_user_interface::{DocumentFocus, FileAccess, ListRows as _, SelectionChange, drop_in_background, go_to_place};
 
-use crate::{result_row_key::ResultRowKey, result_set::ResultSet, search_access::SearchAccess};
+use crate::{result_columns::result_line, result_row_key::ResultRowKey, result_set::ResultSet, search_access::SearchAccess};
 
 /// What is answered when there is nothing to go to.
 const NO_RESULT: &str = "There is no result to go to.";
@@ -71,7 +71,7 @@ impl ResultSet {
         positions.sort_unstable();
         let line = |position| {
             let listed = self.results.at(position)?;
-            Some(format!("{}({}):{}", listed.file.path.display(), listed.place(&self.edits).line, listed.result.text))
+            Some(result_line(&listed.file.path, listed.place(&self.edits).line, &listed.result.text))
         };
         let lines: Vec<String> = positions.into_iter().filter_map(line).collect();
         if lines.is_empty() {

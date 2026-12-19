@@ -553,3 +553,28 @@ fn keep_results_when_an_agent_runs_it_should_leave_them_for_later() {
     assert_eq!(windows, [json!([1, true, true]), json!([2, false, false])], "{listed}");
     assert_eq!((of_the_first, lines()), (vec![json!(1)], vec![json!(1), json!(2)]));
 }
+
+/// Covers FINDFILES-036, FINDFILES-074 and AGENTS.md rule 62: an agent switches List View on and off and reads that it is on.
+#[test]
+fn list_view_when_an_agent_runs_it_should_say_that_it_is_on() {
+    // Arrange
+    let files = solution_that_leads_outside();
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let controls = || -> Vec<Value> {
+        let (window, _) = shared.agent_call("state_find-in-files_results-window", json!({}));
+        let control = |command: &str| window["toolbar"].as_array().and_then(|all| all.iter().find(|control| control["command"] == command)).cloned();
+        let [list_view, group_by] = ["find-in-files.list-view", "find-in-files.group-by"].map(|command| control(command).unwrap_or_default());
+        vec![list_view["isChecked"].clone(), group_by["isEnabled"].clone()]
+    };
+    let mut seen = vec![controls()];
+
+    for _ in 0..2 {
+        // Act
+        let (answer, has_failed) = shared.agent_call("command_find-in-files_list-view", json!({}));
+
+        // Assert
+        assert!(!has_failed, "{answer}");
+        seen.push(controls());
+    }
+    assert_eq!(seen, [[false, true], [true, false], [false, true]].map(|pair| pair.map(Value::from).to_vec()));
+}

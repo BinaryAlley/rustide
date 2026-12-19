@@ -6,6 +6,7 @@ mod bringing_forward;
 mod chosen_settings;
 mod closed_files;
 mod column_list;
+mod column_list_look;
 mod dialog_button;
 mod dialog_controls;
 mod dialog_key;

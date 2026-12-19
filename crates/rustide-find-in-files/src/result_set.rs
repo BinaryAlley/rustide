@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::{
     active_search::{ActiveSearch, SearchStatus},
     edited_files::EditedFile,
-    grouping::{GROUP_BY_SETTING, Grouping},
+    grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     result_filters::ResultFilters,
@@ -68,6 +68,8 @@ pub(crate) struct ResultSet {
     pub(crate) filters: ResultFilters,
     /// Which groups they stand in.
     pub(crate) grouping: Grouping,
+    /// Whether they are shown as plain text, in no groups then (FINDFILES-036).
+    pub(crate) is_list_view: bool,
     /// Finds out in the background which results are shown, while that takes long.
     pub(crate) showing: Option<ShowingResults>,
     /// The edits that results do not follow yet, or that a search which runs has to know, and those that were not saved, which closing a document can take
@@ -104,7 +106,8 @@ impl ResultSet {
     pub(crate) fn new(number: usize, places: PlacesToLookIn, edits: EditLog, context: &mut Context<'_, Self>) -> Self {
         let documents = places.documents().clone();
         let first_id = u64::try_from(number.saturating_sub(1)).unwrap_or_default().saturating_mul(ID_COUNT);
-        let grouping = SettingsRegistry::get(context, &GROUP_BY_SETTING);
+        let (grouping, is_list_view) = (SettingsRegistry::get(context, &GROUP_BY_SETTING), SettingsRegistry::get(context, &LIST_VIEW_SETTING));
+        let shown_grouping = if is_list_view { Grouping::None } else { grouping };
         Self {
             number,
             is_open: false,
@@ -113,17 +116,18 @@ impl ResultSet {
             search: None,
             searches: Vec::new(),
             waiting: VecDeque::new(),
-            results: ResultList::new(first_id, edits.next_number()).grouped(grouping),
+            results: ResultList::new(first_id, edits.next_number()).grouped(shown_grouping),
             selection: ListSelection::default(),
             filters: ResultFilters::default(),
             grouping,
+            is_list_view,
             showing: None,
             edits,
             edited: BTreeSet::new(),
             catching_up: None,
             _subscriptions: [
                 context.observe(&documents, |this: &mut Self, _, observer_context| this.follow_documents(observer_context)),
-                context.observe_global::<SettingsRegistry>(Self::follow_grouping),
+                context.observe_global::<SettingsRegistry>(Self::follow_settings),
             ],
         }
     }
@@ -352,7 +356,7 @@ impl ResultSet {
         self.catching_up = None;
         self.showing = None;
         self.filters = ResultFilters::default();
-        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).grouped(self.grouping);
+        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).grouped(self.shown_grouping());
         drop_in_background(mem::replace(&mut self.results, emptied), context);
         self.edits.forget_saved();
         self.edited.clear();

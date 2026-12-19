@@ -196,6 +196,11 @@ impl ResultRows {
         self.files.push(file);
     }
 
+    /// Returns the groups that the rows stand in.
+    pub(crate) const fn grouping(&self) -> Grouping {
+        self.shown.grouping()
+    }
+
     /// Returns the same results in the groups of `grouping`, of which none is shown before [`Self::show_rest`].
     pub(crate) fn with_nothing_shown(&self, grouping: Grouping) -> Self {
         Self { shown: ShownRows::new(grouping), ..self.clone() }

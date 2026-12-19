@@ -1,6 +1,6 @@
 //! The [`ResultsWindow`] type: the window with the results (FINDFILES-030 to FINDFILES-035).
 
-use std::{ops::Range, rc::Rc};
+use std::{mem, ops::Range, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Point, Render,
@@ -9,9 +9,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup, MenuPopupEvent, NavigationService,
-    SelectionChange, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, to_color, to_pixels,
-    tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup, MenuPopupEvent,
+    NavigationService, SelectionChange, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, to_color,
+    to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ use crate::{
     find_commands::{FIND_KEY_CONTEXT, GO_TO_RESULT},
     grouping::Grouping,
     replaced_files::{ReplacedFiles, UnwrittenFile},
-    result_columns::{group_text, result_content, shown_code},
+    result_columns::{group_text, result_content, result_line, shown_code, text_content},
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
     result_set::ResultSet,
@@ -46,6 +46,8 @@ pub(crate) struct ResultsWindow {
     docking: Entity<DockingService>,
     /// The list control.
     list: Entity<ColumnList<ResultRows>>,
+    /// Whether the list shows plain text.
+    is_text: bool,
     /// The row that was selected last when the list was refreshed, to show it once another is.
     current: Option<ResultRowKey>,
     /// The search whose results the list shows.
@@ -94,12 +96,13 @@ impl ResultsWindow {
                 TextFieldEvent::Submitted(_) | TextFieldEvent::Cancelled => {}
             }),
         ];
-        Self {
+        let mut window = Self {
             service: service.clone(),
             set: set.clone(),
             tool_window,
             docking: docking.clone(),
             list,
+            is_text: false,
             current: None,
             operation: None,
             focus_handle,
@@ -108,7 +111,9 @@ impl ResultsWindow {
             list_boxes: [FILTER_RESULTS, GROUP_BY].map(|command| (command, ToolbarButtonBounds::default())),
             open_list: None,
             _subscriptions: subscriptions,
-        }
+        };
+        window.refresh(context);
+        window
     }
 
     /// Returns how the window `window` takes part in the navigation history: with the row selected last (NAVHIST-024).
@@ -136,6 +141,8 @@ impl ResultsWindow {
         let set = self.set.read(context);
         let rows = set.results.rows().clone();
         let current = set.selection.current(&rows);
+        let is_text = set.is_shown_as_text();
+        let has_other_look = mem::replace(&mut self.is_text, is_text) != is_text;
         let is_moved = current != self.current;
         self.current = current;
         let operation = set.search.as_ref().map(|search| search.operation);
@@ -150,7 +157,12 @@ impl ResultsWindow {
             });
             self.filled_text = filter_text;
         }
+        let theme = ActiveTheme::of(context);
         self.list.update(context, |list, list_context| {
+            if has_other_look {
+                let (shown, look) = if is_text { (text_content(), ColumnListLook::Text) } else { (result_content(&theme.metrics), ColumnListLook::Table) };
+                list.set_content(shown, look, list_context);
+            }
             list.set_rows(rows, None, list_context);
             if is_new_search {
                 list.scroll_to_top(list_context);
@@ -294,7 +306,7 @@ impl ResultsWindow {
     pub(crate) fn state(&self, app: &App) -> Value {
         let (list, set) = (self.list.read(app), self.set.read(app));
         let in_view = if self.docking.read(app).is_shown(self.tool_window) { list.rows_on_screen(app) } else { 0..0 };
-        let rows: Vec<Value> = in_view.filter_map(|position| row_state(set, list.rows(), position)).collect();
+        let rows: Vec<Value> = in_view.filter_map(|position| row_state(set, (list.rows(), position), self.is_text)).collect();
         json!({
             "toolbar": self.toolbar_state(app),
             "filter": set.filters.files().name(),
@@ -354,8 +366,8 @@ impl Render for ResultsWindow {
     }
 }
 
-/// Returns the row at `position` of `rows` as state: what the list shows of it, its id, and whether it is selected.
-fn row_state(set: &ResultSet, rows: &ResultRows, position: usize) -> Option<Value> {
+/// Returns the row at `position` of `rows` as state: what the list shows of it, which is one text when it `is_text`, its id, and whether it is selected.
+fn row_state(set: &ResultSet, (rows, position): (&ResultRows, usize), is_text: bool) -> Option<Value> {
     let (key, row) = (rows.key_at(position)?, rows.row(position)?);
     let is_selected = set.selection.contains(key);
     Some(match row.content {
@@ -365,6 +377,13 @@ fn row_state(set: &ResultSet, rows: &ResultRows, position: usize) -> Option<Valu
             "level": row.level,
             "text": group_text(&name, count),
             "count": count,
+            "isSelected": is_selected,
+        }),
+        ResultRowContent::Result { file, result, position: place } if is_text => json!({
+            "kind": "result",
+            "id": key.to_string(),
+            "level": row.level,
+            "text": result_line(&file.path, place.line, &result.text),
             "isSelected": is_selected,
         }),
         ResultRowContent::Result { file, result, position: place } => json!({

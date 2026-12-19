@@ -11,7 +11,7 @@ use crate::{
     file_filter::FileFilter,
     find_choice::FindChoice,
     find_commands::enable_while,
-    grouping::{GROUP_BY_SETTING, Grouping},
+    grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
     result_set::ResultSet,
 };
 
@@ -138,10 +138,8 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     CommandDispatcher::register(app, copy_command, Some(copy))?;
     enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
     register_filter_commands(app, service)?;
-    for command in placeholder_commands() {
-        CommandDispatcher::register(app, command, None)?;
-    }
-    Ok(())
+    // Choosing folders comes later (FINDFILES-076).
+    CommandDispatcher::register(app, Command::new(CHOOSE_FOLDERS, "Choose Search Folders...").not_implemented(), None)
 }
 
 /// Registers the commands that decide which results are shown, and how (FINDFILES-072), and whether they are kept (FINDFILES-073).
@@ -168,6 +166,13 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Find Results").with_parameters(GROUPING_PARAMETERS), Some(group))?;
+    enable_while(app, GROUP_BY, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
+    let list_view: CommandHandler = Rc::new(move |_, handler_app| {
+        let is_on = SettingsRegistry::get(handler_app, &LIST_VIEW_SETTING);
+        SettingsRegistry::set(handler_app, &LIST_VIEW_SETTING, !is_on);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(LIST_VIEW, "List View").with_icon("list-view"), Some(list_view))?;
     let cleared = service.clone();
     let clear: CommandHandler = Rc::new(move |_, handler_app| {
         let results = cleared.read(handler_app).used_last().clone();
@@ -181,9 +186,4 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
     CommandDispatcher::register(app, Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"), Some(keep))?;
     enable_while(app, KEEP_RESULTS, service, FindInFiles::can_toggle_kept);
     Ok(())
-}
-
-/// Returns the commands of the windows that do nothing yet.
-fn placeholder_commands() -> [Command; 2] {
-    [Command::new(CHOOSE_FOLDERS, "Choose Search Folders..."), Command::new(LIST_VIEW, "List View").with_icon("list-view")].map(Command::not_implemented)
 }

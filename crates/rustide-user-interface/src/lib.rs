@@ -210,7 +210,7 @@ pub use caret_blink::CaretBlink;
 pub use check_box::{check_box, outlined_check_box};
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
-pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent};
+pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook};
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,
     StartingCommandHandler, ToolWindowCommandEnablement, agent_refusal,

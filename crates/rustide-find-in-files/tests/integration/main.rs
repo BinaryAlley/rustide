@@ -13,6 +13,7 @@ mod find_shell;
 mod find_window;
 mod hostile_input;
 mod kept_results;
+mod list_view;
 mod look_in;
 mod messages;
 mod miscellaneous_files;

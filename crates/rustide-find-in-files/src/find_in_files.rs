@@ -21,7 +21,7 @@ use crate::{
     find_commands::register_find_commands,
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, StepDirection, StepStart},
-    grouping::GROUP_BY_SETTING,
+    grouping::{GROUP_BY_SETTING, LIST_VIEW_SETTING},
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     replacement::{ReplacementRequest, start_replacing},
@@ -97,6 +97,7 @@ impl FindInFiles {
         let duplicate = |name| CommandError::DuplicateId { id: CommandId::new(name) };
         SearchChoices::register_settings(app).map_err(duplicate)?;
         SettingsRegistry::register(app, &GROUP_BY_SETTING).map_err(duplicate)?;
+        SettingsRegistry::register(app, &LIST_VIEW_SETTING).map_err(duplicate)?;
         SettingsRegistry::register(app, &KEEP_BY_DEFAULT).map_err(duplicate)?;
         let service = app.new(|context| {
             let places = PlacesToLookIn::new(solution, documents);

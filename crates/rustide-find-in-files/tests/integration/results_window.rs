@@ -19,7 +19,7 @@ use crate::{
 pub(crate) const COPY: &str = "find-in-files.copy";
 
 /// The controls of later stages, which are there and do nothing yet.
-const LATER: [&str; 1] = ["find-in-files.list-view"];
+const LATER: [&str; 0] = [];
 
 /// Returns a solution in which `Total` is in two lines of `App/Cart.cs`, twice in the second one, and in one line of `Library/Price.cs`.
 pub(crate) fn three_lines() -> SolutionOnDisk {
@@ -67,7 +67,7 @@ pub(crate) fn toolbar_control(windows: &WindowShell, command: &str) -> Value {
 }
 
 /// Returns how many boxes with the fill of a match are painted in the row with the debug selector `row`.
-fn painted_matches(window: &mut VisualTestContext, row: &'static str) -> usize {
+pub(crate) fn painted_matches(window: &mut VisualTestContext, row: &'static str) -> usize {
     let bounds = bounds_of(window, row);
     let fill = to_color(Theme::dark().colors.search_match_fill);
     let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
@@ -124,7 +124,7 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
         json!(["button", STOP, null, true]),
         json!(["button", REFRESH, null, true]),
         json!(["button", "find-in-files.keep-results", "Keep Results", true]),
-        json!(["button", "find-in-files.list-view", "List View", false]),
+        json!(["button", "find-in-files.list-view", "List View", true]),
         separator,
         json!(["button", MODIFY, "Modify Find", true]),
         json!(["searchBox", "find-in-files.search-results", "Search Find Results", true]),
