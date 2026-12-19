@@ -205,7 +205,9 @@ All of this is decision, 2026-12-19, except where marked.
     a folder called `bin`. One that begins with a drive or `\\` is compared with the whole path.
   - Current document ignores them; all other places follow them. Hidden and system folders stay left out (FINDFILES-012).
   - The list has the last 20 texts that were searched with, the latest first, and then always the three rows of
-    FINDFILES-019. The line that repeats the search names them at its end when they are not the default.
+    FINDFILES-019. The line that repeats the search names them at its end when they are not the default, and an empty box
+    as "All files".
+  - For Current project the searched folder is the project's own, and for the other places of a solution the solution's.
 - **FINDFILES-071** (stage 2) — **Include miscellaneous files** counts for Entire solution only and is disabled for other
   places. Include external items stays not implemented until C++ comes.
 - **FINDFILES-072** (stage 2) — **Filters and grouping** change only what is shown; the last line keeps the numbers of the
@@ -262,7 +264,7 @@ All of this is decision, 2026-12-19, except where marked.
   folders that they were given. The folders used last are in the list of Look in.
 - **FINDFILES-077** (stage 2) — **Messages and focus.** The settings of Quick Find for messages and for filling the search
   text hold here too (QUICKFIND-040). After Find All the list has the focus, also when it is empty, without a selected
-  row; Down selects the first row, which is a folder in the grouped list. An agent's search moves no focus.
+  row; Down selects the first row, which is a folder in the grouped list. Refresh by the user does the same. An agent's search moves no focus.
 - **FINDFILES-078** (stage 2) — **Names.** Choices, arguments and state: `fileTypes`, `includeMiscellaneousFiles`,
   `earlierFileTypes`. `find-in-files.filter-results` takes `filter` (`all-files`, `current-document`, `changed-documents`,
   `open-documents`), `find-in-files.group-by` takes `grouping` (`path`, `path-then-file`, `none`),
