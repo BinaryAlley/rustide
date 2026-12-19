@@ -1,12 +1,13 @@
 //! Unit tests for [`WindowMoveWatch`] (DOCK-055), with windows that are never shown. They are told what Windows tells a window while the user moves it, and
-//! the keys are held only for the thread of the test, so nothing happens to the desktop.
+//! the keys are held only for the thread of the test, so nothing happens to the desktop. Each test runs on a desktop of its own that nobody sees, because the
+//! mouse and the keyboard that somebody uses meanwhile would let go of these keys or press others.
 #![expect(
     unsafe_code,
     reason = "creating a window, telling it something and holding keys for a thread are calls into user32, which Rust can only make as unsafe code"
 )]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ptr,
     rc::Rc,
     thread,
@@ -15,7 +16,8 @@ use std::{
 
 use windows_sys::{
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{GENERIC_ALL, HWND, RECT},
+        System::StationsAndDesktops::{CreateDesktopW, SetThreadDesktop},
         UI::{
             Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON},
             WindowsAndMessaging::{
@@ -35,8 +37,27 @@ const LONGEST: Duration = Duration::from_secs(5);
 /// How long a test listens for something that must not come.
 const A_MOMENT: Duration = Duration::from_millis(300);
 
+thread_local! {
+    /// Whether this thread has left the desktop that the user sees.
+    static HAS_LEFT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Takes this thread to a desktop that is never shown, where no real mouse and keyboard are. It has to come before the thread has a window. The desktop goes
+/// with the last process that uses it.
+fn leave_the_desktop() {
+    if HAS_LEFT.replace(true) {
+        return;
+    }
+    // SAFETY: the name is static, and the other pointers may be null.
+    let desktop = unsafe { CreateDesktopW(w!("rustide-window-move-tests"), ptr::null(), ptr::null(), 0, GENERIC_ALL, ptr::null()) };
+    // SAFETY: the desktop was just created or opened, and its handle is never closed. One that is null makes the call fail.
+    let has_left = unsafe { SetThreadDesktop(desktop) };
+    assert!(has_left != 0, "the thread cannot leave the desktop of the user");
+}
+
 /// Creates a window that is never shown.
 fn create_window() -> HWND {
+    leave_the_desktop();
     let (none, no_data) = (ptr::null_mut(), ptr::null());
     // SAFETY: the class exists in every process, the texts are static, and no pointer is kept.
     unsafe { CreateWindowExW(0, w!("STATIC"), w!("hidden"), WS_POPUP, 0, 0, 100, 100, none, none, none, no_data) }
@@ -69,6 +90,7 @@ fn tell_step(window: HWND, message: u32) {
 
 /// Holds `key` down for this thread, or lets it go. The keys of the desktop stay as they are.
 fn hold(key: VIRTUAL_KEY, is_held: bool) {
+    leave_the_desktop();
     let mut keys = [0_u8; 256];
     // SAFETY: the call writes 256 bytes, which live until it returns.
     let is_read = unsafe { GetKeyboardState(keys.as_mut_ptr()) };
