@@ -96,6 +96,10 @@ project and choosing a configuration comes with those commands.
   The states of what the evaluation, the choice of the SDK and the restore read are taken before each of these begins,
   not only before the project is started. So a `Directory.Packages.props` that is saved while a build runs is never
   joined to the packages of the version before.
+  The same holds for a file that the last record names and the project no longer reads, whether it was deleted or only
+  taken out of the project file, and for an old file that was added by name: the project is built from scratch the next
+  time, since its output may still hold what is gone. Files of packages, of the SDK and of the repository, and files the
+  project generates itself, do not count here.
 - **UPTODATE-013** — **Files changed just before.** File systems keep times only to a certain precision, up to two
   seconds. For a file that was changed less than two seconds before its state was taken, the record also holds a
   checksum of the content, and the check compares that too. Files that the build saved itself (BUILD-020) are often
