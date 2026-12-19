@@ -158,6 +158,15 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   cancels that, the document stays open and changed, and the command goes on with the remaining files (inferred).
 - **FILECMD-037** — Saving runs in the background, so typing never waits for the disk (AGENTS.md rule 24; not an
   observation). The buttons' states follow edits, saves, focus and selection as they change (inferred).
+- **FILECMD-038** — **Saving changes the text of a file and nothing else** (decision, 2026-12-19). It holds for every file
+  that Rustide writes over: documents, replacing in files, solution and settings files.
+  - The file is either the old one or the new one as a whole, also after a power failure. A save that fails leaves the old
+    one as it was, and nothing beside it.
+  - A symbolic link stays one: the file that it leads to is written, also over several links.
+  - Permissions and attributes stay: on Linux and macOS the permission bits, such as the one for running a script; on
+    Windows the access rights and attributes, such as hidden, and the time of creation.
+  - A file that is protected against writing is not written; the reason says so (FILECMD-035).
+  - No other file is touched, whatever its name is.
 
 ### Automation
 
