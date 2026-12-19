@@ -138,7 +138,8 @@ impl FindBox {
         TooltipMemory::attach(button, "quick-find-replace-switch", move |_| tooltip.into(), false, window, context)
     }
 
-    /// Returns the last row: the options, with Preserve case in the form with Replace, then where to search.
+    /// Returns the last row: the options, with Preserve case in the form with Replace, then the button "(a)+" while expressions are on,
+    /// and where to search.
     fn render_option_row(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
         let mut options = div().flex_none().flex().gap(to_pixels(metrics.find_box_gap));
@@ -153,6 +154,7 @@ impl FindBox {
             let look_of_preserve_case = (BoxChoice::PRESERVE_CASE, "preserve-case", "Preserve case");
             options = options.child(render_option(look_of_preserve_case, shown.new_text.should_preserve_case, switch, (theme, window, context)));
         }
+        options = options.children(self.render_expressions_button(theme, window, context));
         div()
             .flex_none()
             .flex()
@@ -331,12 +333,12 @@ fn render_option(
 }
 
 /// Returns a part known as `name` that is `width` wide and as high as its row, with what it shows in its middle.
-fn centered(name: impl Into<SharedString>, width: LogicalPixels) -> Stateful<Div> {
+pub(crate) fn centered(name: impl Into<SharedString>, width: LogicalPixels) -> Stateful<Div> {
     div().id(name.into()).flex_none().w(to_pixels(width)).h_full().flex().items_center().justify_center().overflow_hidden()
 }
 
 /// Returns an element that records in `bounds` where the one is that it is in, with the borders at its sides.
-fn recorder(bounds: &ToolbarButtonBounds) -> impl IntoElement + use<> {
+pub(crate) fn recorder(bounds: &ToolbarButtonBounds) -> impl IntoElement + use<> {
     let recorded = Rc::clone(bounds);
     // A child is placed inside the border.
     let outside = px(-1.0);

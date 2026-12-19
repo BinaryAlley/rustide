@@ -38,7 +38,7 @@ const REPLACING_BUTTONS: &[(CommandId, &str)] = &[(REPLACE_NEXT, "Replace Next")
 pub(crate) const CHOOSE_FOLDERS_LABEL: &str = "...";
 
 /// What tests find the rows of an open list by.
-pub(crate) const LIST_ROW_NAME: &str = "find-window-list-row";
+const LIST_ROW_NAME: &str = "find-window-list-row";
 
 /// The most characters of a text that are measured to shorten it for a list.
 const MOST_MEASURED: usize = 500;
@@ -218,6 +218,7 @@ impl FindWindow {
             self.pattern_message = TextPattern::new(&query).err().filter(|_| !query.text.is_empty());
             self.query = Some(query);
         }
+        self.withdraw_expressions(context);
         self.message = self.pattern_message.clone().or_else(|| new_text.and_then(|shown| shown.check().err())).or_else(|| file_types.check().err());
         context.notify();
     }

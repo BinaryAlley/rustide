@@ -6,6 +6,7 @@ mod box_place;
 mod document_replacement;
 mod document_search;
 mod find_box;
+mod find_box_expressions;
 mod find_box_lists;
 mod find_box_parts;
 mod find_commands;

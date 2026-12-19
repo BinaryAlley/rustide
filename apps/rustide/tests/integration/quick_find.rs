@@ -1,7 +1,7 @@
 //! Integration tests for Quick Find in the [`rustide::Workbench`], beside the features that it works with: Find in Files, with which it shares the text, the
 //! options and the results, and Solution Explorer, whose window may have the focus (QUICKFIND-005, QUICKFIND-006, QUICKFIND-011, QUICKFIND-017).
 
-use gpui::px;
+use gpui::{Modifiers, VisualTestContext, px};
 use serde_json::{Value, json};
 
 use crate::edit_shell::{EditShell, Place};
@@ -216,4 +216,38 @@ fn replace_in_files_when_run_from_the_box_should_open_the_page_for_replacing() {
     // Assert
     let window = shell.state("find-in-files.window");
     assert_eq!([&window["page"], &window["text"], &window["newText"]], [&json!("replace"), &json!("t.o"), &json!("2")], "{window}");
+}
+
+/// Covers QUICKFIND-015 and FINDFILES-075: both features list the same expressions with the same explanations, for the search text and for the new text.
+#[test]
+fn expressions_when_both_features_list_them_should_be_the_same() {
+    // Arrange
+    let mut shell = EditShell::new().expect("the workbench opens");
+    shell.open("Shop.txt", SHOP).expect("the file opens");
+    shell.run("edit.quick-replace", &[]);
+    shell.run("quick-find.set-choice", &[("choice", "useRegularExpressions"), ("value", "true")]);
+    let mut of_the_box = Vec::new();
+
+    // Act
+    for text_box in ["quick-find-text", "quick-find-new-text"] {
+        assert!(shell.click(text_box) && shell.click("quick-find-expressions-button"), "the box has no button for expressions");
+        of_the_box.push(shown(&shell)["expressions"].clone());
+        shell.press("escape");
+    }
+    shell.run("edit.replace-in-files", &[]);
+    let opened = shell.context.windows().into_iter().next_back().expect("the window opens");
+    let mut find_window = VisualTestContext::from_window(opened, &shell.context);
+    let of_the_window = ["find-window-text-expressions-button", "find-window-new-text-expressions-button"].map(|button| {
+        let bounds = find_window.debug_bounds(button).expect("the window has the button");
+        find_window.simulate_click(bounds.center(), Modifiers::none());
+        find_window.run_until_parked();
+        let listed = shell.state("find-in-files.window")["expressions"].clone();
+        find_window.simulate_keystrokes("escape");
+        find_window.run_until_parked();
+        listed
+    });
+
+    // Assert
+    assert_eq!(of_the_box, of_the_window);
+    assert!(of_the_box.iter().all(|rows| rows.as_array().is_some_and(|rows| rows.len() >= 6)), "{of_the_box:?}");
 }

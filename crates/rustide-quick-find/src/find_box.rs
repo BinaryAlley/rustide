@@ -6,8 +6,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, NewText, RowHighlight, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds,
-    dialog_text_field_style,
+    ActiveTheme, CommandDispatcher, ExpressionList, ExpressionTarget, MenuPopup, MenuPopupEvent, NewText, RowHighlight, SharedSearch, TextField,
+    TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style,
 };
 
 use crate::{
@@ -40,12 +40,16 @@ pub(crate) struct FindBox {
     pub(crate) highlight: RowHighlight,
     /// The menu of Find Next while it is open, and the subscription to its events.
     pub(crate) menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The list of expressions while it is open, and the subscription to its events.
+    pub(crate) expressions: Option<(Entity<ExpressionList>, Subscription)>,
     /// The drag of the grip that is under way.
     pub(crate) drag: Option<GripDrag>,
     /// Where the box was drawn last.
     pub(crate) bounds: ToolbarButtonBounds,
     /// Where the arrow of the menu of Find Next was drawn last.
     pub(crate) menu_button_bounds: ToolbarButtonBounds,
+    /// Where the button "(a)+" was drawn last.
+    pub(crate) expressions_button_bounds: ToolbarButtonBounds,
     /// The subscriptions to the search and the fields.
     _subscriptions: Vec<Subscription>,
 }
@@ -155,9 +159,11 @@ impl FindBox {
             open_list: None,
             highlight: RowHighlight::default(),
             menu: None,
+            expressions: None,
             drag: None,
             bounds: ToolbarButtonBounds::default(),
             menu_button_bounds: ToolbarButtonBounds::default(),
+            expressions_button_bounds: ToolbarButtonBounds::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -174,8 +180,13 @@ impl FindBox {
     }
 
     /// Returns what the state calls the list or the menu that is open (QUICKFIND-056).
-    pub(crate) fn open_list_name(&self) -> Option<&'static str> {
-        if self.menu.is_some() { Some("find-next") } else { self.open_list.map(BoxList::name) }
+    pub(crate) fn open_list_name(&self, app: &App) -> Option<&'static str> {
+        match self.listed_expressions(app) {
+            Some(ExpressionTarget::Text) => Some("text-expressions"),
+            Some(ExpressionTarget::NewText) => Some("new-text-expressions"),
+            None if self.menu.is_some() => Some("find-next"),
+            None => self.open_list.map(BoxList::name),
+        }
     }
 
     /// Opens `list`, or closes it when it is open.
@@ -248,10 +259,10 @@ impl FindBox {
     }
 
     /// Handles a key before the field gets it (QUICKFIND-004, QUICKFIND-008, QUICKFIND-011). The field would give the focus away after Enter and Esc. An open
-    /// menu has the focus itself and handles its keys. The keys that replace do nothing without the row for the new text, not even in the menu bar
-    /// (QUICKFIND-023).
+    /// menu or list of expressions has the focus itself and handles its keys. The keys that replace do nothing without the row for the new text, not even in
+    /// the menu bar (QUICKFIND-023).
     pub(crate) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.menu.is_some() {
+        if self.menu.is_some() || self.expressions.is_some() {
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -391,6 +402,7 @@ impl FindBox {
             self.text.follow(&query.text, context);
             self.new_text.follow(&look.new_text.text, context);
         }
+        self.withdraw_expressions(context);
         context.notify();
     }
 

@@ -15,8 +15,8 @@ use rustide_editor::TextMarks;
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, NewText, SettingsRegistry, SharedSearch, TextMarkKind, TextSurfaceFocus, TextSurfaceHandle,
-    drop_in_background,
+    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, ExpressionTarget, NewText, SettingsRegistry, SharedSearch, TextMarkKind, TextSurfaceFocus,
+    TextSurfaceHandle, drop_in_background,
 };
 
 use crate::{
@@ -127,7 +127,12 @@ impl DocumentSearch {
 
     /// Returns what the state calls the open list of the box, or `None` when none is open.
     pub(crate) fn open_list_name(&self, app: &App) -> Option<&'static str> {
-        self.open.as_ref()?.view.read(app).open_list_name()
+        self.open.as_ref()?.view.read(app).open_list_name(app)
+    }
+
+    /// Returns what the open list of the box offers, if it is one of expressions (FINDFILES-075).
+    pub(crate) fn listed_expressions(&self, app: &App) -> Option<ExpressionTarget> {
+        self.open.as_ref()?.view.read(app).listed_expressions(app)
     }
 
     /// Returns how the last step went, or `None` when there was none.

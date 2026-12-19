@@ -7,6 +7,7 @@ mod box_width;
 mod buttons;
 mod changed_text;
 mod closing;
+mod expressions;
 mod find_all;
 mod find_box;
 mod finding;

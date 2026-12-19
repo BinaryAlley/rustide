@@ -494,6 +494,8 @@ pub struct ThemeMetrics {
     pub find_box_menu_button_width: LogicalPixels,
     /// The sides of the button of an option, and the height of where to search.
     pub find_box_option_size: LogicalPixels,
+    /// The width of the button "(a)+" behind the options.
+    pub find_box_expressions_width: LogicalPixels,
     /// The space between where to search and the right edge inside the box.
     pub find_box_place_right: LogicalPixels,
     /// The space before the letters of where to search and of the rows in its list.

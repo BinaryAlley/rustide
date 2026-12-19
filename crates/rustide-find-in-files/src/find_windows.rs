@@ -46,7 +46,7 @@ pub fn register_find_windows(service: &Entity<FindInFiles>, docking: &Entity<Doc
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, the file types, which list is open (text, newText, lookIn, fileTypes, appendWindow or null), what is wrong with the texts or null, the id of the control that has the focus or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled; and the title of the window that results are added to. The id of a button is its command, and a check box says whether it is checked.",
+        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, the file types, which list is open (text, textExpressions, newText, newTextExpressions, lookIn, fileTypes, appendWindow or null), the rows of an open list of expressions, each with its text and an explanation, or null, what is wrong with the texts or null, the id of the control that has the focus or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled; and the title of the window that results are added to. The id of a button is its command, and a check box says whether it is checked.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

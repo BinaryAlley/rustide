@@ -460,6 +460,7 @@ const fn dark_metrics() -> ThemeMetrics {
         find_box_button_gap: LogicalPixels::new(2.0),
         find_box_menu_button_width: LogicalPixels::new(14.0),
         find_box_option_size: LogicalPixels::new(20.0),
+        find_box_expressions_width: LogicalPixels::new(26.0),
         find_box_place_right: LogicalPixels::new(24.0),
         find_box_place_inset: LogicalPixels::new(4.0),
         find_box_grip_size: LogicalPixels::new(7.0),
