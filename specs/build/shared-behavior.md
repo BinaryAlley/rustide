@@ -210,7 +210,8 @@ All of this is a decision of 2026-12-18.
 - **BUILDBASE-056** (stage 1) — **Messages** in the Error List are those that MSBuild reports with high importance and a
   code. Everything else is output text only.
 - **BUILDBASE-057** (stage 1) — When the building process ends unexpectedly, projects that were being built count as
-  failed, and those that had not started as skipped.
+  failed, and those that had not started as skipped. The message that says so is an error of the build and counts as one
+  (decision, 2026-12-19).
 - **BUILDBASE-058** (stage 1) — A project that others need but that is not in the solution is built with them, and counts
   like any other. A project is up to date when nothing of it ran that writes a file; targets that only print or check do
   not change that.

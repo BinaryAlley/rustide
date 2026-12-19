@@ -155,7 +155,9 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   entries that arrived stay (inferred). A build that Rustide stopped because a project failed is not a cancelled one
   (OUTCOLOR-041).
 - **BUILD-043** (stage 1) — **Closing the solution or Rustide** during a build cancels it without a question. The window
-  closes at once; BUILD-041's limit applies in the background (decision, open question 5).
+  closes at once; BUILD-041's limit applies in the background (decision, open question 5). When Rustide exits, its process
+  waits for that without a window and then ends what is left; a build never runs on after Rustide (BUILDBASE-026;
+  decision, 2026-12-19).
 
 ### What the output says
 
@@ -257,7 +259,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   state (running, cancelling, succeeded, failed, cancelled), start time and duration, numbers of projects in total,
   succeeded, failed, up to date and skipped, numbers of errors and warnings, and the project started last. It also holds
   number, kind, state and duration of the last 20 builds (AGENTS.md rule 61). OUTCOLOR-091 adds whether a build was
-  stopped after a failure.
+  stopped after a failure. A build that could not begin (BUILD-021) has the state `notStarted` and a `reason`, and is in
+  the list of the last 20 too (decision, 2026-12-19).
 - **BUILD-071** (stage 1) — **State `build.projects`**, a long state (LONGSTATE-001): the projects of the running or
   last build in the order of their numbers, each with number, name, path, configuration, platform, result and duration.
 - **BUILD-072** (stage 2) — `build.build-project`, `build.rebuild-project` and `build.clean-project` take one or more
