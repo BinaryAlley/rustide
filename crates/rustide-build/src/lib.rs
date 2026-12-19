@@ -20,6 +20,7 @@ mod build_run;
 mod build_service;
 mod build_state;
 mod build_status_bar;
+mod build_taskbar;
 mod build_windows;
 mod ended_build;
 mod maximum_parallel_projects;

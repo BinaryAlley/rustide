@@ -8,4 +8,5 @@ mod configuration_folder;
 mod folder_watch;
 mod hidden_folder;
 mod process_tree;
+mod taskbar_progress;
 mod watched_folders;

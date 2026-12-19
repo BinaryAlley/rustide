@@ -11,10 +11,11 @@ use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
     DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
     NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
-    ToolbarItem, UNDO_LIST, UndoDirection, dot_grip, focus_holder::FocusHolder, icon, key_bindings::run_shortcut, menu_group::menus_with_groups,
-    modal_dialog::modal_blocker, new_project_commands::NewProjectList, question_dialog::QuestionDialog, save_service::SaveService, shell_commands::EXIT,
-    status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups,
-    toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup, undo_service::UndoService,
+    ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip, focus_holder::FocusHolder, icon, key_bindings::run_shortcut,
+    menu_group::menus_with_groups, modal_dialog::modal_blocker, new_project_commands::NewProjectList, question_dialog::QuestionDialog,
+    save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color,
+    tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup,
+    undo_service::UndoService,
 };
 
 /// The window title when no solution is open.
@@ -122,6 +123,7 @@ impl MainWindow {
         }
         window.set_window_title(PRODUCT_NAME);
         ModalDialog::set_main_window(context, window.window_handle());
+        WindowActivation::report(window, context);
         Self {
             menu_strip,
             dock_area,

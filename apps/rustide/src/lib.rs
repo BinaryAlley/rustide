@@ -3,6 +3,7 @@
 
 mod agent_access;
 mod announced_options;
+mod taskbar_connection;
 mod workbench;
 
 pub use workbench::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop, start_desktop_or_exit};

@@ -8,6 +8,8 @@ use gpui::{
 };
 use rustide_platform::NativeWindow;
 
+use crate::WindowActivation;
+
 /// Above everything that a window draws, its menus and lists included.
 const BLOCKER_PRIORITY: usize = usize::MAX;
 
@@ -341,7 +343,7 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
                 close_app.spawn(async move |later_app| later_app.update(|task_app| give_up_later(task_app))).detach();
                 false
             });
-            dialog_app.new(|context| build(window, context))
+            dialog_app.new(|context| build_reporting(build, window, context))
         });
         app.spawn(async move |task_app| {
             let opened = opening.await;
@@ -377,6 +379,12 @@ fn finish_without_window(number: u64, over: AnyWindowHandle, give_up: &DialogGiv
     if OpenDialogs::finish_opening(number, None, over, app) {
         give_up(app);
     }
+}
+
+/// Creates the view of a dialog with `build`, and reports from then on when its `window` becomes active.
+fn build_reporting<V: Render>(build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V, window: &mut Window, context: &mut Context<'_, V>) -> V {
+    WindowActivation::report(window, context);
+    build(window, context)
 }
 
 /// Closes `window`, or does it later when it is handling the click or key that led here.

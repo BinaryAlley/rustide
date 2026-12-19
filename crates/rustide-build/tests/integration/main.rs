@@ -13,3 +13,4 @@ mod output_lines;
 mod real_host;
 mod stand_in_windows;
 mod status_bar;
+mod taskbar_button;

@@ -11,6 +11,10 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::{GetWindowInfo, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WINDOWINFO},
 };
 
+#[cfg(windows)]
+use crate::taskbar_list::show_progress;
+use crate::{TaskbarButtonWatch, TaskbarProgress};
+
 /// A window as the operating system knows it, for what the user interface toolkit has no function for.
 ///
 /// It is only the window's number: it keeps the window neither open nor alive, and every function fails once the window is gone.
@@ -59,6 +63,52 @@ impl NativeWindow {
     #[cfg(not(windows))]
     pub const fn center_content_over(self, _over: Self, _width: i32, _height: i32) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Shows `progress` on the window's button in the taskbar, or nothing. The system forgets it when it makes the button anew
+    /// ([`Self::on_taskbar_button_created`]).
+    ///
+    /// Another program draws the taskbar, so this can take as long as that program does, and belongs on another thread than that of the user interface.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when there is no taskbar or it refuses.
+    #[cfg(windows)]
+    pub fn show_taskbar_progress(self, progress: Option<TaskbarProgress>) -> io::Result<()> {
+        show_progress(self.pointer(), progress)
+    }
+
+    /// Shows nothing: Rustide has no progress on the taskbar of this system yet.
+    ///
+    /// # Errors
+    ///
+    /// Always returns an error of the kind [`io::ErrorKind::Unsupported`].
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "the function has the same form on every system, and only Windows has something to call")]
+    pub fn show_taskbar_progress(self, _progress: Option<TaskbarProgress>) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Calls `callback` each time the system has made the window's button in the taskbar, until what this returns is dropped. It is called in the middle of
+    /// handling a message, so it must not use what may be borrowed then.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the window is gone or belongs to another thread.
+    #[cfg(windows)]
+    pub fn on_taskbar_button_created(self, callback: impl Fn() + 'static) -> io::Result<TaskbarButtonWatch> {
+        TaskbarButtonWatch::start(self.pointer(), callback)
+    }
+
+    /// Hears nothing: this system does not say when a window has a button.
+    ///
+    /// # Errors
+    ///
+    /// Always returns an error of the kind [`io::ErrorKind::Unsupported`].
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "the function has the same form on every system, and only Windows has something to call")]
+    pub fn on_taskbar_button_created(self, _callback: impl Fn() + 'static) -> io::Result<TaskbarButtonWatch> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     /// Returns where the whole window and its content are on the screen.

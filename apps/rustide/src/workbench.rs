@@ -22,7 +22,7 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
-use crate::{agent_access::follow_mcp_switch, announced_options::announce_options};
+use crate::{agent_access::follow_mcp_switch, announced_options::announce_options, taskbar_connection::connect_taskbar_button};
 
 /// The environment variable that names the assets folder, overriding the one next to the executable.
 const ASSETS_VARIABLE: &str = "RUSTIDE_ASSETS_PATH";
@@ -161,6 +161,7 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
                     }
                 });
                 exit_with_it.detach();
+                connect_taskbar_button(main_window.into(), opened_app);
             }
             Err(error) => {
                 tracing::error!(%error, "the main window could not be opened");

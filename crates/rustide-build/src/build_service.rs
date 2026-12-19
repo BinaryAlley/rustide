@@ -9,8 +9,8 @@ use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
     CommandDispatcher, CommandEnablement, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService, RegistrationError,
-    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background,
-    register_exit_work, register_status_bar_group, save_changed_documents,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation,
+    drop_in_background, register_exit_work, register_status_bar_group, save_changed_documents,
 };
 use rustide_workspace::OutputText;
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ use crate::{
     build_run::{BuildRun, EndOnDrop},
     build_state::BuildState,
     build_status_bar::{status_command, status_items, status_text},
+    build_taskbar::taskbar_progress,
     build_windows::{SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START, show_error_list, show_output_window},
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
 };
@@ -38,6 +39,9 @@ const REQUEST_ID: RequestId = RequestId::new(1);
 /// How many batches of output can be on their way before the process that builds waits: 16. One has up to 1,000 lines, so a thread that gets no time for a
 /// moment does not slow the build down, and what is on its way stays small.
 const MAXIMUM_PENDING_BATCH_COUNT: NonZeroU32 = NonZeroU32::MIN.saturating_add(15);
+
+/// The identifier of a build on the taskbar button, which shows one at a time.
+const TASKBAR_ID: &str = "build";
 
 /// How long changes of the running build are collected before they are shown: about a frame (BUILDBASE-030).
 const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
@@ -137,6 +141,7 @@ impl BuildService {
         let reporter = Arc::new(Mutex::new(reporter));
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            WindowActivation::observe(context, Self::take_failure_off_taskbar),
             // No build runs on after Rustide (BUILD-043), whatever `finish_builds` has reached by now. gpui waits only a moment here, so the processes are
             // ended by force.
             context.on_app_quit(|this, _| {
@@ -361,13 +366,17 @@ impl BuildService {
         })
     }
 
-    /// Says in the status bar how the current build goes, and once how it ended, when the Error List comes forward too if it failed (BUILD-051, BUILD-053).
+    /// Says in the status bar and on the taskbar button how the current build goes, and once how it ended, when the Error List comes forward too if it failed
+    /// (BUILD-051, BUILD-053, BUILD-055).
     ///
     /// A text that was said already is said again only when that `is_due`, at least once a second. So a message of another feature can be read for a moment,
     /// and gives way then.
     fn show_status(&mut self, is_due: bool, context: &mut Context<'_, Self>) {
         let Some(build) = self.current.as_mut().filter(|build| !build.is_end_shown && !build.record.is_abandoned()) else { return };
+        // The status bar and the button show the same moment, so that a build which ends right now is not taken for a running one by one of them.
         let shown = build.record.shown_build();
+        let is_seen = WindowActivation::is_any_active(context) || context.windows().is_empty();
+        TaskbarButton::show(context, TASKBAR_ID, taskbar_progress(&shown, is_seen));
         if let Some(text) = status_text(&shown) {
             let is_replaced = is_due && StatusMessage::text(context).as_ref() != text;
             if is_replaced || build.shown_text.as_ref() != Some(&text) {
@@ -384,11 +393,22 @@ impl BuildService {
         }
     }
 
-    /// Cancels the running build when its solution was closed, and shows nothing of it any more (BUILD-043).
+    /// Shows nothing on the taskbar button any more of a build that has failed, because the user works in Rustide again (BUILD-055).
+    fn take_failure_off_taskbar(&mut self, context: &mut Context<'_, Self>) {
+        if self.shown_running().is_none() {
+            TaskbarButton::show(context, TASKBAR_ID, None);
+        }
+    }
+
+    /// Cancels the running build when its solution was closed, and shows nothing of it any more (BUILD-043). One that has ended leaves the taskbar button.
     fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
         let Some(record) = self.current.as_ref().map(|build| Arc::clone(&build.record)) else { return };
         let open_path = self.solution.read(context).session().map(|session| session.solution().path());
-        if !record.state().is_running() || record.is_abandoned() || open_path == Some(record.solution_path()) {
+        if record.is_abandoned() || open_path == Some(record.solution_path()) {
+            return;
+        }
+        TaskbarButton::show(context, TASKBAR_ID, None);
+        if !record.state().is_running() {
             return;
         }
         record.abandon();

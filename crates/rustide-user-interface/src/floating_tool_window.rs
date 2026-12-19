@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::{
-    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, ToolWindowId,
+    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, ToolWindowId, WindowActivation,
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
@@ -79,6 +79,7 @@ impl FloatingToolWindow {
                 }
             }),
         ];
+        WindowActivation::report(window, context);
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
         let opens_in_front = docking.read(context).takes_focus_when_opened(group);

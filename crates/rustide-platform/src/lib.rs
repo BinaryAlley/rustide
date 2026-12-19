@@ -21,6 +21,10 @@ mod path_set;
 mod path_spelling;
 mod process_tree;
 mod system_watcher;
+mod taskbar_button_watch;
+#[cfg(windows)]
+mod taskbar_list;
+mod taskbar_progress;
 mod waiting_changes;
 
 pub use background_process::hide_console_window;
@@ -42,3 +46,5 @@ pub use path_from_bytes::path_from_bytes;
 pub use path_set::PathSet;
 pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk};
 pub use process_tree::{ProcessStreams, ProcessTree};
+pub use taskbar_button_watch::TaskbarButtonWatch;
+pub use taskbar_progress::TaskbarProgress;

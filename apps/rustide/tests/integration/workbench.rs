@@ -114,6 +114,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "shell.question",
             "shell.redo-steps",
             "shell.status-bar",
+            "shell.taskbar-button",
             "shell.toolbar",
             "shell.undo-steps",
             "solution-explorer.file-operations",

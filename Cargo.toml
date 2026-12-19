@@ -82,6 +82,7 @@ tracing = "0.1"
 tree-sitter = "0.27"
 tree-sitter-c-sharp = "0.25"
 tree-sitter-language = "0.1"
+windows = "0.62"
 windows-sys = "0.61"
 
 # Every crate sets `[lints] workspace = true`. `docs/technical/templates/RustConventions.md` lists what these lints enforce.

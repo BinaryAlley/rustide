@@ -154,6 +154,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **What runs**, in the status bar: something that goes on right now, such as a build, with its progress and what stops
   it. It has a place of its own between the message and the items at the right end (`StatusBarSide::Running`), where it
   is held while it runs.
+- **Taskbar button**: the main window's button in the taskbar of the operating system (`TaskbarButton`), which can show the
+  same progress as the status bar: a **share**, or a moving **band** while nobody knows how much there is to do.
 - **Key context**: the name of a view whose shortcuts work only while it holds the focus, such as `Editor`.
 - **Navigation history**: the list of places the user has worked at in the main window, which Navigate Backward and
   Navigate Forward walk through (`NavigationHistory`, kept by `NavigationService`); it has no size limit.
