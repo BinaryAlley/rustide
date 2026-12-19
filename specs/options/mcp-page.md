@@ -51,7 +51,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-012** (stage 1) — **Switching it on** accepts agents as soon as the user chooses OK, without a restart.
   All dangerous actions are off at that moment (operator). **Switching it off** closes all connections and the port and
   removes what was published, in every running Rustide (ADR 0004, point 7). A command an agent has started by then goes
-  on to its end, as MCPOPTIONS-041 says; its answer is no longer delivered (decision).
+  on to its end, as MCPOPTIONS-041 says; its answer is no longer delivered (decision). Each time MCP is switched on, a new
+  token is made, so that nobody comes back in with an old one. A Rustide that stops accepting agents removes only what it
+  published itself, never what another running Rustide did (decision, 2026-12-19).
 - **MCPOPTIONS-015** (stage 1) — **Off means all off.** Unticking the main switch also unticks every permission of the
   page Dangerous Actions, and OK writes them all as off, so that each time MCP is switched on it starts without any
   dangerous action (operator for the state after switching on; decision that this holds every time). While the main
@@ -61,7 +63,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   it at the right end of the status bar, left of the notifications bell (decision for the place), also when no agent is
   connected. It cannot be hidden and no other item pushes it out. While MCP is off it is not there. It appears and goes
   the moment MCP really starts or stops accepting agents, not with the check box: if the port cannot be opened, it does
-  not show, and the message bar and the page say why (AGENTS.md rule 30).
+  not show, and the message bar and the page say why (AGENTS.md rule 30): "MCP is switched on, but no AI agent can
+  connect, because Rustide could not open a port for it:" and the reason the operating system gives.
 - **MCPOPTIONS-017** (stage 1) — **What it shows** (decision): the glyph alone while all dangerous actions are off, and
   with a dot in the warning color while at least one is on (THEMEDARK-247). Its tooltip has a line for each of these:
   "MCP is on: AI agents can work in Rustide.", the line of MCPOPTIONS-013, and "Dangerous actions are off." or
@@ -152,7 +155,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-034** (stage 1) — **What counts as seen:** when the user chooses OK after the page was shown, the values
   of all permissions that can be switched on are written, those that are off included. From then on they are no longer
   new. A permission whose name is missing from the settings file is new; those of MCPOPTIONS-025 are not written, so
-  that they are new when they can be used (decision).
+  that they are new when they can be used (decision). The page counts as shown also while MCP is off and its boxes are
+  disabled, since their texts can be read (decision, 2026-12-19).
 - **MCPOPTIONS-035** (stage 1) — **Notes below the groups** (decision):
   - "Switching something off stops new actions at once. What an agent has already started goes on until it ends or you
     stop it."
@@ -186,12 +190,16 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   settings file is consulted, in the background, and if it holds the permission as off, the command is refused even if
   this Rustide still has it as on. Switching one on reaches another Rustide when it is started again. A change made in
   this Rustide counts at once, also while it is still being written (decision; it adds to ADR 0004, whose other settings
-  reach other instances only after a restart).
+  reach other instances only after a restart). So when MCP is switched off and on again in the file while this Rustide
+  runs, it stays off here until the user switches it on in this Rustide or starts it again (decision, 2026-12-19).
 - **MCPOPTIONS-045** (stage 1) — **Until the settings have been read** after the start, MCP and all permissions
   are off. The two pages show "Loading..." instead of their boxes for that moment (decision).
 - **MCPOPTIONS-046** (stage 1) — **A settings file that cannot be read or understood** leaves MCP and all permissions off
   (ADR 0004: the defaults hold). So does any value that is not exactly true: the text "true", 1 or null count as off (ADR
-  0004 for values of the wrong type).
+  0004 for values of the wrong type). A file that was deleted while Rustide runs counts as one without any value. When the
+  file cannot be read while Rustide runs, which can happen for a moment while another program writes it, Rustide tries
+  again for up to one second. Until it succeeds no dangerous command starts for an agent; if it does not, MCP is off
+  (decision, 2026-12-19).
 
 ### Not for agents
 
@@ -222,7 +230,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   the user has opened can be read like any other.
 - **MCPOPTIONS-055** (stage 1) — **This holds wherever an agent comes in:** with a window or without, through the
   command-line program or directly. The check is in the Rustide that carries the command out, at the one place that
-  answers agents (ADR 0006, point 5), not in a program the agent starts itself (decision).
+  answers agents (ADR 0006, point 5), not in a program the agent starts itself (decision). What is in force can only come
+  from the user's settings: no feature can run something for an agent with permissions of its own choice. A command that
+  runs inside another one, or is left for later by one, is checked like one the agent runs itself (decision, 2026-12-19).
 - **MCPOPTIONS-059** (stage 1) — **The folders an agent may use belong to its connection** (AGENTS.md rule 63; decision,
   2026-12-19). Whoever speaks for the agent says once, when it connects, which folders were given on the command line;
   Rustide adds the folder of the open solution, whichever is open at that moment. Nothing an agent sends later changes

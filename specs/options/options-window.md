@@ -394,10 +394,13 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   is not registered is refused, with the setting's name (decision, 2026-12-19).
 - **OPTIONS-072** (stage 1) — **Order.** Entries stand in the order of their places. A section that names no place, such
   as one of an extension, is sorted in by name after Debugging, and a language after All Languages (capture). It is
-  compared with the names of all sections there, also those with a place (decision, 2026-12-19).
+  compared with the names of all sections there, also those with a place: it stands before the first of them whose name
+  comes later in the alphabet, and last if there is none (decision, 2026-12-19).
 - **OPTIONS-076** (stage 1) — **Ids** are the English names from the top to the entry, in small letters, joined by a dot,
   with a hyphen for each space: `mcp.dangerous-actions`, `text-editor.c-sharp.tabs`. They stay when a name changes
-  (decision, 2026-12-19).
+  (decision, 2026-12-19). `#` becomes `-sharp` and `+` becomes `-plus`; everything else that is no letter or digit
+  becomes one hyphen, however many there are in a row, and none stands at the start or the end: `f-sharp`,
+  `c-c-plus-plus`, `net`. Two entries never have the same id.
 - **OPTIONS-073** (stage 1) — **Removing a feature** removes its settings from the window. An entry that OPTIONS-030
   announces stays and is red again.
 - **OPTIONS-074** (stage 2) — Choices that take time to find, such as the installed fonts, may arrive later: the control
