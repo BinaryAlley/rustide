@@ -93,7 +93,9 @@ documents' names in them are the operator's and are not repeated here.
   EDITOR-081 does for the active document (capture for the button; the action follows from the glyph, inferred).
   Whether an inactive tab shows its close button while the pointer is over it is open (question 3).
 - **DOCWELL-011** — The active tab always shows its pin button. Clicking it pins the document; clicking it on a pinned
-  tab unpins it. Where pinned tabs go is DOCWELL-026 (operator). How a pinned tab looks is open (question 4).
+  tab unpins it. Where pinned tabs go is DOCWELL-026 (operator). The pin shows the state, as that of a tool window does
+  (DOCK-002): **lying on its side while the document is not pinned, upright while it is** (operator, 2026-12-19; the
+  first as captured). What else is different in a pinned tab is open (question 4).
 - **DOCWELL-012** — Clicking a tab makes its document the active one: its tab takes the active look (DOCWELL-005) and
   its view fills the well (inferred).
 - **DOCWELL-013** — **Tab colors.** A tab can have a tab color, used for the active fill, the inactive stripe, the

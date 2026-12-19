@@ -28,7 +28,8 @@ questions.
 - **DOCK-001** — A docked tool window has a one-pixel border in a subtle gray around its pane.
 - **DOCK-002** — Its title bar shows, from left to right: the window's title, a band of small dots filling the free
   space (a grip pattern), and three buttons: the window position menu (a small downward-pointing filled triangle), a
-  pin that switches auto-hide (a vertical pushpin), and close (a cross).
+  pin that switches auto-hide, and close (a cross). The pin shows the state (operator, 2026-12-19): **upright while the
+  window is docked**, and **lying on its side while it is auto-hidden** and only slid into view (DOCK-034).
 - **DOCK-003** — The active tool window's title bar has a two-pixel accent-colored line along its top edge. Only the
   active tool window has it (DOCK-018).
 - **DOCK-004** — Shift+Esc closes the active tool window, and Alt+- (Alt and minus) opens its window position menu
@@ -169,8 +170,12 @@ questions.
     default** (operator, 2026-12-18), which agents may change.
   - On, moving the pointer onto the tab does the same as a click (public documentation), the focus included (decision).
 - **DOCK-034** — While an auto-hidden window is slid into view, its pin docks it again, so that it stays visible
-  (public documentation: the slid-out window can be pinned to stay fully visible). Its title bar then shows the
-  upright pin of DOCK-002 (inferred).
+  (public documentation: the slid-out window can be pinned to stay fully visible). Until then its title bar shows the
+  pin lying on its side (DOCK-002), and afterwards the upright one.
+- **DOCK-043** — **A window slid into view is alone in its pane**: it has its title bar and its content, and no tabs at
+  the bottom, also when it was hidden together with the others of its tab group. Their names are on the edge of the main
+  window already (DOCK-041), right beside it, and the user changes between them there (operator, 2026-12-19). When the
+  group is docked again, its tabs are back, with the window that was in view selected.
 
 ### Layout persistence and reset
 
