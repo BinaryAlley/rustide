@@ -60,6 +60,13 @@ The product's own labels for these kinds in its options were not recorded.
   colored by both passes up to its last character (observed).
 - **SYNTAX-006** — A name the language host cannot resolve, such as an undeclared name or a member of an unresolved
   type, stays plain code text (THEMEDARK-070) after the semantic pass. It is never given a guessed kind (observed).
+- **SYNTAX-082** — **When the colors by meaning do not come**, the user learns it (decision, 2026-12-19; AGENTS.md
+  rules 26 and 30). If the language host cannot be started, cannot load the solution, or cannot load a project of it,
+  the status bar says once for each opening of the solution what does not work and why, with the way out when it is known:
+  "Colors by meaning and completion are off, because no .NET SDK was found. Install one from
+  https://dotnet.microsoft.com/download and open the solution again." For projects: "3 projects could not be loaded, so
+  colors by meaning and completion are missing there.", with the reasons in the Output window. Agents read the same in
+  the state of the solution. What Rustide itself can color stays.
 - **SYNTAX-007** — Text keeps its colors on the caret's line, inside the selection (the selection fill,
   THEMEDARK-056, is drawn behind it; EDITOR-034) and inside the highlight that marks other references to the name at
   the caret (observed: colors measured inside a selection were unchanged).
