@@ -173,9 +173,15 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
 - **FILECMD-042** — **A save that was cut off goes on by itself, as if it was never interrupted** (operator, 2026-12-19).
   When the power fails, or Rustide ends, in the middle of a save, the new text can lie beside the file under a temporary
   name, and the file itself can be missing.
-  - The temporary file tells which file it belongs to, whatever that file's name is, and for which state of the old file it
-    was made. **A text marker at its end says that it is complete** (operator, 2026-12-19). The marker never gets into the
-    file itself, whatever moment the power fails at, and whatever the file holds.
+  - The name of the temporary file tells which file it belongs to, whatever that file's name is, and for which state of the
+    old file it was made.
+  - **How a save goes** (operator, 2026-12-19): the new text is written to the temporary file and flushed to the disk; the
+    temporary file is read again and compared with the text; only when it is complete, its **name gets a mark that says so**;
+    then it is renamed to the file, and the mark is gone with the temporary name. So no mark is ever inside a file. When
+    the comparison fails, the save fails and the old file stays as it was.
+  - After a crash the text is read again before it is used, and compared with the length and the checksum in the name. The
+    system may answer the first reading from its memory, and this one comes from the disk (decision). A text that fits them
+    is complete, also when the power failed just before the mark was set.
   - When Rustide opens the solution the next time, it finds such files and finishes the saves before it reads what they
     hold: the solution file, project files, documents, and its own settings. The same happens when a single file is opened.
   - A complete new text is never discarded. When the file is missing, or still as it was when the save began, the new text
