@@ -54,6 +54,15 @@ folder must prove that this user's Rustide on this computer wrote it.
 10. **One service does all of this**, below the features, and no feature opens a file in `.rt` by itself. Its interface
     is below.
 
+Added on 2026-12-20, by the operator's decision:
+
+- **`.rt/saves/` holds the temporary files of saves**, for all solutions in the folder together (FILECMD-044,
+  SOLSTATE-010). They are not remembered things but texts of the user on their way to their files. So points 3 and 6 do
+  not hold for them: they have no mark with the key, are flushed to the disk, and are named and checked by the module
+  that saves whole files, in `rustide-platform`, which gets the folder from outside. What protects the user from a
+  forged one is that it can only become a file whose real place is below the folder that has the `.rt`. Points 2, 4, 8
+  and 9 hold.
+
 For the **records of builds** there is more:
 
 11. **One file for each project and way of building**: project file, configuration, platform, and every other setting
@@ -157,8 +166,9 @@ for each solution, and not to the user.
 
 ## Consequences
 
-- Deleting `.rt` costs one slower build and what was remembered of open files, and nothing else. It goes away with the
-  solution's folder.
+- Deleting `.rt` costs one slower build and what was remembered of open files, and nothing else, unless Rustide or the
+  computer was cut off in the middle of a save: then the only copy of that text can be in `.rt/saves`. The folder goes
+  away with the solution's folder.
 - A solution that was moved or copied on this computer keeps its open documents and loses its records. One that comes
   from another computer starts without anything remembered. When two computers use the same shared folder, they replace
   each other's files.

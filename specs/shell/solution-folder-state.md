@@ -35,7 +35,7 @@ project, 2026-12-19).
   in the folder, itself included. Rustide never changes the user's own `.gitignore` for this (decision).
 - **SOLSTATE-004** (stage 1) — It is created when there is something to remember, not by opening a solution and looking
   around (decision). What is in it can be deleted at any time, also while the solution is open: Rustide then starts
-  afresh and reports no error. Everything a user would miss is elsewhere.
+  afresh and reports no error. Everything a user would miss is elsewhere, with the exception of SOLSTATE-010.
 - **SOLSTATE-005** (stage 1) — **Only what this computer wrote is believed.** A solution from somebody else can bring such a
   folder. It must not be able to open files of the user or to claim that a project needs no build. So every file in it is
   marked with a secret that only this user's Rustide on this computer has. Without the right mark it counts as not there,
@@ -54,6 +54,11 @@ project, 2026-12-19).
   Rustides have the same solution open, the one that writes last counts (decision). A lock file with something in it,
   for example from an archive, neither blocks anything nor is changed. A solution's folder that is gone is not created
   again (decision).
+
+- **SOLSTATE-010** (stage 1) — **Saves that are under way are in `.rt/saves`** (operator, 2026-12-20; FILECMD-044), for all
+  solutions in the folder together. It is the one thing in `.rt` that a user would miss: after a crash it can hold the
+  only copy of a text. So Rustide itself never clears it away, and SOLSTATE-005 does not hold for it: what is in it is
+  checked by its own length and checksum, and can only become a file of this solution's folder (decision).
 
 ### Open documents
 

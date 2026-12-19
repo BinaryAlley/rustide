@@ -171,8 +171,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   - A file that is protected against writing is not written; the reason says so (FILECMD-035).
   - No other file is touched, whatever its name is.
 - **FILECMD-042** — **A save that was cut off goes on by itself, as if it was never interrupted** (operator, 2026-12-19).
-  When the power fails, or Rustide ends, in the middle of a save, the new text can lie beside the file under a temporary
-  name, and the file itself can be missing.
+  When the power fails, or Rustide ends, in the middle of a save, the new text can lie on the disk under a temporary
+  name (FILECMD-044), and the file itself can be missing.
   - The name of the temporary file tells which file it belongs to, whatever that file's name is, and for which state of the
     old file it was made.
   - **How a save goes** (operator, 2026-12-19): the new text is written to the temporary file and flushed to the disk; the
@@ -199,6 +199,24 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     `stillRunning` or `failed`. A save that cannot be finished, for example because the file is protected against writing,
     has `failed`: both files stay, and the pane "Files" gives the reason (decision). Finding them must not hold up the opening of a large
     solution, nor the user interface (AGENTS.md rule 24).
+- **FILECMD-044** — **Where the temporary file is** (operator, 2026-12-20): in the folder `.rt/saves` beside the open solution, so
+  that neither Git nor other programs that watch the solution's folders get to see it
+  ([solution-folder-state.md](solution-folder-state.md), SOLSTATE-010). The rest is decision, 2026-12-20:
+  - That holds for every file whose real place, after following links, is in the solution's folder or below it, as it is for
+    documents, project files and the solution file, and also for Replace in Files.
+  - The temporary file is beside the file that is saved when there is no `.rt` to use: without an open solution, for a file
+    elsewhere, such as Rustide's settings or a linked file, when the file is on another drive than `.rt`, and when `.rt`
+    cannot be written or is a link. Everything in FILECMD-042 holds there too, and GITBASE-099 keeps it out of Git.
+  - In `.rt/saves` the name or the folders below it also tell where the file is, relative to the solution's folder, however
+    deep it is and however long its name is.
+  - A new file has the access rights that it would have got in its own folder.
+  - When a solution is opened, the saves in `.rt/saves` are finished first, before anything is read; that is one folder, so
+    it costs nothing noticeable. The folders of the solution are looked through for other ones in the background. When a
+    single file is opened without a solution, the nearest `.rt/saves` above it is looked at too, for this file only.
+  - **A solution from somebody else can bring such a folder.** A save is only finished when the file's real place is below
+    the folder that has the `.rt`; an absolute path, one with "..", and one that leads out through a link are left alone
+    and named in the pane "Files".
+  - The folder is made by the first save and stays; after a save there is nothing left in it.
 - **FILECMD-043** — **The user decides between two versions** (operator, 2026-12-19). When a save was cut off and the file was
   changed since by something else, a dialog says so in our own words: which file, that its last save was not finished, and
   that the file has changed meanwhile. It **shows the two versions side by side**, the file as it is now and the text that was

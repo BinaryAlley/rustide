@@ -338,7 +338,7 @@ All of this is a decision of 2026-12-18.
   that was edited, checking out over changed files, and dropping stashes. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
   both, such as Commit All and Push, needs both. People are not affected.
 - **GITBASE-099** (stage 1) — **Temporary files of a save stay out of Git** (decision, 2026-12-20). When a save was cut off,
-  its temporary file (FILECMD-042) can lie in the repository. It is not listed as a change, and no operation of Rustide
+  its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage
   refuses it by name; stashing and discarding everything leave it on the disk, since it can hold the only copy of a text.
 - **GITBASE-098** (stage 1) — **Git's own data folder is closed to agents**, whatever their permissions (decision,
