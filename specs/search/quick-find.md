@@ -310,11 +310,21 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
       record, interface or enum. Attributes belong to the block, comments above it do not. Outside of every type and in
       files without such a structure the place is not offered. The structure is the one that the frontend has itself, so
       it is there without the language host.
-    - It stays the block that was chosen, whatever the caret does, and follows the text under the rules of QUICKFIND-034.
-      Choosing the place again takes the block at the caret.
+    - **It follows the caret** (operator, 2026-12-20: the product keeps the block that was chosen, so that another method
+      needs Esc and Ctrl+F again, "more like a bug"). When the user puts the caret into another member, or between the
+      members of a type, that is the block from then on, with its label, its area, its marks and its number, without
+      opening the box anew. Where there is no block, as outside of every type, the last one stays. The steps from match to
+      match and the replacing stay inside the block and do not change it.
+    - While its text is edited it keeps to the text under the rules of QUICKFIND-034.
     - Find All shows the label as the place, and Refresh searches where the block has moved to.
     - In the state `place` is `current-block`, with `searchedRange`; the entry in `places` has the whole label. Agents
       cannot choose it.
+
+- **QUICKFIND-039** (stage 3) — **The box has the zoom of the editor** (operator, 2026-12-20; a capture at about 90% agrees): its
+  size, its letters, its icons and its lists grow and shrink with the zoom of the text that it lies over, also while it is
+  open. The width of the setting `find.box-width` is that at 100%, and dragging the grip gives the width at 100% too, so
+  that each editor shows it by its own zoom. It still never leaves the editor (QUICKFIND-054). Tooltips and the menu of
+  Find Next keep their size, as everywhere (decision).
 
 ### Settings and automation
 
@@ -446,8 +456,7 @@ the mark beside it is weaker than the 80% measured before F3.
    and empty lines (QUICKFIND-038). Still open for the current block: how the open list looks with it and where it
    stands there; which block it is in a property or in a type inside a type, and whether there is one outside of every
    type; where the area of a class begins and ends, since both are out of view on the capture; whether documentation
-   comments and attributes directly above belong to it; whether the block follows the caret or stays the one that was
-   chosen, also while its text is edited; and whether a limited selection looks the same. Rustide does as QUICKFIND-038
+   comments and attributes directly above belong to it; what happens while its text is edited; and whether a limited
+   selection looks the same. That the block does not follow the caret there is answered (operator, 2026-12-20). Rustide does as QUICKFIND-038
    decides until a capture says otherwise.
-5. Whether the box grows and shrinks with the zoom of the editor, as its size on one capture suggests (asked,
-   2026-12-19). Until then it keeps its size.
+5. Answered (operator, 2026-12-20): the box has the zoom of the editor (QUICKFIND-039).
