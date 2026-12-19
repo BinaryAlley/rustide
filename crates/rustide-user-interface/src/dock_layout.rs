@@ -219,6 +219,12 @@ impl DockLayout {
         self.group_of(id).is_some_and(|group| group.is_auto_hidden && !self.is_floating(id))
     }
 
+    /// Returns whether `one` and `other` are at the same edge of the main window, docked or auto-hidden. A floating window is at none.
+    pub(crate) fn share_edge(&self, one: ToolWindowId, other: ToolWindowId) -> bool {
+        let edge = |id| self.group_of(id).filter(|_| !self.is_floating(id)).map(|group| self.auto_hide_side(group.id));
+        edge(one).is_some_and(|side| edge(other) == Some(side))
+    }
+
     /// Moves `id` to `target`, opening it if it was closed.
     ///
     /// # Errors

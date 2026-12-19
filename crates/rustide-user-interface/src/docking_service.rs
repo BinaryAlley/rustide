@@ -221,11 +221,12 @@ impl DockingService {
 
     /// Brings `id` forward without disturbing the user: it opens where it last was and becomes the selected tab of its group (BUILD-052). An auto-hidden one
     /// slides out and stays auto-hidden (BUILD-050), in place of the one that is out, since only one can be. It stays out until the user presses the mouse
-    /// outside it, or another window takes its place or gets the focus.
+    /// outside it, or another window takes its place or gets the focus. A docked one slides in the one that is out over the edge it is docked at, which would
+    /// cover it (BUILD-051); one that is out at another edge stays out.
     ///
     /// The user goes on working where they are: the active window, the focus, the window of the operating system in front and the navigation history stay as
-    /// they are, and no [`DockingEvent`] is emitted. There is one exception: when `id` takes the place of the tool window the user works in, because
-    /// both are in one group or both are auto-hidden, the focus moves on to `id`, since nobody can go on typing into something that is not there.
+    /// they are, and no [`DockingEvent`] is emitted. There is one exception: when the tool window the user works in goes out of sight, because
+    /// `id` covers it in their group or it slides in for `id`, the focus moves on to `id`, since nobody can go on typing into something that is not there.
     ///
     /// # Errors
     ///
@@ -234,8 +235,14 @@ impl DockingService {
         let place = self.registered(id)?.default_place;
         let in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group));
         self.layout.show(id, place);
-        let replaced = if self.layout.is_auto_hidden(id) { self.slid_out.replace(id) } else { in_front }.filter(|other| *other != id);
-        if replaced.is_some() && replaced == ToolWindowInUse::current(context) {
+        let is_auto_hidden = self.layout.is_auto_hidden(id);
+        let covered = in_front.filter(|_| !is_auto_hidden);
+        let slid_in = self.slid_out.take_if(|out| is_auto_hidden || self.layout.share_edge(*out, id));
+        if is_auto_hidden {
+            self.slid_out = Some(id);
+        }
+        let in_use = ToolWindowInUse::current(context).filter(|current| *current != id);
+        if in_use.is_some() && [covered, slid_in].contains(&in_use) {
             self.active = Some(id);
             Self::request_focus(id, context);
         }

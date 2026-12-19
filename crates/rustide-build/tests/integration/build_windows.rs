@@ -3,7 +3,7 @@
 
 use rustide_commands::CommandArguments;
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{AUTO_HIDE, CLOSE_TOOL_WINDOW, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, ToolWindowId};
+use rustide_user_interface::{AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK_TOOL_WINDOW, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, ToolWindowId};
 use serde_json::{Value, json};
 
 use crate::{
@@ -241,6 +241,46 @@ fn build_when_the_window_in_use_is_slid_out_should_move_the_focus_to_the_one_tha
     // Assert
     assert_eq!(before, (Some(EXPLORER), Some(EXPLORER)));
     assert_eq!((after_start, after_failure), (true, true), "out and in use: {:?}", state(&shell));
+}
+
+/// Covers BUILD-051 and BUILD-052: the Output window that is out slides in when the docked Error List at the same edge is shown, so that the errors can be
+/// seen. The focus goes on to the list from the Output window, and from a window that the list covers; a user who works at another edge keeps it.
+#[test]
+fn build_when_it_fails_with_the_error_list_docked_under_the_output_window_should_slide_that_in() {
+    for (case, user_in, is_beside_the_list, in_use_at_the_end) in [
+        ("in the Output window", OUTPUT, false, ERROR_LIST),
+        ("in a window at another edge", EXPLORER, false, EXPLORER),
+        ("in a tab in front of the list", EXPLORER, true, ERROR_LIST),
+    ] {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        let dock = |id: ToolWindowId, target: &str| {
+            shell.run_with(DOCK_TOOL_WINDOW.as_str(), &CommandArguments::default().with("toolWindow", id.as_str()).with("target", target))
+        };
+        dock(OUTPUT, "edge:bottom");
+        if is_beside_the_list {
+            let group = place_of(&shell, ERROR_LIST).0.expect("the Error List has a group");
+            dock(EXPLORER, &format!("group:{group}:center"));
+        }
+        run_for(&shell, AUTO_HIDE.as_str(), OUTPUT);
+        run_for(&shell, SHOW_TOOL_WINDOW.as_str(), user_in);
+        let out_and_in_use = |shown: &BuildShell| (shown.context.read(|app| shown.docking.read(app).slid_out()), window_in_use(shown));
+
+        // Act
+        let mut build = shell.start_build().expect("the build starts");
+        shell.wait_until_shown(|waiting| is_in_sight(waiting, OUTPUT));
+        shell.settle();
+        let while_running = out_and_in_use(&shell);
+        build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]).expect("the engine reads");
+        shell.wait_for_end();
+        shell.wait_until_shown(|waiting| is_in_sight(waiting, ERROR_LIST) && !is_in_sight(waiting, OUTPUT));
+        shell.settle();
+
+        // Assert
+        assert_eq!(while_running, (Some(OUTPUT), Some(user_in)), "{case}: while it runs");
+        assert_eq!(out_and_in_use(&shell), (None, Some(in_use_at_the_end)), "{case}: after it failed");
+        assert!(is_in_sight(&shell, ERROR_LIST), "{case}: the list is not shown");
+    }
 }
 
 /// Covers BUILD-021 and BUILD-050: a build that does not start, because a file cannot be saved, shows no window, neither before nor after that is known.

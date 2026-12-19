@@ -4,9 +4,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{Entity, Modifiers, TestAppContext, point, px};
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandArguments, CommandOutcome};
 use rustide_user_interface::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK_TOOL_WINDOW, DockingError, DockingEvent, DockingService, FLOAT, SHOW_TOOL_WINDOW, ToolWindowId,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK_TOOL_WINDOW, DockingError, DockingEvent, DockingService, FLOAT, SHOW_TOOL_WINDOW, ToolWindowId,
 };
 use serde_json::{Value, json};
 
@@ -108,6 +108,51 @@ fn bring_forward_when_a_window_is_auto_hidden_should_slide_it_out_and_keep_it_au
         let (active, requests) = if moves_focus { (Some(OUTPUT), vec![DockingEvent::FocusRequested(OUTPUT)]) } else { (active_before, Vec::new()) };
         assert_eq!((result, was_out), (Ok(()), out_before), "{case}");
         assert_eq!(state(), (Some(OUTPUT), active, layout_before), "{case}");
+        assert_eq!(*events.borrow(), requests, "{case}");
+    }
+}
+
+/// Covers BUILD-051: a window that is out slides in when one is brought forward that is docked at the same edge, which it would cover, and the focus goes on
+/// from it if the user worked there. It stays out when the other one is at another edge or floats.
+#[test]
+fn bring_forward_when_a_window_is_docked_should_slide_in_the_one_that_is_out_over_its_edge() {
+    let cases = [
+        ("in use at the same edge", "edge:bottom", false, true, (None, OUTPUT)),
+        ("out at the same edge without the focus", "edge:bottom", false, false, (None, OUTPUT)),
+        ("in use at another edge", "edge:right", false, true, (Some(EXPLORER), EXPLORER)),
+        ("in use at the edge, with the other one floating", "edge:right", true, true, (Some(EXPLORER), EXPLORER)),
+    ];
+    for (case, target, floats, is_in_use, expected) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = docked_tool_windows(&context).expect("the commands are new");
+        let arguments = CommandArguments::default().with("toolWindow", EXPLORER.as_str()).with("target", target);
+        let moved = context.update(|app| CommandDispatcher::run(DOCK_TOOL_WINDOW, &arguments, app));
+        run_for(&context, AUTO_HIDE, EXPLORER);
+        run_for(&context, SHOW_TOOL_WINDOW, if is_in_use { EXPLORER } else { OUTPUT });
+        if floats {
+            run_for(&context, FLOAT, OUTPUT);
+            run_for(&context, SHOW_TOOL_WINDOW, EXPLORER);
+        }
+        bring_forward(&context, &docking, EXPLORER).expect("the window is registered");
+        let state = || context.read(|app| (docking.read(app).slid_out(), docking.read(app).active()));
+        let before = state();
+        let layout = || context.read(|app| docking.read(app).layout().to_json());
+        let layout_before = layout();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        let _subscription = context.update(|app| app.subscribe(&docking, move |_, event: &DockingEvent, _| recorded.borrow_mut().push(*event)));
+
+        // Act
+        let result = bring_forward(&context, &docking, OUTPUT);
+
+        // Assert
+        let (out, active) = expected;
+        let user_was_in = if is_in_use { EXPLORER } else { OUTPUT };
+        let requests = if active == user_was_in { Vec::new() } else { vec![DockingEvent::FocusRequested(active)] };
+        assert_eq!((moved, result), (CommandOutcome::Completed, Ok(())), "{case}");
+        assert_eq!(before, (Some(EXPLORER), Some(user_was_in)), "{case}: before");
+        assert_eq!((state(), layout()), ((out, Some(active)), layout_before), "{case}");
         assert_eq!(*events.borrow(), requests, "{case}");
     }
 }

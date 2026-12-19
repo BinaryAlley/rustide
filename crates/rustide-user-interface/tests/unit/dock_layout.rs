@@ -528,3 +528,24 @@ fn add_when_windows_name_each_other_should_dock_them_at_the_right() {
         assert_eq!(group_number(&layout, id).map(|group| layout.auto_hide_side(group)), Some(DockSide::Right), "{id}");
     }
 }
+
+/// Covers BUILD-051: what counts is the edge, whether a window is docked or auto-hidden there. A window that floats or is unknown is at none.
+#[test]
+fn share_edge_when_two_windows_are_docked_hidden_floating_or_unknown_should_compare_their_edges() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Bottom);
+    layout.show(PROPERTIES, DockSide::Bottom);
+    let compare = |compared: &DockLayout| [(OUTPUT, PROPERTIES), (OUTPUT, EXPLORER)].map(|(one, other)| compared.share_edge(one, other));
+
+    // Act
+    let docked = compare(&layout);
+    let hidden = layout.toggle_auto_hide(OUTPUT).map(|()| compare(&layout));
+    let floating = layout.float(PROPERTIES, BOUNDS).map(|()| [layout.share_edge(PROPERTIES, EXPLORER), layout.share_edge(EXPLORER, PROPERTIES)]);
+    let unknown = layout.share_edge(ToolWindowId::new("one"), ToolWindowId::new("other"));
+
+    // Assert
+    assert_eq!((docked, hidden, floating), ([true, false], Ok([true, false]), Ok([false, false])));
+    assert!(!unknown, "unknown windows are at no edge");
+}
