@@ -226,6 +226,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   so it does not matter how the file was named: a path, a node of the Solution Explorer that links to a file elsewhere,
   an entry of the Error List, a line of the output, a search result. An agent that connects without saying anything may
   use the solution's folder only. The result says "This did not run. The file is outside the folders AI agents may use."
+  A document that the user has open is no secret from agents (AGENTS.md rule 61), so an agent may go to it, wherever its
+  file lies, but not change or save it.
   When a folder given on the command line does not exist or cannot be followed to its end, the session does not start and
   says which folder it is. Whenever a session cannot start, the program ends with an exit code that says so, so that the
   agent's program notices.
