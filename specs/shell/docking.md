@@ -177,6 +177,17 @@ questions.
   window already (DOCK-041), right beside it, and the user changes between them there (operator, 2026-12-19). When the
   group is docked again, its tabs are back, with the window that was in view selected.
 
+### First place and title
+
+- **DOCK-046** — **A window whose first place is beside another one** (decision, 2026-12-19), such as Git Changes beside
+  Solution Explorer, becomes the tab behind it, and the other one stays in front. What counts is where the other one is
+  docked at that moment, not where it was at first. If it is docked nowhere, because it floats, is auto-hidden or does
+  not exist, the window gets a pane of its own at the right. The same rule holds for a floating window that is docked for
+  the first time.
+- **DOCK-047** — **A title can change** while the window is open, for example with the text that was searched. The title
+  bar shows the whole title; the tab and the name on the window's edge keep the short one, so that they do not change
+  their width (decision, 2026-12-19).
+
 ### Layout persistence and reset
 
 - **DOCK-035** — The IDE keeps the user's window layout: a tool window docked somewhere else is docked in the same
