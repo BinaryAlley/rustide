@@ -130,7 +130,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-025** (stage 1) — **Select**: a click, Up, Down, Page Up, Page Down, Home and End; Ctrl and Shift select
   several, Ctrl+A all that are shown (inferred). A row under the pointer does not change its look (observed). The look
   is that of a selected row in Solution Explorer, with and without the focus (THEMEDARK-217). Shift selects from the entry
-  that was last selected without it; with nothing selected, Down selects the first entry. A right click on an entry that
+  that was last selected without it; with nothing selected, Down, Up and the page keys select the first entry (Down
+  inferred, the others decision, 2026-12-19). A right click on an entry that
   is not selected selects only it, on one of several selected ones it keeps them (decision, 2026-12-19).
 - **ERRORLIST-026** (stage 1) — **Open**: a double-click (public documentation) or Enter (inferred) opens the file with
   the line in view and the caret at the column, and the editor gets the focus. If the message names a range it is not
@@ -141,7 +142,8 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   open it. From the last one they stop, and the status bar says so (decision).
 - **ERRORLIST-028** (stage 1) — **Tooltip**: resting the pointer on a description or file that is cut off shows the
   whole text, or the full path, wrapped at 600 px (decision; the product cuts nothing off, so it shows none, observed).
-  The text is passed through unchanged.
+  The text is passed through unchanged, but a row shows at most its first 1,000 characters and the tooltip 10,000
+  (decision, 2026-12-19).
 - **ERRORLIST-029** (stage 3) — **Details**: a triangle before the glyph opens, under the row, the whole description on
   as many lines as it needs, with the further lines of the message and the places it names (public documentation:
   published screenshot for the triangle; the content is inferred). Only entries whose text has more to show have the
