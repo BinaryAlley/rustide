@@ -117,8 +117,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-010** (stage 1) — **While the user types**, every match in the document is marked at once (public
   documentation), and the view goes to the first one at or after the place where the caret was when the box was opened
   (inferred). Deleting letters goes back accordingly. The caret itself moves only with Find Next and Find Previous
-  (decision; operator for Esc). When the box was filled
-  from the editor, that place is the start of the word or of the selected text. If there is no match after it, the view
+  (decision; operator for Esc). When the box was filled from the editor, that place is the start of the word or of the selected text. If there is no match after it, the view
   goes to the first one in the document, without a message (decision).
 - **QUICKFIND-011** (stage 1) — **Find Next** (F3, Enter in the box) and **Find Previous** (Shift+F3, Shift+Enter in the box)
   select the next or previous match and scroll it into view (public documentation for the commands and F3; Enter
@@ -213,7 +212,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   `width`.
 - **QUICKFIND-044** (stage 1) — **For agents** (decision). `edit.quick-find` opens the box for an agent with the last text:
   it is not filled from the editor, it does not take the focus, and a box that is open stays as it is. A command that
-  finds nothing fails for an agent with the sentence that the status bar has, "'text' was not found.", so that nobody
+  finds nothing fails for an agent with the sentence that the status bar has, `"text" was not found.` as in Find in Files, so that nobody
   takes it for a success (AGENTS.md rule 30).
 
 ## Measurements
