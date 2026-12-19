@@ -207,7 +207,10 @@ Examples use the solution `Shop`.
   (operator, 2026-12-19). Without it nothing is replaced, in open documents neither, and the result says why.
 - **FINDFILES-064** (stage 1) — **An agent's search stays in its folders** (AGENTS.md rule 63; decision, 2026-12-19). Files outside them are
   not read and count as unread, open documents too, and so are the files that are closed to agents (GITBASE-098,
-  MCPOPTIONS-054), also while the user has them open; links are resolved before the check. An agent cannot go to a result
+  MCPOPTIONS-054), also while the user has them open; links are resolved before the check. When the folder
+  to look in, such as the current directory, is itself outside, the search does not run and nobody looks which files are
+  there: "This did not run. AI agents cannot search that folder." A place on another computer is told by its name, before
+  anything is asked there (decision, 2026-12-19). An agent cannot go to a result
   outside its folders that a person's search found; the next and the previous result skip those. What an agent leaves out is as the user chose last, but what it
   chooses does not change the user's choices and earlier texts.
 
