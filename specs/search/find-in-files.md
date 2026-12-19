@@ -205,7 +205,8 @@ Examples use the solution `Shop`.
   63. Replacing in open documents is harmless, since Undo takes it back. Replacing in closed files overwrites them;
   whether that needs a permission is open question 1, and until it is answered agents cannot do it.
 - **FINDFILES-064** (stage 1) — **An agent's search stays in its folders** (AGENTS.md rule 63; decision, 2026-12-19). Files outside them are
-  not read and count as unread, open documents too; links are resolved before the check. An agent cannot go to a result
+  not read and count as unread, open documents too, and so are the files that are closed to agents (GITBASE-098,
+  MCPOPTIONS-054), also while the user has them open; links are resolved before the check. An agent cannot go to a result
   outside its folders that a person's search found; the next and the previous result skip those. What an agent leaves out is as the user chose last, but what it
   chooses does not change the user's choices and earlier texts.
 
@@ -230,7 +231,8 @@ Sizes are screen pixels at 100%, measured on captures.
   (inferred).
 - **Thousands of matches**: all are listed; only the rows in view are drawn (AGENTS.md rule 46).
 - **Very long lines**: the row shows the part around the first match (decision).
-- **A file that changes or goes away during the search**: skipped, and counted as not searched (inferred).
+- **A file that another program changes or removes during the search**: skipped, and counted as not searched
+  (inferred). One that is edited in Rustide meanwhile is searched as it is then, and its results follow the edits.
 - **An empty new text** deletes the matches (inferred).
 
 ## Out of scope
