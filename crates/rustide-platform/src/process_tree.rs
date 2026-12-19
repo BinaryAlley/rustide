@@ -59,8 +59,9 @@ impl ProcessTree {
     /// Ends the program and everything it started, without waiting until they are gone. Nothing happens when the program has already ended: what it left behind
     /// runs on.
     ///
-    /// On Windows all of them end at once. On Linux and macOS they get the signal SIGTERM, so that a program such as Git can remove its lock files first; one
-    /// that ignores the signal, or that has left the tree by starting a process group of its own, runs on.
+    /// On Windows all of them end at once, except for what the program started in its very first moment, before it could be put into the tree. On Linux and
+    /// macOS they get the signal SIGTERM, so that a program such as Git can remove its lock files first; one that ignores the signal, or that has left the tree
+    /// by starting a process group of its own, runs on.
     ///
     /// # Errors
     ///
