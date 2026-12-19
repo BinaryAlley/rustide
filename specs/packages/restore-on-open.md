@@ -28,6 +28,10 @@ both of 2026-12-19.
   shown, if for every project the last restore succeeded, what it wrote is there, none of the files it depends on is
   newer, and the packages it names are in the package folder. In doubt it is started, since a restore for nothing costs
   only time (decision). Once the records of builds exist, UPTODATE-040 decides instead.
+  NuGet goes by contents and leaves its files as they are when there is nothing to do, so a project file with a new time
+  but nothing new for its packages would be restored at every opening. So after a restore that succeeded, Rustide sets
+  the time of NuGet's own note about it, `project.nuget.cache`, to the moment the restore began. Its content is never
+  changed, nor is the time of any other file (decision, 2026-12-19).
 - **RESTORE-004** (stage 2) — The same happens when a project file or one it imports has changed on disk and names other
   packages (OUTSIDE-070) (decision).
 
