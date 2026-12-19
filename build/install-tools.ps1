@@ -54,11 +54,13 @@ function Install-Rustup {
     Invoke-NativeCommand $installerPath @('-y', '--no-modify-path', '--default-toolchain', 'none', '--profile', 'minimal')
 }
 
-# Installs the toolchain rust-toolchain.toml names, and the nightly toolchain with rustfmt only.
+# Installs the toolchain rust-toolchain.toml names, with the standard library for Linux, so that code for Linux can be checked
+# on Windows too (cargo check --target x86_64-unknown-linux-gnu), and the nightly toolchain with rustfmt only.
 function Install-RustToolchains {
     Push-Location $repositoryRoot
     try {
         Invoke-NativeCommand 'rustup' @('toolchain', 'install')
+        Invoke-NativeCommand 'rustup' @('target', 'add', 'x86_64-unknown-linux-gnu')
         Invoke-NativeCommand 'rustup' @('toolchain', 'install', 'nightly', '--profile', 'minimal', '--component', 'rustfmt')
     }
     finally {
