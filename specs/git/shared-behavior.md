@@ -315,7 +315,9 @@ All of this is a decision of 2026-12-18.
 - **GITBASE-084** (stage 2) — **An agent gets the same questions as a person** (GITBASE-060). The command's result says
   that a question is open and the operation has not started. The question is read as state, with its text, its list and
   its buttons, and answered by a command: `shell.question` and `window.answer-question` (QUESTION-060 to QUESTION-067). An
-  agent can always answer Cancel; any answer that goes on needs the permission of the action (GITBASE-087). A
+  agent can always answer Cancel; any answer that goes on needs the permission of the action (GITBASE-087), also when a
+  person started it, so a commit and staging ask with questions of different kinds. Going on without saving loses nothing
+  here, because the documents keep their changes, so it does not need Discard Unsaved Work (decision, 2026-12-19). A
   command never takes an argument that skips the question. Rustide needs one such question for all features, not one
   for Git (AGENTS.md rule 58; UNDOREDO-065 needs it too) (decision).
 - **GITBASE-085** (stage 1) — **Folders an agent may use.** The repository's top folder can lie above the solution's
