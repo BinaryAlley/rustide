@@ -18,7 +18,8 @@ it does, in Rustide it did not). This spec is the detail of BUILD-012. What a bu
 [building.md](building.md).
 
 Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md). Everything here belongs to stage 1
-(operator, 2026-12-19) and is a **decision**, unless marked otherwise.
+(operator, 2026-12-19) and is a **decision**, unless marked otherwise. What it says about Rebuild, Clean, building one
+project and choosing a configuration comes with those commands.
 
 ## Words
 
@@ -40,6 +41,12 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
   and its time of last change are exactly those in the record. A newer time, an older time and another size all mean:
   changed. The product mainly asks whether an input is newer than the outputs (public documentation); that misses a file
   replaced by an older one, and depends on clocks.
+- **UPTODATE-005** — **An older file that came back.** MSBuild compiles nothing when an output is as old as the input or
+  newer (public documentation). So if a source file is replaced by an older one, starting the project would not be
+  enough: nothing would be compiled, and the record would call the old code good from then on. If a file that the project
+  reads is different and its time is not later than that of the outputs, or an output in the intermediate folder was
+  changed by somebody else, the project is therefore built from scratch, as by Rebuild, but only that one. For this the
+  void record of UPTODATE-011 is kept, marked as void: it proves nothing, but still tells which files are different.
 - **UPTODATE-003** — **Only the disk decides.** What file watchers reported, what is in memory and what Rustide did
   itself may make the check faster by naming what has changed. They never prove that something has not.
 - **UPTODATE-004** — **Without a record a project is started.** That holds however new its outputs look (public
@@ -49,16 +56,19 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
 
 - **UPTODATE-010** — **When it is written**: after a project has been built successfully, with or without warnings, and
   also after MSBuild was started for it and found nothing to do (BUILDBASE-058). Rebuild writes it too.
-- **UPTODATE-011** — **When it is void**: it is removed before the project is started, by Rebuild and by Clean. So after
+- **UPTODATE-011** — **When it is void**: it is marked so before the project is started, by Rebuild and by Clean. So after
   a failure, a cancelled build, a crash or a power cut there is none, and the project is started next time, as are those
   that were not reached because of it.
 - **UPTODATE-012** — **How files are taken in.** The state of what a project reads is taken before the project is
   started, that of what it writes after it ended. If something it read looks different at the end, it was changed while
-  the build ran; then no record is written. The next build is right at the latest then.
+  the build ran; then no record is written. The next build is right at the latest then. What the evaluation of the
+  project names is known before the start. What shows up only during the build, as in the first one, is taken at the end
+  and counts only if it was certainly not touched since the start; otherwise there is no record until the next build.
 - **UPTODATE-013** — **Files changed just before.** File systems keep times only to a certain precision, up to two
   seconds. For a file that was changed less than two seconds before its state was taken, the record also holds a
   checksum of the content, and the check compares that too. Files that the build saved itself (BUILD-020) are often
-  among them.
+  among them. The same is done for a file whose time lies in the future, and for one whose time is before 1990, which
+  archives and some tools give to all files.
 - **UPTODATE-014** — **One for each way of building**: project, configuration, platform, and every other setting that
   Rustide gives to MSBuild. Building Release does not void the record for Debug. If both write the same file, the
   outputs no longer match the record, and the project is started.
@@ -77,21 +87,26 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
   | places where such a file would be found if it existed | `Directory.Build.props` in a folder nearer to the project | that nothing is there is part of the record; so are `Directory.Build.rsp`, `global.json`, NuGet's configuration files and `.editorconfig` in all folders above |
   | source files | `.cs`, `.vb`, `.fs`, `.razor`, `.resx` | also linked ones from outside the project's folder |
   | every other file named by the project's items that a build step uses | embedded resources, additional files, `.editorconfig` and other analyzer settings, analyzers and source generators | any kind of item, also kinds that are not known, except as below |
-  | files named by settings | icon, manifest, key file, rule set | |
+  | files named by settings | icon, manifest, key file, rule set | every property whose value is the path of a file that exists, except outputs |
   | libraries it refers to | from packages, from a path, from other projects | UPTODATE-050 |
   | files it copies to its output | items with "copy always" or "copy if newer" | each with its copy, UPTODATE-030 |
   | files that a step of the project's own declares | `Inputs` and `Outputs` of a target | of any kind, so also those of UPTODATE-021 |
   | files the project names for this check itself | the items `UpToDateCheckInput`, `UpToDateCheckOutput`, `UpToDateCheckBuilt` | public documentation; honored as documented. With sets, each file still has to match the record |
   | the .NET SDK and its workloads | another SDK was installed, or `global.json` chooses another | path and version; also which versions are installed, if the choice depends on it |
-  | environment variables | `Version`, `CI` | MSBuild turns them into properties. All that the build gets count, except those that only name the window or session Rustide was started from; that list is in the host's README |
-  | the commit that is checked out | `1.0.0+4f2a91c` in the assembly's version | with the .NET SDK 8 and later every project takes it in by default (public documentation). It does not count for a project that has switched this off or is in no repository |
+  | environment variables | `Version`, `CI` | MSBuild turns them into properties. All that the build gets count, except those that only name the window or session Rustide was started from; that list is in the host's README. One of these counts too when a project asks for it |
+  | the commit that is checked out | `1.0.0+4f2a91c` in the assembly's version | with the .NET SDK 8 and later every project takes it in by default (public documentation). It does not count for a project that has switched this off or is in no repository. The address of the repository's server counts with it, since it goes into the symbols |
 
-- **UPTODATE-021** — **Not covered**: items that no step uses, which are those of the kinds `None` and `Content` that
-  are not copied, such as a readme (public documentation: the product leaves them out too). Changing one starts nothing.
+- **UPTODATE-021** — **Not covered**: items of the kind `None` that are not copied and that no step reads, such as a
+  readme (public documentation: the product leaves them out too). Changing one starts nothing. Items of the kind
+  `Content` count even when they are not copied, because web projects write lists of them. An item of a kind that nobody
+  knows counts as well.
+- **UPTODATE-023** — **The items for this check** (`UpToDateCheckInput` and the others) count with every `Kind`. A project
+  that changes the targets in which they are collected is in doubt.
 - **UPTODATE-022** — **Files added and removed** (public documentation: the product compares the set of items too). The
   record holds which files matched the project's patterns, such as all `.cs` files below its folder. A file more or less
   means: changed, also if all times are old, for example after a file was moved there or restored from the recycle bin.
-  This needs looking into the folders, not only at the known files.
+  This needs looking into the folders, not only at the known files. It holds for imports with a pattern too, such as
+  `rules\*.props`.
 
 ### What a project writes
 
@@ -111,11 +126,14 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
   - its record, and the project files and imports in it, are valid;
   - `global.json`, all NuGet configuration files, the lock file and the files with central versions are unchanged;
   - the last restore succeeded, and the files it wrote in the intermediate folder are unchanged;
-  - the folder of every package that these files name is there, so that emptying the package folder is noticed;
+  - the folder of every package that these files name is there and the package in it is complete, and so is every file
+    of a package that the records name, so that emptying the package folder is noticed, in part too;
   - no version is a floating one, such as `1.*`, whose newest match may be another one today.
 - **UPTODATE-041** — If one point fails for one project, the restore runs for all, as before. The projects are checked
   after it, with what it wrote. If it changed nothing for a project, that project can still be up to date; a floating
   version alone therefore costs only the restore.
+- **UPTODATE-043** — A range such as `[1.0, 2.0)` counts as a fixed version, as the last restore chose it. That a server
+  has a lower fitting version meanwhile is noticed at the next restore.
 - **UPTODATE-042** — Packages are never looked up on a server only to find out whether something is up to date.
 
 ### Other projects
@@ -143,7 +161,8 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
   computer whose clock was set back, a change to summer time, files from an archive or another computer: a file is the
   same or it is not. The time zone does not count either.
 - **UPTODATE-063** — **What cannot be noticed**: a file whose content was changed while its size and time were set back
-  on purpose. MSBuild does not notice it either. Rebuild helps.
+  on purpose, and two files of the same size and time that exchanged their names. MSBuild does not notice it either.
+  Rebuild helps.
 
 ### Generated files and steps of one's own
 
@@ -158,6 +177,10 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
   with the items for this check (UPTODATE-020). **This differs from the product**, which leaves such a step out when the
   files it knows are unchanged (inferred from the public documentation, which asks authors to name the files of such
   builds).
+- **UPTODATE-074** — **Packages are treated like the project's own files** in UPTODATE-072 and UPTODATE-073. Some work out
+  the version from Git's tags, for example, which a check of files does not see. So that ordinary projects do not become
+  doubtful through common packages, the host has a list of packages whose steps were examined and are harmless, each with
+  the versions it holds for and the reason. A package that is not on it and has such a step makes the project doubtful.
 - **UPTODATE-073** — **Project files that ask for more than files**: the time, a random number, a new identifier, the
   registry, or the content of a file or folder, with a function in the project or an import that belongs to the
   solution. They count as in doubt, always. Asking whether a file exists does not, if its path is known; the answer is
@@ -224,8 +247,8 @@ Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md
 - **UPTODATE-112** — Projects that are in doubt are started while others are still being checked, in the order of
   BUILD-016.
 - **UPTODATE-113** — **Targets** for `perf/budgets.toml`, proposed by this spec; none was measured on the product.
-  Measured from the command to the result in the status bar, on the reference computer with a local disk, at the 95th
-  percentile:
+  Measured from the command to the result in the status bar, on the computer named in `perf/budgets.toml` with a local
+  disk, at the 95th percentile:
 
   | Solution without changes | Target |
   |---|---|
@@ -254,7 +277,8 @@ None. There is nothing of its own to see.
 - **Two windows of Rustide, or Rustide and its command-line program, build the same solution**: each compares with the
   last record. What the other wrote makes the outputs match or not; a record is replaced only as a whole.
 - **A project is added to the solution** or takes part again: it has no record for this configuration, or one that is
-  checked like any other.
+  checked like any other. The others may be started once too, if what Rustide tells MSBuild about the solution names all
+  projects (UPTODATE-014).
 - **An empty solution, or only projects without code**: UPTODATE-001 holds for them too; a project that writes nothing
   has an empty list of outputs.
 
