@@ -39,11 +39,22 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   (FINDFILES-005; inferred). Ctrl+F while the box is open does the same again. The setting
   `find.fill-from-editor` ("Automatically populate Find What with text from the editor", on) switches the filling off.
 - **QUICKFIND-004** (stage 1) — **Esc** in the box or in the editor closes it and puts the focus into the editor, with the
-  match that was reached selected (decision). An open list closes first. The marks go away with it (decision).
+  match that the view went to selected, also if Find Next was never used (decision). If nothing was found, caret and scroll
+  position are again where they were when the box was opened. The marks go away with it. Each press does one thing: it
+  closes an open list or menu or the completion list, then the box, then it leaves one caret (EDITOR-102), then no
+  selection (EDITOR-058) (decision). In the zoom box Esc belongs to that.
 - **QUICKFIND-005** (stage 1) — Text and options are shared with Find in Files and kept for the next time, also over a
-  restart (decision; FINDFILES-007).
+  restart (decision; FINDFILES-007). Since no feature may need another, they are kept in a place that both share. A text
+  joins the earlier ones when it is used (Find Next, Find Previous, Find All, Ctrl+F3) or when the box closes, not with
+  every letter (decision).
 - **QUICKFIND-006** (stage 1) — Each editor has a box of its own, and it stays open when the user goes to another document
-  and back (inferred).
+  and back (inferred). Each keeps its own text and place while it is open; the options are the same in all of them. One
+  that is opened later begins with the last text. The box closes with its document and does not come back after a
+  restart. Without an open document the commands are disabled; from a tool window that has no Ctrl+F of its own, Ctrl+F
+  opens the box of the active document (decision).
+- **QUICKFIND-008** (stage 1) — **Keys.** While the focus is in the box, Alt+C, Alt+W, Alt+E, Alt+R and Alt+A belong to it
+  and not to the menu bar (MENUBAR-003). Ctrl+Z undoes what was typed in the box (UNDOREDO-012). All other shortcuts
+  work as everywhere (decision).
 - **QUICKFIND-007** (stage 1) — **The box never hides what was found**: if a match lies under it, the view scrolls so that
   the match can be seen (decision).
 
@@ -55,23 +66,37 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   (decision).
 - **QUICKFIND-011** (stage 1) — **Find Next** (F3, Enter in the box) and **Find Previous** (Shift+F3, Shift+Enter in the box)
   select the next or previous match and scroll it into view (public documentation for the commands and F3; Enter
-  inferred). They begin again at the other end, and the status bar says so once. They also work while the box is closed,
-  with the last text (inferred). In an editor, F3 belongs to it.
+  inferred). Right after typing, Find Next selects the match that the view already shows. They begin again at the other
+  end, and the status bar says each time "The search began again at the start of the document." or "... at the end of the
+  document."; a single match that is selected already stays selected. They also work while the box is closed, with the
+  last text (inferred), and from a tool window, where the focus stays; F8 belongs to the lists (FINDFILES-035). They are
+  jumps of the navigation history if the match is far enough away (NAVHIST-020); typing in the box is none (decision).
 - **QUICKFIND-012** (stage 1) — **Find Next Selected** (Ctrl+F3) and **Find Previous Selected** (Ctrl+Shift+F3) search for the
-  selected text or the word at the caret, without opening the box (public documentation for the commands).
+  selected text or the word at the caret, without opening the box (public documentation for the commands). It goes by
+  the options, but never takes the text for an expression. An open box then shows the text (decision).
 - **QUICKFIND-013** (stage 1) — **How many**: the box shows which match is selected and how many there are, such as
-  "3 of 17" (decision). Nothing found gives the text box the look of a wrong field, and the status bar says so.
+  "3 of 17", or "17 matches" while none is exactly the selection, and "..." until the whole text has been searched
+  (decision). Nothing found gives the text box the look of a wrong field; after a command the status bar says it too.
 - **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (decision for
   the scroll bar). They follow every edit. A collapsed region with a match is opened only when the user goes to that
-  match (decision).
+  match with Find Next, Find Previous or Esc, and stays open then; while the user types, the view goes to its first line
+  (decision).
 - **QUICKFIND-015** (stage 1) — **Expressions**: the same syntax and the same look of a wrong one as in Find in Files
   (FINDFILES-015, FINDFILES-017). One mechanism finds for both (AGENTS.md rule 58). The button "(a)+" of FINDFILES-016 is
   here too (stage 2).
 - **QUICKFIND-016** (stage 1) — **Speed** (AGENTS.md rules 24 and 46): typing in the box and in the editor never waits for the
   search. What is on screen is marked first, the rest in the background; in a 100,000-line file too. A result for an
-  older text is mapped or dropped (rule 25). An expression that takes too long is given up, and the box says so.
+  older text is mapped or dropped (rule 25). The engine has a guaranteed run time, so there is no time limit; another text and closing the box stop a
+  search. Find Next before the search is done goes to the right match as soon as it is known.
 - **QUICKFIND-017** (stage 1) — **Find All** lists the matches of the document in the results window of Find in Files, with
-  "Current document" as the place (inferred).
+  "Current document" as the place (inferred). Without that feature the button is disabled.
+- **QUICKFIND-018** (stage 1) — **When the text changes** while the box is open, by typing, Undo, an agent or a file that is
+  loaded again, the marks move with the edit at once, the search runs again in the background, and neither the view nor
+  the caret moves. The place where the search began moves with the edit, and a click or a caret movement in the editor
+  makes the new caret that place (decision).
+- **QUICKFIND-019** (stage 1) — **What counts** is as in Find in Files: matches do not overlap and are counted from the
+  start of the document, words are letters, digits and "_", `^` and `$` are the ends of lines. With several carets the
+  main one is where the search begins; Find Next leaves one selection, typing in the box leaves all carets (decision).
 
 ### Replacing
 
@@ -110,10 +135,19 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   for each editor whether the box is open, the text, the options, the place, the number of matches and the selected one.
   Replacing in an open document is harmless for agents, since Undo takes it back (FINDFILES-063). An agent's search does
   not change the user's text and options (FINDFILES-064).
+- **QUICKFIND-042** (stage 1) — **Commands and state** (decision): `edit.quick-find`; `quick-find.find-next`,
+  `quick-find.find-previous`, `quick-find.find-next-selected`, `quick-find.find-previous-selected`, `quick-find.find-all`,
+  `quick-find.close`; `quick-find.set-choice` (`choice`, `value`), for the user only. An agent gives Find Next a text and
+  options of its own; that moves the selection, but not the user's box, text, options and marks. The state
+  `quick-find.boxes` has one entry for each open document: `path`, `isOpen`, `text`, the options, `place`, `matchCount`
+  (null while counting), `isCountComplete`, `selectedMatch` (from 1, or null) and `error`. The settings
+  `find.fill-from-editor`, `find.show-informational-messages` (beginning again) and `find.show-warning-messages` (nothing
+  found) are on at first, and agents may change them.
 
 ## Edge cases
 
-- **An empty match**, as with `^` or `x*`: it is marked as a thin line, and Find Next always gets past it.
+- **An empty match**, as with `^` or `x*`: it counts, is marked as a thin line, and Find Next goes to the first match that
+  begins after the caret, so it always gets past it.
 - **Matches over several lines**: marked on each line; the box itself holds one line, where `\r?\n` stands for a line end.
 - **Find Next while the text is being edited in another place by an agent**: it goes by the text as it is then.
 - **100,000 matches and more**: all are counted as far as 1,000,000; after that the number reads "1,000,000+" (decision).
