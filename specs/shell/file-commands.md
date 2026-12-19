@@ -246,6 +246,9 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     the other one is in the recycle bin. When it cannot be put there, the chosen one still becomes the file, the other one
     stays where it was with its temporary name, and the pane "Files" names it; it does not ask again. Where there is no
     recycle bin at all, that is so too, and the note says it before. So nothing is ever deleted for good.
+  - So that "Restore" of the recycle bin brings it back beside the file, it gets its readable name there for a moment and
+    goes to the recycle bin from that place. When the name is taken, a number is added, as in "Shelf (not chosen 2).cs".
+    If Rustide is cut off in that moment, it stays there (decision, 2026-12-20).
   - **Comparison:** whole lines, with a gap where the other side has none, so that equal lines are beside each other. Lines
     that differ have the theme's colors for added and removed lines and a sign at the edge. Both sides scroll together, and
     their text can be selected and copied, not changed. F8 and Shift+F8, and buttons for them, go to the next and the
