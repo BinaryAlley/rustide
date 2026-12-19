@@ -198,6 +198,27 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   (THEMEDARK-047). Its text is near-white.
 - **MAINWIN-034** — At its left, 4 px from the window edge, is a 16 px glyph (a small framed box), and 8 px after it
   the status text, which reads "Ready" when the IDE is idle.
+- **MAINWIN-046** — **The text never moves anything.** It begins at its fixed place and may fill the room up to 16 px
+  before the first item at its right, in whatever part of the bar that is. A longer text is cut off at its end with
+  "...", and the whole text shows as a tooltip (decision; looks and timing of MAINWIN-042). No item's place depends on
+  the text, its length or its changes (operator, 2026-12-19). Items that belong to the text stand not after it, but as
+  MAINWIN-047 says.
+- **MAINWIN-047** — **The place for what runs**, such as a build, is between the text and the items of MAINWIN-035,
+  close to them. It is the same for every feature. In the product a progress bar of 100 px stands there, 15 px after it
+  a glyph of 14 px, and 89 px later the first repository item (observed on the operator's capture of a build). In
+  Rustide (decision, except where the operator is named):
+  - Its right end keeps a gap to the first item at the right: 88 px in a window at least 1,200 px wide, 8 px in a
+    narrower one. Without items at the right it keeps that gap to the right end of the bar.
+  - **It is set when something appears there, and then held.** While items at the right change their width, come or go,
+    nothing in this place moves; the gap takes it up (operator, 2026-12-19: nothing may shift). Only when less than 8 px
+    would be left, everything here moves to the left as far as needed, and does not go back while something runs.
+  - Changing the window's width sets the place anew; it goes with the right edge of the window.
+  - When it appears or goes, text and items at the right stay where they are. Only a long text is cut off earlier.
+  - If a second thing runs at the same time, it stands at the left of the first, so the first does not move.
+- **MAINWIN-048** — **Narrow windows** (decision). First the text is cut off, down to 160 px, enough for the beginning
+  of a build's text with its numbers and time. Then whole items leave, the least important first, whatever part they
+  stand in: what informs all the time, then the progress of what runs, then what stops it. Only when nothing more can
+  leave, the text gets less than 160 px.
 - **MAINWIN-035** — At its right, right-aligned, the capture shows repository items, each a 16 px glyph, a value and,
   for most, a small upward triangle that opens a menu: outgoing and incoming commit counts (shown as "99+ / 0"),
   the count of changed files (pencil glyph), the current branch name (branch glyph), and the repository name
@@ -250,6 +271,9 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
 | Status glyph and "Ready" | glyph x 4–19; text x 28–60, y 1023–1034 | pixel extents |
 | Status right items | x 1417–1909; notification bell x 1890–1909 | pixel extents |
 | Inactive pane title text | x 1446, y 77–89 | pixel extents |
+| Progress bar during a build | x 1199–1298, 100 px; 15 px tall, 4 px below the status bar's top; 1 px border at the top, right and bottom of the part that is not filled | pixel runs, operator's capture of 2026-12-19, 1920 px wide |
+| Glyph after it | x 1314–1327 | the same |
+| First item at the right in that capture | x 1417 | the same |
 
 ## Edge cases
 
@@ -271,4 +295,4 @@ points to 100% display scaling (inferred). Colors are single-pixel samples (Syst
 - Tab coloring settings, tab pinning and tab overflow.
 
 Not visible in the captures: the main window at sizes other than maximized; the menu row with a native title bar;
-document tab hover states; the status bar in states other than idle (building, debugging).
+document tab hover states. The status bar during a build is in MAINWIN-047 and BUILD-053.

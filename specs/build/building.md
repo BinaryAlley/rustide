@@ -201,13 +201,12 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   the edge and it stays hidden. The keyboard focus stays where it is, also in a floating window; only when the window in
   use is covered by the one that is shown, because both are in one group, the focus goes on to that one (decision, 2026-12-19).
 - **BUILD-053** (stage 1) — **Status bar** (MAINWIN-033, MAINWIN-034). While a build runs, the text names it and its
-  progress (the texts are decisions). An animated glyph in place of the framed box (public documentation for an icon that
-  shows a running build) comes when the framed box itself is drawn, in stage 2 (decision, 2026-12-19):
+  progress (the texts are decisions):
 
   | State | Text, for example |
   |---|---|
   | saving, starting | Build started... |
-  | running | Building 3 of 12: Shop.Web (0:41) |
+  | running | Building 3 of 12 (0:41): Shop.Web |
   | being cancelled | Cancelling build... |
   | succeeded | Build succeeded |
   | succeeded with warnings | Build succeeded, 4 warnings |
@@ -215,21 +214,30 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   | failed | Build failed, 2 errors |
   | cancelled | Build cancelled |
 
-  The first number is the number of projects that have ended, plus one; the name is that of the project started last.
-  Until the first project starts the text stays "Build started...", and the first number is never more than the second.
-  Before a count of one stands "1 error" or "1 warning"; a failure without an error in the list reads "Build failed";
-  warnings are named rather than that everything is up to date, skipped projects do not count for either; when no project
-  takes part, it reads "Build succeeded, there was nothing to build" (decision, 2026-12-19).
-  The time is the running time, updated once a second, from an hour on as 1:02:41. Rebuild and Clean use their own words. The result stays until
-  another message replaces it (observed). The product shows less: "Build started..." for about a second, then "Ready"
-  until the end, then "Build succeeded", "Build failed" or "Build canceled"; its whole status bar has a violet fill
-  while a build runs (THEMEDARK-300), and a glyph of small blocks moves at the right, before the Git items, without a
-  tooltip (observed).
-- **BUILD-054** (stage 1) — After the text come a 100 px wide progress bar, filled by the share of projects that have
-  ended and never moving back, and a small cross that runs `build.cancel`, with the tooltip "Cancel Build (Ctrl+Break)". Both are shown only while a build runs
-  (decision; colors THEMEDARK-219). Clicking the text shows the Output window, or after a failed build the Error List
-  (decision). In a narrow window both stay longer than the items of other features, and the cross longest, so that a
-  build can always be cancelled there (decision, 2026-12-19).
+  **Nothing else in the bar moves when the text changes** (operator, 2026-12-19; MAINWIN-046). The project's name comes
+  last, so that the numbers and the time before it stay where they are when the name changes, and a name that is too
+  long for the room is what gets cut off (decision, 2026-12-19). All digits are equally wide, so a running time does not
+  shift the name either; it may shift by one digit, at ten minutes or at the tenth project. The first number is the
+  number of projects that have ended, plus one; the name is that of the project started last. Until the first project
+  starts the text stays "Build started...", and the first number is never more than the second. Before a count of one
+  stands "1 error" or "1 warning"; a failure without an error in the list reads "Build failed"; warnings are named
+  rather than that everything is up to date, skipped projects do not count for either; when no project takes part, it
+  reads "Build succeeded, there was nothing to build" (decision, 2026-12-19). The time is the running time, updated once
+  a second, from an hour on as 1:02:41. Rebuild and Clean use their own words. The result stays until another message
+  replaces it (observed). The product shows less: "Build started..." for about a second, then "Ready" until the end,
+  then "Build succeeded", "Build failed" or "Build canceled"; its whole status bar has a violet fill while a build runs
+  (THEMEDARK-300), and a glyph of small blocks moves at the right, before the Git items, without a tooltip (observed). A
+  progress bar stands left of that glyph, at the place and with the size of MAINWIN-047, while the text at the left
+  reads "Ready" (observed on the operator's capture of a larger solution; in our small sample none was seen).
+- **BUILD-054** (stage 1) — In the place for what runs (MAINWIN-047) stand, from left to right: a progress bar, 100 ×
+  15 px (observed), filled by the share of projects that have ended and never moving back (decision; what share the
+  product shows is not known); from stage 2 on the moving glyph, 15 px after it (observed); and a small cross that runs
+  `build.cancel`, with the tooltip "Cancel Build (Ctrl+Break)" (decision). All are there from the moment the build
+  counts as running until it has ended, "Cancelling build..." included, at fixed places and with fixed sizes, so that
+  nothing shifts while a build runs (operator, 2026-12-19; colors THEMEDARK-219). Clicking the text shows the Output
+  window, or after a failed build the Error List (decision). In a narrow window bar and cross stay longer than the items
+  of other features, and the cross longest, so that a build can always be cancelled there (MAINWIN-048; decision,
+  2026-12-19).
 
 ### Project dependencies and build order
 
@@ -294,12 +302,12 @@ Rustide draws its own (AGENTS.md rule 16).
 | Build | Small light gray blocks with a blue arrow pointing down onto them, as in the context menus. | The same drawing as the context menus' Build row. |
 | Publish | A blue globe with an arrow. | The same drawing as the context menus' Publish row. |
 | Build running, status bar | Small white blocks into which an arrow drops, about 16 px, moving (observed). | Our own small blocks that appear one after the other, light gray as the other status glyphs (THEMEDARK-047). |
-| Cancel, status bar | Not observed; Rustide's own addition. | The close cross of the title bars, 10 px. |
+| Cancel, status bar | The product has none; Rustide's own addition. | The close cross of the title bars, 10 px. |
 
 ## Measurements
 
 The Build menu is drawn as the other menus (MENUBAR-008 to MENUBAR-016); the published screenshots are scaled, so no
-sizes were taken from them. The 100 px of BUILD-054 is a decision.
+sizes were taken from them. The status bar's sizes are in main-window.md.
 
 | Item | Value | How measured |
 |---|---|---|
