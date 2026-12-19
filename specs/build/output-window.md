@@ -30,9 +30,9 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   | # | Control | Tooltip | Command | Stage |
   |---|---|---|---|---|
   | 1 | the label "Show output from:" and a drop-down box 230 px wide | Show output from | `output.select-source` | 1 |
-  | 2 | Find Message in Code | Find Message in Code | `output.go-to-message` | 2 |
-  | 3 | Go to Previous Message | Go to Previous Message (Shift+F8) | `output.previous-message` | 2 |
-  | 4 | Go to Next Message | Go to Next Message (F8) | `output.next-message` | 2 |
+  | 2 | Find Message in Code | Find Message in Code | `output.go-to-message` | 1 |
+  | 3 | Go to Previous Message | Go to Previous Message | `output.previous-message` | 2 |
+  | 4 | Go to Next Message | Go to Next Message | `output.next-message` | 2 |
   | 5 | Clear All | Clear All | `output.clear` | 2 |
   | 6 | Toggle Word Wrap | Toggle Word Wrap | `output.toggle-word-wrap` | 2 |
 
@@ -87,7 +87,8 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   in Code, Go to Previous Message, Go to Next Message, a separator, Clear All, Word Wrap with a check mark. The product
   has Copy "Ctrl+C", a separator, Clear All, Delete "Del", Stop Search "Alt+F3, S", a separator, Go To Location, Go To
   Next Location "F8", Go To Previous Location "Shift+F8" (observed, open question 3). A right-click moves the caret to
-  the place clicked, and the first of the three is disabled on a line without a place (observed).
+  the place clicked, and the first of the three is disabled on a line without a place (observed). On selected text it
+  keeps the selection, so that Copy copies it (decision, 2026-12-19).
 - **OUTPUT-032** (stage 2) — **Clear All** empties the chosen output (public documentation), also while a build writes
   to it; later lines follow. It changes nothing in the Error List, and entries whose message was cleared can still be
   opened (decision).
@@ -118,19 +119,20 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
 - **OUTPUT-044** (stage 1) — When the host had to leave out lines because they came too fast (shared-behavior.md, item
   9), a line of our own at that place says how many (AGENTS.md rule 30; decision).
 - **OUTPUT-045** (stage 1) — **Characters**: line breaks may be LF, CRLF or CR. Text written for a terminal loses its
-  color and cursor sequences; a tab goes to the next multiple of four columns; any other control character is shown as a
-  small box. Nothing in the text is ever run or opened by itself (decision).
+  color and cursor sequences; a tab goes to the next multiple of four columns; any other control character is shown as
+  the editor shows it (decision, 2026-12-19). Nothing in the text is ever run or opened by itself (decision).
 
 ### Going to the code
 
 - **OUTPUT-050** (stage 1) — **Double-clicking** a message that names a place in a file opens the file there: the line
   is in view, the caret at the column, and the editor has the focus (public documentation: messages can be selected to
   go to their line; that it takes a double-click is observed). The status bar then shows the
-  message, without its place: "error CS0103: The name ..." (observed), and the product draws a small outlined mark in
+  message, without its place: "error CS0103: The name ..." (observed; without a code "error: The name ...", decision, 2026-12-19), and the product draws a small outlined mark in
   the editor's margin beside the line (observed; left out until bookmarks and breakpoints bring that margin). Enter on
   such a line does the same (inferred). On any other line a double-click selects the word, as in the editor (inferred).
 - **OUTPUT-056** (stage 1) — The command `output.go-to-message` with a `line` belongs to stage 1, as it is what the
-  double-click runs. Its toolbar button, which acts on the line of the caret, follows in stage 2 (decision).
+  double-click runs. Without one it goes to the message of the caret's line. Its toolbar button and its row in the
+  context menu do that from stage 1 on too, since the red follows the command (AGENTS.md rule 30; decision, 2026-12-19).
 - **OUTPUT-051** (stage 1) — **Which lines have a place** is known from the data that came with them
   (shared-behavior.md, item 6), not from reading the text. A message of several lines has its place on each of them
   (decision).
@@ -139,7 +141,8 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   the file could not be read. Whether a file is there is never asked on the way, since that could make Rustide wait for a
   disk or a network (AGENTS.md rule 24; decision, revised 2026-12-18).
 - **OUTPUT-053** (stage 1) — The message whose place was opened last is marked by a box over its full row
-  (THEMEDARK-212), until another is opened or the output is emptied (decision). The product selects the line's text
+  (THEMEDARK-212), until another is opened or the output is emptied (decision). For a message of several lines that is
+  the line it was opened from (decision, 2026-12-19). The product selects the line's text
   instead, in the blue of selected text (observed).
 - **OUTPUT-054** (stage 2) — **Find Message in Code** opens the place of the message at the caret (public
   documentation). **Go to Next Message** and **Go to Previous Message** go from the marked message, or the caret, to the

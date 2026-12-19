@@ -63,6 +63,7 @@ Each stage is useful alone, after the ones before it. "Build n" is a stage of sh
   of its own kind for its lines. Copying, saving and searching work on the plain text (decision).
 - **OUTCOLOR-005** (stage 1) — **What stays on top**: the fill of selected text (OUTPUT-030), the box of the message
   opened last (OUTPUT-053) and the marks of the find bar are drawn as before, with the line's color on them (decision).
+  Selected text on the line with the box shows the fill of selected text (decision, 2026-12-19).
 - **OUTCOLOR-006** (stage 1) — **Off.** `output.color-lines` switches all colors off; then all text has the one color of
   OUTPUT-003 (decision; the page has no such option, because the extension itself can be removed).
 - **OUTCOLOR-007** (stage 1) — A change of any setting of this spec recolors the text that is there already, at once and
