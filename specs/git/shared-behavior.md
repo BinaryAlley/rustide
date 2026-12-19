@@ -334,6 +334,15 @@ All of this is a decision of 2026-12-18.
   reset, pull and deleting a branch or tag. Under **Discard Unsaved Work**: undoing changes, replacing a conflicted file
   that was edited, checking out over changed files, and dropping stashes. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
   both, such as Commit All and Push, needs both. People are not affected.
+- **GITBASE-098** (stage 1) — **Git's own data folder is closed to agents**, whatever their permissions (decision,
+  2026-12-19). Its configuration and hooks name programs that Git starts, also while Rustide only reads the repository
+  (GITBASE-097) or stages files, so an agent that could write there could run any program. Every command that names a
+  path is refused when the path is an entry named `.git` or lies in one: at any depth, whether it exists yet or not, in
+  any spelling the operating system takes for that name, and also when it is reached through a link. This holds inside
+  the folders an agent may use too. The result says "This did not run. AI agents cannot use Git's own data folder."
+  Names such as `.gitignore`, `.gitattributes` and `.github` are ordinary. FILEOP-212 says the same for file operations.
+  A document from that folder which the user has opened can be read by agents like any other, but not edited or saved,
+  as MCPOPTIONS-054 says for Rustide's settings.
 - **GITBASE-086** (stage 1) — **Long lists** are long states
   ([../shell/reading-long-state.md](../shell/reading-long-state.md), LONGSTATE-001): the changed files, branches,
   stashes and commits.
