@@ -1,6 +1,7 @@
 //! The [`SharedSearch`] type, and the settings that keep it (FINDFILES-007, QUICKFIND-005).
 
 use gpui::App;
+use rustide_commands::CommandArguments;
 use rustide_text_search::{SearchOption, TextQuery};
 
 use crate::{EarlierTexts, Setting, SettingsRegistry};
@@ -9,22 +10,22 @@ use crate::{EarlierTexts, Setting, SettingsRegistry};
 const EARLIER_TEXTS: Setting<EarlierTexts> = Setting {
     name: "find-in-files.earlier-texts",
     default: EarlierTexts::new(),
-    description: "The last 20 texts that were searched for with Find in Files, the latest first.",
+    description: "The last 20 texts that were searched for with Quick Find or Find in Files, the latest first.",
 };
 
 /// Whether the next search tells capitals from small letters.
 const MATCH_CASE: Setting<bool> =
-    Setting { name: "find-in-files.match-case", default: false, description: "Whether Find in Files tells capitals from small letters." };
+    Setting { name: "find-in-files.match-case", default: false, description: "Whether Quick Find and Find in Files tell capitals from small letters." };
 
 /// Whether the next search finds only whole words.
 const MATCH_WHOLE_WORD: Setting<bool> =
-    Setting { name: "find-in-files.match-whole-word", default: false, description: "Whether Find in Files finds only whole words." };
+    Setting { name: "find-in-files.match-whole-word", default: false, description: "Whether Quick Find and Find in Files find only whole words." };
 
 /// Whether the next search takes its text as a regular expression.
 const USE_REGULAR_EXPRESSIONS: Setting<bool> = Setting {
     name: "find-in-files.use-regular-expressions",
     default: false,
-    description: "Whether Find in Files takes the search text as a regular expression.",
+    description: "Whether Quick Find and Find in Files take the search text as a regular expression.",
 };
 
 /// What the user searched for last, which every feature that searches texts begins with and keeps for the others.
@@ -59,6 +60,27 @@ impl SharedSearch {
             should_match_whole_word: SettingsRegistry::get(app, &MATCH_WHOLE_WORD),
             should_use_expressions: SettingsRegistry::get(app, &USE_REGULAR_EXPRESSIONS),
         }
+    }
+
+    /// Returns `query` with what `arguments` say instead: the text as `text`, and each option by its name ([`SearchOption::name`]) as `true` or `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns which option has another value.
+    pub fn query_with(mut query: TextQuery, arguments: &CommandArguments) -> Result<TextQuery, String> {
+        if let Some(text) = arguments.get("text") {
+            text.clone_into(&mut query.text);
+        }
+        for option in SearchOption::ALL {
+            let Some(value) = arguments.get(option.name()) else { continue };
+            let is_on = value.parse().map_err(|_| format!("{} is either true or false.", option.name()))?;
+            match option {
+                SearchOption::MatchCase => query.should_match_case = is_on,
+                SearchOption::MatchWholeWord => query.should_match_whole_word = is_on,
+                SearchOption::UseRegularExpressions => query.should_use_expressions = is_on,
+            }
+        }
+        Ok(query)
     }
 
     /// Returns the texts that the user searched for last.

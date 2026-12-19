@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, SelectionChange, StartingCommandHandler};
+use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, SelectionChange, SharedSearch, StartingCommandHandler};
 
 use crate::{FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices};
 
@@ -171,22 +171,7 @@ fn document_focus(arguments: &CommandArguments) -> Result<DocumentFocus, String>
 /// Returns which argument makes no sense.
 fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, String> {
     let mut choices = SearchChoices::chosen_last(app);
-    if let Some(text) = arguments.get("text") {
-        text.clone_into(&mut choices.query.text);
-    }
-    let query = &mut choices.query;
-    for (name, option) in [
-        ("matchCase", &mut query.should_match_case),
-        ("matchWholeWord", &mut query.should_match_whole_word),
-        ("useRegularExpressions", &mut query.should_use_expressions),
-    ] {
-        match arguments.get(name) {
-            Some("true") => *option = true,
-            Some("false") => *option = false,
-            Some(_) => return Err(format!("{name} is either true or false.")),
-            None => {}
-        }
-    }
+    choices.query = SharedSearch::query_with(choices.query, arguments)?;
     if let Some(name) = arguments.get("lookIn") {
         choices.look_in = LookIn::from_argument(name)?;
     }

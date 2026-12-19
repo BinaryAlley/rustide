@@ -48,7 +48,7 @@ impl TooltipMemory {
 
     /// Returns `element`, a control without a border that is known by `key` in its view, with the tooltip that `text` words when it shows. A press on the
     /// element keeps the tooltip away. `is_wrapped` says whether a line that is too long goes on in the next one. The element has to be a `relative` one.
-    pub(crate) fn attach(
+    pub fn attach(
         element: Stateful<Div>,
         key: &str,
         text: impl Fn(&App) -> SharedString + 'static,

@@ -73,7 +73,7 @@ pub use shown_character::ShownCharacter;
 pub use structure_kind::StructureKind;
 pub use structure_provider::StructureProvider;
 pub use structure_region::StructureRegion;
-pub use text_at_hand::text_at_hand;
+pub use text_at_hand::{place_at_hand, text_at_hand};
 pub use text_marks::TextMarks;
 pub use visual_columns::{next_column, offset_at_column, shown_characters, text_columns};
 pub use word_lengths::{word_length_after, word_length_before, word_lengths_around};

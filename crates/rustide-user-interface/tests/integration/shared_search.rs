@@ -1,6 +1,7 @@
 //! Integration tests for [`SharedSearch`]: what one feature searched for is there for the next (FINDFILES-007, QUICKFIND-005).
 
 use gpui::TestAppContext;
+use rustide_commands::CommandArguments;
 use rustide_text_search::{SearchOption, TextQuery};
 use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch};
 
@@ -67,4 +68,45 @@ fn last_query_when_texts_and_options_were_kept_should_return_the_last_ones() {
     assert_eq!(after_texts, query("Item", None));
     assert_eq!(after_options, SearchOption::ALL.map(|option| query("Item", Some(option))));
     assert_eq!(context.read(SharedSearch::earlier_texts).texts(), ["Item", "Cart"]);
+}
+
+/// Covers QUICKFIND-042 and FINDFILES-064: what a command names replaces that part of the query, and the rest stays.
+#[test]
+fn query_with_when_arguments_name_some_parts_should_change_only_those() {
+    // Arrange
+    let query = TextQuery { text: "cart".to_owned(), should_match_case: true, should_match_whole_word: false, should_use_expressions: true };
+    let cases = [
+        (CommandArguments::default(), query.clone()),
+        (CommandArguments::default().with("text", ""), TextQuery { text: String::new(), ..query.clone() }),
+        (
+            CommandArguments::default().with("matchCase", "false").with("matchWholeWord", "true"),
+            TextQuery { should_match_case: false, should_match_whole_word: true, ..query.clone() },
+        ),
+        (CommandArguments::default().with("useRegularExpressions", "false"), TextQuery { should_use_expressions: false, ..query.clone() }),
+    ];
+
+    for (arguments, expected) in cases {
+        // Act
+        let changed = SharedSearch::query_with(query.clone(), &arguments);
+
+        // Assert
+        assert_eq!(changed, Ok(expected), "{arguments:?}");
+    }
+}
+
+/// Covers AGENTS.md rule 40 for the error: an option is either on or off, and the message names the one that is neither.
+#[test]
+fn query_with_when_an_option_is_neither_on_nor_off_should_name_it() {
+    for option in SearchOption::ALL {
+        for value in ["", "yes", "True", "1"] {
+            // Arrange
+            let query = TextQuery { text: "cart".to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false };
+
+            // Act
+            let refused = SharedSearch::query_with(query, &CommandArguments::default().with(option.name(), value));
+
+            // Assert
+            assert!(refused.as_ref().is_err_and(|message| message.contains(option.name())), "{value}: {refused:?}");
+        }
+    }
 }

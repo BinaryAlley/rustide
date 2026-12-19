@@ -232,7 +232,7 @@ pub use document_view::DocumentView;
 pub use document_visibility::DocumentVisibility;
 pub use document_well::{DocumentWell, DocumentWellEvent};
 pub use document_well_view::DocumentWellView;
-pub use dot_grip::{DotGripOrientation, dot_grip};
+pub use dot_grip::{DotGripOrientation, corner_grip, dot_grip};
 pub use earlier_texts::EarlierTexts;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};

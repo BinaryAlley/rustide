@@ -7,7 +7,6 @@ use rustide_user_interface::{ToolbarButton, ToolbarDropDownBox, ToolbarItem, Too
 use crate::{
     active_search::{ActiveSearch, SearchStatus},
     find_commands::{NEXT_RESULT, PREVIOUS_RESULT, REFRESH, STOP},
-    find_in_files::quoted,
     result_list::ResultList,
     search_place::SearchPlace,
     window_commands::{CLEAR_ALL_FILTERS, COPY, FILTER_RESULTS, GROUP_BY, KEEP_RESULTS, LIST_VIEW, MODIFY_FIND, SEARCH_RESULTS},
@@ -40,7 +39,7 @@ pub(crate) fn toolbar_items(metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
 
 /// Returns the title of the window while it shows the results of `search`, or of none.
 pub(crate) fn title(search: Option<&ActiveSearch>) -> String {
-    search.map_or_else(|| "Find Results".to_owned(), |shown| format!("Find \"{}\"", quoted(&shown.choices.query.text)))
+    search.map_or_else(|| "Find Results".to_owned(), |shown| format!("Find \"{}\"", shown.choices.query.quoted()))
 }
 
 /// Returns the line that repeats `search`: its text, the options that are on, and where it looks.
@@ -52,7 +51,7 @@ pub(crate) fn description(search: &ActiveSearch) -> String {
         SearchPlace::Folder(folder) => format!("{label} ({})", folder.display()),
         SearchPlace::Solution | SearchPlace::Project(_) | SearchPlace::OpenDocuments | SearchPlace::Document(_) => label.to_owned(),
     };
-    let parts: Vec<String> = [format!("Find all \"{}\"", quoted(&query.text))].into_iter().chain(options).chain([place]).collect();
+    let parts: Vec<String> = [format!("Find all \"{}\"", query.quoted())].into_iter().chain(options).chain([place]).collect();
     parts.join(", ")
 }
 

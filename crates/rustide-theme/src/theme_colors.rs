@@ -212,6 +212,34 @@ pub struct ThemeColors {
     pub find_match_scroll_bar: ThemeColor,
     /// The mark behind the match that is selected, in place of [`Self::find_match`] (THEMEDARK-326).
     pub find_match_selected: ThemeColor,
+    /// The box over the editor that finds text (THEMEDARK-320, as the next three).
+    pub find_box_fill: ThemeColor,
+    /// Its border at the left, the right and the bottom.
+    pub find_box_border: ThemeColor,
+    /// The line along its bottom edge while it has the focus.
+    pub find_box_focus_line: ThemeColor,
+    /// The grip of the box, and the number of matches in it (THEMEDARK-327).
+    pub find_box_glyph: ThemeColor,
+    /// A button of the box under the pointer (THEMEDARK-320).
+    pub find_box_hover_fill: ThemeColor,
+    /// The frame of an option of the box that is on (THEMEDARK-321).
+    pub find_box_option_frame: ThemeColor,
+    /// The search text in the box (THEMEDARK-322).
+    pub find_box_text_fill: ThemeColor,
+    /// The search text while its list is open (THEMEDARK-322), and the line in that list.
+    pub find_box_text_open_fill: ThemeColor,
+    /// The letters in the box and in its lists (THEMEDARK-322, THEMEDARK-323).
+    pub find_box_text: ThemeColor,
+    /// The heading in the list of earlier texts (specs/search/quick-find.md, Measurements).
+    pub find_box_heading: ThemeColor,
+    /// The control that says where to search, while its list is open (THEMEDARK-323, as the next three).
+    pub find_box_place_open_fill: ThemeColor,
+    /// The arrow's part of that control then.
+    pub find_box_place_open_arrow_fill: ThemeColor,
+    /// The border of the list of places.
+    pub find_box_place_list_border: ThemeColor,
+    /// The row of the place that is searched.
+    pub find_box_chosen_place_fill: ThemeColor,
     /// The completion list's background, behind the rows and the filter bar (THEMEDARK-092).
     pub completion_list_fill: ThemeColor,
     /// The 1 px border around the completion list (THEMEDARK-093).

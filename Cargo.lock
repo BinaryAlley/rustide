@@ -4686,6 +4686,7 @@ dependencies = [
  "rustide-host-protocol",
  "rustide-output-window",
  "rustide-platform",
+ "rustide-quick-find",
  "rustide-solution-explorer",
  "rustide-testkit",
  "rustide-theme",
@@ -4944,6 +4945,25 @@ dependencies = [
  "tracing",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rustide-quick-find"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-editor",
+ "rustide-editor-view",
+ "rustide-language",
+ "rustide-text",
+ "rustide-text-search",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

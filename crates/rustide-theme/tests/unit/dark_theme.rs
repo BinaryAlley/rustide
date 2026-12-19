@@ -412,10 +412,24 @@ fn dark_theme_when_called_should_mark_what_is_not_implemented_in_red() {
 #[test]
 fn dark_theme_when_called_should_color_the_matches_of_a_search_with_their_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 3] = [
+    let cases: [(&str, ColorToken, ThemeColor); 17] = [
         ("THEMEDARK-324 mark behind a match, 80% of 255 is 204", |colors| colors.find_match, ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC)),
         ("THEMEDARK-325 mark in the scroll bar", |colors| colors.find_match_scroll_bar, ThemeColor::rgb(0x77, 0x38, 0x00)),
         ("THEMEDARK-326 the match that is selected", |colors| colors.find_match_selected, ThemeColor::rgb(0x26, 0x4F, 0x78)),
+        ("THEMEDARK-320 find_box_fill", |colors| colors.find_box_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-320 find_box_border", |colors| colors.find_box_border, ThemeColor::rgb(0x42, 0x42, 0x42)),
+        ("THEMEDARK-320 find_box_focus_line", |colors| colors.find_box_focus_line, ThemeColor::rgb(0x71, 0x60, 0xE8)),
+        ("THEMEDARK-320, THEMEDARK-327 find_box_glyph", |colors| colors.find_box_glyph, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-320 find_box_hover_fill", |colors| colors.find_box_hover_fill, ThemeColor::rgb(0x33, 0x33, 0x33)),
+        ("THEMEDARK-321 find_box_option_frame", |colors| colors.find_box_option_frame, ThemeColor::rgb(0x70, 0x70, 0x70)),
+        ("THEMEDARK-322 find_box_text_fill", |colors| colors.find_box_text_fill, ThemeColor::rgb(0x1F, 0x1F, 0x1F)),
+        ("THEMEDARK-322 find_box_text_open_fill", |colors| colors.find_box_text_open_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-322 find_box_text", |colors| colors.find_box_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("measured find_box_heading", |colors| colors.find_box_heading, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-323 find_box_place_open_fill", |colors| colors.find_box_place_open_fill, ThemeColor::rgb(0x33, 0x33, 0x33)),
+        ("THEMEDARK-323 find_box_place_open_arrow_fill", |colors| colors.find_box_place_open_arrow_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-323 find_box_place_list_border", |colors| colors.find_box_place_list_border, ThemeColor::rgb(0x70, 0x70, 0x70)),
+        ("THEMEDARK-323 find_box_chosen_place_fill", |colors| colors.find_box_chosen_place_fill, ThemeColor::rgb(0x1A, 0x1A, 0x1A)),
     ];
 
     // Act
@@ -630,4 +644,22 @@ fn dark_theme_when_called_should_size_and_color_the_windows_of_find_in_files_as_
     assert_eq!((metrics.find_button_width, metrics.find_button_height, metrics.find_button_gap), (pixels(106.0), pixels(23.0), pixels(8.0)));
     assert_eq!((metrics.find_button_pitch, metrics.find_results_row_height), (pixels(39.0), pixels(19.0)));
     assert!(metrics.find_button_pitch > metrics.find_button_height && metrics.find_check_box_pitch > metrics.find_check_box_size, "rows do not overlap");
+}
+
+/// Covers QUICKFIND-050 and the measurements of specs/search/quick-find.md: the parts of the box fill it as measured.
+#[test]
+fn dark_theme_when_called_should_size_the_box_of_quick_find_as_measured() {
+    // Arrange
+    let metrics = dark_theme().metrics;
+
+    // Act
+    let button = metrics.toolbar_button_width.get();
+    let buttons_width = [metrics.find_box_button_gap.get(), button, metrics.find_box_menu_button_width.get(), button].iter().sum::<f32>();
+    let rows = [metrics.find_box_text_height.get(), metrics.find_box_option_size.get(), metrics.find_box_line_height.get()].iter().sum::<f32>();
+
+    // Assert
+    let inner_width = metrics.find_box_width.get() - 2.0;
+    assert!((inner_width - metrics.find_box_text_left.get() - buttons_width - 1.0 - 195.0).abs() < f32::EPSILON, "the search text is 195 px wide");
+    assert!((rows + 3.0 * metrics.find_box_gap.get() - 58.0).abs() < f32::EPSILON, "the box is 58 px high inside");
+    assert!(metrics.find_box_grip_area > metrics.find_box_grip_size && metrics.find_box_grip_area < metrics.find_box_text_left, "the grip is beside the text");
 }

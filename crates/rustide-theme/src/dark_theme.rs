@@ -129,6 +129,20 @@ const fn dark_colors() -> ThemeColors {
         find_match: ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC),                   // THEMEDARK-324, 80% of 255
         find_match_scroll_bar: ThemeColor::rgb(0x77, 0x38, 0x00),               // THEMEDARK-325
         find_match_selected: ThemeColor::rgb(0x26, 0x4F, 0x78),                 // THEMEDARK-326
+        find_box_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                       // THEMEDARK-320
+        find_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),                     // THEMEDARK-320
+        find_box_focus_line: ThemeColor::rgb(0x71, 0x60, 0xE8),                 // THEMEDARK-320
+        find_box_glyph: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                      // THEMEDARK-320, THEMEDARK-327
+        find_box_hover_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                 // THEMEDARK-320
+        find_box_option_frame: ThemeColor::rgb(0x70, 0x70, 0x70),               // THEMEDARK-321
+        find_box_text_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                  // THEMEDARK-322
+        find_box_text_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-322
+        find_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                       // THEMEDARK-322
+        find_box_heading: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                    // measured
+        find_box_place_open_fill: ThemeColor::rgb(0x33, 0x33, 0x33),            // THEMEDARK-323
+        find_box_place_open_arrow_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),      // THEMEDARK-323
+        find_box_place_list_border: ThemeColor::rgb(0x70, 0x70, 0x70),          // THEMEDARK-323
+        find_box_chosen_place_fill: ThemeColor::rgb(0x1A, 0x1A, 0x1A),          // THEMEDARK-323
         completion_list_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                // THEMEDARK-092
         completion_list_border: ThemeColor::rgb(0x2E, 0x2E, 0x2E),              // THEMEDARK-093
         completion_filter_bar_line: ThemeColor::rgb(0x2E, 0x2E, 0x2E),          // THEMEDARK-093
@@ -423,6 +437,26 @@ const fn dark_metrics() -> ThemeMetrics {
         find_results_row_height: LogicalPixels::new(19.0),
         find_results_file_width: LogicalPixels::new(150.0),
         find_results_number_width: LogicalPixels::new(35.0),
+        find_box_width: LogicalPixels::new(280.0),
+        find_box_gap: LogicalPixels::new(4.0),
+        find_box_line_height: LogicalPixels::new(4.0),
+        find_box_text_left: LogicalPixels::new(22.0),
+        find_box_text_height: LogicalPixels::new(22.0),
+        find_box_text_inset: LogicalPixels::new(6.0),
+        find_box_caret_height: LogicalPixels::new(16.0),
+        find_box_text_button_width: LogicalPixels::new(18.0),
+        find_box_arrow_width: LogicalPixels::new(12.0),
+        find_box_switch_size: LogicalPixels::new(21.0),
+        find_box_button_gap: LogicalPixels::new(2.0),
+        find_box_menu_button_width: LogicalPixels::new(14.0),
+        find_box_option_size: LogicalPixels::new(20.0),
+        find_box_place_right: LogicalPixels::new(24.0),
+        find_box_place_inset: LogicalPixels::new(4.0),
+        find_box_grip_size: LogicalPixels::new(7.0),
+        find_box_grip_area: LogicalPixels::new(16.0),
+        find_box_text_list_difference: LogicalPixels::new(5.0),
+        find_box_text_row_height: LogicalPixels::new(20.0),
+        find_box_place_row_height: LogicalPixels::new(18.0),
     }
 }
 

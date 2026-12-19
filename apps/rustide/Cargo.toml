@@ -30,6 +30,7 @@ rustide-find-in-files.workspace = true
 rustide-output-window.workspace = true
 rustide-git.workspace = true
 rustide-platform.workspace = true
+rustide-quick-find.workspace = true
 rustide-solution-explorer.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true

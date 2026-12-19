@@ -20,6 +20,7 @@ mod one_document_for_a_file;
 mod options_and_agents;
 mod options_tree;
 mod output_window;
+mod quick_find;
 mod start_or_exit;
 mod undo_redo;
 mod visible_build;

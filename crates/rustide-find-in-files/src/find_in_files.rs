@@ -40,9 +40,6 @@ const RESULTS_STATE: &str = "find-in-files.results";
 /// The state of what the next search does (FINDFILES-003).
 const SEARCH_STATE: &str = "find-in-files.search";
 
-/// The most characters of the search text that a message or a title repeats.
-const MAXIMUM_QUOTED_LENGTH: usize = 100;
-
 /// Find in Files (specs/search/find-in-files.md): what to search for and where, the search that runs, and the list of what was found.
 ///
 /// Files are found, read and searched on other threads ([`SearchRun`], [`FindStep`]). The user interface thread takes over what they found at most once a
@@ -258,7 +255,7 @@ impl FindInFiles {
             task_context.update(|app| {
                 CommandDispatcher::run_for(app, origin, |step_app| match outcome {
                     Ok(Some(found)) => Self::go_to_match(&this, &found, (first_edit, direction), step_app),
-                    Ok(None) => Self::end_without_match(&this, StepStatus::NotFound, format!("\"{}\" was not found.", quoted(&choices.query.text)), step_app),
+                    Ok(None) => Self::end_without_match(&this, StepStatus::NotFound, format!("\"{}\" was not found.", choices.query.quoted()), step_app),
                     Err(message) => Self::end_without_match(&this, StepStatus::Stopped, message, step_app),
                 });
             });
@@ -482,11 +479,6 @@ impl FindInFiles {
             "step": self.step.as_ref().map(ActiveStep::to_json),
         })
     }
-}
-
-/// Returns `text` as a message in the status bar or a title repeats it: in one line, and cut when it is long.
-pub(crate) fn quoted(text: &str) -> String {
-    text.chars().take(MAXIMUM_QUOTED_LENGTH).map(|character| if character.is_control() { ' ' } else { character }).collect()
 }
 
 #[cfg(test)]

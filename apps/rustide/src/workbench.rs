@@ -14,6 +14,7 @@ use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions};
 use rustide_output_window::OutputWindow;
+use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -78,6 +79,8 @@ impl Workbench {
         register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
+        register_quick_find(app, &documents)?;
+        register_quick_find_options(app)?;
         let git = GitService::create(git_options, &solution, &documents, app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");

@@ -453,4 +453,45 @@ pub struct ThemeMetrics {
     pub find_results_file_width: LogicalPixels,
     /// The columns Line and Col of the results.
     pub find_results_number_width: LogicalPixels,
+    /// The box over the editor that finds text, with its borders: as narrow as it can be, which it is at first (specs/search/quick-find.md, as the ones
+    /// below).
+    pub find_box_width: LogicalPixels,
+    /// The space above and below its rows, and between two options.
+    pub find_box_gap: LogicalPixels,
+    /// The line along its bottom edge that shows the focus. Its place stays without it.
+    pub find_box_line_height: LogicalPixels,
+    /// How far the search text begins from the left edge inside the box.
+    pub find_box_text_left: LogicalPixels,
+    /// The height of the search text.
+    pub find_box_text_height: LogicalPixels,
+    /// The space before its letters.
+    pub find_box_text_inset: LogicalPixels,
+    /// The height of the caret in it.
+    pub find_box_caret_height: LogicalPixels,
+    /// The room for the magnifier or the cross in it.
+    pub find_box_text_button_width: LogicalPixels,
+    /// The room for the arrow of a list at the right end of the search text, and of where to search.
+    pub find_box_arrow_width: LogicalPixels,
+    /// The sides of the button that switches to Replace.
+    pub find_box_switch_size: LogicalPixels,
+    /// The space before the button Find Next, and before where to search.
+    pub find_box_button_gap: LogicalPixels,
+    /// The small arrow beside Find Next.
+    pub find_box_menu_button_width: LogicalPixels,
+    /// The sides of the button of an option, and the height of where to search.
+    pub find_box_option_size: LogicalPixels,
+    /// The space between where to search and the right edge inside the box.
+    pub find_box_place_right: LogicalPixels,
+    /// The space before the letters of where to search and of the rows in its list.
+    pub find_box_place_inset: LogicalPixels,
+    /// The sides of the triangle of dots in the lower left corner.
+    pub find_box_grip_size: LogicalPixels,
+    /// The sides of the area there that takes the mouse.
+    pub find_box_grip_area: LogicalPixels,
+    /// How much narrower than the search text its list is.
+    pub find_box_text_list_difference: LogicalPixels,
+    /// A row in that list.
+    pub find_box_text_row_height: LogicalPixels,
+    /// A row in the list of places.
+    pub find_box_place_row_height: LogicalPixels,
 }

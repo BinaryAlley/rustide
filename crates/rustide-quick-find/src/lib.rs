@@ -1,0 +1,20 @@
+//! Quick Find: the small box over the editor that marks every match in the open document and goes from one to the next.
+
+mod box_choice;
+mod box_look;
+mod box_place;
+mod document_search;
+mod find_box;
+mod find_box_lists;
+mod find_box_parts;
+mod find_commands;
+mod found;
+mod last_step;
+mod match_search;
+mod open_box;
+mod quick_find;
+mod quick_find_settings;
+mod running_search;
+mod search_step;
+
+pub use quick_find::{register_quick_find, register_quick_find_options};

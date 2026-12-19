@@ -3,15 +3,15 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Pixels, Render, Size, Styled as _, Subscription, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Render, Size, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 
 use crate::{
     ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, RowExpansion, SettingsRegistry, TreeRow, TreeView,
-    TreeViewEvent, dialog_frame, icon, move_focus,
+    TreeViewEvent, corner_grip, dialog_frame, icon, move_focus,
     options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS, COLLAPSE_SECTION, EXPAND_SECTION, SEARCH_OPTIONS, SELECT_PAGE, SET_VALUE},
     options_contents::{ShownControl, ShownItem},
     options_page_view::OptionsPageView,
@@ -337,16 +337,6 @@ fn render_search_box(theme: &Theme, window: &Window, app: &App) -> Div {
 
 /// Returns the grip in the lower right corner, which shows that the window can be resized there: a triangle of dots (OPTIONS-012).
 fn render_grip(theme: &Theme) -> AnyElement {
-    let color = to_color(theme.colors.grip_dots);
-    let grip_size = px(theme.metrics.options_grip_size.get());
-    let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
-        let pitch = grip_size / 3.0;
-        for row in 0_u8..3 {
-            for column in (2 - row)..3 {
-                let offset = point(pitch * f32::from(column), pitch * f32::from(row));
-                window.paint_quad(fill(Bounds::new(bounds.origin + offset, size(px(1.0), px(1.0))), color));
-            }
-        }
-    };
-    canvas(|_, _, _| {}, paint).absolute().right_0().bottom_0().size(grip_size).into_any_element()
+    let grip = corner_grip(false, to_color(theme.colors.grip_dots));
+    div().absolute().right_0().bottom_0().size(px(theme.metrics.options_grip_size.get())).child(grip).into_any_element()
 }

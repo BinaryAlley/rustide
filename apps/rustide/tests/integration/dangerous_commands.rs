@@ -262,6 +262,12 @@ const HARMLESS: &[&str] = &[
     "output.select-all",
     "output.select-source",
     "output.toggle-word-wrap",
+    "quick-find.close",
+    "quick-find.find-all",
+    "quick-find.find-next",
+    "quick-find.find-next-selected",
+    "quick-find.find-previous",
+    "quick-find.find-previous-selected",
     "solution-explorer.add-class",
     "solution-explorer.add-editor-config",
     "solution-explorer.add-existing-item",
@@ -451,6 +457,8 @@ const USER_ONLY: &[&str] = &[
     "options.search",
     "options.select-page",
     "options.set-value",
+    "quick-find.find-in-files",
+    "quick-find.set-choice",
     "tools.options",
 ];
 

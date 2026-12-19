@@ -1,5 +1,5 @@
 //! Tests for what the workbench shows in the options window (specs/options/options-window.md) and in the menu that opens it: the whole tree, red where nothing
-//! works yet, and the one setting that does.
+//! works yet, and the settings that do.
 
 use std::collections::BTreeSet;
 
@@ -11,6 +11,9 @@ use crate::edit_shell::EditShell;
 
 /// The setting that is in the window already (OPTIONS-078).
 const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
+
+/// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).
+const QUICK_FIND_SETTINGS: [&str; 3] = ["find.fill-from-editor", "find.show-informational-messages", "find.show-warning-messages"];
 
 /// The entries of the tree in their order, one on each line and two spaces further in for each level (OPTIONS-030 and OPTIONS-034).
 const TREE: &str = "\
@@ -337,7 +340,7 @@ fn options_window_when_opened_for_the_first_time_should_have_the_whole_tree() {
     assert_eq!(selected, Some(1), "MCP > General: {:?}", state.get("selected"));
 }
 
-/// Covers OPTIONS-019, OPTIONS-031, OPTIONS-033, NOTDONE-001 and NOTDONE-006: red is everything but what holds the one setting that works. The section MCP has
+/// Covers OPTIONS-019, OPTIONS-031, OPTIONS-033, NOTDONE-001 and NOTDONE-006: red is everything but what holds a setting that works. The section MCP has
 /// tests of its own.
 #[test]
 fn options_window_when_opened_should_show_everything_in_red_that_does_not_work() {
@@ -352,7 +355,8 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
     let is_working = |entry: &&(String, Value)| entry.1.get("isImplemented") != Some(&json!(false));
     let named: Vec<(String, Value)> = name_paths(&entries).into_iter().zip(entries).filter(|(path, _)| path != "MCP" && !path.starts_with("MCP > ")).collect();
     let working: Vec<&str> = named.iter().filter(is_working).map(|(path, _)| path.as_str()).collect();
-    assert_eq!(working, ["Projects and Solutions", "Projects and Solutions > General"]);
+    let expected = ["Environment", "Environment > Find and Replace", "Projects and Solutions", "Projects and Solutions > General"];
+    assert_eq!(working, expected);
 }
 
 /// Covers OPTIONS-030 and OPTIONS-072: each entry can be named, so no id is taken twice.
@@ -440,9 +444,41 @@ fn options_window_when_the_external_items_are_switched_on_should_do_the_same_as_
     assert_eq!(after_the_search_box, (Some(false), Some(false)));
 }
 
-/// Covers OPTIONS-079: what Rustide remembers without a page is in no page of the window, but can be read.
+/// Covers QUICKFIND-040, OPTENV-006 and OPTIONS-033: the page has its settings in the order of the specification. Three work, and the others are there in red
+/// and cannot be changed.
 #[test]
-fn options_settings_when_read_should_name_the_page_only_of_the_setting_that_is_in_the_window() {
+fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_what_does_not_yet() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+
+    // Act
+    let opened = open_page(&shell, "Environment > Find and Replace");
+
+    // Assert
+    let contents = shell.state("options.window").get("contents").and_then(Value::as_array).cloned().unwrap_or_default();
+    let is_on = |item: &Value, field: &str| item.get(field).and_then(Value::as_bool);
+    let shown: Vec<(&str, Option<bool>, Option<bool>)> =
+        contents.iter().map(|item| (text(item, "label"), is_on(item, "isImplemented"), is_on(item, "isEnabled"))).collect();
+    let (works, is_planned) = ((Some(true), Some(true)), (Some(false), Some(false)));
+    let expected = [
+        ("Display informational messages", works),
+        ("Display warning messages", works),
+        ("Automatically populate Find What with text from the editor", works),
+        ("Automatically limit search to selection", is_planned),
+        ("Use editor background in the Find All References tool window", is_planned),
+        ("Keep search results by default", is_planned),
+    ];
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert_eq!(shown, expected.map(|(label, (is_implemented, is_enabled))| (label, is_implemented, is_enabled)));
+    for name in QUICK_FIND_SETTINGS {
+        let setting = contents.iter().find(|item| text(item, "setting") == name);
+        assert_eq!(setting.and_then(|item| is_on(item, "value")), Some(true), "{name} is on at first");
+    }
+}
+
+/// Covers OPTIONS-079 and QUICKFIND-040: what Rustide remembers without a page is in no page of the window, but can be read.
+#[test]
+fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are_in_the_window() {
     // Arrange
     let shell = EditShell::new().expect("the workbench opens");
 
@@ -453,7 +489,8 @@ fn options_settings_when_read_should_name_the_page_only_of_the_setting_that_is_i
     let registered = shell.context.read(SettingsRegistry::settings);
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
-    assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), [EXTERNAL_ITEMS]);
+    let expected: Vec<&str> = QUICK_FIND_SETTINGS.into_iter().chain([EXTERNAL_ITEMS]).collect();
+    assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }
 
 /// Covers OPTIONS-083: what is allowed, for each kind of setting that there is.
