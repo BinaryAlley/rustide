@@ -78,8 +78,8 @@ Examples use the solution `Shop`.
 - **FINDFILES-012** (stage 1) — **Left out**: folders that are hidden or belong to the system (public documentation),
   binary files (inferred), and what File types excludes.
 - **FINDFILES-013** (stage 2) — **File types** takes patterns such as `*.cs;*.razor`, separated by ";". A pattern with
-  "!" before it leaves files out, and one with a folder in it is compared with the whole path (observed for the form of
-  the default; public documentation). An empty box means all files.
+  "!" before it leaves files out, and one with a folder in it is compared with the path (observed for the form of the
+  default; public documentation; FINDFILES-070). An empty box means all files.
 - **FINDFILES-019** (stage 2) — **The list of File types** held these three rows on one capture (observed): the default,
   a set for C# and web projects and one for C++:
 
@@ -191,6 +191,74 @@ Examples use the solution `Shop`.
   - Closing the solution ends the search and empties the results.
   - Refresh searches the same place again: the document, its folder or its project, not those of the document that is
     active by then.
+
+### Narrowing down in detail
+
+All of this is decision, 2026-12-19, except where marked.
+
+- **FINDFILES-070** (stage 2) — **File types** (FINDFILES-013).
+  - `*` is any number of characters, also across folders, and `?` is one. Capitals do not matter, `/` is the same as `\`, and
+    spaces around a pattern and empty pieces count for nothing. A file is searched if it fits one of the patterns without
+    "!", or there are none, and none of those with "!".
+  - A pattern is compared with the file's name, and one with a folder in it with the path from the searched folder on,
+    with a `\` in front, so that `!*\bin\*` leaves out a `bin` right in that folder, but not a whole solution that lies in
+    a folder called `bin`. One that begins with a drive or `\\` is compared with the whole path.
+  - Current document ignores them; all other places follow them. Hidden and system folders stay left out (FINDFILES-012).
+  - The list has the last 20 texts that were searched with, the latest first, and then always the three rows of
+    FINDFILES-019. The line that repeats the search names them at its end when they are not the default.
+- **FINDFILES-071** (stage 2) — **Include miscellaneous files** counts for Entire solution only and is disabled for other
+  places. Include external items stays not implemented until C++ comes.
+- **FINDFILES-072** (stage 2) — **Filters and grouping** change only what is shown; the last line keeps the numbers of the
+  search. Group rows count what is shown, and F8 and Copy go by it. Changed documents are the open ones with unsaved
+  changes, and the rows follow when that or the active document changes. The search box looks in the code and the path
+  while one types, without regard to capitals, and Esc empties it. A new search begins without filters; the grouping
+  stays, also over a restart. Clear All Filters is enabled while something is filtered and empties the search box too.
+- **FINDFILES-073** (stage 2) — **Keeping and appending.** Keep Results belongs to one window; up to five are kept and the
+  next search uses another one, in which the button is disabled while there are five. What is kept is never overwritten,
+  and closing its window gives it up. The commands act on the results window that was used last. Append Results is
+  disabled without a results window; new results come behind those that are there, a line that is there already is not
+  listed twice, and Refresh runs all searches of that window again.
+- **FINDFILES-074** (stage 2) — **List View** shows the lines that Copy writes, and everything else works as in the list. It is
+  kept over a restart. **Context menu**: Show Columns has the four columns with check marks, of which Code cannot be
+  hidden; with Lock column widths they cannot be dragged; both are kept. A right click selects the row under the pointer
+  without going there.
+- **FINDFILES-075** (stage 2) — **The list of expressions** (FINDFILES-016), shown while regular expressions are on. A click
+  puts the text at the caret or in place of the selection:
+
+  | Text | What it finds |
+  |---|---|
+  | `.` | any one character |
+  | `.*` | any number of characters, as many as possible |
+  | `.*?` | any number of characters, as few as possible |
+  | `\w+` | a word |
+  | `\d+` | a number |
+  | `\s` | a space, a tab or a line end |
+  | `^` | the beginning of a line |
+  | `$` | the end of a line |
+  | `\b` | the edge of a word |
+  | `\r?\n` | a line end |
+  | `[abc]` | one of these characters |
+  | `[^abc]` | any character but these |
+  | `a\|b` | the one or the other |
+  | `(x)` | a group, which is `$1` in the new text |
+  | `(?<name>x)` | a group with a name, which is `${name}` in the new text |
+  | `\` | the next character as it is, as in `\.` |
+
+  The list at the new text has `$1`, `${name}`, `$0` for the whole match, `$$` for a dollar sign, `\n` and `\t`.
+- **FINDFILES-076** (stage 2) — **Folders.** "..." opens the operating system's dialog for folders and adds the chosen one to
+  those in the box, separated by ";"; it is for the user only. Each is searched with everything below it. One that is
+  named twice or lies in another is searched once, and one that does not exist is refused by name. Agents may name only
+  folders that they were given. The folders used last are in the list of Look in.
+- **FINDFILES-077** (stage 2) — **Messages and focus.** The settings of Quick Find for messages and for filling the search
+  text hold here too (QUICKFIND-040). After Find All the list has the focus, also when it is empty, without a selected
+  row; Down selects the first. An agent's search moves no focus.
+- **FINDFILES-078** (stage 2) — **Names.** Choices, arguments and state: `fileTypes`, `includeMiscellaneousFiles`,
+  `earlierFileTypes`. `find-in-files.filter-results` takes `filter` (`all-files`, `current-document`, `changed-documents`,
+  `open-documents`), `find-in-files.group-by` takes `grouping` (`path`, `path-then-file`, `none`),
+  `find-in-files.search-results` takes `text`, `find-in-files.show-results` takes `window` (1 to 6). The state
+  `find-in-files.results-windows` lists the windows; that of a window has `filter`, `grouping` and `searchText`. Settings:
+  `find-in-files.file-types`, `find-in-files.earlier-file-types`, `find-in-files.include-miscellaneous-files`,
+  `find-in-files.group-by`, `find-in-files.list-view`, `find-in-files.keep-results-by-default`.
 
 ### Replacing
 
