@@ -259,8 +259,14 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     All nor the places.
   - Going to a match ends following the last line. New lines are searched, removed ones are dropped, and showing another
     output searches that.
-  - F3 goes by where the focus is, and Esc gives it back to the output.
-  - The entry in the state has `output`, the name of the output, instead of `path`.
+  - There is one box for the window. It stays open with its text when another output is shown.
+  - Following also ends when typing in the box brings the view to a match; without a match it goes on. The search begins at
+    the caret, which is at the end while the output follows it: Find Next begins again at the start and says so, and Find
+    Previous goes to the latest match.
+  - F3 goes by where the focus is, which is the active document when it is in neither of them (QUICKFIND-011), and Esc gives
+    it back to the output. The steps of agents always go through the active document.
+  - The entry in the state has `output`, the name of the output, instead of `path`. It is there while an output is shown;
+    its `places` are empty and its `place` is null.
   - The text of the output offers the same as that of the editor, so that one box serves both (AGENTS.md rule 58).
 - **QUICKFIND-037** (stage 3) — **Incremental search in detail** (decision, 2026-12-19):
   - It goes by Match case and Match whole word as they are chosen, and never by expressions.
@@ -270,6 +276,15 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     Pressed twice without a text they take the last one.
   - Enter ends it and puts no line break into the text. Every other command and a click end it and do what they do. Esc
     ends it at the match.
+  - It begins at the start of a selection, backwards at its end. Backwards, a letter selects the last match that begins
+    before that place.
+  - A letter also finds what is on the other side of that place, as the box does, with the message about beginning again.
+    There is none only when the whole document has none.
+  - Backspace without a text does nothing, and takes back a letter that found nothing like any other. The keys of the
+    other direction, pressed without a text, only turn the direction around.
+  - The status bar says "Incremental search: cart", backwards "Reverse incremental search: cart".
+  - An open box is closed by it, and the focus goes to the text. When somebody else edits the text meanwhile, or it is
+    loaded again, the search goes on in the new text (QUICKFIND-018).
   - Only the selected match is marked. Of several carets the main one stays.
   - The text joins the earlier ones at the end.
   - The commands are `edit.incremental-search` and `edit.reverse-incremental-search`, for the user only. The state
