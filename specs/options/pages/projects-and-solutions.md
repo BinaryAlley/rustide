@@ -119,8 +119,8 @@ functions on the own computer, whoever offers the service.
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does | Rustide today |
   |---|---|---|---|---|---|---|
-  | Up to Date Checks | Don't call MSBuild if a project appears to be up to date. | check box | on | — | — | planned as on (BUILD-012) |
-  | Up to Date Checks | Logging Level: | list | None | — | — | not decided |
+  | Up to Date Checks | Don't call MSBuild if a project appears to be up to date. | check box | on | — | — | planned as on: `build.skip-up-to-date-projects` (UPTODATE-100) |
+  | Up to Date Checks | Logging Level: | list | None | documentation: None, Minimal, Info, Verbose | — | planned as None: `build.up-to-date-log-level` (UPTODATE-093) |
   | File Nesting Settings | Ignore solution and project settings | check box | off | — | — | not decided ([../../solution-explorer/file-nesting.md](../../solution-explorer/file-nesting.md)) |
   | Multi-Targeting Settings | Prefer single-target builds when starting a project. | check box | on | — | the page says: a project for several frameworks starts faster when only one is built | not decided |
   | Multi-Targeting Settings | the sentence of the line above | description | — | — | — | — |

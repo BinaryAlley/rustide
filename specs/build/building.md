@@ -94,9 +94,10 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-011** (stage 1) — Building compiles only what changed since the last build (public documentation). A project
   for which nothing had to be done counts as up to date, not as succeeded (public documentation: the published summary
   counts them separately).
-- **BUILD-012** (stage 2) — **Projects up to date are not started at all.** Rustide finds out first which projects have
-  nothing to do, by comparing the times of their inputs and outputs. When in doubt the project is built, and MSBuild
-  decides again what there is to do (public documentation).
+- **BUILD-012** (stage 1; operator, 2026-12-19, before that stage 2) — **Projects up to date are not started at all.**
+  Rustide finds out first which projects have nothing to do, by comparing their files with what it recorded after their
+  last good build. When in doubt the project is built, and MSBuild decides again what there is to do (public
+  documentation). [up-to-date.md](up-to-date.md) has the details.
 - **BUILD-013** (stage 2) — **Rebuild** deletes what earlier builds produced for the project and builds it from scratch;
   for the solution, for all its projects (public documentation).
 - **BUILD-014** (stage 2) — **Clean** deletes the intermediate and final output files that builds produced, and builds
@@ -131,7 +132,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 - **BUILD-022** (stage 1) — The user can go on editing and saving while a build runs. Whether the build still sees what
   is saved meanwhile depends on how far it is (inferred).
 - **BUILD-023** (stage 1) — **Packages are restored first** when they are missing or out of date, as part of the build
-  (public documentation: the .NET command line does this, and published output shows it).
+  (public documentation: the .NET command line does this, and published output shows it). When nothing can have changed
+  for them, the restore is left out (UPTODATE-040).
 
 ### While it runs
 

@@ -226,8 +226,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Build | Build output verbosity | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | BUILD-047 | Minimal | Minimal | fixed in the spec | open question 6 of building.md |
 | Build | Build log file verbosity | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | — | — | Minimal | behavior missing | no log file; out of scope in building.md |
 | Build | Run build at low process priority | [Projects and Solutions > Build And Run](pages/projects-and-solutions.md), OPTPROJ-004 | — | — | off | behavior missing | — |
-| Build | Don't call MSBuild if a project appears to be up to date | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | BUILD-012 | on | on | fixed in the spec | — |
-| Build | Logging Level (of the up to date check) | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | — | — | None | behavior missing | — |
+| Build | Don't call MSBuild if a project appears to be up to date | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | UPTODATE-100 | on | on | fixed in the spec | the spec asks for the setting, `build.skip-up-to-date-projects` |
+| Build | Logging Level (of the up to date check) | [Projects and Solutions > SDK-Style Projects](pages/projects-and-solutions.md), OPTPROJ-007 | UPTODATE-093 | None | None | fixed in the spec | the spec asks for the setting, `build.up-to-date-log-level` |
 | Build | Skip analyzers for implicitly triggered builds | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
 | Build | Allow NuGet to download missing packages | [NuGet Package Manager > General](pages/nuget-package-manager.md), OPTNUGET-001 | BUILD-023 | on | on | fixed in the spec | for the user only |
 | Build | Automatically check for missing packages during build | [NuGet Package Manager > General](pages/nuget-package-manager.md), OPTNUGET-001 | BUILD-023 | on | on | fixed in the spec | for the user only |

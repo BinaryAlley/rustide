@@ -22,6 +22,7 @@ built, what agents can do and read, and what the .NET host has to deliver.
 |---|---|---|
 | this file | BUILDBASE | what all parts share |
 | [building.md](building.md) | BUILD | the Build menu and its commands, what is built, progress, cancelling, results, the status bar |
+| [up-to-date.md](up-to-date.md) | UPTODATE | which projects a build does not start, because nothing changed |
 | [configurations.md](configurations.md) | BUILDCONFIG | configurations and platforms: the toolbar boxes and the Configuration Manager |
 | [output-window.md](output-window.md) | OUTPUT | the Output window |
 | [output-coloring.md](output-coloring.md) | OUTCOLOR | colors and time stamps in the Output window, stopping after the first failure, the list of projects at the end; has stages of its own |
@@ -248,7 +249,8 @@ What has to arrive at the frontend, not how it is produced. The number in bracke
 14. (2) The solution's configurations and platforms, their mapping to each project's, and which projects take part, for
     both solution file formats.
 15. (2) Evaluate the projects again for another configuration, and give the language services its settings.
-16. (2) Which projects have nothing to do, before starting them, fast enough for 1,000 projects.
+16. (1) What a project read and wrote in a build, and whether it can be left out next time: all that the record of
+    [up-to-date.md](up-to-date.md) needs.
 17. (4) Add, rename and remove configurations and platforms of the solution and of projects, change the mapping, and
     write the solution and project files with everything else in them kept.
 18. (4) The build order, and the dependencies written in the solution file, readable and changeable.

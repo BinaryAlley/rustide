@@ -1,0 +1,277 @@
+# Projects without changes are not built
+
+Observed in: not operated for this spec; the operator compared the product with Rustide on their own solution
+Observer: agent session, 2026-12-19
+Sources: https://github.com/dotnet/project-system/blob/main/docs/up-to-date-check.md and build-acceleration.md beside it
+(documentation of an MIT-licensed project; only the documentation was read, not the code);
+https://learn.microsoft.com/en-us/visualstudio/msbuild/incremental-builds;
+https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory;
+https://learn.microsoft.com/en-us/dotnet/core/compatibility/sdk/8.0/source-link;
+https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-restore
+
+## Summary
+
+Asking MSBuild whether a project has something to do takes a moment for every project, even if the answer is no. So
+Rustide looks first whether anything changed since the last successful build, and does not start the projects for which
+that is not so. A second build of an unchanged solution then ends almost at once (operator, 2026-12-19: in the product
+it does, in Rustide it did not). This spec is the detail of BUILD-012. What a build does otherwise is in
+[building.md](building.md).
+
+Stages and marks of sources are those of [shared-behavior.md](shared-behavior.md). Everything here belongs to stage 1
+(operator, 2026-12-19) and is a **decision**, unless marked otherwise.
+
+## Words
+
+- **Record**: what Rustide wrote down about a project after its last good build: which files it read and wrote, and how
+  they looked then.
+- **In doubt**: it is not certain that nothing changed.
+- **Up to date**: proven to have nothing to do, and so not started. "Skipped" keeps its meaning of BUILD-017 and
+  BUILD-018.
+
+## Requirements
+
+### The rule above all others
+
+- **UPTODATE-001** — **Leaving out a project that had something to do is the worst error**: the user then runs old code
+  and looks for a mistake that is not there. Building one for nothing costs only time, since MSBuild looks again itself
+  and compiles nothing. So a project counts as up to date **only if everything that this spec lists is proven to be
+  unchanged**. In any doubt it is started (public documentation: the product follows the same principle).
+- **UPTODATE-002** — **Rustide compares with its record, not times with each other.** A file is unchanged if its size
+  and its time of last change are exactly those in the record. A newer time, an older time and another size all mean:
+  changed. The product mainly asks whether an input is newer than the outputs (public documentation); that misses a file
+  replaced by an older one, and depends on clocks.
+- **UPTODATE-003** — **Only the disk decides.** What file watchers reported, what is in memory and what Rustide did
+  itself may make the check faster by naming what has changed. They never prove that something has not.
+- **UPTODATE-004** — **Without a record a project is started.** That holds however new its outputs look (public
+  documentation: the product does this too, since a file removed earlier would leave no trace).
+
+### The record
+
+- **UPTODATE-010** — **When it is written**: after a project has been built successfully, with or without warnings, and
+  also after MSBuild was started for it and found nothing to do (BUILDBASE-058). Rebuild writes it too.
+- **UPTODATE-011** — **When it is void**: it is removed before the project is started, by Rebuild and by Clean. So after
+  a failure, a cancelled build, a crash or a power cut there is none, and the project is started next time, as are those
+  that were not reached because of it.
+- **UPTODATE-012** — **How files are taken in.** The state of what a project reads is taken before the project is
+  started, that of what it writes after it ended. If something it read looks different at the end, it was changed while
+  the build ran; then no record is written. The next build is right at the latest then.
+- **UPTODATE-013** — **Files changed just before.** File systems keep times only to a certain precision, up to two
+  seconds. For a file that was changed less than two seconds before its state was taken, the record also holds a
+  checksum of the content, and the check compares that too. Files that the build saved itself (BUILD-020) are often
+  among them.
+- **UPTODATE-014** — **One for each way of building**: project, configuration, platform, and every other setting that
+  Rustide gives to MSBuild. Building Release does not void the record for Debug. If both write the same file, the
+  outputs no longer match the record, and the project is started.
+- **UPTODATE-015** — **Where it is kept**: with Rustide's own data for the solution on this computer, so that it
+  survives closing the solution and restarting Rustide. It is never in the solution's folder and never taken from there:
+  a solution from elsewhere must not be able to claim that it is up to date. A record that is damaged, incomplete, from
+  another version of Rustide, or for a solution at another path counts as none.
+
+### What a project reads
+
+- **UPTODATE-020** — The check covers all of this:
+
+  | What | For example | Note |
+  |---|---|---|
+  | the project file and everything it imports | `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, files from packages and from the SDK, the project's user file | at every level of imports |
+  | places where such a file would be found if it existed | `Directory.Build.props` in a folder nearer to the project | that nothing is there is part of the record; so are `Directory.Build.rsp`, `global.json`, NuGet's configuration files and `.editorconfig` in all folders above |
+  | source files | `.cs`, `.vb`, `.fs`, `.razor`, `.resx` | also linked ones from outside the project's folder |
+  | every other file named by the project's items that a build step uses | embedded resources, additional files, `.editorconfig` and other analyzer settings, analyzers and source generators | any kind of item, also kinds that are not known, except as below |
+  | files named by settings | icon, manifest, key file, rule set | |
+  | libraries it refers to | from packages, from a path, from other projects | UPTODATE-050 |
+  | files it copies to its output | items with "copy always" or "copy if newer" | each with its copy, UPTODATE-030 |
+  | files that a step of the project's own declares | `Inputs` and `Outputs` of a target | of any kind, so also those of UPTODATE-021 |
+  | files the project names for this check itself | the items `UpToDateCheckInput`, `UpToDateCheckOutput`, `UpToDateCheckBuilt` | public documentation; honored as documented. With sets, each file still has to match the record |
+  | the .NET SDK and its workloads | another SDK was installed, or `global.json` chooses another | path and version; also which versions are installed, if the choice depends on it |
+  | environment variables | `Version`, `CI` | MSBuild turns them into properties. All that the build gets count, except those that only name the window or session Rustide was started from; that list is in the host's README |
+  | the commit that is checked out | `1.0.0+4f2a91c` in the assembly's version | with the .NET SDK 8 and later every project takes it in by default (public documentation). It does not count for a project that has switched this off or is in no repository |
+
+- **UPTODATE-021** — **Not covered**: items that no step uses, which are those of the kinds `None` and `Content` that
+  are not copied, such as a readme (public documentation: the product leaves them out too). Changing one starts nothing.
+- **UPTODATE-022** — **Files added and removed** (public documentation: the product compares the set of items too). The
+  record holds which files matched the project's patterns, such as all `.cs` files below its folder. A file more or less
+  means: changed, also if all times are old, for example after a file was moved there or restored from the recycle bin.
+  This needs looking into the folders, not only at the known files.
+
+### What a project writes
+
+- **UPTODATE-030** — All files it wrote are in the record: the assembly, its symbols and documentation, the reference
+  assembly, the program file, the runtime's settings files, everything copied, including the libraries of other projects
+  and of packages, and in the intermediate folder the compiled assembly and the files that steer the next build.
+- **UPTODATE-031** — If one is **missing or different**, the project is started. That is so after `dotnet clean`, after
+  `bin` or `obj` was deleted, and after another program wrote there.
+- **UPTODATE-032** — **A program that changes its own copied files** when it runs, such as a database in the output
+  folder, makes the project be started once. MSBuild then decides what to copy, and the record gets the new state, so it
+  is not started again without a reason.
+
+### Packages
+
+- **UPTODATE-040** — **The restore before a build** (BUILD-023) **is left out only if it is proven to have nothing to
+  do, for all projects of the build together.** For every project:
+  - its record, and the project files and imports in it, are valid;
+  - `global.json`, all NuGet configuration files, the lock file and the files with central versions are unchanged;
+  - the last restore succeeded, and the files it wrote in the intermediate folder are unchanged;
+  - the folder of every package that these files name is there, so that emptying the package folder is noticed;
+  - no version is a floating one, such as `1.*`, whose newest match may be another one today.
+- **UPTODATE-041** — If one point fails for one project, the restore runs for all, as before. The projects are checked
+  after it, with what it wrote. If it changed nothing for a project, that project can still be up to date; a floating
+  version alone therefore costs only the restore.
+- **UPTODATE-042** — Packages are never looked up on a server only to find out whether something is up to date.
+
+### Other projects
+
+- **UPTODATE-050** — A project is decided **only after all projects it needs are**, directly or through others
+  (BUILD-016). It reads from them: their project files with imports, the libraries it refers to, their reference
+  assemblies, and what it copies from them. All that is in its record.
+- **UPTODATE-051** — So if a needed project was built, those that need it are started if one of these files is different
+  now.
+  - If it was compiled but looks the same from outside, its reference assembly is the same, but its library is not.
+    Those that copy it are started, and MSBuild only copies (public documentation for the idea of reference assemblies).
+  - If MSBuild was started and wrote nothing, nothing is different, and those above it can be up to date.
+- **UPTODATE-052** — A project that needs one that **failed** or was skipped is not decided at all; BUILD-017 holds.
+- **UPTODATE-053** — Building one project (BUILD-015) checks it and those it needs in the same way. **Rebuild and
+  Clean** ask nothing and do their work.
+
+### Other programs, the terminal, clocks
+
+- **UPTODATE-060** — **A build in a terminal** or in another program: if it wrote something, the outputs do not match
+  the record, and the next build in Rustide starts MSBuild once, which finds nothing to do, and writes a new record.
+  Rustide does not guess that the other build was good.
+- **UPTODATE-061** — **Changes while the check runs** are like changes during a build: they count for the next one, and
+  UPTODATE-012 makes sure that it notices them.
+- **UPTODATE-062** — **Clocks** do not matter, since only equality counts (UPTODATE-002). A time in the future, a
+  computer whose clock was set back, a change to summer time, files from an archive or another computer: a file is the
+  same or it is not. The time zone does not count either.
+- **UPTODATE-063** — **What cannot be noticed**: a file whose content was changed while its size and time were set back
+  on purpose. MSBuild does not notice it either. Rebuild helps.
+
+### Generated files and steps of one's own
+
+- **UPTODATE-070** — **Files that the build generates** in the intermediate folder belong to what it writes. They do not
+  count as added files.
+- **UPTODATE-071** — **A build that generates files among the sources**: they are read and written in the same build, so
+  UPTODATE-012 prevents a record at first. If the next build writes nothing new, there is one. If every build writes
+  them anew, the project is started every time, as it must be.
+- **UPTODATE-072** — **Steps of the project's own.** If the last build of a project ran a step that does not say what it
+  reads and writes (a target without `Inputs` and `Outputs` that runs a program or a task which Rustide does not know to
+  be harmless), nobody can prove that it has nothing to do. Such a project is always started, unless it names its files
+  with the items for this check (UPTODATE-020). **This differs from the product**, which leaves such a step out when the
+  files it knows are unchanged (inferred from the public documentation, which asks authors to name the files of such
+  builds).
+- **UPTODATE-073** — **Project files that ask for more than files**: the time, a random number, a new identifier, the
+  registry, or the content of a file or folder, with a function in the project or an import that belongs to the
+  solution. They count as in doubt, always. Asking whether a file exists does not, if its path is known; the answer is
+  then part of the record. Imports from the SDK are known and checked with it.
+
+### Always in doubt
+
+- **UPTODATE-080** — A project is started, without further looking, if
+  - it has no valid record (UPTODATE-004, UPTODATE-011, UPTODATE-015);
+  - it is of a kind for which this check is not built: at first everything but C#, Visual Basic and F# projects in the
+    SDK's format;
+  - it switches the check off with the property `DisableFastUpToDateCheck` (public documentation);
+  - UPTODATE-072 or UPTODATE-073 applies;
+  - a file or folder cannot be read, or an answer takes longer than 5 seconds, for example from a network drive;
+  - anything goes wrong in the check itself (public documentation: so does the product).
+- **UPTODATE-081** — Nothing on this list is an error for the user. The build goes on as it did before there was a
+  check.
+
+### What the user sees
+
+- **UPTODATE-090** — **Output**: a project found up to date has the line of BUILD-045, with the same words whether
+  Rustide or MSBuild found it out. If nothing at all is started, the output holds the first line, one line per project,
+  and the last line with the counts.
+- **UPTODATE-091** — **Status bar**: the texts of BUILD-053. The projects found up to date count as ended, so "Building
+  98 of 100" may be the first number to be seen, and the bar begins there. With nothing to do the result is "Build
+  succeeded, everything is up to date".
+- **UPTODATE-092** — **Error List**: old warnings of a project that is up to date stay (ERRORLIST-031). After a restart
+  the list is empty although the warnings still hold. So the record keeps the warnings of the last build, and they are
+  shown again when the project is found up to date. They do not count for the result in the status bar, which names what
+  this build reported.
+- **UPTODATE-093** — **Why a project was built** can be seen, so that a project that is always started can be put right.
+  The setting `build.up-to-date-log-level` adds to the output:
+
+  | Value (names as in the options catalog, OPTPROJ-007) | What is added |
+  |---|---|
+  | None (default) | nothing |
+  | Minimal | for each project that was started, one line with the first reason: `3> Shop.Web is not up to date: Cart.cs was changed` |
+  | Info | all reasons for it, at most 20, the number of the others, and how long the check took |
+  | Verbose | also, for each reason, what the record holds and what was found |
+
+  The reasons are written in our own words, with paths below the solution's folder where possible. "Changed" never
+  claims more than was compared: size, time or content. Values of environment variables are not written, only their
+  names (AGENTS.md rule 56).
+- **UPTODATE-094** — **State**: in `build.projects` each project has the reason for which it was started, or that it was
+  up to date and who found it out, whatever the setting says (AGENTS.md rule 61). The kinds of reasons are: no record,
+  requested (Rebuild), input changed, input missing, files added or removed, output missing, output changed, packages,
+  needed project, SDK, environment, commit, unknown step, project asks for more than files, check switched off, kind
+  not supported, not readable.
+
+### Settings
+
+- **UPTODATE-100** — **`build.skip-up-to-date-projects`** (OPTPROJ-007, "Don't call MSBuild if a project appears to be
+  up to date."): on by default. Off starts all projects and the restore, as before this spec; records are still written,
+  so that switching it on again is of use at once. A change counts from the next build on.
+- **UPTODATE-101** — Both settings come with this work (AGENTS.md rule 57). Neither protects the user from an agent: an
+  agent may change them like other settings.
+
+### Speed
+
+- **UPTODATE-110** — The check runs in the background and can be cancelled like the rest of the build (BUILD-040). Each
+  file is looked at once per build, however many projects read it. Independent projects are checked at the same time.
+- **UPTODATE-111** — **If nothing has to be started, nothing is**: no MSBuild, no building process, no evaluation of
+  projects, no restore. If some have to be started, only they and the process for them are.
+- **UPTODATE-112** — Projects that are in doubt are started while others are still being checked, in the order of
+  BUILD-016.
+- **UPTODATE-113** — **Targets** for `perf/budgets.toml`, proposed by this spec; none was measured on the product.
+  Measured from the command to the result in the status bar, on the reference computer with a local disk, at the 95th
+  percentile:
+
+  | Solution without changes | Target |
+  |---|---|
+  | 100 projects with 10,000 files of their own, after the first build in the session | 1 second |
+  | the same, the first build after opening the solution, with records from before | 3 seconds |
+  | 1,000 projects with 100,000 files of their own, after the first build in the session | 5 seconds |
+  | 100 projects, one without others above it changed: until its building process starts | 1 second |
+
+  A check that cannot keep these is made faster by its design, never by comparing less.
+
+## Measurements
+
+None. There is nothing of its own to see.
+
+## Edge cases
+
+- **The whole solution folder was moved or copied**: records belong to a path, so everything is started once.
+- **Another branch is checked out and then the first one again**: the files have new times, so those projects are
+  started; MSBuild sees the new times too and compiles them.
+- **A commit without a change in files**: every project with the commit in its version is started and compiled, as in a
+  terminal (UPTODATE-020). Switching that off in the solution is the author's choice.
+- **Only the time of a file changed**, such as after saving it unchanged: changed.
+- **A project for several target frameworks** is one project: if something changed for one framework, it is started as a
+  whole.
+- **The last build's files are in use by a running program**: checking only reads, so nothing fails.
+- **Two windows of Rustide, or Rustide and its command-line program, build the same solution**: each compares with the
+  last record. What the other wrote makes the outputs match or not; a record is replaced only as a whole.
+- **A project is added to the solution** or takes part again: it has no record for this configuration, or one that is
+  checked like any other.
+- **An empty solution, or only projects without code**: UPTODATE-001 holds for them too; a project that writes nothing
+  has an empty list of outputs.
+
+## Out of scope
+
+- Copying the changed files of needed projects without MSBuild, which the product calls build acceleration.
+- A shared cache of build results for several computers.
+- The check for C++ and for projects in the old format.
+- Starting only what a run needs (STARTBAR-020).
+
+## Open questions
+
+1. For the operator: should a step of a project's own without declared files (UPTODATE-072) keep a project from being
+   left out? Default: yes, since leaving out wrongly is the worst error. The product leaves them out, so it can be
+   faster there.
+2. For the operator: should a new commit alone start the projects that carry it in their version (UPTODATE-020)?
+   Default: yes, the result is then the same as in a terminal. No would be faster after each commit, with an old commit
+   in the version until the next change.
+3. For a session that may use the product, on our own sample solution: which of the two does it do? What does its output
+   say for an unchanged solution?
