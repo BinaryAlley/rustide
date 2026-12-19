@@ -211,7 +211,10 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     deep it is and however long its name is.
   - A new file has the access rights that it would have got in its own folder.
   - When a solution is opened, the saves in `.rt/saves` are finished first, before anything is read; that is one folder, so
-    it costs nothing noticeable. The folders of the solution are looked through for other ones in the background. When a
+    it costs nothing noticeable. The folders of the solution are looked through for other ones in the background. A project
+    file that is missing is not reported as missing before its own folder was looked at for such a save; that costs
+    nothing as long as none is missing. When one that was read already is renewed in the background, it is loaded again
+    like after any change from outside. When a
     single file is opened without a solution, the nearest `.rt/saves` above it is looked at too, for this file only.
   - **A solution from somebody else can bring such a folder.** A save is only finished when the file's real place is below
     the folder that has the `.rt`; an absolute path, one with "..", and one that leads out through a link are left alone
