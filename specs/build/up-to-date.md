@@ -47,6 +47,7 @@ project and choosing a configuration comes with those commands.
   reads is different and its time is not later than that of the outputs, or an output in the intermediate folder was
   changed by somebody else, the project is therefore built from scratch, as by Rebuild, but only that one. For this the
   void record of UPTODATE-011 is kept, marked as void: it proves nothing, but still tells which files are different.
+  "Not later" means: not later than every output that the project wrote itself.
 - **UPTODATE-003** — **Only the disk decides.** What file watchers reported, what is in memory and what Rustide did
   itself may make the check faster by naming what has changed. They never prove that something has not.
 - **UPTODATE-004** — **Without a record a project is started.** That holds however new its outputs look (public
@@ -162,7 +163,9 @@ project and choosing a configuration comes with those commands.
   same or it is not. The time zone does not count either.
 - **UPTODATE-063** — **What cannot be noticed**: a file whose content was changed while its size and time were set back
   on purpose, and two files of the same size and time that exchanged their names. MSBuild does not notice it either.
-  Rebuild helps.
+  Nor can an older file be noticed that came back before Rustide had any record of the project, for example while it was
+  only built in a terminal: the first build in Rustide then believes MSBuild, as every other program does. Building every
+  solution from scratch when it is first opened would cost minutes for something that is rare. Rebuild helps.
 
 ### Generated files and steps of one's own
 
