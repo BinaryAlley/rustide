@@ -1,12 +1,13 @@
 //! The [`ResultList`] type.
 
-use std::{collections::BTreeSet, ops::Range, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc};
 
 use rustide_user_interface::{ListSelection, StatePart};
 use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
+    grouping::Grouping,
     path_key::PathKey,
     replaced_files::ReplacedFiles,
     result_row_key::ResultRowKey,
@@ -14,6 +15,7 @@ use crate::{
     search_progress::{SearchBatch, SearchCounts},
     search_result::SearchResult,
     searched_file::{FoundFile, UnreadFile},
+    shown_rows::ShownRows,
 };
 
 /// The most bytes that the results in one answer take as JSON: 8 MiB. An answer can have 16, and the rest of it needs some too.
@@ -103,6 +105,12 @@ impl ResultList {
         Self { rows: ResultRows::new(first_id), first_edit, ..Self::default() }
     }
 
+    /// Returns the same list in the groups of `grouping`.
+    #[must_use]
+    pub(crate) fn grouped(self, grouping: Grouping) -> Self {
+        Self { rows: self.rows.with_nothing_shown(grouping), ..self }
+    }
+
     /// Returns the same list for a replacement, whose results are the new lines.
     #[must_use]
     pub(crate) fn for_replacement(self) -> Self {
@@ -126,6 +134,11 @@ impl ResultList {
         &self.rows
     }
 
+    /// Shows what `rows` show, which have the same results or a first part of them. Returns what was shown before.
+    pub(crate) fn show_as(&mut self, rows: ResultRows) -> ShownRows {
+        self.rows.show_as(rows)
+    }
+
     /// Returns the numbers that belong to the results.
     pub(crate) const fn counts(&self) -> SearchCounts {
         self.counts
@@ -146,7 +159,7 @@ impl ResultList {
         self.rows.first_id().saturating_add(to_number(self.count()))
     }
 
-    /// Adds what was found after all that is in the list.
+    /// Adds what was found after all that is in the list. It is not shown yet.
     pub(crate) fn add(&mut self, batch: SearchBatch) {
         for found in batch.files {
             let first_edit = found.first_edit.unwrap_or(self.first_edit);
@@ -164,11 +177,6 @@ impl ResultList {
     /// Returns the result at `position`, if there is one.
     pub(crate) fn at(&self, position: usize) -> Option<ListedResult<'_>> {
         self.rows.file(self.rows.file_index(position)).and_then(|file| self.in_file(file, position))
-    }
-
-    /// Returns the positions of the results in the file of the result at `position`.
-    pub(crate) fn positions_in_file(&self, position: usize) -> Range<usize> {
-        self.rows.file(self.rows.file_index(position)).map_or(position..position, |file| file.start..file.end())
     }
 
     /// Returns whether the file with the key `key` has results.

@@ -7,8 +7,10 @@ use rustide_platform::{PathDestination, normalize_lexically};
 use rustide_user_interface::ListRows;
 
 use crate::{
+    grouping::Grouping,
     matching_lines::MatchingLines,
     path_key::PathKey,
+    result_filters::ResultFilters,
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
     searched_file::FoundFile,
@@ -28,6 +30,7 @@ fn rows_of(names: &[&str], line_count: usize) -> ResultRows {
         let lines = MatchingLines::find(&"Total\n".repeat(line_count), &pattern, true, &AtomicBool::new(false)).expect("the search goes to its end");
         let key = PathKey::new(&normalize_lexically(&path));
         rows.add(FoundFile { key, destination: PathDestination::by_name(&path), path, first_edit: None, lines }, 0);
+        rows.show_rest(&ResultFilters::default(), &AtomicBool::new(false));
     }
     rows
 }
@@ -164,4 +167,56 @@ fn row_when_there_are_thousands_of_files_should_find_the_last_one() {
     assert_eq!(rows.row_count(), 1 + 30 + 2 * 3_000);
     let last = rows.row_count() - 1;
     assert_eq!((rows.key_at(last), rows.position(ResultRowKey::Result(3_049))), (Some(ResultRowKey::Result(3_049)), Some(last)));
+}
+
+/// Covers FINDFILES-072: the rows that are left keep their keys and levels and count what is shown, in every grouping, and nothing hidden has a row.
+#[test]
+fn show_rest_when_results_are_hidden_should_keep_the_keys_of_the_others() {
+    // Arrange
+    let all = rows_of(&["code/Shop/App/A.cs", "code/Shop/App/Deep/B.cs", "code/Shop/Library/B.cs"], 2);
+    let mut filters = ResultFilters::default();
+    filters.set_text("B.cs").expect("the text is short");
+    let shared = root().join("code").join("Shop").display().to_string();
+    let groups = [format!("{shared} (4)"), "  App (2)".to_owned(), "    Deep (2)".to_owned()];
+    let [shared_row, app_row, deep_row] = groups.each_ref().map(String::as_str);
+    let cases = [
+        (
+            Grouping::PathThenFile,
+            vec![shared_row, app_row, deep_row, "      B.cs (2)", "        1", "        2", "  Library (2)", "    B.cs (2)", "      1", "      2"],
+        ),
+        (Grouping::Path, vec![shared_row, app_row, deep_row, "      1", "      2", "  Library (2)", "    1", "    2"]),
+        (Grouping::None, vec!["1", "2", "1", "2"]),
+    ];
+
+    for (grouping, expected) in cases {
+        // Act
+        let mut rows = all.with_nothing_shown(grouping);
+        rows.show_rest(&filters, &AtomicBool::new(false));
+
+        // Assert
+        assert_eq!(written(&rows), expected, "{grouping:?}");
+        let positions: Vec<Option<usize>> = (0..rows.row_count()).map(|position| rows.key_at(position).and_then(|key| rows.position(key))).collect();
+        assert_eq!(positions, (0..rows.row_count()).map(Some).collect::<Vec<_>>(), "{grouping:?}");
+        assert!((0..rows.row_count()).filter_map(|position| rows.key_at(position)).all(|key| all.position(key).is_some()), "{grouping:?}");
+        assert_eq!((rows.count(), rows.shown_count()), (6, 4), "{grouping:?}");
+        assert_eq!([0, 3, 4].map(|position| rows.position_of_shown(position)), [Some(2), Some(5), None], "{grouping:?}");
+        let hidden = [ResultRowKey::Result(50), ResultRowKey::File { first_id: 50, index: 0 }];
+        assert_eq!(hidden.map(|key| rows.position(key)), [None, None], "{grouping:?}");
+    }
+}
+
+/// Covers AGENTS.md rule 24: many files, or many results with a text, are not looked at while the user interface waits.
+#[test]
+fn is_rest_small_when_there_is_much_to_look_at_should_return_false() {
+    // Arrange
+    let rows = rows_of(&["A.cs", "B.cs"], 600);
+    let mut filters = ResultFilters::default();
+
+    // Act
+    let without_text = rows.with_nothing_shown(Grouping::None).is_rest_small(&filters);
+    filters.set_text("Total").expect("the text is short");
+    let with_text = rows.with_nothing_shown(Grouping::None).is_rest_small(&filters);
+
+    // Assert
+    assert_eq!((without_text, with_text, rows.is_rest_small(&filters), rows.has_rest()), (true, false, true, false));
 }

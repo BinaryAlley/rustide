@@ -445,8 +445,10 @@ pub struct ThemeMetrics {
     pub find_button_gap: LogicalPixels,
     /// The distance from one row of buttons to the next.
     pub find_button_pitch: LogicalPixels,
-    /// The drop-down boxes in the toolbar of the results of Find in Files.
-    pub find_results_box_width: LogicalPixels,
+    /// The drop-down box in the toolbar of the results of Find in Files that filters the files.
+    pub find_results_filter_box_width: LogicalPixels,
+    /// The one there that groups the results.
+    pub find_results_group_box_width: LogicalPixels,
     /// The search box there, where there is room.
     pub find_results_search_box_width: LogicalPixels,
     /// A row of the results of Find in Files.

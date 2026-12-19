@@ -17,7 +17,9 @@ impl FindInFiles {
     /// Returns why nothing happened: there is no such row, or the file of the result may not or cannot be opened.
     pub(crate) fn go_to_result(service: &Entity<Self>, text: &str, (change, focus): (SelectionChange, DocumentFocus), app: &mut App) -> Result<(), String> {
         let this = service.read(app);
-        let key = ResultRowKey::from_text(text).filter(|key| this.results.rows().position(*key).is_some());
+        // A result that the filters hide is still in the state, which agents read.
+        let is_there = |key: &ResultRowKey| this.position_of_result(*key).is_some() || this.results.rows().position(*key).is_some();
+        let key = ResultRowKey::from_text(text).filter(is_there);
         let key = key.ok_or_else(|| format!("There is no result with the id \"{text}\"."))?;
         if let Some(position) = this.position_of_result(key) {
             this.check_result(position, app)?;
@@ -30,14 +32,15 @@ impl FindInFiles {
     }
 
     /// Goes to the result after the row that was selected last, or with `is_forward` off to the one before it, and begins again at the other end
-    /// (FINDFILES-035). An agent skips the results in files that it may not use (FINDFILES-064).
+    /// (FINDFILES-035). Results that are hidden are left out. An agent skips the results in files that it may not use (FINDFILES-064).
     ///
     /// # Errors
     ///
     /// Returns why nothing happened.
     pub(crate) fn go_to_neighbor(service: &Entity<Self>, is_forward: bool, app: &mut App) -> Result<(), String> {
         let this = service.read(app);
-        let count = this.results.count();
+        let rows = this.results.rows();
+        let count = rows.shown_count();
         let (mut position, mut remaining) = (this.position_to_go_on_from(is_forward), count);
         while remaining > 0 {
             position = if is_forward {
@@ -45,29 +48,26 @@ impl FindInFiles {
             } else {
                 position.checked_sub(1).unwrap_or_else(|| count.saturating_sub(1))
             };
-            if this.check_result(position, app).is_ok() {
-                return Self::go_to_position(service, position, DocumentFocus::Moves, app);
+            if let Some(found) = rows.position_of_shown(position).filter(|found| this.check_result(*found, app).is_ok()) {
+                return Self::go_to_position(service, found, DocumentFocus::Moves, app);
             }
             // The other results in the file are as closed as this one.
-            let closed = this.results.positions_in_file(position);
+            let closed = rows.shown_in_same_file(position);
             remaining = remaining.saturating_sub(closed.len().max(1));
             position = if is_forward { closed.end.saturating_sub(1) } else { closed.start };
         }
         Err(NO_RESULT.to_owned())
     }
 
-    /// Returns whether a row with a result is selected.
-    pub(crate) fn has_selected_result(&self) -> bool {
-        self.selection.keys().any(|key| self.position_of_result(key).is_some())
-    }
-
-    /// Puts a line for each selected result on the clipboard, in the order of the list: the path, the line in parentheses and the text (FINDFILES-034).
+    /// Puts a line for each selected result that is shown on the clipboard, in the order of the list: the path, the line in parentheses and the text
+    /// (FINDFILES-034).
     ///
     /// # Errors
     ///
-    /// Returns that no result is selected.
+    /// Returns that there is none.
     pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
-        let mut positions: Vec<usize> = self.selection.keys().filter_map(|key| self.position_of_result(key)).collect();
+        let rows = self.results.rows();
+        let mut positions: Vec<usize> = self.selection.keys().filter(|key| rows.is_shown_result(*key)).filter_map(|key| self.position_of_result(key)).collect();
         positions.sort_unstable();
         let line = |position| {
             let listed = self.results.at(position)?;
@@ -89,11 +89,12 @@ impl FindInFiles {
         }
     }
 
-    /// Returns the position from which the next or the previous result is looked for: that of the result selected last, or one that leads to the first result
-    /// in the group selected last, or to the last one before it. Going on from before the first result, or from behind the last one, leads to all of them.
+    /// Returns the position among the shown results from which the next or the previous result is looked for: that of the result selected last, or one that
+    /// leads to the first result in the group selected last, or to the last one before it. Going on from before the first result, or from behind the last one,
+    /// leads to all of them.
     fn position_to_go_on_from(&self, is_forward: bool) -> usize {
-        let before_first = if is_forward { self.results.count().saturating_sub(1) } else { 0 };
         let rows = self.results.rows();
+        let before_first = if is_forward { rows.shown_count().saturating_sub(1) } else { 0 };
         let Some(key) = self.selection.current(rows) else { return before_first };
         let found = rows.position(key).map_or(0, |row| rows.result_in_or_behind(row));
         let is_group = self.position_of_result(key).is_none();

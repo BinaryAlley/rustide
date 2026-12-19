@@ -2,11 +2,17 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, SettingsRegistry};
 
-use crate::{FindInFiles, find_choice::FindChoice, find_commands::enable_while};
+use crate::{
+    FindInFiles,
+    file_filter::FileFilter,
+    find_choice::FindChoice,
+    find_commands::enable_while,
+    grouping::{GROUP_BY_SETTING, Grouping},
+};
 
 /// Edit > Find and Replace > Find in Files: opens the window (FINDFILES-001).
 const SHOW_FIND_WINDOW: CommandId = CommandId::new("edit.find-in-files");
@@ -55,6 +61,30 @@ const CHOICE_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The input of [`FILTER_RESULTS`].
+const FILTER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "filter",
+    description: "The files whose results are shown: all-files, current-document, changed-documents (the open ones with unsaved changes) or open-documents.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`GROUP_BY`].
+const GROUPING_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "grouping",
+    description: "The groups that the results stand in: path (folders), path-then-file (folders and files) or none.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`SEARCH_RESULTS`].
+const RESULT_TEXT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text that the shown results have in their line or in the path of their file, whatever its capitals. With an empty one all are shown.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// Returns the command that shows the window "Find and Replace".
 pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_FIND_WINDOW, "Find in Files").with_shortcut("Ctrl+Shift+F")
@@ -89,22 +119,52 @@ pub(crate) fn register_window_commands(
     let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(RESULTS_KEY_CONTEXT).with_icon("copy");
     CommandDispatcher::register(app, copy_command, Some(copy))?;
     enable_while(app, COPY, service, FindInFiles::has_selected_result);
+    register_filter_commands(app, service)?;
     for command in placeholder_commands() {
         CommandDispatcher::register(app, command, None)?;
     }
     Ok(())
 }
 
+/// Registers the commands that decide which results are shown, and how (FINDFILES-072).
+fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
+    // Returns a handler that does `change` with the value of the argument `name`, which has to be there.
+    let changing = |name: &'static str, change: fn(&mut FindInFiles, &str, &mut Context<'_, FindInFiles>) -> Result<(), String>| -> CommandHandler {
+        let changed = service.clone();
+        Rc::new(move |arguments, handler_app| {
+            let value = arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))?;
+            changed.update(handler_app, |this, context| change(this, value, context))
+        })
+    };
+    let filter = changing("filter", |this, name, context| {
+        this.filter_files(FileFilter::from_argument(name)?, context);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(FILTER_RESULTS, "Filter Find Results").with_parameters(FILTER_PARAMETERS), Some(filter))?;
+    let search = changing("text", FindInFiles::filter_by_text);
+    CommandDispatcher::register(app, Command::new(SEARCH_RESULTS, "Search Find Results").with_parameters(RESULT_TEXT_PARAMETERS), Some(search))?;
+    let group: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let grouping = Grouping::from_argument(arguments.get("grouping").unwrap_or_default())?;
+        SettingsRegistry::set(handler_app, &GROUP_BY_SETTING, grouping);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Find Results").with_parameters(GROUPING_PARAMETERS), Some(group))?;
+    let cleared = service.clone();
+    let clear: CommandHandler = Rc::new(move |_, handler_app| {
+        cleared.update(handler_app, FindInFiles::clear_filters);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
+    enable_while(app, CLEAR_ALL_FILTERS, service, FindInFiles::has_filters);
+    Ok(())
+}
+
 /// Returns the commands of the windows that do nothing yet.
-fn placeholder_commands() -> [Command; 7] {
+fn placeholder_commands() -> [Command; 3] {
     [
         Command::new(CHOOSE_FOLDERS, "Choose Search Folders..."),
-        Command::new(FILTER_RESULTS, "Filter Find Results"),
-        Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"),
-        Command::new(GROUP_BY, "Group Find Results"),
         Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"),
         Command::new(LIST_VIEW, "List View").with_icon("list-view"),
-        Command::new(SEARCH_RESULTS, "Search Find Results"),
     ]
     .map(Command::not_implemented)
 }

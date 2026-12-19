@@ -25,6 +25,19 @@ pub(crate) const SET_CHOICE: &str = "find-in-files.set-choice";
 /// Opens the window with the text and the options of the search of the results (FINDFILES-038).
 pub(crate) const MODIFY: &str = "find-in-files.modify-find";
 
+/// Shows only the results in the files that the argument `filter` names: `all-files`, `current-document`, `changed-documents` or `open-documents`
+/// (FINDFILES-078).
+pub(crate) const FILTER_RESULTS: &str = "find-in-files.filter-results";
+
+/// Shows only the results with the argument `text` in their code or path (FINDFILES-072).
+pub(crate) const SEARCH_RESULTS: &str = "find-in-files.search-results";
+
+/// Takes back both of them (FINDFILES-072).
+pub(crate) const CLEAR_ALL_FILTERS: &str = "find-in-files.clear-all-filters";
+
+/// Groups the results as the argument `grouping` says: `path`, `path-then-file` or `none`. The setting that keeps it has the same name (FINDFILES-078).
+pub(crate) const GROUP_BY: &str = "find-in-files.group-by";
+
 /// The state of the window "Find and Replace": the chosen `page`, `find` or `replace`; the `text` in the box and the `selectedText` in it; `lookIn`;
 /// `fileTypes`; the `openList`, `text`, `lookIn`, `fileTypes` or null; the `message` under the box or null; and its `controls` from top to bottom, each with
 /// its `kind`, its `id`, its `text` and whether it `isImplemented` and `isEnabled`. The id of a button is its command. A check box also says whether it
@@ -32,9 +45,9 @@ pub(crate) const MODIFY: &str = "find-in-files.modify-find";
 pub(crate) const WINDOW: &str = "find-in-files.window";
 
 /// The state of the window with the results: its `toolbar`, the `description` of the search above the list, its `columns` from left to right, each with its
-/// `heading`, the `rows` on the screen, and the `summary` below the list. A row has a `kind`: a `group` has its `text` and its number of matching lines as
-/// `count`, a `result` has its `id` and the text of each column, `code`, `file`, `line` and `column`, and both have their `level`, counted from 0, and whether
-/// they are selected, `isSelected`.
+/// `heading`, the `rows` on the screen, the `summary` below the list, and the `filter`, the `grouping` and the `searchText` that decide what is shown. A row
+/// has a `kind`: a `group` has its `text` and its number of matching lines as `count`, a `result` has its `id` and the text of each column, `code`, `file`,
+/// `line` and `column`, and both have their `level`, counted from 0, and whether they are selected, `isSelected`.
 pub(crate) const RESULTS_WINDOW: &str = "find-in-files.results-window";
 
 /// The debug selector of the box with the search text.
@@ -174,6 +187,13 @@ impl WindowShell {
         self.results_window("rows").as_array().cloned().unwrap_or_default()
     }
 
+    /// Returns the results on the screen from top to bottom, each as its file and its line, such as `Cart.cs:3`.
+    pub(crate) fn shown(&self) -> Vec<String> {
+        let cell = |row: &Value, name: &str| value_at(row, name).as_str().unwrap_or_default().to_owned();
+        let rows = self.rows();
+        rows.iter().filter(|row| value_at(row, "/kind") == "result").map(|row| format!("{}:{}", cell(row, "/file"), cell(row, "/line"))).collect()
+    }
+
     /// Returns the debug selector of the row of the result at `position` among the results on the screen.
     ///
     /// # Panics
@@ -224,6 +244,11 @@ pub(crate) fn check_box(id: &str) -> &'static str {
 /// Returns the debug selector of the row `index` of the list that is open in the window "Find and Replace".
 pub(crate) fn list_row(index: usize) -> &'static str {
     selector(format!("find-window-list-row-{index}"))
+}
+
+/// Returns the debug selector of the row `index` of the list that a drop-down box of the results' toolbar has open.
+pub(crate) fn choice_row(index: usize) -> &'static str {
+    selector(format!("menu-choice-{index}"))
 }
 
 /// Returns where the element with the debug selector `selector` is drawn.

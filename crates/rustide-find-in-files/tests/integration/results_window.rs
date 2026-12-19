@@ -16,20 +16,13 @@ use crate::{
 };
 
 /// Copies the selected rows (FINDFILES-032).
-const COPY: &str = "find-in-files.copy";
+pub(crate) const COPY: &str = "find-in-files.copy";
 
 /// The controls of later stages, which are there and do nothing yet.
-const LATER: [&str; 6] = [
-    "find-in-files.filter-results",
-    "find-in-files.clear-all-filters",
-    "find-in-files.group-by",
-    "find-in-files.keep-results",
-    "find-in-files.list-view",
-    "find-in-files.search-results",
-];
+const LATER: [&str; 2] = ["find-in-files.keep-results", "find-in-files.list-view"];
 
 /// Returns a solution in which `Total` is in two lines of `App/Cart.cs`, twice in the second one, and in one line of `Library/Price.cs`.
-fn three_lines() -> SolutionOnDisk {
+pub(crate) fn three_lines() -> SolutionOnDisk {
     let mut files = SolutionOnDisk::new();
     files.write("Shop/App/Cart.cs", "class Cart\n{\n    int Total;\n\tTotal = Total + 1;\n}\n");
     files.write("Shop/Library/Price.cs", "Total\n");
@@ -43,7 +36,7 @@ fn three_lines() -> SolutionOnDisk {
 /// # Errors
 ///
 /// Returns why the shell could not be set up.
-fn searched() -> Result<(WindowShell, SolutionOnDisk), String> {
+pub(crate) fn searched() -> Result<(WindowShell, SolutionOnDisk), String> {
     let files = three_lines();
     let windows = WindowShell::new(Some(&files))?;
     windows.shell.find("Total", &[]);
@@ -52,23 +45,23 @@ fn searched() -> Result<(WindowShell, SolutionOnDisk), String> {
 }
 
 /// Returns the name of the file of the active document and the line of its caret.
-fn place(windows: &WindowShell) -> (String, Value) {
+pub(crate) fn place(windows: &WindowShell) -> (String, Value) {
     let document = windows.shell.active_document();
     (file_name(&document), value_at(&document, "/caret/line").clone())
 }
 
 /// Returns the rows of results on the screen, without those of groups.
-fn results_of(windows: &WindowShell) -> Vec<Value> {
+pub(crate) fn results_of(windows: &WindowShell) -> Vec<Value> {
     windows.rows().into_iter().filter(|row| value_at(row, "/kind") == "result").collect()
 }
 
 /// Returns the positions of the selected results among the results on the screen.
-fn selected(windows: &WindowShell) -> Vec<usize> {
+pub(crate) fn selected(windows: &WindowShell) -> Vec<usize> {
     results_of(windows).iter().enumerate().filter(|(_, row)| value_at(row, "/isSelected") == true).map(|(position, _)| position).collect()
 }
 
 /// Returns the control of the results' toolbar that runs `command`, or null when there is none.
-fn toolbar_control(windows: &WindowShell, command: &str) -> Value {
+pub(crate) fn toolbar_control(windows: &WindowShell, command: &str) -> Value {
     let toolbar = windows.results_window("toolbar");
     toolbar.as_array().and_then(|all| all.iter().find(|control| value_at(control, "/command") == command)).cloned().unwrap_or_default()
 }
@@ -117,16 +110,16 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
     let listed: Vec<Value> = toolbar.iter().map(|control| json!([control["kind"], control["command"], control["text"], control["isImplemented"]])).collect();
     let separator = json!(["separator", null, null, null]);
     let expected = [
-        json!(["dropDownBox", "find-in-files.filter-results", "All Files", false]),
+        json!(["dropDownBox", "find-in-files.filter-results", "All Files", true]),
         separator.clone(),
         json!(["button", COPY, null, true]),
         separator.clone(),
         json!(["button", PREVIOUS_RESULT, null, true]),
         json!(["button", NEXT_RESULT, null, true]),
         separator.clone(),
-        json!(["button", "find-in-files.clear-all-filters", null, false]),
+        json!(["button", "find-in-files.clear-all-filters", null, true]),
         separator.clone(),
-        json!(["dropDownBox", "find-in-files.group-by", "Path then File", false]),
+        json!(["dropDownBox", "find-in-files.group-by", "Path then File", true]),
         separator.clone(),
         json!(["button", STOP, null, true]),
         json!(["button", REFRESH, null, true]),
@@ -134,7 +127,7 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
         json!(["button", "find-in-files.list-view", "List View", false]),
         separator,
         json!(["button", MODIFY, "Modify Find", true]),
-        json!(["searchBox", "find-in-files.search-results", "Search Find Results", false]),
+        json!(["searchBox", "find-in-files.search-results", "Search Find Results", true]),
     ];
     assert_eq!(listed, expected);
     for (command, name) in [(COPY, "Copy"), (PREVIOUS_RESULT, "Previous match"), (NEXT_RESULT, "Next match"), (STOP, "Stop"), (REFRESH, "Refresh")] {

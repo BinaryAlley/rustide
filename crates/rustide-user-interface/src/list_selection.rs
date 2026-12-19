@@ -85,6 +85,11 @@ impl<R: ListRows> ListSelection<R> {
         self.current(rows).filter(|key| self.contains(*key))
     }
 
+    /// Returns how many rows were selected when the selection changed last. Some of them may be gone since.
+    pub const fn count(&self) -> usize {
+        self.count
+    }
+
     /// Returns the rows that are selected, in no particular order. Those that are gone since can be among them.
     pub fn keys(&self) -> impl Iterator<Item = R::Key> {
         let in_range = self.rows.iter().flat_map(|rows| self.range.clone().filter_map(|position| rows.key_at(position)));

@@ -482,3 +482,42 @@ fn find_all_when_an_agent_gives_file_types_should_search_only_those_files() {
     assert!(before["fileTypes"].is_string(), "{before}");
     assert_eq!(after["fileTypes"], before["fileTypes"]);
 }
+
+/// Covers FINDFILES-072, FINDFILES-078 and AGENTS.md rule 62: an agent filters and groups the results, goes on among those that are shown, and reads all of
+/// them all the same.
+#[test]
+fn filter_results_when_an_agent_runs_it_should_show_only_what_fits() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "Shop/App/Item.cs", "Shop/App/Price.cs"];
+    for name in names {
+        files.write(name, "one Total here\n");
+    }
+    files.add_project("App", &names);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "entire-solution" }));
+    let look = || {
+        let (window, _) = shared.agent_call("state_find-in-files_results-window", json!({}));
+        ["filter", "grouping", "searchText"].map(|field| window.get(field).cloned().unwrap_or_default())
+    };
+
+    // Act
+    let calls = [
+        ("command_find-in-files_search-results", json!({ "text": "PRICE.cs" })),
+        ("command_find-in-files_group-by", json!({ "grouping": "none" })),
+        ("command_find-in-files_next-result", json!({})),
+        ("command_find-in-files_filter-results", json!({ "filter": "open-documents" })),
+    ];
+    let have_failed = calls.map(|(name, arguments)| shared.agent_call(name, arguments).1);
+    let filtered = look();
+    let (_, is_nonsense_refused) = shared.agent_call("command_find-in-files_filter-results", json!({ "filter": "everything" }));
+    let (_, has_clearing_failed) = shared.agent_call("command_find-in-files_clear-all-filters", json!({}));
+
+    // Assert
+    assert_eq!(have_failed, [false; 4]);
+    assert_eq!(shared.open_documents(), [files.path("Shop/App/Price.cs").display().to_string()]);
+    assert_eq!(filtered, [json!("open-documents"), json!("none"), json!("PRICE.cs")]);
+    assert_eq!(shared.found_files(), ["Cart.cs", "Item.cs", "Price.cs"], "the results are all still there");
+    assert_eq!((is_nonsense_refused, has_clearing_failed), (true, false));
+    assert_eq!(look(), [json!("all-files"), json!("none"), json!("")]);
+}

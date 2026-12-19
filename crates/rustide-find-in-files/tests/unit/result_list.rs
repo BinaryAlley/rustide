@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::{
     matching_lines::MatchingLines,
     path_key::PathKey,
+    result_filters::ResultFilters,
     result_list::{PlacesToMove, ResultList},
     search_progress::{SearchBatch, SearchCounts},
     searched_file::FoundFile,
@@ -54,7 +55,9 @@ fn at_when_several_files_have_results_should_find_each_by_its_position() {
     assert_eq!(found.iter().map(|(id, _)| *id).collect::<Vec<_>>(), (100..109).collect::<Vec<u64>>());
     assert_eq!((found[2].1.clone(), found[3].1.clone(), found[8].1.clone()), (PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")));
     assert_eq!([99, 100, 108, 109].map(|id| list.position_of(id)), [None, Some(0), Some(8), None]);
-    assert_eq!((list.positions_in_file(4), list.positions_in_file(9), list.next_id()), (3..6, 9..9, 109));
+    let mut rows = list.rows().clone();
+    rows.show_rest(&ResultFilters::default(), &AtomicBool::new(false));
+    assert_eq!((rows.shown_in_same_file(4), rows.shown_in_same_file(9), list.next_id()), (3..6, 9..9, 109));
 }
 
 /// Covers FINDFILES-039: the places follow each edit once, whether the list has caught up with it or not, and go back with it.

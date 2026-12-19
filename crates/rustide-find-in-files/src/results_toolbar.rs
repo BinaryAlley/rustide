@@ -5,6 +5,7 @@ use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox};
 
 use crate::{
+    FindInFiles,
     active_search::{ActiveSearch, SearchStatus},
     file_types::FileTypes,
     find_choice::PRESERVE_CASE_LABEL,
@@ -14,11 +15,20 @@ use crate::{
     window_commands::{CLEAR_ALL_FILTERS, COPY, FILTER_RESULTS, GROUP_BY, KEEP_RESULTS, LIST_VIEW, MODIFY_FIND, SEARCH_RESULTS},
 };
 
-/// Returns the toolbar's controls, left to right.
-pub(crate) fn toolbar_items(metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
-    let box_width = metrics.find_results_box_width;
+/// Returns the toolbar's controls for the results of `service`, left to right. `prepare` gives the box that filters the files, the one that groups and the one
+/// that searches what they do when they are used.
+pub(crate) fn toolbar_items(
+    service: &FindInFiles,
+    metrics: &ThemeMetrics,
+    prepare: impl FnOnce([ToolbarDropDownBox; 2], ToolbarSearchBox) -> ([ToolbarDropDownBox; 2], ToolbarSearchBox),
+) -> Vec<ToolbarItem> {
+    let filter = service.filters.files().label();
+    let filter_box = ToolbarDropDownBox::new(FILTER_RESULTS, filter, "Files whose results are shown", metrics.find_results_filter_box_width);
+    let group_box = ToolbarDropDownBox::new(GROUP_BY, service.grouping().label(), "Group by", metrics.find_results_group_box_width);
+    let plain_search_box = ToolbarSearchBox::new(SEARCH_RESULTS, "Search Find Results", metrics.find_results_search_box_width);
+    let ([files, groups], search_box) = prepare([filter_box, group_box], plain_search_box);
     vec![
-        ToolbarItem::DropDownBox(ToolbarDropDownBox::new(FILTER_RESULTS, "All Files", "Files whose results are shown", box_width)),
+        ToolbarItem::DropDownBox(files),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(COPY, "copy", "Copy (Ctrl+C)")),
         ToolbarItem::Separator,
@@ -27,7 +37,7 @@ pub(crate) fn toolbar_items(metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(CLEAR_ALL_FILTERS, "clear-all-filters", "Clear All Filters")),
         ToolbarItem::Separator,
-        ToolbarItem::DropDownBox(ToolbarDropDownBox::new(GROUP_BY, "Path then File", "Group by", box_width)),
+        ToolbarItem::DropDownBox(groups),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(STOP, "stop-search", "Stop (Alt+F3, S)")),
         ToolbarItem::Button(ToolbarButton::new(REFRESH, "refresh", "Refresh")),
@@ -35,7 +45,7 @@ pub(crate) fn toolbar_items(metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
         ToolbarItem::Button(ToolbarButton::new(LIST_VIEW, "list-view", "List View").with_text("List View")),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(MODIFY_FIND, "pencil", "Modify Find").with_text("Modify Find")),
-        ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH_RESULTS, "Search Find Results", metrics.find_results_search_box_width)),
+        ToolbarItem::SearchBox(search_box),
     ]
 }
 

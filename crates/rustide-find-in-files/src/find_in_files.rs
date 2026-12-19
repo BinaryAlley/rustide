@@ -8,8 +8,8 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_text::{TextEdit, TextSnapshot, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SharedSearch, SolutionService, StatePart, StateRegistry, StatusMessage,
-    TextStep, drop_in_background, open_at_place,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SettingsRegistry, SharedSearch, SolutionService, StatePart,
+    StateRegistry, StatusMessage, TextStep, drop_in_background, open_at_place,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -22,12 +22,15 @@ use crate::{
     find_commands::register_find_commands,
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, StepDirection, StepStart},
+    grouping::{GROUP_BY_SETTING, Grouping},
     new_text::NewText,
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     replacement::{ReplacementRequest, start_replacing},
+    result_filters::ResultFilters,
     result_list::{MovedPlaces, PlacesToMove, ResultList},
     result_rows::ResultRows,
+    result_showing::ShowingResults,
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_run::SearchRun,
@@ -64,6 +67,12 @@ pub struct FindInFiles {
     pub(crate) results: ResultList,
     /// The rows of the results that are selected.
     pub(crate) selection: ListSelection<ResultRows>,
+    /// What decides which results are shown.
+    pub(crate) filters: ResultFilters,
+    /// Which groups they stand in.
+    pub(crate) grouping: Grouping,
+    /// Finds out in the background which results are shown, while that takes long.
+    pub(crate) showing: Option<ShowingResults>,
     /// The page that the window shows.
     pub(crate) page: FindPage,
     /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
@@ -83,8 +92,8 @@ pub struct FindInFiles {
     edited: BTreeSet<PathKey>,
     /// Makes the results follow the edits, while there are some to follow.
     catching_up: Option<Task<()>>,
-    /// Notices when the solution is closed.
-    _subscription: Subscription,
+    /// The subscriptions to the solution, which can be closed, to the documents and to the settings.
+    _subscriptions: [Subscription; 3],
 }
 
 impl FindInFiles {
@@ -96,6 +105,7 @@ impl FindInFiles {
     pub fn create(solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>, app: &mut App) -> Result<Entity<Self>, CommandError> {
         let duplicate = |name| CommandError::DuplicateId { id: CommandId::new(name) };
         SearchChoices::register_settings(app).map_err(duplicate)?;
+        SettingsRegistry::register(app, &GROUP_BY_SETTING).map_err(duplicate)?;
         let service = app.new(|context| Self {
             places: PlacesToLookIn::new(solution, documents),
             solution_path: None,
@@ -103,6 +113,9 @@ impl FindInFiles {
             search: None,
             results: ResultList::default(),
             selection: ListSelection::default(),
+            filters: ResultFilters::default(),
+            grouping: SettingsRegistry::get(context, &GROUP_BY_SETTING),
+            showing: None,
             page: FindPage::default(),
             typed_text: None,
             typed_file_types: None,
@@ -112,7 +125,11 @@ impl FindInFiles {
             edits: EditLog::default(),
             edited: BTreeSet::new(),
             catching_up: None,
-            _subscription: context.observe(solution, |this: &mut Self, _, observer_context| this.follow_solution(observer_context)),
+            _subscriptions: [
+                context.observe(solution, |this: &mut Self, _, observer_context| this.follow_solution(observer_context)),
+                context.observe(documents, |this, _, observer_context| this.follow_documents(observer_context)),
+                context.observe_global::<SettingsRegistry>(Self::follow_grouping),
+            ],
         });
         let followed = service.clone();
         DocumentEdits::follow(app, Rc::new(move |event, follower_app| followed.update(follower_app, |this, context| this.follow_edits(event, context))));
@@ -155,7 +172,7 @@ impl FindInFiles {
     }
 
     /// Runs the search of the results again in the same place (FINDFILES-038, FINDFILES-041), on behalf of whoever asks now, and returns the number of the
-    /// operation.
+    /// operation. The filters stay (FINDFILES-072).
     ///
     /// # Errors
     ///
@@ -164,7 +181,10 @@ impl FindInFiles {
         let Some(search) = &self.search else { return Err("There is no search to run again.".to_owned()) };
         let (choices, place) = (search.choices.clone(), search.place.clone());
         let pattern = TextPattern::new(&choices.query)?;
-        self.start_search(choices, pattern, place, context)
+        let filters = self.filters.clone();
+        let operation = self.start_search(choices, pattern, place, context)?;
+        self.filters = filters;
+        Ok(operation)
     }
 
     /// Looks for the match of `choices` that `direction` leads to, goes there once it is found, and returns the number of the operation (FINDFILES-023).
@@ -411,6 +431,7 @@ impl FindInFiles {
         if let Some(run) = self.search.as_ref().and_then(ActiveSearch::run) {
             self.results.add(run.take());
             self.results.add_replaced(run.take_replaced());
+            self.show_added(context);
             context.notify();
         }
     }
@@ -456,13 +477,15 @@ impl FindInFiles {
         }
     }
 
-    /// Ends the search and empties the results.
+    /// Ends the search, empties the results and forgets the filters.
     fn empty_results(&mut self, context: &mut Context<'_, Self>) {
         self.end_search(SearchStatus::Stopped, context);
         self.search = None;
         drop_in_background(self.selection.clear(), context);
         self.catching_up = None;
-        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number());
+        self.showing = None;
+        self.filters = ResultFilters::default();
+        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).grouped(self.grouping);
         drop_in_background(mem::replace(&mut self.results, emptied), context);
         if !self.is_running() {
             self.edits.forget_saved();

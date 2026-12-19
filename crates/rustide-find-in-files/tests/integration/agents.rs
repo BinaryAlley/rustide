@@ -4,7 +4,10 @@ use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOr
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace};
 use rustide_workspace::fixtures::SolutionOnDisk;
 
-use crate::find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, SEARCH, file_name, found_files, ids, items, shop, value_at};
+use crate::{
+    find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, SEARCH, file_name, found_files, ids, items, shop, value_at},
+    window_shell::{SEARCH_RESULTS, WindowShell},
+};
 
 /// Runs the command `id` with the arguments `pairs`, as an agent that was given no folder does, to its end.
 pub(crate) fn run_as_agent(shell: &FindShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
@@ -233,4 +236,23 @@ fn find_all_when_an_agent_gives_file_types_should_keep_those_of_the_user() {
         assert_eq!(shell.state(SEARCH), choices, "{file_types:?}");
     }
     assert_eq!(found_files(&for_the_user), ["Loose.txt", "Open.txt"]);
+}
+
+/// Covers FINDFILES-035, FINDFILES-064 and FINDFILES-072: an agent goes only to the results that are shown and in its folder.
+#[test]
+fn next_result_when_the_user_filtered_the_results_should_lead_an_agent_only_to_those_shown() {
+    // Arrange
+    let files = shop();
+    let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    windows.shell.find("Total", &[]);
+    windows.shell.run(SEARCH_RESULTS, &[("text", ".cs")]);
+
+    // Act
+    let visited = [(); 4].map(|()| {
+        run_as_agent(&windows.shell, NEXT_RESULT, &[]);
+        selected_file(&windows.shell)
+    });
+
+    // Assert
+    assert_eq!(visited, ["Cart.cs", "Item.cs", "Price.cs", "Cart.cs"]);
 }
