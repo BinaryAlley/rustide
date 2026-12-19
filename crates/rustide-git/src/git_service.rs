@@ -26,6 +26,7 @@ use crate::{
     commit_messages::{CommitMessages, committed_text},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
     git_settings::register_git_settings,
+    git_status_bar::register_git_status_bar,
     operation_command::OperationCommand,
     operation_kind::OperationKind,
     operation_list::{OperationList, RequestedOperation},
@@ -189,6 +190,7 @@ impl GitService {
         Self::register_commands(&service, app)?;
         register_git_settings(app);
         Self::register_states(&service, app);
+        register_git_status_bar(app, &service)?;
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
     }
@@ -196,6 +198,11 @@ impl GitService {
     /// Returns whether a read is running.
     pub const fn is_reading(&self) -> bool {
         self.read.is_some()
+    }
+
+    /// Returns what is known about the repository. Whoever shows it observes the service, or reads it anew each time.
+    pub(crate) fn state(&self) -> &RepositoryState {
+        &self.state
     }
 
     /// Returns the text of the message box, as it was typed (GITCHANGES-030).

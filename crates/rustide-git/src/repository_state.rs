@@ -123,7 +123,7 @@ impl RepositoryState {
             "problem": problem,
             "installedVersion": installed,
             "neededVersion": needed,
-            "name": snapshot.map(|ready| ready.top_folder.file_name().unwrap_or(ready.top_folder.as_os_str()).to_string_lossy()),
+            "name": snapshot.map(RepositorySnapshot::name),
             "topFolder": snapshot.map(|ready| ready.top_folder.to_string_lossy()),
             "branch": snapshot.map(|ready| &ready.branch),
             "commit": snapshot.map(|ready| &ready.commit),

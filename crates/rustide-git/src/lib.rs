@@ -16,6 +16,7 @@ mod git_program;
 mod git_service;
 mod git_service_options;
 mod git_settings;
+mod git_status_bar;
 mod git_version;
 mod ongoing_operation;
 mod operation_command;

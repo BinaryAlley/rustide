@@ -4848,6 +4848,7 @@ dependencies = [
  "rustide-platform",
  "rustide-testkit",
  "rustide-text",
+ "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",

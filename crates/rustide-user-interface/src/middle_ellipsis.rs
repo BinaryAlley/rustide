@@ -5,7 +5,7 @@ const ELLIPSIS: &str = "...";
 
 /// Returns `text` unchanged when `measure` finds it no wider than `max_width`; otherwise its start, "...", and its end,
 /// keeping as many characters as fit and one more at the end than at the start when they cannot be shared evenly.
-pub(crate) fn shorten_in_middle(text: &str, max_width: f32, measure: impl Fn(&str) -> f32) -> String {
+pub fn shorten_in_middle(text: &str, max_width: f32, measure: impl Fn(&str) -> f32) -> String {
     if measure(text) <= max_width {
         return text.to_owned();
     }

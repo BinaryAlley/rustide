@@ -14,6 +14,18 @@ pub(crate) const CLOSE_MESSAGE: CommandId = CommandId::new("git.close-message");
 /// Stops the operation that runs (GITBASE-032).
 pub(crate) const CANCEL_OPERATION: CommandId = CommandId::new("git.cancel-operation");
 
+/// Shows the Git Changes window, which registers it with itself (GITBAR-010).
+pub(crate) const VIEW_GIT_CHANGES: CommandId = CommandId::new("view.git-changes");
+
+/// Shows the Git Repository window, which registers it with itself (GITBAR-012).
+pub(crate) const VIEW_GIT_REPOSITORY: CommandId = CommandId::new("view.git-repository");
+
+/// Opens the list of the branches above the status bar (GITBAR-011).
+pub(crate) const SHOW_BRANCH_PICKER: CommandId = CommandId::new("git.show-branch-picker");
+
+/// Opens the list of the repositories that Rustide knows above the status bar (GITBAR-013).
+pub(crate) const SHOW_REPOSITORY_PICKER: CommandId = CommandId::new("git.show-repository-picker");
+
 /// Making, changing and removing commits (ADR 0006, MCPOPTIONS-022).
 pub const COMMIT: AgentPermission = AgentPermission {
     name: "Commit",

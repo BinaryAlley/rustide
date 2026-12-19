@@ -232,6 +232,8 @@ const HARMLESS: &[&str] = &[
     "git.close-message",
     "git.refresh",
     "git.set-commit-message",
+    "git.show-branch-picker",
+    "git.show-repository-picker",
     "git.stage",
     "git.stage-all",
     "git.unstage",

@@ -1,6 +1,9 @@
 //! The [`RepositorySnapshot`] type.
 
-use std::path::{Component, Path, PathBuf, is_separator};
+use std::{
+    borrow::Cow,
+    path::{Component, Path, PathBuf, is_separator},
+};
 
 use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath};
 
@@ -34,6 +37,11 @@ pub struct RepositorySnapshot {
 impl RepositorySnapshot {
     /// The most ignored folders a snapshot holds.
     pub const MAXIMUM_IGNORED_FOLDERS: usize = 1_000;
+
+    /// Returns the repository's name: that of its top folder, or the whole path of one that has no name, such as a drive.
+    pub(crate) fn name(&self) -> Cow<'_, str> {
+        self.top_folder.file_name().unwrap_or(self.top_folder.as_os_str()).to_string_lossy()
+    }
 
     /// Returns the place in the repository that `text`, an absolute path or its quoted form, names, or `None` for the top folder itself.
     ///

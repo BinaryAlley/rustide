@@ -187,6 +187,7 @@ pub use menu_geometry::{MenuGeometry, MenuRowShape};
 pub use menu_group::{MenuGroup, register_menu_group};
 pub use menu_popup::{MenuPopup, MenuPopupEvent};
 pub use menu_strip::{MenuStrip, TopLevelMenu};
+pub use middle_ellipsis::shorten_in_middle;
 pub use modal_dialog::{DialogGiveUp, ModalDialog};
 pub use navigation_commands::{CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST};
 pub use navigation_service::NavigationService;

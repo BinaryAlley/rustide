@@ -119,6 +119,23 @@ fn serve_mcp_when_an_agent_reads_the_repository_should_return_its_state_and_its_
     assert_eq!(second.first().and_then(|(state, _)| state.pointer("/branch")), Some(&json!("topic")));
 }
 
+/// Covers GITBAR-021 and AGENTS.md rule 62: an agent reads what a person sees at the right end of the status bar.
+#[test]
+fn serve_mcp_when_an_agent_reads_the_status_bar_should_return_what_it_shows_of_git() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+
+    // Act
+    let results = session.call(&[("state_shell_status-bar", json!({}))]);
+
+    // Assert
+    let [(status_bar, false)] = &results[..] else { panic!("the state can be read: {results:?}") };
+    let items = status_bar.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let shown: Vec<[&str; 2]> = items.iter().map(|item| ["id", "text"].map(|field| item.get(field).and_then(Value::as_str).unwrap_or_default())).collect();
+    let expected = [["git.changed-files", "3"], ["git.branch", "main"], ["git.repository", "Shop"]];
+    assert_eq!(shown, expected, "without a server there are no commits to exchange: {status_bar}");
+}
+
 /// Covers GITBASE-080, GITBASE-082, GITBASE-085, GITCHANGES-060 and GITCHANGES-061: staging needs no permission, but stays in the folders the agent may use.
 #[test]
 fn serve_mcp_when_an_agent_stages_should_change_only_what_it_may_name() {

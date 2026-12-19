@@ -1,6 +1,6 @@
 //! Unit tests for [`RepositorySnapshot`].
 
-use std::fs;
+use std::{fs, path::PathBuf};
 
 use rustide_testkit::Override;
 use tempfile::TempDir;
@@ -41,5 +41,23 @@ fn is_ignored_when_a_path_is_given_should_be_true_only_for_ignored_folders_and_w
 
         // Assert
         assert_eq!(is_ignored, expected, "case: {case}");
+    }
+}
+
+/// Covers GITBAR-002: a repository is named after its top folder, and one that is a whole drive by its path.
+#[test]
+fn name_when_the_top_folder_has_a_name_or_none_should_return_that_or_its_path() {
+    // Arrange
+    let mut snapshot_fixture = RepositorySnapshotFixture::default();
+
+    for (top_folder, expected) in [("/work/Shop", "Shop"), ("/", "/")] {
+        let snapshot = snapshot_fixture
+            .create_with(RepositorySnapshotOverrides { top_folder: Override::Fixed(PathBuf::from(top_folder)), ..RepositorySnapshotOverrides::default() });
+
+        // Act
+        let name = snapshot.name();
+
+        // Assert
+        assert_eq!(name, expected);
     }
 }
