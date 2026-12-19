@@ -95,11 +95,12 @@ Examples use the solution `Shop`.
   - Project and solution files are not part of "Entire solution" and "Current project"; in "Current directory" they are
     searched like any other file.
   - The default file types are compared with the path below the searched folder, so a solution that lies in a folder
-    named `bin` or `.work` is searched.
+    named `bin` or `.work` is searched. Of a file that a project names outside that folder, only the name is compared.
   - Links to folders are not followed, so each file is found once.
   - A file that cannot be read, or whose text does not fit its encoding, counts as unread, with the reason; binary files
     are left out without a word. A file of any size is searched.
-  - A file that a project names on another computer than the solution's is not touched and counts as unread.
+  - A file that a project names on another computer than the solution's is not touched and counts as unread. What counts
+    is the path as it is written; it is looked at before anything is opened or a link is followed.
 
 ### Searching
 
@@ -164,11 +165,13 @@ Examples use the solution `Shop`.
 - **FINDFILES-041** (stage 1) — **Results in detail** (decision, 2026-12-19):
   - A result is one line of a file, however many matches it has; a match over several lines belongs to the first. An empty
     match counts too. Columns count as in the Error List.
-  - The order is that of the paths, and a result that shows never moves.
+  - The order is that of the paths, compared folder by folder without regard to upper and lower case, and a result that
+    shows never moves.
   - At most 100,000 results are kept; the search goes on counting, and the last line says that some are left out. At most
     1,000 unread files are named. Of a long line, the part around the first match is shown, up to 10,000 characters.
   - Closing the solution ends the search and empties the results.
-  - Refresh with "Current document" searches the same document again, not the one that is active by then.
+  - Refresh searches the same place again: the document, its folder or its project, not those of the document that is
+    active by then.
 
 ### Replacing
 
@@ -203,7 +206,7 @@ Examples use the solution `Shop`.
   whether that needs a permission is open question 1, and until it is answered agents cannot do it.
 - **FINDFILES-064** (stage 1) — **An agent's search stays in its folders** (AGENTS.md rule 63; decision, 2026-12-19). Files outside them are
   not read and count as unread, open documents too; links are resolved before the check. An agent cannot go to a result
-  outside its folders that a person's search found. What an agent leaves out is as the user chose last, but what it
+  outside its folders that a person's search found; the next and the previous result skip those. What an agent leaves out is as the user chose last, but what it
   chooses does not change the user's choices and earlier texts.
 
 ## Measurements
