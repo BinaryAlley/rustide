@@ -51,7 +51,10 @@ project and choosing a configuration comes with those commands.
   is built from scratch too. After a build by another program UPTODATE-060 holds instead.
   What cleaning leaves behind of the project's outputs is deleted before such a build, but only files that meet all of
   this: Rustide's record names them as written by this project, they are in its output or intermediate folder, no link
-  leads there, and no project reads them as a source. Nothing else is ever deleted.
+  leads there, and no project reads them as a source. Rustide itself
+  deletes nothing else; what MSBuild's own cleaning deletes is as in a terminal. If such a file cannot be deleted, for
+  example because a running program holds it, the project fails with an error that names the file, since the old file
+  would otherwise count as the new one.
 - **UPTODATE-006** — **The content decides when the time does not** (idea of the operator, 2026-12-19). For every file a
   project reads, except those of the SDK and of packages, the record also holds a checksum of the content. If size and
   checksum are the same, the file is unchanged, whatever its time says, and the record takes over the new time. So
