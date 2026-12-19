@@ -15,6 +15,7 @@ mod check_box;
 mod closed_folder;
 mod closed_folders;
 mod color_tabs_by;
+mod column_arrangement;
 mod column_list;
 mod command_dispatcher;
 mod contributed_groups;
@@ -210,6 +211,7 @@ pub use caret_blink::CaretBlink;
 pub use check_box::{check_box, outlined_check_box};
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
+pub use column_arrangement::ColumnArrangement;
 pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook};
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,

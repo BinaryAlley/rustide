@@ -578,3 +578,25 @@ fn list_view_when_an_agent_runs_it_should_say_that_it_is_on() {
     }
     assert_eq!(seen, [[false, true], [true, false], [false, true]].map(|pair| pair.map(Value::from).to_vec()));
 }
+
+/// Covers FINDFILES-040, FINDFILES-074 and AGENTS.md rule 62: an agent reads the context menu of the results, and hides a column as its row does.
+#[test]
+fn toggle_column_when_an_agent_runs_it_should_hide_the_column() {
+    // Arrange
+    let files = solution_that_leads_outside();
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let labels = || -> Vec<Value> {
+        let (window, _) = shared.agent_call("state_find-in-files_results-window", json!({}));
+        window["columns"].as_array().into_iter().flatten().map(|column| column["column"].clone()).collect()
+    };
+    let before = labels();
+
+    // Act
+    let (answer, has_failed) = shared.agent_call("command_find-in-files_toggle-column", json!({ "column": "file" }));
+
+    // Assert
+    assert!(!has_failed, "{answer}");
+    assert_eq!((before, labels()), (["code", "file", "line", "column"].map(Value::from).to_vec(), ["code", "line", "column"].map(Value::from).to_vec()));
+    let (window, _) = shared.agent_call("state_find-in-files_results-window", json!({}));
+    assert_eq!(window["contextMenu"][0]["label"], "Show Columns", "{window}");
+}

@@ -16,19 +16,33 @@ impl ResultSet {
     ///
     /// Returns why nothing happened: there is no such row, or the file of the result may not or cannot be opened.
     pub(crate) fn go_to_result(service: &Entity<Self>, text: &str, (change, focus): (SelectionChange, DocumentFocus), app: &mut App) -> Result<(), String> {
-        let this = service.read(app);
-        // A result that the filters hide is still in the state, which agents read.
-        let is_there = |key: &ResultRowKey| this.position_of_result(*key).is_some() || this.results.rows().position(*key).is_some();
-        let key = ResultRowKey::from_text(text).filter(is_there);
-        let key = key.ok_or_else(|| format!("There is no result with the id \"{text}\"."))?;
-        if let Some(position) = this.position_of_result(key) {
-            this.check_result(position, app)?;
-            if change == SelectionChange::Only {
-                return Self::go_to_position(service, position, focus, app);
-            }
+        let (key, position) = service.read(app).find_row(text, app)?;
+        if let Some(found) = position.filter(|_| change == SelectionChange::Only) {
+            return Self::go_to_position(service, found, focus, app);
         }
         Self::select(service, key, change, app);
         Ok(())
+    }
+
+    /// Selects the row `text` of the results in the way `change` says, without going there (FINDFILES-074).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened: there is no such row, or the file of the result may not be opened.
+    pub(crate) fn select_result(service: &Entity<Self>, text: &str, change: SelectionChange, app: &mut App) -> Result<(), String> {
+        let (key, _) = service.read(app).find_row(text, app)?;
+        Self::select(service, key, change, app);
+        Ok(())
+    }
+
+    /// Returns the key of the row `text`, and its position among the results when it is one.
+    fn find_row(&self, text: &str, app: &App) -> Result<(ResultRowKey, Option<usize>), String> {
+        // A result that the filters hide is still in the state, which agents read.
+        let is_there = |key: &ResultRowKey| self.position_of_result(*key).is_some() || self.results.rows().position(*key).is_some();
+        let key = ResultRowKey::from_text(text).filter(is_there).ok_or_else(|| format!("There is no result with the id \"{text}\"."))?;
+        let position = self.position_of_result(key);
+        position.map_or(Ok(()), |found| self.check_result(found, app))?;
+        Ok((key, position))
     }
 
     /// Goes to the result after the row that was selected last, or with `is_forward` off to the one before it, and begins again at the other end

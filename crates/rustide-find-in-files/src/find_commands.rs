@@ -114,6 +114,12 @@ const RESULT_PARAMETERS: &[CommandParameter] = &[
         kind: ParameterKind::Text,
         is_required: false,
     },
+    CommandParameter {
+        name: "onlySelect",
+        description: "Whether the row is only selected and nothing is opened, as a right click does: true or false. It is false when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
 ];
 
 /// Registers the commands, which keep `service` alive.
@@ -133,7 +139,11 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
     let go_to_result: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = arguments.get("result").unwrap_or_default();
         let results = chosen.read(handler_app).used_last().clone();
-        ResultSet::go_to_result(&results, id, (selection_change(arguments)?, document_focus(arguments)?), handler_app)
+        let change = selection_change(arguments)?;
+        if flag_of(arguments, "onlySelect")? == Some(true) {
+            return ResultSet::select_result(&results, id, change, handler_app);
+        }
+        ResultSet::go_to_result(&results, id, (change, document_focus(arguments)?), handler_app)
     });
     CommandDispatcher::register(app, Command::new(GO_TO_RESULT, "Go to Find Result").with_parameters(RESULT_PARAMETERS), Some(go_to_result))?;
     let neighbors = [(NEXT_RESULT, "Next Find Result", "F8", true), (PREVIOUS_RESULT, "Previous Find Result", "Shift+F8", false)];

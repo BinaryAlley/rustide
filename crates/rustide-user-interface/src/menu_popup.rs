@@ -8,7 +8,7 @@ use gpui::{
     Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window, anchored, deferred, div,
     point, px, size, transparent_black, uniform_list,
 };
-use rustide_commands::{CommandArguments, CommandId, MenuItem};
+use rustide_commands::{CommandArguments, MenuItem};
 use rustide_theme::Theme;
 
 use crate::{
@@ -124,8 +124,8 @@ struct ResolvedRow {
 /// What clicking a row does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowAction {
-    /// Runs the command.
-    Run(CommandId),
+    /// Runs the row's command.
+    Run,
     /// Nothing: the row is disabled.
     Disabled,
     /// Opens the submenu at this row's index.
@@ -199,16 +199,23 @@ impl MenuPopup {
         for index in self.open_path.iter().take(depth) {
             match items.get(*index) {
                 Some(MenuItem::Submenu { items: submenu_items, .. }) if !submenu_items.is_empty() => items = submenu_items,
-                Some(MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::Separator) | None => return None,
+                Some(MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator) | None => {
+                    return None;
+                }
             }
         }
         Some(items)
     }
 
-    /// Closes the menu after `command` was chosen, then runs it.
-    fn choose(&self, command: CommandId, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// Closes the menu after the row `index` of the menu at `depth` was chosen, then runs its command.
+    fn choose(&self, (depth, index): (usize, usize), window: &mut Window, context: &mut Context<'_, Self>) {
+        let (command, arguments) = match self.items_at_depth(depth).and_then(|items| items.get(index)) {
+            Some(MenuItem::Command(command)) => (*command, CommandArguments::default()),
+            Some(MenuItem::CommandRow(row)) => (row.command, row.arguments.clone()),
+            Some(MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator) | None => return,
+        };
         self.dismiss(window, context);
-        let outcome = CommandDispatcher::run(command, &CommandArguments::default(), context);
+        let outcome = CommandDispatcher::run(command, &arguments, context);
         tracing::debug!(%command, ?outcome, "menu row chosen");
     }
 
@@ -263,7 +270,7 @@ impl MenuPopup {
         match event.keystroke.key.as_str() {
             "escape" => self.dismiss(window, context),
             "enter" => match self.highlight.row().and_then(|row| Some((row, *actions.get(row)?))) {
-                Some((_, RowAction::Run(command))) => self.choose(command, window, context),
+                Some((row, RowAction::Run)) => self.choose((self.open_path.len(), row), window, context),
                 Some((_, RowAction::Choose(choice))) => self.choose_choice(choice, window, context),
                 Some((row, RowAction::OpenSubmenu)) => self.open_submenu(row),
                 Some((_, RowAction::Disabled | RowAction::Separator)) | None => {}
@@ -441,8 +448,9 @@ impl MenuPopup {
             }
         }));
         match row.action {
-            RowAction::Run(command) => {
-                element = element.on_click(context.listener(move |this, _, event_window, event_context| this.choose(command, event_window, event_context)));
+            RowAction::Run => {
+                element =
+                    element.on_click(context.listener(move |this, _, event_window, event_context| this.choose((depth, index), event_window, event_context)));
             }
             RowAction::Choose(choice) => {
                 element =
@@ -553,11 +561,20 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
             let command = CommandDispatcher::command(app, *id);
             let is_enabled = matches!(item, MenuItem::Command(_)) && CommandDispatcher::is_enabled(app, *id);
             ResolvedRow {
-                action: if is_enabled { RowAction::Run(*id) } else { RowAction::Disabled },
+                action: if is_enabled { RowAction::Run } else { RowAction::Disabled },
                 label: if is_in_submenu { CommandDispatcher::label_in_submenu(app, *id) } else { CommandDispatcher::label(app, *id) },
                 shortcut: command.as_ref().and_then(|command| command.shortcut).map(SharedString::from),
                 icon: command.as_ref().and_then(|command| command.icon),
                 is_implemented,
+            }
+        }
+        MenuItem::CommandRow(row) => {
+            let plain = resolve_row(&MenuItem::Command(row.command), is_in_submenu, app);
+            ResolvedRow {
+                action: if row.is_available { plain.action } else { RowAction::Disabled },
+                label: row.label.map_or(plain.label, SharedString::from),
+                icon: if row.is_checked.is_some() { row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON)) } else { plain.icon },
+                ..plain
             }
         }
         MenuItem::Submenu { label, .. } => ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon: None, is_implemented },

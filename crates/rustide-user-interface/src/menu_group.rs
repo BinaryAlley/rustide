@@ -84,6 +84,7 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
         .into_iter()
         .filter_map(|item| match item {
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => CommandDispatcher::is_visible(app, id).then_some(item),
+            MenuItem::CommandRow(row) => CommandDispatcher::is_visible(app, row.command).then_some(MenuItem::CommandRow(row)),
             MenuItem::Submenu { label, items: submenu_items } => Some(MenuItem::Submenu { label, items: visible_rows(submenu_items, app) }),
             MenuItem::Separator => Some(item),
         })

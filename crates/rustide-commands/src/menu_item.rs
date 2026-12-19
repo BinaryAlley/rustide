@@ -1,6 +1,6 @@
 //! The [`MenuItem`] type.
 
-use crate::CommandId;
+use crate::{CommandId, MenuCommandRow};
 
 /// One row of a menu: a command, a submenu, or a separator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +10,8 @@ pub enum MenuItem {
     /// A row that shows a command dimmed, because it cannot run in the current state, such as Paste with nothing
     /// copied.
     DisabledCommand(CommandId),
+    /// A row that runs a command with arguments, or that has a check mark.
+    CommandRow(MenuCommandRow),
     /// A row that opens a submenu.
     Submenu {
         /// The row's label.
@@ -28,6 +30,7 @@ impl MenuItem {
         for item in items {
             match item {
                 Self::Command(id) | Self::DisabledCommand(id) => ids.push(*id),
+                Self::CommandRow(row) => ids.push(row.command),
                 Self::Submenu { items: submenu_items, .. } => ids.extend(Self::command_ids(submenu_items)),
                 Self::Separator => {}
             }
@@ -44,6 +47,7 @@ impl MenuItem {
     pub fn is_implemented(&self, is_command_implemented: impl Fn(CommandId) -> bool) -> bool {
         match self {
             Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
+            Self::CommandRow(row) => is_command_implemented(row.command),
             Self::Submenu { items, .. } => Self::contains_implemented_command(items, &is_command_implemented),
             Self::Separator => true,
         }
@@ -54,6 +58,7 @@ impl MenuItem {
     pub fn contains_implemented_command(items: &[Self], is_command_implemented: &dyn Fn(CommandId) -> bool) -> bool {
         items.iter().any(|item| match item {
             Self::Command(id) | Self::DisabledCommand(id) => is_command_implemented(*id),
+            Self::CommandRow(row) => is_command_implemented(row.command),
             Self::Submenu { items: submenu_items, .. } => Self::contains_implemented_command(submenu_items, is_command_implemented),
             Self::Separator => false,
         })

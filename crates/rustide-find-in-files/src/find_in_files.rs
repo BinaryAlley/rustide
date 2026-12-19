@@ -25,6 +25,7 @@ use crate::{
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     replacement::{ReplacementRequest, start_replacing},
+    result_columns::COLUMNS_SETTING,
     result_set::{EarlierResults, PlannedSearch, ResultSet},
     search_choices::SearchChoices,
     search_place::SearchPlace,
@@ -98,6 +99,7 @@ impl FindInFiles {
         SearchChoices::register_settings(app).map_err(duplicate)?;
         SettingsRegistry::register(app, &GROUP_BY_SETTING).map_err(duplicate)?;
         SettingsRegistry::register(app, &LIST_VIEW_SETTING).map_err(duplicate)?;
+        SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(duplicate)?;
         SettingsRegistry::register(app, &KEEP_BY_DEFAULT).map_err(duplicate)?;
         let service = app.new(|context| {
             let places = PlacesToLookIn::new(solution, documents);

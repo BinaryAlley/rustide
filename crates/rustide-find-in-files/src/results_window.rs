@@ -3,15 +3,15 @@
 use std::{mem, ops::Range, rc::Rc};
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Point, Render,
-    Styled as _, Subscription, Window, div, point, px, uniform_list,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    Render, Styled as _, Subscription, Window, div, point, px, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup, MenuPopupEvent,
-    NavigationService, SelectionChange, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, to_color,
-    to_pixels, tool_window_toolbar, toolbar_state,
+    NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds,
+    menu_rows_state, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -21,12 +21,12 @@ use crate::{
     find_commands::{FIND_KEY_CONTEXT, GO_TO_RESULT},
     grouping::Grouping,
     replaced_files::{ReplacedFiles, UnwrittenFile},
-    result_columns::{group_text, result_content, result_line, shown_code, text_content},
+    result_columns::{COLUMNS_SETTING, group_text, result_content, result_line, shown_code, text_content},
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
     result_set::ResultSet,
     results_toolbar::{description, summary, toolbar_items},
-    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS},
+    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS, results_menu},
 };
 
 /// The most files that a replacement could not change that show at once. One scrolls to the others.
@@ -62,8 +62,12 @@ pub(crate) struct ResultsWindow {
     list_boxes: [(CommandId, ToolbarButtonBounds); 2],
     /// The open list with the command of its box.
     open_list: Option<(CommandId, Entity<MenuPopup>, Subscription)>,
-    /// The subscriptions to the results, the list control and the search box.
-    _subscriptions: [Subscription; 3],
+    /// Where the context menu opens when the window is drawn next.
+    pending_context_menu: Option<Point<Pixels>>,
+    /// The open context menu.
+    context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The subscriptions to the results, the settings, the list control and the search box.
+    _subscriptions: [Subscription; 4],
 }
 
 impl ResultsWindow {
@@ -89,6 +93,7 @@ impl ResultsWindow {
         let search_field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
         let subscriptions = [
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
+            context.observe_global::<SettingsRegistry>(Self::refresh),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<ResultRowKey>, list_context| this.handle_list_event(*event, list_context)),
             context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.search_results(field.read(field_context).text().to_owned(), field_context),
@@ -110,6 +115,8 @@ impl ResultsWindow {
             filled_text: String::new(),
             list_boxes: [FILTER_RESULTS, GROUP_BY].map(|command| (command, ToolbarButtonBounds::default())),
             open_list: None,
+            pending_context_menu: None,
+            context_menu: None,
             _subscriptions: subscriptions,
         };
         window.refresh(context);
@@ -158,11 +165,13 @@ impl ResultsWindow {
             self.filled_text = filter_text;
         }
         let theme = ActiveTheme::of(context);
+        let arrangement = SettingsRegistry::get(context, &COLUMNS_SETTING);
         self.list.update(context, |list, list_context| {
             if has_other_look {
                 let (shown, look) = if is_text { (text_content(), ColumnListLook::Text) } else { (result_content(&theme.metrics), ColumnListLook::Table) };
                 list.set_content(shown, look, list_context);
             }
+            list.set_arrangement(arrangement, list_context);
             list.set_rows(rows, None, list_context);
             if is_new_search {
                 list.scroll_to_top(list_context);
@@ -192,14 +201,27 @@ impl ResultsWindow {
     }
 
     /// Reacts to the mouse and the keys in the list by running the command that these stand for (AGENTS.md rule 22). It runs after the current update.
-    fn handle_list_event(&self, event: ColumnListEvent<ResultRowKey>, context: &mut Context<'_, Self>) {
+    fn handle_list_event(&mut self, event: ColumnListEvent<ResultRowKey>, context: &mut Context<'_, Self>) {
+        self.become_used(context);
         let (key, change, moves_focus) = match event {
             ColumnListEvent::Selected { key, change } => (key, change, false),
             ColumnListEvent::Activated(key) => (key, SelectionChange::Only, true),
-            // The context menu comes in a later stage (FINDFILES-040).
-            ColumnListEvent::ContextMenuRequested { .. } => return,
+            ColumnListEvent::ContextMenuRequested { key, position } => {
+                // Several selected rows stay selected when the pointer is on one of them.
+                if let Some(row) = key.filter(|row| !self.set.read(context).selection.contains(*row)) {
+                    context.defer(move |app| select_only(row, app));
+                }
+                self.pending_context_menu = Some(position);
+                context.notify();
+                return;
+            }
+            ColumnListEvent::WidthsChanged => {
+                if let Some(arrangement) = self.list.read(context).arrangement().cloned() {
+                    context.defer(move |app| SettingsRegistry::set(app, &COLUMNS_SETTING, arrangement));
+                }
+                return;
+            }
         };
-        self.become_used(context);
         let tool_window = self.tool_window;
         context.defer(move |app| {
             if moves_focus {
@@ -211,6 +233,20 @@ impl ResultsWindow {
             let outcome = CommandDispatcher::run(GO_TO_RESULT, &arguments, app);
             tracing::debug!(%key, ?outcome, "Find Results");
         });
+    }
+
+    /// Opens the context menu at `position` in the window (FINDFILES-040).
+    fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let popup = context.new(|popup_context| MenuPopup::new(results_menu(popup_context), position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.context_menu = None;
+                this.list.update(popup_context, |list, list_context| list.set_context_menu_open(false, list_context));
+                popup_context.notify();
+            }
+        });
+        self.context_menu = Some((popup, subscription));
+        self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
     }
 
     /// Passes a key pressed in the window, but not in a control of its toolbar, on to the list.
@@ -317,6 +353,8 @@ impl ResultsWindow {
             "columns": list.columns_state(),
             "rows": rows,
             "unwrittenFiles": set.results.replaced().map(ReplacedFiles::unwritten_to_json),
+            "contextMenu": menu_rows_state(&results_menu(app), app),
+            "isContextMenuOpen": self.context_menu.is_some(),
             "summary": set.search.as_ref().map(|search| summary(search, &set.results)),
         })
     }
@@ -330,6 +368,9 @@ impl Focusable for ResultsWindow {
 
 impl Render for ResultsWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(position) = self.pending_context_menu.take() {
+            self.open_context_menu(position, window, context);
+        }
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let set = self.set.read(context);
@@ -363,7 +404,15 @@ impl Render for ResultsWindow {
             .children(self.render_unwritten_files(&theme, context))
             .child(numbers)
             .children(self.open_list.as_ref().map(|(_, popup, _)| popup.clone()))
+            .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
+}
+
+/// Selects the row `key` alone, by the command for it, without going there (FINDFILES-074).
+fn select_only(key: ResultRowKey, app: &mut App) {
+    let arguments = CommandArguments::default().with("result", key.to_string()).with("onlySelect", "true");
+    let outcome = CommandDispatcher::run(GO_TO_RESULT, &arguments, app);
+    tracing::debug!(%key, ?outcome, "Find Results");
 }
 
 /// Returns the row at `position` of `rows` as state: what the list shows of it, which is one text when it `is_text`, its id, and whether it is selected.

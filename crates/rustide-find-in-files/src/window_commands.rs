@@ -3,15 +3,16 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_user_interface::{CommandDispatcher, CommandHandler, SettingsRegistry};
 
 use crate::{
     FindInFiles,
     file_filter::FileFilter,
     find_choice::FindChoice,
-    find_commands::enable_while,
+    find_commands::{NEXT_RESULT, PREVIOUS_RESULT, enable_while},
     grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
+    result_columns::{CODE, COLUMNS, COLUMNS_SETTING},
     result_set::ResultSet,
 };
 
@@ -37,6 +38,10 @@ pub(crate) const GROUP_BY: CommandId = CommandId::new("find-in-files.group-by");
 pub(crate) const KEEP_RESULTS: CommandId = CommandId::new("find-in-files.keep-results");
 /// Shows one of the windows with results, on which the commands act then (FINDFILES-073).
 pub(crate) const SHOW_RESULTS: CommandId = CommandId::new("find-in-files.show-results");
+/// Context menu: shows or hides a column (FINDFILES-074).
+pub(crate) const TOGGLE_COLUMN: CommandId = CommandId::new("find-in-files.toggle-column");
+/// Context menu: Lock column widths (FINDFILES-074).
+pub(crate) const LOCK_COLUMN_WIDTHS: CommandId = CommandId::new("find-in-files.lock-column-widths");
 /// Toolbar: List View (FINDFILES-036).
 pub(crate) const LIST_VIEW: CommandId = CommandId::new("find-in-files.list-view");
 /// Toolbar: the search box for the results (FINDFILES-032).
@@ -68,6 +73,14 @@ const CHOICE_PARAMETERS: &[CommandParameter] = &[
 const FILTER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "filter",
     description: "The files whose results are shown: all-files, current-document, changed-documents (the open ones with unsaved changes) or open-documents.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`TOGGLE_COLUMN`].
+const COLUMN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "column",
+    description: "The column that is hidden if it is shown, and shown if it is hidden: file, line or column. The column code is always there.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -138,6 +151,7 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     CommandDispatcher::register(app, copy_command, Some(copy))?;
     enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
     register_filter_commands(app, service)?;
+    register_column_commands(app, service)?;
     // Choosing folders comes later (FINDFILES-076).
     CommandDispatcher::register(app, Command::new(CHOOSE_FOLDERS, "Choose Search Folders...").not_implemented(), None)
 }
@@ -186,4 +200,56 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
     CommandDispatcher::register(app, Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"), Some(keep))?;
     enable_while(app, KEEP_RESULTS, service, FindInFiles::can_toggle_kept);
     Ok(())
+}
+
+/// Registers the commands that change the columns of the results (FINDFILES-074). List View has none.
+fn register_column_commands(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
+    let toggle: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let name = arguments.get("column").unwrap_or_default();
+        let is_known = COLUMNS.iter().any(|(id, _)| *id == name);
+        if name == CODE {
+            return Err("The column code is always there.".to_owned());
+        }
+        if !is_known {
+            return Err(format!("There is no column called \"{name}\"."));
+        }
+        let arrangement = SettingsRegistry::get(handler_app, &COLUMNS_SETTING).with_toggled(name);
+        SettingsRegistry::set(handler_app, &COLUMNS_SETTING, arrangement);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(TOGGLE_COLUMN, "Show or Hide Results Column").with_parameters(COLUMN_PARAMETERS), Some(toggle))?;
+    let lock: CommandHandler = Rc::new(move |_, handler_app| {
+        let arrangement = SettingsRegistry::get(handler_app, &COLUMNS_SETTING).with_toggled_lock();
+        SettingsRegistry::set(handler_app, &COLUMNS_SETTING, arrangement);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(LOCK_COLUMN_WIDTHS, "Lock column widths"), Some(lock))?;
+    for command in [TOGGLE_COLUMN, LOCK_COLUMN_WIDTHS] {
+        enable_while(app, command, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
+    }
+    Ok(())
+}
+
+/// Returns the context menu of the results as it is now (FINDFILES-040).
+pub(crate) fn results_menu(app: &App) -> Vec<MenuItem> {
+    let arrangement = SettingsRegistry::get(app, &COLUMNS_SETTING);
+    let chosen = SettingsRegistry::get(app, &GROUP_BY_SETTING);
+    let column = |(id, heading): (&'static str, &'static str)| {
+        let row = MenuCommandRow::new(TOGGLE_COLUMN).with_argument("column", id).with_label(heading);
+        MenuItem::CommandRow(row.with_check_mark(!arrangement.is_hidden(id)).available_when(id != CODE))
+    };
+    let grouping = |one: Grouping| {
+        let row = MenuCommandRow::new(GROUP_BY).with_argument("grouping", one.name()).with_label(one.label());
+        MenuItem::CommandRow(row.with_check_mark(one == chosen))
+    };
+    vec![
+        MenuItem::Submenu { label: "Show Columns", items: COLUMNS.map(column).to_vec() },
+        MenuItem::Submenu { label: "Grouping", items: Grouping::ALL.map(grouping).to_vec() },
+        MenuItem::CommandRow(MenuCommandRow::new(LOCK_COLUMN_WIDTHS).with_check_mark(arrangement.are_widths_locked())),
+        MenuItem::Separator,
+        MenuItem::Command(COPY),
+        MenuItem::Separator,
+        MenuItem::CommandRow(MenuCommandRow::new(PREVIOUS_RESULT).with_label("Go To Previous Location")),
+        MenuItem::CommandRow(MenuCommandRow::new(NEXT_RESULT).with_label("Go To Next Location")),
+    ]
 }

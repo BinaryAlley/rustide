@@ -166,6 +166,8 @@ impl ErrorListWindow {
                 self.pending_context_menu = Some(position);
                 context.notify();
             }
+            // Its columns cannot be dragged.
+            ColumnListEvent::WidthsChanged => {}
         }
     }
 

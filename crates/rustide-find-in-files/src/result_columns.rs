@@ -4,15 +4,25 @@ use std::{iter, ops::Range, path::Path};
 
 use gpui::SharedString;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnListContent, ColumnWidth, ListCell, ListColumn};
+use rustide_user_interface::{ColumnArrangement, ColumnListContent, ColumnWidth, ListCell, ListColumn, Setting};
 
 use crate::{
     result_rows::{ResultRowContent, ResultRows},
     search_result::SearchResult,
 };
 
+/// How the user arranged the columns of every window with results (FINDFILES-074).
+pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
+    name: "find-in-files.columns",
+    default: ColumnArrangement::DEFAULT,
+    description: "The columns of the results of Find in Files: the hidden ones, the widths of those that were dragged, and whether the widths are locked.",
+};
+
+/// The columns from left to right, each with its heading.
+pub(crate) const COLUMNS: [(&str, &str); 4] = [(CODE, "Code"), (FILE, "File"), ("line", "Line"), ("column", "Col")];
+
 /// The column with the line of the file.
-const CODE: &str = "code";
+pub(crate) const CODE: &str = "code";
 
 /// The column with the file's name.
 const FILE: &str = "file";
@@ -34,17 +44,14 @@ const LEFT_OUT_MARK: &str = "...";
 
 /// Returns the columns, as wide as `metrics` say, and what the list shows in them.
 pub(crate) fn result_content(metrics: &ThemeMetrics) -> ColumnListContent<ResultRows> {
-    let number_width = ColumnWidth::Fixed(metrics.find_results_number_width);
-    ColumnListContent {
-        columns: vec![
-            ListColumn { id: CODE, heading: "Code", width: ColumnWidth::Rest, has_tooltip: true },
-            ListColumn { id: FILE, heading: "File", width: ColumnWidth::Fixed(metrics.find_results_file_width), has_tooltip: true },
-            ListColumn { id: "line", heading: "Line", width: number_width, has_tooltip: false },
-            ListColumn { id: "column", heading: "Col", width: number_width, has_tooltip: false },
-        ],
-        cells,
-        full_text,
-    }
+    let widths = [
+        ColumnWidth::Rest,
+        ColumnWidth::Fixed(metrics.find_results_file_width),
+        ColumnWidth::Fixed(metrics.find_results_number_width),
+        ColumnWidth::Fixed(metrics.find_results_number_width),
+    ];
+    let column = |((id, heading), width)| ListColumn { id, heading, width, has_tooltip: [CODE, FILE].contains(&id) };
+    ColumnListContent { columns: COLUMNS.into_iter().zip(widths).map(column).collect(), cells, full_text }
 }
 
 /// Returns what List View shows: one line for each result, as Copy writes it (FINDFILES-036).

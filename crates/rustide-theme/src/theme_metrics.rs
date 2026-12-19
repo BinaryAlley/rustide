@@ -339,6 +339,10 @@ pub struct ThemeMetrics {
     pub column_heading_height: LogicalPixels,
     /// The space between the sides of a cell or a heading and its text.
     pub list_cell_inset: LogicalPixels,
+    /// The narrowest that a column gets when the user drags its edge (FINDFILES-074).
+    pub column_minimum_width: LogicalPixels,
+    /// How far beside the line between two headings the pointer still takes that line (FINDFILES-074).
+    pub column_line_reach: LogicalPixels,
     /// How much further in the text of a row is for each level that it is below another one (FINDFILES-033).
     pub list_level_indent: LogicalPixels,
     /// The space between the top of a list and the text shown in place of rows (ERRORLIST-005).

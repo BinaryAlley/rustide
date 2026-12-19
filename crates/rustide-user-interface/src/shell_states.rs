@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity};
-use rustide_commands::MenuItem;
+use gpui::{App, Entity, SharedString};
+use rustide_commands::{MenuCommandRow, MenuItem};
 use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
@@ -66,7 +66,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
 }
 
 /// Returns the rows that a menu of `items` lists now ([`CommandDispatcher::set_visibility`]) as state: each row's kind, command, label, shortcut, whether it is
-/// enabled, and, for command and submenu rows, whether it is implemented (NOTDONE-006).
+/// enabled, for command and submenu rows whether it is implemented (NOTDONE-006), and for one that can have a check mark whether it has it.
 pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
     rows_state(&visible_rows(items.to_vec(), app), false, app)
 }
@@ -89,6 +89,7 @@ fn rows_state(items: &[MenuItem], is_in_submenu: bool, app: &App) -> Value {
                         "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
                     })
                 }
+                MenuItem::CommandRow(row) => command_row_state(row, is_in_submenu, app),
                 MenuItem::Submenu { label, items: submenu_items } => json!({
                     "kind": "submenu",
                     "label": label,
@@ -99,6 +100,26 @@ fn rows_state(items: &[MenuItem], is_in_submenu: bool, app: &App) -> Value {
             })
             .collect(),
     )
+}
+
+/// Returns `row`, a row of a submenu when `is_in_submenu`, as state. Only a row that can have a check mark says whether it has it.
+fn command_row_state(row: &MenuCommandRow, is_in_submenu: bool, app: &App) -> Value {
+    let label = row.label.map_or_else(
+        || if is_in_submenu { CommandDispatcher::label_in_submenu(app, row.command) } else { CommandDispatcher::label(app, row.command) },
+        SharedString::from,
+    );
+    let mut state = json!({
+        "kind": "command",
+        "command": row.command.as_str(),
+        "label": label.as_ref(),
+        "shortcut": CommandDispatcher::command(app, row.command).and_then(|command| command.shortcut),
+        "isEnabled": row.is_available && CommandDispatcher::is_enabled(app, row.command),
+        "isImplemented": CommandDispatcher::is_implemented(app, row.command),
+    });
+    if let (Some(is_checked), Some(fields)) = (row.is_checked, state.as_object_mut()) {
+        fields.insert("isChecked".to_owned(), is_checked.into());
+    }
+    state
 }
 
 /// Returns the state of the open solution, or null when none is open.

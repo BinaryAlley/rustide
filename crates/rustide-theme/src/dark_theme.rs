@@ -383,6 +383,8 @@ const fn dark_metrics() -> ThemeMetrics {
         list_row_height: LogicalPixels::new(20.0),
         column_heading_height: LogicalPixels::new(20.0),
         list_cell_inset: LogicalPixels::new(4.0),
+        column_minimum_width: LogicalPixels::new(24.0),
+        column_line_reach: LogicalPixels::new(2.0),
         list_level_indent: LogicalPixels::new(10.0),
         list_message_top: LogicalPixels::new(6.0),
         toolbar_text_button_start: LogicalPixels::new(4.0),

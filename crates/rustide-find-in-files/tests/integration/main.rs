@@ -26,6 +26,7 @@ mod replacing_agents;
 mod result_filters;
 mod result_grouping;
 mod results_focus;
+mod results_menu;
 mod results_search_box;
 mod results_window;
 mod results_windows;
