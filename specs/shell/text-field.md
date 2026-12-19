@@ -19,7 +19,8 @@ a key does in a text field what it does there.
 
 - **TEXTFIELD-001** — **One kind of field.** Typing, the caret, selecting, Home, End, Ctrl+Left, Ctrl+Right, Backspace,
   Delete, Ctrl+A, cut, copy, paste, undo and redo work the same in all of them (SESEARCH-008, GITCHANGES-030,
-  UNDOREDO-012).
+  UNDOREDO-012). Ctrl+Backspace and Ctrl+Delete delete a word. Home goes to the first character that is not blank first,
+  and the next time to the start, as in a document (EDITOR-050).
 - **TEXTFIELD-002** — **A click puts the caret at the nearer side of the character** under the pointer, also for the last
   character: on its left half before it, on its right half behind it. Right of the text it goes to the line's end.
 - **TEXTFIELD-003** — **Selecting with the mouse**: dragging selects character by character and scrolls when the pointer
@@ -38,9 +39,9 @@ a key does in a text field what it does there.
 - **TEXTFIELD-021** — **Up and Down** move by what is seen, so through the rows of a wrapped line. The caret keeps its
   horizontal place while it passes shorter rows. On the first row Up leaves it where it is, and on the last row Down
   does.
-- **TEXTFIELD-022** — **Home and End** go to the start and the end of the row. Home goes to the first character that is not
-  blank first, and the next time to the start, as in a document (EDITOR-050). **Ctrl+Home and Ctrl+End** go to the start
-  and the end of the text, **Page Up and Page Down** move by the height of the box. With Shift all of them select.
+- **TEXTFIELD-022** — **Home and End** go to the start and the end of the row, Home as TEXTFIELD-001 says. **Ctrl+Home and
+  Ctrl+End** go to the start and the end of the text, **Page Up and Page Down** move by the height of the box. With Shift
+  all of them select.
 - **TEXTFIELD-023** — **A click into the field without the focus** puts the caret there and selects nothing, since a longer
   text is rarely replaced as a whole.
 - **TEXTFIELD-024** — **Esc, Tab, Shift+Tab and Ctrl+Enter** belong to the view around the field. Esc never changes the
@@ -52,9 +53,11 @@ a key does in a text field what it does there.
 
 ## Edge cases
 
-- **Text that is set while the user is typing**, by an agent for example: it is one step that Undo takes back
-  (UNDOREDO-012), and the caret goes to the end.
-- **A disabled field**: its text can be read, not selected, and it is left out by Tab.
+- **Text that a command puts into the field**, for an agent for example, while the field goes on showing the same thing:
+  it is one step that Undo takes back (UNDOREDO-012), and the caret goes to the end.
+- **A field that shows something else from now on**, such as the value of another row: its text is new, and the steps of
+  the old one are gone, so that Undo never brings back a text that belongs elsewhere.
+- **A disabled field**: its text can be read, not selected or changed, and it is left out by Tab.
 
 ## Out of scope
 
