@@ -1,0 +1,305 @@
+//! Integration tests for tool windows that are auto-hidden, alone and in groups: the pin in the title bar shows whether a window is docked (DOCK-002,
+//! DOCK-034), and one that is slid into view is alone in its pane (DOCK-048).
+
+use std::{cmp::Ordering, error::Error, path::Path};
+
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, Pixels, Point, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, point, px,
+};
+use rustide_commands::{Command, CommandId, CommandOutcome};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    AUTO_HIDE, ActiveTheme, DockArea, DockSide, DockTarget, DockingService, DocumentWell, GroupPosition, SHOW_TOOL_WINDOW, StateRegistry, StatusMessage,
+    ToolWindowEntry, ToolWindowId, register_docking_commands, register_tool_window, to_color, tool_window,
+};
+use serde_json::{Value, json};
+
+use crate::docking::run_for;
+
+/// Where the icon of an upright pin is drawn: every icon can be found by `icon-` and its name.
+const PIN: &str = "icon-pin";
+
+/// Where the icon of a pin that lies on its side is drawn.
+const PIN_LYING: &str = "icon-pin-lying";
+
+/// The tool windows, in the order of their tabs, with their titles and the commands that show them.
+const TOOL_WINDOWS: [(ToolWindowId, &str, CommandId); 3] = [
+    (ToolWindowId::new("explorer"), "Explorer", CommandId::new("test.show-explorer")),
+    (ToolWindowId::new("changes"), "Changes", CommandId::new("test.show-changes")),
+    (ToolWindowId::new("notes"), "Notes", CommandId::new("test.show-notes")),
+];
+
+/// The first of the [`TOOL_WINDOWS`].
+const FIRST: ToolWindowId = TOOL_WINDOWS[0].0;
+
+/// A tool window whose content fills the room it gets, which is found by the window's identifier.
+struct FillingToolWindow {
+    /// The window's identifier.
+    id: ToolWindowId,
+    /// Its focus handle.
+    focus_handle: FocusHandle,
+}
+
+impl Focusable for FillingToolWindow {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for FillingToolWindow {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        let id = self.id;
+        div().size_full().track_focus(&self.focus_handle).debug_selector(|| id.as_str().to_owned())
+    }
+}
+
+/// The main window with one tab group of tool windows.
+struct GroupShell {
+    /// The service that holds the group.
+    docking: Entity<DockingService>,
+    /// The window that shows it.
+    window: VisualTestContext,
+}
+
+impl GroupShell {
+    /// Docks the first `count` of the [`TOOL_WINDOWS`] as one group along `side`, with the first one in front, and opens the window.
+    ///
+    /// # Errors
+    ///
+    /// Returns why they could not be registered or docked.
+    fn new(context: &mut TestAppContext, side: DockSide, count: usize) -> Result<Self, Box<dyn Error>> {
+        let docking = context.update(|app| {
+            app.set_global(ActiveTheme(Theme::dark()));
+            app.set_global(StatusMessage::default());
+            let docking = app.new(|_| DockingService::new(0.25));
+            register_docking_commands(app, &docking)?;
+            for (id, title, show) in TOOL_WINDOWS.into_iter().take(count) {
+                let view = app.new(|view_context| FillingToolWindow { id, focus_handle: view_context.focus_handle() });
+                let entry = ToolWindowEntry::new(title, &view, app);
+                register_tool_window(app, &docking, id, tool_window(entry, side), Command::new(show, title))?;
+                let group = docking.read(app).layout().group_of(FIRST).ok_or("the first window has no group")?.id;
+                if id != FIRST {
+                    docking.update(app, |service, service_context| {
+                        service.dock(id, DockTarget::Group { group, position: GroupPosition::Center }, service_context)
+                    })?;
+                }
+            }
+            Ok::<_, Box<dyn Error>>(docking)
+        })?;
+        run_for(context, SHOW_TOOL_WINDOW, FIRST);
+        let area_docking = docking.clone();
+        let (_area, window) =
+            context.add_window_view(move |window, area_context| DockArea::new(area_docking, area_context.new(|_| DocumentWell::new()), window, area_context));
+        window.run_until_parked();
+        Ok(Self { docking, window: window.clone() })
+    }
+
+    /// Runs `command` for the window `id` and lets the window draw what comes of it.
+    fn run(&self, command: CommandId, id: ToolWindowId) -> CommandOutcome {
+        let outcome = run_for(&self.window, command, id);
+        self.window.run_until_parked();
+        outcome
+    }
+
+    /// Clicks at `position`.
+    fn click(&mut self, position: Point<Pixels>) {
+        self.window.simulate_click(position, Modifiers::none());
+        self.window.run_until_parked();
+    }
+
+    /// Returns the pins that are drawn, each with its middle.
+    fn pins(&mut self) -> Vec<(&'static str, Point<Pixels>)> {
+        [PIN, PIN_LYING].into_iter().filter_map(|icon| Some((icon, self.window.debug_bounds(icon)?.center()))).collect()
+    }
+
+    /// Returns the middle of each name on the window's edges, along the edge: each name has a bar of its own color (DOCK-039).
+    fn edge_names(&mut self) -> Vec<Point<Pixels>> {
+        let bar = to_color(Theme::dark().colors.auto_hide_bar);
+        let (quads, scale_factor) = self.window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+        let bars = quads.iter().filter(|quad| quad.background.as_solid() == Some(bar)).map(|quad| quad.bounds.center());
+        let mut middles: Vec<Point<Pixels>> = bars.map(|middle| point(px(middle.x.0 / scale_factor), px(middle.y.0 / scale_factor))).collect();
+        middles.sort_by(|one, other| (one.x + one.y).partial_cmp(&(other.x + other.y)).unwrap_or(Ordering::Equal));
+        middles
+    }
+
+    /// Returns the tool windows whose content is drawn, each with where it is.
+    fn contents(&mut self) -> Vec<(ToolWindowId, Bounds<Pixels>)> {
+        TOOL_WINDOWS.into_iter().filter_map(|(id, ..)| Some((id, self.window.debug_bounds(id.as_str())?))).collect()
+    }
+
+    /// Returns the window that is slid into view.
+    fn slid_out(&self) -> Option<ToolWindowId> {
+        self.window.read(|app| self.docking.read(app).slid_out())
+    }
+
+    /// Returns the window in front of the group.
+    fn in_front(&self) -> Option<ToolWindowId> {
+        self.window.read(|app| {
+            let layout = self.docking.read(app).layout();
+            layout.group_of(FIRST).and_then(|group| layout.shown_window(group))
+        })
+    }
+
+    /// Returns the names of the auto-hidden windows and of the one slid into view, as agents read them.
+    fn hidden_state(&self) -> (Value, Value) {
+        let state = self.window.read(|app| StateRegistry::read(app, "shell.docking")).unwrap_or_default();
+        let at = |pointer: &str| state.pointer(pointer).cloned().unwrap_or_default();
+        (at("/layout/autoHidden"), at("/slidOut"))
+    }
+}
+
+/// Returns where the first tab of a group is whose only window would fill `alone`.
+fn first_tab(alone: Bounds<Pixels>) -> Point<Pixels> {
+    point(alone.left() + px(12.0), alone.bottom() - px(10.0))
+}
+
+/// Returns where the content of a window is that is alone at `side`, docked and slid into view.
+///
+/// # Errors
+///
+/// Returns why the window could not be set up, or that its content is not drawn.
+fn content_alone(side: DockSide) -> Result<[Bounds<Pixels>; 2], Box<dyn Error>> {
+    let mut context = TestAppContext::single();
+    let mut shell = GroupShell::new(&mut context, side, 1)?;
+    let docked = shell.contents();
+    for command in [AUTO_HIDE, SHOW_TOOL_WINDOW] {
+        shell.run(command, FIRST);
+    }
+    let slid_out = shell.contents();
+    match (docked.as_slice(), slid_out.as_slice()) {
+        ([(_, docked)], [(_, slid_out)]) => Ok([*docked, *slid_out]),
+        _ => Err(format!("the window is not drawn: {docked:?}, {slid_out:?}").into()),
+    }
+}
+
+/// Covers DOCK-002 and DOCK-034: the pin stands upright while the window is docked and lies while it is only slid into view, from the moment it is clicked or
+/// its command runs, and agents read the same in the state.
+#[test]
+fn render_when_a_tool_window_is_pinned_and_unpinned_should_show_it_with_the_pin() {
+    for is_clicked in [false, true] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut shell = GroupShell::new(&mut context, DockSide::Right, 1).expect("the windows can be docked");
+        let mut seen = Vec::new();
+        let mut toggle = |shown: &mut GroupShell| {
+            let pins = shown.pins();
+            seen.push((pins.iter().map(|(icon, _)| *icon).collect::<Vec<_>>(), shown.hidden_state()));
+            match pins.first().filter(|_| is_clicked) {
+                Some((_, middle)) => shown.click(*middle),
+                None => assert_eq!(shown.run(AUTO_HIDE, FIRST), CommandOutcome::Completed),
+            }
+        };
+
+        // Act
+        toggle(&mut shell);
+        let while_hidden = (shell.pins(), shell.hidden_state());
+        shell.run(SHOW_TOOL_WINDOW, FIRST);
+        toggle(&mut shell);
+        toggle(&mut shell);
+
+        // Assert
+        let (docked, slid_out) = ((json!({}), Value::Null), (json!({ "right": ["explorer"] }), json!("explorer")));
+        assert_eq!(seen, [(vec![PIN], docked.clone()), (vec![PIN_LYING], slid_out), (vec![PIN], docked)], "with the mouse: {is_clicked}");
+        assert_eq!(while_hidden, (Vec::new(), (json!({ "right": ["explorer"] }), Value::Null)), "with the mouse: {is_clicked}");
+    }
+}
+
+/// Covers DOCK-002 and AGENTS.md rule 16: the lying pin is a drawing of its own.
+#[test]
+fn icon_when_the_pin_lies_should_have_been_drawn() {
+    // Arrange
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+
+    for icon in [PIN, PIN_LYING] {
+        // Act
+        let name = icon.trim_start_matches("icon-");
+
+        // Assert
+        assert!(sources.join(format!("{name}.pcraft")).is_file(), "{name} was not drawn");
+    }
+}
+
+/// Covers DOCK-033, DOCK-034, DOCK-041 and DOCK-048: whichever window of a hidden group the user chooses on the edge, it fills its pane as one that was hidden
+/// alone. Where its group had the first tab, there is none to click.
+#[test]
+fn render_when_a_window_of_a_hidden_group_slides_into_view_should_show_it_without_tabs() {
+    for side in [DockSide::Right, DockSide::Bottom, DockSide::Left] {
+        let [_, alone] = content_alone(side).expect("a window alone can be drawn");
+        for count in 1..=TOOL_WINDOWS.len() {
+            // Arrange
+            let mut context = TestAppContext::single();
+            let mut shell = GroupShell::new(&mut context, side, count).expect("the windows can be docked");
+            shell.run(AUTO_HIDE, FIRST);
+            let names = shell.edge_names();
+            assert_eq!(names.len(), count, "each window has its name on the edge: {side:?}");
+
+            for ((id, ..), name) in TOOL_WINDOWS.into_iter().zip(names) {
+                // Act
+                shell.click(name);
+                let contents = shell.contents();
+                shell.click(first_tab(alone));
+
+                // Assert
+                let case = format!("{id} of {count} at {side:?}");
+                assert_eq!(contents, [(id, alone)], "{case}: it has the whole pane");
+                assert_eq!(shell.slid_out(), Some(id), "{case}: no tab can be clicked");
+            }
+        }
+    }
+}
+
+/// Covers DOCK-002 and DOCK-034: the pin of a whole group lies for each of its windows while it is hidden, and stands upright again for the one that is docked.
+#[test]
+fn render_when_a_group_is_pinned_and_unpinned_should_show_it_with_the_pin_of_each_window() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shell = GroupShell::new(&mut context, DockSide::Bottom, TOOL_WINDOWS.len()).expect("the windows can be docked");
+    let pin_of = |shown: &mut GroupShell| shown.pins().iter().map(|(icon, _)| *icon).collect::<Vec<_>>();
+    let before = pin_of(&mut shell);
+    shell.run(AUTO_HIDE, FIRST);
+
+    // Act
+    let mut slid_out = Vec::new();
+    for name in shell.edge_names() {
+        shell.click(name);
+        slid_out.push(pin_of(&mut shell));
+    }
+    let (_, middle) = shell.pins().first().copied().expect("the window in view has a pin");
+    shell.click(middle);
+
+    // Assert
+    assert_eq!((before, pin_of(&mut shell)), (vec![PIN], vec![PIN]), "docked, before and after");
+    assert_eq!(slid_out, vec![vec![PIN_LYING]; TOOL_WINDOWS.len()], "in view");
+}
+
+/// Covers DOCK-005, DOCK-034 and DOCK-048: docked again, the group has its tabs, and the window that was in view is selected.
+#[test]
+fn render_when_a_hidden_group_is_docked_again_should_show_its_tabs_with_the_window_that_was_in_view() {
+    for side in [DockSide::Right, DockSide::Bottom] {
+        let [alone, _] = content_alone(side).expect("a window alone can be drawn");
+        for count in 2..=TOOL_WINDOWS.len() {
+            for (index, (id, ..)) in TOOL_WINDOWS.into_iter().take(count).enumerate() {
+                // Arrange
+                let mut context = TestAppContext::single();
+                let mut shell = GroupShell::new(&mut context, side, count).expect("the windows can be docked");
+                shell.run(AUTO_HIDE, FIRST);
+                let name = shell.edge_names().get(index).copied().expect("each window has its name on the edge");
+                shell.click(name);
+                let in_view = shell.slid_out();
+
+                // Act
+                shell.run(AUTO_HIDE, id);
+                let (in_front, contents, hidden) = (shell.in_front(), shell.contents(), shell.hidden_state().0);
+                shell.click(first_tab(alone));
+
+                // Assert
+                let case = format!("{id} of {count} at {side:?}");
+                let [(drawn, bounds)] = contents.as_slice() else { panic!("{case}: not one window is drawn, but {contents:?}") };
+                assert_eq!((in_view, in_front, *drawn, hidden), (Some(id), Some(id), id, json!({})), "{case}");
+                assert!(bounds.bottom() < alone.bottom() && bounds.top() == alone.top(), "{case}: the tabs are below it: {bounds:?}, alone {alone:?}");
+                assert_eq!(shell.in_front(), Some(FIRST), "{case}: the first tab can be clicked");
+            }
+        }
+    }
+}

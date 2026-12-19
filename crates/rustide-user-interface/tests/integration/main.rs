@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-user-interface`.
 
 mod asked_questions;
+mod auto_hidden_windows;
 mod bringing_forward;
 mod chosen_settings;
 mod closed_files;

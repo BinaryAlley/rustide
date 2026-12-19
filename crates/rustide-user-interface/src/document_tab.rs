@@ -15,7 +15,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
-use crate::{CLOSE_DOCUMENT, CommandDispatcher, PIN_TAB, TooltipView, icon, tab_color::TabColor, tab_measurer::TabMeasure, to_color};
+use crate::{CLOSE_DOCUMENT, CommandDispatcher, PIN_TAB, TooltipView, icon, pin::Pin, tab_color::TabColor, tab_measurer::TabMeasure, to_color};
 
 /// What pressing a tab does: it gets the tab's path and where the pointer is.
 pub(crate) type TabPress = Rc<dyn Fn(&Path, Point<Pixels>, &mut Window, &mut App)>;
@@ -152,7 +152,9 @@ impl DocumentTab {
                 .tooltip(TooltipView::builder(tooltip))
                 .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
         };
-        let pin = button("document-tab-pin", pin_selector, "pin", "Pin Tab").on_click(move |_, _, app| run_with_path(PIN_TAB, &pin_path, app));
+        let pin_icon = Pin::of(self.state.is_pinned).icon_name();
+        let pin_tooltip = if self.state.is_pinned { "Unpin Tab" } else { "Pin Tab" };
+        let pin = button("document-tab-pin", pin_selector, pin_icon, pin_tooltip).on_click(move |_, _, app| run_with_path(PIN_TAB, &pin_path, app));
         let close = button("document-tab-close", close_selector, "close", "Close").on_click(move |_, _, app| run_with_path(CLOSE_DOCUMENT, &close_path, app));
         div()
             .flex()

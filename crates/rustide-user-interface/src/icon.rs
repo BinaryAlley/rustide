@@ -1,6 +1,6 @@
 //! Icons.
 
-use gpui::{Img, SharedString, Styled, Window, img, px};
+use gpui::{Img, InteractiveElement as _, SharedString, Styled, Window, img, px};
 use rustide_workspace::{FileKind, Severity};
 
 /// The pixel sizes icons are exported at, smallest first.
@@ -17,9 +17,9 @@ pub fn icon_asset_path(name: &str, scale_factor: f32) -> String {
     format!("icons/{size}/{name}.png")
 }
 
-/// Returns the icon `name`, 16 logical pixels square, at the resolution of `window`'s display.
+/// Returns the icon `name`, 16 logical pixels square, at the resolution of `window`'s display. Tests find where it is drawn as `icon-` and its name.
 pub fn icon(name: &str, window: &Window) -> Img {
-    img(SharedString::from(icon_asset_path(name, window.scale_factor()))).size(px(ICON_SIZE)).flex_none()
+    img(SharedString::from(icon_asset_path(name, window.scale_factor()))).debug_selector(|| format!("icon-{name}")).size(px(ICON_SIZE)).flex_none()
 }
 
 /// Returns the name of the icon a file of `kind` shows, in lists of files such as the tab list (DOCWELL-030).

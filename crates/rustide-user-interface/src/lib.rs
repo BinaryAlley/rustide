@@ -97,6 +97,7 @@ mod output_reading;
 mod output_scroll;
 mod output_service;
 mod output_viewport;
+mod pin;
 mod pointer_capture;
 mod popup_layer;
 mod question;

@@ -12,7 +12,7 @@ use rustide_theme::Theme;
 
 use crate::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, NavigationService, POSITION_MENU, SHOW_TOOL_WINDOW,
-    ToolWindowGroup, ToolWindowId, TooltipView, dot_grip, icon, to_color,
+    ToolWindowGroup, ToolWindowId, TooltipView, dot_grip, icon, pin::Pin, to_color,
 };
 
 /// The width of the title bar buttons of a tool window.
@@ -24,9 +24,9 @@ pub(crate) type TitlePress = Rc<dyn Fn(ToolWindowId, &MouseDownEvent, &mut Windo
 /// Where a group frame is drawn, which decides its title bar buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FramePlace {
-    /// Docked in the dock area: position menu, pin, close (DOCK-002).
+    /// Docked in the dock area: position menu, pin, close, and the tabs of its group (DOCK-002, DOCK-005).
     Docked,
-    /// Slid out from an auto-hide tab: the same buttons, the pin lying down (DOCK-034).
+    /// Slid out from an auto-hide tab: the same buttons, the pin lying down, and no tabs (DOCK-034, DOCK-048).
     SlidOut,
     /// In its own window: position menu, maximize, close; the title bar moves the window (DOCK-010).
     Floating,
@@ -67,6 +67,8 @@ pub(crate) fn render_group_frame(
     let open_windows = service.layout().open_windows(group);
     let titles: Vec<(ToolWindowId, gpui::SharedString)> =
         open_windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.title().clone()))).collect();
+    // The names of a hidden group are on the window's edge, right beside the one slid into view (DOCK-048).
+    let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);
     let colors = &theme.colors;
     let is_active = entry.focus_handle().contains_focused(window, app);
@@ -91,7 +93,7 @@ pub(crate) fn render_group_frame(
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window))
         .child(div().flex_1().min_h_0().child(entry.view().clone()))
-        .when(titles.len() > 1, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
+        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
     Some(frame.into_any_element())
 }
 
@@ -128,7 +130,8 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
             .on_click(move |_, _, app| run_for(command, id, app))
     };
     let middle_button = match place {
-        FramePlace::Docked | FramePlace::SlidOut => button("title-pin", "pin", "Auto Hide", AUTO_HIDE),
+        FramePlace::Docked => button("title-pin", Pin::Upright.icon_name(), "Auto Hide", AUTO_HIDE),
+        FramePlace::SlidOut => button("title-pin", Pin::Lying.icon_name(), "Dock", AUTO_HIDE),
         FramePlace::Floating => button("title-maximize", "maximize", "Maximize", FLOAT),
     };
     let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| grip.child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots))));

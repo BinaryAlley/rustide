@@ -11,7 +11,7 @@ use gpui::{Bounds, Hsla, Modifiers, Pixels, Point, TestAppContext, VisualTestCon
 use rustide_commands::CommandError;
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
-use rustide_user_interface::{ACTIVATE_DOCUMENT, ActiveTheme, OPEN_FILE, SET_TAB_LAYOUT, SolutionService, TAB_LIST, to_color};
+use rustide_user_interface::{ACTIVATE_DOCUMENT, ActiveTheme, OPEN_FILE, PIN_TAB, SET_TAB_LAYOUT, SolutionService, TAB_LIST, to_color};
 use rustide_workspace::{SolutionFile, SolutionLoad, SolutionLoadEvent, WorkspaceError};
 use serde_json::{Value, json};
 
@@ -51,6 +51,12 @@ const UNCOLORED_FILL: ThemeColor = ThemeColor::rgb(0x3D, 0x3D, 0x3D);
 
 /// A name whose tab needs less room than the default maximum, and more than the default minimum.
 const SHORT: &str = "a.txt";
+
+/// Where the icon of an upright pin is drawn: every icon can be found by `icon-` and its name.
+const PIN: &str = "icon-pin";
+
+/// Where the icon of a pin that lies on its side is drawn.
+const PIN_LYING: &str = "icon-pin-lying";
 
 /// Returns a name that needs more room than any tab may have.
 fn long_name() -> String {
@@ -728,4 +734,68 @@ fn state_when_tabs_are_hidden_should_name_their_colors_too() {
     let hidden: Vec<&Value> = state["documents"].as_array().map_or_else(Vec::new, |all| all.iter().filter(|document| document["isHidden"] == true).collect());
     assert!(!hidden.is_empty(), "some tabs are hidden");
     assert!(hidden.iter().all(|document| document["tabColor"] == "gray"), "{hidden:?}");
+}
+
+/// Returns the pins drawn in the pin button of the document called `name`, which only the active tab shows.
+fn pins_of(window: &mut VisualTestContext, name: &str) -> Vec<&'static str> {
+    let Some(button) = bounds_of(window, format!("document-tab-pin-{name}")) else { return Vec::new() };
+    [PIN, PIN_LYING].into_iter().filter(|icon| window.debug_bounds(icon).is_some_and(|bounds| button.contains(&bounds.center()))).collect()
+}
+
+/// Returns whether the document called `name` is pinned, as agents read it.
+fn is_pinned(window: &mut VisualTestContext, name: &str) -> Option<Value> {
+    let state = window_state(window);
+    let documents = state.get("documents")?.as_array()?;
+    documents.iter().find(|document| document.get("title") == Some(&json!(name)))?.get("isPinned").cloned()
+}
+
+/// Covers DOCWELL-011 and DOCK-002: the pin lies while the document is not pinned and stands upright while it is, from the moment it is clicked or its command
+/// runs, and agents read the same in the state.
+#[test]
+fn render_when_a_document_is_pinned_and_unpinned_should_show_it_with_the_pin() {
+    for is_clicked in [false, true] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let mut window = open_three_kinds(&mut context).expect("the commands are new");
+        let name = "Customer.cs";
+        let mut seen = vec![(pins_of(&mut window, name), is_pinned(&mut window, name))];
+
+        for _ in 0..2 {
+            // Act
+            if is_clicked {
+                let button = bounds_of(&mut window, format!("document-tab-pin-{name}")).expect("the active tab has a pin button");
+                window.simulate_click(button.center(), Modifiers::none());
+            } else {
+                run(&context, PIN_TAB, Some(&file(name)));
+            }
+            window.run_until_parked();
+            seen.push((pins_of(&mut window, name), is_pinned(&mut window, name)));
+        }
+
+        // Assert
+        let (pinned, not_pinned) = ((vec![PIN], Some(json!(true))), (vec![PIN_LYING], Some(json!(false))));
+        assert_eq!(seen, [not_pinned.clone(), pinned, not_pinned], "with the mouse: {is_clicked}");
+    }
+}
+
+/// Covers DOCWELL-011: each document has its own pin, so going from a pinned one to one that is not shows the other pin, also in a window that opens later.
+#[test]
+fn render_when_another_document_becomes_active_should_show_the_pin_of_that_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (_solution, documents, _created) = shell(&context, |_| true).expect("the commands are new");
+    for name in ["Customer.cs", "order.json"] {
+        run(&context, OPEN_FILE, Some(&file(name)));
+    }
+    run(&context, PIN_TAB, Some(&file("Customer.cs")));
+    let mut window = open_window(&mut context, &documents);
+
+    for (name, expected) in [("Customer.cs", PIN), ("order.json", PIN_LYING), ("Customer.cs", PIN)] {
+        // Act
+        run(&context, ACTIVATE_DOCUMENT, Some(&file(name)));
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!(pins_of(&mut window, name), [expected], "{name}");
+    }
 }
