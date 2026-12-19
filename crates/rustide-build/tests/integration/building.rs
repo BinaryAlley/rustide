@@ -71,7 +71,7 @@ fn register_build_when_called_twice_should_return_an_error() {
     let result = shell.context.update(|app| {
         let solution = app.new(|_| SolutionService::new(launch.clone()));
         let documents = app.new(|_| DocumentWell::new());
-        register_build(app, &solution, &documents, BuildOptions::new(launch))
+        register_build(app, &solution, &documents, &shell.docking, BuildOptions::new(launch))
     });
 
     // Assert

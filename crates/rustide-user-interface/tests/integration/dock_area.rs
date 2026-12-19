@@ -7,8 +7,8 @@ use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent,
 use rustide_commands::{CommandArguments, CommandError, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockingService, DocumentWell, POSITION_MENU, SHOW_TOOL_WINDOW, SLIDE_IN,
-    ToolWindowId,
+    AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockTarget, DockingService, DocumentWell, FLOAT, GroupPosition, POSITION_MENU,
+    SHOW_TOOL_WINDOW, SLIDE_IN, ToolWindowId,
 };
 use serde_json::{Value, json};
 
@@ -412,4 +412,34 @@ fn render_when_the_settings_file_says_whether_windows_show_on_hover_should_follo
         // Assert
         assert_eq!(slid_out(&mut window, &docking).is_some(), shows, "case: {case}");
     }
+}
+
+/// Covers BUILD-052 for a group that floats: the window that covers the one the user works in gets the focus of the floating window.
+#[test]
+fn bring_forward_when_it_covers_the_window_in_use_in_a_floating_group_should_move_the_focus_on_there() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    let (docking, window, _) = dock_area(&mut context, docking);
+    let main_window = window.update(|drawn, _| drawn.window_handle());
+    run_for(window, FLOAT, EXPLORER);
+    let group = window.read(|app| docking.read(app).layout().group_of(EXPLORER).map(|found| found.id)).expect("the explorer is open");
+    let target = DockTarget::Group { group, position: GroupPosition::Center };
+    window.update(|_, app| docking.update(app, |service, service_context| service.dock(OUTPUT, target, service_context))).expect("the group is there");
+    window.run_until_parked();
+    run_for(window, SHOW_TOOL_WINDOW, EXPLORER);
+    window.run_until_parked();
+    let floating = window.windows().into_iter().find(|handle| *handle != main_window).expect("the group has a window");
+    let mut async_context = window.to_async();
+    let mut focused = || floating.update(&mut async_context, |_, drawn, app| drawn.focused(app)).expect("the window is open");
+    let focused_before = focused();
+
+    // Act
+    let result = window.update(|_, app| docking.update(app, |service, service_context| service.bring_forward(OUTPUT, service_context)));
+    window.run_until_parked();
+
+    // Assert
+    let handle_of = |id| window.read(|app| docking.read(app).tool_window(id).map(|registered| registered.entry.focus_handle().clone()));
+    assert_eq!(result, Ok(()));
+    assert_eq!((focused_before, focused()), (handle_of(EXPLORER), handle_of(OUTPUT)));
 }

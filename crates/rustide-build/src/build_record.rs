@@ -18,6 +18,7 @@ use crate::{
     build_state::BuildState,
     ended_build::{EndedBuild, ProjectCounts},
     project_record::{ProjectRecord, ProjectResult, project_name},
+    shown_build::ShownBuild,
 };
 
 /// What is known of one build (BUILD-070, BUILD-071).
@@ -242,11 +243,24 @@ impl BuildRecord {
         mem::take(&mut self.content.lock().projects)
     }
 
+    /// Returns what the status bar shows of the build.
+    pub(crate) fn shown_build(&self) -> ShownBuild {
+        let content = self.content.lock();
+        ShownBuild {
+            state: content.state,
+            duration: content.duration.unwrap_or_else(|| self.begun.elapsed()),
+            project_count: content.project_count(),
+            projects: content.counts,
+            last_started_project: content.last_started_project().map(|project| project_name(&project.project.path)),
+            error_count: content.error_count,
+            warning_count: content.warning_count,
+        }
+    }
+
     /// Returns the build as the state `build.status` shows the running or last one.
     pub(crate) fn to_status_json(&self) -> Value {
         let content = self.content.lock();
         let started = content.started.as_ref();
-        let last_started = content.last_started.and_then(|number| content.position_of(number).ok()).and_then(|position| content.projects.get(position));
         json!({
             "number": self.number,
             "kind": "build",
@@ -264,7 +278,7 @@ impl BuildRecord {
             "skippedCount": content.counts.skipped,
             "errorCount": content.error_count,
             "warningCount": content.warning_count,
-            "lastStartedProject": last_started.map(|project| project_name(&project.project.path)),
+            "lastStartedProject": content.last_started_project().map(|project| project_name(&project.project.path)),
         })
     }
 
@@ -304,6 +318,12 @@ impl RecordContent {
     /// Returns how many projects the build covers, as the host said.
     fn project_count(&self) -> u32 {
         self.started.as_ref().map_or(0, |started| started.project_count)
+    }
+
+    /// Returns the project that started last.
+    fn last_started_project(&self) -> Option<&ProjectRecord> {
+        let position = self.position_of(self.last_started?).ok()?;
+        self.projects.get(position)
     }
 
     /// Returns where the project `number` is, or else where it would be.

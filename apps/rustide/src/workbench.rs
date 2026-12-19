@@ -64,7 +64,7 @@ impl Workbench {
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         register_text_editor(app)?;
         register_csharp(app)?;
-        register_build(app, &solution, &documents, BuildOptions::new(host_options))?;
+        register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options))?;
         let git = GitService::create(git_options, &solution, &documents, app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");

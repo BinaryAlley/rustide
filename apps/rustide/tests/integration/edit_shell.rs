@@ -41,7 +41,7 @@ pub(crate) struct EditShell {
     /// The folder the files are in; removed when the shell is dropped.
     folder: tempfile::TempDir,
     /// What the window shows.
-    _workbench: Workbench,
+    pub(crate) workbench: Workbench,
 }
 
 impl EditShell {
@@ -89,7 +89,7 @@ impl EditShell {
         let mut window = VisualTestContext::from_window(window_handle, &context);
         window.update(|opened, _| opened.activate_window());
         window.run_until_parked();
-        Ok(Self { context, window, folder, _workbench: workbench })
+        Ok(Self { context, window, folder, workbench })
     }
 
     /// Returns the solution's folder, which the files are in.

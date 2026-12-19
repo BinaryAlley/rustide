@@ -8,4 +8,5 @@ mod edit_shell;
 mod messages_and_entries;
 mod missing_files;
 mod undo_redo;
+mod visible_build;
 mod workbench;

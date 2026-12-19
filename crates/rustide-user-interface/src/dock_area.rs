@@ -199,6 +199,7 @@ impl DockArea {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(window_bounds)),
                 titlebar: None,
+                focus: self.docking.read(context).takes_focus_when_opened(group),
                 kind: WindowKind::Floating,
                 ..WindowOptions::default()
             };

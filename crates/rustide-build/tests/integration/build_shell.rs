@@ -12,7 +12,7 @@ use std::{
 use async_channel::Receiver;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task,
-    TestAppContext, Window, div,
+    TestAppContext, VisualTestContext, Window, div,
 };
 use rustide_build::{BuildOptions, register_build};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
@@ -23,8 +23,8 @@ use rustide_host_protocol::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage,
-    register_document_editor, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, SolutionService, StatePart,
+    StateRegistry, StatusMessage, install_key_bindings, register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -35,6 +35,9 @@ use tempfile::TempDir;
 
 /// How long to wait for something a build should do. It only guards against a test hanging; no test asserts how long anything takes.
 const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long to wait until something is shown that the application knows already. It only guards against a test hanging, like [`WAIT_LIMIT`].
+const SHOW_LIMIT: Duration = Duration::from_secs(20);
 
 /// How long a build that is being cancelled gets before it is ended by force, instead of the five seconds of BUILD-041.
 const CANCEL_LIMIT: Duration = Duration::from_millis(200);
@@ -98,14 +101,18 @@ impl DocumentView for FakeDocument {
     }
 }
 
-/// The shell with the build feature, a solution file and no window.
+/// The shell with the build feature and a solution file. It has no main window until one is opened, and no tool windows of its own.
 pub(crate) struct BuildShell {
     /// The application.
     pub(crate) context: TestAppContext,
     /// Where the builds' processes come from, when the test plays them.
     pub(crate) host: FakeLanguageHost,
+    /// Where the tool windows are.
+    pub(crate) docking: Entity<DockingService>,
     /// The open solution.
     solution: Entity<SolutionService>,
+    /// The open documents.
+    documents: Entity<DocumentWell>,
     /// The documents opened so far.
     opened: Rc<RefCell<Vec<Entity<FakeDocument>>>>,
     /// The folder of the solution; removed when the shell is dropped.
@@ -139,14 +146,16 @@ impl BuildShell {
         let opened: Rc<RefCell<Vec<Entity<FakeDocument>>>> = Rc::default();
         let factory_opened = Rc::clone(&opened);
         let no_host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let solution_service = context.update(|app| {
+        let (solution, documents, docking) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(no_host));
             let documents = app.new(|_| DocumentWell::new());
+            let docking = app.new(|_| DockingService::new(0.25));
             register_shell_commands(app, &solution, &documents).map_err(|error| error.to_string())?;
             register_shell_states(app, &solution).map_err(str::to_owned)?;
-            register_build(app, &solution, &documents, options).map_err(|error| error.to_string())?;
+            register_docking_commands(app, &docking).map_err(|error| error.to_string())?;
+            register_build(app, &solution, &documents, &docking, options).map_err(|error| error.to_string())?;
             register_document_editor(
                 app,
                 DocumentEditorFactory {
@@ -160,9 +169,19 @@ impl BuildShell {
                     }),
                 },
             );
-            Ok::<_, String>(solution)
+            Ok::<_, String>((solution, documents, docking))
         })?;
-        Ok(Self { context, host, solution: solution_service, opened, folder })
+        Ok(Self { context, host, docking, solution, documents, opened, folder })
+    }
+
+    /// Opens the main window, with every command's shortcut bound, and lets it draw.
+    pub(crate) fn open_window(&mut self) -> VisualTestContext {
+        let (solution, docking, documents) = (self.solution.clone(), self.docking.clone(), self.documents.clone());
+        self.context.update(install_key_bindings);
+        let (_main_window, window) =
+            self.context.add_window_view(move |window, window_context| MainWindow::new(solution, docking, documents, window, window_context));
+        window.run_until_parked();
+        window.clone()
     }
 
     /// Returns the path of `relative` in the solution's folder.
@@ -264,7 +283,17 @@ impl BuildShell {
 
     /// Lets the application work until `is_met` holds, and returns whether that happened in time. Timers run on as real time passes.
     pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
-        let deadline = Instant::now() + WAIT_LIMIT;
+        self.wait_at_most(WAIT_LIMIT, is_met)
+    }
+
+    /// Waits as [`BuildShell::wait_until`] does for something that only has to be shown, so that a test which waits in vain is over soon.
+    pub(crate) fn wait_until_shown(&self, is_shown: impl Fn(&Self) -> bool) -> bool {
+        self.wait_at_most(SHOW_LIMIT, is_shown)
+    }
+
+    /// Lets the application work until `is_met` holds, for at most `limit`, and returns whether that happened.
+    fn wait_at_most(&self, limit: Duration, is_met: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             self.context.run_until_parked();
             if is_met(self) {
@@ -274,6 +303,17 @@ impl BuildShell {
             self.context.executor().advance_clock(Duration::from_millis(5));
         }
         false
+    }
+
+    /// Lets a few seconds pass for the application and a moment for its threads, so that what must not happen has had the time to. What must happen is waited
+    /// for with [`BuildShell::wait_until_shown`].
+    pub(crate) fn settle(&self) {
+        for _ in 0..8 {
+            self.context.run_until_parked();
+            thread::park_timeout(Duration::from_millis(5));
+            self.context.executor().advance_clock(Duration::from_millis(500));
+        }
+        self.context.run_until_parked();
     }
 
     /// Lets the application work until `future` is ready, and returns its output; `None` when it is not ready in time.
@@ -390,7 +430,8 @@ impl PlayedBuild {
         self.process.send(&MessageFromHost::BuildOutputNotification(notification))
     }
 
-    /// Ends the build with `outcome` after 12.4 seconds, with the numbers of projects that `counts` gives: succeeded, failed, up to date and skipped.
+    /// Ends the build with `outcome` after 12.4 seconds, with the numbers of projects that `counts` gives: succeeded, failed, up to date and skipped. It had
+    /// two errors and one warning.
     ///
     /// # Errors
     ///
@@ -399,25 +440,40 @@ impl PlayedBuild {
         self.send_response_to(self.request.request_id, outcome, counts)
     }
 
+    /// Ends the build as [`PlayedBuild::send_response`] does, with the numbers of errors and of warnings that `message_counts` gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when nobody reads.
+    pub(crate) fn send_response_with(&mut self, outcome: BuildOutcome, counts: [u32; 4], message_counts: [u32; 2]) -> io::Result<()> {
+        self.process.send(&MessageFromHost::BuildSolutionResponse(response(self.request.request_id, outcome, counts, message_counts)))
+    }
+
     /// Answers the request `request_id` as [`PlayedBuild::send_response`] does.
     ///
     /// # Errors
     ///
     /// Returns the error of the write when nobody reads.
     pub(crate) fn send_response_to(&mut self, request_id: RequestId, outcome: BuildOutcome, counts: [u32; 4]) -> io::Result<()> {
-        let [succeeded_count, failed_count, up_to_date_count, skipped_count] = counts;
-        let response = BuildSolutionResponse {
-            request_id,
-            outcome,
-            succeeded_count,
-            failed_count,
-            up_to_date_count,
-            skipped_count,
-            error_count: 2,
-            warning_count: 1,
-            duration_milliseconds: 12_400,
-        };
-        self.process.send(&MessageFromHost::BuildSolutionResponse(response))
+        self.process.send(&MessageFromHost::BuildSolutionResponse(response(request_id, outcome, counts, [2, 1])))
+    }
+}
+
+/// Returns the answer to the request `request_id`: the build ended with `outcome`, with the numbers of projects that `counts` gives and of errors and warnings
+/// that `message_counts` gives.
+const fn response(request_id: RequestId, outcome: BuildOutcome, counts: [u32; 4], message_counts: [u32; 2]) -> BuildSolutionResponse {
+    let [succeeded_count, failed_count, up_to_date_count, skipped_count] = counts;
+    let [error_count, warning_count] = message_counts;
+    BuildSolutionResponse {
+        request_id,
+        outcome,
+        succeeded_count,
+        failed_count,
+        up_to_date_count,
+        skipped_count,
+        error_count,
+        warning_count,
+        duration_milliseconds: 12_400,
     }
 }
 

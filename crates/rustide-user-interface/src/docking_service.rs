@@ -75,6 +75,13 @@ pub enum DockingEvent {
 
 /// The registered tool windows and their [`DockLayout`]. Every change comes from a command, so agents can make
 /// the same changes (AGENTS.md rule 22).
+///
+/// A feature that wants a tool window to be seen, its own or that of another feature, has two ways:
+///
+/// - The user asks for the window: [`DockingService::show`] shows it, slides it out when it is auto-hidden, and moves the focus to it.
+/// - Something that goes on by itself has news in it, such as a build that failed: [`DockingService::bring_forward`] puts it where it can be seen and disturbs
+///   nobody. A feature that only knows the identifier of another one's window takes [`DockingError::UnknownToolWindow`] for an answer, because that feature may
+///   not be there.
 #[derive(Debug)]
 pub struct DockingService {
     /// Where every tool window is.
@@ -149,6 +156,34 @@ impl DockingService {
         Self::request_focus(id, context);
         context.notify();
         Ok(())
+    }
+
+    /// Brings `id` forward without disturbing the user: it opens where it last was and becomes the selected tab of its group (BUILD-052). An auto-hidden one
+    /// gets its tab at the edge back and stays hidden, and nothing slides in.
+    ///
+    /// The user goes on working where they are: the active window, the focus, the window of the operating system in front and the navigation history stay as
+    /// they are, and no [`DockingEvent`] is emitted. There is one exception: when the tool window the user works in is in the same group, so that `id` now
+    /// covers it, the focus moves on to `id`, since nobody can go on typing into something that is not there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
+    pub fn bring_forward(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let side = self.registered(id)?.default_side;
+        let in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group)).filter(|shown| *shown != id);
+        self.layout.show(id, side);
+        if !self.layout.is_auto_hidden(id) && in_front.is_some() && in_front == ToolWindowInUse::current(context) {
+            self.active = Some(id);
+            Self::request_focus(id, context);
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns whether the window of the floating group `group` takes the focus when it opens: only when it shows the active tool window, and not when that
+    /// was brought forward while the user works elsewhere.
+    pub(crate) fn takes_focus_when_opened(&self, group: GroupId) -> bool {
+        self.active.is_some() && self.layout.group(group).and_then(|found| self.layout.shown_window(found)) == self.active
     }
 
     /// Records that `id` received the focus; slides in any other auto-hidden window.
@@ -313,3 +348,7 @@ impl DockingService {
         self.tool_windows.get(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/docking_service.rs"]
+mod tests;

@@ -1,7 +1,8 @@
 //! The behavior tests of AGENTS.md rule 62: an agent drives the Solution Explorer with a solution that a person opened, types with
 //! the completion list, answers the save prompt, navigates backward through the navigation history, saves a changed
 //! file, searches in the Solution Explorer, opens a project file and reads the color of its tab, reads a tree of more than 1,000 rows in parts, and uses
-//! what a feature contributed to the menus, the main toolbar and the status bar, through MCP alone, against a real workbench.
+//! what a feature contributed to the menus, the main toolbar and the status bar, and sees the failed build of a person, through MCP alone, against a real
+//! workbench.
 
 use std::{
     fs,
@@ -9,6 +10,7 @@ use std::{
     rc::Rc,
     sync::Arc,
     thread,
+    time::{Duration, Instant},
 };
 
 use gpui::{App, TestAppContext};
@@ -883,4 +885,48 @@ fn serve_mcp_when_a_feature_contributes_to_the_shell_should_let_an_agent_read_an
     let item = json!({ "side": "right", "text": "greeter", "command": GREET, "isImplemented": true, "isEnabled": true });
     assert_eq!(status_bar.get("text"), Some(&json!("Hello")), "status bar: {status_bar}");
     assert_eq!(entry_of(status_bar.get("items").unwrap_or(&Value::Null), GREET), item, "status bar: {status_bar}");
+}
+
+/// Covers BUILD-001, BUILD-032, BUILD-053, BUILD-073 and BUILDBASE-054 through MCP (AGENTS.md rules 61 to 63): an agent reads of a person's build what the
+/// person sees, in the status bar and in the Build menu. It may not build itself, and trying to changes nothing. The host's program does not exist, so the
+/// build fails.
+#[test]
+fn serve_mcp_when_a_person_has_built_should_let_an_agent_read_what_the_person_sees() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let call = |name: &str| {
+        let messages = [initialize.clone(), initialized.clone(), tool_call(2, name, &json!({}))];
+        tool_result(mcp_session(&context, &client, Vec::new(), &messages).get(1))
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+
+    // Act
+    let mut status_bar = Value::Null;
+    while status_bar.get("command") != Some(&json!("view.error-list")) && Instant::now() < deadline {
+        // The language host, which cannot start either, may say so in the place of the result. Then the person builds again; while a build runs this does
+        // nothing.
+        context.update(|app| CommandDispatcher::run(CommandId::new("build.build-solution"), &CommandArguments::default(), app));
+        context.executor().advance_clock(Duration::from_millis(20));
+        status_bar = call("state_shell_status-bar").0;
+    }
+    let (menus, _) = call("state_shell_menus");
+    let (_, was_refused) = call("command_build_build-solution");
+    let (status_bar_later, _) = call("state_shell_status-bar");
+
+    // Assert
+    assert_eq!(status_bar.get("text"), Some(&json!("Build failed, 1 error")), "status bar: {status_bar}");
+    let build_menu = menus.as_array().and_then(|all| all.iter().find(|menu| menu.get("label") == Some(&json!("Build")))).cloned().unwrap_or_default();
+    let rows = build_menu.get("rows").cloned().unwrap_or_default();
+    let shown = ["build.build-solution", "build.rebuild-solution"].map(|id| entry_of(&rows, id)).map(|row| row.get("isImplemented").and_then(Value::as_bool));
+    assert_eq!(shown, [Some(true), Some(false)], "the Build menu: {build_menu}");
+    assert_eq!((was_refused, status_bar_later), (true, status_bar));
 }

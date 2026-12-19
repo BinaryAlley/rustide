@@ -2,10 +2,10 @@
 
 use std::fmt;
 
-use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, point, px};
+use gpui::{App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, point, px};
 
 use crate::{
-    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent,
+    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, ToolWindowId,
     modal_dialog::modal_blocker,
     to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
@@ -41,10 +41,9 @@ impl FloatingToolWindow {
                 this.focus_watch.watch(&docking, window, context);
                 context.notify();
             }),
-            context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| {
-                if let DockingEvent::PositionMenuRequested(id) = *event {
-                    this.open_position_menu(id, window, context);
-                }
+            context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
+                DockingEvent::FocusRequested(id) => this.focus(id, window, context),
+                DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
             }),
             // The window manager has already moved the window, so its new bounds go straight into the layout: running
             // a command for it would move the window a second time.
@@ -67,10 +66,25 @@ impl FloatingToolWindow {
         Self { docking, group, position_menu: None, focus_watch, _subscriptions: subscriptions }
     }
 
+    /// Returns whether the tool window `id` is in this window's group.
+    fn holds(&self, id: ToolWindowId, app: &App) -> bool {
+        self.docking.read(app).layout().group_of(id).is_some_and(|group| group.id == self.group)
+    }
+
+    /// Gives the focus of this window to `id` when it is in this window's group.
+    fn focus(&self, id: ToolWindowId, window: &mut Window, context: &mut Context<'_, Self>) {
+        if !self.holds(id, context) {
+            return;
+        }
+        if let Some(handle) = self.docking.read(context).tool_window(id).map(|registered| registered.entry.focus_handle().clone()) {
+            window.focus(&handle, context);
+        }
+    }
+
     /// Opens the window position menu of `id` when it is in this window's group.
-    fn open_position_menu(&mut self, id: crate::ToolWindowId, window: &mut Window, context: &mut Context<'_, Self>) {
+    fn open_position_menu(&mut self, id: ToolWindowId, window: &mut Window, context: &mut Context<'_, Self>) {
         let service = self.docking.read(context);
-        if service.layout().group_of(id).map(|group| group.id) != Some(self.group) || !service.layout().is_floating(id) {
+        if !self.holds(id, context) || !service.layout().is_floating(id) {
             return;
         }
         let items = position_menu_items(service, id);

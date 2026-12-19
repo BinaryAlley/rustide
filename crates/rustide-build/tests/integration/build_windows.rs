@@ -1,0 +1,290 @@
+//! Behavior tests for the windows that a build brings forward (specs/build/building.md, BUILD-050 to BUILD-052, and BUILDBASE-004), with stand-ins for the
+//! Output window and the Error List. Every other test of this crate runs without those windows, which shows that building works without them.
+
+use rustide_commands::CommandArguments;
+use rustide_host_protocol::BuildOutcome;
+use rustide_user_interface::{AUTO_HIDE, CLOSE_TOOL_WINDOW, DockingService, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, ToolWindowId};
+use serde_json::{Value, json};
+
+use crate::{
+    build_shell::{BUILD_SOLUTION, BuildShell, CANCEL},
+    stand_in_windows::{ERROR_LIST, EXPLORER, OUTPUT, add_windows, is_in_sight, window_in_use},
+};
+
+/// The setting that shows the Output window when a build starts (OPTPROJ-001).
+const SHOW_OUTPUT: &str = "build.show-output-window-on-start";
+
+/// The setting that shows the Error List when a build fails (OPTPROJ-001).
+const SHOW_ERROR_LIST: &str = "build.show-error-list-on-failure";
+
+/// Where a window is before a build brings it forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// Behind another tab of its group.
+    Behind,
+    /// Closed, after it was docked.
+    Closed,
+    /// Closed, after it floated in a window of its own.
+    ClosedWhileFloating,
+}
+
+/// Runs the docking command `command` for the tool window `id`.
+fn run_for(shell: &BuildShell, command: &'static str, id: ToolWindowId) {
+    shell.run_with(command, &CommandArguments::default().with("toolWindow", id.as_str()));
+}
+
+/// Brings `id` to `place`, and the user back to the explorer.
+fn put(shell: &BuildShell, id: ToolWindowId, place: Place) {
+    let other = if id == OUTPUT { ERROR_LIST } else { OUTPUT };
+    match place {
+        Place::Behind => run_for(shell, SHOW_TOOL_WINDOW.as_str(), other),
+        Place::Closed => run_for(shell, CLOSE_TOOL_WINDOW.as_str(), id),
+        Place::ClosedWhileFloating => {
+            run_for(shell, FLOAT.as_str(), id);
+            run_for(shell, CLOSE_TOOL_WINDOW.as_str(), id);
+        }
+    }
+    run_for(shell, SHOW_TOOL_WINDOW.as_str(), EXPLORER);
+}
+
+/// Returns the number of the group that holds `id`, and whether it floats: where the window is, or was when it was closed.
+fn place_of(shell: &BuildShell, id: ToolWindowId) -> (Option<u32>, bool) {
+    shell.context.read(|app| {
+        let layout = shell.docking.read(app).layout();
+        (layout.group_of(id).map(|group| group.id.0), layout.is_floating(id))
+    })
+}
+
+/// Gives the setting `name` the value `value`, as the user chose it.
+fn choose(shell: &BuildShell, name: &'static str, value: bool) {
+    let setting = Setting { name, default: Value::Null, description: "The test's own view of it." };
+    shell.context.update(|app| SettingsRegistry::set(app, &setting, json!(value)));
+}
+
+/// Returns a shell with a solution and the windows, as [`add_windows`] places them.
+///
+/// # Errors
+///
+/// Returns why it could not be set up.
+fn shell_with_windows() -> Result<BuildShell, String> {
+    let shell = BuildShell::new()?;
+    add_windows(&shell)?;
+    Ok(shell)
+}
+
+/// Covers BUILD-050, BUILD-052 and BUILDBASE-004: the Output window comes to the front of its group where it is or last was, and the user stays where they
+/// work.
+#[test]
+fn build_solution_when_the_output_window_is_out_of_sight_should_bring_it_forward_without_the_focus() {
+    for place in [Place::Behind, Place::Closed, Place::ClosedWhileFloating] {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        put(&shell, OUTPUT, place);
+        let (place_before, was_in_sight) = (place_of(&shell, OUTPUT), is_in_sight(&shell, OUTPUT));
+
+        // Act
+        let _build = shell.start_build().expect("the build starts");
+
+        // Assert
+        assert!(!was_in_sight, "{place:?}");
+        assert!(shell.wait_until_shown(|waiting| is_in_sight(waiting, OUTPUT)), "{place:?}: the window was not shown");
+        shell.settle();
+        assert_eq!(place_of(&shell, OUTPUT), place_before, "{place:?}");
+        assert_eq!(window_in_use(&shell), Some(EXPLORER), "{place:?}");
+    }
+}
+
+/// Covers BUILD-051, BUILD-052 and BUILDBASE-004.
+#[test]
+fn build_when_it_fails_should_bring_the_error_list_forward_without_the_focus() {
+    for place in [Place::Behind, Place::Closed, Place::ClosedWhileFloating] {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        put(&shell, ERROR_LIST, place);
+        let place_before = place_of(&shell, ERROR_LIST);
+        let mut build = shell.start_build().expect("the build starts");
+
+        // Act
+        build.send_response(BuildOutcome::Failed, [1, 1, 0, 0]).expect("the engine reads");
+
+        // Assert
+        assert_eq!(shell.wait_for_end(), "failed");
+        assert!(shell.wait_until_shown(|waiting| is_in_sight(waiting, ERROR_LIST)), "{place:?}: the window was not shown");
+        shell.settle();
+        assert_eq!(place_of(&shell, ERROR_LIST), place_before, "{place:?}");
+        assert_eq!(window_in_use(&shell), Some(EXPLORER), "{place:?}");
+    }
+}
+
+/// Covers BUILD-052: both windows are tabs of one group here, so each of them covers the other when it comes forward. The focus goes on from the one that was
+/// in use, because nobody can work in a window that cannot be seen.
+#[test]
+fn build_when_the_window_in_use_is_covered_should_move_the_focus_to_the_one_shown() {
+    // Arrange
+    let shell = shell_with_windows().expect("the shell can be set up");
+    run_for(&shell, SHOW_TOOL_WINDOW.as_str(), ERROR_LIST);
+
+    // Act
+    let mut build = shell.start_build().expect("the build starts");
+    let after_start = shell.wait_until_shown(|waiting| window_in_use(waiting) == Some(OUTPUT));
+    build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]).expect("the engine reads");
+    shell.wait_for_end();
+    let after_failure = shell.wait_until_shown(|waiting| window_in_use(waiting) == Some(ERROR_LIST));
+
+    // Assert
+    assert_eq!((after_start, after_failure), (true, true), "in use: {:?}", window_in_use(&shell));
+}
+
+/// Covers BUILD-051 with BUILDBASE-057: a build whose process ends unexpectedly has failed too, and its reason stands in the Error List.
+#[test]
+fn build_when_its_process_stops_should_bring_the_error_list_forward() {
+    // Arrange
+    let shell = shell_with_windows().expect("the shell can be set up");
+    put(&shell, ERROR_LIST, Place::Closed);
+    let build = shell.start_build().expect("the build starts");
+
+    // Act
+    build.process.exit();
+
+    // Assert
+    assert_eq!(shell.wait_for_end(), "failed");
+    assert!(shell.wait_until_shown(|waiting| is_in_sight(waiting, ERROR_LIST)), "the window was not shown");
+}
+
+/// Covers BUILD-051: after success, with warnings too, and after cancelling no window is shown, so the Output window stays in front.
+#[test]
+fn build_when_it_does_not_fail_should_leave_the_windows_alone() {
+    for (outcome, counts) in [(BuildOutcome::Succeeded, [2, 0, 0, 0]), (BuildOutcome::Cancelled, [1, 0, 0, 1])] {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        let mut build = shell.start_build().expect("the build starts");
+        let was_shown = shell.wait_until_shown(|waiting| is_in_sight(waiting, OUTPUT));
+        if outcome == BuildOutcome::Cancelled {
+            shell.run(CANCEL);
+        }
+
+        // Act
+        build.send_response_with(outcome, counts, [0, 4]).expect("the engine reads");
+        shell.wait_for_end();
+        shell.settle();
+
+        // Assert
+        assert!(was_shown, "{outcome:?}");
+        assert_eq!((is_in_sight(&shell, OUTPUT), is_in_sight(&shell, ERROR_LIST)), (true, false), "{outcome:?}");
+    }
+}
+
+/// Covers BUILD-050 and BUILD-051: windows that are hidden to an edge stay there, and neither slides out.
+#[test]
+fn build_when_the_windows_are_auto_hidden_should_leave_them_hidden() {
+    // Arrange
+    let shell = shell_with_windows().expect("the shell can be set up");
+    run_for(&shell, AUTO_HIDE.as_str(), OUTPUT);
+    let are_hidden = || {
+        let check = |service: &DockingService| service.slid_out().is_none() && [OUTPUT, ERROR_LIST].iter().all(|id| service.layout().is_auto_hidden(*id));
+        shell.context.read(|app| check(shell.docking.read(app)))
+    };
+    let before = are_hidden();
+
+    // Act
+    let mut build = shell.start_build().expect("the build starts");
+    shell.settle();
+    let while_running = are_hidden();
+    build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]).expect("the engine reads");
+    shell.wait_for_end();
+    shell.settle();
+
+    // Assert
+    assert_eq!((before, while_running, are_hidden()), (true, true, true));
+    assert_eq!(window_in_use(&shell), Some(EXPLORER));
+}
+
+/// Covers BUILD-021 and BUILD-050: a build that does not start, because a file cannot be saved, shows no window, neither before nor after that is known.
+#[test]
+fn build_solution_when_a_file_cannot_be_saved_should_show_no_window() {
+    // Arrange
+    let shell = shell_with_windows().expect("the shell can be set up");
+    for id in [OUTPUT, ERROR_LIST] {
+        run_for(&shell, CLOSE_TOOL_WINDOW.as_str(), id);
+    }
+    let in_sight = || [OUTPUT, ERROR_LIST].map(|id| is_in_sight(&shell, id));
+    let (_path, saved) = shell.open_changed_document("Customer.cs");
+
+    // Act
+    shell.run(BUILD_SOLUTION);
+    let while_saving = in_sight();
+    saved.try_send(Err("the disk is full".to_owned())).expect("the document waits");
+    shell.settle();
+
+    // Assert
+    assert_eq!(shell.current()["state"], json!("notStarted"));
+    assert_eq!((while_saving, in_sight()), ([false; 2], [false; 2]));
+}
+
+/// Covers BUILD-043 and BUILD-051: nothing of a build is shown any more once its solution is closed, so it brings no window forward when it ends.
+#[test]
+fn close_when_a_build_runs_should_keep_its_failure_from_showing_the_error_list() {
+    // Arrange
+    let shell = shell_with_windows().expect("the shell can be set up");
+    let mut build = shell.start_build().expect("the build starts");
+    let was_shown = shell.wait_until_shown(|waiting| is_in_sight(waiting, OUTPUT));
+
+    // Act
+    shell.close_solution();
+    // Whether the engine still reads what the stopped build says is up to it.
+    drop(build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]));
+    let has_ended = build.process.wait_until_closed();
+    shell.settle();
+
+    // Assert
+    assert_eq!((was_shown, has_ended, is_in_sight(&shell, ERROR_LIST)), (true, true, false));
+}
+
+/// Covers BUILD-050, BUILD-051, OPTIONS-079 and OPTPROJ-001: both settings are registered.
+#[test]
+fn register_build_when_called_should_register_the_settings_of_the_windows() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+
+    // Act
+    let settings = shell.context.read(SettingsRegistry::settings);
+
+    // Assert
+    for name in [SHOW_OUTPUT, SHOW_ERROR_LIST] {
+        let description = settings.iter().find(|(registered, _)| *registered == name).map(|(_, description)| *description);
+        assert!(description.is_some_and(|text| !text.is_empty()), "{name} is not registered with a description: {settings:?}");
+    }
+}
+
+/// Covers BUILD-050, BUILD-051, OPTIONS-079 and OPTPROJ-001: each setting decides about its window only, and a change counts for the next build. That both are
+/// on by default is what the other tests show.
+#[test]
+fn build_when_a_setting_is_off_should_not_bring_that_window_forward() {
+    // Arrange
+    let shell = shell_with_windows().expect("the shell can be set up");
+
+    for (shows_output, shows_error_list) in [(false, false), (true, false), (false, true), (true, true)] {
+        choose(&shell, SHOW_OUTPUT, shows_output);
+        choose(&shell, SHOW_ERROR_LIST, shows_error_list);
+        for id in [OUTPUT, ERROR_LIST] {
+            run_for(&shell, CLOSE_TOOL_WINDOW.as_str(), id);
+        }
+
+        // Act
+        let mut build = shell.start_build().expect("the build starts");
+        shell.wait_until_shown(|waiting| is_in_sight(waiting, OUTPUT) || !shows_output);
+        shell.settle();
+        let while_running = [OUTPUT, ERROR_LIST].map(|id| is_in_sight(&shell, id));
+        build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]).expect("the engine reads");
+        shell.wait_for_end();
+        shell.wait_until_shown(|waiting| is_in_sight(waiting, ERROR_LIST) || !shows_error_list);
+        shell.settle();
+
+        // Assert
+        let case = format!("output: {shows_output}, error list: {shows_error_list}");
+        assert_eq!(while_running, [shows_output, false], "{case}");
+        // The Error List comes in front of the Output window, which is therefore in sight only when it alone was shown.
+        let expected = [shows_output && !shows_error_list, shows_error_list];
+        assert_eq!([OUTPUT, ERROR_LIST].map(|id| is_in_sight(&shell, id)), expected, "{case}");
+    }
+}

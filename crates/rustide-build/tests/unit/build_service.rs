@@ -6,7 +6,8 @@ use gpui::{App, AppContext as _, Entity, TestAppContext};
 use parking_lot::Mutex;
 use rustide_commands::{Command, CommandArguments, CommandError, CommandOutcome};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentWell, ErrorListService, OutputService, RegistrationError, SolutionService, StateRegistry, register_shell_commands,
+    CommandDispatcher, DockingService, DocumentWell, ErrorListService, OutputService, RegistrationError, SolutionService, StateRegistry,
+    register_shell_commands,
 };
 use rustide_workspace::{HostLaunchOptions, WorkspaceError, fixtures::FakeLanguageHost};
 use serde_json::Value;
@@ -23,7 +24,8 @@ fn register_with(options: BuildOptions, app: &mut App) -> Result<Entity<Solution
     let solution = app.new(|_| SolutionService::new(host_options));
     let documents = app.new(|_| DocumentWell::new());
     register_shell_commands(app, &solution, &documents)?;
-    register_build(app, &solution, &documents, options)?;
+    let docking = app.new(|_| DockingService::new(0.25));
+    register_build(app, &solution, &documents, &docking, options)?;
     Ok(solution)
 }
 

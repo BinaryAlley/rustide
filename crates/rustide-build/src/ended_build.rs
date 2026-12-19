@@ -33,6 +33,11 @@ pub(crate) struct ProjectCounts {
 }
 
 impl ProjectCounts {
+    /// Returns how many projects have ended, however they did.
+    pub(crate) const fn ended(self) -> u32 {
+        self.succeeded.saturating_add(self.failed).saturating_add(self.up_to_date).saturating_add(self.skipped)
+    }
+
     /// Returns how many of `project_count` projects are in none of the numbers.
     pub(crate) const fn missing_from(self, project_count: u32) -> u32 {
         project_count.saturating_sub(self.succeeded).saturating_sub(self.failed).saturating_sub(self.up_to_date).saturating_sub(self.skipped)

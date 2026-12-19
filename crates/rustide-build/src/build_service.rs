@@ -5,11 +5,12 @@ use std::{collections::VecDeque, num::NonZeroU32, rc::Rc, sync::Arc, time::Durat
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, BackgroundExecutor, Context, Entity, Subscription, Task};
 use parking_lot::Mutex;
-use rustide_commands::{AgentAccess, Command, CommandError, PermissionNeed};
+use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentWell, ErrorListService, OutputService, RUN_PROGRAMS, RegistrationError, SettingsRegistry, SolutionService, StatePart,
-    StateRegistry, drop_in_background, save_changed_documents,
+    CommandDispatcher, CommandEnablement, DockingService, DocumentWell, ErrorListService, GroupPlace, OutputService, RegistrationError, SettingsRegistry,
+    SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background, register_status_bar_group,
+    save_changed_documents,
 };
 use rustide_workspace::OutputText;
 use serde_json::{Value, json};
@@ -18,10 +19,13 @@ use crate::{
     BuildOptions,
     build_commands::{BUILD_SOLUTION, CANCEL},
     build_ending::BuildEnding,
+    build_menu::{RUNS_PROGRAMS, register_build_menu},
     build_record::BuildRecord,
     build_reporter::BuildReporter,
     build_run::{BuildRun, EndOnDrop},
     build_state::BuildState,
+    build_status_bar::{status_command, status_items, status_text},
+    build_windows::{SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START, show_error_list, show_output_window},
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
 };
 
@@ -41,6 +45,9 @@ const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
 /// How long new entries are collected before the Error List shows them (ERRORLIST-032).
 const PUBLISH_INTERVAL: Duration = Duration::from_millis(250);
 
+/// How often the running time in the status bar changes (BUILD-053).
+const STATUS_INTERVAL: Duration = Duration::from_secs(1);
+
 /// How many ended builds the state `build.status` lists (BUILD-070).
 const RECENT_BUILD_COUNT: usize = 20;
 
@@ -54,6 +61,8 @@ struct BuildService {
     solution: Entity<SolutionService>,
     /// The open documents.
     documents: Entity<DocumentWell>,
+    /// The tool windows, of which a build brings two forward.
+    docking: Entity<DockingService>,
     /// How builds are run.
     options: BuildOptions,
     /// The output.
@@ -87,13 +96,32 @@ struct ActiveBuild {
     run: Option<EndOnDrop>,
     /// Ends it by force when it was cancelled and has not ended in time.
     limit: Option<Task<()>>,
+    /// Shows the running time.
+    clock: Option<Task<()>>,
+    /// What the status bar was last told of it.
+    shown_text: Option<String>,
+    /// Whether the status bar was told how it ended, after which the next message replaces that (BUILD-053).
+    is_end_shown: bool,
+}
+
+impl ActiveBuild {
+    /// Creates the build of `record`, which has no process yet and whose running time is shown by `clock`.
+    const fn new(record: Arc<BuildRecord>, clock: Task<()>) -> Self {
+        Self { record, run: None, limit: None, clock: Some(clock), shown_text: None, is_end_shown: false }
+    }
+
+    /// Returns whether the build runs and may be shown: its solution is still open.
+    fn is_shown_running(&self) -> bool {
+        self.record.state().is_running() && !self.record.is_abandoned()
+    }
 }
 
 impl BuildService {
-    /// Creates the service for the builds of `solution`, which save `documents` first, run as `options` say and write to `writers`.
+    /// Creates the service for the builds of `solution`, which save `documents` first, show windows of `docking`, run as `options` say and write to `writers`.
     fn new(
         solution: &Entity<SolutionService>,
         documents: &Entity<DocumentWell>,
+        docking: &Entity<DockingService>,
         options: BuildOptions,
         writers: Writers,
         context: &mut Context<'_, Self>,
@@ -113,6 +141,7 @@ impl BuildService {
         Self {
             solution: solution.clone(),
             documents: documents.clone(),
+            docking: docking.clone(),
             options,
             output,
             reporter,
@@ -140,19 +169,33 @@ impl BuildService {
             .with_shortcut("F6")
             .with_more_shortcuts(&["Ctrl+Shift+B"])
             .with_icon("build")
-            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+            .with_agent_access(RUNS_PROGRAMS);
         let built = service.clone();
         CommandDispatcher::register_starting(app, command, Rc::new(move |_, handler_app| built.update(handler_app, Self::build_solution)))?;
-        let asked = service.clone();
-        CommandDispatcher::set_enablement(app, BUILD_SOLUTION, Rc::new(move |enabled_app| asked.read(enabled_app).can_build(enabled_app)));
+        CommandDispatcher::set_enablement(app, BUILD_SOLUTION, Self::build_enablement(service));
         let checked = service.clone();
         CommandDispatcher::set_run_check(app, BUILD_SOLUTION, Rc::new(move |checked_app| checked.read(checked_app).check_no_build_runs()));
         let cancelled = service.clone();
         let cancel = Rc::new(move |_: &_, handler_app: &mut App| cancelled.update(handler_app, Self::cancel));
-        CommandDispatcher::register(app, Command::new(CANCEL, "Cancel").with_shortcut("Ctrl+Break"), Some(cancel))?;
+        CommandDispatcher::register(app, Command::new(CANCEL, "Cancel").with_shortcut("Ctrl+Break").with_icon("cancel-build"), Some(cancel))?;
         let running = service.clone();
         CommandDispatcher::set_enablement(app, CANCEL, Rc::new(move |enabled_app| running.read(enabled_app).can_cancel()));
+        let listed = service.clone();
+        CommandDispatcher::set_visibility(app, CANCEL, Rc::new(move |visible_app| listed.read(visible_app).shown_running().is_some()));
         Ok(())
+    }
+
+    /// Returns what says whether a build of `service` could start (BUILD-004).
+    fn build_enablement(service: &Entity<Self>) -> CommandEnablement {
+        let asked = service.clone();
+        Rc::new(move |app| asked.read(app).can_build(app))
+    }
+
+    /// Adds the progress bar and the cross to the status bar, after its text (BUILD-054).
+    fn register_status_bar(service: &Entity<Self>, app: &mut App) -> Result<(), RegistrationError> {
+        let shown = service.clone();
+        let items = Rc::new(move |drawn_app: &App| shown.read(drawn_app).status_items());
+        register_status_bar_group(app, StatusBarGroup { id: "build.running", side: StatusBarSide::Left, place: GroupPlace::new(100), items })
     }
 
     /// Registers the states.
@@ -180,8 +223,17 @@ impl BuildService {
 
     /// Returns which build keeps another one from starting, if one runs (BUILD-030). That of a solution that was closed does not.
     fn check_no_build_runs(&self) -> Result<(), String> {
-        let running = self.current.as_ref().filter(|build| build.record.state().is_running() && !build.record.is_abandoned());
-        running.map_or(Ok(()), |build| Err(format!("Build {} is still running.", build.record.number())))
+        self.shown_running().map_or(Ok(()), |build| Err(format!("Build {} is still running.", build.record.number())))
+    }
+
+    /// Returns the build that runs, unless its solution was closed.
+    fn shown_running(&self) -> Option<&ActiveBuild> {
+        self.current.as_ref().filter(|build| build.is_shown_running())
+    }
+
+    /// Returns what the status bar shows after its text: something only while a build runs.
+    fn status_items(&self) -> Vec<StatusBarItem> {
+        self.shown_running().map_or_default(|build| status_items(&build.record.shown_build()))
     }
 
     /// Returns whether a build runs that is not being cancelled yet.
@@ -206,7 +258,8 @@ impl BuildService {
         };
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()));
         self.retire_current(context);
-        self.current = Some(ActiveBuild { record: Arc::clone(&record), run: None, limit: None });
+        self.current = Some(ActiveBuild::new(Arc::clone(&record), Self::show_running_time(Arc::clone(&record), context)));
+        self.show_status(true, context);
         let saving = save_changed_documents(&self.documents, context);
         // This goes on when the build is cancelled, so that no file is left half saved.
         let starting = context.spawn(async move |service, task_context| {
@@ -228,13 +281,18 @@ impl BuildService {
         }
         let Some(build) = self.current.as_mut().filter(|build| build.record.number() == record.number()) else { return };
         if let Err(reason) = saved {
+            StatusMessage::set(context, reason.clone());
             record.refuse(reason);
+            self.show_status(false, context);
             return;
         }
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
+        show_output_window(&self.docking, context);
         let run = BuildRun::start(Arc::clone(record), Arc::clone(&self.reporter), request, Arc::clone(&self.options.connect));
         build.run = Some(EndOnDrop::new(run));
+        // Saving may have left a message of its own.
+        self.show_status(true, context);
         context.notify();
     }
 
@@ -255,8 +313,45 @@ impl BuildService {
             // The files are still being saved, and nothing else has happened yet.
             build.record.finish(&build.record.outcome(&BuildEnding::Cancelled));
         }
+        self.show_status(true, context);
         context.notify();
         Ok(())
+    }
+
+    /// Returns what shows the running time of the build of `record` from now on, each second.
+    fn show_running_time(record: Arc<BuildRecord>, context: &Context<'_, Self>) -> Task<()> {
+        context.spawn(async move |service, task_context| {
+            loop {
+                let since_last_second = Duration::from_nanos(record.shown_build().duration.subsec_nanos().into());
+                task_context.background_executor().timer(STATUS_INTERVAL.saturating_sub(since_last_second)).await;
+                if service.update(task_context, |this, update_context| this.show_status(true, update_context)).is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    /// Says in the status bar how the current build goes, and once how it ended, when the Error List comes forward too if it failed (BUILD-051, BUILD-053).
+    ///
+    /// A text that was said already is said again only when that `is_due`, at least once a second. So a message of another feature can be read for a moment,
+    /// and gives way then.
+    fn show_status(&mut self, is_due: bool, context: &mut Context<'_, Self>) {
+        let Some(build) = self.current.as_mut().filter(|build| !build.is_end_shown && !build.record.is_abandoned()) else { return };
+        let shown = build.record.shown_build();
+        if let Some(text) = status_text(&shown) {
+            let is_replaced = is_due && StatusMessage::text(context).as_ref() != text;
+            if is_replaced || build.shown_text.as_ref() != Some(&text) {
+                StatusMessage::set_with_command(context, text.clone(), status_command(shown.state));
+                build.shown_text = Some(text);
+            }
+        }
+        if !shown.state.is_running() {
+            build.is_end_shown = true;
+            build.clock = None;
+            if shown.state == BuildState::Failed {
+                show_error_list(&self.docking, context);
+            }
+        }
     }
 
     /// Cancels the running build when its solution was closed, and shows nothing of it any more (BUILD-043).
@@ -267,6 +362,9 @@ impl BuildService {
             return;
         }
         record.abandon();
+        if let Some(build) = &mut self.current {
+            build.clock = None;
+        }
         if let Err(reason) = self.cancel(context) {
             tracing::debug!(reason, "the build of the closed solution was being cancelled already");
         }
@@ -293,6 +391,7 @@ impl BuildService {
             build.run = None;
             build.limit = None;
         }
+        self.show_status(false, context);
         context.notify();
     }
 
@@ -339,9 +438,12 @@ struct Writers {
     unpublished: Receiver<()>,
 }
 
-/// Adds building to `app`: the commands that build the solution open in `solution` and cancel that, the states that say how it goes, the output and the source
-/// of entries named "Build", and the setting for how many projects are built at the same time. The changed ones of `documents` are saved before each build.
-/// Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
+/// Adds building to `app`: the commands that build the solution open in `solution` and cancel that, the rows of the Build menu, the states that say how it
+/// goes, what the status bar shows of it, the output and the source of entries named "Build", and the settings. The changed ones of `documents` are saved
+/// before each build. Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
+///
+/// A build brings the tool windows `output` and `error-list` of `docking` forward, and its text in the status bar runs `view.output` or `view.error-list`.
+/// Other features bring those; without them everything else works.
 ///
 /// # Errors
 ///
@@ -350,15 +452,21 @@ pub fn register_build(
     app: &mut App,
     solution: &Entity<SolutionService>,
     documents: &Entity<DocumentWell>,
+    docking: &Entity<DockingService>,
     options: BuildOptions,
 ) -> Result<(), RegistrationError> {
     SettingsRegistry::register(app, &MAXIMUM_PARALLEL_PROJECTS).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    for setting in [&SHOW_OUTPUT_WINDOW_ON_START, &SHOW_ERROR_LIST_ON_FAILURE] {
+        SettingsRegistry::register(app, setting).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    }
     let output = OutputService::register(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateOutput { name })?;
     let source = ErrorListService::source(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateErrorListSource { name })?;
     let (reporter, unpublished) = BuildReporter::new(output.clone(), source);
     let writers = Writers { output, reporter, unpublished };
-    let service = app.new(|context| BuildService::new(solution, documents, options, writers, context));
+    let service = app.new(|context| BuildService::new(solution, documents, docking, options, writers, context));
     BuildService::register_commands(&service, app)?;
+    register_build_menu(app, &BuildService::build_enablement(&service))?;
+    BuildService::register_status_bar(&service, app)?;
     BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })
 }
 

@@ -160,6 +160,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   a build's can; otherwise its programs are asked to end.
 - **Command label**: what a command is called right now (`CommandLabel`); menus and tooltips ask for it when they are
   drawn, because some commands are named after what they apply to, such as "Save Customer.cs".
+- **Bringing forward** a tool window: showing it where it last was because something has news in it, without taking the user
+  there (`DockingService::bring_forward`), unlike **showing** it, which the user asks for and which moves the focus to it.
 - **Tool window in use**: the tool window the user works in, the one that last took the keyboard focus, or none while
   they work in a document (`ToolWindowInUse`).
 - **Text field in use**: the text field the user works in, or none while they work elsewhere (`TextFieldInUse`). Opening a
@@ -200,6 +202,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Abandoned build**: the build of a solution that was closed. It is cancelled, shows nothing any more, and does not keep
   the next one from starting.
 - **Turn**: while a build has it, what it says goes to the output and the Error List (`BuildReporter`).
+- **Build text**: what the status bar says of the running or last build. While one runs it comes back within a second after a
+  message of another feature; after the end the next message replaces it.
 - **Cancel limit**: how long a cancelled build gets to end by itself before it is ended by force.
 
 ## Solution Explorer

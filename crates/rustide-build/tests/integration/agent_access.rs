@@ -2,15 +2,26 @@
 //! happens is tested where the dispatcher is.
 
 use rustide_commands::{AgentAccess, CommandId, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, RUN_PROGRAMS};
+use rustide_user_interface::{CommandDispatcher, PUSH, RUN_PROGRAMS};
 
 use crate::build_shell::{BUILD_SOLUTION, BuildShell, CANCEL};
 
 #[test]
 fn register_build_when_called_should_say_what_each_command_needs_from_an_agent() {
     // Arrange
+    let runs_programs = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
     let cases = [
-        (BUILD_SOLUTION, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)])),
+        (BUILD_SOLUTION, runs_programs),
+        ("build.rebuild-solution", runs_programs),
+        ("build.clean-solution", runs_programs),
+        ("build.run-code-analysis", runs_programs),
+        ("build.build-project", runs_programs),
+        ("build.rebuild-project", runs_programs),
+        ("build.clean-project", runs_programs),
+        ("build.pack", runs_programs),
+        ("build.publish", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)])),
+        ("build.batch-build", AgentAccess::Harmless),
+        ("build.configuration-manager", AgentAccess::Harmless),
         (CANCEL, AgentAccess::Harmless),
         ("output.select-source", AgentAccess::Harmless),
         ("output.go-to-message", AgentAccess::Harmless),
