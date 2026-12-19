@@ -126,7 +126,7 @@ fn describe_need(need: &PermissionNeed, is_on: &dyn Fn(&AgentPermission) -> bool
 fn describe_command(command: &Command, is_on: &dyn Fn(&AgentPermission) -> bool) -> CommandDescription {
     CommandDescription {
         id: command.id.as_str().to_owned(),
-        label: command.label.to_owned(),
+        label: command.full_label().to_owned(),
         shortcut: command.shortcut.map(str::to_owned),
         is_implemented: command.availability == CommandAvailability::Available,
         parameters: command

@@ -8,7 +8,7 @@ use std::{
 
 use gpui::{App, TestAppContext};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, StartingCommandHandler, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, MaybeStartingCommandHandler, StartingCommandHandler, StatusMessage};
 
 /// The command most of these tests run.
 const FETCH: CommandId = CommandId::new("test.fetch");
@@ -233,4 +233,31 @@ fn run_when_a_disabled_command_has_a_run_check_without_a_reason_should_say_that_
     assert_eq!(outcome, CommandOutcome::Failed { message: "Fetch is disabled right now.".to_owned() });
     assert_eq!(*started.borrow(), Vec::<Option<String>>::new());
     assert_eq!(status(&context), UNTOUCHED);
+}
+
+/// Covers FILEOP-210 and FILEOP-213: the outcome of a command that starts an operation only with some arguments says which of the two it was.
+#[test]
+fn register_maybe_starting_when_run_should_say_whether_an_operation_started() {
+    // Arrange
+    let context = TestAppContext::single();
+    let handler: MaybeStartingCommandHandler = Rc::new(|arguments, _| match arguments.get("remote") {
+        Some("gone") => Err("there is no remote gone".to_owned()),
+        Some(_) => Ok(Some(FIRST_OPERATION)),
+        None => Ok(None),
+    });
+    context.update(|app| CommandDispatcher::register_maybe_starting(app, fetch(), Rc::clone(&handler))).expect("the id is new");
+    let cases = [
+        (&[("remote", "origin")][..], CommandOutcome::Started { operation: FIRST_OPERATION }),
+        (&[], CommandOutcome::Completed),
+        (&[("remote", "gone")], CommandOutcome::Failed { message: "there is no remote gone".to_owned() }),
+    ];
+
+    for (arguments, expected) in cases {
+        // Act
+        let outcome = run(&context, FETCH, arguments);
+
+        // Assert
+        assert_eq!(outcome, expected, "case: {arguments:?}");
+    }
+    assert!(context.update(|app| CommandDispatcher::register_maybe_starting(app, fetch(), handler)).is_err(), "the id is taken");
 }

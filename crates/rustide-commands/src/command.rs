@@ -9,6 +9,9 @@ pub struct Command {
     pub id: CommandId,
     /// The label menus show, such as `Project/Solution...`.
     pub label: &'static str,
+    /// The label wherever the command does not stand in a submenu that says the rest, for a command whose own label is shorter: `Add Project Reference...` for
+    /// `Project Reference...` in the submenu Add. `None` for a command that has one label.
+    pub long_label: Option<&'static str>,
     /// The keyboard shortcut menus show next to the label, such as `Ctrl+Shift+O`. It is also the key binding that
     /// runs the command (see [`crate::shortcut_keystrokes`]).
     pub shortcut: Option<&'static str>,
@@ -33,6 +36,7 @@ impl Command {
         Self {
             id,
             label,
+            long_label: None,
             shortcut: None,
             more_shortcuts: &[],
             shortcut_context: None,
@@ -40,6 +44,21 @@ impl Command {
             icon: None,
             availability: CommandAvailability::Available,
             agent_access: AgentAccess::Harmless,
+        }
+    }
+
+    /// Returns the command with the label `long_label` wherever it does not stand in a submenu.
+    #[must_use]
+    pub const fn with_long_label(mut self, long_label: &'static str) -> Self {
+        self.long_label = Some(long_label);
+        self
+    }
+
+    /// Returns what the command is called on its own: its long label when it has one.
+    pub const fn full_label(&self) -> &'static str {
+        match self.long_label {
+            Some(long_label) => long_label,
+            None => self.label,
         }
     }
 

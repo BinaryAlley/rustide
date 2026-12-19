@@ -1,0 +1,124 @@
+//! The [`NewItemPlace`] type.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use rustide_language::NewFilePlace;
+use rustide_user_interface::FileAccess;
+use rustide_workspace::{LoadedProject, NewItem, NodeId, NodeKey, NodeKind, ProjectChange, ProjectModel as _, ProjectState, SolutionSession, SolutionTree};
+
+/// The project or the folder of a project that new files and folders go to (FILEOP-007, FILEOP-020).
+#[derive(Debug, Clone)]
+pub(crate) struct NewItemPlace {
+    /// The project, whose kind decides what can be added (FILEOP-010).
+    project: Arc<LoadedProject>,
+    /// The key of the place's node in the tree.
+    node: NodeKey,
+    /// The place on the disk.
+    folder: PathBuf,
+    /// The name of the project, as the tree shows it.
+    project_name: String,
+    /// The names of the folders from the project's own one to the place, as the tree shows them.
+    folder_names: Vec<String>,
+}
+
+impl NewItemPlace {
+    /// Returns the place that the node `node_id` of `tree` stands for, which for a file is the folder it is in.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing can be added there: the node is no part of a project, or the project is not loaded.
+    pub(crate) fn of_node(tree: &SolutionTree, session: &SolutionSession, node_id: NodeId) -> Result<Self, String> {
+        let chosen = tree.node(node_id).ok_or_else(|| "The node is not there any more.".to_owned())?;
+        let refusal = || format!("New files and folders cannot be added to {}.", chosen.text());
+        // A file can be shown under another one.
+        let mut place = chosen;
+        while matches!(place.kind(), NodeKind::File(_)) {
+            place = place.parent().and_then(|parent| tree.node(parent)).ok_or_else(refusal)?;
+        }
+        let mut folder_names = Vec::new();
+        let mut project_node = place;
+        while matches!(project_node.kind(), NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder) {
+            folder_names.push(project_node.text().to_owned());
+            project_node = project_node.parent().and_then(|parent| tree.node(parent)).ok_or_else(refusal)?;
+        }
+        folder_names.reverse();
+        let is_project = matches!(project_node.kind(), NodeKind::Project(_) | NodeKind::FailedProject);
+        let project_path = project_node.path().filter(|_| is_project).ok_or_else(refusal)?;
+        let project = match session.project_state(project_path) {
+            Some(ProjectState::Loaded(project)) => Arc::clone(project),
+            Some(ProjectState::Failed { .. }) => return Err(format!("Nothing can be added to {}, because it could not be loaded.", project_node.text())),
+            Some(ProjectState::Loading) | None => return Err(format!("{} is still loading.", project_node.text())),
+        };
+        let folder = if folder_names.is_empty() { project_path.parent() } else { place.path().map(PathBuf::as_path) };
+        Ok(Self {
+            project,
+            node: place.key().clone(),
+            folder: folder.ok_or_else(refusal)?.to_path_buf(),
+            project_name: project_node.text().to_owned(),
+            folder_names,
+        })
+    }
+
+    /// Returns the key of the place's node in the tree.
+    pub(crate) const fn node(&self) -> &NodeKey {
+        &self.node
+    }
+
+    /// Returns the place on the disk.
+    pub(crate) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Returns the place as text: the project's name and the folders, with `/` after each, such as `Sample.Library/Models/` (FILEOP-021).
+    pub(crate) fn text(&self) -> String {
+        [&self.project_name].into_iter().chain(&self.folder_names).fold(String::new(), |text, name| text + name + "/")
+    }
+
+    /// Returns the name with the number `number` that the project gives a new file at first (FILEOP-022).
+    pub(crate) fn first_file_name(&self, number: usize) -> String {
+        self.project.first_file_name(number)
+    }
+
+    /// Returns why `items` cannot be added here, if they cannot: the project leaves one of them out, or its file would have to change, which Rustide does not
+    /// do yet.
+    pub(crate) fn check(&self, items: &[NewItem]) -> Result<(), String> {
+        let (files, folders): (Vec<&NewItem>, Vec<&NewItem>) = items.iter().partition(|item| item.file_name().is_some());
+        let paths = |named: &[&NewItem]| named.iter().map(|item| item.path_in(&self.folder)).collect::<Vec<PathBuf>>();
+        self.check_paths(&paths(&files), &paths(&folders))
+    }
+
+    /// Returns why not even a file with its first name can be added here, if that is so (FILEOP-010).
+    pub(crate) fn check_first_file(&self) -> Result<(), String> {
+        self.check_paths(&[self.folder.join(self.first_file_name(1))], &[])
+    }
+
+    /// Returns why `access` does not let `items` be made here, if it does not, as far as their names tell. Where links lead, only the disk knows.
+    pub(crate) fn check_access(&self, items: &[NewItem], access: &FileAccess) -> Result<(), String> {
+        items.iter().try_for_each(|item| access.check(&item.path_in(&self.folder), None))
+    }
+
+    /// Returns why `files` and the empty `folders` cannot be added to the project, if they cannot.
+    fn check_paths(&self, files: &[PathBuf], folders: &[PathBuf]) -> Result<(), String> {
+        match self.project.change_for_adding(files, folders) {
+            ProjectChange::Nothing => Ok(()),
+            ProjectChange::Files { paths } => {
+                let names: Vec<_> = paths.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy()).collect();
+                Err(format!("This would change {}, which Rustide cannot do yet.", names.join(", ")))
+            }
+            ProjectChange::Impossible { reason } => Err(reason),
+        }
+    }
+
+    /// Returns what the language of the file `file_name`, which `item` makes here, needs to know of it (FILEOP-026).
+    pub(crate) fn new_file_place(&self, item: &NewItem, file_name: &str) -> NewFilePlace {
+        NewFilePlace {
+            file_name: file_name.to_owned(),
+            folders: self.folder_names.iter().chain(item.folders()).cloned().collect(),
+            root_namespace: self.project.root_namespace.clone(),
+            language_version: self.project.language_version.clone(),
+        }
+    }
+}

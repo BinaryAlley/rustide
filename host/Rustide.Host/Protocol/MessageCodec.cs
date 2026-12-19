@@ -72,6 +72,7 @@ internal static class MessageCodec
                 "documentOpenedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentOpenedNotification),
                 "documentChangedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentChangedNotification),
                 "documentClosedNotification" => body.Deserialize(ProtocolJsonContext.Default.DocumentClosedNotification),
+                "sourceFilesAddedNotification" => body.Deserialize(ProtocolJsonContext.Default.SourceFilesAddedNotification),
                 "classifyRequest" => body.Deserialize(ProtocolJsonContext.Default.ClassifyRequest),
                 "completionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionRequest),
                 "completionDescriptionRequest" => body.Deserialize(ProtocolJsonContext.Default.CompletionDescriptionRequest),
@@ -84,6 +85,10 @@ internal static class MessageCodec
             if (message is EvaluateProjectsRequest { ProjectPaths: var projectPaths } && projectPaths.Any(projectPath => projectPath is null))
             {
                 throw new InvalidMessageException("the field `projectPaths` holds a null");
+            }
+            if (message is SourceFilesAddedNotification { Paths: var addedPaths } && addedPaths.Any(addedPath => addedPath is null))
+            {
+                throw new InvalidMessageException("the field `paths` holds a null");
             }
             if (message is DocumentChangedNotification { Changes: var changes } && changes.Any(change => change is null))
             {

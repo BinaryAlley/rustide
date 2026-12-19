@@ -477,14 +477,17 @@ impl ManyProjects {
             is_sdk_style: true,
             properties_folder: None,
             target_frameworks: vec!["net10.0".to_owned()],
+            root_namespace: None,
+            language_version: None,
             items: vec![ProjectItem { item_type: "Compile".to_owned(), path, link: None, dependent_upon: None }],
+            item_patterns: Vec::new(),
             package_references: Vec::new(),
             project_references: Vec::new(),
             framework_references: Vec::new(),
             analyzers: Vec::new(),
         };
         let project_path = self.project_folder(index).join(format!("Project{index:02}.csproj"));
-        self.send(SolutionLoadEvent::ProjectEvaluated { project_path, outcome: ProjectEvaluationOutcome::Evaluated { project } });
+        self.send(SolutionLoadEvent::ProjectEvaluated { project_path, outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(project) } });
     }
 
     /// Sends `event` to the load.

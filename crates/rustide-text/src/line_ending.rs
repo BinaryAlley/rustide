@@ -12,6 +12,11 @@ pub enum LineEnding {
 }
 
 impl LineEnding {
+    /// Returns the line ending that the operating system's own programs write, for new files.
+    pub const fn of_system() -> Self {
+        if cfg!(windows) { Self::CarriageReturnLineFeed } else { Self::LineFeed }
+    }
+
     /// Returns the characters of this line ending.
     pub const fn as_str(self) -> &'static str {
         match self {

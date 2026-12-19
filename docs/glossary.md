@@ -162,7 +162,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   the whole solution is shown.
 - **Starting command**: a command that starts an operation, such as a build, which goes on after the command has returned
   (`CommandDispatcher::register_starting`). Its outcome has the operation's number, under which the feature's state says how
-  it went.
+  it went. One that starts an operation only for some of its runs, and otherwise opens a dialog for example, is
+  registered with `CommandDispatcher::register_maybe_starting`.
 - **Setting**: something the user chooses and Rustide keeps from one run to the next (`Setting`), registered by the
   feature it belongs to (`SettingsRegistry`). Only chosen values are in the settings file (`SettingsFile`).
 - **Configuration folder**: the folder of the user's account that holds the settings file (`configuration_folder`).
@@ -236,6 +237,16 @@ this list (see `docs/technical/templates/RustConventions.md`).
   through (`SearchHistory`). Each is a place (`SearchPlace`); it is separate from the navigation history.
 - **Expansion**: which nodes of a tree are expanded (`Expansion`); the full tree and the results of a search each have
   their own.
+- **New item**: a file or folder to be made, as the user named it (`NewItem`): the folders before its name and the name
+  of the file, if it has one. Its **place** is the project or the folder of one that it is added to (`NewItemPlace`).
+- **File operation**: something the Solution Explorer does to files on the disk, such as adding a list of new items
+  (`FileOperations`). It runs in the background, one at a time, and can be stopped between two items.
+- **Project model**: what the kind of a project decides about operations on its files (`ProjectModel`): whether an item
+  can be added, and which files would have to be written for that (`ProjectChange`).
+- **Item pattern**: an entry of a project file that names files by a pattern, such as `**/*.cs` (`ItemPattern`). A
+  project whose patterns take a new file contains it without a change to the project file.
+- **New file contents**: what a language puts in a new file (`LanguageSupport::new_file_contents`), from the file's name
+  and its place in the project (`NewFilePlace`).
 
 ## Find in Files
 

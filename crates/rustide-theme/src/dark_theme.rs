@@ -143,6 +143,11 @@ const fn dark_colors() -> ThemeColors {
         dialog_button_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                  // EDITOR-121
         dialog_default_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),          // EDITOR-121
         dialog_default_button_border: ThemeColor::rgb(0x99, 0x99, 0x99),        // EDITOR-121
+        dialog_disabled_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),         // THEMEDARK-185
+        dialog_disabled_button_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),       // THEMEDARK-185
+        dialog_disabled_button_text: ThemeColor::rgb(0x5C, 0x5C, 0x5C),         // THEMEDARK-185
+        dialog_text_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                // THEMEDARK-185
+        dialog_text_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),              // THEMEDARK-185
         focus_outline: ThemeColor::rgb(0x99, 0x99, 0x99),                       // THEMEDARK-245
         not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),                // THEMEDARK-108
         not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C),    // THEMEDARK-109
@@ -293,6 +298,11 @@ const fn dark_metrics() -> ThemeMetrics {
         dialog_button_height: LogicalPixels::new(24.0),
         dialog_button_gap: LogicalPixels::new(10.0),
         dialog_button_bottom: LogicalPixels::new(20.0),
+        dialog_text_box_height: LogicalPixels::new(24.0),
+        dialog_text_box_text_inset: LogicalPixels::new(5.0),
+        new_item_dialog_width: LogicalPixels::new(460.0),
+        new_item_name_minimum_width: LogicalPixels::new(240.0),
+        new_item_folder_gap: LogicalPixels::new(4.0),
         undo_list_width: LogicalPixels::new(240.0),
         undo_list_text_left: LogicalPixels::new(8.0),
         undo_list_count_line_height: LogicalPixels::new(24.0),

@@ -18,6 +18,8 @@ rustide-syntax.workspace = true
 rustide-text.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
+serde.workspace = true
+tracing.workspace = true
 tree-sitter-c-sharp.workspace = true
 
 [dev-dependencies]
@@ -26,6 +28,7 @@ rustide-host-protocol.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace = { workspace = true, features = ["fixtures"] }
+serde_json.workspace = true
 tempfile.workspace = true
 
 [[test]]

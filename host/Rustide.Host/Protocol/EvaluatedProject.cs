@@ -6,7 +6,10 @@ namespace Rustide.Host.Protocol;
 /// <param name="IsSdkStyle">Whether the project is an SDK-style project.</param>
 /// <param name="PropertiesFolder">The folder, relative to the project folder, that holds the project's properties files, if any.</param>
 /// <param name="TargetFrameworks">The target frameworks, such as <c>net10.0</c>.</param>
+/// <param name="RootNamespace">The namespace that the code of a new file begins with, if the project has one.</param>
+/// <param name="LanguageVersion">The version of the project's language, as the project or its SDK names it, such as <c>14.0</c> or <c>latest</c>; the lowest one when its target frameworks have several.</param>
 /// <param name="Items">The files and folders the project shows.</param>
+/// <param name="ItemPatterns">The patterns by which the project includes files it does not name, in the order it evaluates them.</param>
 /// <param name="PackageReferences">The packages the project references.</param>
 /// <param name="ProjectReferences">The absolute paths of the projects the project references.</param>
 /// <param name="FrameworkReferences">The shared frameworks the project references, such as <c>Microsoft.AspNetCore.App</c>.</param>
@@ -17,7 +20,10 @@ internal sealed record EvaluatedProject(
     bool IsSdkStyle,
     string? PropertiesFolder,
     IReadOnlyList<string> TargetFrameworks,
+    string? RootNamespace,
+    string? LanguageVersion,
     IReadOnlyList<ProjectItem> Items,
+    IReadOnlyList<ItemPattern> ItemPatterns,
     IReadOnlyList<PackageReference> PackageReferences,
     IReadOnlyList<string> ProjectReferences,
     IReadOnlyList<string> FrameworkReferences,

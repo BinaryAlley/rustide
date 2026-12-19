@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Build.Definition;
 using Microsoft.Build.Evaluation;
@@ -62,7 +63,8 @@ internal static class ProjectEvaluator
                 options.GlobalProperties = new Dictionary<string, string> { ["TargetFramework"] = targetFrameworks[0] };
                 project = Project.FromFile(projectPath, options);
             }
-            return new ProjectEvaluationOutcome.Evaluated(Read(project, targetFrameworks));
+            string? languageVersion = ReadLowestLanguageVersion(project, targetFrameworks.Skip(1), options);
+            return new ProjectEvaluationOutcome.Evaluated(Read(project, targetFrameworks, languageVersion));
         }
         catch (Exception exception)
         {
@@ -80,15 +82,51 @@ internal static class ProjectEvaluator
         return targetFrameworks.Length == 0 && ValueOrNull(project.GetPropertyValue("TargetFramework")) is { } targetFramework ? [targetFramework] : targetFrameworks;
     }
 
-    private static EvaluatedProject Read(Project project, IReadOnlyList<string> targetFrameworks)
+    // A new file has to compile for every target framework, so the lowest version counts. The project is evaluated for the
+    // others without the files it includes by default: only the version is of interest, and looking for files takes longest.
+    private static string? ReadLowestLanguageVersion(Project project, IEnumerable<string> otherTargetFrameworks, ProjectOptions options)
     {
+        string? lowest = ValueOrNull(project.GetPropertyValue("LangVersion"));
+        foreach (string targetFramework in otherTargetFrameworks)
+        {
+            options.GlobalProperties = new Dictionary<string, string> { ["TargetFramework"] = targetFramework, ["EnableDefaultItems"] = "false" };
+            string? version = ValueOrNull(Project.FromFile(project.FullPath, options).GetPropertyValue("LangVersion"));
+            if (version is not null && (lowest is null || LanguageVersionRank(version) < LanguageVersionRank(lowest)))
+            {
+                lowest = version;
+            }
+        }
+        return lowest;
+    }
+
+    // Names such as `latest` and `preview` stand for a version newer than any that a number names here.
+    private static decimal LanguageVersionRank(string version) => version.ToUpperInvariant() switch
+    {
+        "ISO-1" => 1,
+        "ISO-2" => 2,
+        _ => decimal.TryParse(version, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal number) ? number : decimal.MaxValue,
+    };
+
+    private static EvaluatedProject Read(Project project, IReadOnlyList<string> targetFrameworks, string? languageVersion)
+    {
+        bool isSdkStyle = IsTrue(project.GetPropertyValue("UsingMicrosoftNETSdk"));
+        // MSBuild lists the globs from the last to the first.
+        List<GlobResult> globs = [.. project.GetAllGlobs().AsEnumerable().Reverse().Where(glob => ShownItemTypes.ContainsKey(glob.ItemElement.ItemType))];
+        List<ProjectItem> items = ReadShownItems(project);
+        if (isSdkStyle)
+        {
+            items.AddRange(EmptyFolders.Find(project.DirectoryPath, globs).Select(folder => new ProjectItem("Folder", folder, null, null)));
+        }
         return new EvaluatedProject(
             IsWebProject: IsTrue(project.GetPropertyValue("UsingMicrosoftNETSdkWeb")),
             IsTestProject: IsTrue(project.GetPropertyValue("IsTestProject")),
-            IsSdkStyle: IsTrue(project.GetPropertyValue("UsingMicrosoftNETSdk")),
+            IsSdkStyle: isSdkStyle,
             PropertiesFolder: ValueOrNull(project.GetPropertyValue("AppDesignerFolder")),
             TargetFrameworks: targetFrameworks,
-            Items: ReadShownItems(project),
+            RootNamespace: ValueOrNull(project.GetPropertyValue("RootNamespace")),
+            LanguageVersion: languageVersion,
+            Items: items,
+            ItemPatterns: [.. globs.Select(glob => new ItemPattern(ShownItemTypes[glob.ItemElement.ItemType], [.. glob.IncludeGlobs], [.. glob.Excludes, .. glob.Removes]))],
             PackageReferences: [.. project.GetItems("PackageReference")
                 .Where(item => !IsTrue(item.GetMetadataValue("IsImplicitlyDefined")))
                 .Select(item => new PackageReference(

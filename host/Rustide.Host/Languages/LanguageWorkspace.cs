@@ -29,6 +29,8 @@ internal sealed class LanguageWorkspace : IDisposable
     private MSBuildWorkspace? _solutionWorkspace;
     private Solution? _solution;
     private Solution _looseSolution;
+    private int _loadingSolutionCount;
+    private readonly List<(string ProjectPath, string Path)> _addedWhileLoading = [];
 
     /// <summary>Creates a workspace with no solution and no open document.</summary>
     public LanguageWorkspace()
@@ -56,6 +58,10 @@ internal sealed class LanguageWorkspace : IDisposable
             return new EvaluationCompletion.Failed(failure);
         }
         MSBuildWorkspace workspace = MSBuildWorkspace.Create();
+        lock (_lock)
+        {
+            _loadingSolutionCount++;
+        }
         try
         {
             Solution solution = await workspace.OpenSolutionAsync(solutionPath, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -64,6 +70,10 @@ internal sealed class LanguageWorkspace : IDisposable
                 CloseSolutionLocked();
                 _solutionWorkspace = workspace;
                 _solution = solution;
+                foreach ((string projectPath, string path) in _addedWhileLoading)
+                {
+                    AddSourceFileLocked(projectPath, path);
+                }
                 foreach ((string path, MirroredDocument document) in _documents.ToArray())
                 {
                     MirroredDocument placed = Place(path, document.Version, document.Text, document);
@@ -82,6 +92,46 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             workspace.Dispose();
             return new EvaluationCompletion.Failed(exception.Message);
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                _loadingSolutionCount--;
+                if (_loadingSolutionCount == 0)
+                {
+                    _addedWhileLoading.Clear();
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds files that are new on disk to the project at <paramref name="projectPath"/>, for each of its target frameworks, so
+    /// that their code is known before the project is read again (FILEOP-192). An open document among them keeps the text
+    /// the frontend gave it. Files the project has already, files that are not there and projects the solution does not
+    /// have are passed over. While a solution loads, the files are kept and added to it as well.
+    /// </summary>
+    /// <param name="projectPath">The absolute path of the project file.</param>
+    /// <param name="paths">The absolute paths of the new files.</param>
+    public void AddSourceFiles(string projectPath, IReadOnlyList<string> paths)
+    {
+        string[] existing = [.. paths.Where(File.Exists)];
+        lock (_lock)
+        {
+            foreach (string path in existing)
+            {
+                if (_loadingSolutionCount > 0)
+                {
+                    _addedWhileLoading.Add((projectPath, path));
+                }
+                if (AddSourceFileLocked(projectPath, path) && _documents.TryGetValue(path, out MirroredDocument? document))
+                {
+                    MirroredDocument placed = Place(path, document.Version, document.Text, document);
+                    _documents[path] = placed;
+                    StartWarmUpLocked(path, placed);
+                }
+            }
         }
     }
 
@@ -440,6 +490,25 @@ internal sealed class LanguageWorkspace : IDisposable
             parseOptions: new CSharpParseOptions(LanguageVersion.Preview));
         _looseSolution = _looseSolution.AddProject(project).AddDocument(documentId, Path.GetFileName(path), text, filePath: path);
         return new MirroredDocument(version, text, documentId, IsLoose: true);
+    }
+
+    /// <summary>Adds the file at <paramref name="path"/> to the project at <paramref name="projectPath"/>, where it is missing.</summary>
+    /// <returns>Whether the solution changed.</returns>
+    private bool AddSourceFileLocked(string projectPath, string path)
+    {
+        if (_solution is null)
+        {
+            return false;
+        }
+        HashSet<ProjectId> holders = [.. _solution.GetDocumentIdsWithFilePath(path).Select(documentId => documentId.ProjectId)];
+        // A project with several target frameworks is one project for each of them here.
+        Project[] targets = [.. _solution.Projects.Where(project => ProjectPath.Comparer.Equals(project.FilePath, projectPath) && !holders.Contains(project.Id))];
+        foreach (Project target in targets)
+        {
+            DocumentId documentId = DocumentId.CreateNewId(target.Id, path);
+            _solution = _solution.AddDocument(DocumentInfo.Create(documentId, Path.GetFileName(path), loader: new FileTextLoader(path, defaultEncoding: null), filePath: path));
+        }
+        return targets.Length > 0;
     }
 
     private void RemoveLocked(string path, MirroredDocument document)

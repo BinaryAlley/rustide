@@ -392,6 +392,7 @@ fn offer_locals_in_csharp(context: &TestAppContext, names: &[&str]) {
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });

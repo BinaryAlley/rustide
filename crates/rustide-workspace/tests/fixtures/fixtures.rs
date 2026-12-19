@@ -4,14 +4,18 @@ mod error_list_entry;
 mod fake_host_program;
 mod fake_language_host;
 mod fake_solution_load;
+mod sample_solution_folder;
 mod sample_solution_load;
 mod solution_file;
 mod solution_on_disk;
 
 pub use error_list_entry::{ErrorListEntryFixture, ErrorListEntryOverrides};
 pub use fake_host_program::FakeHostProgram;
+#[cfg(test)]
+pub(crate) use fake_host_program::project_of;
 pub use fake_language_host::{FakeHostProcess, FakeLanguageHost};
 pub use fake_solution_load::FakeSolutionLoad;
+pub use sample_solution_folder::SampleSolutionFolder;
 pub use sample_solution_load::SampleSolutionLoad;
 pub use solution_file::{SolutionFileFixture, SolutionFileOverrides};
 pub use solution_on_disk::SolutionOnDisk;

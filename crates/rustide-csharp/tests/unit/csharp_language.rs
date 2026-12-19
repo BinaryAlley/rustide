@@ -4,14 +4,18 @@ use std::{fs, time::Duration};
 
 use gpui::{Entity, TestAppContext};
 use rustide_editor::Selection;
-use rustide_editor_view::EditorView;
+use rustide_editor_view::{EditorView, new_file_contents_for};
 use rustide_host_protocol::MessageToHost;
+use rustide_language::NewFilePlace;
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, LanguageHost, StatusMessage};
+use rustide_user_interface::{ActiveTheme, LanguageHost, SettingsRegistry, StatusMessage};
 use rustide_workspace::fixtures::FakeLanguageHost;
 
-use crate::register_csharp;
+use crate::{
+    namespace_declarations::{NAMESPACE_DECLARATIONS, NamespaceDeclarations},
+    register_csharp,
+};
 
 /// How long the test lets the editor load and classify an opened file.
 const CLASSIFICATION_WAIT: Duration = Duration::from_millis(500);
@@ -192,4 +196,54 @@ fn register_csharp_when_called_should_put_an_opening_brace_after_a_statement_on_
     model.insert_newline().expect("the edit applies");
     assert_eq!(model.snapshot().to_text(), "class Shelf\n{\n    void Fill()\n    {\n        if (true)\n        {\n\n        }\n    }\n}\n");
     assert_eq!(model.selections().primary_virtual_space().head, 12);
+}
+
+/// Returns what a new file `file_name` in a project `Sample` of the C# version `language_version` gets in `context`.
+fn new_file_text(context: &TestAppContext, file_name: &str, language_version: Option<&str>) -> String {
+    let place = NewFilePlace {
+        file_name: file_name.to_owned(),
+        folders: Vec::new(),
+        root_namespace: Some("Sample".to_owned()),
+        language_version: language_version.map(str::to_owned),
+    };
+    context.read(|app| new_file_contents_for(app, &place))
+}
+
+/// Covers FILEOP-027 and FILEOP-029: a new file gets what its language writes into it; a script has no namespace, and other files are another language's.
+#[test]
+fn register_csharp_when_called_should_give_new_csharp_files_their_contents() {
+    // Arrange
+    let context = TestAppContext::single();
+
+    // Act
+    let registered = context.update(register_csharp);
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    assert_eq!(new_file_text(&context, "Shelf.cs", None), "namespace Sample;\n\ninternal class Shelf\n{\n}\n");
+    assert_eq!(new_file_text(&context, "Shelf.CS", Some("7.3")), "namespace Sample\n{\n    internal class Shelf\n    {\n    }\n}\n");
+    assert_eq!(["Script.csx", "notes.txt", "README", "Shelf.cs.bak"].map(|name| new_file_text(&context, name, None)), [""; 4]);
+}
+
+/// Covers OPTCSHARP-005 and FILEOP-029: the setting "Namespace declarations" is file-scoped until the user chooses, and the next new file follows each choice.
+#[test]
+fn register_csharp_when_the_namespace_setting_changes_should_write_the_next_new_file_that_way() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(register_csharp).expect("the C# grammar is valid");
+    let file_scoped = "namespace Sample;\n\ninternal class Shelf\n{\n}\n";
+    let block_scoped = "namespace Sample\n{\n    internal class Shelf\n    {\n    }\n}\n";
+    let before = new_file_text(&context, "Shelf.cs", Some("14.0"));
+
+    // Act
+    let texts = [NamespaceDeclarations::BlockScoped, NamespaceDeclarations::FileScoped].map(|chosen| {
+        context.update(|app| SettingsRegistry::set(app, &NAMESPACE_DECLARATIONS, chosen));
+        new_file_text(&context, "Shelf.cs", Some("14.0"))
+    });
+
+    // Assert
+    assert_eq!(before, file_scoped);
+    assert_eq!(texts, [block_scoped, file_scoped]);
+    let names: Vec<&str> = context.read(SettingsRegistry::settings).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["csharp.namespace-declarations"]);
 }

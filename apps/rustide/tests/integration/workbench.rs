@@ -18,7 +18,9 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request, listen_for_automation, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_csharp::register_csharp;
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
+use rustide_host_protocol::MessageToHost;
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
@@ -26,7 +28,7 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SolutionFileFixture, SolutionFileOverrides},
+    fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SampleSolutionFolder, SolutionFileFixture, SolutionFileOverrides},
 };
 
 /// Returns launch options whose language host cannot start, so loading a solution needs no .NET.
@@ -110,6 +112,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "shell.status-bar",
             "shell.toolbar",
             "shell.undo-steps",
+            "solution-explorer.file-operations",
+            "solution-explorer.new-item",
             "solution-explorer.tree",
             "workspace.solution"
         ]
@@ -1188,4 +1192,49 @@ fn open_main_window_when_the_window_becomes_active_again_should_read_the_reposit
     // Assert
     assert!(is_read);
     assert_eq!((was_read_before, was_read_when_left, pass()), (false, false, true));
+}
+
+/// Covers FILEOP-192 with the real editor and the real C# support: the language services hear of the new file before they get its text, so the document is in
+/// its project from the start, colored and completed like any other.
+#[test]
+fn add_new_item_when_a_language_host_runs_should_tell_it_of_the_file_before_its_text() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let fake_host = FakeLanguageHost::default();
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
+    context
+        .update(|app| {
+            LanguageHost::set(app, fake_host.client());
+            register_csharp(app)
+        })
+        .expect("C# takes the fake host from here on");
+    let load = files.load();
+    workbench.solution.update(&mut context, |service, service_context| service.open_load(load, service_context));
+    files.finish_everything();
+    context.run_until_parked();
+    let _workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"));
+    let request = AutomationRequest::RunCommand {
+        command: "solution-explorer.add-new-item".to_owned(),
+        arguments: [
+            ("node".to_owned(), format!("project|{}/Models", files.project_path("Sample.Library").to_string_lossy())),
+            ("name".to_owned(), "Order.cs".to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+    };
+
+    // Act
+    let response = context.update(|app| answer_request(request, app));
+    context.run_until_parked();
+
+    // Assert
+    let path = files.path("Sample.Library/Models/Order.cs").to_string_lossy().into_owned();
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let opened = host.receive_until(|message| matches!(message, MessageToHost::DocumentOpenedNotification(opened) if opened.path == path));
+    assert!(opened.is_some(), "{response:?}, received: {:?}", host.received());
+    let is_told = host.received().iter().any(|message| matches!(message, MessageToHost::SourceFilesAddedNotification(added) if added.paths == [path.clone()]));
+    assert!(is_told, "received: {:?}", host.received());
 }

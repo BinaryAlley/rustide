@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -76,11 +76,30 @@ impl SolutionSession {
             return false;
         };
         *state = match outcome {
-            ProjectEvaluationOutcome::Evaluated { project } => ProjectState::Loaded(Arc::new(LoadedProject::new(project_path.to_path_buf(), project))),
+            ProjectEvaluationOutcome::Evaluated { project } => ProjectState::Loaded(Arc::new(LoadedProject::new(project_path.to_path_buf(), *project))),
             ProjectEvaluationOutcome::Failed { message } => ProjectState::Failed { message },
         };
         self.version = self.version.saturating_add(1);
         true
+    }
+
+    /// Records that `files` and the empty `folders`, all given as absolute paths, were just made on the disk, in every loaded project whose patterns take them,
+    /// so that the next tree shows them before the project has been evaluated again (FILEOP-012). Returns the paths of the projects that changed. What no
+    /// project takes or a project has already changes nothing.
+    pub fn add_items(&mut self, files: &[PathBuf], folders: &[PathBuf]) -> Vec<PathBuf> {
+        let mut changed = Vec::new();
+        for (path, state) in &mut self.project_states {
+            if let ProjectState::Loaded(project) = state
+                && let Some(with_items) = project.with_items(files, folders)
+            {
+                *project = Arc::new(with_items);
+                changed.push(path.to_path_buf());
+            }
+        }
+        if !changed.is_empty() {
+            self.version = self.version.saturating_add(1);
+        }
+        changed
     }
 
     /// Marks every project still loading as failed with `message`, for when the language host stops before reporting

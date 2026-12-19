@@ -130,7 +130,7 @@ impl SolutionOnDisk {
         let (sender, events) = async_channel::unbounded();
         let evaluated = self.projects.iter().map(|(project_path, files)| {
             let file_references: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-            let outcome = ProjectEvaluationOutcome::Evaluated { project: project_of(&file_references) };
+            let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&file_references)) };
             SolutionLoadEvent::ProjectEvaluated { project_path: project_path.clone(), outcome }
         });
         for event in [SolutionLoadEvent::SolutionRead(solution)].into_iter().chain(evaluated).chain([SolutionLoadEvent::Finished]) {

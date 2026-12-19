@@ -17,14 +17,17 @@ public sealed class MessageCodecEncodeTests
         IsSdkStyle: true,
         PropertiesFolder: "Properties",
         TargetFrameworks: ["net10.0"],
+        RootNamespace: "Sample.App",
+        LanguageVersion: "14.0",
         Items: [new ProjectItem("None", "C:/Sample/appsettings.json", null, null)],
+        ItemPatterns: [new ItemPattern("Compile", ["**/*.cs"], ["obj/**"])],
         PackageReferences: [new PackageReference("Sample.Package", null)],
         ProjectReferences: ["C:/Sample.Library/Sample.Library.csproj"],
         FrameworkReferences: ["Microsoft.AspNetCore.App"],
         Analyzers: ["C:/analyzers/Sample.Analyzer.dll"]);
 
     // The Rust test writes this on four lines with concat!; here it is one line.
-    private const string RustExampleProjectJson = """{"isWebProject":true,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":"Properties","targetFrameworks":["net10.0"],"items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"]}""";
+    private const string RustExampleProjectJson = """{"isWebProject":true,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":"Properties","targetFrameworks":["net10.0"],"rootNamespace":"Sample.App","languageVersion":"14.0","items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"itemPatterns":[{"itemType":"Compile","includes":["**/*.cs"],"excludes":["obj/**"]}],"packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"]}""";
 
     [Fact]
     public void EncodeLine_WhenMessageIsHostReadyNotification_ShouldProduceTheWireFormat()

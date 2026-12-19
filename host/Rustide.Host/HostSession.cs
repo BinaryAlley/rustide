@@ -96,6 +96,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case DocumentClosedNotification closed:
                 _workspace.CloseDocument(closed.Path);
                 break;
+            case SourceFilesAddedNotification added:
+                _workspace.AddSourceFiles(added.ProjectPath, added.Paths);
+                break;
             case CancelRequestNotification cancellation:
                 CancelRequest(cancellation.RequestId);
                 break;

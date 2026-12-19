@@ -35,3 +35,12 @@ fn as_str_and_name_when_called_should_match_the_line_ending() {
         assert_eq!(written, (characters, name));
     }
 }
+
+#[test]
+fn of_system_when_called_should_be_the_one_new_files_get_here() {
+    // Act
+    let line_ending = LineEnding::of_system();
+
+    // Assert
+    assert_eq!(line_ending == LineEnding::CarriageReturnLineFeed, cfg!(windows));
+}

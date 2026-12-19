@@ -1,18 +1,26 @@
 //! The [`SolutionService`] type: the open solution, loaded in the background.
 
 use std::{
+    collections::HashMap,
     iter,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use gpui::{AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
-use rustide_workspace::{HostLaunchOptions, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree};
+use rustide_host_protocol::ProjectEvaluationOutcome;
+use rustide_platform::PathSet;
+use rustide_workspace::{
+    HostLaunchOptions, LanguageHostClient, PendingEvaluation, ProjectState, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
+};
 
 use crate::{AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
+
+/// The type of the items that the language services compile.
+const COMPILED_ITEM: &str = "Compile";
 
 /// The open solution, its latest tree snapshot and its load. Features observe it.
 ///
@@ -20,6 +28,8 @@ const EVENTS_PER_TURN: usize = 64;
 /// snapshot of the session in the background, one build at a time, and a build that finishes when the session has changed
 /// again starts the next one. So the tree may be older than the session while the solution loads, and it is complete once
 /// [`Self::is_loading`] returns `false`.
+///
+/// What Rustide itself does to the solution's files goes in the same way, through [`Self::add_items`].
 #[derive(Debug)]
 pub struct SolutionService {
     /// How to start the language host.
@@ -40,12 +50,25 @@ pub struct SolutionService {
     build_task: Option<Task<()>>,
     /// The language host's load of the solution for its language services; dropping it cancels the load.
     workspace_task: Option<Task<()>>,
+    /// The tasks that wait for the projects that the language host reads again, by the path of the project's file; dropping one cancels its request.
+    readings: HashMap<PathBuf, Task<()>>,
 }
 
 impl SolutionService {
     /// Creates a service with no solution open, that starts the language host with `host_options`.
-    pub const fn new(host_options: HostLaunchOptions) -> Self {
-        Self { host_options, session: None, tree: None, access_task: None, load: None, outcome: None, load_task: None, build_task: None, workspace_task: None }
+    pub fn new(host_options: HostLaunchOptions) -> Self {
+        Self {
+            host_options,
+            session: None,
+            tree: None,
+            access_task: None,
+            load: None,
+            outcome: None,
+            load_task: None,
+            build_task: None,
+            workspace_task: None,
+            readings: HashMap::new(),
+        }
     }
 
     /// Returns the open solution, if any.
@@ -131,6 +154,7 @@ impl SolutionService {
         self.access_task = None;
         self.load_task = None;
         self.build_task = None;
+        self.readings.clear();
         self.load = None;
         self.outcome = None;
         AgentFolders::set_solution(context, None);
@@ -139,6 +163,73 @@ impl SolutionService {
         context.notify();
         if let Some(closed) = closed {
             drop_in_background(closed, context);
+        }
+    }
+
+    /// Takes in that `files` and the empty `folders`, all given as absolute paths, were just made on the disk. The projects whose patterns take them have them
+    /// at once, and the tree follows (FILEOP-012). The language services hear of the source files among them before this returns, so a document opened next is
+    /// in its project from the start (FILEOP-192). Then the language host reads the projects that changed, and no others, again, and what it finds replaces
+    /// what was expected. Without a language host the expected change is all there is.
+    pub fn add_items(&mut self, files: &[PathBuf], folders: &[PathBuf], context: &mut Context<'_, Self>) {
+        let Some(session) = &mut self.session else { return };
+        let changed = session.add_items(files, folders);
+        if changed.is_empty() {
+            return;
+        }
+        if let Some(client) = LanguageHost::client(context) {
+            for project in &changed {
+                let sources = self.new_sources(project, files);
+                if !sources.is_empty() {
+                    client.add_source_files(project, &sources);
+                }
+                self.read_again(project, &client, context);
+            }
+        }
+        self.catch_up(context);
+        context.notify();
+    }
+
+    /// Returns those of `files`, which were just added, that the project at `project` compiles.
+    fn new_sources(&self, project: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+        let Some(ProjectState::Loaded(loaded)) = self.session.as_ref().and_then(|session| session.project_state(project)) else { return Vec::new() };
+        let added: PathSet = files.iter().cloned().collect();
+        let compiled = loaded.items.iter().filter(|item| item.item_type == COMPILED_ITEM).map(|item| Path::new(&item.path));
+        compiled.filter(|path| added.contains(path)).map(Path::to_path_buf).collect()
+    }
+
+    /// Has the language host behind `client` read the project at `project` again. While it does so already, that request is cancelled, because its answer may
+    /// lack the latest change.
+    fn read_again(&mut self, project: &Path, client: &LanguageHostClient, context: &mut Context<'_, Self>) {
+        let Some(folder) = self.session.as_ref().map(|session| session.solution().folder().to_path_buf()) else { return };
+        let evaluation = client.evaluate_project(&folder, project);
+        let task = Self::follow_reading(project.to_path_buf(), evaluation, context);
+        self.readings.insert(project.to_path_buf(), task);
+    }
+
+    /// Returns the task that takes in what `evaluation` finds in the project at `project`.
+    fn follow_reading(project: PathBuf, evaluation: PendingEvaluation, context: &mut Context<'_, Self>) -> Task<()> {
+        context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let outcome = evaluation.await;
+            let is_taken = service.update(task_context, |this, update_context| this.finish_reading(&project, outcome, update_context));
+            if is_taken.is_err() {
+                tracing::debug!("a project was read again after its service was gone");
+            }
+        })
+    }
+
+    /// Takes in the `outcome` of reading the project at `project` again. One without an answer leaves what was expected.
+    fn finish_reading(&mut self, project: &Path, outcome: Result<ProjectEvaluationOutcome, WorkspaceError>, context: &mut Context<'_, Self>) {
+        self.readings.remove(project);
+        match outcome {
+            Ok(evaluated @ ProjectEvaluationOutcome::Evaluated { .. }) => {
+                if let Some(session) = &mut self.session {
+                    session.apply_project_outcome(project, evaluated);
+                    self.catch_up(context);
+                    context.notify();
+                }
+            }
+            Ok(ProjectEvaluationOutcome::Failed { message }) => tracing::warn!(?project, message, "a project with new files could not be read again"),
+            Err(error) => tracing::warn!(?project, %error, "a project with new files could not be read again"),
         }
     }
 

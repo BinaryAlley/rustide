@@ -21,7 +21,11 @@ pub type CommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<(), S
 /// operation goes on after it returned.
 pub type StartingCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<u64, String>>;
 
-/// What runs when a command of either kind is run.
+/// What runs when a command that starts an operation only for some of its runs is run: it gets the command's arguments and returns the operation's number, or
+/// `None` when the command did all its work already, or why it could not run.
+pub type MaybeStartingCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<Option<u64>, String>>;
+
+/// What runs when a command of any kind is run.
 type AnyCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<CommandOutcome, String>>;
 
 /// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
@@ -156,6 +160,23 @@ impl CommandDispatcher {
         Self::register_any(app, command, Some(handler))
     }
 
+    /// Registers `command`, which starts an operation or is done at once, depending on its arguments and the state, run by `handler`: such as one that opens a
+    /// dialog, and with a name as its argument does the work without one.
+    ///
+    /// Running it returns [`CommandOutcome::Started`] with the operation's number when the handler gives one, as for
+    /// [`CommandDispatcher::register_starting`], and [`CommandOutcome::Completed`] otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when a command with the same identifier is already registered.
+    pub fn register_maybe_starting(app: &mut App, command: Command, handler: MaybeStartingCommandHandler) -> Result<(), CommandError> {
+        let handler: AnyCommandHandler = Rc::new(move |arguments, handler_app| {
+            let operation = handler(arguments, handler_app)?;
+            Ok(operation.map_or(CommandOutcome::Completed, |operation| CommandOutcome::Started { operation }))
+        });
+        Self::register_any(app, command, Some(handler))
+    }
+
     /// Registers `command`, run by `handler` when it has one.
     fn register_any(app: &mut App, command: Command, handler: Option<AnyCommandHandler>) -> Result<(), CommandError> {
         let id = command.id;
@@ -283,11 +304,21 @@ impl CommandDispatcher {
         app.default_global::<Self>().labels.insert(id, label);
     }
 
-    /// Returns what the command `id` is called right now: its computed label when it has one, otherwise the label it was
+    /// Returns what the command `id` is called right now: its computed label when it has one, otherwise the full label it was
     /// registered with, or its identifier when it is not registered.
     pub fn label(app: &App, id: CommandId) -> SharedString {
+        Self::label_from(app, id, Command::full_label)
+    }
+
+    /// Returns what the row of the command `id` in a submenu is called right now: as [`CommandDispatcher::label`], but by its short label when it has two.
+    pub(crate) fn label_in_submenu(app: &App, id: CommandId) -> SharedString {
+        Self::label_from(app, id, |command| command.label)
+    }
+
+    /// Returns the computed label of the command `id`, or the one that `registered` picks of those it was registered with.
+    fn label_from(app: &App, id: CommandId, registered: fn(&Command) -> &'static str) -> SharedString {
         let label = app.try_global::<Self>().and_then(|dispatcher| dispatcher.labels.get(&id).map(Rc::clone));
-        label.map_or_else(|| Self::command(app, id).map_or_else(|| id.as_str(), |command| command.label).into(), |label| label(app))
+        label.map_or_else(|| Self::command(app, id).map_or_else(|| id.as_str(), |command| registered(&command)).into(), |label| label(app))
     }
 
     /// Returns the command `id`, or `None` when it is not registered.
@@ -391,7 +422,7 @@ impl CommandDispatcher {
                     Err(error) => CommandOutcome::Failed { message: error.to_string() },
                 }
             }
-            None => CommandOutcome::NotImplemented { message: not_available_message(command.label) },
+            None => CommandOutcome::NotImplemented { message: not_available_message(command.full_label()) },
         };
         match &outcome {
             CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => StatusMessage::set(app, message.clone()),
@@ -405,7 +436,7 @@ impl CommandDispatcher {
     fn check_can_run(app: &App, command: &Command, arguments: &CommandArguments) -> Result<(), String> {
         let check = app.try_global::<Self>().and_then(|dispatcher| dispatcher.run_checks.get(&command.id).map(Rc::clone));
         check.map_or(Ok(()), |check| check(app))?;
-        if !arguments.is_empty() || Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.label)) }
+        if !arguments.is_empty() || Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.full_label())) }
     }
 }
 

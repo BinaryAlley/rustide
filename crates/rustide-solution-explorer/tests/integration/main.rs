@@ -1,6 +1,10 @@
 //! Integration tests for the public API of `rustide-solution-explorer`.
 
 mod explorer_search;
+mod file_operations;
+mod file_operations_stopping;
+mod file_shell;
+mod new_item_dialog;
 mod project_files;
 mod search_box;
 mod search_history;

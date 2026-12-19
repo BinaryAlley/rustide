@@ -93,6 +93,30 @@ public sealed class MessageCodecDecodeTests
     }
 
     [Fact]
+    public void DecodeMessageToHost_WhenLineIsSourceFilesAddedNotification_ShouldReturnTheNotification()
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(
+            """{"type":"sourceFilesAddedNotification","body":{"projectPath":"C:/a.csproj","paths":["C:/a.cs","C:/Café.cs"]}}""");
+
+        // Assert
+        SourceFilesAddedNotification notification = Assert.IsType<SourceFilesAddedNotification>(message);
+        Assert.Equal("C:/a.csproj", notification.ProjectPath);
+        Assert.Equal(["C:/a.cs", "C:/Café.cs"], notification.Paths);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenAnAddedSourceFileIsNull_ShouldThrow()
+    {
+        // Act
+        InvalidMessageException exception = Assert.Throws<InvalidMessageException>(
+            () => MessageCodec.DecodeMessageToHost("""{"type":"sourceFilesAddedNotification","body":{"projectPath":"C:/a.csproj","paths":[null]}}"""));
+
+        // Assert
+        Assert.Contains("paths", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DecodeMessageToHost_WhenLineIsDocumentChangedNotification_ShouldReturnTheChangesInOrder()
     {
         // Act

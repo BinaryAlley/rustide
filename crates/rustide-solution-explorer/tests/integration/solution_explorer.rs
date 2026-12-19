@@ -318,7 +318,7 @@ fn state_when_the_solution_node_is_selected_should_mark_its_not_implemented_cont
     assert_eq!(mark("command", "solution-explorer.batch-build"), Some(serde_json::json!(false)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.copy-full-path"), Some(serde_json::json!(true)), "menu: {state}");
     assert_eq!(mark("command", "solution-explorer.collapse-all-descendants"), Some(serde_json::json!(true)), "implemented, even when dimmed: {state}");
-    assert_eq!(mark("label", "Add"), Some(serde_json::json!(false)), "a submenu with no command rows offers nothing that works: {state}");
+    assert_eq!(mark("label", "Analyze and Code Cleanup"), Some(serde_json::json!(false)), "a submenu with no command rows offers nothing that works: {state}");
 }
 
 /// Covers NOTDONE-003 and NOTDONE-006.

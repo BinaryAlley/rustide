@@ -163,6 +163,7 @@ fn show(context: &mut TestAppContext, text: &str, caret: usize, items: Vec<Compl
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         let outcome = CommandDispatcher::run(CommandId::new("file.open-file"), &CommandArguments::default().with("path", path.to_string_lossy()), app);

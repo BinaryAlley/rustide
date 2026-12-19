@@ -1,10 +1,16 @@
 //! Unit tests for [`SolutionSession`].
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
 
-use crate::{NodeId, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree, solution_file::resolve_path};
+use crate::{
+    LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, ProjectState, SolutionFile, SolutionNode, SolutionSession, SolutionTree, fixtures::project_of,
+    solution_file::resolve_path,
+};
 
 /// Returns the texts of `node_id`'s children.
 fn child_texts(tree: &SolutionTree, node_id: NodeId) -> Vec<String> {
@@ -52,6 +58,9 @@ fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_versio
         is_sdk_style: true,
         properties_folder: None,
         target_frameworks: Vec::new(),
+        root_namespace: None,
+        language_version: None,
+        item_patterns: Vec::new(),
         items: Vec::new(),
         package_references: Vec::new(),
         project_references: Vec::new(),
@@ -60,7 +69,7 @@ fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_versio
     };
 
     // Act
-    let is_known = session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project });
+    let is_known = session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
 
     // Assert
     let after = session.build_tree();
@@ -133,13 +142,16 @@ fn project_with_a_linked_file(project_path: &Path) -> ProjectEvaluationOutcome {
         is_sdk_style: true,
         properties_folder: None,
         target_frameworks: Vec::new(),
+        root_namespace: None,
+        language_version: None,
+        item_patterns: Vec::new(),
         items: vec![item(folder.join("Models").join("own.cs"), None), item(Path::new("/solutions").join("Shared.cs"), Some("Links/Shared.cs"))],
         package_references: Vec::new(),
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
     };
-    ProjectEvaluationOutcome::Evaluated { project }
+    ProjectEvaluationOutcome::Evaluated { project: Box::new(project) }
 }
 
 /// Returns the node of `tree` whose text is `text`, at any depth.
@@ -223,7 +235,10 @@ fn project_with_files(paths: &[&str]) -> EvaluatedProject {
         is_sdk_style: true,
         properties_folder: None,
         target_frameworks: Vec::new(),
+        root_namespace: None,
+        language_version: None,
         items: paths.iter().map(|path| ProjectItem { item_type: "Compile".to_owned(), path: (*path).to_owned(), link: None, dependent_upon: None }).collect(),
+        item_patterns: Vec::new(),
         package_references: Vec::new(),
         project_references: Vec::new(),
         framework_references: Vec::new(),
@@ -250,7 +265,7 @@ fn project_position_when_projects_share_files_should_give_the_first_by_name_and_
         ("b/beta.csproj", project_with_files(&[&shared])),
     ];
     for (path, project) in projects {
-        session.apply_project_outcome(&at(path), ProjectEvaluationOutcome::Evaluated { project });
+        session.apply_project_outcome(&at(path), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
     }
     session.apply_project_outcome(&at("a/Alpha.csproj"), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
 
@@ -286,7 +301,7 @@ fn files_below_when_the_node_is_a_project_or_the_root_should_return_the_files_th
     let text_of = |relative: &str| at(relative).to_string_lossy().into_owned();
     let mut session = SolutionSession::new(SolutionFile::parse(Path::new("/solutions/Order.slnx"), text).expect("the solution file is valid"));
     for (path, file) in [("a/Alpha.csproj", "a/Models/Item.cs"), ("b/Beta.csproj", "b/Cart.cs")] {
-        session.apply_project_outcome(&at(path), ProjectEvaluationOutcome::Evaluated { project: project_with_files(&[&text_of(file)]) });
+        session.apply_project_outcome(&at(path), ProjectEvaluationOutcome::Evaluated { project: Box::new(project_with_files(&[&text_of(file)])) });
     }
     let tree = session.build_tree();
     let sorted = |node_id| {
@@ -305,4 +320,105 @@ fn files_below_when_the_node_is_a_project_or_the_root_should_return_the_files_th
     let mut all = ["a/Models/Item.cs", "b/Cart.cs", "read me.txt"].map(at);
     all.sort();
     assert_eq!(sorted(tree.root()), all);
+}
+
+/// Returns a session in which both projects of the sample are loaded, each with one file.
+fn loaded_session() -> SolutionSession {
+    let mut session = SolutionSession::new(sample_solution());
+    for (project_path, file) in [(library_path(), "Models/Customer.cs"), (app_path(), "Program.cs")] {
+        let file_path = project_path.with_file_name(file);
+        session.apply_project_outcome(&project_path, ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&file_path])) });
+    }
+    session
+}
+
+/// Returns the path of the sample's app project.
+fn app_path() -> PathBuf {
+    resolve_path(Path::new("/solutions"), "src/Sample.App/Sample.App.csproj")
+}
+
+/// Returns the loaded project at `path`, if it is one.
+fn project_at(session: &SolutionSession, path: &Path) -> Option<Arc<LoadedProject>> {
+    match session.project_state(path) {
+        Some(ProjectState::Loaded(project)) => Some(Arc::clone(project)),
+        Some(ProjectState::Loading | ProjectState::Failed { .. }) | None => None,
+    }
+}
+
+/// Returns the texts of the rows under `folder`, written with `/`, of the project at `project_path`; an empty one is the project itself.
+fn texts_under(tree: &SolutionTree, project_path: &Path, folder: &str) -> Vec<String> {
+    let project_key = NodeKey::new(format!("project|{}", project_path.to_string_lossy()));
+    let key = folder.split('/').filter(|name| !name.is_empty()).fold(project_key, |key, name| key.child(name));
+    tree.find(&key).map_or_else(Vec::new, |node| child_texts(tree, node))
+}
+
+/// Covers FILEOP-012 and FILEOP-194: the tree has the new items at once, each of the kind its pattern says, and only the project that holds them changes.
+#[test]
+fn add_items_when_a_project_takes_them_should_change_that_project_alone() {
+    // Arrange
+    let mut session = loaded_session();
+    let before = session.build_tree();
+    let library = project_at(&session, &library_path()).expect("the library is loaded");
+    let app = project_at(&session, &app_path()).expect("the app is loaded");
+    let files = ["Models/Order.cs", "notes.txt"].map(|name| library_path().with_file_name(name));
+    let folders = [library_path().with_file_name("Data")];
+
+    // Act
+    let changed = session.add_items(&files, &folders);
+
+    // Assert
+    let after = session.build_tree();
+    let changed_library = project_at(&session, &library_path()).expect("the library is still loaded");
+    assert_eq!(changed, [library_path()]);
+    assert!(after.version() > before.version());
+    assert_eq!(texts_under(&after, &library_path(), ""), ["Dependencies", "Data", "Models", "notes.txt"]);
+    assert_eq!(texts_under(&after, &library_path(), "Models"), ["Customer.cs", "Order.cs"]);
+    assert!(project_at(&session, &app_path()).is_some_and(|now| Arc::ptr_eq(&app, &now)), "no other project is touched");
+    assert!(!Arc::ptr_eq(&library, &changed_library), "a clone of the session that a tree is built from keeps what it had");
+    let added: Vec<&str> = changed_library.items.iter().skip(1).map(|item| item.item_type.as_str()).collect();
+    assert_eq!(added, ["Compile", "None", "Folder"]);
+}
+
+/// Covers the edge case "Two projects in one folder".
+#[test]
+fn add_items_when_two_projects_hold_the_folder_should_change_both() {
+    // Arrange
+    let text = r#"<Solution><Project Path="Shared/One.csproj" /><Project Path="Shared/Two.csproj" /><Project Path="Other/Other.csproj" /></Solution>"#;
+    let solution = SolutionFile::parse(Path::new("/solutions/Shared.slnx"), text).expect("the sample is a valid slnx file");
+    let [one, two, other] = ["Shared/One.csproj", "Shared/Two.csproj", "Other/Other.csproj"].map(|path| resolve_path(Path::new("/solutions"), path));
+    let mut session = SolutionSession::new(solution);
+    for project_path in [&one, &two, &other] {
+        session.apply_project_outcome(project_path, ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[])) });
+    }
+
+    // Act
+    let mut changed = session.add_items(&[one.with_file_name("Order.cs")], &[]);
+
+    // Assert
+    changed.sort();
+    assert_eq!(changed, [one, two]);
+}
+
+#[test]
+fn add_items_when_no_loaded_project_takes_them_should_change_nothing() {
+    // Arrange
+    let mut session = loaded_session();
+    session.apply_project_outcome(&app_path(), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
+    let before = session.clone();
+    let cases = [
+        ("a folder the project leaves out", library_path().with_file_name("obj/Order.cs")),
+        ("a project that failed to load", app_path().with_file_name("Order.cs")),
+        ("no project's folder", PathBuf::from("/elsewhere/Order.cs")),
+        ("a folder whose name only begins like a project's", resolve_path(Path::new("/solutions"), "Sample.Library2/Order.cs")),
+        ("a file the project has already", library_path().with_file_name("Models/Customer.cs")),
+    ];
+
+    for (case, file) in cases {
+        // Act
+        let changed = session.add_items(&[file], &[]);
+
+        // Assert
+        assert_eq!(changed, Vec::<PathBuf>::new(), "case: {case}");
+        assert_eq!(session, before, "case: {case}");
+    }
 }

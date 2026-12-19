@@ -6,9 +6,11 @@ mod csharp_indentation;
 mod csharp_keywords;
 mod csharp_language;
 mod csharp_language_service;
+mod csharp_new_file;
 mod csharp_syntax_extension;
 mod documentation_markup;
 mod links;
+mod namespace_declarations;
 mod preprocessor;
 
 pub use csharp_classifier::CSharpClassifier;

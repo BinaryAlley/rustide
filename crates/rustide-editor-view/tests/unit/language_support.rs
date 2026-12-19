@@ -52,6 +52,7 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -65,6 +66,7 @@ fn structure_provider_for_when_providers_overlap_should_pick_the_last_registered
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });
@@ -98,6 +100,7 @@ fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_m
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -111,6 +114,7 @@ fn line_comment_for_when_a_later_registration_has_none_should_keep_the_earlier_m
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });
@@ -141,6 +145,7 @@ fn classifier_for_when_classifiers_overlap_should_pick_the_last_registered() {
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -154,6 +159,7 @@ fn classifier_for_when_classifiers_overlap_should_pick_the_last_registered() {
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });
@@ -187,6 +193,7 @@ fn classifier_for_when_a_later_registration_has_none_should_keep_the_earlier_cla
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -200,6 +207,7 @@ fn classifier_for_when_a_later_registration_has_none_should_keep_the_earlier_cla
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });
@@ -232,6 +240,7 @@ fn language_service_for_when_language_services_overlap_should_pick_the_last_regi
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -245,6 +254,7 @@ fn language_service_for_when_language_services_overlap_should_pick_the_last_regi
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });
@@ -278,6 +288,7 @@ fn language_service_for_when_a_later_registration_has_none_should_keep_the_earli
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -291,6 +302,7 @@ fn language_service_for_when_a_later_registration_has_none_should_keep_the_earli
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
     });

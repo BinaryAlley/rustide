@@ -67,21 +67,22 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
 /// Returns the rows that a menu of `items` lists now ([`CommandDispatcher::set_visibility`]) as state: each row's kind, command, label, shortcut, whether it is
 /// enabled, and, for command and submenu rows, whether it is implemented (NOTDONE-006).
 pub fn menu_rows_state(items: &[MenuItem], app: &App) -> Value {
-    rows_state(&visible_rows(items.to_vec(), app), app)
+    rows_state(&visible_rows(items.to_vec(), app), false, app)
 }
 
-/// Returns `items`, all of which are listed, as state.
-fn rows_state(items: &[MenuItem], app: &App) -> Value {
+/// Returns `items`, all of which are listed, in a submenu when `is_in_submenu`, as state.
+fn rows_state(items: &[MenuItem], is_in_submenu: bool, app: &App) -> Value {
     Value::Array(
         items
             .iter()
             .map(|item| match item {
                 MenuItem::Command(id) | MenuItem::DisabledCommand(id) => {
                     let command = CommandDispatcher::command(app, *id);
+                    let label = if is_in_submenu { CommandDispatcher::label_in_submenu(app, *id) } else { CommandDispatcher::label(app, *id) };
                     json!({
                         "kind": "command",
                         "command": id.as_str(),
-                        "label": CommandDispatcher::label(app, *id).as_ref(),
+                        "label": label.as_ref(),
                         "shortcut": command.as_ref().and_then(|command| command.shortcut),
                         "isEnabled": matches!(item, MenuItem::Command(_)) && CommandDispatcher::is_enabled(app, *id),
                         "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
@@ -91,7 +92,7 @@ fn rows_state(items: &[MenuItem], app: &App) -> Value {
                     "kind": "submenu",
                     "label": label,
                     "isImplemented": CommandDispatcher::is_menu_item_implemented(app, item),
-                    "rows": rows_state(submenu_items, app),
+                    "rows": rows_state(submenu_items, true, app),
                 }),
                 MenuItem::Separator => json!({ "kind": "separator" }),
             })

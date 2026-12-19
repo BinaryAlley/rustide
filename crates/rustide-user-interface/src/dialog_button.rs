@@ -2,7 +2,7 @@
 
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px, transparent_black,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
@@ -19,7 +19,9 @@ pub enum DialogButtonRole {
 }
 
 /// A labelled dialog button that runs a command with fixed arguments when clicked. It is as wide as its label needs, and drawn with an outline while it has the
-/// focus. Pressing it with a key is up to the dialog, which knows what each key means ([`crate::DialogKey`]).
+/// focus. While its command is not implemented, the label is red, and a click says so. A button without arguments is disabled, and does nothing when it is
+/// clicked, while its command is ([`CommandDispatcher::is_enabled`]); one with arguments says itself what to act on. Pressing it with a key is up to the
+/// dialog, which knows what each key means ([`crate::DialogKey`]).
 #[derive(Debug, Clone, IntoElement)]
 pub struct DialogButton {
     /// The text on the button, which also names its element.
@@ -55,9 +57,19 @@ impl RenderOnce for DialogButton {
         let command = self.command;
         let arguments = self.arguments;
         let selector = format!("dialog-button-{}", self.label);
+        let is_implemented = CommandDispatcher::is_implemented(app, command);
+        let is_enabled = !is_implemented || !arguments.is_empty() || CommandDispatcher::is_enabled(app, command);
         let (fill, border) = match self.role {
+            DialogButtonRole::Default | DialogButtonRole::Plain if !is_enabled => {
+                (colors.dialog_disabled_button_fill, to_color(colors.dialog_disabled_button_border))
+            }
             DialogButtonRole::Default => (colors.dialog_default_button_fill, to_color(colors.dialog_default_button_border)),
             DialogButtonRole::Plain => (colors.dialog_button_fill, transparent_black()),
+        };
+        let text = match (is_implemented, is_enabled) {
+            (false, _) => colors.not_implemented_text,
+            (true, false) => colors.dialog_disabled_button_text,
+            (true, true) => colors.text_primary,
         };
         let border = if self.focus_handle.is_focused(window) { to_color(colors.focus_outline) } else { border };
         let width = Self::width(&self.label, &theme, window);
@@ -74,11 +86,13 @@ impl RenderOnce for DialogButton {
                 .bg(to_color(fill))
                 .border_1()
                 .border_color(border)
-                .text_color(to_color(colors.text_primary))
+                .text_color(to_color(text))
                 .child(div().min_w_0().truncate().child(self.label))
-                .on_click(move |_, _, click_app| {
-                    let outcome = CommandDispatcher::run(command, &arguments, click_app);
-                    tracing::debug!(%command, ?outcome, "dialog button clicked");
+                .when(is_enabled, |button| {
+                    button.on_click(move |_, _, click_app| {
+                        let outcome = CommandDispatcher::run(command, &arguments, click_app);
+                        tracing::debug!(%command, ?outcome, "dialog button clicked");
+                    })
                 }),
         )
     }

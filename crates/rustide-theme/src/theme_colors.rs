@@ -242,6 +242,16 @@ pub struct ThemeColors {
     pub dialog_default_button_fill: ThemeColor,
     /// The 1 px border of a dialog's default button (EDITOR-121).
     pub dialog_default_button_border: ThemeColor,
+    /// The fill of a dialog button that does nothing now (THEMEDARK-185).
+    pub dialog_disabled_button_fill: ThemeColor,
+    /// The 1 px border of a dialog button that does nothing now (THEMEDARK-185).
+    pub dialog_disabled_button_border: ThemeColor,
+    /// The label of a dialog button that does nothing now (THEMEDARK-185).
+    pub dialog_disabled_button_text: ThemeColor,
+    /// The fill of a text box in a dialog (THEMEDARK-185).
+    pub dialog_text_box_fill: ThemeColor,
+    /// The 1 px border of a text box in a dialog that does not have the focus (THEMEDARK-185).
+    pub dialog_text_box_border: ThemeColor,
     /// The 1 px outline of the control in a dialog that has the focus (THEMEDARK-245).
     pub focus_outline: ThemeColor,
     /// The text of a control whose command is not implemented yet: a menu row's label, shortcut and submenu arrow, or

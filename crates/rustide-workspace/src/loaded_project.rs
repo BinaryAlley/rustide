@@ -1,10 +1,22 @@
 //! The [`LoadedProject`] type.
 
-use std::{ops::Deref, path::PathBuf, sync::OnceLock};
+use std::{
+    cell::LazyCell,
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
-use rustide_host_protocol::EvaluatedProject;
+use rustide_host_protocol::{EvaluatedProject, ProjectItem};
+use rustide_platform::PathSet;
 
-use crate::{project_tree_builder::project_files, solution_tree::SharedFiles};
+use crate::{
+    ProjectChange, ProjectModel, project_patterns::ProjectPatterns, project_tree_builder::project_files, solution_file::file_stem_text,
+    solution_tree::SharedFiles,
+};
+
+/// The type of the item that is an empty folder.
+const FOLDER_ITEM: &str = "Folder";
 
 /// A project as the language host evaluated it, which a session shares with its clones and reads like the evaluation.
 #[derive(Debug)]
@@ -28,6 +40,28 @@ impl LoadedProject {
     pub(crate) fn files(&self) -> &SharedFiles {
         self.files.get_or_init(|| project_files(&self.path, &self.project).into())
     }
+
+    /// Returns the project with those of `files` and of the empty `folders` that its patterns take and that it does not have yet, or `None` when there are
+    /// none. All are absolute paths.
+    pub(crate) fn with_items(&self, files: &[PathBuf], folders: &[PathBuf]) -> Option<Self> {
+        if self.project.item_patterns.is_empty() {
+            return None;
+        }
+        let patterns = ProjectPatterns::of(&self.path, &self.project);
+        // Most projects take none of the files, so this is collected for the first one that is taken.
+        let known = LazyCell::new(|| self.project.items.iter().map(|item| PathBuf::from(&item.path)).collect::<PathSet>());
+        let item = |path: &Path, item_type: &str| {
+            let new_item = || ProjectItem { item_type: item_type.to_owned(), path: path.to_string_lossy().into_owned(), link: None, dependent_upon: None };
+            (!known.contains(path)).then(new_item)
+        };
+        let new_files = files.iter().filter_map(|path| patterns.item_type_of(path).and_then(|item_type| item(path, item_type)));
+        let new_folders = folders.iter().filter(|path| patterns.take_files_in(path)).filter_map(|path| item(path, FOLDER_ITEM));
+        let mut new_items = new_files.chain(new_folders).peekable();
+        new_items.peek()?;
+        let mut project = self.project.clone();
+        project.items.extend(new_items);
+        Some(Self::new(self.path.clone(), project))
+    }
 }
 
 impl Deref for LoadedProject {
@@ -35,6 +69,30 @@ impl Deref for LoadedProject {
 
     fn deref(&self) -> &EvaluatedProject {
         &self.project
+    }
+}
+
+impl ProjectModel for LoadedProject {
+    fn change_for_adding(&self, files: &[PathBuf], folders: &[PathBuf]) -> ProjectChange {
+        if files.is_empty() && folders.is_empty() {
+            return ProjectChange::Nothing;
+        }
+        let entry_needed = ProjectChange::Files { paths: vec![self.path.clone()] };
+        if self.project.item_patterns.is_empty() {
+            return entry_needed;
+        }
+        let patterns = ProjectPatterns::of(&self.path, &self.project);
+        let not_taken: Vec<&PathBuf> = files.iter().filter(|path| patterns.item_type_of(path).is_none()).collect();
+        let folders_of_not_taken = not_taken.iter().filter_map(|path| path.parent());
+        if folders.iter().map(PathBuf::as_path).chain(folders_of_not_taken).any(|folder| !patterns.take_files_in(folder)) {
+            return ProjectChange::Impossible { reason: format!("{} leaves this folder out.", file_stem_text(&self.path)) };
+        }
+        if not_taken.is_empty() { ProjectChange::Nothing } else { entry_needed }
+    }
+
+    fn first_file_name(&self, number: usize) -> String {
+        let is_csharp = self.path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("csproj"));
+        if is_csharp { format!("Class{number}.cs") } else { format!("File{number}.txt") }
     }
 }
 

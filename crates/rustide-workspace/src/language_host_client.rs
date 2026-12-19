@@ -11,15 +11,15 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{
-    CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, MessageFromHost,
-    MessageToHost, OpenWorkspaceRequest, RequestId, WorkspaceClosedNotification,
+    CancelRequestNotification, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest,
+    MessageFromHost, MessageToHost, OpenWorkspaceRequest, RequestId, SourceFilesAddedNotification, WorkspaceClosedNotification,
 };
 use rustide_platform::ProcessTree;
 use rustide_text::TextSnapshot;
 
 use crate::{
-    HostConnection, HostLaunchOptions, LanguageHostEvent, PendingResponse, WorkspaceError, host_connection::end_host, pending_response::ResponseSender,
-    read_host_message, read_host_ready, write_host_message,
+    HostConnection, HostLaunchOptions, LanguageHostEvent, PendingEvaluation, PendingResponse, WorkspaceError, host_connection::end_host,
+    pending_response::ResponseSender, read_host_message, read_host_ready, write_host_message,
 };
 
 /// How many stops in a row, without a response in between, make the client give up starting the host.
@@ -78,6 +78,8 @@ struct ClientState {
 enum Outgoing {
     /// A message that changes nothing in the mirror.
     Plain(MessageToHost),
+    /// A message that is only worth anything to a host that runs already: one that starts later reads the same from the disk.
+    OnlyWhenRunning(MessageToHost),
     /// A message that opens the solution at the path, or closes it.
     Workspace(Option<PathBuf>, MessageToHost),
     /// A message that gives a document's text, or closes it.
@@ -88,7 +90,7 @@ impl Outgoing {
     /// Returns the message to write.
     const fn message(&self) -> &MessageToHost {
         match self {
-            Self::Plain(message) | Self::Workspace(_, message) | Self::Document(_, _, message) => message,
+            Self::Plain(message) | Self::OnlyWhenRunning(message) | Self::Workspace(_, message) | Self::Document(_, _, message) => message,
         }
     }
 }
@@ -179,7 +181,27 @@ impl LanguageHostClient {
         }
     }
 
-    /// Sends the request `make` builds with a new identifier, and returns its pending response.
+    /// Tells the host that the source files at `paths` were made, which the project at `project` compiles, so that the language services know them before the
+    /// project is evaluated again (FILEOP-192). Call it before [`Self::open_document`] for such a file, so that the document is in its project from the start.
+    /// Without a running host it does nothing and starts none.
+    pub fn add_source_files(&self, project: &Path, paths: &[PathBuf]) {
+        let notification = SourceFilesAddedNotification {
+            project_path: project.to_string_lossy().into_owned(),
+            paths: paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+        };
+        self.send(Outgoing::OnlyWhenRunning(MessageToHost::SourceFilesAddedNotification(notification)));
+    }
+
+    /// Asks the host to evaluate the project at `project` as it is on the disk now, with the .NET SDK that its solution's folder `solution_folder` chooses.
+    pub fn evaluate_project(&self, solution_folder: &Path, project: &Path) -> PendingEvaluation {
+        let solution_folder = solution_folder.to_string_lossy().into_owned();
+        let project_paths = vec![project.to_string_lossy().into_owned()];
+        let request = |request_id| MessageToHost::EvaluateProjectsRequest(EvaluateProjectsRequest { request_id, solution_folder, project_paths });
+        PendingEvaluation::new(self.request(request))
+    }
+
+    /// Sends the request `make` builds with a new identifier, and returns its pending response. A request to evaluate projects is answered by the first project
+    /// that the host reports, or by the response when it reports none.
     pub fn request(&self, make: impl FnOnce(RequestId) -> MessageToHost) -> PendingResponse {
         self.send_request(|request_id| Outgoing::Plain(make(request_id)))
     }
@@ -229,7 +251,7 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
     let mut mirror = Mirror::default();
     while let Ok(outgoing) = queue.recv_blocking() {
         match &outgoing {
-            Outgoing::Plain(_) => {}
+            Outgoing::Plain(_) | Outgoing::OnlyWhenRunning(_) => {}
             Outgoing::Workspace(path, _) => mirror.workspace.clone_from(path),
             Outgoing::Document(path, Some(snapshot), _) => {
                 mirror.documents.insert(path.clone(), snapshot.clone());
@@ -247,6 +269,9 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
             let current = state.lock();
             current.is_running.then_some(current.connection)
         };
+        if running.is_none() && matches!(outgoing, Outgoing::OnlyWhenRunning(_)) {
+            continue;
+        }
         if running.is_none() || writer.as_ref().map(|(connection, _)| *connection) != running {
             writer = None;
             match start_host(state, connect) {
@@ -355,8 +380,8 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::CompletionDescriptionResponse(response) => response.request_id,
             MessageFromHost::CompletionCommitResponse(response) => response.request_id,
             MessageFromHost::BuildSolutionResponse(response) => response.request_id,
+            MessageFromHost::ProjectEvaluatedNotification(notification) => notification.request_id,
             MessageFromHost::HostReadyNotification(_)
-            | MessageFromHost::ProjectEvaluatedNotification(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)
@@ -413,6 +438,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         | MessageToHost::DocumentChangedNotification(_)
         | MessageToHost::DocumentClosedNotification(_)
         | MessageToHost::WorkspaceClosedNotification(_)
+        | MessageToHost::SourceFilesAddedNotification(_)
         | MessageToHost::BuildOutputTakenNotification(_) => return,
     };
     let sender = state.lock().pending.remove(&request_id);

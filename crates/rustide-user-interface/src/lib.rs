@@ -18,6 +18,7 @@ mod default_place;
 mod dialog_button;
 mod dialog_frame;
 mod dialog_key;
+mod dialog_text_box;
 mod dock_area;
 mod dock_guides;
 mod dock_layout;
@@ -146,13 +147,14 @@ pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
 pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent};
 pub use command_dispatcher::{
-    CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, StartingCommandHandler,
-    agent_refusal,
+    CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,
+    StartingCommandHandler, agent_refusal,
 };
 pub use default_place::DefaultPlace;
 pub use dialog_button::{DialogButton, DialogButtonRole};
 pub use dialog_frame::dialog_frame;
 pub use dialog_key::{DialogKey, move_focus};
+pub use dialog_text_box::{dialog_text_box, dialog_text_field_style};
 pub use dock_area::DockArea;
 pub use dock_guides::{DockCross, DockGuide, cross_guides, drop_preview, edge_guides, guide_at};
 pub use dock_layout::DockLayout;
@@ -235,6 +237,7 @@ pub use theme_conversion::{to_color, to_pixels};
 pub use tool_window_edit_commands::ToolWindowEditCommands;
 pub use tool_window_entry::ToolWindowEntry;
 pub use tool_window_id::ToolWindowId;
+pub use tool_window_in_use::ToolWindowInUse;
 pub use tool_window_navigation::{ItemSelector, SelectedItemReader, ToolWindowNavigation};
 pub use tool_window_saving::{FileCoverage, SavableCheck, SelectedItems, SelectedItemsReader, ToolWindowSaving};
 pub use toolbar::{ToolbarButton, ToolbarButtonBounds, ToolbarItem, tool_window_toolbar, toolbar_separator, toolbar_state};

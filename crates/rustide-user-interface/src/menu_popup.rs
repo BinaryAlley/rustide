@@ -205,7 +205,7 @@ impl MenuPopup {
         context: &Context<'_, Self>,
     ) -> Option<(AnyElement, Option<Point<Pixels>>)> {
         let items = self.items_at_depth(depth)?;
-        let rows: Vec<ResolvedRow> = items.iter().map(|item| resolve_row(item, context)).collect();
+        let rows: Vec<ResolvedRow> = items.iter().map(|item| resolve_row(item, depth > 0, context)).collect();
         let shapes: Vec<MenuRowShape> =
             rows.iter().map(|row| if row.action == RowAction::Separator { MenuRowShape::Separator } else { MenuRowShape::Item }).collect();
         let longest_label = rows.iter().map(|row| f32::from(text_width(window, theme, &row.label))).fold(0.0, f32::max);
@@ -405,8 +405,8 @@ fn render_submenu_arrow(is_implemented: bool, theme: &Theme, window: &Window) ->
     arrow
 }
 
-/// Returns `item` resolved against the registered commands.
-fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
+/// Returns `item`, which `is_in_submenu` or in the menu itself, resolved against the registered commands.
+fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &gpui::App) -> ResolvedRow {
     let is_implemented = CommandDispatcher::is_menu_item_implemented(app, item);
     match item {
         MenuItem::Command(id) | MenuItem::DisabledCommand(id) => {
@@ -414,7 +414,7 @@ fn resolve_row(item: &MenuItem, app: &gpui::App) -> ResolvedRow {
             let is_enabled = matches!(item, MenuItem::Command(_)) && CommandDispatcher::is_enabled(app, *id);
             ResolvedRow {
                 action: if is_enabled { RowAction::Run(*id) } else { RowAction::Disabled },
-                label: CommandDispatcher::label(app, *id),
+                label: if is_in_submenu { CommandDispatcher::label_in_submenu(app, *id) } else { CommandDispatcher::label(app, *id) },
                 shortcut: command.as_ref().and_then(|command| command.shortcut).map(SharedString::from),
                 icon: command.as_ref().and_then(|command| command.icon),
                 is_implemented,

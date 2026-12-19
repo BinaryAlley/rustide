@@ -326,7 +326,7 @@ impl EditorView {
             Ok(file) => {
                 let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
                 let settings = EditorSettings { indentation, ..EditorSettings::default() };
-                let mut model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(platform_line_ending), settings);
+                let mut model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
                 model.set_indentation_provider(self.indentation_provider.clone());
                 model.set_bracket_pairs(self.bracket_pairs);
                 model.set_opening_brace_style(self.opening_brace_style);
@@ -1177,11 +1177,6 @@ fn read_clipboard(app: &App) -> Option<CopiedText> {
     let text = item.text()?;
     let is_whole_line = item.metadata().is_some_and(|metadata| metadata == WHOLE_LINE_METADATA);
     Some(CopiedText { text, is_whole_line })
-}
-
-/// Returns the line ending new files and single-line files get: the platform's.
-const fn platform_line_ending() -> LineEnding {
-    if cfg!(windows) { LineEnding::CarriageReturnLineFeed } else { LineEnding::LineFeed }
 }
 
 impl Focusable for EditorView {

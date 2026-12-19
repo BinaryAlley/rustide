@@ -6,8 +6,8 @@ use std::{
 };
 
 use rustide_host_protocol::{
-    EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, MessageFromHost, PROTOCOL_VERSION, ProjectEvaluatedNotification,
-    ProjectEvaluationOutcome, ProjectItem, RequestId, encode_message_line,
+    EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, ItemPattern, MessageFromHost, PROTOCOL_VERSION,
+    ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, encode_message_line,
 };
 use tempfile::TempDir;
 
@@ -49,7 +49,7 @@ impl FakeHostProgram {
             let notification = ProjectEvaluatedNotification {
                 request_id,
                 project_path: project_path.to_string_lossy().into_owned(),
-                outcome: ProjectEvaluationOutcome::Evaluated { project: project_of(files) },
+                outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(files)) },
             };
             answer.push_str(&message_line(&MessageFromHost::ProjectEvaluatedNotification(notification))?);
         }
@@ -74,7 +74,7 @@ impl FakeHostProgram {
     }
 }
 
-/// Returns an SDK-style project, with a Dependencies node, that holds `files`.
+/// Returns an SDK-style C# project, with a Dependencies node, that holds `files` and includes its files by pattern, as one whose file says nothing else does.
 pub(crate) fn project_of(files: &[&Path]) -> EvaluatedProject {
     let items =
         files.iter().map(|file| ProjectItem { item_type: "None".to_owned(), path: file.to_string_lossy().into_owned(), link: None, dependent_upon: None });
@@ -84,12 +84,27 @@ pub(crate) fn project_of(files: &[&Path]) -> EvaluatedProject {
         is_sdk_style: true,
         properties_folder: None,
         target_frameworks: vec!["net10.0".to_owned()],
+        root_namespace: Some("Sample".to_owned()),
+        language_version: Some("14.0".to_owned()),
         items: items.collect(),
+        item_patterns: usual_patterns(),
         package_references: Vec::new(),
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
     }
+}
+
+/// Returns the patterns by which an SDK-style C# project includes its files when it changes nothing about them, as MSBuild gives them: with the doubled
+/// separators and the mix of `/` and `\` that its properties lead to.
+fn usual_patterns() -> Vec<ItemPattern> {
+    let left_out = ["bin\\/**", "obj\\/**", "**/*.user", "**/*.*proj", "**/*.sln", "**/*.slnx", "**/.DS_Store", "**/.*/**"];
+    let pattern = |item_type: &str, include: &str, also_left_out: &[&str]| ItemPattern {
+        item_type: item_type.to_owned(),
+        includes: vec![include.to_owned()],
+        excludes: left_out.iter().chain(also_left_out).map(|&text| text.to_owned()).collect(),
+    };
+    vec![pattern("Compile", "**/*.cs", &[]), pattern("EmbeddedResource", "**/*.resx", &[]), pattern("None", "**/*", &["**/*.cs", "**/*.resx"])]
 }
 
 /// Returns `message` as the line a host writes.

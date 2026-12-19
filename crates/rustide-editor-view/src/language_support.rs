@@ -4,13 +4,19 @@ use std::{fmt, path::Path, sync::Arc};
 
 use gpui::{App, Global};
 use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle, StructureProvider};
-use rustide_language::LanguageService;
+use rustide_language::{LanguageService, NewFilePlace};
 use rustide_syntax::Classifier;
 
 /// The file extensions of languages written with braces, which the brace structure provider serves until a language
 /// service gives exact regions.
 const BRACE_LANGUAGE_EXTENSIONS: [&str; 20] =
     ["cs", "csx", "rs", "c", "h", "cc", "cpp", "cxx", "hpp", "hxx", "java", "js", "jsx", "ts", "tsx", "json", "css", "scss", "go", "swift"];
+
+/// What a new JSON file holds.
+const NEW_JSON_FILE: &str = "{\n}\n";
+
+/// What a new XML file holds.
+const NEW_XML_FILE: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n";
 
 /// The brace languages without `//` line comments.
 const WITHOUT_LINE_COMMENTS: [&str; 2] = ["json", "css"];
@@ -42,6 +48,9 @@ pub struct LanguageSupport {
     /// Where Enter between braces puts the `{` in a file (EDITOR-127); `None` leaves it to another registration, and a
     /// file without one keeps the `{` at the end of its line.
     pub opening_brace_style: Option<OpeningBraceStyle>,
+    /// Returns what is in a new file at a place, as the user's settings say, with `\n` at the end of each line (FILEOP-027); `None` leaves it to another
+    /// registration, and a file without one is empty.
+    pub new_file_contents: Option<fn(&NewFilePlace, &App) -> String>,
 }
 
 impl fmt::Debug for LanguageSupport {
@@ -100,8 +109,32 @@ impl Global for Languages {}
 /// and, with a `{` `}` pair, Enter between those braces opens a block (EDITOR-124 to EDITOR-128). Typing an opening
 /// character over a selection puts the pair around it. The [`OpeningBraceStyle`], taken when the file opens, decides
 /// whether Enter between braces also moves a `{` that follows other text to a line of its own.
+///
+/// For a new file, [`new_file_contents_for`] calls [`LanguageSupport::new_file_contents`] once on the user interface thread, before the file exists, so the
+/// function must answer at once from what it gets. `can_handle` is asked with the file's name alone.
 pub fn register_language(app: &mut App, language: LanguageSupport) {
     app.default_global::<Languages>().0.push(language);
+}
+
+/// Returns what is in a new file at `place`, with `\n` at the end of each line: what the last registered language says that serves the file and has contents
+/// for new files, and nothing when there is none.
+pub fn new_file_contents_for(app: &App, place: &NewFilePlace) -> String {
+    let path = Path::new(&place.file_name);
+    let languages = app.try_global::<Languages>();
+    let contents =
+        languages.and_then(|languages| languages.0.iter().rev().filter(|language| (language.can_handle)(path)).find_map(|language| language.new_file_contents));
+    contents.map_or_default(|contents| contents(place, app))
+}
+
+/// Returns whether the file at `path` is one that [`data_file_contents`] has contents for.
+pub(crate) fn is_data_file(path: &Path) -> bool {
+    has_extension_in(path, &["json", "xml", "config"])
+}
+
+/// Returns what is in a new file at `place` of one of the formats for data that belong to no language of their own (FILEOP-026).
+pub(crate) fn data_file_contents(place: &NewFilePlace, _: &App) -> String {
+    let contents = if has_extension_in(Path::new(&place.file_name), &["json"]) { NEW_JSON_FILE } else { NEW_XML_FILE };
+    contents.to_owned()
 }
 
 /// Returns the structure provider for the file at `path`: the last registered one that serves it.

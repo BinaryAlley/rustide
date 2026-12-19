@@ -1,9 +1,14 @@
-//! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`] and [`SettingsFileError`] types.
+//! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`SettingsFileError`], [`NewItemNameError`] and [`FileOperationError`] types.
 
-use std::path::PathBuf;
+use std::{
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+};
 
 use rustide_host_protocol::{PROTOCOL_VERSION, ProtocolError};
 use rustide_text::TextError;
+
+use crate::FailureReason;
 
 /// Why opening or loading a solution failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -140,4 +145,96 @@ pub enum SettingsFileError {
         /// The operating system's reason.
         reason: String,
     },
+}
+
+/// Why a name cannot be used for a new file or folder (FILEOP-023, FILEOP-075). The texts are the ones the user sees.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NewItemNameError {
+    /// There is no name, or none but `.`.
+    #[error("Enter a name.")]
+    Empty,
+    /// The name leads out of the folder the item is made in.
+    #[error("Only names and folders below this one are possible here.")]
+    OutsideFolder,
+    /// A list has nothing at one side of a comma.
+    #[error("A name is missing between two commas.")]
+    MissingBetweenCommas,
+    /// A list has the same name twice, or one that would be both a file and a folder.
+    #[error("{name} is in the list twice.")]
+    Twice {
+        /// The name, as it was written the second time.
+        name: String,
+    },
+    /// The name has a character that Windows does not allow.
+    #[error("A name cannot contain {}.", visible(*character))]
+    ForbiddenCharacter {
+        /// The character.
+        character: char,
+    },
+    /// The name ends with a dot, which Windows would drop.
+    #[error("A name cannot end with a dot.")]
+    TrailingDot,
+    /// Windows keeps the name for a device, such as `CON`.
+    #[error("Windows reserves this name.")]
+    Reserved,
+    /// The name has more characters than file systems allow.
+    #[error("The name is too long.")]
+    TooLong,
+}
+
+/// Returns `character` as it can be shown in a sentence: a control character by its number.
+fn visible(character: char) -> String {
+    if character.is_control() { format!("the character U+{:04X}", u32::from(character)) } else { character.to_string() }
+}
+
+/// Why a file or folder could not be made. The texts are the ones the user sees (FILEOP-024, FILEOP-180).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FileOperationError {
+    /// A file or folder has the name already. It was not touched.
+    #[error("{} already exists here.", name_of(path))]
+    AlreadyExists {
+        /// What has the name.
+        path: PathBuf,
+    },
+    /// The operating system could not do it.
+    #[error("{} could not be created: {reason}.", name_of(path))]
+    Failed {
+        /// The file or folder that could not be made.
+        path: PathBuf,
+        /// Why, in our words.
+        reason: FailureReason,
+        /// What the operating system reported, for the log.
+        system_message: String,
+    },
+}
+
+impl FileOperationError {
+    /// Returns the name of the file or folder that could not be made.
+    pub fn item_name(&self) -> String {
+        let (Self::AlreadyExists { path } | Self::Failed { path, .. }) = self;
+        name_of(path)
+    }
+
+    /// Returns why it could not be made, in our words, as a part of the sentence that the error itself is.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::AlreadyExists { .. } => "already exists here".to_owned(),
+            Self::Failed { reason, .. } => reason.to_string(),
+        }
+    }
+
+    /// Returns the error of making the file or folder at `path`, for which the operating system reported `error`.
+    pub(crate) fn of_creating(path: &Path, error: &io::Error) -> Self {
+        let path = path.to_path_buf();
+        if error.kind() == ErrorKind::AlreadyExists {
+            Self::AlreadyExists { path }
+        } else {
+            Self::Failed { path, reason: FailureReason::of(error), system_message: error.to_string() }
+        }
+    }
+}
+
+/// Returns the name of the file or folder at `path`.
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy()).into_owned()
 }

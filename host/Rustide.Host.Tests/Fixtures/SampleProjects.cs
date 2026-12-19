@@ -66,6 +66,32 @@ internal sealed class SampleProjects : IDisposable
 
     public void Dispose() => Directory.Delete(SolutionFolder, recursive: true);
 
+    /// <summary>
+    /// Writes a project <paramref name="name"/> in a folder of that name, next to the others, with
+    /// <paramref name="files"/>, paths relative to its folder, as empty files. A path ending with <c>/</c> is an empty folder.
+    /// </summary>
+    /// <param name="name">The project's name.</param>
+    /// <param name="content">The whole text of the project file.</param>
+    /// <param name="files">The files and empty folders to make.</param>
+    /// <returns>The absolute path of the project file.</returns>
+    public string WriteProject(string name, string content, params string[] files)
+    {
+        string projectFile = $"{name}/{name}.csproj";
+        WriteFile(projectFile, content);
+        foreach (string file in files)
+        {
+            if (file.EndsWith('/'))
+            {
+                Directory.CreateDirectory(PathOf($"{name}/{file}"));
+            }
+            else
+            {
+                WriteFile($"{name}/{file}", "");
+            }
+        }
+        return PathOf(projectFile);
+    }
+
     private void WriteFile(string relativePath, string content)
     {
         string path = PathOf(relativePath);

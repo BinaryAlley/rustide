@@ -217,6 +217,7 @@ impl FakeHostProcess {
                 | MessageToHost::CancelRequestNotification(_)
                 | MessageToHost::OpenWorkspaceRequest(_)
                 | MessageToHost::WorkspaceClosedNotification(_)
+                | MessageToHost::SourceFilesAddedNotification(_)
                 | MessageToHost::ClassifyRequest(_)
                 | MessageToHost::CompletionRequest(_)
                 | MessageToHost::CompletionDescriptionRequest(_)

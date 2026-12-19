@@ -425,3 +425,32 @@ fn scroll_to_caret_when_the_caret_moves_should_scroll_as_little_as_needed() {
         assert_eq!(result, px(expected), "case: {case}");
     }
 }
+
+/// Covers FILEOP-022: the owner selects the part that typing replaces.
+#[test]
+fn select_range_when_called_should_select_that_part_so_that_typing_replaces_it() {
+    // Arrange
+    let mut fixture = FieldFixture::new("Class1.cs");
+
+    // Act
+    fixture.field.update(&mut fixture.window, |field, field_context| field.select_range(0..6, field_context));
+    let selected = fixture.read();
+    fixture.window.simulate_input("Ü");
+
+    // Assert
+    assert_eq!(selected, ("Class1.cs".to_owned(), 0..6));
+    assert_eq!(fixture.read(), ("Ü.cs".to_owned(), 2..2));
+}
+
+#[test]
+fn select_range_when_it_does_not_fit_the_text_should_select_whole_characters_inside_it() {
+    // Arrange
+    let mut fixture = FieldFixture::new("aüb");
+
+    // Act
+    fixture.field.update(&mut fixture.window, |field, field_context| field.select_range(2..99, field_context));
+
+    // Assert
+    let (text, selection) = fixture.read();
+    assert!(text.get(selection.clone()).is_some(), "{selection:?}");
+}

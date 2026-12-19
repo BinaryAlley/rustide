@@ -539,6 +539,7 @@ impl SolutionExplorer {
         self.follow_selection(context);
         self.refresh_rows(context);
         self.update_results(context);
+        self.select_new_item(context);
     }
 
     /// Shows `rows`, the results for the solution as it is now, in place of the older ones. They were built with `expansion` expanded.
@@ -554,6 +555,7 @@ impl SolutionExplorer {
         self.refresh_rows(context);
         drop_in_background(replaced, context);
         self.update_results(context);
+        self.select_new_item(context);
     }
 
     /// Selects the node that was selected when this search was shown before, if the results have it, or else the topmost match (SESEARCH-046, SESEARCH-096).

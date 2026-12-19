@@ -6,6 +6,7 @@ mod fake_solution_load;
 mod hostile_input;
 mod navigation_history;
 mod output_text;
+mod sample_solution_folder;
 mod settings_file;
 mod solution_file;
 mod solution_file_fixture;

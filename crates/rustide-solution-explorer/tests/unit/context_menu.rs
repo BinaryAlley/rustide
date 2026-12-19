@@ -52,6 +52,8 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
     let mut registered: HashSet<_> = explorer_commands().into_iter().map(|command| command.id).collect();
     // The build feature's command, for which the Solution Explorer registers a placeholder (BUILD-005).
     registered.insert(CommandId::new("build.build-solution"));
+    // The shell's command of File > New, which is the first row of the solution's Add submenu (FILEOP-200).
+    registered.insert(CommandId::new("file.new-project"));
 
     for kind in kinds_with_menus() {
         // Act
@@ -151,4 +153,96 @@ fn context_menu_when_node_is_wwwroot_should_replace_open_with_browser_rows() {
     assert_eq!(web_root.get(..2), Some(&["view-in-browser".to_owned(), "browse-with".to_owned()][..]));
     assert_eq!(web_root.get(2..), properties.get(1..), "SECTX-019");
     assert_ne!(command_id("view-in-browser").as_str(), "solution-explorer.unknown");
+}
+
+/// Returns the rows of the Add submenu of a node of `kind`, a separator as "-", and whether each can be chosen; `None` when the menu has no such submenu.
+fn add_rows(kind: NodeKind) -> Option<Vec<(String, bool)>> {
+    let commands = explorer_commands();
+    let label_of = |id: &CommandId| match commands.iter().find(|command| command.id == *id) {
+        Some(command) => command.label.to_owned(),
+        // The command of File > New, which the shell brings.
+        None if id.as_str() == "file.new-project" => "New Project...".to_owned(),
+        None => String::new(),
+    };
+    let rows = context_menu(kind, true).into_iter().find_map(|item| match item {
+        MenuItem::Submenu { label: "Add", items } => Some(items),
+        MenuItem::Submenu { .. } | MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::Separator => None,
+    })?;
+    let row = |item: &MenuItem| match item {
+        MenuItem::Command(id) => (label_of(id), true),
+        MenuItem::DisabledCommand(id) => (label_of(id), false),
+        MenuItem::Submenu { label, .. } => ((*label).to_owned(), true),
+        MenuItem::Separator => ("-".to_owned(), false),
+    };
+    Some(rows.iter().map(row).collect())
+}
+
+/// Covers FILEOP-200 and FILEOP-007: a folder has the rows of a project without those of references. Rows whose feature does not exist yet are there as well,
+/// drawn as not implemented (AGENTS.md rule 30).
+#[test]
+fn context_menu_when_node_takes_items_should_list_what_can_be_added() {
+    // Arrange
+    let items = ["New Item...", "Existing Item...", "Existing Item as Link...", "New Folder"];
+    let references = ["-", "Project Reference...", "Shared Project Reference...", "COM Reference...", "-", "Service Reference..."];
+    let others = ["-", "Class...", "-", "New EditorConfig"];
+    let in_a_project = [&items[..], &references, &others].concat();
+    let in_a_folder = [&items[..], &others].concat();
+    let cases = [
+        (NodeKind::Project(ProjectKind::CSharp), &in_a_project),
+        (NodeKind::Project(ProjectKind::Web), &in_a_project),
+        (NodeKind::Folder, &in_a_folder),
+        (NodeKind::PropertiesFolder, &in_a_folder),
+        (NodeKind::WebRootFolder, &in_a_folder),
+    ];
+
+    for (kind, labels) in cases {
+        // Act
+        let rows = add_rows(kind);
+
+        // Assert
+        let expected: Vec<(String, bool)> = labels.iter().map(|&label| (label.to_owned(), label != "-")).collect();
+        assert_eq!(rows, Some(expected), "case: {kind:?}");
+    }
+}
+
+/// Covers FILEOP-200: new solution items come with stage 8, so New Item..., which works elsewhere and therefore is not red, cannot be chosen here.
+#[test]
+fn context_menu_when_node_is_the_solution_or_a_solution_folder_should_list_what_can_be_added_there() {
+    // Arrange
+    let expected = [
+        ("New Project...", true),
+        ("Existing Project...", true),
+        ("Existing Web Site...", true),
+        ("-", false),
+        ("New Item...", false),
+        ("Existing Item...", true),
+        ("New Solution Folder", true),
+        ("-", false),
+        ("New EditorConfig", true),
+    ]
+    .map(|(label, can_be_chosen)| (label.to_owned(), can_be_chosen));
+
+    for kind in [NodeKind::Solution, NodeKind::SolutionFolder] {
+        // Act
+        let rows = add_rows(kind);
+
+        // Assert
+        assert_eq!(rows.as_deref(), Some(&expected[..]), "case: {kind:?}");
+    }
+}
+
+/// Covers the edge case "The project is still loading or failed to load" and FILEOP-007.
+#[test]
+fn context_menu_when_node_takes_no_items_should_offer_no_new_item() {
+    // Arrange
+    let kinds = [NodeKind::FailedProject, NodeKind::File(FileKind::CSharp), NodeKind::Dependencies, NodeKind::DependencyGroup(DependencyGroupKind::Projects)];
+
+    for kind in kinds {
+        // Act
+        let rows = add_rows(kind).unwrap_or_default();
+
+        // Assert
+        let can_add = rows.iter().any(|(label, can_be_chosen)| *can_be_chosen && (label == "New Item..." || label == "New Folder"));
+        assert!(!can_add, "case: {kind:?}: {rows:?}");
+    }
 }

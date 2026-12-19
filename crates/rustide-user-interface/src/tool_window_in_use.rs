@@ -15,7 +15,7 @@ use crate::{DockingService, ToolWindowId, text_field_in_use::TextFieldInUse};
 /// back. The commands that move the focus, such as showing a tool window and activating a document, set it as well, so
 /// that it is right without a window too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct ToolWindowInUse {
+pub struct ToolWindowInUse {
     /// The tool window.
     id: Option<ToolWindowId>,
 }
@@ -23,8 +23,8 @@ pub(crate) struct ToolWindowInUse {
 impl Global for ToolWindowInUse {}
 
 impl ToolWindowInUse {
-    /// Returns the tool window the user works in.
-    pub(crate) fn current(app: &App) -> Option<ToolWindowId> {
+    /// Returns the tool window the user works in, or `None` while they work in the active document or nowhere in particular.
+    pub fn current(app: &App) -> Option<ToolWindowId> {
         app.try_global::<Self>().and_then(|in_use| in_use.id)
     }
 

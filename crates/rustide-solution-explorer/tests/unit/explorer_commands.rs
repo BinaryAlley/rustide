@@ -87,3 +87,46 @@ fn build_solution_placeholder_when_called_should_look_and_be_limited_as_the_real
     assert_eq!((command.label, command.shortcut, command.icon), ("Build Solution", Some("F6"), Some("build")));
     assert_eq!(command.agent_access, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
 }
+
+/// Covers FILEOP-213: stopping needs no permission, and the number is optional.
+#[test]
+fn explorer_commands_when_called_should_let_agents_stop_a_file_operation() {
+    // Act
+    let command = explorer_commands().into_iter().find(|command| command.id.as_str() == "solution-explorer.stop-file-operation");
+
+    // Assert
+    let command = command.expect("the command is listed");
+    let parameters: Vec<(&str, bool)> = command.parameters.iter().map(|parameter| (parameter.name, parameter.is_required)).collect();
+    assert_eq!((command.availability, command.agent_access), (CommandAvailability::Available, AgentAccess::Harmless));
+    assert_eq!(parameters, [("number", false)]);
+}
+
+/// Covers FILEOP-200, FILEOP-201 and FILEOP-210: what works with stage 1 and what is still red, with the shortcuts that work everywhere.
+#[test]
+fn explorer_commands_when_called_should_have_the_commands_that_add_items() {
+    // Arrange
+    let cases = [
+        ("solution-explorer.add-new-item", true, Some("Ctrl+Shift+A")),
+        ("solution-explorer.set-new-item-name", true, None),
+        ("solution-explorer.confirm-new-item", true, None),
+        ("solution-explorer.cancel-new-item", true, None),
+        ("solution-explorer.add-new-folder", true, None),
+        ("solution-explorer.add-existing-item", false, Some("Shift+Alt+A")),
+        ("solution-explorer.add-existing-item-as-link", false, None),
+        ("solution-explorer.add-solution-folder", false, None),
+        ("solution-explorer.add-class", false, Some("Shift+Alt+C")),
+    ];
+
+    // Act
+    let commands = explorer_commands();
+
+    // Assert
+    let new_item = commands.iter().find(|command| command.id.as_str() == "solution-explorer.add-new-item");
+    assert_eq!(new_item.map(|command| command.more_shortcuts), Some(&["Shift+F2"][..]));
+    for (id, is_implemented, shortcut) in cases {
+        let command = commands.iter().find(|command| command.id.as_str() == id);
+        assert_eq!(command.map(|command| command.availability == CommandAvailability::Available), Some(is_implemented), "case: {id}");
+        assert_eq!(command.and_then(|command| command.shortcut), shortcut, "case: {id}");
+        assert_eq!(command.and_then(|command| command.shortcut_context), None, "case: {id}: works everywhere in the main window");
+    }
+}

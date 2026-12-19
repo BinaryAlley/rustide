@@ -269,6 +269,16 @@ pub struct ThemeMetrics {
     pub dialog_button_gap: LogicalPixels,
     /// The space between a dialog's buttons and its bottom edge (EDITOR-121).
     pub dialog_button_bottom: LogicalPixels,
+    /// The height of a text box in a dialog, borders included (FILEOP-021).
+    pub dialog_text_box_height: LogicalPixels,
+    /// The space between the left border of a text box in a dialog and its text.
+    pub dialog_text_box_text_inset: LogicalPixels,
+    /// The width of the dialog for a new item (FILEOP-021).
+    pub new_item_dialog_width: LogicalPixels,
+    /// The width that the box for the name of a new item keeps however long the folder before it is (FILEOP-021).
+    pub new_item_name_minimum_width: LogicalPixels,
+    /// The space between the folder of a new item and the box for its name.
+    pub new_item_folder_gap: LogicalPixels,
     /// The width of the lists under Undo and Redo, borders included (UNDOREDO-025).
     pub undo_list_width: LogicalPixels,
     /// Where the text of their rows starts, from the list's left border (UNDOREDO-025).

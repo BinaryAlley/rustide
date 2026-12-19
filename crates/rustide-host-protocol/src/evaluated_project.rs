@@ -1,6 +1,6 @@
 //! The [`EvaluatedProject`] type.
 
-use crate::{PackageReference, ProjectItem};
+use crate::{ItemPattern, PackageReference, ProjectItem};
 
 /// What MSBuild evaluation found in one project: its kind, its files and folders, and what it depends on.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,8 +16,15 @@ pub struct EvaluatedProject {
     pub properties_folder: Option<String>,
     /// The target frameworks, such as `net10.0`.
     pub target_frameworks: Vec<String>,
+    /// The namespace that the types of the project's own folder belong to, such as `Sample.Library`; `None` when the project names none.
+    pub root_namespace: Option<String>,
+    /// The version of the project's language, as the project or its SDK names it, such as `14.0` or `latest`; the lowest one when it has several target
+    /// frameworks. `None` when nothing names one.
+    pub language_version: Option<String>,
     /// The files and folders the project shows.
     pub items: Vec<ProjectItem>,
+    /// What decides by itself which files are items of the project; empty for a project that lists each of its files.
+    pub item_patterns: Vec<ItemPattern>,
     /// The packages the project references.
     pub package_references: Vec<PackageReference>,
     /// The absolute paths of the projects the project references.

@@ -53,6 +53,20 @@ pub(crate) const EDIT_PROJECT_FILE: CommandId = CommandId::new("solution-explore
 pub(crate) const EXPAND_NODE: CommandId = CommandId::new("solution-explorer.expand-node");
 /// Clicking an expanded row's chevron: collapses a node.
 pub(crate) const COLLAPSE_NODE: CommandId = CommandId::new("solution-explorer.collapse-node");
+/// Context menus and Ctrl+Shift+A: opens the dialog for a new item, or adds what it is given (FILEOP-020).
+pub(crate) const ADD_NEW_ITEM: CommandId = CommandId::new("solution-explorer.add-new-item");
+/// The dialog's box: what was typed in it (FILEOP-024).
+pub(crate) const SET_NEW_ITEM_NAME: CommandId = CommandId::new("solution-explorer.set-new-item-name");
+/// The dialog's Add button (FILEOP-025).
+pub(crate) const CONFIRM_NEW_ITEM: CommandId = CommandId::new("solution-explorer.confirm-new-item");
+/// The dialog's Cancel button, Esc and closing its window.
+pub(crate) const CANCEL_NEW_ITEM: CommandId = CommandId::new("solution-explorer.cancel-new-item");
+/// The dialog's button for the window with all templates (FILEOP-028).
+pub(crate) const SHOW_ALL_TEMPLATES: CommandId = CommandId::new("solution-explorer.show-all-templates");
+/// Context menus: adds a folder (FILEOP-030).
+pub(crate) const ADD_NEW_FOLDER: CommandId = CommandId::new("solution-explorer.add-new-folder");
+/// Esc in the tree, and Cancel in the dialog, while files are added: stops after the current item (FILEOP-004, FILEOP-213).
+pub(crate) const STOP_FILE_OPERATION: CommandId = CommandId::new("solution-explorer.stop-file-operation");
 
 /// The key context of the Solution Explorer.
 pub(crate) const KEY_CONTEXT: &str = "SolutionExplorer";
@@ -80,6 +94,52 @@ const OPTIONAL_NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
+/// The node that the commands that add something add to.
+const ADD_TO_PARAMETER: CommandParameter = CommandParameter {
+    name: "node",
+    description: "The key of the project or folder to add to, as the state solution-explorer.tree lists it; for a file, the folder it is in. When left out, the folder of the active document while a document has the focus, or else the selected node.",
+    kind: ParameterKind::Text,
+    is_required: false,
+};
+
+/// The input of the command that adds files.
+const ADD_NEW_ITEM_PARAMETERS: &[CommandParameter] = &[
+    ADD_TO_PARAMETER,
+    CommandParameter {
+        name: "name",
+        description: "The name of the file, with folders before it if they are to be made too, such as Data/Order.cs. A name that ends with / makes only folders, and commas separate several names. When left out, the dialog opens.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that adds a folder.
+const ADD_NEW_FOLDER_PARAMETERS: &[CommandParameter] = &[
+    ADD_TO_PARAMETER,
+    CommandParameter {
+        name: "name",
+        description: "The name of the folder; NewFolder1 or the next number that is free when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of the command that types in the dialog for a new item.
+const NEW_ITEM_NAME_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "name",
+    description: "The text for the box, in place of what is there, written as for solution-explorer.add-new-item.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of the command that stops an operation on files.
+const STOP_FILE_OPERATION_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "number",
+    description: "The number of the operation, as the state solution-explorer.file-operations lists it; the one that runs when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
 /// The input of the command that searches.
 const SEARCH_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "text",
@@ -103,7 +163,7 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 72] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.pending-changes-filter", "Pending Changes Filter", Some("Ctrl+[, P"), Some("pending-changes-filter")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -154,9 +214,18 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
     ("solution-explorer.overview", "Overview", None, None),
     ("solution-explorer.manage-client-side-libraries", "Manage Client-Side Libraries...", None, None),
-    ("solution-explorer.add-project-reference", "Add Project Reference...", None, None),
-    ("solution-explorer.add-shared-project-reference", "Add Shared Project Reference...", None, None),
-    ("solution-explorer.add-com-reference", "Add COM Reference...", None, None),
+    ("solution-explorer.add-project-reference", "Project Reference...", None, None),
+    ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
+    ("solution-explorer.add-com-reference", "COM Reference...", None, None),
+    ("solution-explorer.add-existing-item", "Existing Item...", Some("Shift+Alt+A"), Some("existing-item")),
+    ("solution-explorer.add-existing-item-as-link", "Existing Item as Link...", None, Some("existing-item-as-link")),
+    ("solution-explorer.add-solution-folder", "New Solution Folder", None, Some("new-folder")),
+    ("solution-explorer.add-class", "Class...", Some("Shift+Alt+C"), None),
+    ("solution-explorer.add-editor-config", "New EditorConfig", None, None),
+    ("solution-explorer.add-existing-project", "Existing Project...", None, None),
+    ("solution-explorer.add-existing-web-site", "Existing Web Site...", None, None),
+    ("solution-explorer.add-service-reference", "Service Reference...", None, None),
+    ("solution-explorer.show-all-templates", "Show All Templates", None, None),
     ("solution-explorer.update-packages", "Update...", None, None),
     ("solution-explorer.exclude-from-project", "Exclude From Project", None, None),
     ("solution-explorer.view-in-browser", "View in Browser", None, Some("browser-window")),
@@ -169,14 +238,33 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.build-docker-image", "Build Docker Image", None, None),
 ];
 
+/// The commands whose rows have a shorter label in the Add submenu, where "Add" stands before them already: identifier and the label everywhere else
+/// (FILEOP-200).
+const LONG_LABELS: [(&str, &str); 3] = [
+    ("solution-explorer.add-project-reference", "Add Project Reference..."),
+    ("solution-explorer.add-shared-project-reference", "Add Shared Project Reference..."),
+    ("solution-explorer.add-com-reference", "Add COM Reference..."),
+];
+
 /// The identifier returned for a suffix that names no command; tests check that every menu resolves.
 const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
 
 /// Returns the identifier of the Solution Explorer command `solution-explorer.<suffix>`.
 pub(crate) fn command_id(suffix: &str) -> CommandId {
-    let known = [COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COPY_FULL_PATH, OPEN, EDIT_PROJECT_FILE, SELECT_NODE, EXPAND_NODE, COLLAPSE_NODE]
-        .into_iter()
-        .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
+    let known = [
+        COLLAPSE_ALL,
+        COLLAPSE_ALL_DESCENDANTS,
+        COPY_FULL_PATH,
+        OPEN,
+        EDIT_PROJECT_FILE,
+        SELECT_NODE,
+        EXPAND_NODE,
+        COLLAPSE_NODE,
+        ADD_NEW_ITEM,
+        ADD_NEW_FOLDER,
+    ]
+    .into_iter()
+    .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
     known.into_iter().find(|id| id.as_str().strip_prefix("solution-explorer.") == Some(suffix)).unwrap_or(UNKNOWN)
 }
 
@@ -200,6 +288,17 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(BACK, "Back").with_icon("navigate-backward"),
         Command::new(FORWARD, "Forward").with_icon("navigate-forward"),
         Command::new(HOME, "Home").with_icon("home"),
+        Command::new(ADD_NEW_ITEM, "New Item...")
+            .with_long_label("Add New Item...")
+            .with_shortcut("Ctrl+Shift+A")
+            .with_more_shortcuts(&["Shift+F2"])
+            .with_icon("new-item")
+            .with_parameters(ADD_NEW_ITEM_PARAMETERS),
+        Command::new(ADD_NEW_FOLDER, "New Folder").with_icon("new-folder").with_parameters(ADD_NEW_FOLDER_PARAMETERS),
+        Command::new(SET_NEW_ITEM_NAME, "Set New Item Name").with_parameters(NEW_ITEM_NAME_PARAMETERS),
+        Command::new(CONFIRM_NEW_ITEM, "Add New Item"),
+        Command::new(CANCEL_NEW_ITEM, "Cancel New Item"),
+        Command::new(STOP_FILE_OPERATION, "Stop File Operation").with_parameters(STOP_FILE_OPERATION_PARAMETERS),
     ];
     for (id, label, shortcut, icon) in NOT_IMPLEMENTED {
         let mut command = Command::new(CommandId::new(id), label).with_agent_access(agent_access(id)).not_implemented();
@@ -208,6 +307,9 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         }
         if let Some(icon) = icon {
             command = command.with_icon(icon);
+        }
+        if let Some((_, long_label)) = LONG_LABELS.iter().find(|(long_id, _)| *long_id == id) {
+            command = command.with_long_label(long_label);
         }
         commands.push(command);
     }

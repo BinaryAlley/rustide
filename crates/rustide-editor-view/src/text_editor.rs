@@ -13,7 +13,7 @@ use crate::{
     completion_list_view::register_completion_preferences,
     editor_commands::register_editor_commands,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
-    language_support::{has_slash_line_comments, is_brace_language},
+    language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     register_language,
 };
 
@@ -43,6 +43,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             indentation_provider: Some(Arc::new(BraceIndentationProvider::default())),
             bracket_pairs: None,
             opening_brace_style: None,
+            new_file_contents: None,
         },
     );
     register_language(
@@ -56,6 +57,21 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
             indentation_provider: None,
             bracket_pairs: None,
             opening_brace_style: None,
+            new_file_contents: None,
+        },
+    );
+    register_language(
+        app,
+        LanguageSupport {
+            can_handle: is_data_file,
+            structure_provider: None,
+            line_comment: None,
+            classifier: None,
+            language_service: None,
+            indentation_provider: None,
+            bracket_pairs: None,
+            opening_brace_style: None,
+            new_file_contents: Some(data_file_contents),
         },
     );
     register_document_editor(

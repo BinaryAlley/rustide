@@ -1,4 +1,4 @@
-//! Shortening a name in the middle so that it fits (DOCWELL-008).
+//! Shortening a name in the middle so that it fits (DOCWELL-008, FILEOP-021).
 
 /// The text that stands for the characters left out.
 const ELLIPSIS: &str = "...";

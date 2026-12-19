@@ -1,6 +1,7 @@
 //! The extension points of a language's services that understand the code: a language contributes a
 //! [`LanguageService`], the editor opens a [`LanguageDocument`] for each document of the language, keeps it told of
-//! every version, and asks it what the code means: the classifications of the second pass of coloring, and the completion list.
+//! every version, and asks it what the code means: the classifications of the second pass of coloring, and the completion list. A [`NewFilePlace`] tells a
+//! language what it needs to write the contents of a new file.
 
 mod completion_commit;
 mod completion_description;
@@ -13,6 +14,7 @@ pub mod fixtures;
 mod language_document;
 mod language_service;
 mod language_service_error;
+mod new_file_place;
 
 pub use completion_commit::CompletionCommit;
 pub use completion_description::{CompletionDescription, DescriptionPart};
@@ -22,3 +24,4 @@ pub use completion_trigger::CompletionTrigger;
 pub use language_document::{LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, SemanticClassification};
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
+pub use new_file_place::NewFilePlace;

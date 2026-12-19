@@ -59,6 +59,7 @@ fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, Tem
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         register_language(
@@ -72,6 +73,7 @@ fn open(context: &TestAppContext, text: &str) -> Result<(Entity<EditorView>, Tem
                 indentation_provider: None,
                 bracket_pairs: None,
                 opening_brace_style: None,
+                new_file_contents: None,
             },
         );
         EditorView::open(path.clone(), app)

@@ -5,7 +5,7 @@ use std::num::NonZeroU32;
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
-    EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest, RequestId, Utf16Offset, WorkspaceClosedNotification,
+    EvaluateProjectsRequest, MessageToHost, OpenWorkspaceRequest, RequestId, SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -71,6 +71,13 @@ fn serialize_when_message_is_about_the_workspace_or_a_document_should_name_its_t
         (
             MessageToHost::DocumentClosedNotification(DocumentClosedNotification { path: "C:/a.cs".to_owned() }),
             r#"{"type":"documentClosedNotification","body":{"path":"C:/a.cs"}}"#,
+        ),
+        (
+            MessageToHost::SourceFilesAddedNotification(SourceFilesAddedNotification {
+                project_path: "C:/a.csproj".to_owned(),
+                paths: vec!["C:/a.cs".to_owned()],
+            }),
+            r#"{"type":"sourceFilesAddedNotification","body":{"projectPath":"C:/a.csproj","paths":["C:/a.cs"]}}"#,
         ),
         (
             MessageToHost::ClassifyRequest(ClassifyRequest {

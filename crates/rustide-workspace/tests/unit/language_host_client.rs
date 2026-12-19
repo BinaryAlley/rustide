@@ -1,16 +1,20 @@
 //! Unit tests for [`LanguageHostClient`].
 
-use std::{env, thread};
+use std::{env, path::Path, slice, thread};
 
 use rustide_host_protocol::{
     CancelRequestNotification, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest, CompletionCommitResponse,
     CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionOutcome, CompletionRequest, CompletionResponse,
-    CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluationCompletion,
-    MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION, Utf16Offset, WorkspaceClosedNotification,
+    CompletionTrigger, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsResponse,
+    EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceRequest, OpenWorkspaceResponse, PROTOCOL_VERSION, ProjectEvaluatedNotification,
+    ProjectEvaluationOutcome, RequestId, SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
 };
 use rustide_text::{TextSnapshot, TextVersion};
 
-use crate::{LanguageHostClient, LanguageHostEvent, WorkspaceError, fixtures::FakeLanguageHost};
+use crate::{
+    LanguageHostClient, LanguageHostEvent, WorkspaceError,
+    fixtures::{FakeLanguageHost, project_of},
+};
 
 #[test]
 fn open_workspace_when_no_host_is_running_should_start_one_on_another_thread() {
@@ -975,7 +979,7 @@ fn request_when_completion_answer_arrives_after_its_request_was_dropped_should_g
 #[test]
 fn request_when_host_fails_to_start_should_fail_each_completion_request() {
     // Arrange
-    let requests: [fn(rustide_host_protocol::RequestId) -> MessageToHost; 3] = [
+    let requests: [fn(RequestId) -> MessageToHost; 3] = [
         |request_id| {
             MessageToHost::CompletionRequest(CompletionRequest {
                 request_id,
@@ -1008,4 +1012,122 @@ fn request_when_host_fails_to_start_should_fail_each_completion_request() {
         // Assert
         assert!(matches!(result, Some(Err(WorkspaceError::HostFailed { .. } | WorkspaceError::HostStartFailed { .. }))), "unexpected result: {result:?}");
     }
+}
+
+/// Covers FILEOP-192: the host knows of the new file before it gets its text, so the document is in its project from the start.
+#[test]
+fn add_source_files_when_the_document_is_opened_next_should_tell_the_host_first() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let (project, file) = (env::temp_dir().join("Sample.csproj"), env::temp_dir().join("Order.cs"));
+    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+
+    // Act
+    client.add_source_files(&project, slice::from_ref(&file));
+    client.open_document(&file, &TextSnapshot::new("class Order;", TextVersion::default()));
+
+    // Assert
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    host.receive_until(|message| matches!(message, MessageToHost::DocumentOpenedNotification(_))).expect("the document is opened");
+    let expected = SourceFilesAddedNotification { project_path: project.to_string_lossy().into_owned(), paths: vec![file.to_string_lossy().into_owned()] };
+    let is_told_first = matches!(
+        host.received(),
+        [.., MessageToHost::SourceFilesAddedNotification(added), MessageToHost::DocumentOpenedNotification(_)] if *added == expected
+    );
+    assert!(is_told_first, "{host:?}");
+}
+
+/// A host that starts later reads the projects from the disk, where the files are, so nothing has to be kept for it and none is started.
+#[test]
+fn add_source_files_when_no_host_is_running_should_not_start_one() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+
+    // Act
+    client.add_source_files(&env::temp_dir().join("Sample.csproj"), &[env::temp_dir().join("Order.cs")]);
+
+    // Assert
+    let _workspace = client.open_workspace(&env::temp_dir().join("Sample.slnx"));
+    let mut host = fake_host.next_start().expect("opening the workspace starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    assert!(matches!(host.receive(), Some(MessageToHost::OpenWorkspaceRequest(_))), "{host:?}");
+}
+
+/// Returns the identifier of the evaluation request that `message` is, if it is one for `project` alone.
+fn evaluation_request_for(message: Option<MessageToHost>, project: &Path) -> Option<RequestId> {
+    if let Some(MessageToHost::EvaluateProjectsRequest(request)) = message
+        && request.project_paths == [project.to_string_lossy()]
+    {
+        Some(request.request_id)
+    } else {
+        None
+    }
+}
+
+/// Covers FILEOP-012 and FILEOP-194: one project is read again by the host that is running, not all of them by a new one.
+#[test]
+fn evaluate_project_when_the_host_answers_should_resolve_with_what_it_found() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let project = env::temp_dir().join("Sample.csproj");
+    let evaluated = ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&env::temp_dir().join("Order.cs")])) };
+
+    // Act
+    let pending = client.evaluate_project(&env::temp_dir(), &project);
+
+    // Assert
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
+    let notification = ProjectEvaluatedNotification { request_id, project_path: project.to_string_lossy().into_owned(), outcome: evaluated.clone() };
+    host.send(&MessageFromHost::ProjectEvaluatedNotification(notification)).expect("the client reads the host's messages");
+    host.send(&MessageFromHost::EvaluateProjectsResponse(EvaluateProjectsResponse { request_id, completion: EvaluationCompletion::Completed }))
+        .expect("the client reads the host's messages");
+    assert_eq!(fake_host.wait_for(pending), Some(Ok(evaluated)));
+}
+
+#[test]
+fn evaluate_project_when_the_host_fails_or_stops_should_return_an_error() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let project = env::temp_dir().join("Sample.csproj");
+    let failed = client.evaluate_project(&env::temp_dir(), &project);
+    let stopped = client.evaluate_project(&env::temp_dir(), &project);
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
+
+    // Act
+    let completion = EvaluationCompletion::Failed { message: "no SDK was found".to_owned() };
+    host.send(&MessageFromHost::EvaluateProjectsResponse(EvaluateProjectsResponse { request_id, completion })).expect("the client reads the host's messages");
+    let failed_result = fake_host.wait_for(failed);
+    host.exit();
+    let stopped_result = fake_host.wait_for(stopped);
+
+    // Assert
+    assert!(matches!(&failed_result, Some(Err(error)) if error.to_string().contains("no SDK was found")), "{failed_result:?}");
+    assert!(matches!(stopped_result, Some(Err(_))), "{stopped_result:?}");
+}
+
+#[test]
+fn evaluate_project_when_the_pending_result_is_dropped_should_cancel_it_at_the_host() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let client = fake_host.client();
+    let project = env::temp_dir().join("Sample.csproj");
+    let pending = client.evaluate_project(&env::temp_dir(), &project);
+    let mut host = fake_host.next_start().expect("the first message starts a host");
+    host.send_ready().expect("the client reads the host's messages");
+    let request_id = evaluation_request_for(host.receive(), &project).expect("the request names the project alone");
+
+    // Act
+    drop(pending);
+
+    // Assert
+    assert_eq!(host.receive(), Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id })));
 }

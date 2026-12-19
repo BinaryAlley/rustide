@@ -21,7 +21,7 @@ pub enum ProjectEvaluationOutcome {
     /// The project was evaluated.
     Evaluated {
         /// What the evaluation found.
-        project: EvaluatedProject,
+        project: Box<EvaluatedProject>,
     },
     /// The project could not be evaluated.
     Failed {

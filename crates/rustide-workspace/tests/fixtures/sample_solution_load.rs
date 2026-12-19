@@ -112,7 +112,10 @@ impl SampleSolutionLoad {
     pub fn tree(&self) -> SolutionTree {
         let mut session = SolutionSession::new(self.solution.clone());
         for name in Self::PROJECTS {
-            session.apply_project_outcome(&self.project_path(name), ProjectEvaluationOutcome::Evaluated { project: self.project(name, usual_files(name)) });
+            session.apply_project_outcome(
+                &self.project_path(name),
+                ProjectEvaluationOutcome::Evaluated { project: Box::new(self.project(name, usual_files(name))) },
+            );
         }
         session.build_tree()
     }
@@ -121,7 +124,7 @@ impl SampleSolutionLoad {
     /// `/` relative to the project's folder.
     pub fn tree_with_files(&self, name: &str, files: &[&str]) -> SolutionTree {
         let mut session = SolutionSession::new(self.solution.clone());
-        session.apply_project_outcome(&self.project_path(name), ProjectEvaluationOutcome::Evaluated { project: self.project(name, files) });
+        session.apply_project_outcome(&self.project_path(name), ProjectEvaluationOutcome::Evaluated { project: Box::new(self.project(name, files)) });
         session.build_tree()
     }
 
@@ -138,7 +141,7 @@ impl SampleSolutionLoad {
     /// Reports the project `name` as evaluated, holding `files` in place of its usual ones, written with `/` relative to the project's folder. A project that
     /// was evaluated before changes, as when files are added, removed or renamed.
     pub fn evaluate_project_with(&self, name: &str, files: &[&str]) {
-        let outcome = ProjectEvaluationOutcome::Evaluated { project: self.project(name, files) };
+        let outcome = ProjectEvaluationOutcome::Evaluated { project: Box::new(self.project(name, files)) };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
     }
 

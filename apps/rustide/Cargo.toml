@@ -40,6 +40,7 @@ gpui = { workspace = true, features = ["test-support"] }
 rustide-automation = { workspace = true, features = ["fixtures"] }
 rustide-commands.workspace = true
 rustide-git = { workspace = true, features = ["fixtures"] }
+rustide-host-protocol.workspace = true
 rustide-testkit.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace = { workspace = true, features = ["fixtures"] }

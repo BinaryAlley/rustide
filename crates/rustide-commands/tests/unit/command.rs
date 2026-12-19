@@ -27,6 +27,20 @@ fn builders_when_chained_should_set_each_property() {
     assert_eq!(command.availability, CommandAvailability::NotImplemented);
 }
 
+/// Covers FILEOP-200: a command whose row in a submenu leaves out what the submenu says already has its whole name everywhere else.
+#[test]
+fn full_label_when_there_is_a_long_label_should_return_that_and_otherwise_the_label() {
+    // Arrange
+    let command = Command::new(CommandId::new("test.add-reference"), "Reference...");
+
+    // Act
+    let without = command.full_label();
+    let with_one = command.with_long_label("Add Reference...").full_label();
+
+    // Assert
+    assert_eq!((without, with_one), ("Reference...", "Add Reference..."));
+}
+
 /// The parameters of the test command: a required path and an optional node.
 const PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "path", description: "The solution file.", kind: ParameterKind::Path, is_required: true },

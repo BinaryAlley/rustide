@@ -173,6 +173,7 @@ impl EditorFixture {
                     indentation_provider: None,
                     bracket_pairs: None,
                     opening_brace_style: None,
+                    new_file_contents: None,
                 },
             );
         });
@@ -210,6 +211,7 @@ impl EditorFixture {
                     indentation_provider,
                     bracket_pairs,
                     opening_brace_style,
+                    new_file_contents: None,
                 },
             );
         });
@@ -230,6 +232,7 @@ impl EditorFixture {
                     indentation_provider: None,
                     bracket_pairs: None,
                     opening_brace_style: None,
+                    new_file_contents: None,
                 },
             );
         });

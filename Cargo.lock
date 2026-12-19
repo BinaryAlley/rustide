@@ -4683,6 +4683,7 @@ dependencies = [
  "rustide-error-list-window",
  "rustide-find-in-files",
  "rustide-git",
+ "rustide-host-protocol",
  "rustide-platform",
  "rustide-solution-explorer",
  "rustide-testkit",
@@ -4780,7 +4781,10 @@ dependencies = [
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
+ "serde",
+ "serde_json",
  "tempfile",
+ "tracing",
  "tree-sitter-c-sharp",
 ]
 
@@ -4927,6 +4931,9 @@ dependencies = [
  "gpui",
  "proptest",
  "rustide-commands",
+ "rustide-editor-view",
+ "rustide-language",
+ "rustide-platform",
  "rustide-testkit",
  "rustide-theme",
  "rustide-user-interface",

@@ -22,5 +22,5 @@ mod language_support;
 mod text_editor;
 
 pub use editor_view::EditorView;
-pub use language_support::{LanguageSupport, register_language};
+pub use language_support::{LanguageSupport, new_file_contents_for, register_language};
 pub use text_editor::{TEXT_EDITOR, register_text_editor};

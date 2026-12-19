@@ -67,7 +67,7 @@ impl FakeSolutionLoad {
 
     /// Reports the project `index` as evaluated.
     pub fn evaluate_project(&self, index: usize) {
-        self.report_project(index, ProjectEvaluationOutcome::Evaluated { project: project_of(&[&self.project_file(index)]) });
+        self.report_project(index, ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&self.project_file(index)])) });
     }
 
     /// Reports that the project `index` could not be evaluated.

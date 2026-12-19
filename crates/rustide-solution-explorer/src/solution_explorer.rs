@@ -1,6 +1,6 @@
 //! The [`SolutionExplorer`] type.
 
-use std::{iter, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{iter, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
@@ -8,10 +8,10 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems, Setting,
+    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems, Setting,
     SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
-    ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, tool_window_toolbar,
-    toolbar_state,
+    ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_exit_work, register_tool_window, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -19,12 +19,17 @@ use serde_json::{Value, json};
 use crate::{
     context_menu::context_menu,
     explorer_commands::{
-        BACK, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE,
-        FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS,
-        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, build_solution_placeholder, explorer_commands,
+        ADD_NEW_FOLDER, ADD_NEW_ITEM, BACK, CANCEL_NEW_ITEM, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
+        CONFIRM_NEW_ITEM, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
+        PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SET_NEW_ITEM_NAME, SHOW_ALL_FILES,
+        STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, build_solution_placeholder, explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ArrowStep, ExplorerTree},
+    file_operations::FileOperations,
+    item_adding::NewSelection,
+    new_item_form::NewItemForm,
+    search_box::{render_progress_line, run_later},
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
 };
@@ -35,6 +40,9 @@ const OPENS_PROJECT_FILES: Setting<bool> = Setting {
     default: true,
     description: "Whether Enter and a double click on a project in the Solution Explorer open its project file. Otherwise they expand or collapse the project.",
 };
+
+/// How long Rustide waits for the file that is being written when it exits (EXITING-011).
+const EXIT_PATIENCE: Duration = Duration::from_secs(10);
 
 /// The Solution Explorer: toolbar, search box and the open solution's tree (SETREE-004), or the results of a search in its place.
 #[derive(Debug)]
@@ -54,6 +62,12 @@ pub struct SolutionExplorer {
     /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
     /// the pointer's position.
     pending_context_menu: Option<(usize, Point<Pixels>)>,
+    /// The dialog for a new item, while it is open.
+    pub(crate) new_item: Option<NewItemForm>,
+    /// The operations on files.
+    pub(crate) operations: FileOperations,
+    /// The item that was added last, until the tree has it and it is selected.
+    pub(crate) new_selection: Option<NewSelection>,
     /// The focus handle of the tree, which the search box's is inside.
     pub(crate) focus_handle: FocusHandle,
     /// The subscriptions to the solution and the tree control.
@@ -87,6 +101,9 @@ impl SolutionExplorer {
                 tree_view,
                 context_menu: None,
                 pending_context_menu: None,
+                new_item: None,
+                operations: FileOperations::default(),
+                new_selection: None,
                 focus_handle,
                 _subscriptions: subscriptions,
             }
@@ -94,8 +111,7 @@ impl SolutionExplorer {
         let current_tree = solution.read(app).tree();
         explorer.update(app, |this, context| this.show_tree(current_tree, context));
         for command in explorer_commands() {
-            let handler = handler_for(command.id, &explorer);
-            CommandDispatcher::register(app, command, handler)?;
+            register_command(command, &explorer, app)?;
         }
         CommandDispatcher::register_placeholder(app, build_solution_placeholder())?;
         Self::limit_commands(&explorer, app);
@@ -109,10 +125,43 @@ impl SolutionExplorer {
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
         }
+        Self::register_file_states(&explorer, app);
+        Self::register_exit(&explorer, app);
         Ok(explorer)
     }
 
-    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020).
+    /// Registers what is finished before Rustide ends: the item that an operation on files is making.
+    fn register_exit(explorer: &Entity<Self>, app: &mut App) {
+        let exiting = explorer.clone();
+        let finish = Rc::new(move |finish_app: &mut App| exiting.update(finish_app, Self::finish_operations));
+        if let Err(error) = register_exit_work(app, ExitWork { name: "Solution Explorer", limit: EXIT_PATIENCE, finish }) {
+            tracing::warn!(%error, "Rustide does not wait for operations on files when it exits");
+        }
+    }
+
+    /// Registers the states of the dialog for a new item and of the operations on files (FILEOP-213, FILEOP-214).
+    fn register_file_states(explorer: &Entity<Self>, app: &mut App) {
+        let (form_explorer, operations_explorer) = (explorer.clone(), explorer.clone());
+        let registered = [
+            StateRegistry::register(
+                app,
+                "solution-explorer.new-item",
+                "The dialog Add New Item, or null while it is closed: the folder that the item goes to, the name typed, the message why it cannot be used, and whether Add is enabled.",
+                Rc::new(move |reader_app| form_explorer.read(reader_app).new_item.as_ref().map_or(Value::Null, NewItemForm::to_json)),
+            ),
+            StateRegistry::register(
+                app,
+                "solution-explorer.file-operations",
+                "The last operations that made files and folders, oldest first: each with its number, kind, target, how many items are done out of the total, and its result: running, succeeded, stopped, or failed with the item and the reason.",
+                Rc::new(move |reader_app| operations_explorer.read(reader_app).operations.to_json()),
+            ),
+        ];
+        for id in registered.into_iter().filter_map(Result::err) {
+            tracing::warn!(id, "a state of the Solution Explorer is already registered");
+        }
+    }
+
+    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), and when something can be added (FILEOP-004, FILEOP-011).
     fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
         for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
             let enabled = explorer.clone();
@@ -120,6 +169,21 @@ impl SolutionExplorer {
         }
         let checked = explorer.clone();
         CommandDispatcher::set_run_check(app, HOME, Rc::new(move |checked_app| checked.read(checked_app).check_can_go_home(checked_app)));
+        let checks: [(CommandId, ExplorerCheck); 3] =
+            [(ADD_NEW_ITEM, Self::check_can_add_item), (ADD_NEW_FOLDER, Self::check_can_operate), (CONFIRM_NEW_ITEM, Self::check_can_confirm)];
+        for (id, check) in checks {
+            let asked = explorer.clone();
+            CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
+        }
+        let enablements: [(CommandId, ExplorerEnablement); 3] = [
+            (ADD_NEW_ITEM, Self::can_add_item_here),
+            (ADD_NEW_FOLDER, Self::can_add_folder_here),
+            (CONFIRM_NEW_ITEM, |this, enabled_app| this.check_can_confirm(enabled_app).is_ok()),
+        ];
+        for (id, is_enabled) in enablements {
+            let enabled = explorer.clone();
+            CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| is_enabled(enabled.read(enabled_app), enabled_app)));
+        }
     }
 
     /// Returns the tree shown: the results of a search, or else the full tree, if a solution is open.
@@ -141,6 +205,7 @@ impl SolutionExplorer {
             (None, None) => {}
             (None, full_tree) => {
                 let closed = full_tree.take();
+                self.abandon_adding(context);
                 self.clear_search(context);
                 self.search.forget_history();
                 self.follow_selection(context);
@@ -162,6 +227,7 @@ impl SolutionExplorer {
                 }
                 drop_in_background(replaced, context);
                 self.update_results(context);
+                self.select_new_item(context);
             }
         }
     }
@@ -227,8 +293,8 @@ impl SolutionExplorer {
         });
     }
 
-    /// Handles a key pressed in the tree: the arrow keys, Enter (SETREE-033, SETREE-034) and Esc (SESEARCH-023). The search box is inside the tree's focus, but
-    /// handles these keys itself.
+    /// Handles a key pressed in the tree: the arrow keys, Enter (SETREE-033, SETREE-034) and Esc (FILEOP-004, SESEARCH-023). The search box is inside the
+    /// tree's focus, but handles these keys itself.
     fn tree_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if event.keystroke.modifiers.modified() || !self.focus_handle.is_focused(window) {
             return;
@@ -250,22 +316,30 @@ impl SolutionExplorer {
                     self.run_on_node(vec![command], node_id, context);
                 }
             }
+            "escape" if self.operations.is_running() => run_later(STOP_FILE_OPERATION, context),
             "escape" if self.escape_from_tree(window, context) => {}
             _ => return,
         }
         context.stop_propagation();
     }
 
+    /// Returns whether the context menu of a node is open, also while the command chosen from it starts.
+    pub(crate) const fn is_context_menu_open(&self) -> bool {
+        self.context_menu.is_some()
+    }
+
     /// Returns the node of the tree shown whose key is `key`, or why there is none (SESEARCH-082).
-    fn find_node(&self, key: &str) -> Result<NodeId, String> {
+    pub(crate) fn find_node(&self, key: &str) -> Result<NodeId, String> {
         let tree = self.shown_tree().ok_or_else(no_solution)?;
         let place = if tree.searched().is_some() { " among the search results" } else { "" };
         tree.find(&NodeKey::from(key)).ok_or_else(|| format!("no node{place} has the key {key}"))
     }
 
-    /// Selects the node whose key is `key`, expanding its ancestors so that it is visible.
-    fn select_node(&mut self, key: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+    /// Selects the node whose key is `key`, expanding its ancestors so that it is visible. An item that was added and is not in the tree yet does not take the
+    /// selection away later.
+    pub(crate) fn select_node(&mut self, key: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let node_id = self.find_node(key)?;
+        self.new_selection = None;
         self.shown_tree_mut()?.select(node_id);
         self.follow_selection(context);
         self.refresh_rows(context);
@@ -446,6 +520,33 @@ fn usual_toolbar_items() -> [ToolbarItem; 11] {
     ]
 }
 
+/// Says whether something can be done in the Solution Explorer now.
+type ExplorerEnablement = fn(&SolutionExplorer, &App) -> bool;
+
+/// Says why something cannot be done in the Solution Explorer now, if that is so.
+type ExplorerCheck = fn(&SolutionExplorer, &App) -> Result<(), String>;
+
+/// Registers `command`, acting on `explorer`.
+fn register_command(command: Command, explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), CommandError> {
+    let adding = explorer.clone();
+    match command.id {
+        ADD_NEW_ITEM => CommandDispatcher::register_maybe_starting(
+            app,
+            command,
+            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_new_item(arguments, context))),
+        ),
+        ADD_NEW_FOLDER => CommandDispatcher::register_starting(
+            app,
+            command,
+            Rc::new(move |arguments, run_app| adding.update(run_app, |this, context| this.add_new_folder(arguments, context))),
+        ),
+        CONFIRM_NEW_ITEM => {
+            CommandDispatcher::register_starting(app, command, Rc::new(move |_, run_app| adding.update(run_app, SolutionExplorer::confirm_new_item)))
+        }
+        id => CommandDispatcher::register(app, command, handler_for(id, explorer)),
+    }
+}
+
 /// Returns the handler of the Solution Explorer command `id`, acting on `explorer`, or `None` for commands that do
 /// nothing yet.
 fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<CommandHandler> {
@@ -496,9 +597,23 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
             explorer.update(app, SolutionExplorer::go_home);
             Ok(())
         }),
+        SET_NEW_ITEM_NAME => {
+            Rc::new(move |arguments, app| explorer.update(app, |this, context| this.set_new_item_name(arguments.get("name").unwrap_or_default(), context)))
+        }
+        CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
+        STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
         _ => return None,
     };
     Some(handler)
+}
+
+/// Closes the dialog for a new item, after running the command that stops its operation while one runs (FILEOP-213).
+fn cancel_new_item(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<(), String> {
+    if explorer.read(app).has_operation_to_cancel() {
+        let outcome = CommandDispatcher::run(STOP_FILE_OPERATION, &CommandArguments::default(), app);
+        tracing::debug!(?outcome, "the dialog for a new item was cancelled while its operation ran");
+    }
+    explorer.update(app, SolutionExplorer::cancel_new_item)
 }
 
 /// Shows and activates the Solution Explorer and gives its search box the focus, with all its text selected. Nothing happens when the box has the focus already
@@ -525,7 +640,7 @@ fn no_solution() -> String {
 }
 
 /// Returns why a command that acts on the selected node failed.
-fn no_selection() -> String {
+pub(crate) fn no_selection() -> String {
     "no node is selected".to_owned()
 }
 
@@ -590,6 +705,10 @@ impl Render for SolutionExplorer {
         }
         self.follow_search_focus(window, context);
         let focus_handle = self.focus_handle.clone();
+        let progress_line = self
+            .operations
+            .takes_long()
+            .then(|| div().absolute().top_0().left_0().right_0().child(render_progress_line("solution-explorer-operation-progress", context)));
         let tree = self.render_search_message(context).unwrap_or_else(|| self.tree_view.clone().into_any_element());
         div()
             .id("solution-explorer")
@@ -607,7 +726,7 @@ impl Render for SolutionExplorer {
             .on_key_down(context.listener(Self::tree_key_down))
             .child(tool_window_toolbar(self.toolbar_items(), context))
             .child(self.render_search_box(window, context))
-            .child(div().flex_1().min_h_0().mt(px(2.0)).child(tree))
+            .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }

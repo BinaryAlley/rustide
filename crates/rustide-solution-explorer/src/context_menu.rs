@@ -1,6 +1,7 @@
 //! The context menu of each kind of node (SECTX-003 to SECTX-022).
 
 use rustide_commands::{CommandId, MenuItem};
+use rustide_user_interface::NEW_PROJECT;
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
 use crate::explorer_commands::{BUILD_SOLUTION, command_id};
@@ -16,11 +17,74 @@ enum Row {
     Dimmed(&'static str),
     /// A submenu with this label; its rows are not observed yet.
     Submenu(&'static str),
+    /// The Add submenu with these rows (FILEOP-200).
+    Add(&'static [Self]),
     /// A separator.
     Line,
 }
 
-use Row::{Dimmed, Line, Run, RunOther, Submenu};
+use Row::{Add, Dimmed, Line, Run, RunOther, Submenu};
+
+/// What can be added to the solution and to a solution folder. New Item... comes with the items of solution folders, until then it works elsewhere only.
+const ADD_TO_SOLUTION: &[Row] = &[
+    RunOther(NEW_PROJECT),
+    Run("add-existing-project"),
+    Run("add-existing-web-site"),
+    Line,
+    Dimmed("add-new-item"),
+    Run("add-existing-item"),
+    Run("add-solution-folder"),
+    Line,
+    Run("add-editor-config"),
+];
+
+/// What can be added to a project.
+const ADD_TO_PROJECT: &[Row] = &[
+    Run("add-new-item"),
+    Run("add-existing-item"),
+    Run("add-existing-item-as-link"),
+    Run("add-new-folder"),
+    Line,
+    Run("add-project-reference"),
+    Run("add-shared-project-reference"),
+    Run("add-com-reference"),
+    Line,
+    Run("add-service-reference"),
+    Line,
+    Run("add-class"),
+    Line,
+    Run("add-editor-config"),
+];
+
+/// What can be added to a project that could not be loaded: nothing now, though the rows are there.
+const ADD_TO_FAILED_PROJECT: &[Row] = &[
+    Dimmed("add-new-item"),
+    Run("add-existing-item"),
+    Run("add-existing-item-as-link"),
+    Dimmed("add-new-folder"),
+    Line,
+    Run("add-project-reference"),
+    Run("add-shared-project-reference"),
+    Run("add-com-reference"),
+    Line,
+    Run("add-service-reference"),
+    Line,
+    Run("add-class"),
+    Line,
+    Run("add-editor-config"),
+];
+
+/// What can be added to a folder of a project.
+const ADD_TO_FOLDER: &[Row] = &[
+    Run("add-new-item"),
+    Run("add-existing-item"),
+    Run("add-existing-item-as-link"),
+    Run("add-new-folder"),
+    Line,
+    Run("add-class"),
+    Line,
+    Run("add-editor-config"),
+];
 
 /// The rows every node that can have children offers after its first groups (SECTX-003, SECTX-005).
 const COLLAPSE_GROUP: [Row; 3] = [Run("collapse-all-descendants"), Run("scope-to-this"), Run("new-view")];
@@ -31,8 +95,8 @@ pub(crate) fn context_menu(kind: NodeKind, is_expanded: bool) -> Vec<MenuItem> {
     let rows = match kind {
         NodeKind::Solution => solution_menu(),
         NodeKind::SolutionFolder => solution_folder_menu(),
-        NodeKind::Project(project_kind) => project_menu(project_kind),
-        NodeKind::FailedProject => project_menu(ProjectKind::CSharp),
+        NodeKind::Project(project_kind) => project_menu(project_kind, ADD_TO_PROJECT),
+        NodeKind::FailedProject => project_menu(ProjectKind::CSharp, ADD_TO_FAILED_PROJECT),
         NodeKind::Dependencies => dependencies_menu(),
         NodeKind::DependencyGroup(DependencyGroupKind::Packages) => {
             [vec![Run("update-packages"), Run("manage-packages"), Line], COLLAPSE_GROUP.to_vec()].concat()
@@ -46,13 +110,19 @@ pub(crate) fn context_menu(kind: NodeKind, is_expanded: bool) -> Vec<MenuItem> {
         NodeKind::WebRootFolder => folder_menu(vec![Run("view-in-browser"), Run("browse-with")]),
         NodeKind::File(file_kind) => file_menu(file_kind),
     };
-    rows.into_iter()
-        .map(|row| match row {
+    menu_items(&rows, is_expanded)
+}
+
+/// Returns `rows` as the menu shows them for a node whose expansion state is `is_expanded`.
+fn menu_items(rows: &[Row], is_expanded: bool) -> Vec<MenuItem> {
+    rows.iter()
+        .map(|row| match *row {
             Run("collapse-all-descendants") if !is_expanded => MenuItem::DisabledCommand(command_id("collapse-all-descendants")),
             Run(suffix) => MenuItem::Command(command_id(suffix)),
             RunOther(id) => MenuItem::Command(id),
             Dimmed(suffix) => MenuItem::DisabledCommand(command_id(suffix)),
             Submenu(label) => MenuItem::Submenu { label, items: Vec::new() },
+            Add(items) => MenuItem::Submenu { label: "Add", items: menu_items(items, is_expanded) },
             Line => MenuItem::Separator,
         })
         .collect()
@@ -80,7 +150,7 @@ fn solution_menu() -> Vec<Row> {
         Run("project-dependencies"),
         Run("project-build-order"),
         Line,
-        Submenu("Add"),
+        Add(ADD_TO_SOLUTION),
         Run("sync-namespaces"),
         Line,
         Run("configure-startup-projects"),
@@ -103,7 +173,7 @@ fn solution_menu() -> Vec<Row> {
 /// A solution folder's menu (SECTX-011).
 fn solution_folder_menu() -> Vec<Row> {
     [
-        vec![Dimmed("build"), Dimmed("rebuild"), Line, Submenu("Add"), Line],
+        vec![Dimmed("build"), Dimmed("rebuild"), Line, Add(ADD_TO_SOLUTION), Line],
         COLLAPSE_GROUP.to_vec(),
         vec![
             Line,
@@ -123,8 +193,8 @@ fn solution_folder_menu() -> Vec<Row> {
     .concat()
 }
 
-/// A project's menu (SECTX-012 to SECTX-014).
-fn project_menu(kind: ProjectKind) -> Vec<Row> {
+/// A project's menu (SECTX-012 to SECTX-014), with `add_rows` in its Add submenu.
+fn project_menu(kind: ProjectKind, add_rows: &'static [Row]) -> Vec<Row> {
     let is_web = kind == ProjectKind::Web;
     let mut first_group = vec![Run("build"), Run("rebuild"), Run("clean")];
     if matches!(kind, ProjectKind::Test | ProjectKind::Web) {
@@ -136,7 +206,7 @@ fn project_menu(kind: ProjectKind) -> Vec<Row> {
         rows.extend([Run("overview"), Line]);
     }
     rows.extend(COLLAPSE_GROUP);
-    rows.extend([Submenu("File Nesting"), Line, Run("edit-project-file"), Line, Submenu("Build Dependencies"), Line, Submenu("Add"), Run("manage-packages")]);
+    rows.extend([Submenu("File Nesting"), Line, Run("edit-project-file"), Line, Submenu("Build Dependencies"), Line, Add(add_rows), Run("manage-packages")]);
     if is_web {
         rows.push(Run("manage-client-side-libraries"));
     }
@@ -191,7 +261,7 @@ fn dependencies_menu() -> Vec<Row> {
 fn folder_menu(first_rows: Vec<Row>) -> Vec<Row> {
     [
         first_rows,
-        vec![Line, Submenu("Add"), Line],
+        vec![Line, Add(ADD_TO_FOLDER), Line],
         COLLAPSE_GROUP.to_vec(),
         vec![
             Line,

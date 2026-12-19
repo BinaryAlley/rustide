@@ -2,10 +2,12 @@
 
 use std::{
     path::{Path, PathBuf},
+    slice,
     sync::Arc,
 };
 
-use rustide_host_protocol::{EvaluatedProject, ProjectItem};
+use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem};
+use rustide_platform::is_same_path;
 
 use crate::LoadedProject;
 
@@ -23,6 +25,9 @@ fn evaluation_of(files: &[&Path]) -> EvaluatedProject {
         is_sdk_style: true,
         properties_folder: None,
         target_frameworks: Vec::new(),
+        root_namespace: None,
+        language_version: None,
+        item_patterns: Vec::new(),
         items: files.iter().map(item).collect(),
         package_references: Vec::new(),
         project_references: Vec::new(),
@@ -65,4 +70,25 @@ fn eq_when_only_one_project_collected_its_files_should_compare_what_was_evaluate
         // Assert
         assert_eq!(is_equal, expected, "case: {case}");
     }
+}
+
+/// Covers FILEOP-012: a file that the project names already, also in another spelling, is not there twice.
+#[test]
+fn with_items_when_the_project_has_the_file_in_another_spelling_should_follow_the_disk() {
+    // Arrange
+    let folder = project_path().parent().map_or_default(Path::to_path_buf);
+    let listed = folder.join("ORDER.cs");
+    let mut evaluation = evaluation_of(&[&listed]);
+    evaluation.item_patterns = vec![ItemPattern { item_type: "Compile".to_owned(), includes: vec!["**/*.cs".to_owned()], excludes: Vec::new() }];
+    let project = LoadedProject::new(project_path(), evaluation);
+    let added = folder.join("Order.cs");
+
+    // Act
+    let with_both = project.with_items(&[added.clone(), folder.join("New.cs")], &[]);
+    let with_the_same = project.with_items(slice::from_ref(&listed), &[]);
+
+    // Assert
+    let count = with_both.map(|both| both.items.len());
+    assert_eq!(count, Some(if is_same_path(&listed, &added) { 2 } else { 3 }));
+    assert_eq!(with_the_same, None);
 }

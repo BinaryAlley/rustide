@@ -134,6 +134,13 @@ impl TextField {
         }
     }
 
+    /// Selects the text in `range`, given as byte offsets, with the caret at its end, so that typing replaces it. What lies outside the text is left out, and
+    /// an offset inside a character counts as the start of that character.
+    pub fn select_range(&mut self, range: Range<usize>, context: &mut Context<'_, Self>) {
+        self.marked = None;
+        self.select(self.text.floor_char_boundary(range.start), self.text.floor_char_boundary(range.end), context);
+    }
+
     /// Returns the text.
     pub fn text(&self) -> &str {
         &self.text
