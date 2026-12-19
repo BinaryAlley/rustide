@@ -227,7 +227,9 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   of a build's text with its numbers and time. Then whole items leave, the least important first, whatever part they
   stand in: what informs all the time, then the progress of what runs, then what stops it. Only when nothing more can
   leave, the text gets less than 160 px. The 160 px are kept free for a short text too, since otherwise the text would
-  decide which items leave (MAINWIN-046).
+  decide which items leave (MAINWIN-046). In a crowded wide window the gap of 88 px shrinks to 8 px before the text gets
+  less than 160 px. While two things run, the text can get up to 80 px less than that, because the first one does not
+  move (MAINWIN-047; decision, 2026-12-19).
 - **MAINWIN-049** (Windows stage 1, others stage 2) — **Progress on the taskbar button.** What stands in the place of
   MAINWIN-047 with a progress bar can show the same progress on the main window's button in the taskbar (operator,
   2026-12-19, for the build), so that it is seen while the user works in another program. There is one way to do this
