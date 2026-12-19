@@ -38,8 +38,8 @@ project and choosing a configuration comes with those commands.
   and compiles nothing. So a project counts as up to date **only if everything that this spec lists is proven to be
   unchanged**. In any doubt it is started (public documentation: the product follows the same principle).
 - **UPTODATE-002** — **Rustide compares with its record, not times with each other.** A file is unchanged if its size
-  and its time of last change are exactly those in the record. A newer time, an older time and another size all mean:
-  changed. The product mainly asks whether an input is newer than the outputs (public documentation); that misses a file
+  and its time of last change are exactly those in the record. Another size means: changed. If only the time is another
+  one, newer or older, the content decides (UPTODATE-006). The product mainly asks whether an input is newer than the outputs (public documentation); that misses a file
   replaced by an older one, and depends on clocks.
 - **UPTODATE-005** — **An older file that came back.** MSBuild compiles nothing when an output is as old as the input
   or newer (public documentation). So if a source file is replaced by an older one, starting the project would not be
@@ -48,6 +48,19 @@ project and choosing a configuration comes with those commands.
   file is later than every output that the project wrote itself. The same is done if an output in the intermediate
   folder was changed by somebody else. For this the void record of UPTODATE-011 is kept, marked as void: it proves
   nothing, but still tells which files are different.
+- **UPTODATE-006** — **The content decides when the time does not** (idea of the operator, 2026-12-19). For every file a
+  project reads, except those of the SDK and of packages, the record also holds a checksum of the content. If size and
+  checksum are the same, the file is unchanged, whatever its time says, and the record takes over the new time. So
+  saving a file without a change, or going to another branch and back, builds nothing.
+  - The checksum covers the **whole file, never samples** of it: one changed letter between two samples would go
+    unnoticed (UPTODATE-001). It is of a kind with which two different contents practically never agree, with at least
+    128 bits.
+  - It is compared only when the time differs, and in the cases of UPTODATE-013, because reading every file at every
+    build takes longer than asking for its size and time (measured, 2026-12-19, 1,024 source files, already in the
+    system's memory: 0.20 against 0.08 seconds).
+  - It belongs to the state that UPTODATE-012 means: if the file's size or time is another one after it was read, the
+    checksum is worthless.
+  - Files that the project writes have none; for them another time means: changed.
 - **UPTODATE-003** — **Only the disk decides.** What file watchers reported, what is in memory and what Rustide did
   itself may make the check faster by naming what has changed. They never prove that something has not.
 - **UPTODATE-004** — **Without a record a project is started.** That holds however new its outputs look (public
@@ -283,11 +296,12 @@ None. There is nothing of its own to see.
 ## Edge cases
 
 - **The whole solution folder was moved or copied**: records belong to a path, so everything is started once.
-- **Another branch is checked out and then the first one again**: the files have new times, so those projects are
-  started; MSBuild sees the new times too and compiles them.
+- **Another branch is checked out and then the first one again**, without a build in between: the files have new times
+  but the same content, so nothing is started (UPTODATE-006). After a build of the other branch the content differs from
+  the record, and the projects are started.
 - **A commit without a change in files**: every project with the commit in its version is started and compiled, as in a
   terminal (UPTODATE-020). Switching that off in the solution is the author's choice.
-- **Only the time of a file changed**, such as after saving it unchanged: changed.
+- **Only the time of a file changed**, such as after saving it unchanged: not changed (UPTODATE-006).
 - **A project for several target frameworks** is one project: if something changed for one framework, it is started as a
   whole.
 - **The last build's files are in use by a running program**: checking only reads, so nothing fails.
