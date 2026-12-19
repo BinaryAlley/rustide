@@ -239,8 +239,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     Find Previous do not end it.
   - Find Next right after opening goes to the first match inside and Find Previous to the last one, without the message
     about beginning again, whichever end of the selection has the caret. Moving the caret with the keys does not end it.
-    Of a rectangle only its columns count, and `searchedRange` goes from its first letter to its last (decision,
-    2026-12-20).
+    Of a rectangle only its columns count, and the area is one rectangle for each line, as wide as the selected letters; a
+    line that does not reach the columns has none (observed). `searchedRange` goes from its first letter to its last
+    (decision, 2026-12-20).
   - Replace All stays inside, the area grows and shrinks with the new texts and stays, and one Undo takes everything back,
     with the area and the marks. When nothing is left of it, the place is Current document (decision).
   - Find All names "Selection" as the place, and Refresh searches the place where it has moved to.
@@ -311,9 +312,11 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     caret directly before the first letter it is the member; with the caret in the indent in front of it, in a comment
     above it or directly behind its closing brace it is the next outer block, so for a member its type and for a type its
     namespace.
-  - Behind the last character of a member without braces it is the next outer block too. A namespace that is declared for
-    the whole file goes to the end of the last declaration in it. With Current block as the place, Ctrl+F on a match or
-    another selection in one line keeps it and takes the selected text as the search text (decision, 2026-12-20).
+  - Behind the last character of a member without braces, the `;`, it is the next outer block too. A namespace that is
+    declared for the whole file goes from the word `namespace` to the end of the last declaration in it; with the caret
+    between two types it is the block, and behind the last one there is none, also in a comment. With Current block as the
+    place, Ctrl+F on a match or another selection in one line keeps it and takes the selected text as the search text
+    (observed, 2026-12-20).
   - **In a file without such a structure**, as a text file, it is the paragraph, the lines up to the next empty line, with
     the label "Current block (Current Paragraph)". On an empty line there is none (observed, 2026-12-20). It ends with
     its last letter, without the line break, and a line with nothing but spaces counts as empty (decision, 2026-12-20).
