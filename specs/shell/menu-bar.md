@@ -79,6 +79,13 @@ The File menu names the active document in some items; this spec writes it as Cu
 - **MENUBAR-017** — A submenu opens to the right of its parent row. Its top border is level with the top of the
   parent row's highlight box, so its first row sits 3 px lower than the parent row. Its left border lies 2 px inside
   the parent menu's right border, drawn over it.
+- **MENUBAR-051** — **Menus near the edge of the window** (operator, 2026-12-19: the submenu of Add lay far below its
+  row). A menu that does not fit below its place moves up, and one that does not fit to the right moves left, so that all
+  of it can be seen. A submenu goes by where its parent menu really is, not by where it was asked to open: level with its
+  parent row and right beside the parent menu, as MENUBAR-017 says. If there is no room at the right, it opens at the
+  left of the parent menu in the same way, its right border 2 px inside the parent menu's left border. If it is too tall
+  below its row, it moves up only as far as needed. Only if neither side has room may it cover the parent menu. The same
+  holds for submenus of submenus and for every menu: menu bar, context menus and drop-down buttons (decision).
 - **MENUBAR-018** — The parent row stays highlighted while its submenu is open. In the capture the first submenu row
   is highlighted as well, the pointer being on it.
 - **MENUBAR-019** — A submenu opens when the pointer rests on its parent row, or when the row is clicked (inferred:
