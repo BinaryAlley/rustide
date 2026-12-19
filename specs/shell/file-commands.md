@@ -173,22 +173,28 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
 - **FILECMD-042** — **A save that was cut off goes on by itself, as if it was never interrupted** (operator, 2026-12-19).
   When the power fails, or Rustide ends, in the middle of a save, the new text can lie beside the file under a temporary
   name, and the file itself can be missing.
-  - The temporary file tells which file it belongs to, whatever that file's name is, whether it is complete, and for which
-    state of the old file it was made.
-  - When Rustide opens the solution the next time, it finds such files and finishes the saves, without a question, before it
-    reads what they hold: the solution file, project files, documents, and its own settings. The same happens when a
-    single file is opened.
-
-    **The new text is never discarded** (operator, 2026-12-19). Once it is complete it always becomes the file, at once or
-    the next time the solution is opened, whether the file is missing or still there.
-  - If somebody else has changed the file since the save began, the new text becomes the file all the same. What was there
-    is kept beside it under another name, which the Output window tells, so that this text is not lost either (decision).
-  - A temporary file that is not complete, because the power failed while it was being written, is not the new text yet. It
-    would damage the file, so it does not take its place. It is not deleted either, and the Output window names it
-    (decision).
+  - The temporary file tells which file it belongs to, whatever that file's name is, and for which state of the old file it
+    was made. **A text marker at its end says that it is complete** (operator, 2026-12-19). The marker never gets into the
+    file itself, whatever moment the power fails at, and whatever the file holds.
+  - When Rustide opens the solution the next time, it finds such files and finishes the saves before it reads what they
+    hold: the solution file, project files, documents, and its own settings. The same happens when a single file is opened.
+  - A complete new text is never discarded. When the file is missing, or still as it was when the save began, the new text
+    becomes the file, without a question. When somebody else has changed the file since, the user decides (FILECMD-043).
+  - A temporary file that is not complete, because the power failed while it was being written, does not take the file's
+    place, since it would damage it. It is not deleted either, and the Output window names it (decision).
   - A save that is just running, also in another Rustide, is not disturbed, although it looks the same for a moment.
   - The Output window names each file whose save was finished. Finding them must not hold up the opening of a large
     solution, nor the user interface (AGENTS.md rule 24).
+- **FILECMD-043** — **The user decides between two versions** (operator, 2026-12-19). When a save was cut off and the file was
+  changed since by something else, a dialog says so in our own words: which file, that its last save was not finished, and
+  that the file has changed meanwhile. It **shows the two versions side by side**, the file as it is now and the text that was
+  being saved, with the lines that differ marked, and the user picks one.
+  - **Losing data is never the default** (operator). The dialog has no choice that is made by itself: Esc, closing it, or
+    ending Rustide changes nothing, both versions stay, and it asks again when the solution is opened the next time
+    (decision).
+  - It is drawn by Rustide and follows the theme. The solution opens meanwhile with the file as it is now, and takes the
+    chosen version over afterwards. Several such files come one after the other, with their number (decision).
+  - Only the user can answer it, no agent, because one of the two versions is given up by it (ADR 0006; decision).
 
 ### Automation
 
