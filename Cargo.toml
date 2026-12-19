@@ -188,3 +188,7 @@ string_lit_as_bytes = "deny"
 trait_duplication_in_bounds = "deny"
 type_repetition_in_bounds = "deny"
 use_self = "deny"
+
+# Line numbers are enough for readable errors. Full debugging information makes every link write several times as much.
+[profile.dev]
+debug = "line-tables-only"
