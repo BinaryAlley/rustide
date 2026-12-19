@@ -1,9 +1,13 @@
 //! Unit tests for [`DockingService`].
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 
 use crate::{
-    DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, ToolWindowEntry, ToolWindowId, tool_window, tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, RegisteredToolWindow, ToolWindowEntry, ToolWindowId,
+    register_tool_window, show_tool_window, tool_window, tool_window_in_use::ToolWindowInUse,
 };
 
 /// The tool window that floats.
@@ -100,4 +104,59 @@ fn reset_when_the_window_in_use_floats_by_default_should_leave_it() {
     assert_eq!(shown, Ok(()));
     assert_eq!(used_before, (Some(OUTPUT), Some(OUTPUT)));
     assert_eq!(context.read(|app| (docking.read(app).active(), ToolWindowInUse::current(app))), (None, None));
+}
+
+/// Returns a tool window that is docked at the right and closed at first.
+fn closed_tool_window(app: &mut App) -> RegisteredToolWindow {
+    let view = app.new(|view_context| BlankToolWindow { focus_handle: view_context.focus_handle() });
+    tool_window(ToolWindowEntry::new("Output", &view, app), DockSide::Right).closed_at_first()
+}
+
+/// Covers FINDFILES-034: such a window is closed at first and after Reset Window Layout, and opens at its default place.
+#[test]
+fn register_when_the_window_is_closed_at_first_should_open_it_only_when_it_is_shown() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = context.update(|app| app.new(|_| DockingService::new(0.25)));
+    let is_open = || context.read(|app| docking.read(app).layout().is_open(OUTPUT));
+
+    // Act
+    context.update(|app| {
+        let registered = closed_tool_window(app);
+        docking.update(app, |service, docking_context| service.register(OUTPUT, registered, docking_context));
+    });
+    let at_first = is_open();
+    let shown = context.update(|app| docking.update(app, |service, docking_context| service.bring_forward(OUTPUT, docking_context)));
+    let after_showing = is_open();
+    context.update(|app| docking.update(app, DockingService::reset));
+
+    // Assert
+    assert_eq!((at_first, shown, after_showing, is_open()), (false, Ok(()), true, false));
+    assert!(!context.read(|app| docking.read(app).layout().is_floating(OUTPUT)));
+}
+
+/// Covers FINDFILES-005: the window is prepared while the user is still where they come from, and only by its command.
+#[test]
+fn register_tool_window_when_there_is_a_preparation_should_prepare_before_the_command_shows_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let show = CommandId::new("test.show-output");
+    let docking = context.update(|app| {
+        let docking = app.new(|_| DockingService::new(0.25));
+        let (prepared, recorded) = (docking.clone(), Rc::clone(&seen));
+        let preparation = Rc::new(move |prepared_app: &mut App| recorded.borrow_mut().push(prepared.read(prepared_app).layout().is_open(OUTPUT)));
+        let registered = closed_tool_window(app).with_preparation(preparation);
+        register_tool_window(app, &docking, OUTPUT, registered, Command::new(show, "Output")).expect("the command is new");
+        docking
+    });
+
+    // Act
+    let outcome = context.update(|app| CommandDispatcher::run(show, &CommandArguments::default(), app));
+    let shown = context.update(|app| show_tool_window(&docking, OUTPUT, app));
+
+    // Assert
+    assert_eq!((outcome, shown), (CommandOutcome::Completed, Ok(())));
+    assert_eq!(*seen.borrow(), [false], "the window was open already, or was prepared without its command");
+    assert!(context.read(|app| docking.read(app).layout().is_open(OUTPUT)));
 }

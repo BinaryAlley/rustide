@@ -150,6 +150,7 @@ const fn dark_colors() -> ThemeColors {
         dialog_disabled_button_text: ThemeColor::rgb(0x5C, 0x5C, 0x5C),         // THEMEDARK-185
         dialog_text_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                // THEMEDARK-185
         dialog_text_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),              // THEMEDARK-185
+        wrong_field: ThemeColor::rgb(0xF1, 0xBB, 0xBD),                         // THEMEDARK-302
         focus_outline: ThemeColor::rgb(0x99, 0x99, 0x99),                       // THEMEDARK-245
         options_tree_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                 // THEMEDARK-241
         options_group_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                // THEMEDARK-242
@@ -345,6 +346,7 @@ const fn dark_metrics() -> ThemeMetrics {
         list_row_height: LogicalPixels::new(20.0),
         column_heading_height: LogicalPixels::new(20.0),
         list_cell_inset: LogicalPixels::new(4.0),
+        list_level_indent: LogicalPixels::new(10.0),
         list_message_top: LogicalPixels::new(6.0),
         toolbar_text_button_start: LogicalPixels::new(4.0),
         toolbar_text_button_gap: LogicalPixels::new(4.0),
@@ -385,6 +387,22 @@ const fn dark_metrics() -> ThemeMetrics {
         options_group_inset: LogicalPixels::new(10.0),
         options_group_heading_start: LogicalPixels::new(8.0),
         options_grip_size: LogicalPixels::new(12.0),
+        find_window_left_inset: LogicalPixels::new(13.0),
+        find_window_right_inset: LogicalPixels::new(21.0),
+        find_page_height: LogicalPixels::new(26.0),
+        find_text_box_height: LogicalPixels::new(25.0),
+        find_check_box_size: LogicalPixels::new(15.0),
+        find_check_box_pitch: LogicalPixels::new(24.0),
+        find_label_width: LogicalPixels::new(62.0),
+        find_button_width: LogicalPixels::new(106.0),
+        find_button_height: LogicalPixels::new(23.0),
+        find_button_gap: LogicalPixels::new(8.0),
+        find_button_pitch: LogicalPixels::new(39.0),
+        find_results_box_width: LogicalPixels::new(120.0),
+        find_results_search_box_width: LogicalPixels::new(200.0),
+        find_results_row_height: LogicalPixels::new(19.0),
+        find_results_file_width: LogicalPixels::new(150.0),
+        find_results_number_width: LogicalPixels::new(35.0),
     }
 }
 

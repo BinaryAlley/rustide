@@ -1,0 +1,104 @@
+//! The commands that Find in Files has with its windows only (FINDFILES-001, FINDFILES-032, FINDFILES-061).
+
+use std::rc::Rc;
+
+use gpui::{App, Entity};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_user_interface::{CommandDispatcher, CommandHandler};
+
+use crate::{FindInFiles, find_choice::FindChoice, find_commands::enable_while};
+
+/// Edit > Find and Replace > Find in Files: opens the window (FINDFILES-001).
+const SHOW_FIND_WINDOW: CommandId = CommandId::new("edit.find-in-files");
+/// Edit > Find and Replace > Replace in Files, which the page "Replace in Files" runs too (FINDFILES-001).
+pub(crate) const REPLACE_IN_FILES: CommandId = CommandId::new("edit.replace-in-files");
+/// Changes one of the choices in the window (FINDFILES-061).
+pub(crate) const SET_CHOICE: CommandId = CommandId::new("find-in-files.set-choice");
+/// The button "...": chooses the folders to look in (FINDFILES-010).
+pub(crate) const CHOOSE_FOLDERS: CommandId = CommandId::new("find-in-files.choose-folders");
+/// Toolbar: opens the window with the search of the results (FINDFILES-038).
+pub(crate) const MODIFY_FIND: CommandId = CommandId::new("find-in-files.modify-find");
+/// Toolbar: copies the selected results (FINDFILES-034).
+pub(crate) const COPY: CommandId = CommandId::new("find-in-files.copy");
+/// Toolbar: which files' results are shown (FINDFILES-032).
+pub(crate) const FILTER_RESULTS: CommandId = CommandId::new("find-in-files.filter-results");
+/// Toolbar: Clear All Filters (FINDFILES-032).
+pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("find-in-files.clear-all-filters");
+/// Toolbar: how the results are grouped (FINDFILES-032).
+pub(crate) const GROUP_BY: CommandId = CommandId::new("find-in-files.group-by");
+/// Toolbar: Keep Results (FINDFILES-037).
+pub(crate) const KEEP_RESULTS: CommandId = CommandId::new("find-in-files.keep-results");
+/// Toolbar: List View (FINDFILES-036).
+pub(crate) const LIST_VIEW: CommandId = CommandId::new("find-in-files.list-view");
+/// Toolbar: the search box for the results (FINDFILES-032).
+pub(crate) const SEARCH_RESULTS: CommandId = CommandId::new("find-in-files.search-results");
+
+/// The key context of the list of results, where the shortcuts for its rows work.
+pub(crate) const RESULTS_KEY_CONTEXT: &str = "FindResults";
+
+/// Why no agent runs [`SET_CHOICE`].
+const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the window Find and Replace. A search takes its own options.";
+
+/// The input of [`SET_CHOICE`].
+const CHOICE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "choice",
+        description: "What to change: text, matchCase, matchWholeWord, useRegularExpressions or lookIn.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "value",
+        description: "What it becomes: any text for text, true or false for the three options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// Returns the command that shows the window "Find and Replace".
+pub(crate) const fn show_command() -> Command {
+    Command::new(SHOW_FIND_WINDOW, "Find in Files").with_shortcut("Ctrl+Shift+F")
+}
+
+/// Registers the commands of both windows but the one that shows the first. `modify_find` is what Modify Find does.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFiles>, modify_find: CommandHandler) -> Result<(), CommandError> {
+    let changed = service.clone();
+    let set_choice: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let name = arguments.get("choice").unwrap_or_default();
+        let choice = FindChoice::from_name(name).ok_or_else(|| format!("There is no choice called \"{name}\"."))?;
+        FindInFiles::change_choice(&changed, choice, arguments.get("value").unwrap_or_default(), handler_app)
+    });
+    let set_command = Command::new(SET_CHOICE, "Set Find Choice")
+        .with_parameters(CHOICE_PARAMETERS)
+        .with_agent_access(AgentAccess::UserOnly { reason: CHOICES_ARE_THE_USERS });
+    CommandDispatcher::register(app, set_command, Some(set_choice))?;
+    CommandDispatcher::register(app, Command::new(MODIFY_FIND, "Modify Find").with_icon("pencil"), Some(modify_find))?;
+    enable_while(app, MODIFY_FIND, service, FindInFiles::has_searched);
+    let copied = service.clone();
+    let copy: CommandHandler = Rc::new(move |_, handler_app| copied.read(handler_app).copy_selected(handler_app));
+    let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(RESULTS_KEY_CONTEXT).with_icon("copy");
+    CommandDispatcher::register(app, copy_command, Some(copy))?;
+    enable_while(app, COPY, service, FindInFiles::has_selected_result);
+    for command in placeholder_commands() {
+        CommandDispatcher::register(app, command, None)?;
+    }
+    Ok(())
+}
+
+/// Returns the commands of the windows that do nothing yet.
+fn placeholder_commands() -> [Command; 7] {
+    [
+        Command::new(CHOOSE_FOLDERS, "Choose Search Folders..."),
+        Command::new(FILTER_RESULTS, "Filter Find Results"),
+        Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"),
+        Command::new(GROUP_BY, "Group Find Results"),
+        Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"),
+        Command::new(LIST_VIEW, "List View").with_icon("list-view"),
+        Command::new(SEARCH_RESULTS, "Search Find Results"),
+    ]
+    .map(Command::not_implemented)
+}

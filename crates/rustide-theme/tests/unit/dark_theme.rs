@@ -596,3 +596,18 @@ fn dark_theme_when_called_should_size_the_output_window_as_specified() {
     assert_eq!(metrics.output_text_inset, LogicalPixels::new(13.0));
     assert_eq!((metrics.output_source_box_width, metrics.output_source_box_minimum_width), (LogicalPixels::new(230.0), LogicalPixels::new(80.0)));
 }
+
+/// Covers the measurements of specs/search/find-in-files.md and THEMEDARK-302 for the windows of Find in Files.
+#[test]
+fn dark_theme_when_called_should_size_and_color_the_windows_of_find_in_files_as_specified() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (metrics, pixels) = (&theme.metrics, LogicalPixels::new);
+    assert_eq!(theme.colors.wrong_field, ThemeColor::rgb(0xF1, 0xBB, 0xBD), "THEMEDARK-302");
+    assert_eq!((metrics.find_text_box_height, metrics.find_check_box_pitch), (pixels(25.0), pixels(24.0)));
+    assert_eq!((metrics.find_button_width, metrics.find_button_height, metrics.find_button_gap), (pixels(106.0), pixels(23.0), pixels(8.0)));
+    assert_eq!((metrics.find_button_pitch, metrics.find_results_row_height), (pixels(39.0), pixels(19.0)));
+    assert!(metrics.find_button_pitch > metrics.find_button_height && metrics.find_check_box_pitch > metrics.find_check_box_size, "rows do not overlap");
+}

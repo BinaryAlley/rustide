@@ -54,6 +54,13 @@ pub(crate) struct UnreadFile {
     pub(crate) reason: String,
 }
 
+impl FoundFile {
+    /// Returns the name of the file without its folder, or the whole path when it does not end in a name.
+    pub(crate) fn name(&self) -> String {
+        self.path.file_name().map_or_else(|| self.path.display().to_string(), |name| name.to_string_lossy().into_owned())
+    }
+}
+
 impl SearchedFile {
     /// Searches `file` for `pattern` as far as `access` allows, or returns `None` when `is_stopped` was set meanwhile. With `should_keep_results` off the
     /// matching lines are only counted. It reads the file, so it runs off the user interface thread.

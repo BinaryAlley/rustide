@@ -7,7 +7,8 @@ use crate::{DockSide, GroupPlace, ToolWindowId};
 /// A feature chooses one when it registers its window ([`crate::register_tool_window`]), and the user can move the window anywhere afterwards. The place says
 /// three things:
 ///
-/// - Whether the window is open at the start and after Reset Window Layout: a docked one is, a floating one is not.
+/// - Whether the window is open at the start and after Reset Window Layout: a docked one is, unless it is registered
+///   [`crate::RegisteredToolWindow::closed_at_first`], and a floating one is not.
 /// - Where it goes when it is shown while the layout does not have it.
 /// - Where Dock puts it when it floats and no docked place is known that it left (DOCK-023).
 ///

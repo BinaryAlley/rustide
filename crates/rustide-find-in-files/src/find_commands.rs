@@ -4,28 +4,31 @@ use std::rc::Rc;
 
 use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, StartingCommandHandler};
+use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, SelectionChange, StartingCommandHandler};
 
 use crate::{FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices};
 
 /// Lists every match (FINDFILES-020).
-const FIND_ALL: CommandId = CommandId::new("find-in-files.find-all");
+pub(crate) const FIND_ALL: CommandId = CommandId::new("find-in-files.find-all");
 /// Goes to the next match (FINDFILES-023).
-const FIND_NEXT: CommandId = CommandId::new("find-in-files.find-next");
+pub(crate) const FIND_NEXT: CommandId = CommandId::new("find-in-files.find-next");
 /// Goes to the previous match (FINDFILES-023).
-const FIND_PREVIOUS: CommandId = CommandId::new("find-in-files.find-previous");
+pub(crate) const FIND_PREVIOUS: CommandId = CommandId::new("find-in-files.find-previous");
 /// Goes to the first match in the next file (FINDFILES-023).
-const SKIP_FILE: CommandId = CommandId::new("find-in-files.skip-file");
+pub(crate) const SKIP_FILE: CommandId = CommandId::new("find-in-files.skip-file");
 /// Runs the search of the results again (FINDFILES-038).
-const REFRESH: CommandId = CommandId::new("find-in-files.refresh");
+pub(crate) const REFRESH: CommandId = CommandId::new("find-in-files.refresh");
 /// Ends what runs (FINDFILES-021).
-const STOP: CommandId = CommandId::new("find-in-files.stop");
+pub(crate) const STOP: CommandId = CommandId::new("find-in-files.stop");
 /// Goes to a result (FINDFILES-034).
-const GO_TO_RESULT: CommandId = CommandId::new("find-in-files.go-to-result");
+pub(crate) const GO_TO_RESULT: CommandId = CommandId::new("find-in-files.go-to-result");
 /// Goes to the next result (FINDFILES-035).
-const NEXT_RESULT: CommandId = CommandId::new("find-in-files.next-result");
+pub(crate) const NEXT_RESULT: CommandId = CommandId::new("find-in-files.next-result");
 /// Goes to the previous result (FINDFILES-035).
-const PREVIOUS_RESULT: CommandId = CommandId::new("find-in-files.previous-result");
+pub(crate) const PREVIOUS_RESULT: CommandId = CommandId::new("find-in-files.previous-result");
+
+/// The key context of both windows of Find in Files, where Stop has the first right to its shortcuts (FINDFILES-021).
+pub(crate) const FIND_KEY_CONTEXT: &str = "FindInFiles";
 
 /// The input of the commands that search.
 const SEARCH_PARAMETERS: &[CommandParameter] = &[
@@ -62,12 +65,26 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[
 ];
 
 /// The input of [`GO_TO_RESULT`].
-const RESULT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
-    name: "result",
-    description: "The id of a result, as the state find-in-files.results lists it.",
-    kind: ParameterKind::Text,
-    is_required: true,
-}];
+const RESULT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "result",
+        description: "The id of a result, as the state find-in-files.results lists it, or of a group, as the state find-in-files.results-window does.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "selection",
+        description: "What becomes of the other rows: only unselects them, toggle keeps them and turns the row itself around, range selects from the row selected last in another way up to this one and nothing else. It is only when left out. With the other two, and for a group, the row is selected and nothing is opened.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "moveFocus",
+        description: "Whether the keyboard focus moves into the document: true or false. It is true when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// Registers the commands, which keep `service` alive.
 ///
@@ -78,18 +95,20 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
     register_searches(app, service)?;
     let stopped = service.clone();
     let stop: CommandHandler = Rc::new(move |_, handler_app| stopped.update(handler_app, FindInFiles::stop));
-    CommandDispatcher::register(app, Command::new(STOP, "Stop Find"), Some(stop))?;
+    let stop_command = Command::new(STOP, "Stop Find").with_shortcut("Alt+F3, S").with_more_shortcuts(&["Ctrl+Break"]).with_preferred_context(FIND_KEY_CONTEXT);
+    CommandDispatcher::register(app, stop_command, Some(stop))?;
     enable_while(app, STOP, service, FindInFiles::is_running);
     let chosen = service.clone();
     let go_to_result: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = arguments.get("result").unwrap_or_default();
-        FindInFiles::go_to_result(&chosen, id, handler_app)
+        FindInFiles::go_to_result(&chosen, id, (selection_change(arguments)?, document_focus(arguments)?), handler_app)
     });
     CommandDispatcher::register(app, Command::new(GO_TO_RESULT, "Go to Find Result").with_parameters(RESULT_PARAMETERS), Some(go_to_result))?;
-    for (id, label, is_forward) in [(NEXT_RESULT, "Next Find Result", true), (PREVIOUS_RESULT, "Previous Find Result", false)] {
+    let neighbors = [(NEXT_RESULT, "Next Find Result", "F8", true), (PREVIOUS_RESULT, "Previous Find Result", "Shift+F8", false)];
+    for (id, label, shortcut, is_forward) in neighbors {
         let listed = service.clone();
         let go_to_neighbor: CommandHandler = Rc::new(move |_, handler_app| FindInFiles::go_to_neighbor(&listed, is_forward, handler_app));
-        CommandDispatcher::register(app, Command::new(id, label), Some(go_to_neighbor))?;
+        CommandDispatcher::register(app, Command::new(id, label).with_shortcut(shortcut), Some(go_to_neighbor))?;
         enable_while(app, id, service, FindInFiles::has_results);
     }
     Ok(())
@@ -124,10 +143,25 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
 }
 
 /// Enables the command `id` while `condition` holds for `service`.
-fn enable_while(app: &mut App, id: CommandId, service: &Entity<FindInFiles>, condition: fn(&FindInFiles) -> bool) {
+pub(crate) fn enable_while(app: &mut App, id: CommandId, service: &Entity<FindInFiles>, condition: fn(&FindInFiles) -> bool) {
     let asked = service.clone();
     let enablement: CommandEnablement = Rc::new(move |enabled_app| condition(asked.read(enabled_app)));
     CommandDispatcher::set_enablement(app, id, enablement);
+}
+
+/// Returns what the argument `selection` says becomes of the other rows: they are unselected when it is left out.
+fn selection_change(arguments: &CommandArguments) -> Result<SelectionChange, String> {
+    let Some(text) = arguments.get("selection") else { return Ok(SelectionChange::Only) };
+    SelectionChange::from_name(text).ok_or_else(|| format!("selection must be only, toggle or range, not \"{text}\"."))
+}
+
+/// Returns what the argument `moveFocus` says becomes of the focus: it moves into the document when it is left out.
+fn document_focus(arguments: &CommandArguments) -> Result<DocumentFocus, String> {
+    match arguments.get("moveFocus") {
+        None | Some("true") => Ok(DocumentFocus::Moves),
+        Some("false") => Ok(DocumentFocus::Stays),
+        Some(_) => Err("moveFocus is either true or false.".to_owned()),
+    }
 }
 
 /// Returns what `arguments` choose, and for the rest what the user chose last.
@@ -154,7 +188,7 @@ fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, 
         }
     }
     if let Some(name) = arguments.get("lookIn") {
-        choices.look_in = LookIn::from_name(name).ok_or_else(|| format!("There is no place to look in called \"{name}\"."))?;
+        choices.look_in = LookIn::from_argument(name)?;
     }
     Ok(choices)
 }

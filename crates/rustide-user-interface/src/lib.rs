@@ -11,6 +11,7 @@ mod asked_question;
 mod asset_folder_source;
 mod background_drop;
 mod caret_blink;
+mod check_box;
 mod closed_folder;
 mod closed_folders;
 mod color_tabs_by;
@@ -20,6 +21,7 @@ mod contributed_groups;
 mod counts;
 mod default_place;
 mod dialog_button;
+mod dialog_drop_down_box;
 mod dialog_frame;
 mod dialog_key;
 mod dialog_text_box;
@@ -35,6 +37,7 @@ mod document_commands;
 mod document_editors;
 mod document_edits;
 mod document_entry;
+mod document_focus;
 mod document_tab;
 mod document_view;
 mod document_visibility;
@@ -179,6 +182,7 @@ pub use agent_permissions::{
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
+pub use check_box::check_box;
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
 pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent};
@@ -189,6 +193,7 @@ pub use command_dispatcher::{
 pub use counts::{to_count, to_float};
 pub use default_place::DefaultPlace;
 pub use dialog_button::{DialogButton, DialogButtonRole};
+pub use dialog_drop_down_box::dialog_drop_down_box;
 pub use dialog_frame::dialog_frame;
 pub use dialog_key::{DialogKey, move_focus};
 pub use dialog_text_box::{dialog_text_box, dialog_text_field_style};
@@ -200,9 +205,9 @@ pub use dock_side::{DockSide, SplitAxis};
 pub use dock_target::{DockTarget, GroupPosition};
 pub use docking_commands::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, FLOAT, POSITION_MENU, RESET_WINDOW_LAYOUT, RESIZE_PANE, SHOW_TOOL_WINDOW,
-    SLIDE_IN, register_docking_commands, register_tool_window, tool_window,
+    SLIDE_IN, add_tool_window, register_docking_commands, register_tool_window, show_tool_window, tool_window,
 };
-pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow};
+pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow, ToolWindowPreparation};
 pub use document_commands::{
     ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB,
     PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents,
@@ -210,6 +215,7 @@ pub use document_commands::{
 pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, open_document, register_document_editor};
 pub use document_edits::{DocumentEdits, DocumentEditsEvent, DocumentEditsFollower};
 pub use document_entry::DocumentEntry;
+pub use document_focus::DocumentFocus;
 pub use document_view::DocumentView;
 pub use document_visibility::DocumentVisibility;
 pub use document_well::{DocumentWell, DocumentWellEvent};
@@ -244,7 +250,7 @@ pub use menu_geometry::{MenuGeometry, MenuRowShape};
 pub use menu_group::{MenuGroup, register_menu_group};
 pub use menu_popup::{MenuPopup, MenuPopupEvent};
 pub use menu_strip::{MenuStrip, TopLevelMenu};
-pub use message_place::open_at_place;
+pub use message_place::{go_to_place, open_at_place};
 pub use middle_ellipsis::shorten_in_middle;
 pub use modal_dialog::{DialogGiveUp, ModalDialog};
 pub use navigation_commands::{CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST};

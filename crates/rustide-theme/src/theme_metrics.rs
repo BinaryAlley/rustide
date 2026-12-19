@@ -319,6 +319,8 @@ pub struct ThemeMetrics {
     pub column_heading_height: LogicalPixels,
     /// The space between the sides of a cell or a heading and its text.
     pub list_cell_inset: LogicalPixels,
+    /// How much further in the text of a row is for each level that it is below another one (FINDFILES-033).
+    pub list_level_indent: LogicalPixels,
     /// The space between the top of a list and the text shown in place of rows (ERRORLIST-005).
     pub list_message_top: LogicalPixels,
     /// The space between the left edge of a toolbar button with a text and its icon.
@@ -399,4 +401,36 @@ pub struct ThemeMetrics {
     pub options_group_heading_start: LogicalPixels,
     /// The grip in the lower right corner of the options window.
     pub options_grip_size: LogicalPixels,
+    /// The space between the left border of the window "Find and Replace" and its controls (specs/search/find-in-files.md, as the ones below).
+    pub find_window_left_inset: LogicalPixels,
+    /// The space between its controls and its right border.
+    pub find_window_right_inset: LogicalPixels,
+    /// The names of its pages, with the line under the chosen one.
+    pub find_page_height: LogicalPixels,
+    /// The box with the search text.
+    pub find_text_box_height: LogicalPixels,
+    /// The sides of a check box there.
+    pub find_check_box_size: LogicalPixels,
+    /// The distance from one check box to the next.
+    pub find_check_box_pitch: LogicalPixels,
+    /// How far a box with a label begins behind the beginning of its label.
+    pub find_label_width: LogicalPixels,
+    /// The buttons, which are as wide as each other.
+    pub find_button_width: LogicalPixels,
+    /// The height of the buttons.
+    pub find_button_height: LogicalPixels,
+    /// The space between two buttons in a row.
+    pub find_button_gap: LogicalPixels,
+    /// The distance from one row of buttons to the next.
+    pub find_button_pitch: LogicalPixels,
+    /// The drop-down boxes in the toolbar of the results of Find in Files.
+    pub find_results_box_width: LogicalPixels,
+    /// The search box there, where there is room.
+    pub find_results_search_box_width: LogicalPixels,
+    /// A row of the results of Find in Files.
+    pub find_results_row_height: LogicalPixels,
+    /// The column File of the results.
+    pub find_results_file_width: LogicalPixels,
+    /// The columns Line and Col of the results.
+    pub find_results_number_width: LogicalPixels,
 }

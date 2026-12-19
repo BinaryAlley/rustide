@@ -10,7 +10,7 @@ use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEntry, DocumentError, DocumentVisibility, SettingsRegistry, SolutionService, TabLayout,
+    DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, SettingsRegistry, SolutionService, TabLayout,
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
@@ -137,9 +137,14 @@ impl DocumentWell {
 
     /// Adds `entry` as the last unpinned tab and activates it; when its file is already open, activates that tab.
     pub fn open(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
+        self.open_with_focus(entry, DocumentFocus::Moves, context);
+    }
+
+    /// Opens `entry` as [`Self::open`] does, with the focus as `focus` says.
+    pub(crate) fn open_with_focus(&mut self, entry: DocumentEntry, focus: DocumentFocus, context: &mut Context<'_, Self>) {
         let path = entry.path().to_path_buf();
         if let Ok(open) = self.own_path(&path) {
-            self.make_active(open, context);
+            self.make_active(open, focus, context);
             return;
         }
         let well = context.entity().downgrade();
@@ -151,7 +156,7 @@ impl DocumentWell {
         let subscription = entry.observe(context, redraw);
         let color = self.coloring.color_of(&path, context);
         self.documents.push(OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
-        self.make_active(path, context);
+        self.make_active(path, focus, context);
     }
 
     /// Activates the document at `path`.
@@ -160,8 +165,13 @@ impl DocumentWell {
     ///
     /// Returns [`DocumentError::NotOpen`] when no document has this path.
     pub fn activate(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
+        self.activate_with_focus(path, DocumentFocus::Moves, context)
+    }
+
+    /// Activates the document at `path` as [`Self::activate`] does, with the focus as `focus` says.
+    pub(crate) fn activate_with_focus(&mut self, path: &Path, focus: DocumentFocus, context: &mut Context<'_, Self>) -> Result<(), DocumentError> {
         let path = self.own_path(path)?;
-        self.make_active(path, context);
+        self.make_active(path, focus, context);
         Ok(())
     }
 
@@ -175,7 +185,7 @@ impl DocumentWell {
         let active = self.recent.first().and_then(|path| self.position(path)).ok_or(DocumentError::NoDocument)?;
         let next = if is_forward { (active + 1) % count } else { (active + count - 1) % count };
         let path = self.documents.get(next).map(|document| document.entry.path().to_path_buf()).ok_or(DocumentError::NoDocument)?;
-        self.make_active(path, context);
+        self.make_active(path, DocumentFocus::Moves, context);
         Ok(())
     }
 
@@ -305,7 +315,7 @@ impl DocumentWell {
         let path = self.own_path(path)?;
         self.is_tab_list_open = false;
         self.bring_into_view(&path, context);
-        self.make_active(path, context);
+        self.make_active(path, DocumentFocus::Moves, context);
         Ok(())
     }
 
@@ -443,14 +453,16 @@ impl DocumentWell {
         &self.drawn.rows
     }
 
-    /// Makes the document at `path` the active one and asks the view to focus it.
-    fn make_active(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+    /// Makes the document at `path` the active one, and asks the view to focus it unless the focus stays.
+    fn make_active(&mut self, path: PathBuf, focus: DocumentFocus, context: &mut Context<'_, Self>) {
         if self.recent.first().is_some_and(|active| *active != path) {
             self.tell_active(DocumentVisibility::Hidden, context);
         }
         self.recent.retain(|recent| *recent != path);
         self.recent.insert(0, path.clone());
-        Self::request_focus(path, context);
+        if focus == DocumentFocus::Moves {
+            Self::request_focus(path, context);
+        }
         self.tell_active(DocumentVisibility::Shown, context);
         context.notify();
     }

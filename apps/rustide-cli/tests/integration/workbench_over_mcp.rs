@@ -815,7 +815,9 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
     }
     for name in [
         "state_error-list_window",
+        "state_find-in-files_results-window",
         "state_find-in-files_search",
+        "state_find-in-files_window",
         "state_shell_menus",
         "state_shell_status-bar",
         "state_shell_toolbar",

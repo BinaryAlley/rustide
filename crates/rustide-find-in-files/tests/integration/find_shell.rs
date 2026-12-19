@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{AppContext as _, Entity, TestAppContext, TestDispatcher};
+use gpui::{AppContext as _, Entity, TestAppContext, TestDispatcher, WeakEntity};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_editor_view::register_text_editor;
 use rustide_find_in_files::FindInFiles;
@@ -76,7 +76,11 @@ pub(crate) struct FindShell {
     /// The application.
     pub(crate) context: TestAppContext,
     /// The open solution.
-    solution: Entity<SolutionService>,
+    pub(crate) solution: Entity<SolutionService>,
+    /// The open documents.
+    pub(crate) documents: Entity<DocumentWell>,
+    /// Find in Files, which its commands and states keep.
+    pub(crate) service: WeakEntity<FindInFiles>,
 }
 
 impl FindShell {
@@ -100,7 +104,7 @@ impl FindShell {
     pub(crate) fn with_settings(settings_folder: Option<&Path>, seed: u64) -> Result<Self, String> {
         let context = TestAppContext::build(TestDispatcher::new(seed), None);
         let options = HostLaunchOptions::new("this-program-does-not-exist-anywhere".into(), "Rustide.Host.dll".into());
-        let solution = context.update(|app| {
+        let (solution, documents, service) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             if let Some(folder) = settings_folder {
@@ -112,10 +116,10 @@ impl FindShell {
             register_shell_states(app, &solution).map_err(str::to_owned)?;
             register_text_editor(app).map_err(|error| error.to_string())?;
             // Whoever creates the feature need not keep it: its commands and states do.
-            FindInFiles::create(&solution, &documents, app).map(drop).map_err(|error| error.to_string())?;
-            Ok::<_, String>(solution)
+            let service = FindInFiles::create(&solution, &documents, app).map_err(|error| error.to_string())?.downgrade();
+            Ok::<_, String>((solution, documents, service))
         })?;
-        let shell = Self { context, solution };
+        let shell = Self { context, solution, documents, service };
         shell.settle();
         Ok(shell)
     }

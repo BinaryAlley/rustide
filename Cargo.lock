@@ -4854,6 +4854,7 @@ dependencies = [
  "regex",
  "regex-syntax",
  "rustide-commands",
+ "rustide-editor",
  "rustide-editor-view",
  "rustide-platform",
  "rustide-testkit",

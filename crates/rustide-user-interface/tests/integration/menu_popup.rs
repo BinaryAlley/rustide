@@ -3,9 +3,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{App, Modifiers, MouseButton, TestAppContext, point, px};
-use rustide_commands::{Command, CommandError, CommandId, MenuItem};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, MenuItem};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, MenuPopup, MenuPopupEvent, MenuStrip, StatusMessage, TopLevelMenu};
+use rustide_user_interface::{CommandDispatcher, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, StatusMessage, TopLevelMenu};
 
 /// Registers the commands the test menus use.
 fn register_commands(app: &mut App) -> Result<(), CommandError> {
@@ -129,4 +129,26 @@ fn render_when_escape_is_pressed_should_close_and_give_the_focus_back() {
     assert!(!focused_while_open);
     assert_eq!(events.borrow().as_slice(), [MenuPopupEvent::Dismissed]);
     assert!(window.update(|window, _| previous_focus.is_focused(window)));
+}
+
+/// Covers FINDFILES-003: the list of a box is at least as wide as the box, and wider when a label needs it.
+#[test]
+fn of_box_when_the_labels_are_short_should_make_the_list_as_wide_as_the_box() {
+    let width_of = |label: &'static str, box_width: f32| {
+        let mut context = TestAppContext::single();
+        let (_, window) = context.add_window_view(move |window, popup_context| {
+            let choice = MenuChoice { label: label.into(), is_checked: false, command: CommandId::new("test.open"), arguments: CommandArguments::default() };
+            MenuPopup::with_choices(vec![choice], point(px(10.0), px(10.0)), window, popup_context).of_box(px(box_width), "test-list-row")
+        });
+        window.run_until_parked();
+        assert!(window.debug_bounds("test-list-row-0").is_some(), "the row does not have the name of the box");
+        window.debug_bounds("menu-0").map(|bounds| bounds.size.width)
+    };
+
+    // Act
+    let [as_wide, wider] = [width_of("one", 400.0), width_of("a label that does not fit into the box", 60.0)];
+
+    // Assert
+    assert_eq!(as_wide, Some(px(400.0)));
+    assert!(wider > Some(px(60.0)), "{wider:?}");
 }

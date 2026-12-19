@@ -24,7 +24,7 @@ enum Row {
 /// The rows of the Edit menu (MENUBAR-028).
 const EDIT_ROWS: [Row; 29] = [
     Row::Submenu("Go To", false),
-    Row::Submenu("Find and Replace", false),
+    Row::Submenu("Find and Replace", true),
     Row::Red("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
     Row::Line,
     Row::Runs("edit.undo", "Undo", Some("Ctrl+Z"), Some("undo")),
@@ -81,7 +81,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
         &[
             Row::Red("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
             Row::Red("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
-            Row::Red("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
+            Row::Runs("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
             Row::Red("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
         ],
     ),
@@ -435,7 +435,9 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
         assert_eq!(FOCUSED_COMMANDS.map(|command| is_enabled(&shell, command)), expected.map(Some), "case: {case}");
         for row in SUBMENU_ROWS.iter().flat_map(|(_, rows)| *rows) {
             let Row::Runs(command, ..) = *row else { continue };
-            let is_expected = is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            // Find in Files opens a window and needs neither a document nor the focus (FINDFILES-001).
+            let is_expected =
+                command == "edit.find-in-files" || is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
             assert_eq!(is_enabled(&shell, command), Some(is_expected), "case: {case}: {command}");
         }
     }

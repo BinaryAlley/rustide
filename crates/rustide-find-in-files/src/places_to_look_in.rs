@@ -143,12 +143,19 @@ impl PlacesToLookIn {
 
     /// Returns the list of the places as automation shows it: each with its name, its label and whether it is there now (FINDFILES-010).
     pub(crate) fn to_json(&self, app: &App) -> Vec<Value> {
-        let choice = |look_in: LookIn| {
-            let folder = self.current_directory(app).filter(|_| look_in == LookIn::CurrentDirectory);
-            let label = folder.map_or_else(|| look_in.label().to_owned(), |path| format!("{} ({})", look_in.label(), path.display()));
-            json!({ "id": look_in.name(), "label": label, "isAvailable": self.place(look_in, app).is_ok() })
-        };
+        let choice = |look_in: LookIn| json!({ "id": look_in.name(), "label": self.label(look_in, app), "isAvailable": self.place(look_in, app).is_ok() });
         LookIn::ALL.into_iter().map(choice).collect()
+    }
+
+    /// Returns the places that are there now, in the order of the list.
+    pub(crate) fn available(&self, app: &App) -> Vec<LookIn> {
+        LookIn::ALL.into_iter().filter(|look_in| self.place(*look_in, app).is_ok()).collect()
+    }
+
+    /// Returns what the list calls `look_in` now: the current directory has its path behind it.
+    pub(crate) fn label(&self, look_in: LookIn, app: &App) -> String {
+        let folder = self.current_directory(app).filter(|_| look_in == LookIn::CurrentDirectory);
+        folder.map_or_else(|| look_in.label().to_owned(), |path| format!("{} ({})", look_in.label(), path.display()))
     }
 
     /// Returns the current directory: the folder of the active document, or else the one that was searched last.

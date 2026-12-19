@@ -2,12 +2,14 @@
 
 use std::{collections::BTreeSet, ops::Range, sync::Arc};
 
-use rustide_user_interface::StatePart;
+use rustide_user_interface::{ListSelection, StatePart};
 use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
     path_key::PathKey,
+    result_row_key::ResultRowKey,
+    result_rows::{ListedFile, ResultRows},
     search_progress::{SearchBatch, SearchCounts},
     search_result::SearchResult,
     searched_file::{FoundFile, UnreadFile},
@@ -30,12 +32,8 @@ const JSON_SIZE_OF_A_HIGHLIGHT: usize = 40;
 /// Each result has an id that no other result ever gets, also none of a later search. The edits themselves are in an [`EditLog`], by the keys of the files.
 #[derive(Debug, Default)]
 pub(crate) struct ResultList {
-    /// The files that have results, in their order.
-    files: Vec<ListedFile>,
-    /// How many results there are.
-    count: usize,
-    /// The id of the first result. The others count on from it.
-    first_id: u64,
+    /// The results and the rows that show them.
+    rows: ResultRows,
     /// The numbers that belong to the results.
     counts: SearchCounts,
     /// The unread files that are named.
@@ -44,25 +42,11 @@ pub(crate) struct ResultList {
     first_edit: u64,
 }
 
-/// A file with its results in the list.
-#[derive(Debug)]
-struct ListedFile {
-    /// What was found, shared with what works out the places after edits.
-    found: Arc<FoundFile>,
-    /// The position of its first result in the list.
-    start: usize,
-    /// Where its results are in the document.
-    current: FollowedPlaces,
-    /// Where they were when the document was saved last, or when they were found if that was later. When the document is closed without saving, the results
-    /// follow the edits from there, without those that are gone.
-    saved: FollowedPlaces,
-}
-
 /// Where the results in a file are after some of its edits.
 #[derive(Debug, Clone)]
 pub(crate) struct FollowedPlaces {
     /// The places, or `None` when they are those where the results were found.
-    moved: Option<Arc<[SourcePosition]>>,
+    pub(crate) moved: Option<Arc<[SourcePosition]>>,
     /// The number of the first edit that they do not follow yet.
     first_edit: u64,
 }
@@ -75,7 +59,7 @@ pub(crate) struct ListedResult<'list> {
     /// Its file.
     pub(crate) file: &'list FoundFile,
     /// What was found.
-    result: &'list SearchResult,
+    pub(crate) result: &'list SearchResult,
     /// Where it is, but for the edits from `first_edit` on.
     position: SourcePosition,
     /// The number of the first edit that the place does not follow yet.
@@ -113,26 +97,39 @@ pub(crate) struct MovedPlaces {
 impl ResultList {
     /// Creates the list of a search that begins when `first_edit` is the number of the next edit, whose results have ids from `first_id` on.
     pub(crate) fn new(first_id: u64, first_edit: u64) -> Self {
-        Self { first_id, first_edit, ..Self::default() }
+        Self { rows: ResultRows::new(first_id), first_edit, ..Self::default() }
+    }
+
+    /// Returns the rows that show the results.
+    pub(crate) const fn rows(&self) -> &ResultRows {
+        &self.rows
+    }
+
+    /// Returns the numbers that belong to the results.
+    pub(crate) const fn counts(&self) -> SearchCounts {
+        self.counts
     }
 
     /// Returns how many results there are.
     pub(crate) const fn count(&self) -> usize {
-        self.count
+        self.rows.count()
+    }
+
+    /// Returns whether more results were found than are kept (FINDFILES-041).
+    pub(crate) fn has_left_out(&self) -> bool {
+        self.counts.matching_lines > to_number(self.count())
     }
 
     /// Returns the first id that no result of this list has.
     pub(crate) fn next_id(&self) -> u64 {
-        self.first_id.saturating_add(to_number(self.count))
+        self.rows.first_id().saturating_add(to_number(self.count()))
     }
 
     /// Adds what was found after all that is in the list.
     pub(crate) fn add(&mut self, batch: SearchBatch) {
         for found in batch.files {
-            let start = self.count;
-            self.count = self.count.saturating_add(found.lines.results.len());
-            let places = FollowedPlaces { moved: None, first_edit: found.first_edit.unwrap_or(self.first_edit) };
-            self.files.push(ListedFile { found: Arc::new(found), start, current: places.clone(), saved: places });
+            let first_edit = found.first_edit.unwrap_or(self.first_edit);
+            self.rows.add(found, first_edit);
         }
         self.counts = self.counts.plus(batch.counts);
         self.unread_files.extend(batch.unread_files);
@@ -140,22 +137,22 @@ impl ResultList {
 
     /// Returns the position in the list of the result `id`, or `None` when the list has none with that id.
     pub(crate) fn position_of(&self, id: u64) -> Option<usize> {
-        id.checked_sub(self.first_id).and_then(|position| usize::try_from(position).ok()).filter(|position| *position < self.count)
+        id.checked_sub(self.rows.first_id()).and_then(|position| usize::try_from(position).ok()).filter(|position| *position < self.count())
     }
 
     /// Returns the result at `position`, if there is one.
     pub(crate) fn at(&self, position: usize) -> Option<ListedResult<'_>> {
-        self.files.get(self.file_index(position)).and_then(|file| file.at(position, self.first_id))
+        self.rows.file(self.rows.file_index(position)).and_then(|file| self.in_file(file, position))
     }
 
     /// Returns the positions of the results in the file of the result at `position`.
     pub(crate) fn positions_in_file(&self, position: usize) -> Range<usize> {
-        self.files.get(self.file_index(position)).map_or(position..position, |file| file.start..file.end())
+        self.rows.file(self.rows.file_index(position)).map_or(position..position, |file| file.start..file.end())
     }
 
     /// Returns whether the file with the key `key` has results.
     pub(crate) fn has_results_in(&self, key: &PathKey) -> bool {
-        self.files.binary_search_by(|file| file.found.key.cmp(key)).is_ok()
+        self.rows.find_file(key).is_some()
     }
 
     /// Returns the places in the documents with the keys `edited` with what they have to follow of `edits`. It copies only those edits that they do not follow
@@ -164,8 +161,8 @@ impl ResultList {
         edited
             .iter()
             .filter_map(|key| {
-                let file_index = self.files.binary_search_by(|file| file.found.key.cmp(key)).ok()?;
-                let file = self.files.get(file_index)?;
+                let file_index = self.rows.find_file(key)?;
+                let file = self.rows.file(file_index)?;
                 let (first_edit, first_unsaved) = (edits.next_number(), edits.first_unsaved(key.as_path()).max(file.saved.first_edit));
                 let to_follow = |places: &FollowedPlaces, end| {
                     let followed = edits.steps(key.as_path(), places.first_edit..end).collect();
@@ -185,7 +182,7 @@ impl ResultList {
 
     /// Puts the results of a file at `places`, and forgets those of `edits` that nothing needs any more: the places in the file follow them.
     pub(crate) fn move_to(&mut self, places: MovedPlaces, edits: &mut EditLog) {
-        if let Some(file) = self.files.get_mut(places.file_index) {
+        if let Some(file) = self.rows.file_mut(places.file_index) {
             edits.forget_saved_in(file.found.key.as_path(), places.saved.first_edit);
             file.current = places.current;
             file.saved = places.saved;
@@ -195,62 +192,54 @@ impl ResultList {
     /// Makes the results in the document with the key `key` follow the edits once more from where they were when it was saved last, because the document was
     /// closed without saving and edits are gone.
     pub(crate) fn move_back(&mut self, key: &PathKey) {
-        let file = self.files.binary_search_by(|file| file.found.key.cmp(key)).ok().and_then(|index| self.files.get_mut(index));
-        if let Some(file) = file {
+        if let Some(file) = self.rows.find_file(key).and_then(|index| self.rows.file_mut(index)) {
             file.current = file.saved.clone();
         }
     }
 
-    /// Returns the results of `part` with the numbers and the unread files, as automation shows them after `edits` while the result `selected` is selected
+    /// Returns the results of `part` with the numbers and the unread files, as automation shows them after `edits` while the rows of `selection` are selected
     /// (FINDFILES-062). When the results of `part` are too much for one answer, it holds those that fit, and at least one (LONGSTATE-012).
-    pub(crate) fn to_json(&self, part: StatePart, edits: &EditLog, selected: Option<u64>) -> Value {
+    pub(crate) fn to_json(&self, part: StatePart, edits: &EditLog, selection: &ListSelection<ResultRows>) -> Value {
         let mut results = Vec::new();
         let mut size = 0_usize;
-        let mut file_index = self.file_index(part.start());
-        for position in (part.start()..self.count).take(part.count()) {
-            file_index = if self.files.get(file_index).is_some_and(|file| position < file.end()) { file_index } else { file_index.saturating_add(1) };
-            let Some(listed) = self.files.get(file_index).and_then(|file| file.at(position, self.first_id)) else { break };
+        let mut file_index = self.rows.file_index(part.start());
+        for position in (part.start()..self.count()).take(part.count()) {
+            file_index = if self.rows.file(file_index).is_some_and(|file| position < file.end()) { file_index } else { file_index.saturating_add(1) };
+            let Some(listed) = self.rows.file(file_index).and_then(|file| self.in_file(file, position)) else { break };
             size = size.saturating_add(listed.json_size());
             if size > MAXIMUM_PART_SIZE && !results.is_empty() {
                 break;
             }
-            results.push(listed.to_json(edits, selected));
+            results.push(listed.to_json(edits, selection.contains(ResultRowKey::Result(listed.id))));
         }
         let unread_files: Vec<Value> = self.unread_files.iter().map(|file| json!({ "path": file.path.display().to_string(), "reason": file.reason })).collect();
         json!({
             "results": results,
             "firstResult": part.start(),
-            "resultCount": self.count,
+            "resultCount": self.count(),
             "counts": self.counts,
             "unreadFiles": unread_files,
-            "hasLeftOutResults": self.counts.matching_lines > to_number(self.count),
+            "hasLeftOutResults": self.has_left_out(),
         })
     }
 
-    /// Returns the index of the file that holds the result at `position`, or one past the last file when there is none.
-    fn file_index(&self, position: usize) -> usize {
-        self.files.partition_point(|file| file.end() <= position)
+    /// Returns the result at `position`, which is in `file`.
+    fn in_file<'list>(&'list self, file: &'list ListedFile, position: usize) -> Option<ListedResult<'list>> {
+        let index = position.checked_sub(file.start)?;
+        Some(ListedResult {
+            id: self.rows.first_id().saturating_add(to_number(position)),
+            file: &file.found,
+            result: file.found.lines.results.get(index)?,
+            position: file.position_of(index)?,
+            first_edit: file.current.first_edit,
+        })
     }
 }
 
-impl ListedFile {
-    /// Returns the position behind its last result.
-    fn end(&self) -> usize {
-        self.start.saturating_add(self.found.lines.results.len())
-    }
-
-    /// Returns its result at `position` of a list whose ids begin with `first_id`.
-    fn at(&self, position: usize, first_id: u64) -> Option<ListedResult<'_>> {
-        let index = position.checked_sub(self.start)?;
-        let result = self.found.lines.results.get(index)?;
-        let moved = self.current.moved.as_ref().and_then(|places| places.get(index)).copied();
-        Some(ListedResult {
-            id: first_id.saturating_add(to_number(position)),
-            file: &self.found,
-            result,
-            position: moved.unwrap_or(result.position),
-            first_edit: self.current.first_edit,
-        })
+impl FollowedPlaces {
+    /// Creates the places where the results were found, which follow all edits but those from `first_edit` on.
+    pub(crate) const fn where_found(first_edit: u64) -> Self {
+        Self { moved: None, first_edit }
     }
 }
 
@@ -266,8 +255,8 @@ impl ListedResult<'_> {
         self.result.highlights.len().saturating_mul(JSON_SIZE_OF_A_HIGHLIGHT).saturating_add(text_size).saturating_add(JSON_SIZE_OF_A_RESULT)
     }
 
-    /// Returns what automation shows of the result after `edits` while the result `selected` is selected.
-    fn to_json(self, edits: &EditLog, selected: Option<u64>) -> Value {
+    /// Returns what automation shows of the result after `edits`, and whether it `is_selected`.
+    fn to_json(self, edits: &EditLog, is_selected: bool) -> Value {
         let place = self.place(edits);
         let highlights: Vec<Value> = self.result.highlights.iter().map(|highlight| json!({ "start": highlight.start, "end": highlight.end })).collect();
         json!({
@@ -277,7 +266,7 @@ impl ListedResult<'_> {
             "column": place.column,
             "text": self.result.text,
             "isCut": self.result.is_cut,
-            "isSelected": selected == Some(self.id),
+            "isSelected": is_selected,
             "highlights": highlights,
         })
     }
@@ -303,7 +292,7 @@ impl PlacesToMove {
 }
 
 /// Returns `count` as a number.
-fn to_number(count: usize) -> u64 {
+pub(crate) fn to_number(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
 }
 

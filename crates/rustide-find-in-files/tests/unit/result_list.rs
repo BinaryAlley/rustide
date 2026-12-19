@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, path::PathBuf, sync::atomic::AtomicBool};
 
 use regex::Regex;
 use rustide_platform::PathDestination;
-use rustide_user_interface::StatePart;
+use rustide_user_interface::{ListSelection, StatePart};
 use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 use serde_json::Value;
 
@@ -35,7 +35,7 @@ fn line_above() -> DocumentEdit {
 
 /// Returns the lines of all results of `list` after `edits`.
 fn lines(list: &ResultList, edits: &EditLog) -> Vec<Value> {
-    let state = list.to_json(StatePart::new(None, Some(1_000)), edits, None);
+    let state = list.to_json(StatePart::new(None, Some(1_000)), edits, &ListSelection::default());
     state["results"].as_array().map_or_else(Vec::new, |all| all.iter().map(|result| result["line"].clone()).collect())
 }
 

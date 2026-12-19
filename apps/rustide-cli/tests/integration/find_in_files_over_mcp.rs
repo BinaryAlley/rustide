@@ -375,3 +375,48 @@ fn serve_mcp_when_an_agent_finds_the_next_match_should_not_open_files_outside() 
         assert_eq!(opened, [&json!(files.path("Shop/App/Cart.cs").display().to_string())], "step {step}");
     }
 }
+
+/// Covers AGENTS.md rules 61 and 62, FINDFILES-001 and FINDFILES-030: an agent opens the window and reads both windows as a person sees them.
+#[test]
+fn find_in_files_when_an_agent_runs_it_should_open_the_windows_that_the_agent_can_read() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "one Total here\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+
+    // Act
+    let (_, is_open_error) = shared.agent_call("command_edit_find-in-files", json!({}));
+    let (_, is_find_error) = shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "entire-solution" }));
+
+    // Assert
+    assert_eq!((is_open_error, is_find_error), (false, false));
+    let (window, is_window_error) = shared.agent_call("state_find-in-files_window", json!({}));
+    let (results, is_results_error) = shared.agent_call("state_find-in-files_results-window", json!({}));
+    assert_eq!((is_window_error, is_results_error), (false, false));
+    assert!(window.to_string().contains("Find All"), "{window}");
+    assert!(results.to_string().contains("Matching lines: 1  Matching files: 1  Files searched: 1"), "{results}");
+    let (docking, _) = shared.agent_call("state_shell_docking", json!({}));
+    assert!(docking.to_string().contains("Find and Replace"), "{docking}");
+}
+
+/// Covers FINDFILES-061 and FINDFILES-064: the choices in the window are the user's, and an agent cannot change them.
+#[test]
+fn set_choice_when_an_agent_runs_it_should_refuse_and_leave_the_users_choices_alone() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "one Total here\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let set_by_person = shared.person_runs("find-in-files.set-choice", &[("choice", "matchWholeWord"), ("value", "true")]);
+    let before = shared.choices();
+
+    // Act
+    let (answer, is_error) = shared.agent_call("command_find-in-files_set-choice", json!({ "choice": "matchCase", "value": "true" }));
+
+    // Assert
+    assert_eq!(set_by_person, CommandOutcome::Completed);
+    assert!(is_error, "{answer}");
+    assert_eq!(shared.choices(), before);
+    assert!(!answer.to_string().contains("Unknown"), "the agent is not told why: {answer}");
+}

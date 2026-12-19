@@ -3,7 +3,7 @@
 use gpui::App;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
-use crate::{earlier_texts::EarlierTexts, look_in::LookIn, text_query::TextQuery};
+use crate::{earlier_texts::EarlierTexts, look_in::LookIn, search_option::SearchOption, text_query::TextQuery};
 
 /// The texts that were searched for last.
 const EARLIER_TEXTS: Setting<EarlierTexts> = Setting {
@@ -74,13 +74,33 @@ impl SearchChoices {
         SettingsRegistry::get(app, &EARLIER_TEXTS)
     }
 
+    /// Keeps `is_on` for `option` as the user's last choice.
+    pub(crate) fn keep_option(app: &mut App, option: SearchOption, is_on: bool) {
+        let setting = match option {
+            SearchOption::MatchCase => &MATCH_CASE,
+            SearchOption::MatchWholeWord => &MATCH_WHOLE_WORD,
+            SearchOption::UseRegularExpressions => &USE_REGULAR_EXPRESSIONS,
+        };
+        SettingsRegistry::set(app, setting, is_on);
+    }
+
+    /// Keeps `look_in` as the user's last choice.
+    pub(crate) fn keep_look_in(app: &mut App, look_in: LookIn) {
+        SettingsRegistry::set(app, &LOOK_IN, look_in);
+    }
+
+    /// Keeps where to look and the options as the user's last choices. The text stays out of the earlier ones.
+    pub(crate) fn keep_all_but_text(&self, app: &mut App) {
+        Self::keep_look_in(app, self.look_in);
+        for option in SearchOption::ALL {
+            Self::keep_option(app, option, self.query.is_on(option));
+        }
+    }
+
     /// Keeps the choices as the user's last ones.
     pub(crate) fn keep(&self, app: &mut App) {
         let texts = Self::earlier_texts(app).with_latest(&self.query.text);
         SettingsRegistry::set(app, &EARLIER_TEXTS, texts);
-        SettingsRegistry::set(app, &LOOK_IN, self.look_in);
-        SettingsRegistry::set(app, &MATCH_CASE, self.query.should_match_case);
-        SettingsRegistry::set(app, &MATCH_WHOLE_WORD, self.query.should_match_whole_word);
-        SettingsRegistry::set(app, &USE_REGULAR_EXPRESSIONS, self.query.should_use_expressions);
+        self.keep_all_but_text(app);
     }
 }

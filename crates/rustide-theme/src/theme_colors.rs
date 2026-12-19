@@ -256,6 +256,8 @@ pub struct ThemeColors {
     pub dialog_text_box_fill: ThemeColor,
     /// The 1 px border of a text box in a dialog that does not have the focus (THEMEDARK-185).
     pub dialog_text_box_border: ThemeColor,
+    /// The 1 px border of a text box whose text is wrong, and the line below it that says why (THEMEDARK-302).
+    pub wrong_field: ThemeColor,
     /// The 1 px outline of the control in a dialog that has the focus (THEMEDARK-245).
     pub focus_outline: ThemeColor,
     /// The 1 px border of the tree in the options window (THEMEDARK-241).

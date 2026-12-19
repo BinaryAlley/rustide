@@ -1,5 +1,7 @@
 //! The [`DialogButton`] type: a labelled button at the bottom of a dialog (EDITOR-121).
 
+use std::{fmt, rc::Rc};
+
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px, transparent_black,
@@ -7,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 
-use crate::{ActiveTheme, CommandDispatcher, text_measure::text_width, to_color};
+use crate::{ActiveTheme, CommandDispatcher, text_measure::text_width, to_color, to_pixels};
 
 /// Whether a dialog button is the default one, which Enter presses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +24,7 @@ pub enum DialogButtonRole {
 /// focus. While its command is not implemented, the label is red, and a click says so. A button without arguments is disabled, and does nothing when it is
 /// clicked, while its command is ([`CommandDispatcher::is_enabled`]); one with arguments says itself what to act on. Pressing it with a key is up to the
 /// dialog, which knows what each key means ([`crate::DialogKey`]).
-#[derive(Debug, Clone, IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct DialogButton {
     /// The text on the button, which also names its element.
     label: SharedString,
@@ -36,16 +38,36 @@ pub struct DialogButton {
     focus_handle: FocusHandle,
     /// The width it has at least, if that is not the one of the theme's dialogs.
     minimum_width: Option<LogicalPixels>,
+    /// How wide and tall it is, when that depends neither on its label nor on the theme's dialogs.
+    size: Option<(LogicalPixels, LogicalPixels)>,
     /// The name of its element, if the label is not enough.
     selector: Option<SharedString>,
     /// Whether the dialog lets it be pressed now.
     is_enabled: bool,
+    /// What the window that the button is in does when it is clicked, when that is more than running the command.
+    press: Option<ButtonPress>,
+}
+
+/// What a click on a [`DialogButton`] does instead of running its command.
+type ButtonPress = Rc<dyn Fn(&mut Window, &mut App)>;
+
+impl fmt::Debug for DialogButton {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DialogButton")
+            .field("label", &self.label)
+            .field("command", &self.command)
+            .field("arguments", &self.arguments)
+            .field("role", &self.role)
+            .field("is_enabled", &self.is_enabled)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DialogButton {
     /// Creates a button labelled `label` that runs `command` with `arguments`.
     pub const fn new(label: SharedString, command: CommandId, arguments: CommandArguments, role: DialogButtonRole, focus_handle: FocusHandle) -> Self {
-        Self { label, command, arguments, role, focus_handle, minimum_width: None, selector: None, is_enabled: true }
+        Self { label, command, arguments, role, focus_handle, minimum_width: None, size: None, selector: None, is_enabled: true, press: None }
     }
 
     /// Returns it at least `minimum_width` wide.
@@ -55,10 +77,25 @@ impl DialogButton {
         self
     }
 
+    /// Returns it `width` wide and `height` tall, whatever its label.
+    #[must_use]
+    pub const fn with_size(mut self, width: LogicalPixels, height: LogicalPixels) -> Self {
+        self.size = Some((width, height));
+        self
+    }
+
     /// Returns it with its element named `selector`, for a button that is not one of those at the bottom of the dialog.
     #[must_use]
     pub fn with_selector(mut self, selector: impl Into<SharedString>) -> Self {
         self.selector = Some(selector.into());
+        self
+    }
+
+    /// Returns it as one that calls `press` when it is clicked, for a window that does more than running the command, or whose arguments are only known then.
+    /// The window still runs the command (AGENTS.md rule 22), and says itself whether the button is enabled ([`Self::enabled_when`]).
+    #[must_use]
+    pub fn pressed_by(mut self, press: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.press = Some(Rc::new(press));
         self
     }
 
@@ -85,7 +122,8 @@ impl RenderOnce for DialogButton {
         let arguments = self.arguments;
         let selector = self.selector.unwrap_or_else(|| format!("dialog-button-{}", self.label).into());
         let is_implemented = CommandDispatcher::is_implemented(app, command);
-        let can_run = !is_implemented || !arguments.is_empty() || CommandDispatcher::is_enabled(app, command);
+        let press = self.press;
+        let can_run = !is_implemented || press.is_some() || !arguments.is_empty() || CommandDispatcher::is_enabled(app, command);
         let is_enabled = self.is_enabled && can_run;
         let (fill, border) = match self.role {
             DialogButtonRole::Default | DialogButtonRole::Plain if !is_enabled => {
@@ -100,10 +138,16 @@ impl RenderOnce for DialogButton {
             (true, true) => colors.text_primary,
         };
         let border = if self.focus_handle.is_focused(window) { to_color(colors.focus_outline) } else { border };
-        let width = Self::width(&self.label, &theme, window).max(self.minimum_width.map_or(px(0.0), |minimum| px(minimum.get())));
+        let (width, height) = self.size.map_or_else(
+            || {
+                let minimum = self.minimum_width.map_or(px(0.0), to_pixels);
+                (Self::width(&self.label, &theme, window).max(minimum), to_pixels(theme.metrics.dialog_button_height))
+            },
+            |(width, height)| (to_pixels(width), to_pixels(height)),
+        );
         // gpui clicks the focused element itself when Enter or Space is released, also when the key went down before the dialog opened (QUESTION-026). So the
         // focus is on this element, and the click on the one inside it.
-        div().track_focus(&self.focus_handle).w(width).h(px(theme.metrics.dialog_button_height.get())).min_w_0().child(
+        div().track_focus(&self.focus_handle).w(width).h(height).min_w_0().child(
             div()
                 .id(ElementId::Name(selector.clone()))
                 .debug_selector(move || selector.to_string())
@@ -117,7 +161,11 @@ impl RenderOnce for DialogButton {
                 .text_color(to_color(text))
                 .child(div().min_w_0().truncate().child(self.label))
                 .when(is_enabled, |button| {
-                    button.on_click(move |_, _, click_app| {
+                    button.on_click(move |_, click_window, click_app| {
+                        if let Some(press) = &press {
+                            press(click_window, click_app);
+                            return;
+                        }
                         let outcome = CommandDispatcher::run(command, &arguments, click_app);
                         tracing::debug!(%command, ?outcome, "dialog button clicked");
                     })

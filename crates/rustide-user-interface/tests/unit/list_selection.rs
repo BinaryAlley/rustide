@@ -140,3 +140,22 @@ fn from_name_when_the_name_is_known_should_return_the_change() {
         assert_eq!(SelectionChange::from_name(unknown), None, "name: {unknown}");
     }
 }
+
+/// Covers FINDFILES-034: the rows that are selected can be asked for, whichever way they were selected.
+#[test]
+fn keys_when_rows_were_selected_in_several_ways_should_return_each_once() {
+    // Arrange
+    let shown = rows(1..=9);
+    let mut selection = ListSelection::default();
+    for (key, change) in [(3, SelectionChange::Only), (6, SelectionChange::Range), (8, SelectionChange::Toggle), (4, SelectionChange::Toggle)] {
+        drop(selection.select(&shown, key, change));
+    }
+
+    // Act
+    let mut keys: Vec<u32> = selection.keys().collect();
+
+    // Assert
+    keys.sort_unstable();
+    assert_eq!(keys, [3, 5, 6, 8]);
+    assert_eq!(ListSelection::<Numbers>::default().keys().count(), 0);
+}

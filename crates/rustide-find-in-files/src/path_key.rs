@@ -40,6 +40,17 @@ impl PathKey {
         Some(names)
     }
 
+    /// Returns how many names the path has before that of the file: those of the folders, the root, and the drive where there is one.
+    pub(crate) fn folder_count(&self) -> usize {
+        self.folded.matches(END_OF_NAME).count().saturating_sub(1)
+    }
+
+    /// Returns how many of those names, from the first on, are also the first ones of `other`.
+    pub(crate) fn shared_folder_count(&self, other: &Self) -> usize {
+        let names = self.folded.split_terminator(END_OF_NAME).zip(other.folded.split_terminator(END_OF_NAME));
+        names.take_while(|(name, other_name)| name == other_name).count().min(self.folder_count()).min(other.folder_count())
+    }
+
     /// Returns the key as a path, for what is kept by path. It names no file.
     pub(crate) fn as_path(&self) -> &Path {
         self.exact.as_deref().unwrap_or_else(|| Path::new(&self.folded))

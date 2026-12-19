@@ -3,7 +3,9 @@
 use std::{cell::RefCell, env, fs, path::Path, rc::Rc};
 
 use gpui::{App, AppContext as _, Entity};
-use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, DocumentView as _, ErrorListService, OutputService, register_document_editor};
+use rustide_user_interface::{
+    DocumentEditorFactory, DocumentEntry, DocumentFocus, DocumentView as _, ErrorListService, OutputService, go_to_place, register_document_editor,
+};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::json;
 
@@ -166,4 +168,34 @@ fn go_to_message_when_the_document_is_closed_while_it_loads_should_let_go_of_it(
     // Assert
     assert!(is_kept_while_open);
     assert!(view.upgrade().is_none(), "something still holds the closed document");
+}
+
+/// Covers FINDFILES-034: a list in which the user goes from one place to the next keeps the focus, whether the document opens or is open already, until the
+/// place is asked for with it.
+#[test]
+fn go_to_place_when_the_focus_stays_should_show_the_place_and_leave_the_focus_where_it_is() {
+    // Arrange
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    let [first, second] = ["first.txt", "second.txt"].map(|name| env::temp_dir().join(name));
+    let focus_handle = shell.explorer_focus();
+    window.update(|drawn, app| {
+        drawn.activate_window();
+        drawn.focus(&focus_handle, app);
+    });
+    let mut go_to = |path: &Path, focus| {
+        let start = SourcePosition { line: 1, column: None };
+        let outcome = window.update(|_, app| go_to_place(&shell.documents, path, Some(start..start), focus, app));
+        window.run_until_parked();
+        let has_kept_focus = window.update(|drawn, _| focus_handle.is_focused(drawn));
+        (outcome, shell.tabs().1, has_kept_focus)
+    };
+
+    // Act
+    let steps = [(&first, DocumentFocus::Stays), (&second, DocumentFocus::Stays), (&first, DocumentFocus::Stays), (&first, DocumentFocus::Moves)];
+    let reached = steps.map(|(path, focus)| go_to(path, focus));
+
+    // Assert
+    let expected = [(&first, true), (&second, true), (&first, true), (&first, false)];
+    assert_eq!(reached, expected.map(|(path, has_kept_focus)| (Ok(()), Some(path.clone()), has_kept_focus)));
 }

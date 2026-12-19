@@ -118,3 +118,13 @@ fn with_more_shortcuts_when_called_should_keep_the_shortcut_menus_show() {
     assert_eq!((plain.shortcut, plain.more_shortcuts), (Some("Ctrl+Z"), [].as_slice()));
     assert_eq!((command.shortcut, command.more_shortcuts), (Some("Ctrl+Z"), ["Alt+Backspace"].as_slice()));
 }
+
+/// Covers FINDFILES-021: a command says where its shortcut is meant for it first. It stays a shortcut for everywhere.
+#[test]
+fn with_preferred_context_when_called_should_not_limit_the_shortcut_to_it() {
+    // Act
+    let command = Command::new(CommandId::new("test.stop"), "Stop").with_shortcut("Ctrl+Break").with_preferred_context("Finder");
+
+    // Assert
+    assert_eq!((command.preferred_context, command.shortcut_context), (Some("Finder"), None));
+}

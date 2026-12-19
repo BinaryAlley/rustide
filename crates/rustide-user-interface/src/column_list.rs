@@ -3,11 +3,12 @@
 use std::{fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    StyledText, TextOverflow, UniformListScrollHandle, Window, div, point, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledText, TextOverflow, UniformListScrollHandle, Window, div, point, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
-use rustide_theme::Theme;
+use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -77,6 +78,8 @@ pub struct ColumnList<R: ListRows> {
     focus_handle: FocusHandle,
     /// The text shown while there are no rows.
     message: Option<SharedString>,
+    /// The height of its rows, when it is not the one of every list.
+    own_row_height: Option<LogicalPixels>,
     /// Whether a context menu of the list is open, which has the focus then.
     is_context_menu_open: bool,
     /// The scroll position.
@@ -121,10 +124,18 @@ impl<R: ListRows> ColumnList<R> {
             selection: Rc::new(selection),
             focus_handle,
             message: None,
+            own_row_height: None,
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
         }
+    }
+
+    /// Returns the list with rows `height` tall instead of those of every list.
+    #[must_use]
+    pub const fn with_row_height(mut self, height: LogicalPixels) -> Self {
+        self.own_row_height = Some(height);
+        self
     }
 
     /// Returns the rows.
@@ -134,7 +145,7 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Shows `rows` instead of the ones before, and `message` while there are none. The rows on the screen keep their place.
     pub fn set_rows(&mut self, rows: R, message: Option<SharedString>, context: &mut Context<'_, Self>) {
-        self.keep_place(&rows, row_height(context));
+        self.keep_place(&rows, self.row_height(context));
         self.message = message;
         drop_in_background(mem::replace(&mut self.rows, rows), context);
         context.notify();
@@ -152,6 +163,15 @@ impl<R: ListRows> ColumnList<R> {
             self.scroll.scroll_to_item(position, ScrollStrategy::Nearest);
             context.notify();
         }
+    }
+
+    /// Scrolls to the first row, for rows that have nothing to do with the ones before. [`Self::set_rows`] alone stays as far down as the list was.
+    pub fn scroll_to_top(&self, context: &mut Context<'_, Self>) {
+        let mut state = self.scroll.0.borrow_mut();
+        state.deferred_scroll_to_item = None;
+        let offset = state.base_handle.offset();
+        state.base_handle.set_offset(point(offset.x, px(0.0)));
+        context.notify();
     }
 
     /// Does what the pressed key means in the list, and returns whether it means something there.
@@ -202,7 +222,13 @@ impl<R: ListRows> ColumnList<R> {
             let fields = self.content.columns.iter().zip(cells).map(|(column, cell)| (column.id.to_owned(), json!(cell.shown_text().as_ref())));
             Value::Object(fields.collect::<Map<String, Value>>())
         };
-        self.rows_in_view(row_height(app)).map(row_state).collect()
+        self.rows_on_screen(app).map(row_state).collect()
+    }
+
+    /// Returns the positions of the rows on the screen, as [`Self::rows_state`] has them, for an owner that says more about its rows than the text of each
+    /// column.
+    pub fn rows_on_screen(&self, app: &App) -> Range<usize> {
+        self.rows_in_view(self.row_height(app))
     }
 
     /// Returns the text shown in place of rows.
@@ -212,7 +238,12 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns how many rows Page Up and Page Down go: as many as fit.
     fn page(&self, app: &App) -> usize {
-        usize::from(px(self.scroll.0.borrow().base_handle.bounds().size.height / row_height(app))).max(1)
+        usize::from(px(self.scroll.0.borrow().base_handle.bounds().size.height / self.row_height(app))).max(1)
+    }
+
+    /// Returns the height of every row.
+    fn row_height(&self, app: &App) -> Pixels {
+        px(self.own_row_height.unwrap_or_else(|| ActiveTheme::of(app).metrics.list_row_height).get())
     }
 
     /// Returns the positions of the rows that can be seen, those cut off at the edges included, when each is `row_height` tall.
@@ -284,33 +315,33 @@ impl<R: ListRows> ColumnList<R> {
     fn render_rows(entity: &Entity<Self>, range: Range<usize>, theme: &Theme, window: &Window, app: &App) -> Vec<AnyElement> {
         let list = entity.read(app);
         let selection = (list.selection)(app);
+        let row_height = list.row_height(app);
         let is_focused = list.is_context_menu_open || list.focus_handle.is_focused(window);
         let selected_fill = to_color(if is_focused { theme.colors.highlight_fill } else { theme.colors.unfocused_selection_fill });
         let with_keys = range.filter_map(|position| list.rows.key_at(position).map(|key| (position, key)));
         with_keys
             .map(|(position, key)| {
                 let is_selected = selection.contains(key);
-                list.render_row(entity, position, key, theme, window).when(is_selected, |row| row.bg(selected_fill)).into_any_element()
+                list.render_row(entity, (position, key), theme, window).h(row_height).when(is_selected, |row| row.bg(selected_fill)).into_any_element()
             })
             .collect()
     }
 
-    /// Returns the row `key` at `position`, drawn as one that is not selected.
-    fn render_row(&self, entity: &Entity<Self>, position: usize, key: R::Key, theme: &Theme, window: &Window) -> Stateful<Div> {
+    /// Returns the row `key` at `position`, drawn as one that is not selected. Its height is up to the caller.
+    fn render_row(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), theme: &Theme, window: &Window) -> Stateful<Div> {
         let (name, clicked, menu) = (self.name, entity.clone(), entity.clone());
         let cells = self.content.columns.iter().zip((self.content.cells)(&self.rows, position)).map(|(column, cell)| {
             let id = column.id;
             let place = column_box(column).px(px(theme.metrics.list_cell_inset.get()));
             let shown = match cell.shown_icon() {
                 Some(icon_name) => div().flex_1().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
-                None => self.render_text(entity, key, column, cell.shown_text().clone()),
+                None => self.render_text(entity, key, column, &cell, theme),
             };
             place.child(div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().child(shown))
         });
         div()
             .id(ElementId::Integer(u64::try_from(position).unwrap_or(u64::MAX)))
             .debug_selector(move || format!("{name}-row-{position}"))
-            .h(px(theme.metrics.list_row_height.get()))
             .w_full()
             .flex()
             .flex_row()
@@ -331,13 +362,16 @@ impl<R: ListRows> ColumnList<R> {
             .children(cells)
     }
 
-    /// Returns the text `text` of the row `key` in `column`, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. An
-    /// open context menu is at the pointer, where the tooltip would cover it, so there is none then.
-    fn render_text(&self, entity: &Entity<Self>, key: R::Key, column: &ListColumn, text: SharedString) -> AnyElement {
-        let id = column.id;
-        let styled = StyledText::new(text.clone());
+    /// Returns the text of `cell` of the row `key` in `column`, with a fill behind the parts that a search found, cut off where it does not fit, with a tooltip
+    /// that shows all of it then if the column has one. An open context menu is at the pointer, where the tooltip would cover it, so there is none then.
+    fn render_text(&self, entity: &Entity<Self>, key: R::Key, column: &ListColumn, cell: &ListCell, theme: &Theme) -> AnyElement {
+        let (id, text) = (column.id, cell.shown_text().clone());
+        let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
+        let styled = StyledText::new(text.clone()).with_highlights(cell.matches().iter().map(|range| (range.clone(), fill)));
         let layout = styled.layout().clone();
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
+        let indent = px(theme.metrics.list_level_indent.get()) * cell.level();
+        let shown = shown.ml(indent).when(cell.is_bold(), |text_box| text_box.font_weight(FontWeight::BOLD));
         if text.is_empty() || !column.has_tooltip || self.is_context_menu_open {
             return shown.child(styled).into_any_element();
         }
@@ -400,9 +434,4 @@ fn column_box(column: &ListColumn) -> Div {
         ColumnWidth::Fixed(width) => place.w(px(width.get())).flex_none(),
         ColumnWidth::Rest => place.flex_1().min_w_0(),
     }
-}
-
-/// Returns the height of every row.
-fn row_height(app: &App) -> Pixels {
-    px(ActiveTheme::of(app).metrics.list_row_height.get())
 }

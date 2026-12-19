@@ -6,7 +6,7 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_text::TextSnapshot;
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, FileAccess, SolutionService, StatePart, StateRegistry, StatusMessage,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SolutionService, StatePart, StateRegistry, StatusMessage,
     drop_in_background, open_at_place,
 };
 use rustide_workspace::EditLog;
@@ -21,7 +21,7 @@ use crate::{
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     result_list::{MovedPlaces, PlacesToMove, ResultList},
-    search_access::SearchAccess,
+    result_rows::ResultRows,
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_run::SearchRun,
@@ -40,10 +40,7 @@ const RESULTS_STATE: &str = "find-in-files.results";
 /// The state of what the next search does (FINDFILES-003).
 const SEARCH_STATE: &str = "find-in-files.search";
 
-/// What is answered when there is nothing to go to.
-const NO_RESULT: &str = "There is no result to go to.";
-
-/// The most characters of the search text that a message in the status bar repeats.
+/// The most characters of the search text that a message or a title repeats.
 const MAXIMUM_QUOTED_LENGTH: usize = 100;
 
 /// Find in Files (specs/search/find-in-files.md): what to search for and where, the search that runs, and the list of what was found.
@@ -53,22 +50,24 @@ const MAXIMUM_QUOTED_LENGTH: usize = 100;
 #[derive(Debug)]
 pub struct FindInFiles {
     /// The places to look in.
-    places: PlacesToLookIn,
+    pub(crate) places: PlacesToLookIn,
     /// The file of the solution that is open, to notice when it is closed.
     solution_path: Option<PathBuf>,
     /// The number of the last operation.
     last_operation: u64,
     /// The search that the results belong to, running or ended.
-    search: Option<ActiveSearch>,
+    pub(crate) search: Option<ActiveSearch>,
     /// The results.
-    results: ResultList,
-    /// The id of the result that was gone to last.
-    selected: Option<u64>,
+    pub(crate) results: ResultList,
+    /// The rows of the results that are selected.
+    pub(crate) selection: ListSelection<ResultRows>,
+    /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
+    pub(crate) typed_text: Option<String>,
     /// The last find step, running or ended.
     step: Option<ActiveStep>,
     /// The edits that results do not follow yet, or that a search which runs has to know, and those that were not saved, which closing a document can take
     /// back; by the keys of the documents.
-    edits: EditLog,
+    pub(crate) edits: EditLog,
     /// The keys of the documents with edits that results do not follow yet.
     edited: BTreeSet<PathKey>,
     /// Makes the results follow the edits, while there are some to follow.
@@ -92,7 +91,8 @@ impl FindInFiles {
             last_operation: 0,
             search: None,
             results: ResultList::default(),
-            selected: None,
+            selection: ListSelection::default(),
+            typed_text: None,
             step: None,
             edits: EditLog::default(),
             edited: BTreeSet::new(),
@@ -174,47 +174,6 @@ impl FindInFiles {
         Ok(())
     }
 
-    /// Goes to the result whose id is `id` (FINDFILES-034).
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing happened: there is no such result, or its file may not or cannot be opened.
-    pub(crate) fn go_to_result(service: &Entity<Self>, id: &str, app: &mut App) -> Result<(), String> {
-        let position = id.parse().ok().and_then(|number| service.read(app).results.position_of(number));
-        let position = position.ok_or_else(|| format!("There is no result with the id \"{id}\"."))?;
-        service.read(app).check_result(position, app)?;
-        Self::go_to_position(service, position, app)
-    }
-
-    /// Goes to the result after the selected one, or with `is_forward` off to the one before it, and begins again at the other end (FINDFILES-035). An agent
-    /// skips the results in files that it may not use (FINDFILES-064).
-    ///
-    /// # Errors
-    ///
-    /// Returns why nothing happened.
-    pub(crate) fn go_to_neighbor(service: &Entity<Self>, is_forward: bool, app: &mut App) -> Result<(), String> {
-        let this = service.read(app);
-        let count = this.results.count();
-        let selected = this.selected.and_then(|id| this.results.position_of(id));
-        // Going on from before the first result, or from behind the last one, leads to all of them.
-        let (mut position, mut remaining) = (selected.unwrap_or_else(|| if is_forward { count.saturating_sub(1) } else { 0 }), count);
-        while remaining > 0 {
-            position = if is_forward {
-                position.saturating_add(1).checked_rem(count).unwrap_or_default()
-            } else {
-                position.checked_sub(1).unwrap_or_else(|| count.saturating_sub(1))
-            };
-            if this.check_result(position, app).is_ok() {
-                return Self::go_to_position(service, position, app);
-            }
-            // The other results in the file are as closed as this one.
-            let closed = this.results.positions_in_file(position);
-            remaining = remaining.saturating_sub(closed.len().max(1));
-            position = if is_forward { closed.end.saturating_sub(1) } else { closed.start };
-        }
-        Err(NO_RESULT.to_owned())
-    }
-
     /// Registers the states.
     fn register_states(service: &Entity<Self>, app: &mut App) -> Result<(), &'static str> {
         let listed = service.clone();
@@ -245,6 +204,7 @@ impl FindInFiles {
             return;
         }
         choices.keep(context);
+        self.typed_text = None;
         self.places.remember(place);
     }
 
@@ -354,7 +314,7 @@ impl FindInFiles {
     fn empty_results(&mut self, context: &mut Context<'_, Self>) {
         self.end_search(SearchStatus::Stopped, context);
         self.search = None;
-        self.selected = None;
+        drop_in_background(self.selection.clear(), context);
         self.catching_up = None;
         let emptied = ResultList::new(self.results.next_id(), self.edits.next_number());
         drop_in_background(mem::replace(&mut self.results, emptied), context);
@@ -438,6 +398,7 @@ impl FindInFiles {
                 edited.retain(|key| edits.steps(key.as_path(), first_edit..u64::MAX).next().is_some());
                 this.catching_up = None;
                 this.catch_up(update_context);
+                update_context.notify();
             });
             if caught_up.is_err() {
                 tracing::debug!("the results were gone before they followed the edits");
@@ -460,32 +421,6 @@ impl FindInFiles {
         }
         edited.retain(|key| results.has_results_in(key));
         Some((results.places_to_move(edited, edits), first_edit))
-    }
-
-    /// Checks whether whoever asks right now may open the file of the result at `position` (FINDFILES-064).
-    ///
-    /// # Errors
-    ///
-    /// Returns why not, or that there is no such result.
-    fn check_result(&self, position: usize, app: &App) -> Result<(), String> {
-        let listed = self.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
-        SearchAccess::check_for(&FileAccess::now(app), &listed.file.path, &listed.file.destination)
-    }
-
-    /// Goes to the result at `position` and selects it.
-    fn go_to_position(service: &Entity<Self>, position: usize, app: &mut App) -> Result<(), String> {
-        let this = service.read(app);
-        let listed = this.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
-        let (id, place) = (listed.id, listed.place(&this.edits));
-        // The file may have been opened since, by another way to write its path.
-        let path = this.places.open_path(&listed.file.path, app).unwrap_or_else(|| listed.file.path.clone());
-        let documents = this.places.documents().clone();
-        open_at_place(&documents, &path, Some(place..place), app)?;
-        service.update(app, |updated, context| {
-            updated.selected = Some(id);
-            context.notify();
-        });
-        Ok(())
     }
 
     /// Ends the find step, which went in `direction` and began when `first_edit` was the number of the next edit, by going to the match that it found.
@@ -526,7 +461,7 @@ impl FindInFiles {
 
     /// Returns the state of the results with those of `part` (FINDFILES-062).
     fn results_state(&self, part: StatePart) -> Value {
-        let mut state = self.results.to_json(part, &self.edits, self.selected);
+        let mut state = self.results.to_json(part, &self.edits, &self.selection);
         if let Some(fields) = state.as_object_mut() {
             fields.insert("search".to_owned(), self.search.as_ref().map_or(Value::Null, ActiveSearch::to_json));
         }
@@ -549,8 +484,8 @@ impl FindInFiles {
     }
 }
 
-/// Returns `text` as a message in the status bar repeats it: in one line, and cut when it is long.
-fn quoted(text: &str) -> String {
+/// Returns `text` as a message in the status bar or a title repeats it: in one line, and cut when it is long.
+pub(crate) fn quoted(text: &str) -> String {
     text.chars().take(MAXIMUM_QUOTED_LENGTH).map(|character| if character.is_control() { ' ' } else { character }).collect()
 }
 

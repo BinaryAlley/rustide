@@ -8,7 +8,9 @@ use gpui::{
     transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, TooltipMemory, active_document, icon, popup_backdrop, popup_panel, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, TooltipMemory, active_document, check_box, icon, popup_backdrop, popup_panel, to_color, to_pixels,
+};
 
 use crate::{
     SolutionExplorer,
@@ -27,9 +29,6 @@ const PROGRESS_RUN: Duration = Duration::from_millis(1_500);
 
 /// The debug selectors of the options, in their order.
 const OPTION_SELECTORS: [&str; SEARCH_OPTION_COMMANDS.len()] = ["solution-explorer-search-option-0", "solution-explorer-search-option-1"];
-
-/// The check mark of an option that is on.
-const CHECK_MARK_ICON: &str = "check-box-check";
 
 impl SolutionExplorer {
     /// Returns the search box with its option list when that is open (SESEARCH-001 to SESEARCH-014).
@@ -199,22 +198,7 @@ impl SolutionExplorer {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let is_highlighted = self.search.highlighted_option == Some(index);
         let label_color = if CommandDispatcher::is_implemented(context, command) { colors.search_option_text } else { colors.not_implemented_text };
-        let (hover_fill, hover_border) = (to_color(colors.check_box_hover_fill), to_color(colors.check_box_hover_border));
-        let check_mark = self
-            .is_search_option_on(command)
-            .then(|| div().debug_selector(move || format!("{selector}-check")).flex_none().child(icon(CHECK_MARK_ICON, window)));
-        let check_box = div()
-            .w(to_pixels(metrics.check_box_width))
-            .h(to_pixels(metrics.check_box_height))
-            .flex_none()
-            .bg(to_color(colors.check_box_fill))
-            .border_1()
-            .border_color(to_color(colors.check_box_border))
-            .group_hover(selector, move |style| style.bg(hover_fill).border_color(hover_border))
-            .flex()
-            .items_center()
-            .justify_center()
-            .children(check_mark);
+        let box_size = (metrics.check_box_width, metrics.check_box_height);
         div()
             .id(selector)
             .debug_selector(move || selector.to_owned())
@@ -231,7 +215,7 @@ impl SolutionExplorer {
             .when(is_highlighted, |row| row.bg(to_color(colors.highlight_fill)).border_color(to_color(colors.highlight_border)))
             .on_mouse_move(context.listener(move |this, _, _, move_context| this.highlight_option(index, move_context)))
             .on_click(move |_, _, app| run(command, app))
-            .child(check_box)
+            .child(check_box(self.is_search_option_on(command), selector, box_size, window, context))
             .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(search_option_label(command, context)))
             .into_any_element()
     }

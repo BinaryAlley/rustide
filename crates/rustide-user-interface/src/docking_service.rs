@@ -1,8 +1,8 @@
 //! The [`DockingService`] type: the tool windows features registered, and where each one is.
 
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, rc::Rc};
 
-use gpui::{Context, EventEmitter, SharedString};
+use gpui::{App, Context, EventEmitter, SharedString};
 use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
@@ -27,7 +27,14 @@ pub struct RegisteredToolWindow {
     pub savable_check: Option<SavableCheck>,
     /// Its own command for each Edit menu command that it answers while the user works in it (MENUBAR-030).
     pub edit_commands: &'static [(CommandId, CommandId)],
+    /// Whether it is closed until something shows it for the first time, and again after Reset Window Layout, also when its default place is docked.
+    pub is_closed_at_first: bool,
+    /// What its command does before it shows the window, if anything.
+    pub preparation: Option<ToolWindowPreparation>,
 }
+
+/// Gets a tool window ready for the user who asked for it ([`RegisteredToolWindow::with_preparation`]).
+pub type ToolWindowPreparation = Rc<dyn Fn(&mut App)>;
 
 impl RegisteredToolWindow {
     /// Returns the registration with the tool window taking part in the navigation history through `navigation`
@@ -61,6 +68,23 @@ impl RegisteredToolWindow {
         self.edit_commands = commands;
         self
     }
+
+    /// Returns the registration with the tool window closed until something shows it, such as a search that has results, and after Reset Window Layout
+    /// (FINDFILES-034).
+    #[must_use]
+    pub const fn closed_at_first(mut self) -> Self {
+        self.is_closed_at_first = true;
+        self
+    }
+
+    /// Returns the registration with `preparation` called each time the tool window's command is about to show it. The document or tool window that the user
+    /// comes from still has the focus then, so a window that begins with something from there can read it (FINDFILES-005). Nothing is prepared when the window
+    /// is shown in another way, as by going back to it in the navigation history.
+    #[must_use]
+    pub fn with_preparation(mut self, preparation: ToolWindowPreparation) -> Self {
+        self.preparation = Some(preparation);
+        self
+    }
 }
 
 impl fmt::Debug for RegisteredToolWindow {
@@ -72,6 +96,7 @@ impl fmt::Debug for RegisteredToolWindow {
             .field("navigation", &self.navigation)
             .field("saving", &self.saving)
             .field("edit_commands", &self.edit_commands)
+            .field("is_closed_at_first", &self.is_closed_at_first)
             .finish_non_exhaustive()
     }
 }
@@ -156,11 +181,10 @@ impl DockingService {
         is_in_front && (!self.layout.is_auto_hidden(id) || self.slid_out == Some(id))
     }
 
-    /// Adds the tool window `id` at its default place, shown unless it floats there.
+    /// Adds the tool window `id` at its default place, shown unless it floats there or is closed at first.
     pub fn register(&mut self, id: ToolWindowId, tool_window: RegisteredToolWindow, context: &mut Context<'_, Self>) {
-        let place = tool_window.default_place;
+        add_to_layout(&mut self.layout, id, &tool_window);
         self.tool_windows.insert(id, tool_window);
-        self.layout.add(id, place);
         context.notify();
     }
 
@@ -351,11 +375,12 @@ impl DockingService {
         Ok(())
     }
 
-    /// Puts every registered tool window back at its default place, as at the first start: open, but for those that float there (DOCK-036).
+    /// Puts every registered tool window back at its default place, as at the first start: open, but for those that float there or are closed at first
+    /// (DOCK-036).
     pub fn reset(&mut self, context: &mut Context<'_, Self>) {
         self.layout = DockLayout::new(self.edge_share);
         for (id, tool_window) in &self.tool_windows {
-            self.layout.add(*id, tool_window.default_place);
+            add_to_layout(&mut self.layout, *id, tool_window);
         }
         self.slid_out = None;
         self.active = self.active.filter(|id| self.layout.is_open(*id));
@@ -390,6 +415,13 @@ impl DockingService {
     /// Returns the registered tool window `id`, or an error.
     fn registered(&self, id: ToolWindowId) -> Result<&RegisteredToolWindow, DockingError> {
         self.tool_windows.get(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })
+    }
+}
+
+/// Puts the tool window `id` at its default place in `layout`, unless it is closed at first: such a window gets its place when it is shown.
+fn add_to_layout(layout: &mut DockLayout, id: ToolWindowId, tool_window: &RegisteredToolWindow) {
+    if !tool_window.is_closed_at_first {
+        layout.add(id, tool_window.default_place);
     }
 }
 

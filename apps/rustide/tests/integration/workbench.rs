@@ -24,7 +24,8 @@ use rustide_host_protocol::MessageToHost;
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
-    CommandDispatcher, ExitProgress, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, exit_progress, exit_rustide, exit_works,
+    CommandDispatcher, ExitProgress, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, ToolWindowId, exit_progress, exit_rustide,
+    exit_works,
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -99,7 +100,9 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "error-list.entries",
             "error-list.window",
             "find-in-files.results",
+            "find-in-files.results-window",
             "find-in-files.search",
+            "find-in-files.window",
             "git.changed-files",
             "git.repository",
             "mcp.connections",
@@ -1247,4 +1250,31 @@ fn add_new_item_when_a_language_host_runs_should_tell_it_of_the_file_before_its_
     assert!(opened.is_some(), "{response:?}, received: {:?}", host.received());
     let is_told = host.received().iter().any(|message| matches!(message, MessageToHost::SourceFilesAddedNotification(added) if added.paths == [path.clone()]));
     assert!(is_told, "received: {:?}", host.received());
+}
+
+/// Covers DOCK-023 and FINDFILES-001 with the real Solution Explorer: the window "Find and Replace" is closed at first, floats, and docks as the last tab
+/// beside it.
+#[test]
+fn dock_when_find_and_replace_floats_should_put_it_beside_solution_explorer() {
+    // Arrange
+    let context = TestAppContext::single();
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
+    let is_open = || context.read(|app| workbench.docking.read(app).layout().is_open(ToolWindowId::new("find-in-files")));
+    let run = |id: &'static str, arguments: &CommandArguments| context.update(|app| CommandDispatcher::run(CommandId::new(id), arguments, app));
+    let was_open = is_open();
+
+    // Act
+    let shown = run("edit.find-in-files", &CommandArguments::default());
+    let docked = run("window.dock", &CommandArguments::default().with("toolWindow", "find-in-files"));
+
+    // Assert
+    assert_eq!((was_open, is_open()), (false, true));
+    assert_eq!((shown, docked), (CommandOutcome::Completed, CommandOutcome::Completed));
+    let tabs = context.read(|app| {
+        let layout = workbench.docking.read(app).layout();
+        layout.group_of(ToolWindowId::new("solution-explorer")).map_or_default(|group| layout.open_windows(group))
+    });
+    assert_eq!(tabs.first().map(|id| id.as_str()), Some("solution-explorer"), "{tabs:?}");
+    assert_eq!(tabs.last().map(|id| id.as_str()), Some("find-in-files"), "{tabs:?}");
 }

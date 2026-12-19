@@ -154,7 +154,7 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
     let show_docking = docking.clone();
     let show: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&show_docking, arguments, handler_app)?;
-        show_and_record(&show_docking, id, handler_app)
+        show_tool_window(&show_docking, id, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SHOW_TOOL_WINDOW, "Show Tool Window").with_parameters(SHOW_PARAMETERS), Some(show))?;
     register_layout_commands(app, docking)
@@ -221,6 +221,10 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
 /// registered [`RegisteredToolWindow::with_saving`], Save Selected Items applies to what is selected in it (see
 /// [`crate::ToolWindowSaving`]). With [`RegisteredToolWindow::with_edit_commands`], rows of the Edit menu run commands of the tool window in the same way.
 ///
+/// A window that is of no use until there is something in it is registered [`RegisteredToolWindow::closed_at_first`], and one without a command of its own with
+/// [`add_tool_window`]. One that begins with something from where the user is, such as the selected text, gets it ready in
+/// [`RegisteredToolWindow::with_preparation`].
+///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when the show command is already registered.
@@ -232,26 +236,52 @@ pub fn register_tool_window(
     show_command: Command,
 ) -> Result<(), CommandError> {
     let show_docking = docking.clone();
-    let show: CommandHandler = Rc::new(move |_, show_app| show_and_record(&show_docking, id, show_app));
+    let preparation = tool_window.preparation.clone();
+    let show: CommandHandler = Rc::new(move |_, show_app| {
+        if let Some(prepare) = &preparation {
+            prepare(show_app);
+        }
+        show_tool_window(&show_docking, id, show_app)
+    });
     CommandDispatcher::register(app, show_command, Some(show))?;
+    add_tool_window(app, docking, id, tool_window);
+    Ok(())
+}
+
+/// Adds `tool_window` to the tool windows of `docking` as `id`, like [`register_tool_window`] but without a command that shows it: for a window that only comes
+/// with what is in it, such as the results of a search (FINDFILES-034). The feature shows it itself.
+pub fn add_tool_window(app: &mut App, docking: &Entity<DockingService>, id: ToolWindowId, tool_window: RegisteredToolWindow) {
     if let Some(navigation) = tool_window.navigation.clone() {
         NavigationService::add_tool_window(app, id, tool_window.entry.tab_title().clone(), navigation);
     }
     SaveService::add_tool_window(app, id, &tool_window);
     ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands);
     docking.update(app, |service, context| service.register(id, tool_window, context));
-    Ok(())
 }
 
-/// Records that the user goes to the tool window `id`, for the navigation history (NAVHIST-024), and shows it.
-fn show_and_record(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) -> Result<(), String> {
+/// Shows the tool window `id` as its command does, without preparing it: records that the user goes there, for the navigation history (NAVHIST-024), and moves
+/// the focus to it. A command that fills the window itself before it shows it ends with this.
+///
+/// # Errors
+///
+/// Returns that no such tool window is registered.
+pub fn show_tool_window(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) -> Result<(), String> {
     NavigationService::record_tool_window_activation(app, id);
     docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())
 }
 
 /// Returns a registration for a tool window showing `entry`, which is at `default_place` at first.
 pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace>) -> RegisteredToolWindow {
-    RegisteredToolWindow { entry, default_place: default_place.into(), edit_commands: &[], navigation: None, saving: None, savable_check: None }
+    RegisteredToolWindow {
+        entry,
+        default_place: default_place.into(),
+        edit_commands: &[],
+        navigation: None,
+        saving: None,
+        savable_check: None,
+        is_closed_at_first: false,
+        preparation: None,
+    }
 }
 
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left

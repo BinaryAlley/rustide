@@ -45,6 +45,9 @@ const DISABLED_ICON_OPACITY: f32 = 0.25;
 /// list would cost a text layout per row each time it opens (NAVHIST-035).
 const MEASURED_LABELS: usize = 32;
 
+/// What tests find the rows of a list of choices by, with the index of the row behind it.
+const CHOICE_NAME: &str = "menu-choice";
+
 /// The icon of a checked row.
 const CHECK_ICON: &str = "menu-check";
 
@@ -87,6 +90,10 @@ enum MenuContent {
         choices: Rc<[MenuChoice]>,
         /// The width of the widest label, measured when the list opened.
         longest_label: f32,
+        /// How wide the list is at least.
+        minimum_width: f32,
+        /// What tests find its rows by.
+        name: &'static str,
     },
 }
 
@@ -148,7 +155,19 @@ impl MenuPopup {
         if let Some(checked) = choices.iter().position(|choice| choice.is_checked) {
             scroll.scroll_to_item(checked, ScrollStrategy::Nearest);
         }
-        Self { content: MenuContent::Choices { choices: choices.into(), longest_label }, origin, open_path: Vec::new(), focus, scroll }
+        let rows = MenuContent::Choices { choices: choices.into(), longest_label, minimum_width: 0.0, name: CHOICE_NAME };
+        Self { content: rows, origin, open_path: Vec::new(), focus, scroll }
+    }
+
+    /// Returns the list of choices as the one of a box that is `width` wide: the list is at least as wide. Tests find its rows as `name` with the row's index
+    /// behind it.
+    #[must_use]
+    pub fn of_box(mut self, box_width: Pixels, box_name: &'static str) -> Self {
+        if let MenuContent::Choices { minimum_width, name, .. } = &mut self.content {
+            *minimum_width = box_width.into();
+            *name = box_name;
+        }
+        self
     }
 
     /// Closes the menu, giving the focus back to what held it before.
@@ -231,10 +250,13 @@ impl MenuPopup {
     /// Returns the panel of a list of choices, at the menu's origin: no taller than the room below it, scrolling past
     /// that, with only its visible rows drawn.
     fn render_choice_panel(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Option<AnyElement> {
-        let MenuContent::Choices { choices, longest_label } = &self.content else { return None };
+        let MenuContent::Choices { choices, longest_label, minimum_width, name } = &self.content else { return None };
+        let name = *name;
         let metrics = &theme.metrics;
         let row_height = metrics.menu_row_height.get();
-        let geometry = MenuGeometry::new(&[MenuRowShape::Item], *longest_label, 0.0, metrics);
+        let label_geometry = MenuGeometry::new(&[MenuRowShape::Item], *longest_label, 0.0, metrics);
+        let missing_width = (*minimum_width - label_geometry.width).max(0.0);
+        let geometry = MenuGeometry::new(&[MenuRowShape::Item], *longest_label + missing_width, 0.0, metrics);
         let chrome = geometry.height - row_height;
         let all_rows = row_height * f32::from(u16::try_from(choices.len()).unwrap_or(u16::MAX));
         let room = (f32::from(window.viewport_size().height - self.origin.y) - metrics.menu_shadow.get()).max(geometry.height);
@@ -248,7 +270,7 @@ impl MenuPopup {
             context.processor(move |_, range: Range<usize>, list_window, list_context| {
                 range
                     .filter_map(|index| list_choices.get(index).map(|choice| (index, choice)))
-                    .map(|(index, choice)| Self::render_choice(index, choice, &geometry, &list_theme, list_window, list_context))
+                    .map(|(index, choice)| Self::render_choice((name, index), choice, &geometry, &list_theme, list_window, list_context))
                     .collect::<Vec<AnyElement>>()
             }),
         )
@@ -257,8 +279,15 @@ impl MenuPopup {
         Some(render_panel_frame(0, width, height, theme).pt(px(top_padding)).child(list).into_any_element())
     }
 
-    /// Returns the row of `choice`, the `index`-th of a list of choices, in a box one row tall.
-    fn render_choice(index: usize, choice: &MenuChoice, geometry: &MenuGeometry, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+    /// Returns the row of `choice`, the `index`-th of a list of choices whose rows tests find by `name`, in a box one row tall.
+    fn render_choice(
+        (name, index): (&'static str, usize),
+        choice: &MenuChoice,
+        geometry: &MenuGeometry,
+        theme: &Theme,
+        window: &Window,
+        context: &Context<'_, Self>,
+    ) -> AnyElement {
         let row = ResolvedRow {
             action: RowAction::Choose(index),
             label: choice.label.clone(),
@@ -270,7 +299,7 @@ impl MenuPopup {
         div()
             .relative()
             .h(px(theme.metrics.menu_row_height.get()))
-            .debug_selector(move || format!("menu-choice-{index}"))
+            .debug_selector(move || format!("{name}-{index}"))
             .child(Self::render_row(&placement, &row, geometry, theme, window, context))
             .into_any_element()
     }

@@ -290,6 +290,23 @@ fn set_rows_when_rows_come_and_go_above_the_view_should_keep_the_rows_on_the_scr
     assert!(!others.is_empty(), "with none of the rows left, the list shows others");
 }
 
+/// Covers FINDFILES-020: other rows, such as those of a new search, are shown from the first one, also when the list has not been drawn since.
+#[test]
+fn scroll_to_top_when_other_rows_came_should_show_the_first_one() {
+    // Arrange
+    let mut shown = ShownList::new(0..50).expect("the window opens");
+    shown.scroll_to(49);
+
+    // Act
+    shown.with_list(|list, context| {
+        list.set_rows(rows(100..150), None, context);
+        list.scroll_to_top(context);
+    });
+
+    // Assert
+    assert_eq!(shown.rows_on_screen().first().map(String::as_str), Some("100"));
+}
+
 #[test]
 fn set_rows_when_the_list_is_at_its_top_should_show_what_comes_there() {
     // Arrange

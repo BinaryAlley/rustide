@@ -9,7 +9,7 @@ use rustide_text::{LineIndex, TextPosition, TextSnapshot, TextVersion};
 use rustide_workspace::SourcePosition;
 
 use crate::{
-    DocumentEntry, DocumentWell, NavigationService,
+    DocumentEntry, DocumentFocus, DocumentWell, NavigationService,
     document_commands::{activating, open_or_activate, with_plain_path},
     error_list_commands::register_error_list_commands,
     output_commands::register_output_commands,
@@ -45,9 +45,25 @@ pub(crate) fn register_message_commands(app: &mut App, documents: &Entity<Docume
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub fn open_at_place(documents: &Entity<DocumentWell>, path: &Path, place: Option<Range<SourcePosition>>, app: &mut App) -> Result<(), String> {
+    go_to_place(documents, path, place, DocumentFocus::Moves, app)
+}
+
+/// Opens the file at `path` at `place` as [`open_at_place`] does, with the focus as `focus` says: it can stay in the list in which the user goes from one place
+/// to the next (FINDFILES-034).
+///
+/// # Errors
+///
+/// Returns why nothing was opened: the path is not absolute, or no editor can open it.
+pub fn go_to_place(
+    documents: &Entity<DocumentWell>,
+    path: &Path,
+    place: Option<Range<SourcePosition>>,
+    focus: DocumentFocus,
+    app: &mut App,
+) -> Result<(), String> {
     with_plain_path(documents, path, app, move |well, plain, path_app| {
         activating(path_app, |open_app| {
-            open_or_activate(well, plain.to_path_buf(), open_app)?;
+            open_or_activate(well, plain.to_path_buf(), focus, open_app)?;
             open_app.set_global(PlaceToShow::default());
             if let (Some(place), Some(entry)) = (place, well.read(open_app).find(plain).cloned()) {
                 show_place(well, &entry, place, open_app);

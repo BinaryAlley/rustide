@@ -21,9 +21,13 @@ impl LookIn {
     /// Every place, in the order in which the list shows them.
     pub(crate) const ALL: [Self; 5] = [Self::EntireSolution, Self::CurrentProject, Self::CurrentDirectory, Self::AllOpenDocuments, Self::CurrentDocument];
 
-    /// Returns the place that commands call `name`, or `None` when there is none.
-    pub(crate) fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|place| place.name() == name)
+    /// Returns the place that the argument `name` of a command names.
+    ///
+    /// # Errors
+    ///
+    /// Returns that there is none.
+    pub(crate) fn from_argument(name: &str) -> Result<Self, String> {
+        Self::ALL.into_iter().find(|place| place.name() == name).ok_or_else(|| format!("There is no place to look in called \"{name}\"."))
     }
 
     /// Returns what commands, states and the settings file call the place.

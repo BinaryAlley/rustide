@@ -285,6 +285,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   read. Files that are left out, such as binary ones, are neither.
 - **Find step**: one Find Next, Find Previous or Skip File. It looks for the next match from the caret on and opens it; it
   does not touch the list of results.
+- **Choice**: something that the user sets in the window "Find and Replace", such as the text or the place to look in
+  (`FindChoice`). A **search option** is one that is on or off and says what matches, such as Match case (`SearchOption`).
+- **Text at hand**: what is selected in the active document, or the word at its caret. The window begins with it.
+- **Result row**: a row of the list: a result, or a **group**, which is a folder or a file with the number of results in it
+  (`ResultRows`).
 
 ## Building
 

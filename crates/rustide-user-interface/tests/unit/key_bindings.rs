@@ -5,7 +5,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div};
 use rustide_commands::{Command, CommandArguments, CommandId};
 
-use crate::{CommandDispatcher, CommandHandler, RunCommandAction, install_key_bindings};
+use crate::{CommandDispatcher, CommandHandler, RunCommandAction, install_key_bindings, key_bindings::run_shortcut};
 
 /// A view that runs [`RunCommandAction`] like the main window, with an inner element in the `Inner` key context.
 struct KeyTarget {
@@ -144,4 +144,79 @@ fn install_key_bindings_when_a_command_has_more_shortcuts_should_run_it_for_each
     assert_eq!(bound, Ok(5));
     assert_eq!(outside_the_context, 0);
     assert_eq!((global_calls.get(), inner_calls.get()), (3, 2));
+}
+
+/// A window with an element deep in a view with the `Owner` key context and one outside of it. It counts the keys that no command took.
+struct OwnerWindow {
+    /// The focus of the element in the view.
+    owned_focus: FocusHandle,
+    /// The focus of the element outside.
+    other_focus: FocusHandle,
+    /// How many keys reached the window.
+    key_count: Rc<Cell<u32>>,
+}
+
+impl Render for OwnerWindow {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        let key_count = Rc::clone(&self.key_count);
+        let inner = div().key_context("Inner").child(div().track_focus(&self.owned_focus).size_full());
+        div()
+            .size_full()
+            .on_action(run_shortcut)
+            .on_key_down(move |_, _, _| key_count.set(key_count.get() + 1))
+            .child(div().key_context("Owner").child(inner))
+            .child(div().track_focus(&self.other_focus).size_full())
+    }
+}
+
+/// Covers FINDFILES-021: of several commands with the same keys the one runs whose views hold the focus, and elsewhere another one, unless it is disabled. When
+/// all are, the key goes on.
+#[test]
+fn run_shortcut_when_commands_share_keys_should_run_the_one_for_the_focus_that_is_enabled() {
+    let cases = [
+        ("in the views", true, [true, true], [1, 0, 0]),
+        ("in the views, disabled", true, [false, true], [0, 1, 0]),
+        ("elsewhere", false, [true, true], [0, 1, 0]),
+        ("elsewhere, the other one disabled", false, [true, false], [1, 0, 0]),
+        ("all disabled", true, [false, false], [0, 0, 1]),
+    ];
+    for (case, is_owned, enabled, expected) in cases {
+        for is_owner_first in [true, false] {
+            // Arrange
+            let mut context = TestAppContext::single();
+            let calls = [Rc::new(Cell::new(0)), Rc::new(Cell::new(0))];
+            let ids = if is_owner_first { ["test.a", "test.b"] } else { ["test.b", "test.a"] }.map(CommandId::new);
+            context.update(|app| {
+                for (index, id) in ids.into_iter().enumerate() {
+                    let handler_calls = Rc::clone(&calls[index]);
+                    let handler: CommandHandler = Rc::new(move |_, _| {
+                        handler_calls.set(handler_calls.get() + 1);
+                        Ok(())
+                    });
+                    let command = Command::new(id, "Counted").with_shortcut("F4");
+                    let command = if index == 0 { command.with_preferred_context("Owner") } else { command };
+                    CommandDispatcher::register(app, command, Some(handler)).expect("the id is new");
+                    CommandDispatcher::set_enablement(app, id, Rc::new(move |_| enabled[index]));
+                }
+                install_key_bindings(app);
+            });
+            let key_count = Rc::new(Cell::new(0));
+            let counted = Rc::clone(&key_count);
+            let (owner, window) = context.add_window_view(|_, view_context| OwnerWindow {
+                owned_focus: view_context.focus_handle(),
+                other_focus: view_context.focus_handle(),
+                key_count: counted,
+            });
+            window.update(|drawn, app| {
+                let handle = if is_owned { owner.read(app).owned_focus.clone() } else { owner.read(app).other_focus.clone() };
+                drawn.focus(&handle, app);
+            });
+
+            // Act
+            window.simulate_keystrokes("f4");
+
+            // Assert
+            assert_eq!([calls[0].get(), calls[1].get(), key_count.get()], expected, "{case}, registered first: {is_owner_first}");
+        }
+    }
 }

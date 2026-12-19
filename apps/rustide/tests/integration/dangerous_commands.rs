@@ -228,13 +228,21 @@ const HARMLESS: &[&str] = &[
     "file.save",
     "file.save-all",
     "file.start-window",
+    "find-in-files.clear-all-filters",
+    "find-in-files.copy",
+    "find-in-files.filter-results",
     "find-in-files.find-all",
     "find-in-files.find-next",
     "find-in-files.find-previous",
     "find-in-files.go-to-result",
+    "find-in-files.group-by",
+    "find-in-files.keep-results",
+    "find-in-files.list-view",
+    "find-in-files.modify-find",
     "find-in-files.next-result",
     "find-in-files.previous-result",
     "find-in-files.refresh",
+    "find-in-files.search-results",
     "find-in-files.skip-file",
     "find-in-files.stop",
     "git.close-message",
@@ -429,8 +437,10 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("mcp.enable-all-permissions", None),
 ];
 
-/// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist.
+/// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
+/// and what changes a choice that is the user's own (FINDFILES-061).
 const USER_ONLY: &[&str] = &[
+    "find-in-files.set-choice",
     "mcp.disable-all-permissions",
     "mcp.enable-all-permissions",
     "mcp.show-options",
@@ -463,6 +473,7 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("file.new-project", "it writes files and can run the program of a template; it also needs Open Solutions if it opens what it made"),
     ("file.print", "paper cannot be taken back"),
     ("file.save-as", "it can replace another file"),
+    ("find-in-files.choose-folders", "it opens a dialog of the system in front of the user"),
     ("solution-explorer.add-com-reference", "changes a project file"),
     ("solution-explorer.add-existing-project", "it loads a project, which runs what its files say, so it may need Open Solutions"),
     ("solution-explorer.add-existing-web-site", "it loads a project, which runs what its files say, so it may need Open Solutions"),

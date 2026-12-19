@@ -1,0 +1,134 @@
+//! What the user selects among the results, and going to them (FINDFILES-034, FINDFILES-035).
+
+use gpui::{App, ClipboardItem, Entity};
+use rustide_user_interface::{DocumentFocus, FileAccess, ListRows as _, SelectionChange, drop_in_background, go_to_place};
+
+use crate::{FindInFiles, result_row_key::ResultRowKey, search_access::SearchAccess};
+
+/// What is answered when there is nothing to go to.
+const NO_RESULT: &str = "There is no result to go to.";
+
+impl FindInFiles {
+    /// Does what choosing the row `text` of the results means. When it becomes the only selected row and is a result, its place is shown, with the focus as
+    /// `focus` says. A group is only selected, and so is a row that joins others, because the document can show one place.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened: there is no such row, or the file of the result may not or cannot be opened.
+    pub(crate) fn go_to_result(service: &Entity<Self>, text: &str, (change, focus): (SelectionChange, DocumentFocus), app: &mut App) -> Result<(), String> {
+        let this = service.read(app);
+        let key = ResultRowKey::from_text(text).filter(|key| this.results.rows().position(*key).is_some());
+        let key = key.ok_or_else(|| format!("There is no result with the id \"{text}\"."))?;
+        if let Some(position) = this.position_of_result(key) {
+            this.check_result(position, app)?;
+            if change == SelectionChange::Only {
+                return Self::go_to_position(service, position, focus, app);
+            }
+        }
+        Self::select(service, key, change, app);
+        Ok(())
+    }
+
+    /// Goes to the result after the row that was selected last, or with `is_forward` off to the one before it, and begins again at the other end
+    /// (FINDFILES-035). An agent skips the results in files that it may not use (FINDFILES-064).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing happened.
+    pub(crate) fn go_to_neighbor(service: &Entity<Self>, is_forward: bool, app: &mut App) -> Result<(), String> {
+        let this = service.read(app);
+        let count = this.results.count();
+        let (mut position, mut remaining) = (this.position_to_go_on_from(is_forward), count);
+        while remaining > 0 {
+            position = if is_forward {
+                position.saturating_add(1).checked_rem(count).unwrap_or_default()
+            } else {
+                position.checked_sub(1).unwrap_or_else(|| count.saturating_sub(1))
+            };
+            if this.check_result(position, app).is_ok() {
+                return Self::go_to_position(service, position, DocumentFocus::Moves, app);
+            }
+            // The other results in the file are as closed as this one.
+            let closed = this.results.positions_in_file(position);
+            remaining = remaining.saturating_sub(closed.len().max(1));
+            position = if is_forward { closed.end.saturating_sub(1) } else { closed.start };
+        }
+        Err(NO_RESULT.to_owned())
+    }
+
+    /// Returns whether a row with a result is selected.
+    pub(crate) fn has_selected_result(&self) -> bool {
+        self.selection.keys().any(|key| self.position_of_result(key).is_some())
+    }
+
+    /// Puts a line for each selected result on the clipboard, in the order of the list: the path, the line in parentheses and the text (FINDFILES-034).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no result is selected.
+    pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
+        let mut positions: Vec<usize> = self.selection.keys().filter_map(|key| self.position_of_result(key)).collect();
+        positions.sort_unstable();
+        let line = |position| {
+            let listed = self.results.at(position)?;
+            Some(format!("{}({}):{}", listed.file.path.display(), listed.place(&self.edits).line, listed.result.text))
+        };
+        let lines: Vec<String> = positions.into_iter().filter_map(line).collect();
+        if lines.is_empty() {
+            return Err("No result is selected.".to_owned());
+        }
+        app.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
+        Ok(())
+    }
+
+    /// Returns the position among the results of the row `key`, or `None` when it is a group or gone.
+    fn position_of_result(&self, key: ResultRowKey) -> Option<usize> {
+        match key {
+            ResultRowKey::Result(id) => self.results.position_of(id),
+            ResultRowKey::Folder { .. } | ResultRowKey::File { .. } => None,
+        }
+    }
+
+    /// Returns the position from which the next or the previous result is looked for: that of the result selected last, or one that leads to the first result
+    /// in the group selected last, or to the last one before it. Going on from before the first result, or from behind the last one, leads to all of them.
+    fn position_to_go_on_from(&self, is_forward: bool) -> usize {
+        let before_first = if is_forward { self.results.count().saturating_sub(1) } else { 0 };
+        let rows = self.results.rows();
+        let Some(key) = self.selection.current(rows) else { return before_first };
+        let found = rows.position(key).map_or(0, |row| rows.result_in_or_behind(row));
+        let is_group = self.position_of_result(key).is_none();
+        if is_group && is_forward { found.checked_sub(1).unwrap_or(before_first) } else { found }
+    }
+
+    /// Selects the row `key` in the way `change` says.
+    pub(crate) fn select(service: &Entity<Self>, key: ResultRowKey, change: SelectionChange, app: &mut App) {
+        service.update(app, |this, context| {
+            let released = this.selection.select(this.results.rows(), key, change);
+            drop_in_background(released, context);
+            context.notify();
+        });
+    }
+
+    /// Checks whether whoever asks right now may open the file of the result at `position` (FINDFILES-064).
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, or that there is no such result.
+    fn check_result(&self, position: usize, app: &App) -> Result<(), String> {
+        let listed = self.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
+        SearchAccess::check_for(&FileAccess::now(app), &listed.file.path, &listed.file.destination)
+    }
+
+    /// Goes to the result at `position`, with the focus as `focus` says, and selects it.
+    fn go_to_position(service: &Entity<Self>, position: usize, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
+        let this = service.read(app);
+        let listed = this.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
+        let (id, place) = (listed.id, listed.place(&this.edits));
+        // The file may have been opened since, by another way to write its path.
+        let path = this.places.open_path(&listed.file.path, app).unwrap_or_else(|| listed.file.path.clone());
+        let documents = this.places.documents().clone();
+        go_to_place(&documents, &path, Some(place..place), focus, app)?;
+        Self::select(service, ResultRowKey::Result(id), SelectionChange::Only, app);
+        Ok(())
+    }
+}

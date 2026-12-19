@@ -20,6 +20,9 @@ pub struct Command {
     /// Where the shortcuts work: `None` everywhere, or the key context of the view that must hold the focus, such as
     /// `SolutionExplorer`.
     pub shortcut_context: Option<&'static str>,
+    /// Where the command has the first right to its shortcuts when other commands have them too: the key context of the views it belongs to, while one of
+    /// these or something in them holds the focus. Elsewhere it comes after the others. `None` for a command that belongs to no view.
+    pub preferred_context: Option<&'static str>,
     /// The inputs the command takes when an agent or a test runs it. A user gives them by where they click.
     pub parameters: &'static [CommandParameter],
     /// The name of the icon menus show next to the label, such as `folder-open`.
@@ -40,6 +43,7 @@ impl Command {
             shortcut: None,
             more_shortcuts: &[],
             shortcut_context: None,
+            preferred_context: None,
             parameters: &[],
             icon: None,
             availability: CommandAvailability::Available,
@@ -80,6 +84,13 @@ impl Command {
     #[must_use]
     pub const fn with_shortcut_context(mut self, context: &'static str) -> Self {
         self.shortcut_context = Some(context);
+        self
+    }
+
+    /// Returns the command that has the first right to its shortcuts while a view with the key context `context` holds the focus, and the last one elsewhere.
+    #[must_use]
+    pub const fn with_preferred_context(mut self, context: &'static str) -> Self {
+        self.preferred_context = Some(context);
         self
     }
 

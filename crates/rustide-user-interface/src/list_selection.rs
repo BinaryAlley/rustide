@@ -85,6 +85,12 @@ impl<R: ListRows> ListSelection<R> {
         self.current(rows).filter(|key| self.contains(*key))
     }
 
+    /// Returns the rows that are selected, in no particular order. Those that are gone since can be among them.
+    pub fn keys(&self) -> impl Iterator<Item = R::Key> {
+        let in_range = self.rows.iter().flat_map(|rows| self.range.clone().filter_map(|position| rows.key_at(position)));
+        in_range.filter(|key| !self.turned.contains(key)).chain(self.turned.iter().copied().filter(|key| !self.is_in_range(*key)))
+    }
+
     /// Selects the row `key` of `rows` in the way `change` says, and returns the rows that the selection let go of. A range whose start is gone holds only the
     /// row itself.
     #[must_use = "the rows may be many, so they are dropped off the user interface thread"]

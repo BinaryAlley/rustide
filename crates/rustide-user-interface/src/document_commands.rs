@@ -11,8 +11,8 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{plain_path, plain_path_on_disk};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, ExitWork, FileAccess, NavigationService, SolutionService, StateRegistry,
-    StatusMessage, TabLayout,
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, SolutionService,
+    StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
     options_window::OptionsWindow,
     register_exit_work,
@@ -250,7 +250,9 @@ fn register_tab_strip_commands(app: &mut App, documents: &Entity<DocumentWell>) 
 /// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, and
 /// records the jump to it (NAVHIST-020).
 fn open_path(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
-    with_plain_path(documents, path, app, |well, plain, path_app| activating(path_app, |open_app| open_or_activate(well, plain.to_path_buf(), open_app)))
+    with_plain_path(documents, path, app, |well, plain, path_app| {
+        activating(path_app, |open_app| open_or_activate(well, plain.to_path_buf(), DocumentFocus::Moves, open_app))
+    })
 }
 
 /// Runs `action` with `documents` and with `path` written plainly, so that every way to write the path of a file means the same document, which is shown and
@@ -294,16 +296,16 @@ fn ask_the_disk(path: PathBuf, app: &mut App, action: impl FnOnce(&Path, &mut Ap
     .detach();
 }
 
-/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already. The caller
+/// Opens the file at `path` in the editor registered for it, or activates its tab when it is open already, with the focus as `focus` says. The caller
 /// records the jump ([`activating`]) and writes the path plainly ([`with_plain_path`]). Every way to open a file comes here, so this is where a file that is
 /// closed to an agent is refused to it (GITBASE-098, MCPOPTIONS-054). A file that the user has open can be read, so an agent may go to it.
-pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, app: &mut App) -> Result<(), String> {
+pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} is not an absolute path", path.display()));
     }
     let is_open_and_refused = documents.read(app).find(&path).map(|entry| entry.is_refused(app));
     if is_open_and_refused == Some(false) {
-        return documents.update(app, |well, context| well.activate(&path, context)).map_err(|error| error.to_string());
+        return documents.update(app, |well, context| well.activate_with_focus(&path, focus, context)).map_err(|error| error.to_string());
     }
     FileAccess::now(app).check(&path, None)?;
     let factory = editor_for(app, &path).ok_or_else(|| DocumentError::NoEditor { path: path.display().to_string() }.to_string())?;
@@ -312,7 +314,7 @@ pub(crate) fn open_or_activate(documents: &Entity<DocumentWell>, path: PathBuf, 
         documents.update(app, |well, context| well.close(&path, context)).map_err(|error| error.to_string())?;
     }
     let entry = (factory.open)(path, app);
-    documents.update(app, |well, context| well.open(entry, context));
+    documents.update(app, |well, context| well.open_with_focus(entry, focus, context));
     Ok(())
 }
 
