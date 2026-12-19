@@ -2,7 +2,10 @@
 
 use std::{borrow::Cow, ops::Range};
 
-use ropey::{Rope, RopeSlice, iter::Chars};
+use ropey::{
+    Rope, RopeSlice,
+    iter::{Chars, Lines},
+};
 
 use crate::{ByteOffset, LineIndex, TextError, TextPosition, TextVersion};
 
@@ -71,6 +74,15 @@ impl TextSnapshot {
     pub fn line_text(&self, line: LineIndex) -> Option<Cow<'_, str>> {
         let slice = self.rope.get_byte_slice(self.line_start(line)?.get()..self.line_end(line)?.get())?;
         Some(slice_text(slice))
+    }
+
+    /// Returns the texts of the lines above `line`, nearest first, as [`Self::line_text`] returns them; from a line past the last, every line. Reading many
+    /// lines this way is much faster than asking for each, as it does not look each one up from the start of the text.
+    pub fn line_texts_above(&self, line: LineIndex) -> impl Iterator<Item = Cow<'_, str>> {
+        let lines = self.rope.get_lines_at(line.get().min(self.rope.len_lines()));
+        // Read backwards, an empty rope gives no lines, though it has one.
+        let only_line = (self.is_empty() && line > LineIndex::default()).then_some(Cow::Borrowed(""));
+        lines.map(Lines::reversed).into_iter().flatten().map(|slice| without_line_break(slice_text(slice))).chain(only_line)
     }
 
     /// Returns the line `offset` is on; offsets past the end are on the last line.
@@ -222,6 +234,18 @@ fn line_break_length(line: RopeSlice<'_>) -> usize {
 /// Returns the text of `slice`, borrowed when it is stored in one piece.
 fn slice_text(slice: RopeSlice<'_>) -> Cow<'_, str> {
     slice.as_str().map_or_else(|| Cow::Owned(slice.to_string()), Cow::Borrowed)
+}
+
+/// Returns `text`, a line, without the line break at its end.
+fn without_line_break(text: Cow<'_, str>) -> Cow<'_, str> {
+    let length = text.strip_suffix("\r\n").or_else(|| text.strip_suffix(['\n', '\r'])).unwrap_or(&text).len();
+    match text {
+        Cow::Borrowed(line) => Cow::Borrowed(line.get(..length).unwrap_or(line)),
+        Cow::Owned(mut line) => {
+            line.truncate(length);
+            Cow::Owned(line)
+        }
+    }
 }
 
 #[cfg(test)]

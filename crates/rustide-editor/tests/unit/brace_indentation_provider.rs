@@ -1,8 +1,12 @@
 //! Unit tests for [`BraceIndentationProvider`].
 
+use proptest::prelude::*;
 use rustide_text::{LineIndex, TextSnapshot, TextVersion};
 
-use crate::{BraceIndentationProvider, EditorSettings, IndentationProvider};
+use crate::{
+    BraceIndentationProvider, EditorSettings, IndentationProvider,
+    brace_indentation_provider::{LineComments, scan_line},
+};
 
 /// Returns whether `text` starts with a `case` label, as a language with sections would say.
 fn is_case_label(text: &str) -> bool {
@@ -69,4 +73,18 @@ fn indentation_when_the_line_is_past_the_text_should_read_only_the_text() {
 
     // Assert
     assert_eq!(indentation, 4);
+}
+
+proptest! {
+    #[test]
+    fn scan_line_when_the_line_has_no_brace_or_star_should_find_nothing(line in "[^{}*\n]{0,60}") {
+        // Arrange
+        let mut braces = Vec::new();
+
+        // Act
+        let comments = scan_line(&line, &mut braces);
+
+        // Assert
+        prop_assert_eq!((comments, braces), (LineComments::default(), vec![]));
+    }
 }

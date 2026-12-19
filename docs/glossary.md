@@ -44,6 +44,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Structure guide**: the dotted vertical line beside the inner lines of a region, broken where a line's text
   reaches into its column.
 - **Structure provider**: what finds a text's regions.
+- **Region index**: a text's regions, kept so that finding those around a line, or moving them along with an edit, does
+  not look at every one of them.
 - **Bracket pair**: an opening character whose closer typing inserts with it, such as `(` and `)` or a quote and
   itself (`BracketPair`); an **inserted pair** is one typing inserted, whose closer is stepped over when typed.
   **Wrapping** a selection puts a pair's two characters around it.

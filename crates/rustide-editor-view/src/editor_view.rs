@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    Selection, SelectionMode, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
+    RegionIndex, Selection, SelectionMode, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
@@ -442,11 +442,10 @@ impl EditorView {
             if !delay.is_zero() {
                 executor.timer(delay).await;
             }
-            let version = snapshot.version();
-            let regions = executor.spawn(async move { provider.regions(&snapshot) }).await;
+            let regions = executor.spawn(async move { RegionIndex::new(provider.regions(&snapshot), &snapshot) }).await;
             let applied = view.update(task_context, |this, update_context| {
                 if let Ok(open) = this.model_mut() {
-                    open.set_regions(regions, version);
+                    open.set_region_index(regions);
                 }
                 update_context.notify();
             });
@@ -797,7 +796,7 @@ impl EditorView {
                         json!({
                             "headerLine": region.header_line(&snapshot).get().saturating_add(1),
                             "closeLine": region.close_line(&snapshot).get().saturating_add(1),
-                            "isCollapsed": outlining.is_collapsed(region),
+                            "isCollapsed": outlining.is_collapsed(&region),
                         })
                     })
                     .collect();

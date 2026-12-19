@@ -35,8 +35,8 @@ pub trait IndentationProvider: fmt::Debug + Send + Sync {
 /// spaces and tabs, or 0 when there is none within [`MAXIMUM_BYTES_READ_BACK`].
 pub(crate) fn block_indentation(snapshot: &TextSnapshot, line: LineIndex, settings: &EditorSettings) -> usize {
     let mut bytes_read = 0_usize;
-    for index in (0..line.get().min(snapshot.line_count())).rev().map(LineIndex::new) {
-        let Some(text) = snapshot.line_text(index) else { continue };
+    let indexes = (0..line.get().min(snapshot.line_count())).rev().map(LineIndex::new);
+    for (index, text) in indexes.zip(snapshot.line_texts_above(line)) {
         bytes_read = bytes_read.saturating_add(text.len()).saturating_add(1);
         if bytes_read > MAXIMUM_BYTES_READ_BACK {
             return 0;

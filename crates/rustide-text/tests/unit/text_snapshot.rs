@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use proptest::{collection, prelude::*, sample::select};
+
 use crate::{ByteOffset, LineIndex, TextError, TextPosition, TextSnapshot, TextVersion};
 
 /// Returns a snapshot of `text` at the first version.
@@ -259,4 +261,22 @@ fn chunk_at_when_the_text_is_empty_should_return_no_text() {
 
     // Assert
     assert!(piece.is_none_or(|(chunk, start)| chunk.is_empty() && start == ByteOffset::new(0)), "unexpected piece: {piece:?}");
+}
+
+proptest! {
+    #[test]
+    fn line_texts_above_when_lines_end_differently_should_return_what_asking_for_each_line_returns(
+        pieces in collection::vec(select(vec!["\n", "\r\n", "\r", "\u{b}", "text", "\u{e9}", "a longer piece of text on one line "]), 0..=400),
+        line in 0_usize..=450,
+    ) {
+        // Arrange
+        let text = snapshot(&pieces.concat());
+        let expected: Vec<String> = (0..line.min(text.line_count())).rev().filter_map(|index| text.line_text(LineIndex::new(index)).map(Cow::into_owned)).collect();
+
+        // Act
+        let lines: Vec<String> = text.line_texts_above(LineIndex::new(line)).map(Cow::into_owned).collect();
+
+        // Assert
+        prop_assert_eq!(lines, expected);
+    }
 }

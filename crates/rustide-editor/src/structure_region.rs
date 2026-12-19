@@ -26,7 +26,7 @@ pub struct StructureRegion {
 
 impl StructureRegion {
     /// Returns whether a user can collapse the region.
-    pub const fn is_collapsible(&self) -> bool {
+    pub const fn is_collapsible(self) -> bool {
         self.kind.is_collapsible()
     }
 

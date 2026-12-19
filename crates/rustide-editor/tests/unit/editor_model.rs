@@ -8,7 +8,7 @@ use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit
 
 use crate::{
     BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
-    OpeningBraceStyle, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel, editor_model::moved_before_insertions,
+    OpeningBraceStyle, RegionIndex, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel, editor_model::moved_before_insertions,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -464,6 +464,48 @@ fn set_regions_when_found_in_an_older_version_should_map_them_forward() {
     let snapshot = editor.snapshot();
     let headers: Vec<usize> = editor.outlining().regions().iter().map(|region| region.header_line(&snapshot).get()).collect();
     assert_eq!(headers, [1]);
+}
+
+#[test]
+fn set_region_index_when_a_region_is_collapsed_should_keep_it_collapsed_whichever_version_the_index_is_of() {
+    for (case, typed) in [("the current version", ""), ("an older version", "// first\n")] {
+        // Arrange
+        let mut editor = outlined("a {\n    b;\n}\nc {\n    d;\n}\n");
+        let old = editor.snapshot();
+        let index = RegionIndex::new(BraceStructureProvider.regions(&old), &old);
+        editor.toggle_outlining_at_line(LineIndex::new(3));
+        editor.set_selection(caret(0));
+        editor.insert_text(typed).expect("the edit applies");
+        let added_lines = editor.snapshot().line_count() - old.line_count();
+
+        // Act
+        editor.set_region_index(index);
+
+        // Assert
+        let snapshot = editor.snapshot();
+        let outlining = editor.outlining();
+        let headers: Vec<(usize, bool)> =
+            outlining.regions().iter().map(|region| (region.header_line(&snapshot).get(), outlining.is_collapsed(&region))).collect();
+        assert_eq!(headers, [(added_lines, false), (added_lines + 3, true)], "case: {case}");
+        assert_eq!(editor.outlining().regions().version(), editor.version(), "case: {case}");
+    }
+}
+
+#[test]
+fn expand_to_containing_block_when_the_caret_is_at_an_end_of_the_block_should_select_it() {
+    let text = "a {\n    b;\n}\n";
+    for offset in [2, 5, 12] {
+        // Arrange
+        let mut editor = outlined(text);
+        editor.set_selection(caret(offset));
+
+        // Act
+        let has_expanded = editor.expand_to_containing_block();
+
+        // Assert
+        assert!(has_expanded, "case: the caret at {offset}");
+        assert_eq!(editor.selection().range(), ByteOffset::new(2)..ByteOffset::new(12), "case: the caret at {offset}");
+    }
 }
 
 #[test]

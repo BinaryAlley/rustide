@@ -13,7 +13,7 @@ use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChan
 
 use crate::{
     BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, Movement, OpeningBraceStyle,
-    Outlining, SavePoint, Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
+    Outlining, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
@@ -975,7 +975,7 @@ impl EditorModel {
         let block = self
             .outlining
             .regions()
-            .iter()
+            .reaching(ByteOffset::new(current.start.get().saturating_sub(1))..current.end)
             .filter(|region| region.kind == StructureKind::Block)
             .map(|region| region.open..ByteOffset::new(region.close.get().saturating_add(1)))
             .filter(|range| contains_strictly(range, &current))
@@ -1005,6 +1005,16 @@ impl EditorModel {
         let map = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Right);
         let mapped: Vec<StructureRegion> = regions.into_iter().filter_map(|region| region.mapped(|offset| map(offset).ok())).collect();
         self.outlining.set_regions(mapped, &self.buffer.snapshot());
+    }
+
+    /// Takes the regions `regions`, already indexed, as [`Self::set_regions`] takes them. With an index of the current
+    /// text, which a background thread built, this reads no text, so it is quick however many regions there are.
+    pub fn set_region_index(&mut self, regions: RegionIndex) {
+        if regions.version() == self.buffer.version() {
+            self.outlining.set_region_index(regions, &self.buffer.snapshot());
+        } else {
+            self.set_regions(regions.iter().collect(), regions.version());
+        }
     }
 
     /// Takes the classification update `update`, worked out for the text at `version`, moving it to the current
@@ -1425,8 +1435,14 @@ impl EditorModel {
         let line = snapshot.line_of(head);
         let (word_start, word_end) = word_around(snapshot, head);
         let mut candidates = vec![word_start..word_end, first_non_space(snapshot, line)..snapshot.line_end(line).unwrap_or(head)];
-        let mut regions: Vec<Range<ByteOffset>> =
-            self.outlining.regions().iter().map(|region| region.start..snapshot.line_end(region.close_line(snapshot)).unwrap_or(region.close)).collect();
+        let current = self.selection().range();
+        let around = snapshot.line_start(snapshot.line_of(current.start)).unwrap_or_default()..current.end;
+        let mut regions: Vec<Range<ByteOffset>> = self
+            .outlining
+            .regions()
+            .reaching(around)
+            .map(|region| region.start..snapshot.line_end(region.close_line(snapshot)).unwrap_or(region.close))
+            .collect();
         regions.sort_by_key(|range| range.end.get().saturating_sub(range.start.get()));
         candidates.extend(regions);
         candidates.push(ByteOffset::default()..snapshot.length());
@@ -1473,13 +1489,7 @@ impl EditorModel {
     /// to; `None` at the first line.
     fn unit_above(&self, snapshot: &TextSnapshot, line: LineIndex) -> Option<RangeInclusive<LineIndex>> {
         let above = LineIndex::new(line.get().checked_sub(1)?);
-        let collapsed = self
-            .outlining
-            .regions()
-            .iter()
-            .filter(|region| self.outlining.is_collapsed(region) && region.hidden_lines(snapshot).contains(&above))
-            .map(|region| region.header_line(snapshot))
-            .min();
+        let collapsed = self.outlining.collapsed_regions_hiding(above, snapshot).map(|region| region.header_line(snapshot)).min();
         Some(collapsed.unwrap_or(above)..=above)
     }
 

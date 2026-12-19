@@ -90,14 +90,16 @@ fn enclosing_construct(snapshot: &TextSnapshot, line: LineIndex, is_section_labe
     let mut starts_in_comment = false;
     let mut bytes_read = 0_usize;
     let mut braces = Vec::new();
-    for index in (0..line.get().min(snapshot.line_count())).rev().map(LineIndex::new) {
-        let Some(text) = snapshot.line_text(index) else { continue };
+    let indexes = (0..line.get().min(snapshot.line_count())).rev().map(LineIndex::new);
+    for (index, text) in indexes.zip(snapshot.line_texts_above(line)) {
         bytes_read = bytes_read.saturating_add(text.len()).saturating_add(1);
         if bytes_read > MAXIMUM_BYTES_READ_BACK {
             return Enclosing { construct: Construct::Unknown, starts_in_comment };
         }
         braces.clear();
-        let comments = scan_line(&text, &mut braces);
+        // Most lines have nothing the scan looks for, and passing them over keeps Enter fast between the members of a very large class.
+        let has_marks = text.bytes().any(|byte| matches!(byte, b'{' | b'}' | b'*'));
+        let comments = if has_marks { scan_line(&text, &mut braces) } else { LineComments::default() };
         let mut code = 0..text.len();
         if is_in_comment_above {
             // This line is inside a comment that ends further down, unless it opens it.
@@ -123,8 +125,8 @@ fn enclosing_construct(snapshot: &TextSnapshot, line: LineIndex, is_section_labe
                 depth = depth.saturating_sub(1);
             }
         }
-        let is_label = is_section_label.is_some_and(|is_section_label| is_section_label(text.trim_start_matches([' ', '\t'])));
-        if depth == 0 && code.start == 0 && is_label {
+        let is_label = || is_section_label.is_some_and(|is_section_label| is_section_label(text.trim_start_matches([' ', '\t'])));
+        if depth == 0 && code.start == 0 && is_label() {
             return Enclosing { construct: Construct::Section(index), starts_in_comment };
         }
     }

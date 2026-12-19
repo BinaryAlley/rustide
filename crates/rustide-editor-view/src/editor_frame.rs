@@ -206,17 +206,17 @@ impl EditorFrame {
         let outlining = model.outlining();
         let display = outlining.display_map();
         let visible_range = snapshot.line_start(first_line).unwrap_or_default()..snapshot.line_end(last_line).unwrap_or_default();
-        let visible_regions = outlining.regions().iter().filter(|region| region.header <= visible_range.end && region.close >= visible_range.start);
+        let visible_regions = outlining.regions().reaching(visible_range.clone()).filter(|region| region.header <= visible_range.end);
         for region in visible_regions {
             if model.settings().should_show_structure_guides {
-                add_guide(&mut self.guides, region, input, &rows);
+                add_guide(&mut self.guides, &region, input, &rows);
             }
             if model.settings().should_show_outlining && region.is_collapsible() && !display.is_hidden(region.header_line(snapshot)) {
                 let header_row = display.row_of_line(region.header_line(snapshot));
                 let close_row = display.row_of_line(region.close_line(snapshot));
                 self.outlines.push(FrameOutline {
                     header_top: geometry.y_of_row(header_row, viewport.scroll_top),
-                    is_collapsed: outlining.is_collapsed(region),
+                    is_collapsed: outlining.is_collapsed(&region),
                     bottom: geometry.y_of_row(close_row, viewport.scroll_top) + geometry.line_height,
                 });
             }
