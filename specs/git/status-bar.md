@@ -38,14 +38,22 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
 - **GITBAR-003** (stage 1) — Numbers over 99 show as "99+" (capture), each on its own.
 - **GITBAR-004** (stage 1) — **The branch glyph** tells whether the branch follows one on the server: if it does, a
   small green disc with an arrow pointing up sits on its lower right corner, otherwise there is none (observed; in the
-  status bar the product's disc is light gray, in lists green). The archive box carries a
-  small light disc with an arrow (capture; that it stands for a repository with a remote is inferred).
-- **GITBAR-005** (stage 1) — A branch name longer than 40 characters is shortened in the middle with "..." (decision).
+  status bar the product's disc is light gray, in lists green). A followed branch that is gone from the server counts
+  as none (decision, 2026-12-19). The archive box carries a small light disc with an arrow (capture; that it stands for a
+  repository with a remote is inferred); Rustide shows the plain box until it knows the remotes, from stage 4 on
+  (decision, 2026-12-19).
+- **GITBAR-005** (stage 1) — A branch name longer than 40 characters is shortened in the middle with "...", to 40
+  characters with the dots (decision). A commit's short id is its first 8 characters, as in the Git Repository window
+  (decision, 2026-12-19).
 - **GITBAR-006** (stage 1) — **Tooltips** (our own words; the product's give the numbers, the staged and the other
   changes apart, "Name:" and the branch, "Path:" and the folder, each with its shortcut in parentheses: Ctrl+E, Ctrl+C;
   Ctrl+Alt+F7; Ctrl+Alt+F3; Ctrl+Alt+F4, observed): "3 outgoing and 0 incoming commits", "12 changed
   files", "Branch: feature/cart-total" with the whole name and, in a second line, the branch it follows or "Not on a
   server yet", and "Repository: C:\Projects\Shop". They open above the bar, with the look and timing of MAINWIN-042.
+  The details (decision, 2026-12-19): numbers are exact, also above 99. With one it is "1 changed file", and "commit" follows
+  the second number: "0 outgoing and 1 incoming commit". The second line for a branch is "Follows origin/main", and
+  "Follows origin/main, which is no longer on the server" for one that is gone. Without a branch the tooltip is
+  "Commit: " and the whole id, with "Not on a branch" in the second line.
 - **GITBAR-007** (stage 1) — An item under the pointer gets a lighter fill over the bar's full height (observed;
   THEMEDARK-301), and keeps it while what it opened is open (observed), if a click on it does something or will once it
   is built. An item without a command and the text at the left do not change (decision).
@@ -71,8 +79,10 @@ explained in [shared-behavior.md](shared-behavior.md). Colors: THEMEDARK-174.
   (AGENTS.md rule 57). Without the Git feature the bar shows none of them (decision).
 - **GITBAR-021** (stage 1) — **Automation:** the state `shell.status-bar` lists the items with their id, value as
   shown, tooltip, command and `isImplemented` (NOTDONE-006). The exact numbers are in `git.repository` (GITBASE-081).
+  The ids are `git.commits`, `git.changed-files`, `git.branch` and `git.repository` (decision, 2026-12-19).
   Commands: `view.git-changes` (stage 1), `git.show-branch-picker` (3), `view.git-repository` (6) and
-  `git.show-repository-picker` (7).
+  `git.show-repository-picker` (7). The two pickers are called "Show Branch Picker" and "Show Repository Picker"; they and
+  their shortcuts are registered from stage 1 on, as not implemented (decision, 2026-12-19).
 
 ## Icons
 
@@ -104,7 +114,8 @@ Image pixels at 100% display scaling (inferred), from the capture.
   (decision, revised 2026-12-19).
 - **No remote**: outgoing and incoming is not shown (decision; the product shows the ring of a commit and the number of
   commits of the branch there, observed).
-- **A merge in progress**: the branch item reads "feature/cart-total (merging)" (inferred).
+- **A merge in progress**: the branch item reads "feature/cart-total (merging)" (inferred). The others read "(rebasing)",
+  "(cherry-picking)" and "(reverting)"; the name is shortened before them, never they (decision, 2026-12-19).
 
 ## Out of scope
 
