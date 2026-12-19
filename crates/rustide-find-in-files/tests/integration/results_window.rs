@@ -1,7 +1,7 @@
 //! Integration tests for the window with the results of Find in Files (FINDFILES-021, FINDFILES-030 to FINDFILES-039, FINDFILES-041).
 
 use gpui::{VisualTestContext, px};
-use rustide_commands::{CommandId, CommandOutcome};
+use rustide_commands::CommandId;
 use rustide_find_in_files::{FIND_RESULTS_WINDOW, FIND_WINDOW};
 use rustide_platform::break_key_name;
 use rustide_theme::Theme;
@@ -17,9 +17,6 @@ use crate::{
 
 /// Copies the selected rows (FINDFILES-032).
 pub(crate) const COPY: &str = "find-in-files.copy";
-
-/// The controls of later stages, which are there and do nothing yet.
-const LATER: [&str; 0] = [];
 
 /// Returns a solution in which `Total` is in two lines of `App/Cart.cs`, twice in the second one, and in one line of `Library/Price.cs`.
 pub(crate) fn three_lines() -> SolutionOnDisk {
@@ -149,23 +146,6 @@ fn commands_when_registered_should_have_the_shortcuts_of_the_spec() {
 
         // Assert
         assert_eq!(registered.and_then(|found| found.shortcut), Some(expected), "{command}");
-    }
-}
-
-/// Covers AGENTS.md rule 30: the controls of later stages say that they do nothing yet.
-#[test]
-fn run_when_a_control_is_of_a_later_stage_should_say_that_it_is_not_implemented() {
-    // Arrange
-    let (windows, _files) = searched().expect("the shell can be set up");
-    let before = windows.rows();
-
-    for command in LATER {
-        // Act
-        let outcome = windows.shell.run(command, &[]);
-
-        // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{command}: {outcome:?}");
-        assert_eq!(windows.rows(), before, "{command}");
     }
 }
 
