@@ -319,7 +319,9 @@ All of this is decision, 2026-12-19, except where marked.
 
 ### Replacing
 
-- **FINDFILES-050** (stage 3) — **Replace Next** replaces the selected match and goes to the next one (inferred).
+- **FINDFILES-050** (stage 3) — **Replace Next** replaces the selected match and goes to the next one (inferred). Matches are
+  counted from the start of the text, as everywhere: in "aaaa" the second "aa" begins at the third letter. A selection
+  that is not exactly one of them is not replaced, and the next match is selected (decision).
 - **FINDFILES-051** (stage 3) — **Replace All** replaces all matches in all files that are searched (observed; without a
   question before). While it runs the button reads "Stop Replace" (observed). Afterwards a message says how many were
   replaced (observed); in Rustide it is the last line of the results and the status bar, not a dialog (decision).

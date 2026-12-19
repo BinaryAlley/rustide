@@ -157,7 +157,8 @@ A **place** is a document and a caret position in it (line and column), or a too
   through the places already recorded (inferred).
 - **NAVHIST-023** — A place follows the edits made to its document: text inserted or deleted above it moves it, so it
   stays on the same code (inferred; AGENTS.md rule 25). When the text around a place is deleted, the place moves to
-  where the deletion was (inferred). Only the main caret counts when there are several carets (inferred).
+  where the deletion was (inferred). Only the main caret counts when there are several carets (inferred). A change that a
+  feature makes without the user going anywhere, such as Replace All, moves the places but records none (decision).
 - **NAVHIST-024** — Activating a tool window (clicking into it, or its keyboard shortcut) records a place for it,
   as activating a document's tab does (operator, 2026-12-18; captures: a source control tool window appears as every
   other row, between rows for documents). Solution Explorer takes part like any other tool window. The place
