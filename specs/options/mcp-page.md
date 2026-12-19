@@ -226,6 +226,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   so it does not matter how the file was named: a path, a node of the Solution Explorer that links to a file elsewhere,
   an entry of the Error List, a line of the output, a search result. An agent that connects without saying anything may
   use the solution's folder only. The result says "This did not run. The file is outside the folders AI agents may use."
+  When a folder given on the command line does not exist or cannot be followed to its end, the session does not start and
+  says which folder it is.
 - **MCPOPTIONS-056** (stage 1) — **What agents can read:**
   - `mcp.permissions`: each permission with its name, group, description, whether it is in force, and whether any
     working command needs it (`isImplemented`). Boxes that are ticked but not confirmed are not in force and say so in
