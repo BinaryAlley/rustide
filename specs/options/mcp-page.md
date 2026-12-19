@@ -92,11 +92,13 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Your Files | Discard Unsaved Work | "Agents may throw away work that is not saved or not committed: close documents without saving them, undo changes to files, delete stashes, and clear text such as the build output. Nothing brings it back." | `mcp.allow-discard-unsaved-work` |
   | Your Files | Delete Files | "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back." | `mcp.allow-delete-files` |
   | Your Files | Rename and Move Files | "Agents may rename and move files, folders and projects, and take files out of a project. Nothing is deleted, but Rustide cannot undo it, and code that uses the old names may stop working." | `mcp.allow-rename-and-move-files` |
+  | Your Files | Change Closed Files | "Agents may replace text in files that are not open, many at once, without showing them to you. Rustide can take this back only until it is closed." | `mcp.allow-change-closed-files` |
   | Git | Commit | "Agents may make, change and remove commits in your name. This includes merging, rebasing, resetting, pulling from a server, and deleting branches and tags on this computer. A removed commit is hard to get back." | `mcp.allow-commit` |
   | Git | Push | "Agents may send commits, branches and tags to a server, and replace or delete what is there. Other people can see it at once, and you may not be able to take it back." | `mcp.allow-push` |
   | Programs | Open Solutions | "Agents may open and close solutions, projects and folders, also ones you have never seen. A solution decides what runs on this computer when it is opened, built or started. Switch this on only if you trust the folders your agents may use." | `mcp.allow-open-solutions` |
   | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-programs` |
   | Rustide | Exit Rustide | "Agents may close Rustide while you are working in it. This also stops what is still running, such as a build." | `mcp.allow-exit-rustide` |
+  | Rustide | Read the Clipboard | "Agents may read and paste what you copied, also in other programs. That can be private, such as a password." | `mcp.allow-read-the-clipboard` |
 
 - **MCPOPTIONS-023** (stage 1) — **What a permission covers** is decided by the command that names it (ADR 0006); the
   specs of the features say which. A command that needs two permissions runs only with both on (ADR 0006). One
@@ -251,6 +253,10 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | `help.show-agent-risks` | harmless (opens a page of Rustide's own manual) |
   | reading `mcp.permissions` and `mcp.connections` | harmless |
 
+- **MCPOPTIONS-060** (stage 1) — **The clipboard** (operator, 2026-12-19). Every command that brings what is on the clipboard into
+  Rustide needs Read the Clipboard when an agent runs it: `edit.paste` and all other ways to paste. No state shows
+  what is on the clipboard. When a person pastes, the text is part of the document and can be read like the rest of it.
+  Copying and cutting stay harmless.
 - **MCPOPTIONS-058** (stage 1) — Switching permissions off is closed to agents too, although it would be harmless: what
   is on these pages is only ever what the user chose (decision).
 

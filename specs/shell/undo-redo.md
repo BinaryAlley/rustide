@@ -85,7 +85,7 @@ of which can be undone and some redone. A **global action** is one action that c
   |---|---|---|
   | in a document | that document's | capture |
   | in a text field, such as the Solution Explorer search box or the zoom box | the text field's (SESEARCH-008) | inferred |
-  | anywhere else in a tool window, such as the Solution Explorer tree | the active document's | decision; in the product both buttons are disabled then (observed, open question 1) |
+  | anywhere else in a tool window, such as the Solution Explorer tree | the active document's | operator, 2026-12-19; in the product both buttons are disabled then (observed) |
   | nowhere in particular, or in the menu strip or the toolbar | as before the focus went there | inferred |
 
   With no document open and no text field focused, there is nothing to act on.
@@ -410,7 +410,8 @@ For the operator to decide:
 
 1. With the keyboard focus in the Solution Explorer tree, Ctrl+Z and the buttons act on the active document
    (UNDOREDO-010). Is that wanted, or should they do nothing there? The product does nothing there: its buttons are
-   disabled until the focus is back in the document (observed, 2026-12-18).
+   disabled until the focus is back in the document (observed, 2026-12-18). *Answered (operator, 2026-12-19):* yes, they act on
+   the active document.
 2. Should the two global rows be red until rename or replace across files exists (the default, UNDOREDO-071), or dimmed?
 3. Should deleting, moving and renaming files in Solution Explorer be undoable later, and with Ctrl+Z or only with the
    global commands? The default leaves them out of both histories (UNDOREDO-045).

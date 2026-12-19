@@ -202,8 +202,9 @@ Examples use the solution `Shop`.
   the matches with path, line, column and text, as a long state
   ([../shell/reading-long-state.md](../shell/reading-long-state.md)).
 - **FINDFILES-063** (stage 1) — **Permissions for agents**: finding is harmless, within the folders of AGENTS.md rule
-  63. Replacing in open documents is harmless, since Undo takes it back. Replacing in closed files overwrites them;
-  whether that needs a permission is open question 1, and until it is answered agents cannot do it.
+  63. Replacing in open documents is harmless, since Undo takes it back. Replacing in closed files writes them at once,
+  unseen, and can be taken back only until Rustide is closed, so it needs the permission Change Closed Files
+  (operator, 2026-12-19). Without it nothing is replaced, in open documents neither, and the result says why.
 - **FINDFILES-064** (stage 1) — **An agent's search stays in its folders** (AGENTS.md rule 63; decision, 2026-12-19). Files outside them are
   not read and count as unread, open documents too, and so are the files that are closed to agents (GITBASE-098,
   MCPOPTIONS-054), also while the user has them open; links are resolved before the check. An agent cannot go to a result
@@ -243,7 +244,7 @@ Sizes are screen pixels at 100%, measured on captures.
 
 ## Open questions
 
-1. For the operator: may an agent replace text in files that are not open without a permission, since Rustide can undo
-   it until it is closed, or does it need one, and which? Default: it cannot, until decided.
+1. For the operator: may an agent replace text in files that are not open without a permission? *Answered (operator, 2026-12-19):*
+   it needs the permission Change Closed Files (FINDFILES-063).
 2. What does the results window look like while a long search runs? Our sample was searched too quickly.
 3. What fills the search text when text is selected in the editor, or only the caret stands in a word?
