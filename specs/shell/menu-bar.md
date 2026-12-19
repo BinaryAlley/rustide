@@ -269,7 +269,7 @@ The File menu names the active document in some items; this spec writes it as Cu
   |---|---|
   | Go To | Go To Line... (Ctrl+G), Go To Text... (Shift+Alt+F), Go To All... (Ctrl+T), Go To File... (Ctrl+Shift+T), Go To Recent File... (Ctrl+1, Ctrl+R), Go To Type... (Ctrl+1, Ctrl+T), Go To Member... (Alt+\\), Go To Symbol... (Ctrl+1, Ctrl+S) — Go To Next Issue in File (Alt+PgDn), Go To Previous Issue in File (Alt+PgUp), Go To Last Edit Location (Ctrl+Shift+Bkspce) |
   | Find and Replace | Quick Find (Ctrl+F), Quick Replace (Ctrl+H), Find in Files (Ctrl+Shift+F), Replace in Files (Ctrl+Shift+H) |
-  | Advanced | Format Document (Ctrl+E, D), Format Selection (Ctrl+E, F), Tabify Selected Lines, Untabify Selected Lines, Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Expand Selection to Containing Block (Shift+Alt+]), Expand Selection (Shift+Alt+=), Contract Selection (Shift+Alt+-), View White Space (Ctrl+E, S), Word Wrap (Ctrl+E, W), Incremental Search (Ctrl+I), Toggle Line Comment (Ctrl+/), Toggle Block Comment (Ctrl+Shift+/), Sort Lines (Shift+Alt+L, Shift+Alt+S), Join Lines (Shift+Alt+L, Shift+Alt+J), Next subword (Ctrl+Alt+Right Arrow), Previous subword (Ctrl+Alt+Left Arrow), Expand Selection to Line (Shift+Alt+E), Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection`, Increase Line Indent, Decrease Line Indent, Set End of Line Sequence ▸, Set Indentation ▸ |
+  | Advanced | Format Document (Ctrl+E, D), Format Selection (Ctrl+E, F), Tabify Selected Lines, Untabify Selected Lines, Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Expand Selection to Containing Block `edit.expand-selection-to-containing-block`, Expand Selection `edit.expand-selection`, Contract Selection `edit.contract-selection`, View White Space (Ctrl+E, S), Word Wrap (Ctrl+E, W), Incremental Search (Ctrl+I), Toggle Line Comment `edit.toggle-line-comment`, Toggle Block Comment (Ctrl+Shift+/), Sort Lines (Shift+Alt+L, Shift+Alt+S), Join Lines (Shift+Alt+L, Shift+Alt+J), Next subword (Ctrl+Alt+Right Arrow), Previous subword (Ctrl+Alt+Left Arrow), Expand Selection to Line (Shift+Alt+E), Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection`, Increase Line Indent, Decrease Line Indent, Set End of Line Sequence ▸, Set Indentation ▸ |
   | Bookmarks | Toggle Bookmark (Ctrl+B, T), Enable All Bookmarks, Enable Bookmark (Ctrl+B, E), Previous Bookmark (Ctrl+B, P), Next Bookmark (Ctrl+B, N), Clear Bookmarks (Ctrl+B, C) — Previous Bookmark In Folder, Next Bookmark In Folder — Previous Bookmark In Document, Next Bookmark In Document, Clear All Bookmarks In Document — Add Task List Shortcut (Ctrl+K, H) |
   | Outlining | Toggle Outlining Expansion `edit.toggle-outlining-expansion`, Toggle All Outlining `edit.toggle-all-outlining`, Stop Outlining `edit.stop-outlining`, Stop Hiding Current (Ctrl+M, Ctrl+U), Collapse to Definitions `edit.collapse-to-definitions` |
   | [Completion List] | Sort Usings, Remove and Sort Usings — List Members `edit.list-members`, Parameter Info (Ctrl+K, P), Quick Info (Ctrl+K, I), Complete Word `edit.complete-word`, Toggle Completion Mode `edit.toggle-completion-mode` — Surround With... (Ctrl+K, S), Insert Snippet... (Ctrl+K, X) |
@@ -277,11 +277,15 @@ The File menu names the active document in some items; this spec writes it as Cu
   | Refactor | Rename... (F2) — Encapsulate Field... (Ctrl+R, E), Extract Interface... (Ctrl+R, I), Remove Parameters... (Ctrl+R, V), Reorder Parameters... (Ctrl+R, O) |
 
   Where Rustide and the product differ, or the menu depends on what is open:
+  - Three rows show no shortcut until they work (decision, 2026-12-19): Go To File, because Ctrl+Shift+T is Word
+    Transpose in the editor (EDITOR-111), and Next subword and Previous subword, whose keys EDITOR-115 leaves free until
+    then. A shortcut shown on a red row is never one that does something else where the row can be used.
+  - Set End of Line Sequence and Set Indentation have no rows yet, so they are red.
   - Rows the product did not show, from the documentation: Hide Selection, first in Outlining, with a selection
     (inferred), and Start Automatic Outlining `edit.start-automatic-outlining`, in place of Stop Outlining while
     outlining is off (inferred).
-  - What Rustide calls Skip Next Matching Caret, `edit.skip-next-matching-caret`, is the product's Move Last Caret Down
-    (inferred from its shortcut); it stands in that row's place.
+  - What Rustide calls Skip Next Matching Caret, `edit.skip-next-matching-caret`, does what the product's Move Last Caret
+    Down is for (inferred); it stands in that row's place, with the shortcut it has in Rustide.
   - The product's Advanced begins with a row for a spelling checker, which Rustide does not have, and its Edit menu has a
     submenu "Paste Special" after Show Clipboard History, with "Paste JSON As Classes" and "Paste XML As Classes"
     (observed).
@@ -402,8 +406,7 @@ sizes are image pixels. Colors are single-pixel samples (System.Drawing GetPixel
 ## Out of scope
 
 - The contents of every other top-level menu and of the New, Add, Recent Files, Recent Projects and Solutions,
-  Move into, Find Results, Other Windows and Toolbars submenus, and of the Edit menu's Go To, Find and Replace,
-  Bookmarks, Refactor and repeated edit submenus.
+  Move into, Find Results, Other Windows and Toolbars submenus, and of the Edit menu's submenu with the repeated edit.
 - What each File menu command does, what each View menu command does beyond showing a tool window (MENUBAR-026), and
   what the Edit menu rows without a command do.
 - Menu customization.
