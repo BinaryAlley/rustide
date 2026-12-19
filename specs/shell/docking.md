@@ -188,6 +188,11 @@ questions.
 
 - **DOCK-038** — Shift+Alt+F7 moves to the previous tool window, the reverse of Alt+F7 (DOCK-004). Esc moves the
   focus to the active document window (public documentation).
+- **DOCK-044** — **When what has the focus goes away** (decision, 2026-12-19): a tool window that is closed, slides back or whose
+  floating window closes, and the last document, too. The focus then goes to the active document, otherwise to the main
+  window, so that every shortcut works at once. When nothing had the focus before, nothing takes it.
+- **DOCK-045** — **Shortcuts work in floating windows** as in the main window, for every command that is not bound to one
+  place such as the editor's text (decision, 2026-12-19).
 
 ## Icons
 

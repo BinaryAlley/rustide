@@ -333,8 +333,11 @@ None; no capture shows any of this. The times are decisions.
   the bottom bar shows follows (decision).
 - **The user has undone edits and could redo them** when the document is loaded again: those redo steps go, as with any
   edit (OUTSIDE-013).
-- **The same file is open under two paths**, through a link: both are the same document where the system can tell
-  (inferred).
+- **The same file is open under two paths**: paths that differ only by `.`, `..`, the kind of slash or, where the disk
+  makes no difference, upper and lower case are one document, whichever way the file was opened (decision, 2026-12-19). Through a
+  link, both are the same document where the system can tell (inferred), from stage 2 on: where the path leads is found
+  out in the background while the file is read, and when that file is open already, its document comes to the front and
+  the new tab goes away again (decision, 2026-12-19).
 - **A network drive goes away**: files that cannot be reached are not files that are gone. Documents stay as they are,
   and the status bar says that the folder cannot be reached (decision).
 - **The folder of the solution is renamed or deleted**: as OUTSIDE-074 and OUTSIDE-030, for everything in it.
