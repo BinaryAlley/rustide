@@ -30,8 +30,18 @@ fail() {
     exit 1
 }
 
-answers=$(printf '%s\n' "$session" | timeout 60 "$program_folder/rustide-cli" mcp --solution "$solution_folder/Smoke.slnx") \
-    || fail "rustide-cli exited with status $?."
+# The settings of this test are its own, so it neither reads nor changes those of whoever runs it.
+export XDG_CONFIG_HOME="$solution_folder/settings"
+# Sends the session to rustide-cli and prints its answers.
+run_session() { printf '%s\n' "$session" | timeout 60 "$program_folder/rustide-cli" mcp --solution "$solution_folder/Smoke.slnx"; }
+
+# MCP is off until the user switches it on (ADR 0006), so without settings rustide-cli must not answer.
+if answers=$(run_session 2> /dev/null); then
+    fail 'rustide-cli answered although MCP is switched off.'
+fi
+mkdir -p "$XDG_CONFIG_HOME/rustide"
+echo '{ "mcp.enabled": true }' > "$XDG_CONFIG_HOME/rustide/settings.json"
+answers=$(run_session) || fail "rustide-cli exited with status $?."
 
 server_name=$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<< "$answers")
 [[ "$server_name" == rustide ]] || fail 'initialize did not name the rustide server.'
