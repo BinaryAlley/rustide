@@ -409,6 +409,24 @@ fn dark_theme_when_called_should_mark_what_is_not_implemented_in_red() {
     }
 }
 
+#[test]
+fn dark_theme_when_called_should_color_the_matches_of_a_search_with_their_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 3] = [
+        ("THEMEDARK-324 mark behind a match, 80% of 255 is 204", |colors| colors.find_match, ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC)),
+        ("THEMEDARK-325 mark in the scroll bar", |colors| colors.find_match_scroll_bar, ThemeColor::rgb(0x77, 0x38, 0x00)),
+        ("THEMEDARK-326 the match that is selected", |colors| colors.find_match_selected, ThemeColor::rgb(0x26, 0x4F, 0x78)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}
+
 /// Covers SESEARCH-006, SESEARCH-007, SESEARCH-011, SESEARCH-012, SESEARCH-014, SESEARCH-043, SESEARCH-046 and SESEARCH-068.
 #[test]
 fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_measured_values() {

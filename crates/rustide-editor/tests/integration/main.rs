@@ -5,3 +5,4 @@ mod bracket_pair;
 mod hostile_input;
 mod indentation_provider;
 mod opening_brace_style;
+mod text_marks;

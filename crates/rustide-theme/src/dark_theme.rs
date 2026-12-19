@@ -121,6 +121,9 @@ const fn dark_colors() -> ThemeColors {
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         editor_bottom_bar_text: ThemeColor::rgb(0xF6, 0xF6, 0xF6),
         scroll_bar_caret_mark: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        find_match: ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC),                   // THEMEDARK-324, 80% of 255
+        find_match_scroll_bar: ThemeColor::rgb(0x77, 0x38, 0x00),               // THEMEDARK-325
+        find_match_selected: ThemeColor::rgb(0x26, 0x4F, 0x78),                 // THEMEDARK-326
         completion_list_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                // THEMEDARK-092
         completion_list_border: ThemeColor::rgb(0x2E, 0x2E, 0x2E),              // THEMEDARK-093
         completion_filter_bar_line: ThemeColor::rgb(0x2E, 0x2E, 0x2E),          // THEMEDARK-093
@@ -294,6 +297,9 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_horizontal_thumb_height: LogicalPixels::new(9.0),
         editor_horizontal_scroll_bar_room: LogicalPixels::new(120.0),
         editor_scroll_caret_mark: LogicalPixels::new(2.0),
+        editor_scroll_mark_left: LogicalPixels::new(12.0),
+        editor_scroll_mark_width: LogicalPixels::new(5.0),
+        editor_scroll_mark_height: LogicalPixels::new(6.0),
         completion_row_height: LogicalPixels::new(20.0),
         completion_rows_max_height: LogicalPixels::new(171.0),
         completion_border_width: LogicalPixels::new(1.0),

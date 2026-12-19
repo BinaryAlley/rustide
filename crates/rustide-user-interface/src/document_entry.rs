@@ -12,7 +12,7 @@ use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentEdits, DocumentView, DocumentVisibility, FileAccess, UndoDirection, WorkInProgress};
+use crate::{DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextSurfaceHandle, UndoDirection, WorkInProgress};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -87,6 +87,8 @@ pub struct DocumentEntry {
     selected_range: DocumentReader<Option<Range<TextPosition>>>,
     /// Selects a range.
     select_range: DocumentSelector,
+    /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
+    text_surface: Option<TextSurfaceHandle>,
     /// Reads how many steps can be undone or redone.
     step_count: DocumentStepReader<usize>,
     /// Reads the names of steps.
@@ -149,6 +151,7 @@ impl DocumentEntry {
             text_snapshot: Rc::new(move |reader_app| text_view.read(reader_app).text_snapshot()),
             selected_range: Rc::new(move |reader_app| selection_view.read(reader_app).selected_range()),
             select_range: Rc::new(move |range, selector_app| selecting_view.update(selector_app, |selecting, context| selecting.select_range(range, context))),
+            text_surface: V::text_surface(view),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
             step_version: Rc::new(move |reader_app| versioned_view.read(reader_app).step_version()),
@@ -278,6 +281,19 @@ impl DocumentEntry {
     /// Makes `range` the document's only selection, without editing it.
     pub fn select_range(&self, range: Range<TextPosition>, app: &mut App) {
         (self.select_range)(range, app);
+    }
+
+    /// Returns the text of the document for features that mark it or put a box over it, or `None` when its editor shows none.
+    ///
+    /// Access is checked here and not again by the handle: one that was taken for the user, such as that of an open box, goes on working while a command of an
+    /// agent runs. So a command takes the handle it works with anew each time it runs, and never uses one that was kept for the user.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, when the document is closed to whoever wants that ([`DocumentEntry::check_access`]).
+    pub fn text_surface(&self, app: &App) -> Result<Option<TextSurfaceHandle>, String> {
+        self.check_access(app)?;
+        Ok(self.text_surface.clone())
     }
 
     /// Returns how many of the document's steps can be undone, or redone.

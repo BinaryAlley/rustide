@@ -1,6 +1,8 @@
 //! Painting an [`EditorFrame`]: margins, selection, text, structure guides, outlining marks, the caret and the
 //! vertical scroll bar.
 
+use std::ops::Range;
+
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, SharedString, TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, quad, size,
@@ -10,14 +12,21 @@ use rustide_user_interface::to_color;
 
 use crate::{
     EditorView,
-    editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline},
+    editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline, FrameRectangle},
     editor_geometry::{EditorGeometry, to_float, vertical_thumb},
+    editor_marks::ColoredMarks,
 };
 
 /// Everything a frame needs to be painted.
 pub(crate) struct EditorPaint {
     /// What to paint.
     pub(crate) frame: EditorFrame,
+    /// The marks behind the text, in the order in which they are painted.
+    pub(crate) marks: Vec<ColoredMarks<FrameRectangle>>,
+    /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
+    pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
+    /// How far those are from the left edge of the scroll bar, and their width.
+    pub(crate) scroll_bar_mark_place: (f32, f32),
     /// Where the margins and rows are.
     pub(crate) geometry: EditorGeometry,
     /// The theme's colors.
@@ -85,9 +94,9 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
                 BorderStyle::Solid,
             ));
         }
-        for selected in &paint.frame.selection {
-            let left = selected.left.max(geometry.text_left);
-            window.paint_quad(fill(rectangle(left, selected.top, selected.left + selected.width - left, selected.height), to_color(colors.selection_fill)));
+        paint_fills(&paint.frame.selection, to_color(colors.selection_fill), &at, geometry.text_left, window);
+        for marks in &paint.marks {
+            paint_fills(&marks.places, to_color(marks.color), &at, geometry.text_left, window);
         }
         window.with_content_mask(Some(ContentMask { bounds: rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height)) }), |window| {
             for row in &paint.frame.rows {
@@ -114,6 +123,14 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         }
     });
     paint_scroll_bar(bounds, area, paint, window);
+}
+
+/// Paints `rectangles` in `color`, without what is left of the text, which begins at `text_left`.
+fn paint_fills(rectangles: &[FrameRectangle], color: Hsla, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, text_left: f32, window: &mut Window) {
+    for rectangle in rectangles {
+        let left = rectangle.left.max(text_left);
+        window.paint_quad(fill(Bounds::new(at(left, rectangle.top), size(px(rectangle.left + rectangle.width - left), px(rectangle.height))), color));
+    }
 }
 
 /// Makes a drag follow the pointer and end on release anywhere in the window, not only over the editor.
@@ -242,7 +259,8 @@ fn paint_outline(outline: FrameOutline, at: &impl Fn(f32, f32) -> gpui::Point<Pi
     }
 }
 
-/// Paints the vertical scroll bar at the right of `bounds`, with the caret's mark (EDITOR-036, EDITOR-037).
+/// Paints the vertical scroll bar at the right of `bounds`, with the marks of features over the thumb (THEMEDARK-325) and the caret's mark over these
+/// (EDITOR-036, EDITOR-037).
 fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window) {
     let (bar_width, thumb_width) = paint.scroll_bar;
     let (scroll_top, rows, caret_row) = paint.rows;
@@ -256,6 +274,13 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
         Bounds::new(point(thumb_left, bounds.origin.y + px(thumb_top)), size(px(thumb_width), px(thumb_height))),
         to_color(paint.colors.scroll_bar_thumb),
     ));
+    let (mark_left, mark_width) = paint.scroll_bar_mark_place;
+    for marks in &paint.scroll_bar_marks {
+        for place in &marks.places {
+            let origin = point(bar_left + px(mark_left), bounds.origin.y + px(place.start));
+            window.paint_quad(fill(Bounds::new(origin, size(px(mark_width), px(place.end - place.start))), to_color(marks.color)));
+        }
+    }
     let last_row = to_float(rows.saturating_sub(1));
     let caret_top = if last_row > 0.0 { to_float(caret_row) / last_row * (track - paint.scroll_caret_mark) } else { 0.0 };
     window.paint_quad(fill(

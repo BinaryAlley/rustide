@@ -2,12 +2,12 @@
 
 use std::{ops::Range, path::Path};
 
-use gpui::{App, Context, Focusable, Render, SharedString, Task};
+use gpui::{App, Context, Entity, Focusable, Render, SharedString, Task};
 use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentVisibility, UndoDirection};
+use crate::{DocumentVisibility, TextSurfaceHandle, UndoDirection};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -104,6 +104,15 @@ pub trait DocumentView: Render + Focusable {
     /// puts its caret at the start of the range.
     fn select_range(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
         self.go_to_position(range.start, context);
+    }
+
+    /// Returns the text of the document shown by `view` for features that mark it or put a box over it ([`crate::TextSurface`]), or `None` for an editor that
+    /// shows none.
+    fn text_surface(_view: &Entity<Self>) -> Option<TextSurfaceHandle>
+    where
+        Self: Sized,
+    {
+        None
     }
 
     /// Returns how many steps can be undone, or redone.

@@ -3,6 +3,7 @@
 mod changed_knowledge;
 mod closed_documents;
 mod completion_list_view;
+mod corner_box;
 mod editor_fixture;
 mod failed_classification;
 mod hostile_input;
@@ -10,4 +11,7 @@ mod language_support;
 mod new_file_contents;
 mod opening_at_places;
 mod text_editor;
+mod text_surface;
+mod text_surface_drawing;
+mod text_surface_shell;
 mod undo_redo;

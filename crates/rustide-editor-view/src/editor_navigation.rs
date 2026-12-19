@@ -8,7 +8,7 @@ use rustide_editor::{EditorModel, Selection};
 use rustide_text::{ByteOffset, TextPosition};
 use rustide_user_interface::NavigationService;
 
-use crate::EditorView;
+use crate::{EditorView, editor_view::PlaceToShow};
 
 impl EditorView {
     /// Tells the navigation history what changed since it last heard from this editor: an edit, with the range it
@@ -48,7 +48,7 @@ impl EditorView {
             expand_regions_hiding(model, end);
         }
         model.set_selection(Selection::new(anchor, head));
-        self.reveal_place();
+        self.show_place(PlaceToShow::Caret);
         self.follow_navigation(false, context);
         self.restart_caret_blink(context);
         context.notify();

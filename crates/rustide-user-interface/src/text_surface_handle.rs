@@ -1,0 +1,210 @@
+//! The [`TextSurfaceHandle`] type.
+
+use std::{fmt, ops::Range, rc::Rc};
+
+use gpui::{App, Context, Entity, EntityId, Subscription, WeakEntity};
+use rustide_editor::TextMarks;
+use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
+
+use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
+
+/// A [`TextSurface`] as features hold it, whatever kind of view it is. It does not keep the view alive: after the document was closed, everything that reads
+/// returns `None` and everything else does nothing.
+#[derive(Clone)]
+pub struct TextSurfaceHandle {
+    /// The view.
+    surface: Rc<dyn AnySurface>,
+}
+
+impl fmt::Debug for TextSurfaceHandle {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("TextSurfaceHandle").field("id", &self.id()).finish_non_exhaustive()
+    }
+}
+
+impl TextSurfaceHandle {
+    /// Creates the handle of `view`.
+    pub fn new<V: TextSurface>(view: &Entity<V>) -> Self {
+        Self { surface: Rc::new(view.downgrade()) }
+    }
+
+    /// Returns whether the view is still there.
+    pub fn is_open(&self) -> bool {
+        self.surface.is_open()
+    }
+
+    /// Returns what tells the surfaces apart, for maps of what a feature keeps for each.
+    pub fn id(&self) -> EntityId {
+        self.surface.id()
+    }
+
+    /// Calls `callback` after the view has changed, while the returned subscription is kept; `None` when the view is gone.
+    pub fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Option<Subscription> {
+        self.surface.observe(app, callback)
+    }
+
+    /// Returns the text as it is now ([`TextSurface::text_snapshot`]).
+    pub fn text_snapshot(&self, app: &App) -> Option<TextSnapshot> {
+        self.surface.text_snapshot(app)
+    }
+
+    /// Returns where `offset` of the text at `version` is now ([`TextSurface::map_offset`]).
+    pub fn map_offset(&self, offset: ByteOffset, version: TextVersion, bias: Bias, app: &App) -> Option<ByteOffset> {
+        self.surface.map_offset(offset, version, bias, app)
+    }
+
+    /// Returns what is selected at the main caret ([`TextSurface::selected_range`]).
+    pub fn selected_range(&self, app: &App) -> Option<Range<ByteOffset>> {
+        self.surface.selected_range(app)
+    }
+
+    /// Returns the part of the text whose lines are in view ([`TextSurface::visible_range`]).
+    pub fn visible_range(&self, app: &App) -> Option<Range<ByteOffset>> {
+        self.surface.visible_range(app)
+    }
+
+    /// Returns how far the view is scrolled ([`TextSurface::scroll_place`]).
+    pub fn scroll_place(&self, app: &App) -> Option<ScrollPlace> {
+        self.surface.scroll_place(app)
+    }
+
+    /// Selects `range` and shows it ([`TextSurface::select_range`]).
+    pub fn select_range(&self, range: Range<ByteOffset>, app: &mut App) {
+        self.surface.select_range(range, app);
+    }
+
+    /// Scrolls to show `range` ([`TextSurface::show_range`]).
+    pub fn show_range(&self, range: Range<ByteOffset>, app: &mut App) {
+        self.surface.show_range(range, app);
+    }
+
+    /// Scrolls back to `place` ([`TextSurface::scroll_to_place`]).
+    pub fn scroll_to_place(&self, place: ScrollPlace, app: &mut App) {
+        self.surface.scroll_to_place(place, app);
+    }
+
+    /// Shows `marks` as those of `kind`, or takes these away ([`TextSurface::set_marks`]).
+    pub fn set_marks(&self, kind: &'static TextMarkKind, marks: Option<TextMarks>, app: &mut App) {
+        self.surface.set_marks(kind, marks, app);
+    }
+
+    /// Puts `corner_box` over the corner, or takes the one there away ([`TextSurface::set_corner_box`]).
+    pub fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App) {
+        self.surface.set_corner_box(corner_box, app);
+    }
+
+    /// Gives the keyboard focus to `target` with the next drawing ([`TextSurface::focus`]).
+    pub fn focus(&self, target: TextSurfaceFocus, app: &mut App) {
+        self.surface.focus(target, app);
+    }
+}
+
+/// What [`TextSurfaceHandle`] does, without the type of the view.
+trait AnySurface {
+    /// [`TextSurfaceHandle::is_open`].
+    fn is_open(&self) -> bool;
+
+    /// [`TextSurfaceHandle::id`].
+    fn id(&self) -> EntityId;
+
+    /// [`TextSurfaceHandle::observe`].
+    fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Option<Subscription>;
+
+    /// [`TextSurface::text_snapshot`].
+    fn text_snapshot(&self, app: &App) -> Option<TextSnapshot>;
+
+    /// [`TextSurface::map_offset`].
+    fn map_offset(&self, offset: ByteOffset, version: TextVersion, bias: Bias, app: &App) -> Option<ByteOffset>;
+
+    /// [`TextSurface::selected_range`].
+    fn selected_range(&self, app: &App) -> Option<Range<ByteOffset>>;
+
+    /// [`TextSurface::visible_range`].
+    fn visible_range(&self, app: &App) -> Option<Range<ByteOffset>>;
+
+    /// [`TextSurface::scroll_place`].
+    fn scroll_place(&self, app: &App) -> Option<ScrollPlace>;
+
+    /// [`TextSurface::select_range`].
+    fn select_range(&self, range: Range<ByteOffset>, app: &mut App);
+
+    /// [`TextSurface::show_range`].
+    fn show_range(&self, range: Range<ByteOffset>, app: &mut App);
+
+    /// [`TextSurface::scroll_to_place`].
+    fn scroll_to_place(&self, place: ScrollPlace, app: &mut App);
+
+    /// [`TextSurface::set_marks`].
+    fn set_marks(&self, kind: &'static TextMarkKind, marks: Option<TextMarks>, app: &mut App);
+
+    /// [`TextSurface::set_corner_box`].
+    fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App);
+
+    /// [`TextSurface::focus`].
+    fn focus(&self, target: TextSurfaceFocus, app: &mut App);
+}
+
+impl<V: TextSurface> AnySurface for WeakEntity<V> {
+    fn is_open(&self) -> bool {
+        self.upgrade().is_some()
+    }
+
+    fn id(&self) -> EntityId {
+        self.entity_id()
+    }
+
+    fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Option<Subscription> {
+        Some(app.observe(&self.upgrade()?, move |_, changed_app| callback(changed_app)))
+    }
+
+    fn text_snapshot(&self, app: &App) -> Option<TextSnapshot> {
+        self.upgrade()?.read(app).text_snapshot()
+    }
+
+    fn map_offset(&self, offset: ByteOffset, version: TextVersion, bias: Bias, app: &App) -> Option<ByteOffset> {
+        self.upgrade()?.read(app).map_offset(offset, version, bias)
+    }
+
+    fn selected_range(&self, app: &App) -> Option<Range<ByteOffset>> {
+        self.upgrade()?.read(app).selected_range()
+    }
+
+    fn visible_range(&self, app: &App) -> Option<Range<ByteOffset>> {
+        self.upgrade()?.read(app).visible_range()
+    }
+
+    fn scroll_place(&self, app: &App) -> Option<ScrollPlace> {
+        Some(self.upgrade()?.read(app).scroll_place())
+    }
+
+    fn select_range(&self, range: Range<ByteOffset>, app: &mut App) {
+        change(self, app, |surface, context| surface.select_range(range, context));
+    }
+
+    fn show_range(&self, range: Range<ByteOffset>, app: &mut App) {
+        change(self, app, |surface, context| surface.show_range(range, context));
+    }
+
+    fn scroll_to_place(&self, place: ScrollPlace, app: &mut App) {
+        change(self, app, |surface, context| surface.scroll_to_place(place, context));
+    }
+
+    fn set_marks(&self, kind: &'static TextMarkKind, marks: Option<TextMarks>, app: &mut App) {
+        change(self, app, |surface, context| surface.set_marks(kind, marks, context));
+    }
+
+    fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App) {
+        change(self, app, |surface, context| surface.set_corner_box(corner_box, context));
+    }
+
+    fn focus(&self, target: TextSurfaceFocus, app: &mut App) {
+        change(self, app, |surface, context| surface.focus(target, context));
+    }
+}
+
+/// Does `work` with `view` if it is still there.
+fn change<V: TextSurface>(view: &WeakEntity<V>, app: &mut App, work: impl FnOnce(&mut V, &mut Context<'_, V>)) {
+    if let Some(open) = view.upgrade() {
+        open.update(app, work);
+    }
+}

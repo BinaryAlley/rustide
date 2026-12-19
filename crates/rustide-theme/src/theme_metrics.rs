@@ -209,6 +209,12 @@ pub struct ThemeMetrics {
     pub editor_horizontal_scroll_bar_room: LogicalPixels,
     /// The height of the caret's mark in the vertical scroll bar (EDITOR-037).
     pub editor_scroll_caret_mark: LogicalPixels,
+    /// How far a feature's mark in the vertical scroll bar, such as that of a match, is from the bar's left edge (specs/search/quick-find.md, Measurements).
+    pub editor_scroll_mark_left: LogicalPixels,
+    /// The width of such a mark.
+    pub editor_scroll_mark_width: LogicalPixels,
+    /// The height of such a mark.
+    pub editor_scroll_mark_height: LogicalPixels,
     /// The height of a completion list row (COMPLETION-103).
     pub completion_row_height: LogicalPixels,
     /// The most height the completion list's rows take before it scrolls: 8½ rows (COMPLETION-103).

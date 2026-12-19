@@ -1,0 +1,92 @@
+//! The editor as a [`TextSurface`]: what features such as Quick Find read, mark and show in it.
+
+use std::ops::Range;
+
+use gpui::{Context, Window};
+use rustide_editor::{EditorModel, Selection, TextMarks};
+use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
+use rustide_user_interface::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
+
+use crate::{EditorView, editor_navigation::expand_regions_hiding, editor_view::PlaceToShow};
+
+impl EditorView {
+    /// Gives the focus to what was to get it with the next drawing, which is this one.
+    pub(crate) fn take_wanted_focus(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let target = match self.wanted_focus.take() {
+            Some(TextSurfaceFocus::Text) => Some(self.focus_handle.clone()),
+            Some(TextSurfaceFocus::CornerBox) => self.corner.corner_box().map(|corner_box| corner_box.focus_handle.clone()),
+            None => None,
+        };
+        if let Some(handle) = target {
+            // What is around the editor was drawn without it already, and is drawn again afterwards.
+            window.defer(context, move |deferred_window, app| deferred_window.focus(&handle, app));
+        }
+    }
+
+    /// Scrolls to show `range`, at once or as soon as that is possible.
+    fn show_text(&mut self, range: Range<ByteOffset>) {
+        if let Some(version) = self.model().map(EditorModel::version) {
+            self.show_place(PlaceToShow::Range(range, version));
+        }
+    }
+}
+
+impl TextSurface for EditorView {
+    fn text_snapshot(&self) -> Option<TextSnapshot> {
+        self.model().map(EditorModel::snapshot)
+    }
+
+    fn map_offset(&self, offset: ByteOffset, version: TextVersion, bias: Bias) -> Option<ByteOffset> {
+        self.model()?.map_offset(offset, version, bias).ok()
+    }
+
+    fn selected_range(&self) -> Option<Range<ByteOffset>> {
+        Some(self.model()?.selection().range())
+    }
+
+    fn visible_range(&self) -> Option<Range<ByteOffset>> {
+        let model = self.model()?;
+        (self.geometry.is_some() && self.text_bounds.get().is_some()).then(|| self.lines_in_view(model, &model.snapshot()))
+    }
+
+    fn select_range(&mut self, range: Range<ByteOffset>, context: &mut Context<'_, Self>) {
+        let Ok(model) = self.model_mut() else { return };
+        for end in [range.start, range.end] {
+            expand_regions_hiding(model, end);
+        }
+        model.set_selection(Selection::new(range.start, range.end));
+        self.show_text(range);
+        self.follow_navigation(true, context);
+        self.restart_caret_blink(context);
+        context.notify();
+    }
+
+    fn show_range(&mut self, range: Range<ByteOffset>, context: &mut Context<'_, Self>) {
+        self.show_text(range);
+        context.notify();
+    }
+
+    fn scroll_place(&self) -> ScrollPlace {
+        ScrollPlace::new(self.scroll_top, self.scroll_left)
+    }
+
+    fn scroll_to_place(&mut self, place: ScrollPlace, context: &mut Context<'_, Self>) {
+        self.scroll_to(place.rows(), place.columns());
+        context.notify();
+    }
+
+    fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>) {
+        self.marks.set(kind, marks);
+        context.notify();
+    }
+
+    fn set_corner_box(&mut self, corner_box: Option<CornerBox>, context: &mut Context<'_, Self>) {
+        self.corner.set(corner_box);
+        context.notify();
+    }
+
+    fn focus(&mut self, target: TextSurfaceFocus, context: &mut Context<'_, Self>) {
+        self.wanted_focus = Some(target);
+        context.notify();
+    }
+}

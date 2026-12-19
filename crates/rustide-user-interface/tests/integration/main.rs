@@ -66,6 +66,7 @@ mod status_bar_places;
 mod status_bar_shell;
 mod status_message;
 mod taskbar_button;
+mod text_surface_handle;
 mod tool_window_edit_commands;
 mod tool_window_title_and_place;
 mod toolbar_groups;

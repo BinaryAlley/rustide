@@ -1,8 +1,8 @@
 //! The [`EditorError`] type.
 
-use rustide_text::TextError;
+use rustide_text::{ByteOffset, TextError};
 
-/// Why an editing action could not be applied.
+/// Why the editor did not take something: an edit, or marks.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EditorError {
     /// The buffer rejected the edits the action made.
@@ -10,6 +10,12 @@ pub enum EditorError {
     EditRejected {
         /// The buffer's reason.
         source: TextError,
+    },
+    /// The ranges are no list of marks.
+    #[error("marks overlap or are out of order at {offset}")]
+    MarksOutOfOrder {
+        /// Where the first mark begins that is not in order.
+        offset: ByteOffset,
     },
 }
 

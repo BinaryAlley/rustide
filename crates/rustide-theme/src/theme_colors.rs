@@ -198,6 +198,12 @@ pub struct ThemeColors {
     pub editor_bottom_bar_text: ThemeColor,
     /// The caret's mark in the vertical scroll bar (THEMEDARK-061).
     pub scroll_bar_caret_mark: ThemeColor,
+    /// The mark behind a match of a search, through which the editor's background shows (THEMEDARK-324).
+    pub find_match: ThemeColor,
+    /// The mark of a match in the vertical scroll bar (THEMEDARK-325).
+    pub find_match_scroll_bar: ThemeColor,
+    /// The mark behind the match that is selected, in place of [`Self::find_match`] (THEMEDARK-326).
+    pub find_match_selected: ThemeColor,
     /// The completion list's background, behind the rows and the filter bar (THEMEDARK-092).
     pub completion_list_fill: ThemeColor,
     /// The 1 px border around the completion list (THEMEDARK-093).

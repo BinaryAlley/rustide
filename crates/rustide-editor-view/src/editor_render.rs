@@ -1,11 +1,11 @@
 //! Drawing the [`EditorView`]: the text area, and the bottom bar with the zoom box, the horizontal scroll bar, the
 //! caret position, the indentation and the line endings (EDITOR-041 to EDITOR-048).
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
     AnyElement, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, Styled as _, Window, canvas, div, point, px, size,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Window, canvas, div, point, px, size,
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
@@ -28,6 +28,7 @@ const WIDEST_CARET_POSITION: &str = "Ln: 9999999   Ch: 9999999";
 impl EditorView {
     /// Returns the text area and its margins, painted from the model.
     fn render_text_area(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
+        self.follow_scroll_bar_marks(theme, window);
         let Some(model) = self.model() else { return div().into_any_element() };
         let font = editor_font(&theme.fonts, window, context);
         let zoom = model.zoom();
@@ -36,10 +37,7 @@ impl EditorView {
         let snapshot = model.snapshot();
         let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, cell_width, snapshot.line_count());
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
-        let size_now = self
-            .text_bounds
-            .get()
-            .map_or_else(|| text_area(Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()), scroll_bar_width).size, |bounds| bounds.size);
+        let size_now = self.text_area_size(theme, window);
         let viewport =
             Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size_now.width), height: f32::from(size_now.height) };
         let frame = EditorFrame::build(model, &geometry, viewport);
@@ -47,6 +45,9 @@ impl EditorView {
         let caret_row = display.row_of_line(snapshot.line_of(model.selection().head)).get();
         let metrics = &theme.metrics;
         let paint = EditorPaint {
+            marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
+            scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
+            scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             frame,
             geometry,
             colors: theme.colors.clone(),
@@ -67,16 +68,38 @@ impl EditorView {
         };
         self.geometry = Some(geometry);
         let recorded = Rc::clone(&self.text_bounds);
-        div()
-            .flex_1()
-            .relative()
+        let text = div()
+            .size_full()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .key_context(if self.completion.is_open() { OPEN_LIST_KEY_CONTEXT } else { KEY_CONTEXT })
+            .key_context(self.text_key_context().as_str())
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
-            .child(text_canvas(paint, recorded, scroll_bar_width))
-            .into_any_element()
+            .child(text_canvas(paint, recorded, scroll_bar_width));
+        // The box is beside the text and not in it, so that nothing cuts it off and keys pressed in it are not for the text.
+        div().flex_1().min_h_0().relative().child(text).children(self.corner.render(context.entity(), scroll_bar_width)).into_any_element()
+    }
+
+    /// Returns the size of the text area as it was drawn last, or what it will be about before that.
+    fn text_area_size(&self, theme: &Theme, window: &Window) -> Size<Pixels> {
+        let window_area = || text_area(Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()), theme.metrics.editor_scroll_bar_width.get());
+        self.text_bounds.get().unwrap_or_else(window_area).size
+    }
+
+    /// Returns the words that keys pressed in the text are bound by: its own, and that of the box in the corner.
+    fn text_key_context(&self) -> SharedString {
+        let own = if self.completion.is_open() { OPEN_LIST_KEY_CONTEXT } else { KEY_CONTEXT };
+        self.corner.corner_box().map_or_else(|| SharedString::new_static(own), |corner_box| format!("{own} {}", corner_box.key_context).into())
+    }
+
+    /// Brings the marks in the vertical scroll bar up to date with the text.
+    fn follow_scroll_bar_marks(&mut self, theme: &Theme, window: &Window) {
+        let height = f32::from(self.text_area_size(theme, window).height);
+        let mut marks = mem::take(&mut self.marks);
+        if let Some(model) = self.model() {
+            marks.follow_scroll_bar(model, height, theme.metrics.editor_scroll_mark_height.get());
+        }
+        self.marks = marks;
     }
 
     /// Returns the horizontal scroll bar, which fills the width and height it is given (EDITOR-039).
@@ -229,6 +252,7 @@ impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);
+        self.take_wanted_focus(window, context);
         let theme = ActiveTheme::of(context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));

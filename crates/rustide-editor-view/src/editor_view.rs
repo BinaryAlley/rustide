@@ -21,10 +21,10 @@ use rustide_editor::{
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, LanguageKnowledge, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle,
-    UndoDirection, to_color,
+    TextSurfaceFocus, TextSurfaceHandle, UndoDirection, to_color,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -34,12 +34,15 @@ use crate::{
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
+    editor_corner::EditorCorner,
     editor_geometry::{EditorGeometry, to_count, to_float},
+    editor_marks::EditorMarks,
     failed_requests::FailedRequests,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
+    view_scroll::{Span, first_beside_corner, first_to_show},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -67,8 +70,8 @@ pub struct EditorView {
     pub(crate) scroll_top: f32,
     /// How many columns the view is scrolled right.
     pub(crate) scroll_left: f32,
-    /// Whether the caret was sent to a place before the text was drawn for the first time, which shows the place as soon as it is. Scrolling ends it.
-    pub(crate) is_place_waiting: bool,
+    /// The place to show as soon as everything it takes for that was drawn. Scrolling ends it.
+    waiting_place: Option<PlaceToShow>,
     /// Where the text area was drawn last, for hit testing; set while painting.
     pub(crate) text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The geometry of the last frame.
@@ -127,6 +130,21 @@ pub struct EditorView {
     pub(crate) navigation_point: Option<(TextSnapshot, TextPosition)>,
     /// Whether the pointer is dragging a selection, whose many small moves are not caret movements to report.
     pub(crate) is_following_pointer: bool,
+    /// The marks that features have put on the text.
+    pub(crate) marks: EditorMarks,
+    /// The upper right corner, with the box that a feature puts there.
+    pub(crate) corner: EditorCorner,
+    /// What gets the focus with the next drawing.
+    pub(crate) wanted_focus: Option<TextSurfaceFocus>,
+}
+
+/// A place in the text that the view scrolls to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PlaceToShow {
+    /// The main caret, wherever it is.
+    Caret,
+    /// A range of the text at a version, beside the box in the corner.
+    Range(Range<ByteOffset>, TextVersion),
 }
 
 /// The coloring of an open document: its document classifier and how far it got (specs/editor/syntax-coloring.md).
@@ -233,7 +251,7 @@ impl EditorView {
                 focus_handle: context.focus_handle(),
                 scroll_top: 0.0,
                 scroll_left: 0.0,
-                is_place_waiting: false,
+                waiting_place: None,
                 text_bounds: Rc::new(Cell::new(None)),
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
@@ -262,6 +280,9 @@ impl EditorView {
                 completion: EditorCompletion::default(),
                 navigation_point: None,
                 is_following_pointer: false,
+                marks: EditorMarks::default(),
+                corner: EditorCorner::default(),
+                wanted_focus: None,
             };
             view.load(context);
             view
@@ -367,6 +388,7 @@ impl EditorView {
             }
             Err(message) => DocumentState::Failed(message),
         };
+        self.marks = EditorMarks::default();
         self.schedule_structure(Duration::ZERO, context);
         self.measure_lines(context);
         self.schedule_classification(context);
@@ -536,7 +558,7 @@ impl EditorView {
     }
 
     /// Returns the bytes of the lines in view: from the start of the first to the end of the last.
-    fn lines_in_view(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Range<ByteOffset> {
+    pub(crate) fn lines_in_view(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Range<ByteOffset> {
         let display = model.outlining().display_map();
         let first_row = to_count(self.scroll_top).min(display.row_count().saturating_sub(1));
         let last_row = first_row.saturating_add(self.page_rows()).min(display.row_count().saturating_sub(1));
@@ -793,48 +815,75 @@ impl EditorView {
         let last_row = self.model().map_or(0, |current| current.outlining().display_map().row_count().saturating_sub(1));
         self.scroll_top = top.clamp(0.0, to_float(last_row));
         self.scroll_left = left.max(0.0);
-        self.is_place_waiting = false;
+        self.waiting_place = None;
     }
 
-    /// Scrolls so that the place the caret was sent to is inside the view, at once or, when the text was never drawn, as soon as it is.
-    pub(crate) fn reveal_place(&mut self) {
-        self.reveal_caret();
-        self.is_place_waiting = self.geometry.is_none() || self.text_bounds.get().is_none();
+    /// Scrolls so that `place` is inside the view, as well as that is possible now, and again as soon as the text was drawn, or the box that could cover a
+    /// range.
+    pub(crate) fn show_place(&mut self, place: PlaceToShow) {
+        let is_text_drawn = self.geometry.is_some() && self.text_bounds.get().is_some();
+        let is_box_waiting = match &place {
+            PlaceToShow::Caret => {
+                self.reveal_caret();
+                false
+            }
+            PlaceToShow::Range(range, version) => {
+                self.reveal_range(range, *version);
+                self.corner.is_waiting()
+            }
+        };
+        self.waiting_place = (!is_text_drawn || is_box_waiting).then_some(place);
     }
 
-    /// Scrolls to the place that waits for the text to be drawn, if there is one.
+    /// Scrolls to the place that waits for something to be drawn, if there is one.
     pub(crate) fn reveal_waiting_place(&mut self) {
-        if self.is_place_waiting {
-            self.reveal_caret();
+        if let Some(place) = self.waiting_place.take() {
+            self.show_place(place);
         }
     }
 
     /// Scrolls so that the caret is inside the view.
     pub(crate) fn reveal_caret(&mut self) {
-        let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return };
+        let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let head = model.selection().head;
         let row = to_float(model.outlining().display_map().row_of_line(snapshot.line_of(head)).get());
         let column = to_float(visual_column(&snapshot, head, model.settings().tab_size));
-        let columns = to_float(geometry.columns_in(f32::from(bounds.size.width)));
-        let left = if column < self.scroll_left {
-            column
-        } else if column + 1.0 > self.scroll_left + columns {
-            column + 1.0 - columns
+        self.reveal(Span { start: row, end: row + 1.0 }, Span { start: column, end: column + 1.0 }, None);
+    }
+
+    /// Scrolls so that `range` of the text at `version` is inside the view and not under the box in the corner. Of a range in a collapsed region, the line that
+    /// stands for it is shown.
+    fn reveal_range(&mut self, range: &Range<ByteOffset>, version: TextVersion) {
+        let Some(model) = self.model() else { return };
+        let (Ok(start), Ok(end)) = (model.map_offset(range.start, version, Bias::Left), model.map_offset(range.end, version, Bias::Right)) else { return };
+        let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
+        let (first_line, last_line) = (snapshot.line_of(start), snapshot.line_of(end));
+        let (first_row, last_row) = (display.row_of_line(first_line).get(), display.row_of_line(last_line).get());
+        let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().tab_size));
+        let columns = if display.is_hidden(first_line) {
+            Span { start: self.scroll_left, end: self.scroll_left + 1.0 }
         } else {
-            self.scroll_left
+            let first = column_of(start);
+            Span { start: first, end: if first_line == last_line { column_of(end).max(first + 1.0) } else { first + 1.0 } }
         };
+        // What goes on in the next line can reach the right edge.
+        let taken = if first_row == last_row { columns } else { Span { end: f32::INFINITY, ..columns } };
+        self.reveal(Span { start: to_float(first_row), end: to_float(last_row) + 1.0 }, columns, Some(taken));
+    }
+
+    /// Scrolls no further than it takes so that `rows` and `columns` are inside the view and, with `taken`, so that the box in the corner does not lie over
+    /// these columns of the rows.
+    fn reveal(&mut self, rows: Span, columns: Span, taken: Option<Span>) {
+        let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return };
+        let left = first_to_show(columns, self.scroll_left, to_float(geometry.columns_in(f32::from(bounds.size.width))));
         // What was edited, or scrolling to the right, can bring the horizontal scroll bar, whose row then takes its room from the rows that are in view.
         let room_gained = self.horizontal_scroll_bar.room_gained(self.needs_horizontal_scroll_bar(model, left));
-        let rows = to_float(geometry.rows_in(f32::from(bounds.size.height) + room_gained));
-        let top = if row < self.scroll_top {
-            row
-        } else if row + 1.0 > self.scroll_top + rows {
-            row + 1.0 - rows
-        } else {
-            self.scroll_top
-        };
-        self.scroll_to(top, left);
+        let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height) + room_gained));
+        let first = (first_to_show(rows, self.scroll_top, shown_rows), left);
+        let beside_corner = taken.and_then(|span| Some(first_beside_corner(rows, span, first, shown_rows, self.corner.covered(bounds, &geometry)?)));
+        let place = beside_corner.unwrap_or(first);
+        self.scroll_to(place.0, place.1);
     }
 
     /// Returns whether the horizontal scroll bar is needed while the view is scrolled `scroll_left` columns right: the widest line is wider than the text
@@ -1357,6 +1406,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn select_range(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
         self.go_to_navigation_place(range, context);
+    }
+
+    fn text_surface(view: &Entity<Self>) -> Option<TextSurfaceHandle> {
+        Some(TextSurfaceHandle::new(view))
     }
 
     fn line_text(&self, line: LineIndex) -> Option<String> {

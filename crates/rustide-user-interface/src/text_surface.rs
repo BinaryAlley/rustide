@@ -1,0 +1,76 @@
+//! The [`TextSurface`] trait.
+
+use std::ops::Range;
+
+use gpui::{Context, Focusable, Render};
+use rustide_editor::TextMarks;
+use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
+
+use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus};
+
+/// A view that shows a text which features can mark, select in and put a box over, such as the text editor.
+///
+/// **What a feature provides:** marks by kind ([`Self::set_marks`]), and at most one box ([`Self::set_corner_box`]).
+///
+/// **What it gets:** the text, the selection, what is in view, and a way to each place. It is told of changes with [`crate::TextSurfaceHandle::observe`]: after
+/// edits, movements of the caret, scrolling and a change of size, once for all that happened together, and also when nothing it cares about changed. So it
+/// compares the version of [`Self::text_snapshot`], [`Self::selected_range`] and [`Self::visible_range`] with what it saw last.
+///
+/// **What it may rely on:**
+///
+/// - Marks move with edits at once and by themselves. The feature replaces them when it has newer ones, and need not hurry.
+/// - Marks of a version that the text does not know are not drawn, and a view that begins with a new text takes all marks away.
+/// - Only marks in view are looked up for drawing. Those of the scroll bar are worked out again only when the marks, the text, the collapsed regions or the
+///   height change, in a time that grows with the height of the bar and not with the number of marks. For that, after an edit that deleted or replaced very
+///   many marks one by one, the bar may leave some of the others out until there are newer ones ([`TextMarks::first_from`]).
+/// - None of these functions edits the text, reads a file or waits (AGENTS.md rule 24). Editing will not come through this trait: some texts cannot be changed,
+///   such as that of the Output window. Changing an open document belongs to [`crate::DocumentEntry`], beside [`crate::DocumentEntry::take_steps`], with its
+///   check of access.
+/// - All of them work without a window. Nothing is in view then, and a place to show is shown once the text is drawn.
+///
+/// **What it must not do:** call these functions while the view is being updated or drawn, or report caret movements of its own to
+/// [`crate::NavigationService`].
+///
+/// A document can be closed to agents, so a feature gets the surface from [`crate::DocumentEntry::text_surface`], which checks that. It takes a new one each
+/// time a command runs, and keeps one only for what belongs to the user, such as an open box.
+pub trait TextSurface: Render + Focusable {
+    /// Returns the text as it is now, or `None` while there is none, such as while a file loads.
+    fn text_snapshot(&self) -> Option<TextSnapshot>;
+
+    /// Returns where `offset` of the text at `version` is now, or `None` when the text does not know that version. `bias` says to which side of text that was
+    /// put in right there it keeps.
+    fn map_offset(&self, offset: ByteOffset, version: TextVersion, bias: Bias) -> Option<ByteOffset>;
+
+    /// Returns what is selected at the main caret, which is empty when nothing is.
+    fn selected_range(&self) -> Option<Range<ByteOffset>>;
+
+    /// Returns the part of the text whose lines are in view, or `None` before the first drawing.
+    fn visible_range(&self) -> Option<Range<ByteOffset>>;
+
+    /// Makes `range` the only selection, with the caret at its end, opens the collapsed regions that hide it and shows it as [`Self::show_range`] does.
+    ///
+    /// It counts as a single movement of the caret by the user, and the surface reports it to the navigation history as it reports a click: a place that is far
+    /// enough away is a jump (NAVHIST-020). The feature does not report it as well. [`Self::show_range`] and [`Self::scroll_to_place`] leave the caret and are
+    /// no movement. [`crate::DocumentView::select_range`] is another thing: it reports nothing, because the history itself uses it to go back.
+    fn select_range(&mut self, range: Range<ByteOffset>, context: &mut Context<'_, Self>);
+
+    /// Scrolls no further than it takes to show `range`, and so that the box does not lie over it. The caret stays, and collapsed regions stay collapsed: the
+    /// line that stands for the region is shown instead.
+    fn show_range(&mut self, range: Range<ByteOffset>, context: &mut Context<'_, Self>);
+
+    /// Returns how far the view is scrolled, for [`Self::scroll_to_place`].
+    fn scroll_place(&self) -> ScrollPlace;
+
+    /// Scrolls back to `place`, or to the end of a text that has become shorter.
+    fn scroll_to_place(&mut self, place: ScrollPlace, context: &mut Context<'_, Self>);
+
+    /// Shows `marks` as those of `kind`, in place of the ones before; `None` takes them away. This costs the same however many there are.
+    fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>);
+
+    /// Puts `corner_box` over the upper right corner of the text, left of the vertical scroll bar, or takes the one that is there away. The text does not move.
+    /// There is one place, so another box replaces the one before.
+    fn set_corner_box(&mut self, corner_box: Option<CornerBox>, context: &mut Context<'_, Self>);
+
+    /// Gives the keyboard focus to `target` with the next drawing.
+    fn focus(&mut self, target: TextSurfaceFocus, context: &mut Context<'_, Self>);
+}
