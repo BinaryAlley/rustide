@@ -179,14 +179,13 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     reads what they hold: the solution file, project files, documents, and its own settings. The same happens when a
     single file is opened.
 
-    | The file | The temporary file | What happens |
-    |---|---|---|
-    | missing | complete | it gets the file's name |
-    | there, as it was when the save began | complete | it takes the file's place |
-    | there, but changed since | complete | both stay, and the Output window names them, so that no text is lost |
-    | there | not complete | it is deleted; the old file is whole |
-    | missing | not complete | it stays, and the Output window names it |
-
+    **The new text is never discarded** (operator, 2026-12-19). Once it is complete it always becomes the file, at once or
+    the next time the solution is opened, whether the file is missing or still there.
+  - If somebody else has changed the file since the save began, the new text becomes the file all the same. What was there
+    is kept beside it under another name, which the Output window tells, so that this text is not lost either (decision).
+  - A temporary file that is not complete, because the power failed while it was being written, is not the new text yet. It
+    would damage the file, so it does not take its place. It is not deleted either, and the Output window names it
+    (decision).
   - A save that is just running, also in another Rustide, is not disturbed, although it looks the same for a moment.
   - The Output window names each file whose save was finished. Finding them must not hold up the opening of a large
     solution, nor the user interface (AGENTS.md rule 24).
