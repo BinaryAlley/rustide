@@ -49,6 +49,9 @@ project and choosing a configuration comes with those commands.
   UPTODATE-011 is kept, marked as void: it proves nothing, but still tells which files are different. When nothing tells
   what was compiled last, because Rustide's own build of the project ended without a report, for example in a crash, it
   is built from scratch too. After a build by another program UPTODATE-060 holds instead.
+  What cleaning leaves behind of the project's outputs is deleted before such a build, but only files that meet all of
+  this: Rustide's record names them as written by this project, they are in its output or intermediate folder, no link
+  leads there, and no project reads them as a source. Nothing else is ever deleted.
 - **UPTODATE-006** — **The content decides when the time does not** (idea of the operator, 2026-12-19). For every file a
   project reads, except those of the SDK and of packages, the record also holds a checksum of the content. If size and
   checksum are the same, the file is unchanged, whatever its time says, and the record takes over the new time. So
@@ -203,6 +206,8 @@ project and choosing a configuration comes with those commands.
     reads more than its `Inputs` name;
   - an SDK whose files were changed without a new version;
   - a build in a terminal that runs at the same time as one in Rustide, or an older file that came back just before one;
+  - an output that a step writes outside the project's output and intermediate folders, if cleaning leaves it and the file
+    it was made from is older;
   - a power cut right after a build, which can leave an output with the right size and time but damaged content;
   - Git's own settings and `.gitignore`, which can decide which sources are put into the symbols, but not what the
     program does.

@@ -106,9 +106,15 @@ impl SolutionStateFolder {
     pub fn remove(&self, file: &StateFileName) -> Result<(), SolutionStateError>;
     /// Returns the files directly in `folder`, such as `builds`, whether their marks fit or not.
     pub fn files_in(&self, folder: &StateFileName) -> Vec<StateFileName>;
+    /// Waits for the lock of this solution's folder, which other Rustide processes respect, and holds it until the result
+    /// is dropped or the process ends. The other functions do not take it themselves; who looks and then writes does.
+    pub fn lock(&self) -> Result<SolutionStateLock, SolutionStateError>;
     /// Returns the keyed checksum of `value`, for what must not be written as it is, or `None` without a key.
     pub fn keyed_checksum(&self, value: &[u8]) -> Option<String>;
 }
+
+/// The lock of a solution's folder, the file `folder.lock` in it. Dropping it gives it up.
+pub struct SolutionStateLock { /* private */ }
 
 /// The name of a file or folder below that of a solution, with `/` between its parts, such as `builds/3f9a.json`.
 pub struct StateFileName(String);
