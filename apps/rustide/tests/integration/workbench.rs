@@ -102,6 +102,10 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "find-in-files.search",
             "git.changed-files",
             "git.repository",
+            "mcp.connections",
+            "mcp.permissions",
+            "options.settings",
+            "options.window",
             "output.text",
             "shell.docking",
             "shell.documents",
@@ -195,6 +199,7 @@ fn assets_folder_when_called_should_name_an_assets_folder() {
     assert!(folder.ends_with("assets") || env::var_os("RUSTIDE_ASSETS_PATH").is_some());
 }
 
+/// Covers MCPOPTIONS-011 and MCPOPTIONS-012 for a start with MCP on: agents can attach as soon as the settings were read.
 #[test]
 fn start_desktop_when_called_should_open_the_window_the_solution_and_the_automation_endpoint() {
     // Arrange
@@ -203,14 +208,18 @@ fn start_desktop_when_called_should_open_the_window_the_solution_and_the_automat
     let solution_file = solution_fixture.create();
     let endpoint_folder = tempfile::tempdir().expect("a temporary folder can be created");
     let endpoint_file = endpoint_folder.path().join("endpoint.json");
+    let settings_folder = tempfile::tempdir().expect("a temporary folder can be created");
+    fs::write(settings_folder.path().join("settings.json"), "{\"mcp.enabled\": true}").expect("the settings can be written");
 
     // Act
     let started = context.update(|app| {
+        SettingsRegistry::start(app, Some(settings_folder.path().to_path_buf()));
         let bounds = main_window_bounds(app, false);
         start_desktop(app, Some(solution_file.path().to_path_buf()), &endpoint_file, bounds, git_that_reads_nothing())
     });
     let workbench = started.expect("the desktop starts");
     wait_until_loaded(&context, &workbench);
+    context.run_until_parked();
     let unwritable = context.update(|app| {
         let bounds = main_window_bounds(app, false);
         start_desktop(app, None, &endpoint_folder.path().join("missing").join("endpoint.json"), bounds, git_that_reads_nothing()).map(|_| ())

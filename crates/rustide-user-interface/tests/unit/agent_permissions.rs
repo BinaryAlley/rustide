@@ -1,0 +1,113 @@
+//! Unit tests for [`AgentPermissions`]: what a feature can register, and what is needed and on.
+
+use std::{fs, rc::Rc};
+
+use gpui::TestAppContext;
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, PermissionNeed};
+
+use super::{AgentPermissions, DELETE_FILES, PUSH, register_agent_permissions};
+use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace};
+
+/// A permission of a feature that Rustide does not know.
+const SEND_MAIL: AgentPermission = AgentPermission { name: "Send Mail", description: "Agents may send mail in your name." };
+
+/// Returns the entry of `permission` in the group `group`, whose setting is `setting`.
+const fn entry_of(permission: AgentPermission, group: &'static str, setting: &'static str) -> AgentPermissionEntry {
+    AgentPermissionEntry { permission, group, place: GroupPlace::new(100), setting, risk: "send mail in your name" }
+}
+
+/// Covers MCPOPTIONS-022 and the edge case of an extension's permission: its group stands below the others, unless it names an existing one.
+#[test]
+fn register_when_a_feature_adds_a_permission_should_put_it_into_its_group() {
+    for (group, before) in [("Mail", Some("Read the Clipboard")), ("Git", None)] {
+        // Arrange
+        let context = TestAppContext::single();
+
+        // Act
+        let registered = context.update(|app| {
+            register_agent_permissions(app)?;
+            AgentPermissions::register(app, entry_of(SEND_MAIL, group, "mcp.allow-send-mail"))
+        });
+
+        // Assert
+        assert_eq!(registered, Ok(()), "{group}");
+        context.read(|app| {
+            let names: Vec<&str> = AgentPermissions::entries(app).iter().map(|entry| entry.permission.name).collect();
+            let place = names.iter().position(|name| *name == SEND_MAIL.name).expect("it is in the list");
+            match before {
+                Some(name) => assert_eq!((names.get(place - 1), names.len()), (Some(&name), place + 1), "{group}"),
+                None => assert_eq!(names.get(place + 1), Some(&PUSH.name), "{group}"),
+            }
+            assert!(!AgentPermissions::is_on(app, &SEND_MAIL), "{group}");
+        });
+    }
+}
+
+/// Covers MCPOPTIONS-051: no permission gets a setting that agents could change, and none is registered twice.
+#[test]
+fn register_when_the_entry_is_not_allowed_should_refuse_it_and_keep_the_others() {
+    let cases = [
+        (entry_of(SEND_MAIL, "Mail", "mail.allow-send-mail"), CommandError::UnprotectedPermission { name: SEND_MAIL.name, setting: "mail.allow-send-mail" }),
+        (entry_of(SEND_MAIL, "Mail", "mcp.allow-push"), CommandError::DuplicatePermission { name: SEND_MAIL.name }),
+        (entry_of(PUSH, "Git", "mcp.allow-push-again"), CommandError::DuplicatePermission { name: PUSH.name }),
+    ];
+    for (entry, expected) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        context.update(register_agent_permissions).expect("the names are new");
+        let count = context.read(|app| AgentPermissions::entries(app).len());
+
+        // Act
+        let registered = context.update(|app| AgentPermissions::register(app, entry));
+
+        // Assert
+        assert_eq!(registered, Err(expected));
+        assert_eq!(context.read(|app| AgentPermissions::entries(app).len()), count, "{entry:?}");
+    }
+}
+
+/// Covers MCPOPTIONS-025: only a command that does something makes a permission needed.
+#[test]
+fn needed_names_when_a_command_is_not_implemented_should_leave_its_permission_out() {
+    // Arrange
+    let context = TestAppContext::single();
+    let command = |id: &'static str, access| Command::new(CommandId::new(id), id).with_agent_access(access);
+
+    // Act
+    let needed = context.update(|app| {
+        register_agent_permissions(app)?;
+        let pushing = command("test.push", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&PUSH)]));
+        CommandDispatcher::register_placeholder(app, pushing)?;
+        let deleting = command("test.delete", AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]));
+        CommandDispatcher::register(app, deleting, Some(Rc::new(|_, _| Ok(()))))?;
+        Ok::<_, CommandError>(AgentPermissions::needed_names(app))
+    });
+
+    // Assert
+    assert_eq!(needed, Ok([DELETE_FILES.name].into()));
+}
+
+/// Covers MCPOPTIONS-011 and MCPOPTIONS-046 for a program that looks before it starts: only a file that says exactly true switches MCP on.
+#[test]
+fn is_mcp_on_in_folder_when_the_file_does_not_say_exactly_true_should_return_false() {
+    let cases = [
+        (Some("{\"mcp.enabled\": true}"), true),
+        (Some("{\"mcp.enabled\": \"true\"}"), false),
+        (Some("{\"mcp.enabled\": false}"), false),
+        (Some("{\"mcp.enabled\": true"), false),
+        (None, false),
+    ];
+    for (text, expected) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        if let Some(written) = text {
+            fs::write(folder.path().join("settings.json"), written).expect("the file can be written");
+        }
+
+        // Act
+        let is_on = AgentPermissions::is_mcp_on_in_folder(folder.path());
+
+        // Assert
+        assert_eq!(is_on, expected, "{text:?}");
+    }
+}

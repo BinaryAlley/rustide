@@ -1,7 +1,5 @@
 //! Integration tests for the end of the desktop app: no process stays behind that nobody sees (EXITING-001, EXITING-002).
 
-use std::fs;
-
 use gpui::{AnyWindowHandle, TestAppContext, VisualContext as _};
 use rustide::{main_window_bounds, start_desktop};
 use rustide_git::GitServiceOptions;
@@ -22,7 +20,6 @@ fn start(context: &TestAppContext) -> Result<AnyWindowHandle, String> {
         })
         .map_err(|error| error.to_string())?;
     context.run_until_parked();
-    fs::remove_file(&endpoint_file).map_err(|error| error.to_string())?;
     context.windows().first().copied().ok_or_else(|| "no window opened".to_owned())
 }
 

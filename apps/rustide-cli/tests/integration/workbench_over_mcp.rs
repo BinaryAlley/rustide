@@ -940,3 +940,39 @@ fn serve_mcp_when_a_person_has_built_should_let_an_agent_read_what_the_person_se
     assert_eq!(shown, [Some(true), Some(false)], "the Build menu: {build_menu}");
     assert_eq!((was_refused, status_bar_later), (true, status_bar));
 }
+
+/// Covers OPTIONS-080 and OPTIONS-083 through MCP (AGENTS.md rules 61 to 63): an agent reads the options window and every setting, and can neither open the
+/// window nor change anything in it.
+#[test]
+fn serve_mcp_when_a_person_uses_the_options_window_should_let_an_agent_read_it_only() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let call = |name: &str| {
+        let messages = [initialize.clone(), initialized.clone(), tool_call(2, name, &json!({}))];
+        tool_result(mcp_session(&context, &client, Vec::new(), &messages).get(1))
+    };
+
+    // Act
+    let (opening, was_opening_refused) = call("command_tools_options");
+    let (while_closed, _) = call("state_options_window");
+    let opened = context.update(|app| CommandDispatcher::run(CommandId::new("tools.options"), &CommandArguments::default(), app));
+    let (while_open, _) = call("state_options_window");
+    let (_, was_accepting_refused) = call("command_options_accept");
+    let (later, _) = call("state_options_window");
+    let (settings, _) = call("state_options_settings");
+
+    // Assert
+    assert_eq!((was_opening_refused, was_accepting_refused, opened), (true, true, CommandOutcome::Completed), "opening: {opening}");
+    assert_eq!(while_closed, Value::Null);
+    assert!(while_open.get("tree").is_some_and(Value::is_array), "the window: {while_open}");
+    assert_eq!(later, while_open);
+    let external_items =
+        settings.as_array().and_then(|all| all.iter().find(|setting| setting.get("name") == Some(&json!("solution-explorer.search-within-external-items"))));
+    assert_eq!(external_items.and_then(|setting| setting.get("value")), Some(&json!(false)), "settings: {settings}");
+}

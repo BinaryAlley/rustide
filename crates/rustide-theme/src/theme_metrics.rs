@@ -291,6 +291,8 @@ pub struct ThemeMetrics {
     pub new_item_name_minimum_width: LogicalPixels,
     /// The space between the folder of a new item and the box for its name.
     pub new_item_folder_gap: LogicalPixels,
+    /// The width of the edges of a dialog that resize it where the system has none of its own.
+    pub dialog_resize_edge: LogicalPixels,
     /// The width of the lists under Undo and Redo, borders included (UNDOREDO-025).
     pub undo_list_width: LogicalPixels,
     /// Where the text of their rows starts, from the list's left border (UNDOREDO-025).
@@ -351,4 +353,50 @@ pub struct ThemeMetrics {
     pub output_source_box_width: LogicalPixels,
     /// The width down to which that box shrinks (OUTPUT-002).
     pub output_source_box_minimum_width: LogicalPixels,
+    /// The options window when it opens for the first time (OPTIONS-012).
+    pub options_window_width: LogicalPixels,
+    /// The height of the options window when it opens for the first time.
+    pub options_window_height: LogicalPixels,
+    /// The width down to which the options window can be made narrower.
+    pub options_window_minimum_width: LogicalPixels,
+    /// The height down to which the options window can be made lower.
+    pub options_window_minimum_height: LogicalPixels,
+    /// The space between the sides of the options window and what is in it (Measurements of the options window).
+    pub options_window_edge: LogicalPixels,
+    /// The space between the title bar of the options window and its search box.
+    pub options_search_top: LogicalPixels,
+    /// The space between the search box and the tree below it.
+    pub options_tree_top: LogicalPixels,
+    /// The tree and the search box of the options window.
+    pub options_tree_width: LogicalPixels,
+    /// A row of the tree in the options window (OPTIONS-020).
+    pub options_tree_row_height: LogicalPixels,
+    /// The indentation of each level of that tree.
+    pub options_tree_indent: LogicalPixels,
+    /// The space between the place of a row's chevron and its name in that tree.
+    pub options_tree_name_gap: LogicalPixels,
+    /// The space between the tree and the page.
+    pub options_page_start: LogicalPixels,
+    /// The space between the tree and the buttons below it.
+    pub options_buttons_top: LogicalPixels,
+    /// A button of the options window that needs no more for its label.
+    pub options_button_width: LogicalPixels,
+    /// The space between two buttons of the options window.
+    pub options_button_gap: LogicalPixels,
+    /// A line on a page of the options window: a check box with its label, and each line of a text.
+    pub options_row_height: LogicalPixels,
+    /// The space between a text, a group or a button on a page and what comes after it.
+    pub options_item_gap: LogicalPixels,
+    /// A check box on a page.
+    pub options_check_box_size: LogicalPixels,
+    /// The space between a check box and its label.
+    pub options_check_box_label_gap: LogicalPixels,
+    /// How much further in a setting stands that depends on the one above it.
+    pub options_dependent_indent: LogicalPixels,
+    /// The space between the sides of a group's frame and what is in it.
+    pub options_group_inset: LogicalPixels,
+    /// The space between the left side of a group's frame and its heading.
+    pub options_group_heading_start: LogicalPixels,
+    /// The grip in the lower right corner of the options window.
+    pub options_grip_size: LogicalPixels,
 }

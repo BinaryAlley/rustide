@@ -17,7 +17,8 @@ use crate::{AutomationError, automation_listener::json_line};
 const ENDPOINT_FILE_NAME: &str = "rustide-automation-endpoint.json";
 
 /// Where a running desktop Rustide listens for automation: a port on the loopback interface and a token the client
-/// sends first. Written to a file only the user can read, so only the user's own processes can attach.
+/// sends first. Written to a file only the user can read, so only the user's own processes can attach. All Rustides of a user share that one file, so agents
+/// can attach only to the one that published last, and to none once that one has withdrawn it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AutomationEndpoint {
@@ -53,6 +54,18 @@ impl AutomationEndpoint {
         let mut opened =
             options.open(file).map_err(|error| AutomationError::ConnectionFailed { reason: format!("cannot write {}: {error}", file.display()) })?;
         opened.write_all(text.as_bytes()).map_err(|error| AutomationError::ConnectionFailed { reason: format!("cannot write {}: {error}", file.display()) })
+    }
+
+    /// Removes `file` if it still holds this endpoint. A file that another Rustide has written since, or that is gone, stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AutomationError::ConnectionFailed`] when the file cannot be removed.
+    pub fn withdraw(&self, file: &Path) -> Result<(), AutomationError> {
+        if Self::read(file).as_ref() != Ok(self) {
+            return Ok(());
+        }
+        fs::remove_file(file).map_err(|error| AutomationError::ConnectionFailed { reason: format!("cannot remove {}: {error}", file.display()) })
     }
 
     /// Reads the endpoint from `file`.

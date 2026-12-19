@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, WindowBounds, WindowOptions, px, size};
-use rustide_automation::{listen_for_automation, start_automation};
+use rustide_automation::start_automation;
 use rustide_build::{BuildOptions, register_build};
 use rustide_csharp::register_csharp;
 use rustide_editor_view::register_text_editor;
@@ -18,9 +18,11 @@ use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, exit_rustide, install_key_bindings,
-    register_docking_commands, register_shell_commands, register_shell_states,
+    register_docking_commands, register_mcp, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
+
+use crate::{agent_access::follow_mcp_switch, announced_options::announce_options};
 
 /// The environment variable that names the assets folder, overriding the one next to the executable.
 const ASSETS_VARIABLE: &str = "RUSTIDE_ASSETS_PATH";
@@ -60,11 +62,14 @@ impl Workbench {
         let documents = app.new(|_| DocumentWell::new());
         register_shell_commands(app, &solution, &documents)?;
         register_shell_states(app, &solution).map_err(|id| anyhow::anyhow!("the state {id} is registered twice"))?;
+        register_mcp(app)?;
+        announce_options(app)?;
         let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
         let docking = app.new(|_| DockingService::new(edge_share));
         register_docking_commands(app, &docking)?;
         let explorer = SolutionExplorer::create(&solution, app)?;
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
+        SolutionExplorer::register_options(app)?;
         register_text_editor(app)?;
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
@@ -80,9 +85,9 @@ impl Workbench {
 }
 
 /// Starts the desktop Rustide in `app`: creates the workbench, opens the main window at `bounds`, listens for agents
-/// attaching (publishing where in `endpoint_file`), and opens `solution_path` when given. Its Git repository is read as
-/// `git_options` say. An agent that cannot attach does not stop the start; it is logged. Closing the last window does not end the process any more; only
-/// [`exit_rustide`] does, once every feature has finished.
+/// attaching while the user has MCP on (publishing where in `endpoint_file`), and opens `solution_path` when given. Its Git repository is read as
+/// `git_options` say. An agent that cannot attach does not stop the start; the status bar says why. Closing the last window does not end the process any more;
+/// only [`exit_rustide`] does, once every feature has finished.
 ///
 /// # Errors
 ///
@@ -99,14 +104,22 @@ pub fn start_desktop(
     open_main_window(app, &workbench, bounds);
     let (client, answering) = start_automation(app);
     answering.detach();
-    match listen_for_automation(client).and_then(|endpoint| endpoint.write(endpoint_file)) {
-        Ok(()) => tracing::debug!(file = %endpoint_file.display(), "listening for automation"),
-        Err(error) => tracing::warn!(%error, "agents cannot attach to this Rustide"),
-    }
+    follow_mcp_switch(app, client, endpoint_file.to_path_buf());
     if let Some(path) = solution_path {
         workbench.solution.update(app, |service, context| service.open(path, context));
     }
     Ok(workbench)
+}
+
+/// Does what [`start_desktop`] does and brings Rustide to the front, or exits when it fails, so that no process is left that nobody sees (EXITING-001).
+pub fn start_desktop_or_exit(app: &mut App, solution_path: Option<PathBuf>, endpoint_file: &Path, bounds: WindowBounds, git_options: GitServiceOptions) {
+    match start_desktop(app, solution_path, endpoint_file, bounds, git_options) {
+        Ok(_) => app.activate(true),
+        Err(error) => {
+            tracing::error!(%error, "Rustide could not start");
+            exit_rustide(app);
+        }
+    }
 }
 
 /// Returns the bounds of a new main window: centered on the main display, maximized when `is_maximized`.

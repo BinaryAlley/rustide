@@ -1,6 +1,10 @@
 //! The [`CommandDispatcher`] type.
 
-use std::{collections::HashMap, fmt, rc::Rc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fmt,
+    rc::Rc,
+};
 
 use gpui::{App, Global, SharedString};
 use rustide_commands::{
@@ -9,7 +13,7 @@ use rustide_commands::{
 };
 
 use crate::{
-    ExitProgress, QuestionService, StatusMessage,
+    AgentPermissions, ExitProgress, QuestionService, StatusMessage,
     exiting::{EXITING_MESSAGE, exit_progress},
 };
 
@@ -85,8 +89,8 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 ///
 /// So it is also the place that keeps from agents what is for the user only (ADR 0006, point 7; OPTIONS-080). A command whose access is
 /// [`AgentAccess::UserOnly`], or whose needs say so at the moment, does not run while an agent is behind it, also when a command that the agent may run runs it
-/// inside. The outcome of that one says why too, so that it does not look as if all of it had been done. Permissions are not checked here: automation, which
-/// knows what is on, checks them for the command that the agent names.
+/// inside. The same holds for a command that needs a permission which is off ([`AgentPermissions`]). The outcome of the command that the agent runs says why
+/// too, so that it does not look as if all of it had been done.
 #[derive(Default)]
 pub struct CommandDispatcher {
     /// Every registered command.
@@ -360,12 +364,14 @@ impl CommandDispatcher {
     /// The command runs for the user, unless something runs it on behalf of somebody else ([`CommandDispatcher::run_for`]). When it ended well and a question
     /// opened meanwhile, the outcome is [`CommandOutcome::Asked`] (QUESTION-064).
     ///
-    /// While an agent is behind it, a command that is for the user only does not run, and the status bar stays as it is. Its outcome, and that of the command
-    /// that ran it, is [`CommandOutcome::Failed`] with the reason.
+    /// While an agent is behind it, a command that is for the user only, or that needs a permission which is off, does not run, and the status bar stays as it
+    /// is. Its outcome, and that of the command that ran it, is [`CommandOutcome::Failed`] with the reason, and the log notes it. This is the one place that
+    /// checks what agents may do (ADR 0006, point 5), before anything else is looked at.
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
         let origin = app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin).unwrap_or(CommandOrigin::User);
         Self::run_for(app, origin, |origin_app| {
             if let Err(message) = Self::check_is_allowed(origin, id, arguments, origin_app) {
+                tracing::warn!(%id, message, "a command was refused to an AI agent");
                 let dispatcher = origin_app.default_global::<Self>();
                 dispatcher.refusal_count += 1;
                 dispatcher.last_refusal.clone_from(&message);
@@ -379,7 +385,8 @@ impl CommandDispatcher {
         })
     }
 
-    /// Checks that `origin` may run the command `id` with `arguments` at all. Only an agent may not, when the command is for the user only.
+    /// Checks that `origin` may run the command `id` with `arguments` at all. Only an agent may not, when the command is for the user only or a permission that
+    /// it needs is off.
     ///
     /// # Errors
     ///
@@ -387,10 +394,22 @@ impl CommandDispatcher {
     fn check_is_allowed(origin: CommandOrigin, id: CommandId, arguments: &CommandArguments, app: &App) -> Result<(), String> {
         match origin {
             CommandOrigin::Agent(_) => {
-                Self::command(app, id).map_or(Ok(()), |command| Self::agent_needs(app, &command, arguments).map(drop).map_err(agent_refusal))
+                let Some(command) = Self::command(app, id) else { return Ok(()) };
+                let needs = Self::agent_needs(app, &command, arguments).map_err(agent_refusal)?;
+                check_permissions(&needs, &AgentPermissions::names_on(app))
             }
             CommandOrigin::User | CommandOrigin::Rustide => Ok(()),
         }
+    }
+
+    /// Does `work` on behalf of `origin` while exactly the permissions called `names_on` are on, whatever the user's settings say. What `work` leaves for later
+    /// goes by the settings. This is for tests only: in Rustide itself nothing but the settings switches a permission on (MCPOPTIONS-055).
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn run_with_permissions<R>(app: &mut App, origin: CommandOrigin, names_on: BTreeSet<&'static str>, work: impl FnOnce(&mut App) -> R) -> R {
+        let before = AgentPermissions::give(app, Some(names_on));
+        let result = Self::run_for(app, origin, work);
+        AgentPermissions::give(app, before);
+        result
     }
 
     /// Runs the command `id` with `arguments`, once the origin is set.
@@ -437,6 +456,26 @@ impl CommandDispatcher {
         let check = app.try_global::<Self>().and_then(|dispatcher| dispatcher.run_checks.get(&command.id).map(Rc::clone));
         check.map_or(Ok(()), |check| check(app))?;
         if !arguments.is_empty() || Self::is_enabled(app, command.id) { Ok(()) } else { Err(not_enabled_message(command.full_label())) }
+    }
+}
+
+/// Checks that each of `needs` is among the permissions called `names_on`.
+///
+/// # Errors
+///
+/// Returns what the agent is told. It names only the permissions that are missing (MCPOPTIONS-043).
+fn check_permissions(needs: &[&'static AgentPermission], names_on: &BTreeSet<&'static str>) -> Result<(), String> {
+    const PLACE: &str = "in Tools > Options > MCP > Dangerous Actions";
+    let missing: Vec<&str> = needs.iter().map(|permission| permission.name).filter(|name| !names_on.contains(name)).collect();
+    match missing.as_slice() {
+        [] => Ok(()),
+        [name] => Err(agent_refusal(&format!("It needs the permission {name}, which is off for AI agents. Only the user can turn it on, {PLACE}."))),
+        [names @ .., last] => {
+            let first_names = names.join(", ");
+            Err(agent_refusal(&format!(
+                "It needs the permissions {first_names} and {last}, which are off for AI agents. Only the user can turn them on, {PLACE}."
+            )))
+        }
     }
 }
 

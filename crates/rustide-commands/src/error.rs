@@ -17,6 +17,14 @@ pub enum CommandError {
         /// The name.
         name: &'static str,
     },
+    /// The setting of a permission could be changed by agents.
+    #[error("the setting {setting} of the permission {name} is not closed to agents, because its name does not begin with mcp.allow-")]
+    UnprotectedPermission {
+        /// The permission's name.
+        name: &'static str,
+        /// The setting's name.
+        setting: &'static str,
+    },
     /// An argument names no parameter of the command.
     #[error("the command {id} takes no argument named {name}")]
     UnknownArgument {

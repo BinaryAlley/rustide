@@ -1,6 +1,6 @@
 //! The `rustide-cli` executable. `rustide-cli mcp` serves Rustide to an AI agent over the Model Context Protocol, on
 //! standard input and output: a headless Rustide in this process, or with `--attach` the desktop Rustide already
-//! running for this user. Run it with no arguments for the usage.
+//! running for this user. While the user has MCP switched off, it ends at once. Run it with no arguments for the usage.
 
 use std::{
     env,
@@ -13,13 +13,19 @@ use rustide_automation::AutomationEndpoint;
 use rustide_cli::{CliArguments, USAGE, serve_attached_mcp, start_headless_mcp};
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
-use rustide_user_interface::SettingsRegistry;
+use rustide_user_interface::{AgentPermissions, SettingsRegistry};
+
+/// What is said while MCP is off (MCPOPTIONS-011).
+const SWITCHED_OFF: &str = "MCP is switched off. Only the user can switch it on, in Tools > Options > MCP.";
 
 fn main() -> ExitCode {
     let arguments = match CliArguments::parse(env::args_os().skip(1)) {
         Ok(arguments) => arguments,
         Err(message) => return ExitCode::from(fail(&format!("{message}\n\n{USAGE}"))),
     };
+    if !configuration_folder().is_some_and(|folder| AgentPermissions::is_mcp_on_in_folder(&folder)) {
+        return ExitCode::from(fail(SWITCHED_OFF));
+    }
     if arguments.is_attaching {
         return match serve_attached_mcp(&arguments, &AutomationEndpoint::default_file(), io::stdin().lock(), io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,

@@ -7,10 +7,11 @@ use gpui::{
     div, px,
 };
 
-use crate::{ActiveTheme, DialogGiveUp, icon, modal_dialog::modal_blocker, to_color};
+use crate::{ActiveTheme, DialogGiveUp, icon, modal_dialog::modal_blocker, resize_edges::resize_edges, to_color};
 
 /// Returns the frame of a dialog: its border, its title bar with `title` and a close button that calls `give_up`, and `content` below in the body's colors
-/// and fonts (THEMEDARK-185). The dialog moves by its title bar. While another dialog is open over it, it takes no clicks.
+/// and fonts (THEMEDARK-185). The dialog moves by its title bar, and one that can be resized has edges to drag on every system. While another dialog is open
+/// over it, it takes no clicks.
 pub fn dialog_frame(title: SharedString, give_up: &DialogGiveUp, content: Div, window: &Window, app: &App) -> Div {
     let theme = ActiveTheme::of(app);
     let on_close = Rc::clone(give_up);
@@ -52,5 +53,6 @@ pub fn dialog_frame(title: SharedString, give_up: &DialogGiveUp, content: Div, w
         .child(title_bar)
         .child(content.flex_1().min_h_0())
         .child(div().absolute().inset_0().border_1().border_color(to_color(colors.dialog_border)))
+        .children(resize_edges(&theme, window))
         .children(modal_blocker(window, app))
 }

@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_theme::Theme;
+use rustide_theme::{LogicalPixels, Theme};
 
 use crate::{ActiveTheme, CommandDispatcher, text_measure::text_width, to_color};
 
@@ -34,12 +34,39 @@ pub struct DialogButton {
     role: DialogButtonRole,
     /// The button's focus.
     focus_handle: FocusHandle,
+    /// The width it has at least, if that is not the one of the theme's dialogs.
+    minimum_width: Option<LogicalPixels>,
+    /// The name of its element, if the label is not enough.
+    selector: Option<SharedString>,
+    /// Whether the dialog lets it be pressed now.
+    is_enabled: bool,
 }
 
 impl DialogButton {
     /// Creates a button labelled `label` that runs `command` with `arguments`.
     pub const fn new(label: SharedString, command: CommandId, arguments: CommandArguments, role: DialogButtonRole, focus_handle: FocusHandle) -> Self {
-        Self { label, command, arguments, role, focus_handle }
+        Self { label, command, arguments, role, focus_handle, minimum_width: None, selector: None, is_enabled: true }
+    }
+
+    /// Returns it at least `minimum_width` wide.
+    #[must_use]
+    pub const fn with_minimum_width(mut self, minimum_width: LogicalPixels) -> Self {
+        self.minimum_width = Some(minimum_width);
+        self
+    }
+
+    /// Returns it with its element named `selector`, for a button that is not one of those at the bottom of the dialog.
+    #[must_use]
+    pub fn with_selector(mut self, selector: impl Into<SharedString>) -> Self {
+        self.selector = Some(selector.into());
+        self
+    }
+
+    /// Returns it disabled unless it `is_enabled`, whatever its command says, for a dialog with a reason of its own.
+    #[must_use]
+    pub const fn enabled_when(mut self, is_enabled: bool) -> Self {
+        self.is_enabled = is_enabled;
+        self
     }
 
     /// Returns how wide the button labelled `label` is in `theme`.
@@ -56,9 +83,10 @@ impl RenderOnce for DialogButton {
         let colors = &theme.colors;
         let command = self.command;
         let arguments = self.arguments;
-        let selector = format!("dialog-button-{}", self.label);
+        let selector = self.selector.unwrap_or_else(|| format!("dialog-button-{}", self.label).into());
         let is_implemented = CommandDispatcher::is_implemented(app, command);
-        let is_enabled = !is_implemented || !arguments.is_empty() || CommandDispatcher::is_enabled(app, command);
+        let can_run = !is_implemented || !arguments.is_empty() || CommandDispatcher::is_enabled(app, command);
+        let is_enabled = self.is_enabled && can_run;
         let (fill, border) = match self.role {
             DialogButtonRole::Default | DialogButtonRole::Plain if !is_enabled => {
                 (colors.dialog_disabled_button_fill, to_color(colors.dialog_disabled_button_border))
@@ -72,13 +100,13 @@ impl RenderOnce for DialogButton {
             (true, true) => colors.text_primary,
         };
         let border = if self.focus_handle.is_focused(window) { to_color(colors.focus_outline) } else { border };
-        let width = Self::width(&self.label, &theme, window);
+        let width = Self::width(&self.label, &theme, window).max(self.minimum_width.map_or(px(0.0), |minimum| px(minimum.get())));
         // gpui clicks the focused element itself when Enter or Space is released, also when the key went down before the dialog opened (QUESTION-026). So the
         // focus is on this element, and the click on the one inside it.
         div().track_focus(&self.focus_handle).w(width).h(px(theme.metrics.dialog_button_height.get())).min_w_0().child(
             div()
-                .id(ElementId::Name(selector.clone().into()))
-                .debug_selector(|| selector)
+                .id(ElementId::Name(selector.clone()))
+                .debug_selector(move || selector.to_string())
                 .size_full()
                 .flex()
                 .items_center()

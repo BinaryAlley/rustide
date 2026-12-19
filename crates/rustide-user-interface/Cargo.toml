@@ -8,6 +8,10 @@ license.workspace = true
 publish.workspace = true
 autotests = false
 
+[features]
+# Lets tests run commands as an agent with permissions of their choice, which nothing in Rustide itself can do (MCPOPTIONS-055).
+fixtures = []
+
 [dependencies]
 anyhow.workspace = true
 async-channel.workspace = true
@@ -28,6 +32,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+rustide-user-interface = { path = ".", features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 

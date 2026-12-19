@@ -8,10 +8,10 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems, Setting,
-    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
-    ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_exit_work, register_tool_window, tool_window,
-    tool_window_toolbar, toolbar_state,
+    CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry,
+    OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry,
+    StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeView, TreeViewEvent,
+    drop_in_background, menu_rows_state, register_exit_work, register_options_page, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -689,6 +689,23 @@ impl SolutionExplorer {
             .with_saving(saving)
             .with_savable_check(Rc::new(move |reader_app| checked.read(reader_app).selection_saving.as_ref().is_some_and(SelectionSaving::is_savable)));
         register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, registered, show)
+    }
+
+    /// Registers the page of the options window with the Solution Explorer's settings (OPTIONS-078), after [`Self::create`] has registered those.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`register_options_page`].
+    pub fn register_options(app: &mut App) -> Result<(), RegistrationError> {
+        let entry = OptionsEntry {
+            id: "projects-and-solutions.general",
+            name: "General",
+            parent: Some("projects-and-solutions"),
+            place: Some(GroupPlace::new(100)),
+            search_words: &["Solution Explorer"],
+        };
+        let searches_external_items = OptionsSetting::check_box(&SEARCHES_EXTERNAL_ITEMS, "Search within external items").harmless_for_agents();
+        register_options_page(app, OptionsPage { entry, contents: vec![OptionsItem::Setting(searches_external_items)] })
     }
 }
 

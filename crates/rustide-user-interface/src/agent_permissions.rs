@@ -1,10 +1,27 @@
-//! The permissions that commands of several features need when an AI agent runs them (ADR 0006, MCPOPTIONS-022). A feature with a danger of its own adds its
-//! permission itself, with [`CommandDispatcher::add_permission`].
+//! The [`AgentPermissions`] type, and the permissions that commands of several features need when an AI agent runs them (ADR 0006, MCPOPTIONS-022).
 
-use gpui::App;
-use rustide_commands::{AgentPermission, CommandError};
+use std::{collections::BTreeSet, path::Path};
 
-use crate::CommandDispatcher;
+use async_channel::Receiver;
+use gpui::{App, Global, Task};
+use rustide_commands::{AgentAccess, AgentPermission, CommandError};
+use rustide_workspace::SettingsFile;
+use serde_json::{Value, json};
+
+use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace, QuestionService, Setting, SettingsRegistry};
+
+/// The main switch: whether AI agents can work in Rustide at all (MCPOPTIONS-011).
+pub(crate) const MCP_ENABLED: Setting<bool> = Setting {
+    name: "mcp.enabled",
+    default: false,
+    description: "Whether AI agents can work in Rustide through MCP. While this is off, every permission for agents is off too.",
+};
+
+/// What the name of each permission's setting begins with. Only settings with such a name are closed to agents (MCPOPTIONS-051).
+const SETTING_PREFIX: &str = "mcp.allow-";
+
+/// The groups of the page Dangerous Actions that Rustide has itself, in their order (MCPOPTIONS-022). Others follow, sorted by name.
+const GROUPS: [&str; 4] = ["Your Files", "Git", "Programs", "Rustide"];
 
 /// Throwing away work that is not saved or not committed.
 pub const DISCARD_UNSAVED_WORK: AgentPermission = AgentPermission {
@@ -16,6 +33,18 @@ pub const DISCARD_UNSAVED_WORK: AgentPermission = AgentPermission {
 pub const DELETE_FILES: AgentPermission = AgentPermission {
     name: "Delete Files",
     description: "Agents may delete files and folders, replace a file with another one, and remove projects and build configurations. Rustide cannot bring them back.",
+};
+
+/// Renaming and moving files.
+pub const RENAME_AND_MOVE_FILES: AgentPermission = AgentPermission {
+    name: "Rename and Move Files",
+    description: "Agents may rename and move files, folders and projects, and take files out of a project. Nothing is deleted, but Rustide cannot undo it, and code that uses the old names may stop working.",
+};
+
+/// Changing files that are not open.
+pub const CHANGE_CLOSED_FILES: AgentPermission = AgentPermission {
+    name: "Change Closed Files",
+    description: "Agents may replace text in files that are not open, many at once, without showing them to you. Rustide can take this back only until it is closed.",
 };
 
 /// Sending something to a server.
@@ -48,13 +77,173 @@ pub const READ_THE_CLIPBOARD: AgentPermission = AgentPermission {
     description: "Agents may read and paste what you copied, also in other programs. That can be private, such as a password.",
 };
 
-/// Adds the permissions of this file to the one list, in the order of the options page (MCPOPTIONS-022).
+/// The permissions that Rustide has itself, with their places on the page.
+const ENTRIES: [AgentPermissionEntry; 9] = [
+    entry(DISCARD_UNSAVED_WORK, "Your Files", 100, "mcp.allow-discard-unsaved-work", "throw away work you have not saved or committed"),
+    entry(DELETE_FILES, "Your Files", 200, "mcp.allow-delete-files", "delete and replace files and projects"),
+    entry(RENAME_AND_MOVE_FILES, "Your Files", 300, "mcp.allow-rename-and-move-files", "rename and move files and projects"),
+    entry(CHANGE_CLOSED_FILES, "Your Files", 400, "mcp.allow-change-closed-files", "replace text in many files that are not open"),
+    entry(PUSH, "Git", 200, "mcp.allow-push", "send your work to a server, where others see it, and delete what is there"),
+    entry(OPEN_SOLUTIONS, "Programs", 100, "mcp.allow-open-solutions", "open and close solutions, which can run programs on this computer"),
+    entry(RUN_PROGRAMS, "Programs", 200, "mcp.allow-run-programs", "run any program on this computer, with everything you are allowed to do"),
+    entry(EXIT_RUSTIDE, "Rustide", 100, "mcp.allow-exit-rustide", "close Rustide while you are working"),
+    entry(READ_THE_CLIPBOARD, "Rustide", 200, "mcp.allow-read-the-clipboard", "read what you copied, also in other programs, such as a password"),
+];
+
+/// The permissions for AI agents: the one list of them, and which of them are on (ADR 0006).
+///
+/// This is the extension point for permissions. Its contract:
+///
+/// - A feature with a danger that no registered permission covers registers one of its own, once, at start-up ([`AgentPermissions::register`]), and its
+///   commands name it in their [`AgentAccess`]. It gets a check box on the page Dangerous Actions of the options window, off at first and in the
+///   not-implemented red until a command that works needs it, and a line with its risk in the question of Enable All.
+/// - Only the user switches a permission on or off, in the options window or in the settings file. No function offers it to a feature (MCPOPTIONS-050).
+/// - [`CommandDispatcher::run`] checks the permissions of every command that an agent is behind. A feature checks nothing itself.
+///
+/// Until the settings file was read, and while MCP is off, every permission is off.
+#[derive(Debug, Default)]
+pub struct AgentPermissions {
+    /// What is registered, in the order of the page.
+    entries: Vec<AgentPermissionEntry>,
+    /// The names of the permissions that a test has on instead of the user's.
+    #[cfg(any(test, feature = "fixtures"))]
+    given: Option<BTreeSet<&'static str>>,
+}
+
+impl Global for AgentPermissions {}
+
+impl AgentPermissions {
+    /// Registers the permission of `entry` and its setting.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicatePermission`] when a permission with the same name or the same setting is registered already, and
+    /// [`CommandError::UnprotectedPermission`] when its setting has a name that does not keep agents from it.
+    pub fn register(app: &mut App, entry: AgentPermissionEntry) -> Result<(), CommandError> {
+        if !entry.setting.starts_with(SETTING_PREFIX) {
+            return Err(CommandError::UnprotectedPermission { name: entry.permission.name, setting: entry.setting });
+        }
+        let setting = Setting { name: entry.setting, default: false, description: entry.permission.description };
+        let name = entry.permission.name;
+        SettingsRegistry::register_for_agents(app, &setting).map_err(|_| CommandError::DuplicatePermission { name })?;
+        CommandDispatcher::add_permission(app, entry.permission)?;
+        let entries = &mut app.default_global::<Self>().entries;
+        entries.push(entry);
+        let place_of = |group: &str| GROUPS.iter().position(|known| *known == group).unwrap_or(GROUPS.len());
+        entries.sort_by_key(|registered| (place_of(registered.group), registered.group, registered.place, registered.permission.name));
+        Ok(())
+    }
+
+    /// Returns whether MCP is on: the user has switched it on, and no other Rustide has switched it off since.
+    pub fn is_mcp_on(app: &App) -> bool {
+        SettingsRegistry::get(app, &MCP_ENABLED)
+    }
+
+    /// Returns whether the settings file in `folder` says that MCP is on, for a program that has no settings of its own yet. This reads the file on the calling
+    /// thread.
+    pub fn is_mcp_on_in_folder(folder: &Path) -> bool {
+        SettingsFile::new(folder).peek().is_some_and(|values| values.get(MCP_ENABLED.name) == Some(&Value::Bool(true)))
+    }
+
+    /// Returns whether agents may do what `permission` covers.
+    pub fn is_on(app: &App, permission: &AgentPermission) -> bool {
+        Self::names_on(app).contains(permission.name)
+    }
+
+    /// Returns the names of all permissions that are on.
+    pub fn names_on(app: &App) -> BTreeSet<&'static str> {
+        #[cfg(any(test, feature = "fixtures"))]
+        if let Some(given) = app.try_global::<Self>().and_then(|permissions| permissions.given.clone()) {
+            return given;
+        }
+        Self::entries(app).iter().filter(|entry| Self::is_entry_on(app, entry)).map(|entry| entry.permission.name).collect()
+    }
+
+    /// Looks into the settings file, in the background, whether MCP or a permission was switched off there, and follows it. Whoever answers an agent waits for
+    /// the returned task before it runs a command. There is nothing to wait for while everything is off (MCPOPTIONS-044).
+    pub fn follow_settings_file(app: &mut App) -> Task<()> {
+        if SettingsRegistry::is_loading(app) || Self::is_mcp_on(app) { SettingsRegistry::follow_file_for_agents(app) } else { Task::ready(()) }
+    }
+
+    /// Returns a channel that receives something whenever a setting has changed, for a task that waits until [`Self::is_mcp_on`] returns something else.
+    /// Several changes in a row can arrive as one.
+    pub fn changes(app: &mut App) -> Receiver<()> {
+        // One waiting message is enough, because whoever receives it looks at what is in force then.
+        let (sender, receiver) = async_channel::bounded(1);
+        app.observe_global::<SettingsRegistry>(move |_| {
+            if sender.try_send(()).is_err() {
+                tracing::trace!("somebody is going to look at the switch for agents already");
+            }
+        })
+        .detach();
+        receiver
+    }
+
+    /// Returns every registered permission, in the order of the page.
+    pub(crate) fn entries(app: &App) -> &[AgentPermissionEntry] {
+        app.try_global::<Self>().map_or(&[], |permissions| &permissions.entries)
+    }
+
+    /// Returns the names of the permissions that something in Rustide needs: a command that works, or an answer to a question (MCPOPTIONS-025).
+    pub(crate) fn needed_names(app: &App) -> BTreeSet<&'static str> {
+        let by_commands = CommandDispatcher::commands(app).into_iter().filter(|command| CommandDispatcher::is_implemented(app, command.id));
+        let of_command = |access: AgentAccess| match access {
+            AgentAccess::NeedsPermissions(needs) => needs,
+            AgentAccess::Harmless | AgentAccess::DependsOnState { .. } | AgentAccess::UserOnly { .. } => &[],
+        };
+        let by_questions = QuestionService::kinds(app).into_iter().flat_map(|kind| kind.answers).flat_map(|answer| answer.permissions);
+        by_commands
+            .flat_map(|command| of_command(command.agent_access))
+            .map(|need| need.permission().name)
+            .chain(by_questions.map(|permission| permission.name))
+            .collect()
+    }
+
+    /// Returns the value of the state `mcp.permissions` (MCPOPTIONS-056).
+    pub(crate) fn state(app: &App) -> Value {
+        let (on, needed) = (Self::names_on(app), Self::needed_names(app));
+        let describe = |entry: &AgentPermissionEntry| {
+            json!({
+                "name": entry.permission.name,
+                "group": entry.group,
+                "description": entry.permission.description,
+                "isOn": on.contains(entry.permission.name),
+                "isImplemented": needed.contains(entry.permission.name),
+            })
+        };
+        Value::Array(Self::entries(app).iter().map(describe).collect())
+    }
+
+    /// Has exactly the permissions called `names` on from now on, or with `None` again those that the user has switched on. Returns what it was before.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(crate) fn give(app: &mut App, names: Option<BTreeSet<&'static str>>) -> Option<BTreeSet<&'static str>> {
+        let permissions = app.default_global::<Self>();
+        let before = permissions.given.take();
+        permissions.given = names;
+        before
+    }
+
+    /// Returns whether the permission of `entry` is in force.
+    fn is_entry_on(app: &App, entry: &AgentPermissionEntry) -> bool {
+        SettingsRegistry::value_in_force(app, entry.setting) == Some(Value::Bool(true))
+    }
+}
+
+/// Registers the main switch and the permissions of this file.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicatePermission`] when one of them is in the list already.
-pub(crate) fn add_agent_permissions(app: &mut App) -> Result<(), CommandError> {
-    [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, EXIT_RUSTIDE, READ_THE_CLIPBOARD]
-        .into_iter()
-        .try_for_each(|permission| CommandDispatcher::add_permission(app, permission))
+/// Returns the error of [`AgentPermissions::register`].
+pub(crate) fn register_agent_permissions(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register_for_agents(app, &MCP_ENABLED).map_err(|name| CommandError::DuplicatePermission { name })?;
+    ENTRIES.into_iter().try_for_each(|entry| AgentPermissions::register(app, entry))
 }
+
+/// Returns the entry of `permission` at `place` in `group`, whose setting is `setting` and whose risk is `risk`.
+const fn entry(permission: AgentPermission, group: &'static str, place: u32, setting: &'static str, risk: &'static str) -> AgentPermissionEntry {
+    AgentPermissionEntry { permission, group, place: GroupPlace::new(place), setting, risk }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/agent_permissions.rs"]
+mod tests;

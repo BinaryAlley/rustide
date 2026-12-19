@@ -1,11 +1,12 @@
 //! Answering automation requests from the registered commands and states.
 
+use std::collections::BTreeSet;
+
 use gpui::App;
 use rustide_commands::{
-    AgentAccess, AgentConnectionId, AgentPermission, Command, CommandArguments, CommandAvailability, CommandOrigin, CommandOutcome, ParameterKind,
-    PermissionNeed,
+    AgentAccess, AgentConnectionId, Command, CommandArguments, CommandAvailability, CommandOrigin, CommandOutcome, ParameterKind, PermissionNeed,
 };
-use rustide_user_interface::{ANSWER_QUESTION, CommandDispatcher, StatePart, StateRegistry, StatusMessage, agent_refusal};
+use rustide_user_interface::{ANSWER_QUESTION, AgentPermissions, CommandDispatcher, StatePart, StateRegistry, StatusMessage};
 
 use crate::{
     AgentAccessDescription, ArgumentValues, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType,
@@ -13,41 +14,32 @@ use crate::{
 };
 
 /// Answers `request` from the commands and states registered in `app`. Running a command here is the same as a user
-/// choosing it (AGENTS.md rule 63), except that a command which needs a permission, or is for the user only, does not run.
+/// choosing it (AGENTS.md rule 63), except that a command which needs a permission that the user has not switched on, or is for the user only, does not run.
 /// Rustide does not know through which connection the request came, so a question that it leads to stays open until it is answered.
-///
-/// Every permission is off until there are settings that hold the user's choices (ADR 0006, point 9).
 pub fn answer_request(request: AutomationRequest, app: &mut App) -> AutomationResponse {
-    answer_request_with(request, &|_| false, app)
+    answer(CommandOrigin::Agent(None), request, app)
 }
 
 /// Answers `request`, which came through `connection`, as [`answer_request`] does.
 pub(crate) fn answer_request_of(connection: AgentConnectionId, request: AutomationRequest, app: &mut App) -> AutomationResponse {
-    answer(CommandOrigin::Agent(Some(connection)), request, &|_| false, app)
+    answer(CommandOrigin::Agent(Some(connection)), request, app)
 }
 
-/// Answers `request` as [`answer_request`] does, with the permissions on that `is_on` says are.
-pub(crate) fn answer_request_with(request: AutomationRequest, is_on: &dyn Fn(&AgentPermission) -> bool, app: &mut App) -> AutomationResponse {
-    answer(CommandOrigin::Agent(None), request, is_on, app)
-}
-
-/// Answers the `request` of `agent`, with the permissions on that `is_on` says are.
+/// Answers the `request` of `agent`.
 ///
-/// This is the one place that checks what agents may do, whether they reach Rustide attached, headless or directly (ADR 0006, point 5). The check comes before
-/// any other, so a refusal is the same whatever the arguments and the state are, and nothing has happened.
-fn answer(agent: CommandOrigin, request: AutomationRequest, is_on: &dyn Fn(&AgentPermission) -> bool, app: &mut App) -> AutomationResponse {
+/// Whether agents reach Rustide attached, headless or directly, they all come through here (ADR 0006, point 5). [`CommandDispatcher::run`] checks what they may
+/// do, also for the commands that a command runs.
+fn answer(agent: CommandOrigin, request: AutomationRequest, app: &mut App) -> AutomationResponse {
     match request {
         AutomationRequest::ListCommands => {
-            AutomationResponse::Commands { commands: CommandDispatcher::commands(app).iter().map(|command| describe_command(command, is_on)).collect() }
+            let names_on = AgentPermissions::names_on(app);
+            AutomationResponse::Commands { commands: CommandDispatcher::commands(app).iter().map(|command| describe_command(command, &names_on)).collect() }
         }
         AutomationRequest::RunCommand { command, arguments } => {
             let Some(registered) = CommandDispatcher::commands(app).into_iter().find(|registered| registered.id.as_str() == command) else {
                 return AutomationResponse::CommandRun { outcome: RunOutcome::UnknownCommand };
             };
             let arguments: CommandArguments = arguments.into_iter().collect();
-            if let Err(message) = check_access(CommandDispatcher::agent_needs(app, &registered, &arguments), is_on) {
-                return AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } };
-            }
             let outcome = CommandDispatcher::run_for(app, agent, |agent_app| CommandDispatcher::run(registered.id, &arguments, agent_app));
             AutomationResponse::CommandRun { outcome: run_outcome(outcome, app) }
         }
@@ -76,43 +68,25 @@ fn read_state(state: String, start: Option<usize>, count: Option<usize>, app: &A
     }
 }
 
-/// Checks that an agent may run a command that needs `needs` now, with the permissions on that `is_on` says are.
-///
-/// # Errors
-///
-/// Returns why it may not. The message names only the permissions that are missing (MCPOPTIONS-043).
-fn check_access(needs: Result<Vec<&'static AgentPermission>, &'static str>, is_on: &dyn Fn(&AgentPermission) -> bool) -> Result<(), String> {
-    let needs = needs.map_err(agent_refusal)?;
-    let missing: Vec<&str> = needs.into_iter().filter(|permission| !is_on(permission)).map(|permission| permission.name).collect();
-    match missing.as_slice() {
-        [] => Ok(()),
-        [name] => Err(format!("This did not run. It needs the permission {name}, which is off for AI agents. Only the user can turn it on.")),
-        [names @ .., last] => {
-            let names = names.join(", ");
-            Err(format!("This did not run. It needs the permissions {names} and {last}, which are off for AI agents. Only the user can turn them on."))
-        }
-    }
-}
-
-/// Returns how automation shows the access `access` of a command, with the permissions on that `is_on` says are.
-fn describe_access(access: AgentAccess, is_on: &dyn Fn(&AgentPermission) -> bool) -> AgentAccessDescription {
+/// Returns how automation shows the access `access` of a command, with the permissions on that are called `names_on`.
+fn describe_access(access: AgentAccess, names_on: &BTreeSet<&'static str>) -> AgentAccessDescription {
     match access {
         AgentAccess::Harmless => AgentAccessDescription::Harmless,
         AgentAccess::DependsOnState { explanation } => AgentAccessDescription::DependsOnState { explanation: explanation.to_owned() },
         AgentAccess::UserOnly { reason } => AgentAccessDescription::UserOnly { reason: reason.to_owned() },
         AgentAccess::NeedsPermissions(needs) => {
-            AgentAccessDescription::NeedsPermissions { permissions: needs.iter().map(|need| describe_need(need, is_on)).collect() }
+            AgentAccessDescription::NeedsPermissions { permissions: needs.iter().map(|need| describe_need(need, names_on)).collect() }
         }
     }
 }
 
 /// Returns how automation shows `need`.
-fn describe_need(need: &PermissionNeed, is_on: &dyn Fn(&AgentPermission) -> bool) -> PermissionDescription {
+fn describe_need(need: &PermissionNeed, names_on: &BTreeSet<&'static str>) -> PermissionDescription {
     let permission = need.permission();
     PermissionDescription {
         name: permission.name.to_owned(),
         description: permission.description.to_owned(),
-        is_on: is_on(permission),
+        is_on: names_on.contains(permission.name),
         for_argument: match need {
             PermissionNeed::Always(_) => None,
             PermissionNeed::ForArgument { parameter, values, .. } => {
@@ -122,8 +96,8 @@ fn describe_need(need: &PermissionNeed, is_on: &dyn Fn(&AgentPermission) -> bool
     }
 }
 
-/// Returns how automation shows `command`, with the permissions on that `is_on` says are.
-fn describe_command(command: &Command, is_on: &dyn Fn(&AgentPermission) -> bool) -> CommandDescription {
+/// Returns how automation shows `command`, with the permissions on that are called `names_on`.
+fn describe_command(command: &Command, names_on: &BTreeSet<&'static str>) -> CommandDescription {
     CommandDescription {
         id: command.id.as_str().to_owned(),
         label: command.full_label().to_owned(),
@@ -142,7 +116,7 @@ fn describe_command(command: &Command, is_on: &dyn Fn(&AgentPermission) -> bool)
                 is_required: parameter.is_required,
             })
             .collect(),
-        agent_access: describe_access(command.agent_access, is_on),
+        agent_access: describe_access(command.agent_access, names_on),
     }
 }
 

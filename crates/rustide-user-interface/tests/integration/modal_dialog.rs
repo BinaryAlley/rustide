@@ -502,3 +502,53 @@ fn open_when_the_windows_close_before_the_dialog_opens_should_give_up_once() {
     shell.close(dialog);
     assert_eq!(shell.dialogs.given_up(), ["First"], "closing it afterwards does nothing more");
 }
+
+/// Covers OPTIONS-012: the size can be changed only when the feature said so, and never starts larger than the screen.
+#[test]
+fn open_resizable_when_called_should_open_a_window_that_the_user_can_resize() {
+    // Arrange
+    let shell = DialogShell::new().expect("the shell can be set up");
+    shell.open(["Fixed"]);
+    let huge = size(px(100_000.0), px(100_000.0));
+
+    // Act
+    let dialog = shell.context().update(|app| {
+        let smallest = size(px(200.0), px(100.0));
+        ModalDialog::open_resizable(app, "Resizable".into(), Rc::new(|_: &mut App| {}), smallest, move |_, _| huge, |_, _| Empty)
+    });
+    shell.context().run_until_parked();
+
+    // Assert
+    assert!(dialog.is_some());
+    let resizable: Vec<bool> = shell.windows().iter_mut().map(|window| window.update(|drawn, _| drawn.is_resizable())).collect();
+    assert_eq!(resizable, [false, true]);
+    let screen = shell.context().read(|app| app.primary_display().map(|display| display.bounds())).expect("there is a screen");
+    let opened = bounds_of(&mut shell.windows().remove(1)).size;
+    assert!(opened.width <= screen.size.width && opened.height <= screen.size.height, "{opened:?} on {screen:?}");
+}
+
+/// Covers OPTIONS-004: the window is the active one again, and a dialog that is closed leaves the others as they are.
+#[test]
+fn bring_to_front_when_another_window_is_active_should_activate_the_dialog() {
+    // Arrange
+    let mut shell = DialogShell::new().expect("the shell can be set up");
+    let [first] = shell.open(["First"]);
+    let first = first.expect("the dialog opens");
+    let first_handle = handle_of(&mut shell.windows().remove(0));
+    let main = handle_of(&mut shell.main);
+    let active_after = |activated: &mut DialogShell| {
+        activated.main.update(|window, _| window.activate_window());
+        activated.context().run_until_parked();
+        activated.context().update(|app| first.bring_to_front(app));
+        activated.context().run_until_parked();
+        activated.context().read(App::active_window)
+    };
+
+    // Act
+    let while_open = active_after(&mut shell);
+    shell.close(Some(first));
+    let after_closing = active_after(&mut shell);
+
+    // Assert
+    assert_eq!((while_open, after_closing), (Some(first_handle), Some(main)));
+}

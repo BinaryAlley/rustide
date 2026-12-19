@@ -1,0 +1,352 @@
+//! The [`OptionsDialog`] type: the window in which the user sees and changes the options (specs/options/options-window.md).
+
+use std::{collections::BTreeSet, rc::Rc};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Render, Size, Styled as _, Subscription, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
+};
+use rustide_commands::{CommandArguments, CommandId};
+use rustide_theme::{LogicalPixels, Theme};
+
+use crate::{
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, RowExpansion, SettingsRegistry, TreeRow, TreeView,
+    TreeViewEvent, dialog_frame, icon, move_focus,
+    options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS, COLLAPSE_SECTION, EXPAND_SECTION, SEARCH_OPTIONS, SELECT_PAGE, SET_VALUE},
+    options_contents::{ShownControl, ShownItem},
+    options_page_view::OptionsPageView,
+    options_registry::OptionsRegistry,
+    options_tree::{OptionsNode, OptionsTree},
+    options_window::OptionsWindow,
+    to_color,
+};
+
+/// The title of the window.
+const TITLE: &str = "Options";
+
+/// What the search box says while it is empty (OPTIONS-060).
+const SEARCH_PLACEHOLDER: &str = "Search Options (Ctrl+E)";
+
+/// The content of the options window. It draws what [`OptionsWindow`] holds and changes it with the commands that work without a window too, so what is on the
+/// screen and what automation reads never disagree.
+#[derive(Debug)]
+pub(crate) struct OptionsDialog {
+    /// The tree.
+    tree_view: Entity<TreeView>,
+    /// The entries in the rows of the tree, from top to bottom.
+    row_ids: Vec<&'static str>,
+    /// The entry that was selected when the rows were last shown.
+    selected: Option<&'static str>,
+    /// The page.
+    page: OptionsPageView,
+    /// The focus of the tree.
+    tree_focus: FocusHandle,
+    /// The focus of OK.
+    accept_focus: FocusHandle,
+    /// The focus of Cancel.
+    cancel_focus: FocusHandle,
+    /// The subscriptions that keep the window up to date.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl OptionsDialog {
+    /// Opens the window as large as `last_size`, or as large as it is at first (OPTIONS-012, OPTIONS-014).
+    pub(crate) fn open(last_size: Option<Size<Pixels>>, app: &mut App) -> Option<ModalDialog> {
+        let metrics = ActiveTheme::of(app).metrics;
+        let of = |width: LogicalPixels, height: LogicalPixels| size(px(width.get()), px(height.get()));
+        let first_size = last_size.unwrap_or_else(|| of(metrics.options_window_width, metrics.options_window_height));
+        let smallest = of(metrics.options_window_minimum_width, metrics.options_window_minimum_height);
+        ModalDialog::open_resizable(app, TITLE.into(), give_up(), smallest, move |_, _| first_size, Self::new)
+    }
+
+    /// Creates the content of `window`, with the focus on the tree (OPTIONS-065).
+    fn new(window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        let tree_focus = context.focus_handle();
+        window.focus(&tree_focus, context);
+        let view_focus = tree_focus.clone();
+        let tree_view = context.new(|_| TreeView::new().with_names_only().with_focus_handle(view_focus));
+        let subscriptions = vec![
+            context.subscribe(&tree_view, |this, _, event, context| this.handle_tree_event(*event, context)),
+            context.observe_global::<OptionsWindow>(Self::sync),
+            context.observe_global::<OptionsRegistry>(Self::sync),
+            context.observe_global::<SettingsRegistry>(|_, context| context.notify()),
+            context.observe_global::<ActiveTheme>(|_, context| context.notify()),
+            context.observe_window_bounds(window, |_, window, context| {
+                let current_size = window.viewport_size();
+                OptionsWindow::remember_size(context, current_size);
+            }),
+        ];
+        let (accept_focus, cancel_focus) = (context.focus_handle(), context.focus_handle());
+        let mut dialog = Self {
+            tree_view,
+            row_ids: Vec::new(),
+            selected: None,
+            page: OptionsPageView::default(),
+            tree_focus,
+            accept_focus,
+            cancel_focus,
+            _subscriptions: subscriptions,
+        };
+        dialog.sync(context);
+        dialog
+    }
+
+    /// Returns the page, for its scroll bar, which the drag of the thumb changes.
+    pub(crate) const fn page(&mut self) -> &mut OptionsPageView {
+        &mut self.page
+    }
+
+    /// Shows the tree and the page as [`OptionsWindow`] has them now, and scrolls to the selected row when another one is selected (OPTIONS-024).
+    fn sync(&mut self, context: &mut Context<'_, Self>) {
+        let tree = OptionsTree::of(context);
+        let rows = OptionsWindow::rows(context, &tree);
+        let selected = OptionsWindow::selected(context, &tree).map(|node| node.id);
+        self.row_ids = rows.iter().map(|node| node.id).collect();
+        let selected_row = self.row_ids.iter().position(|id| Some(*id) == selected);
+        let not_implemented: BTreeSet<usize> = rows.iter().enumerate().filter(|(_, node)| !node.is_implemented).map(|(index, _)| index).collect();
+        let tree_rows = rows.iter().map(|node| tree_row(node, context)).collect();
+        let is_moved = self.selected != selected;
+        self.tree_view.update(context, |view, view_context| {
+            view.set_rows(tree_rows, selected_row, view_context);
+            view.set_not_implemented_rows(not_implemented, view_context);
+            if let Some(row) = selected_row.filter(|_| is_moved) {
+                view.scroll_to_row(row);
+            }
+        });
+        self.selected = selected;
+        let page = OptionsWindow::page(context, &tree).map(|node| node.id);
+        let control_count = ShownItem::controls(&OptionsWindow::shown_items(context)).len();
+        self.page.show(page, control_count, context);
+        context.notify();
+    }
+
+    /// Does what a click in the tree means: it selects the row, or expands or collapses it (OPTIONS-022).
+    fn handle_tree_event(&self, event: TreeViewEvent, context: &mut Context<'_, Self>) {
+        let (index, is_toggled) = match event {
+            TreeViewEvent::Selected(index) => (index, false),
+            TreeViewEvent::Toggled(index) | TreeViewEvent::Activated(index) => (index, true),
+            TreeViewEvent::ContextMenuRequested { .. } => return,
+        };
+        let Some(id) = self.row_ids.get(index).copied() else { return };
+        if !is_toggled {
+            run(SELECT_PAGE, &CommandArguments::default().with("page", id), context);
+        } else if OptionsTree::of(context).find(id).is_some_and(|node| node.has_entries) {
+            let command = if OptionsWindow::is_expanded(context, id) { COLLAPSE_SECTION } else { EXPAND_SECTION };
+            run(command, &CommandArguments::default().with("section", id), context);
+        }
+    }
+
+    /// Does what the key of `event` says (OPTIONS-065, OPTIONS-066).
+    fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        match DialogKey::of(event) {
+            Some(DialogKey::Confirm) => self.press_control(true, window, context),
+            Some(DialogKey::Press) => self.press_control(false, window, context),
+            Some(DialogKey::GiveUp) => run(CANCEL_OPTIONS, &CommandArguments::default(), context),
+            Some(key @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
+                // The search box does nothing yet, so the focus leaves it out.
+                let page_controls = self.page.usable_controls(&OptionsWindow::shown_items(context));
+                let buttons = [self.accept_focus.clone(), self.cancel_focus.clone()];
+                let controls: Vec<FocusHandle> = [self.tree_focus.clone()].into_iter().chain(page_controls).chain(buttons).collect();
+                move_focus(&controls, key == DialogKey::NextControl, window, context);
+                self.page.scroll_to_focus(window);
+            }
+            None if event.keystroke.modifiers.modified() || !self.tree_focus.is_focused(window) || !self.press_tree_key(&event.keystroke.key, context) => {
+                return;
+            }
+            None => {}
+        }
+        context.stop_propagation();
+        context.notify();
+    }
+
+    /// Presses the control that has the focus, with Enter when it `is_enter` and with Space otherwise. Enter presses OK unless another button or a link has the
+    /// focus, and Space switches a check box.
+    fn press_control(&self, is_enter: bool, window: &Window, context: &mut Context<'_, Self>) {
+        let no_arguments = CommandArguments::default();
+        if self.cancel_focus.is_focused(window) {
+            run(CANCEL_OPTIONS, &no_arguments, context);
+            return;
+        }
+        let items = OptionsWindow::shown_items(context);
+        match self.page.focused_control(&items, window) {
+            Some(ShownControl::Button(button)) => {
+                if button.is_enabled && button.is_implemented {
+                    run(button.command, &no_arguments, context);
+                }
+            }
+            Some(ShownControl::CheckBox(check_box)) if !is_enter => {
+                if let (Some(setting), Some(is_on)) = (check_box.declared.setting(), check_box.value) {
+                    switch(setting, !is_on, context);
+                }
+            }
+            Some(ShownControl::CheckBox(_)) | None => {
+                if is_enter || self.accept_focus.is_focused(window) {
+                    run(ACCEPT_OPTIONS, &no_arguments, context);
+                }
+            }
+        }
+    }
+
+    /// Does what the key called `key` says to the tree (OPTIONS-066). Returns `false` when it says nothing.
+    fn press_tree_key(&self, key: &str, context: &mut Context<'_, Self>) -> bool {
+        let tree = OptionsTree::of(context);
+        let Some(selected) = OptionsWindow::selected(context, &tree) else { return false };
+        let ancestors = tree.ancestors(selected.id);
+        // The selected row can be hidden in a collapsed section. Then the keys go on from what it is in.
+        let shown = [selected.id].into_iter().chain(ancestors.iter().copied()).find_map(|id| self.row_ids.iter().position(|row| *row == id));
+        let Some(row) = shown else { return false };
+        let is_expanded = OptionsWindow::is_expanded(context, selected.id);
+        let target = match key {
+            "up" => row.checked_sub(1).and_then(|previous| self.row_ids.get(previous)),
+            "down" => self.row_ids.get(row + 1),
+            "home" => self.row_ids.first(),
+            "end" => self.row_ids.last(),
+            "left" if !(selected.has_entries && is_expanded) => ancestors.first(),
+            "left" | "right" => {
+                if selected.has_entries && is_expanded == (key == "left") {
+                    let command = if is_expanded { COLLAPSE_SECTION } else { EXPAND_SECTION };
+                    run(command, &CommandArguments::default().with("section", selected.id), context);
+                }
+                None
+            }
+            _ => return false,
+        };
+        if let Some(id) = target {
+            run(SELECT_PAGE, &CommandArguments::default().with("page", *id), context);
+        }
+        true
+    }
+
+    /// Returns the tree with the search box above it.
+    fn render_tree(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+        let metrics = &theme.metrics;
+        div()
+            .w(px(metrics.options_tree_width.get()))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(metrics.options_tree_top.get()))
+            .child(render_search_box(theme, window, context))
+            .child(
+                div()
+                    .track_focus(&self.tree_focus)
+                    .debug_selector(|| "options-tree".to_owned())
+                    .flex_1()
+                    .min_h_0()
+                    .border_1()
+                    .border_color(to_color(theme.colors.options_tree_border))
+                    .child(self.tree_view.clone()),
+            )
+    }
+
+    /// Returns OK and Cancel, in one row at the right.
+    fn render_buttons(&self, theme: &Theme) -> Div {
+        let metrics = &theme.metrics;
+        let button = |label: &'static str, command: CommandId, role: DialogButtonRole, focus_handle: &FocusHandle| {
+            DialogButton::new(label.into(), command, CommandArguments::default(), role, focus_handle.clone()).with_minimum_width(metrics.options_button_width)
+        };
+        div()
+            .flex_none()
+            .flex()
+            .justify_end()
+            .gap(px(metrics.options_button_gap.get()))
+            .pt(px(metrics.options_buttons_top.get()))
+            .child(button("OK", ACCEPT_OPTIONS, DialogButtonRole::Default, &self.accept_focus))
+            .child(button("Cancel", CANCEL_OPTIONS, DialogButtonRole::Plain, &self.cancel_focus))
+    }
+}
+
+impl Render for OptionsDialog {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = ActiveTheme::of(context);
+        let metrics = &theme.metrics;
+        let edge = px(metrics.options_window_edge.get());
+        let tree = OptionsTree::of(context);
+        let page = OptionsWindow::page(context, &tree);
+        let items = OptionsWindow::shown_items(context);
+        let contents = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_row()
+            .gap(px(metrics.options_page_start.get()))
+            .child(self.render_tree(&theme, window, context))
+            .child(self.page.render(page, &items, &theme, window, context));
+        let body = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .px(edge)
+            .pt(px(metrics.options_search_top.get()))
+            .pb(edge)
+            .child(contents)
+            .child(self.render_buttons(&theme))
+            .child(render_grip(&theme));
+        dialog_frame(TITLE.into(), &give_up(), body, window, context).on_key_down(context.listener(Self::press_key))
+    }
+}
+
+/// Runs `command` with `arguments`, as a click or a key does.
+pub(crate) fn run(command: CommandId, arguments: &CommandArguments, app: &mut App) {
+    let outcome = CommandDispatcher::run(command, arguments, app);
+    tracing::debug!(%command, ?outcome, "command run from the options window");
+}
+
+/// Switches the check box of `setting` on, or off unless `is_on`.
+pub(crate) fn switch(setting: &'static str, is_on: bool, app: &mut App) {
+    run(SET_VALUE, &CommandArguments::default().with("setting", setting).with("value", is_on.to_string()), app);
+}
+
+/// Returns what closes the window without keeping anything.
+fn give_up() -> DialogGiveUp {
+    Rc::new(|app| run(CANCEL_OPTIONS, &CommandArguments::default(), app))
+}
+
+/// Returns the row of the entry `node`.
+fn tree_row(node: &OptionsNode, app: &App) -> TreeRow {
+    let expansion = match (node.has_entries, OptionsWindow::is_expanded(app, node.id)) {
+        (false, _) => RowExpansion::None,
+        (true, false) => RowExpansion::Collapsed,
+        (true, true) => RowExpansion::Expanded,
+    };
+    TreeRow { depth: node.depth, text: node.name.into(), icon: "", expansion, is_bold: false, highlights: Vec::new() }
+}
+
+/// Returns the search box, which shows only its placeholder while searching is not implemented (OPTIONS-060, NOTDONE-004).
+fn render_search_box(theme: &Theme, window: &Window, app: &App) -> Div {
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let is_implemented = CommandDispatcher::is_implemented(app, SEARCH_OPTIONS);
+    let text_color = if is_implemented { colors.text_secondary } else { colors.not_implemented_text };
+    let wash = to_color(colors.not_implemented_icon_wash);
+    let magnifier = div().relative().flex_none().child(icon("search", window)).when(!is_implemented, |glyph| glyph.child(div().absolute().inset_0().bg(wash)));
+    div()
+        .debug_selector(|| "options-search-box".to_owned())
+        .h(px(metrics.search_box_height.get()))
+        .flex_none()
+        .flex()
+        .items_center()
+        .bg(to_color(colors.search_box_fill))
+        .border_1()
+        .border_color(to_color(colors.search_box_border))
+        .pl(px(metrics.search_box_text_inset.get()))
+        .pr(px(metrics.search_box_inset.get()))
+        .text_color(to_color(text_color))
+        .child(div().flex_1().min_w_0().truncate().child(SEARCH_PLACEHOLDER))
+        .child(magnifier)
+}
+
+/// Returns the grip in the lower right corner, which shows that the window can be resized there: a triangle of dots (OPTIONS-012).
+fn render_grip(theme: &Theme) -> AnyElement {
+    let color = to_color(theme.colors.grip_dots);
+    let grip_size = px(theme.metrics.options_grip_size.get());
+    let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+        let pitch = grip_size / 3.0;
+        for row in 0_u8..3 {
+            for column in (2 - row)..3 {
+                let offset = point(pitch * f32::from(column), pitch * f32::from(row));
+                window.paint_quad(fill(Bounds::new(bounds.origin + offset, size(px(1.0), px(1.0))), color));
+            }
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().right_0().bottom_0().size(grip_size).into_any_element()
+}

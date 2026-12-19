@@ -1,11 +1,11 @@
 //! The [`TreeView`] type: a virtualized tree that builds and draws only its visible rows (SETREE-005 to SETREE-014, SETREE-031).
 
-use std::{fmt, ops::Range, rc::Rc};
+use std::{collections::BTreeSet, fmt, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, Styled as _, StyledText, UniformListScrollHandle, Window, div, px,
-    transparent_black, uniform_list,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, Styled as _, StyledText, UniformListScrollHandle, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
 use rustide_theme::Theme;
 
@@ -60,7 +60,7 @@ impl fmt::Debug for RowSource {
 }
 
 /// How the rows that stand out are drawn.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct RowMarks {
     /// The selected row.
     selected: Option<usize>,
@@ -68,6 +68,10 @@ struct RowMarks {
     context_row: Option<usize>,
     /// Whether the selected row is drawn as that of a tree with the focus.
     is_focused: bool,
+    /// The rows that are drawn in the not-implemented red.
+    not_implemented: Rc<BTreeSet<usize>>,
+    /// Whether the rows have names only.
+    has_names_only: bool,
 }
 
 /// A tree whose rows the owner flattens. The owner either hands all of them over or says how to build those at a range of
@@ -81,6 +85,10 @@ pub struct TreeView {
     selected: Option<usize>,
     /// The row a context menu is open on.
     context_row: Option<usize>,
+    /// The rows that are drawn in the not-implemented red.
+    not_implemented: Rc<BTreeSet<usize>>,
+    /// Whether the rows have names only.
+    has_names_only: bool,
     /// The focus that the selected row's look follows; `None` draws it as if the tree always had the focus.
     focus_handle: Option<FocusHandle>,
     /// The list's scroll position.
@@ -104,6 +112,8 @@ impl TreeView {
             rows: RowSource { row_count: 0, build_rows: Rc::new(|_, _| Vec::new()) },
             selected: None,
             context_row: None,
+            not_implemented: Rc::default(),
+            has_names_only: false,
             focus_handle: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
@@ -115,6 +125,14 @@ impl TreeView {
     #[must_use]
     pub fn with_focus_handle(mut self, focus_handle: FocusHandle) -> Self {
         self.focus_handle = Some(focus_handle);
+        self
+    }
+
+    /// Returns the view as the tree of a dialog, whose rows have names and chevrons and no icons, on the dialog's fill (OPTIONS-020). The icons of its rows are
+    /// not used.
+    #[must_use]
+    pub fn with_names_only(mut self) -> Self {
+        self.has_names_only = true;
         self
     }
 
@@ -135,6 +153,14 @@ impl TreeView {
         self.rows = RowSource { row_count, build_rows: Rc::new(build_rows) };
         self.selected = selected.filter(|index| *index < row_count);
         self.context_row = None;
+        self.not_implemented = Rc::default();
+        context.notify();
+    }
+
+    /// Draws the rows at the indices `rows` in the not-implemented red, their chevrons included (OPTIONS-031), and the others as usual. It holds until the next
+    /// rows are shown.
+    pub fn set_not_implemented_rows(&mut self, rows: BTreeSet<usize>, context: &mut Context<'_, Self>) {
+        self.not_implemented = Rc::new(rows);
         context.notify();
     }
 
@@ -169,7 +195,7 @@ impl TreeView {
     }
 
     /// Returns the row `row` at `index`, drawn.
-    fn render_row(entity: &Entity<Self>, index: usize, row: &TreeRow, marks: RowMarks, theme: &Theme, window: &Window) -> AnyElement {
+    fn render_row(entity: &Entity<Self>, index: usize, row: &TreeRow, marks: &RowMarks, theme: &Theme, window: &Window) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         let depth = f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX));
@@ -178,10 +204,15 @@ impl TreeView {
             RowExpansion::Collapsed => Some("chevron-collapsed"),
             RowExpansion::Expanded => Some("chevron-expanded"),
         };
+        let is_implemented = !marks.not_implemented.contains(&index);
+        let (row_height, indent) =
+            if marks.has_names_only { (metrics.options_tree_row_height, metrics.options_tree_indent) } else { (metrics.tree_row_height, metrics.tree_indent) };
         let toggle_entity = entity.clone();
         let mut chevron_slot = div().id("chevron").w(px(CHEVRON_SLOT)).h_full().flex().items_center().justify_center().flex_none();
         if let Some(name) = chevron {
-            chevron_slot = chevron_slot.child(icon(name, window)).on_mouse_down(MouseButton::Left, move |_, _, app| {
+            let wash = to_color(colors.not_implemented_icon_wash);
+            let glyph = div().relative().child(icon(name, window)).when(!is_implemented, |washed| washed.child(div().absolute().inset_0().bg(wash)));
+            chevron_slot = chevron_slot.child(glyph).on_mouse_down(MouseButton::Left, move |_, _, app| {
                 app.stop_propagation();
                 toggle_entity.update(app, |_, context| context.emit(TreeViewEvent::Toggled(index)));
             });
@@ -191,7 +222,7 @@ impl TreeView {
         let mut element = div()
             .id(ElementId::Integer(u64::try_from(index).unwrap_or(u64::MAX)))
             .debug_selector(move || format!("tree-row-{index}"))
-            .h(px(metrics.tree_row_height.get()))
+            .h(px(row_height.get()))
             .w_full()
             .flex()
             .flex_row()
@@ -199,12 +230,13 @@ impl TreeView {
             .overflow_hidden()
             .border_1()
             .border_color(transparent_black())
-            .pl(px(ROW_LEFT + depth * metrics.tree_indent.get() - 1.0))
+            .pl(px(ROW_LEFT + depth * indent.get() - 1.0))
             .child(chevron_slot)
-            .child(div().w(px(STATUS_SLOT)).flex_none())
-            .child(icon(row.icon, window))
-            .child(div().w(px(ICON_TEXT_GAP)).flex_none())
-            .child(render_text(row, theme))
+            .when(marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
+            .when(!marks.has_names_only, |with_icon| {
+                with_icon.child(div().w(px(STATUS_SLOT)).flex_none()).child(icon(row.icon, window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
+            })
+            .child(render_text(row, theme).when(!is_implemented, |text| text.text_color(to_color(colors.not_implemented_text))))
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, app| {
                 let tree_event = if event.click_count >= 2 { TreeViewEvent::Activated(index) } else { TreeViewEvent::Selected(index) };
                 click_entity.update(app, |_, context| context.emit(tree_event));
@@ -227,24 +259,33 @@ impl Render for TreeView {
         let entity = context.entity();
         let build_rows = Rc::clone(&self.rows.build_rows);
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
-        let marks = RowMarks { selected: self.selected, context_row: self.context_row, is_focused };
+        let marks = RowMarks {
+            selected: self.selected,
+            context_row: self.context_row,
+            is_focused,
+            not_implemented: Rc::clone(&self.not_implemented),
+            has_names_only: self.has_names_only,
+        };
+        let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
-        let scroll_bar = ListScrollBar::is_needed(&self.scroll)
-            .then(|| self.scroll_bar.render(&self.scroll, "tree-scroll-bar", |view: &mut Self| &mut view.scroll_bar, &theme, context));
+        let scroll_bar = ListScrollBar::is_needed(&self.scroll.0.borrow().base_handle)
+            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, "tree-scroll-bar", |view: &mut Self| &mut view.scroll_bar, &theme, context));
         let list = uniform_list("tree-rows", self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
-            range.zip(&rows).map(|(index, row)| Self::render_row(&entity, index, row, marks, &list_theme, list_window)).collect()
+            range.zip(&rows).map(|(index, row)| Self::render_row(&entity, index, row, &marks, &list_theme, list_window)).collect()
         })
         .track_scroll(&self.scroll)
         .size_full();
+        let in_step = ListScrollBar::keep_in_step(&self.scroll.0.borrow().base_handle, scroll_bar.is_some(), context);
         let list_area = div().size_full().pr(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 })).child(list);
         div()
             .id("tree-view")
             .relative()
             .size_full()
-            .bg(to_color(theme.colors.tool_window_background))
+            .bg(to_color(background))
             .text_color(to_color(theme.colors.text_primary))
             .child(list_area)
+            .child(in_step)
             .children(scroll_bar)
     }
 }

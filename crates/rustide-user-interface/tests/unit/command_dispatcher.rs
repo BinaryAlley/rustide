@@ -1,11 +1,23 @@
 //! Unit tests for [`CommandDispatcher`].
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    fmt::{self, Write as _},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{App, TestAppContext};
+use parking_lot::Mutex;
 use rustide_commands::{
     AgentAccess, AgentConnectionId, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome,
     CommandParameter, MenuItem, ParameterKind, PermissionNeed,
+};
+use tracing::{
+    Event, Metadata, Subscriber,
+    field::{Field, Visit},
+    span::{Attributes, Id, Record},
+    subscriber::with_default,
 };
 
 use crate::{
@@ -882,5 +894,86 @@ fn run_when_no_agent_is_behind_it_should_run_what_is_for_the_user_only() {
 
         // Assert
         assert_eq!((outcomes, protected.get()), ([CommandOutcome::Completed, CommandOutcome::Completed], 2), "{origin:?}");
+    }
+}
+
+/// A log that keeps the fields of each event as text.
+#[derive(Debug, Clone, Default)]
+struct KeptLog(Arc<Mutex<Vec<String>>>);
+
+impl Subscriber for KeptLog {
+    fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _span: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let mut text = FieldText::default();
+        event.record(&mut text);
+        self.0.lock().push(text.0);
+    }
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
+}
+
+/// The fields of an event, one after the other.
+#[derive(Debug, Default)]
+struct FieldText(String);
+
+impl Visit for FieldText {
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        write!(self.0, "{field}={value:?};").expect("text takes everything");
+    }
+}
+
+/// Covers the log note of MCPOPTIONS-053: each refusal is noted once with the command and the reason, and what is allowed is not.
+#[test]
+fn run_when_an_agent_is_refused_should_note_it_in_the_log() {
+    for (origin, count) in [(AGENTS[0], 1), (CommandOrigin::User, 0)] {
+        // Arrange
+        let context = TestAppContext::single();
+        context.update(|app| register_detour(app, AgentAccess::UserOnly { reason: USER_ONLY_REASON }));
+        let log = KeptLog::default();
+        let run = |app: &mut App| CommandDispatcher::run(PROTECTED, &CommandArguments::default(), app);
+
+        // Act
+        with_default(log.clone(), || context.update(|app| CommandDispatcher::run_for(app, origin, run)));
+
+        // Assert
+        let notes: Vec<String> = log.0.lock().iter().filter(|note| note.contains("refused")).cloned().collect();
+        assert_eq!(notes.len(), count, "{origin:?}: {notes:?}");
+        assert!(notes.iter().all(|note| note.contains(&PROTECTED.to_string()) && note.contains(USER_ONLY_REASON)), "{notes:?}");
+    }
+}
+
+/// Covers ADR 0006, point 5: the permissions that somebody names for an agent's run count for it, inside another command too, and for nothing after it.
+#[test]
+fn run_with_permissions_when_it_has_ended_should_leave_nothing_on() {
+    /// The permission that the protected command needs.
+    const MAIL: AgentPermission = AgentPermission { name: "Send Mail", description: "Agents may send mail in your name." };
+    for agent in AGENTS {
+        // Arrange
+        let context = TestAppContext::single();
+        let [protected, _] = context.update(|app| register_detour(app, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&MAIL)])));
+        let run = |app: &mut App| [PROTECTED, DETOUR].map(|id| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+        // Act
+        let allowed = context.update(|app| CommandDispatcher::run_with_permissions(app, agent, [MAIL.name].into(), run));
+        let count = protected.get();
+        let afterwards = context.update(|app| CommandDispatcher::run_for(app, agent, run));
+
+        // Assert
+        assert_eq!((allowed, count), ([CommandOutcome::Completed, CommandOutcome::Completed], 2), "{agent:?}");
+        assert!(afterwards.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{agent:?}: {afterwards:?}");
+        assert_eq!(protected.get(), 2, "{agent:?}");
     }
 }

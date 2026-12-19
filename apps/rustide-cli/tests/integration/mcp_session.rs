@@ -29,7 +29,10 @@ use rustide_workspace::{
 };
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{git_that_reads_nothing, open_solution_as_a_person, row_key, tool_call, tool_result};
+use crate::{
+    mcp_switch::{context_with_mcp_on, write_settings},
+    workbench_over_mcp::{git_that_reads_nothing, open_solution_as_a_person, row_key, tool_call, tool_result},
+};
 
 /// The messages of a short session: initialize, then list the tools.
 const SESSION: &str = concat!(
@@ -47,7 +50,7 @@ fn response_ids(output: &str) -> Vec<u64> {
 #[test]
 fn start_headless_mcp_when_input_ends_should_have_answered_and_quit() {
     // Arrange
-    let context = TestAppContext::single();
+    let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
     let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false };
@@ -75,7 +78,7 @@ fn start_headless_mcp_when_input_ends_should_have_answered_and_quit() {
 #[test]
 fn start_headless_mcp_when_the_session_goes_on_should_still_show_the_repository() {
     // Arrange
-    let context = TestAppContext::single();
+    let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
     let arguments = CliArguments { solution: Some(solution_file.path().to_path_buf()), allowed_folders: Vec::new(), is_attaching: false };
@@ -147,7 +150,7 @@ fn wait_until_asked(context: &TestAppContext, was_asked: &async_channel::Receive
 #[test]
 fn start_headless_mcp_when_input_ends_should_keep_the_services_until_every_feature_has_finished() {
     // Arrange
-    let context = TestAppContext::single();
+    let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
     let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
     let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), io::sink()));
@@ -175,7 +178,7 @@ fn start_headless_mcp_when_input_ends_should_keep_the_services_until_every_featu
 #[test]
 fn start_headless_mcp_when_input_ends_with_unsaved_changes_should_not_wait_for_an_answer() {
     // Arrange
-    let context = TestAppContext::single();
+    let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let file = folder.path().join("notes.txt");
     fs::write(&file, "one\n").expect("the file can be written");
@@ -215,6 +218,7 @@ fn start_headless_mcp_when_input_ends_with_unsaved_changes_should_not_wait_for_a
 fn rustide_cli_when_its_input_ends_should_have_answered_and_written_the_settings_before_the_process_ends() {
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    write_settings(folder.path(), &json!({ "mcp.enabled": true })).expect("the settings can be written");
     let mut process = Command::new(env!("CARGO_BIN_EXE_rustide-cli"))
         .arg("mcp")
         .env("XDG_CONFIG_HOME", folder.path())
@@ -364,7 +368,7 @@ fn response_of(output: &str, id: u64) -> Option<Value> {
 #[test]
 fn start_headless_mcp_when_a_solution_is_named_should_have_it_open_without_a_permission() {
     // Arrange
-    let context = TestAppContext::single();
+    let (context, _settings) = context_with_mcp_on().expect("the settings can be read");
     let mut solution_fixture = SolutionFileFixture::default();
     let (solution_file, other_solution) = (solution_fixture.create(), solution_fixture.create());
     let path = solution_file.path().display().to_string();

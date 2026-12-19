@@ -125,7 +125,7 @@ impl ClosedFolderShell {
         self.shell.context.run_until_parked();
     }
 
-    /// Runs the command `id` with `arguments` for `origin`, whatever permissions it needs, as if all were on, and lets everything end that it started.
+    /// Runs the command `id` with `arguments` for `origin` with all permissions on, and lets everything end that it started.
     fn run_for(&self, origin: CommandOrigin, id: &'static str, arguments: &CommandArguments) -> CommandOutcome {
         let outcome = self.start_for(origin, id, arguments);
         self.settle();
@@ -134,7 +134,10 @@ impl ClosedFolderShell {
 
     /// Runs the command `id` as [`ClosedFolderShell::run_for`] does, but leaves what it started, such as writing files, for later.
     fn start_for(&self, origin: CommandOrigin, id: &'static str, arguments: &CommandArguments) -> CommandOutcome {
-        self.shell.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| CommandDispatcher::run(CommandId::new(id), arguments, origin_app)))
+        self.shell.context.update(|app| {
+            let all = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
+            CommandDispatcher::run_with_permissions(app, origin, all, |origin_app| CommandDispatcher::run(CommandId::new(id), arguments, origin_app))
+        })
     }
 
     /// Opens the document `name` as a person does.

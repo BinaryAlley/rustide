@@ -204,7 +204,7 @@ impl UndoListPopup {
         let count = UndoService::step_count(self.direction, context);
         let height = metrics.menu_row_height.get() * f32::from(u16::try_from(count.min(MAXIMUM_VISIBLE_ROWS)).unwrap_or(u16::MAX));
         let scroll_bar = (count > MAXIMUM_VISIBLE_ROWS)
-            .then(|| self.scroll_bar.render(&self.scroll, names.scroll_bar, |list: &mut Self| &mut list.scroll_bar, theme, context));
+            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, names.scroll_bar, |list: &mut Self| &mut list.scroll_bar, theme, context));
         let rows_width = metrics.undo_list_width.get() - 2.0 - if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 };
         let rows = self.render_rows(count, rows_width, height, theme, context);
         let count_line = div()

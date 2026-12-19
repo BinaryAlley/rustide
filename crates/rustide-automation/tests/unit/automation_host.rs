@@ -14,8 +14,24 @@ use serde_json::{Value, json};
 
 use crate::{
     AgentAccessDescription, ArgumentValues, AutomationRequest, AutomationResponse, CommandDescription, ParameterDescription, ParameterType,
-    PermissionDescription, RunOutcome, StateDescription, answer_request, automation_host::answer_request_with,
+    PermissionDescription, RunOutcome, StateDescription, answer_request,
 };
+
+/// Answers `request` as [`answer_request`] does, with the permissions on that `is_on` says are, of those that a command needs.
+fn answer_request_with(request: AutomationRequest, is_on: &dyn Fn(&AgentPermission) -> bool, app: &mut gpui::App) -> AutomationResponse {
+    let arguments = match &request {
+        AutomationRequest::RunCommand { arguments, .. } => arguments.clone().into_iter().collect(),
+        AutomationRequest::ListCommands | AutomationRequest::ListStates | AutomationRequest::ReadState { .. } => CommandArguments::default(),
+    };
+    let needs_of = |command: &Command| match command.agent_access {
+        AgentAccess::NeedsPermissions(needs) => needs.iter().map(PermissionNeed::permission).collect(),
+        AgentAccess::DependsOnState { .. } => CommandDispatcher::agent_needs(app, command, &arguments).unwrap_or_default(),
+        AgentAccess::Harmless | AgentAccess::UserOnly { .. } => Vec::new(),
+    };
+    let needed = CommandDispatcher::commands(app);
+    let names_on = needed.iter().flat_map(needs_of).filter(|permission| is_on(permission)).map(|permission| permission.name).collect();
+    CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| answer_request(request, agent_app))
+}
 
 /// The parameters of the test command: an optional path.
 const PATH_PARAMETERS: &[CommandParameter] = &[CommandParameter { name: "path", description: "A path.", kind: ParameterKind::Path, is_required: false }];
@@ -576,19 +592,28 @@ fn answer_request_with_when_the_needs_depend_on_the_state_should_refuse_what_is_
     // Arrange
     let needs_now: [NeedsCase; 6] = [
         ("nothing", Ok(vec![]), &[], None),
-        ("one", Ok(vec![&COMMIT]), &[], Some("It needs the permission Commit, which is off for AI agents. Only the user can turn it on.")),
+        (
+            "one",
+            Ok(vec![&COMMIT]),
+            &[],
+            Some("It needs the permission Commit, which is off for AI agents. Only the user can turn it on, in Tools > Options > MCP > Dangerous Actions."),
+        ),
         ("one that is on", Ok(vec![&COMMIT]), &["Commit"], None),
         (
             "two",
             Ok(vec![&DISCARD, &PUSH]),
             &[],
-            Some("It needs the permissions Discard Unsaved Work and Push, which are off for AI agents. Only the user can turn them on."),
+            Some(
+                "It needs the permissions Discard Unsaved Work and Push, which are off for AI agents. Only the user can turn them on, in Tools > Options > MCP > Dangerous Actions.",
+            ),
         ),
         (
             "two, one on",
             Ok(vec![&DISCARD, &PUSH]),
             &["Push"],
-            Some("It needs the permission Discard Unsaved Work, which is off for AI agents. Only the user can turn it on."),
+            Some(
+                "It needs the permission Discard Unsaved Work, which is off for AI agents. Only the user can turn it on, in Tools > Options > MCP > Dangerous Actions.",
+            ),
         ),
         ("only the user", Err(ENABLE_ALL_REASON), &["Commit", "Push", "Discard Unsaved Work"], Some(ENABLE_ALL_REASON)),
     ];

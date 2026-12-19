@@ -1,8 +1,8 @@
-//! The [`ListScrollBar`] type: the vertical scroll bar of a list that draws only its visible rows.
+//! The [`ListScrollBar`] type: the vertical scroll bar of a list, or of anything else that scrolls.
 
 use gpui::{
-    AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, Styled as _, UniformListScrollHandle, canvas, div, fill, point, px, size,
+    AnyElement, App, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, ScrollHandle, SharedString, Styled as _, Window, canvas, div, fill, point, px, size,
 };
 use rustide_theme::Theme;
 
@@ -14,7 +14,8 @@ const THUMB_WIDTH: f32 = 9.0;
 /// The shortest the thumb gets.
 const MINIMUM_THUMB: f32 = 20.0;
 
-/// The scroll bar of a list, with the drag of its thumb that is under way. The list's view keeps it and draws it at the list's right edge.
+/// The scroll bar of a list, with the drag of its thumb that is under way. The list's view keeps it and draws it at the list's right edge. A page that scrolls
+/// as a whole has the same one.
 #[derive(Debug, Default)]
 pub(crate) struct ListScrollBar {
     /// While the thumb is dragged: the pointer's y position and the scroll offset when the drag started.
@@ -26,8 +27,24 @@ impl ListScrollBar {
     pub(crate) const WIDTH: f32 = 17.0;
 
     /// Returns whether the rows of the list that `scroll` scrolls did not all fit when it was last laid out.
-    pub(crate) fn is_needed(scroll: &UniformListScrollHandle) -> bool {
-        thumb_of(&scroll.0.borrow().base_handle).is_some()
+    pub(crate) fn is_needed(scroll: &ScrollHandle) -> bool {
+        thumb_of(scroll).is_some()
+    }
+
+    /// Returns an element without a size that draws the view of `context` again when the scroll bar, which is drawn now when `is_drawn`, turns out to be needed
+    /// or not needed any more. It comes after what `scroll` scrolls, because that is known only once it was laid out.
+    pub(crate) fn keep_in_step<V: 'static>(scroll: &ScrollHandle, is_drawn: bool, context: &Context<'_, V>) -> impl IntoElement + use<V> {
+        let (scroll, view) = (scroll.clone(), context.weak_entity());
+        let check = move |_: Bounds<Pixels>, _: &mut Window, app: &mut App| {
+            if Self::is_needed(&scroll) != is_drawn {
+                app.defer(move |later_app| {
+                    if view.update(later_app, |_, view_context| view_context.notify()).is_err() {
+                        tracing::debug!("a view with a scroll bar is gone");
+                    }
+                });
+            }
+        };
+        canvas(check, |_, (), _, _| {}).absolute().size_0()
     }
 
     /// Returns the scroll bar of the list that `scroll` scrolls, for the right edge of the element around it, as tall as that element. `bar_of` returns the
@@ -35,13 +52,13 @@ impl ListScrollBar {
     /// so it does not lag behind the rows. While it is dragged, the pointer is followed anywhere in the window.
     pub(crate) fn render<V: 'static>(
         &self,
-        scroll: &UniformListScrollHandle,
+        scroll: &ScrollHandle,
         selector: impl Into<SharedString>,
         bar_of: fn(&mut V) -> &mut Self,
         theme: &Theme,
         context: &Context<'_, V>,
     ) -> AnyElement {
-        let handle = scroll.0.borrow().base_handle.clone();
+        let handle = scroll.clone();
         let painted_handle = handle.clone();
         let thumb_color = to_color(theme.colors.scroll_bar_thumb);
         let thumb = canvas(
@@ -99,18 +116,17 @@ impl ListScrollBar {
     }
 
     /// Scrolls the list that `scroll` scrolls to where `event` drags the thumb. The drag is over when the button was released outside the window.
-    fn drag(&mut self, scroll: &UniformListScrollHandle, event: &MouseMoveEvent) {
+    fn drag(&mut self, scroll: &ScrollHandle, event: &MouseMoveEvent) {
         let Some((start_y, start_offset)) = self.thumb_drag else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.thumb_drag = None;
             return;
         }
-        let handle = scroll.0.borrow().base_handle.clone();
-        let maximum = f32::from(handle.max_offset().y);
-        let travel = f32::from(handle.bounds().size.height) - thumb_of(&handle).map_or(0.0, |(_, length)| length);
+        let maximum = f32::from(scroll.max_offset().y);
+        let travel = f32::from(scroll.bounds().size.height) - thumb_of(scroll).map_or(0.0, |(_, length)| length);
         if travel > 0.0 {
             let moved = f32::from(event.position.y - start_y) * maximum / travel;
-            handle.set_offset(point(handle.offset().x, px((f32::from(start_offset) - moved).clamp(-maximum, 0.0))));
+            scroll.set_offset(point(scroll.offset().x, px((f32::from(start_offset) - moved).clamp(-maximum, 0.0))));
         }
     }
 }

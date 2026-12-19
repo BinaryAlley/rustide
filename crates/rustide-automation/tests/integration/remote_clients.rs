@@ -9,8 +9,8 @@ use std::{
 
 use gpui::{App, TestAppContext};
 use rustide_automation::{
-    AutomationClient as _, AutomationEndpoint, AutomationError, AutomationRequest, AutomationResponse, TcpAutomationClient, listen_for_automation,
-    start_automation,
+    AutomationClient as _, AutomationEndpoint, AutomationError, AutomationListener, AutomationRequest, AutomationResponse, TcpAutomationClient,
+    listen_for_automation, start_automation,
 };
 use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::json;
@@ -184,4 +184,29 @@ fn send_when_a_long_state_is_too_large_for_one_answer_should_return_the_part_ask
         _ => (None, None),
     });
     assert_eq!(shown, [(Some(200), Some(0)), (Some(500), Some(19_500)), (Some(1_000), Some(10_000))]);
+}
+
+/// Covers MCPOPTIONS-012: closing the port ends the connections that are there and lets nobody in any more, whether an agent was connected or not.
+#[test]
+fn close_when_an_agent_is_connected_should_end_its_connection_and_the_port() {
+    for has_agent in [true, false] {
+        // Arrange
+        let context = TestAppContext::single();
+        let (client, task) = context.update(start_automation);
+        task.detach();
+        let listener = AutomationListener::start(client).expect("a loopback port can be opened");
+        let endpoint = listener.endpoint().clone();
+
+        // Act
+        let answers = on_another_thread(&context, move || {
+            let agent = has_agent.then(|| TcpAutomationClient::connect(&endpoint)).transpose()?;
+            let before = agent.as_ref().map(|connected| connected.send(AutomationRequest::ListStates).is_ok());
+            listener.close();
+            let after = agent.as_ref().map(|connected| connected.send(AutomationRequest::ListStates).is_ok());
+            Ok::<_, AutomationError>((before, after, TcpStream::connect((Ipv4Addr::LOCALHOST, endpoint.port)).is_ok()))
+        });
+
+        // Assert
+        assert_eq!(answers, Some(Ok((has_agent.then_some(true), has_agent.then_some(false), false))), "agent: {has_agent}");
+    }
 }

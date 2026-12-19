@@ -10,6 +10,7 @@ use crate::{
     AgentConnections, CommandDispatcher, ExitProgress, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart,
     asked_question::AskedQuestion,
     exiting::{exit_progress, watch_system_exit},
+    options_window::OptionsWindow,
 };
 
 /// What a feature does with the answer to its question: it gets the answer's identifier.
@@ -161,12 +162,14 @@ impl QuestionService {
     ///
     /// # Errors
     ///
-    /// Returns why the question is not asked, and `answered` is never called: it does not fit its kind, Rustide is exiting, or another question is open.
+    /// Returns why the question is not asked, and `answered` is never called: it does not fit its kind, Rustide is exiting, another question is open, or an
+    /// agent caused it while the options window is open (OPTIONS-005).
     pub fn ask(app: &mut App, question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Result<QuestionId, QuestionError> {
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.
         watch_system_exit(app);
         let is_exiting = exit_progress(app) != ExitProgress::Running;
+        let may_open = OptionsWindow::check_may_open_dialog(question.origin, app);
         let service = app.default_global::<Self>();
         let kind = *service.kinds.iter().find(|kind| kind.id == question.kind).ok_or(QuestionError::UnknownKind { kind: question.kind })?;
         let id = QuestionId::new(service.last_number.saturating_add(1));
@@ -176,6 +179,9 @@ impl QuestionService {
         }
         if !is_abandoned && let Some((open, _)) = &service.open {
             return Err(already_open(open));
+        }
+        if !is_abandoned && may_open.is_err() {
+            return Err(QuestionError::OptionsWindowOpen);
         }
         service.last_number = id.get();
         if is_abandoned {
@@ -203,13 +209,17 @@ impl QuestionService {
         }
     }
 
-    /// Checks that a question could be asked now, for a command that may have to ask and must not begin when it could not.
+    /// Checks that the command that runs now could ask a question, for a command that may have to ask and must not begin when it could not.
     ///
     /// # Errors
     ///
-    /// Returns [`QuestionError::AlreadyOpen`] with the question that is open.
+    /// Returns [`QuestionError::AlreadyOpen`] with the question that is open, and [`QuestionError::OptionsWindowOpen`] for an agent's command while the options
+    /// window is open.
     pub fn check_none_open(app: &App) -> Result<(), QuestionError> {
-        Self::open(app).map_or(Ok(()), |question| Err(already_open(&question)))
+        if let Some(question) = Self::open(app) {
+            return Err(already_open(&question));
+        }
+        OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app).map_err(|_| QuestionError::OptionsWindowOpen)
     }
 
     /// Returns the open question.

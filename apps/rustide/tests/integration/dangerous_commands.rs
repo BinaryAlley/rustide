@@ -246,6 +246,7 @@ const HARMLESS: &[&str] = &[
     "git.stage-all",
     "git.unstage",
     "git.unstage-all",
+    "help.show-agent-risks",
     "output.copy",
     "output.go-to-message",
     "output.next-message",
@@ -305,6 +306,8 @@ const HARMLESS: &[&str] = &[
     "solution-explorer.sync-with-active-document",
     "solution-explorer.task-runner-explorer",
     "solution-explorer.unhide-folders",
+    "tools.create-guid",
+    "tools.error-lookup",
     "view.all-windows",
     "view.bookmark-window",
     "view.call-hierarchy",
@@ -423,10 +426,23 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
     ("git.save-before-commit", Some(&[("save", &[&COMMIT]), ("dont-save", &[&COMMIT]), ("cancel", &[])])),
     ("git.save-before-staging", Some(&[("save", &[]), ("dont-save", &[]), ("cancel", &[])])),
+    ("mcp.enable-all-permissions", None),
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist.
-const USER_ONLY: &[&str] = &[];
+const USER_ONLY: &[&str] = &[
+    "mcp.disable-all-permissions",
+    "mcp.enable-all-permissions",
+    "mcp.show-options",
+    "options.accept",
+    "options.cancel",
+    "options.collapse-section",
+    "options.expand-section",
+    "options.search",
+    "options.select-page",
+    "options.set-value",
+    "tools.options",
+];
 
 /// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. A command leaves
 /// this list at the latest when it is implemented.
@@ -468,6 +484,15 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.save-as-solution-filter", "it can replace another file"),
     ("solution-explorer.set-as-startup-project", "it decides which program runs later"),
     ("solution-explorer.sync-namespaces", "changes many files at once"),
+    ("tools.choose-toolbox-items", "it can load components from other programs' files"),
+    ("tools.code-snippets-manager", "it can add and remove files"),
+    ("tools.connect-to-database", "it contacts a server"),
+    ("tools.connect-to-server", "it contacts a server"),
+    ("tools.customize", "it can change the menus and shortcuts of the user"),
+    ("tools.external-tools", "it decides which programs run later"),
+    ("tools.get-tools-and-features", "it can install programs"),
+    ("tools.import-and-export-settings", "it can replace all settings of the user"),
+    ("tools.manage-preview-features", "it can switch on what is not finished"),
     ("view.open-with", "it can start another program"),
 ];
 

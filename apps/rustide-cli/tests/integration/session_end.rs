@@ -10,7 +10,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{tool_call, tool_result};
+use crate::{
+    mcp_switch::write_settings,
+    workbench_over_mcp::{tool_call, tool_result},
+};
 
 /// How long a small file gets to load, which takes a moment in fact.
 const LOAD_LIMIT: Duration = Duration::from_secs(30);
@@ -26,12 +29,13 @@ struct Session {
 }
 
 impl Session {
-    /// Starts Rustide with its configuration in a folder inside `folder`, which the agent may use.
+    /// Starts Rustide with its configuration in a folder inside `folder`, which the agent may use. MCP is on there.
     ///
     /// # Errors
     ///
     /// Returns why it could not be started or does not answer.
     fn start(folder: &Path) -> io::Result<Self> {
+        write_settings(&folder.join("configuration"), &json!({ "mcp.enabled": true }))?;
         let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
         command.args(["mcp", "--allow"]).arg(folder).env("XDG_CONFIG_HOME", folder.join("configuration"));
         let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;

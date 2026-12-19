@@ -28,6 +28,7 @@ async-channel.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 rustide-automation = { path = ".", features = ["fixtures"] }
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 
 [[test]]

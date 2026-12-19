@@ -89,6 +89,8 @@ pub struct ThemeColors {
     pub status_bar_progress_rest: ThemeColor,
     /// The border at the top, right and bottom of that rest (THEMEDARK-219).
     pub status_bar_progress_border: ThemeColor,
+    /// The word New after a setting that the user has not seen yet (THEMEDARK-244).
+    pub options_new_mark: ThemeColor,
     /// The warning dot on the icon of a status bar item (THEMEDARK-247).
     pub status_bar_warning_dot: ThemeColor,
     /// The surface of the document area when it shows a document.
@@ -256,6 +258,14 @@ pub struct ThemeColors {
     pub dialog_text_box_border: ThemeColor,
     /// The 1 px outline of the control in a dialog that has the focus (THEMEDARK-245).
     pub focus_outline: ThemeColor,
+    /// The 1 px border of the tree in the options window (THEMEDARK-241).
+    pub options_tree_border: ThemeColor,
+    /// The 1 px frame of a group on a page of the options window (THEMEDARK-242).
+    pub options_group_border: ThemeColor,
+    /// A link (THEMEDARK-177).
+    pub link_text: ThemeColor,
+    /// A link that cannot be used now (THEMEDARK-177).
+    pub link_disabled_text: ThemeColor,
     /// The text of a control whose command is not implemented yet: a menu row's label, shortcut and submenu arrow, or
     /// a placeholder (THEMEDARK-108).
     pub not_implemented_text: ThemeColor,

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
 
-use crate::{CommandDispatcher, CommandHandler, QuestionService, StateRegistry};
+use crate::{AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, StateRegistry};
 
 /// Answers the open question, as its buttons do.
 pub const ANSWER_QUESTION: CommandId = CommandId::new("window.answer-question");
@@ -52,8 +52,7 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
         app,
         QUESTION_STATE,
         "The open question, which every other window waits for: its number, kind, title, text and note, its answers with what an AI agent needs for each, who caused it, and its items. Every field is null or empty while no question is open.",
-        // Every permission is off until there are settings that hold the user's choices (ADR 0006, point 9).
-        Rc::new(|reader_app, part| QuestionService::state(reader_app, part, &|_| false)),
+        Rc::new(|reader_app, part| QuestionService::state(reader_app, part, &|permission| AgentPermissions::is_on(reader_app, permission))),
     )
     .map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })
 }

@@ -109,7 +109,7 @@ impl QuestionList {
         if !is_scrolling {
             return list.into_any_element();
         }
-        let scroll_bar = self.scroll_bar.render(&self.scroll, "question-scroll-bar", QuestionDialog::scroll_bar, theme, context);
+        let scroll_bar = self.scroll_bar.render(&self.scroll.0.borrow().base_handle, "question-scroll-bar", QuestionDialog::scroll_bar, theme, context);
         list.track_focus(&self.focus_handle).child(scroll_bar).into_any_element()
     }
 }

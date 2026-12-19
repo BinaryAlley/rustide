@@ -10,10 +10,11 @@ use gpui::{App, Entity};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
-    CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionItem, QuestionKind,
-    QuestionService, StatusMessage,
+    CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer, QuestionItem,
+    QuestionKind, QuestionService, StatusMessage,
     document_commands::{SAVED_MESSAGE, save_failure_message},
     exiting::exit_rustide,
+    options_window::OptionsWindow,
 };
 
 /// The answer that saves the listed documents and goes on.
@@ -82,14 +83,18 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
 }
 
 /// Exits Rustide when no document has unsaved changes; otherwise asks first whether to save those that have. File > Exit and closing the main window both
-/// come here.
+/// come here. While a dialog waits for the user, nothing closes, and a user who wants to exit gets that dialog in front (OPTIONS-006).
 ///
 /// # Errors
 ///
-/// Returns why nothing happened: a question is open.
+/// Returns why nothing happened: a question or the options window is open.
 pub(crate) fn exit_or_ask(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
-    QuestionService::check_none_open(app).map_err(|error| error.to_string())?;
     let origin = CommandDispatcher::origin(app);
+    let can_leave = QuestionService::check_none_open(app).map_err(|error| error.to_string()).and_then(|()| OptionsWindow::check_closed(app));
+    if can_leave.is_err() && !matches!(origin, CommandOrigin::Agent(_)) {
+        ModalDialog::bring_last_to_front(app);
+    }
+    can_leave?;
     Leaving { documents: documents.clone(), document: None, origin }.leave_or_ask(app)
 }
 

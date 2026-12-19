@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, EXIT_RUSTIDE};
 use serde_json::Value;
 
 use crate::file_command_shell::FileCommandShell;
@@ -183,7 +183,7 @@ fn answer_question_when_the_question_of_an_agent_is_shown_again_should_still_nam
         let [first, second] = ["a.txt", "b.txt"].map(|name| shell.open(&folder.path().join(name).to_string_lossy()));
         shell.change(&first);
         let exit = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new(EXIT), &CommandArguments::default(), app);
-        shell.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(None), exit));
+        shell.context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [EXIT_RUSTIDE.name].into(), exit));
         let number = question_number(&shell);
         let gate = shell.hold_saving(&first);
 

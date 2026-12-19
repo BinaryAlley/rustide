@@ -1,0 +1,178 @@
+//! The [`OptionsSetting`] type.
+
+use crate::{Setting, SettingsRegistry};
+
+/// A setting on a page of the options window: the registered setting it shows, and how (OPTIONS-070). Its stored name, its default and what it allows come from
+/// the [`Setting`] itself.
+///
+/// So far there is one kind of control, the check box (OPTIONS-041).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionsSetting {
+    /// The name of the setting it shows, or `None` while there is none yet.
+    setting: Option<&'static str>,
+    /// The text beside the control.
+    label: &'static str,
+    /// The sentences below the label.
+    description: Option<&'static str>,
+    /// The name of the setting that must be on for this one to be enabled.
+    depends_on: Option<&'static str>,
+    /// Whether a change takes effect after a restart only.
+    requires_restart: bool,
+    /// What keeps agents from it.
+    protection: Protection,
+    /// Why there is nothing to switch yet, although the setting exists.
+    unneeded_note: Option<&'static str>,
+    /// Whether the user has not seen it yet.
+    is_new: bool,
+}
+
+/// What keeps AI agents from a setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Protection {
+    /// Only the user may change it, like any setting that nothing else is said about.
+    UserOnly,
+    /// Agents may change it too.
+    HarmlessForAgents,
+    /// It decides what agents may do, and stands in Rustide's own section MCP, the only place for such a setting (MCPOPTIONS-051).
+    McpSection,
+}
+
+impl OptionsSetting {
+    /// Creates a check box labelled `label` that switches `setting`.
+    pub const fn check_box(setting: &Setting<bool>, label: &'static str) -> Self {
+        Self { setting: Some(setting.name), ..Self::planned(label) }
+    }
+
+    /// Creates a check box labelled `label` for a setting that Rustide does not have yet. It is drawn in the not-implemented red and cannot be used
+    /// (OPTIONS-033).
+    pub const fn planned(label: &'static str) -> Self {
+        Self {
+            setting: None,
+            label,
+            description: None,
+            depends_on: None,
+            requires_restart: false,
+            protection: Protection::UserOnly,
+            unneeded_note: None,
+            is_new: false,
+        }
+    }
+
+    /// Returns it with `description` below the label, one to three sentences. Without it, agents read that of the setting.
+    #[must_use]
+    pub const fn with_description(mut self, description: &'static str) -> Self {
+        self.description = Some(description);
+        self
+    }
+
+    /// Returns it indented below `setting` and disabled while that one is off. Settings in a group whose heading is a check box depend on that one without
+    /// this.
+    #[must_use]
+    pub const fn depends_on(mut self, setting: &Setting<bool>) -> Self {
+        self.depends_on = Some(setting.name);
+        self
+    }
+
+    /// Returns a check box labelled `label` that switches the setting `name`, which decides what AI agents may do.
+    pub(crate) const fn of_mcp_section(name: &'static str, label: &'static str) -> Self {
+        Self { setting: Some(name), protection: Protection::McpSection, ..Self::planned(label) }
+    }
+
+    /// Returns it as one that can be changed only while `setting` is on, and that stands as far out as that one.
+    #[must_use]
+    pub(crate) const fn beside(mut self, setting: &Setting<bool>) -> Self {
+        self.depends_on = Some(setting.name);
+        self
+    }
+
+    /// Returns it as one that nothing needs yet: off, disabled and in the not-implemented red, with `note` at the end of its description.
+    #[must_use]
+    pub(crate) const fn not_needed(mut self, note: &'static str) -> Self {
+        self.unneeded_note = Some(note);
+        self
+    }
+
+    /// Returns it with the word New after its label when it `is_new`.
+    #[must_use]
+    pub(crate) const fn marked_as_new(mut self, is_new: bool) -> Self {
+        self.is_new = is_new;
+        self
+    }
+
+    /// Returns it saying that a change takes effect after a restart only (OPTIONS-042).
+    #[must_use]
+    pub const fn requires_restart(mut self) -> Self {
+        self.requires_restart = true;
+        self
+    }
+
+    /// Returns it as one that AI agents may change by themselves. Without this only the user may (OPTIONS-081). A setting that decides what agents may do, or
+    /// that switches off a question, a limit or another protection, must not have it; for settings of the section MCP it has no effect.
+    #[must_use]
+    pub const fn harmless_for_agents(mut self) -> Self {
+        if matches!(self.protection, Protection::UserOnly) {
+            self.protection = Protection::HarmlessForAgents;
+        }
+        self
+    }
+
+    /// Returns the name of the setting it shows, if there is one yet.
+    pub(crate) const fn setting(&self) -> Option<&'static str> {
+        self.setting
+    }
+
+    /// Returns the label.
+    pub(crate) const fn label(&self) -> &'static str {
+        self.label
+    }
+
+    /// Returns the description, if it has one.
+    pub(crate) const fn description(&self) -> Option<&'static str> {
+        self.description
+    }
+
+    /// Returns the name of the setting that it depends on, if it does.
+    pub(crate) const fn dependency(&self) -> Option<&'static str> {
+        self.depends_on
+    }
+
+    /// Returns whether a change takes effect after a restart only.
+    pub(crate) const fn is_restart_required(&self) -> bool {
+        self.requires_restart
+    }
+
+    /// Returns whether the feature says that agents may change the setting.
+    pub(crate) const fn is_harmless(&self) -> bool {
+        matches!(self.protection, Protection::HarmlessForAgents)
+    }
+
+    /// Returns whether it stands further in than the setting it depends on.
+    pub(crate) const fn is_indented(&self) -> bool {
+        self.depends_on.is_some() && !matches!(self.protection, Protection::McpSection)
+    }
+
+    /// Returns whether it may be on a page: a setting that decides what AI agents may do belongs to Rustide's own section only.
+    pub(crate) fn is_allowed(&self) -> bool {
+        self.protection == Protection::McpSection || !self.setting.is_some_and(SettingsRegistry::decides_about_agents)
+    }
+
+    /// Returns it as it may be shown: without its setting when [`Self::is_allowed`] says no, so that it is red and does nothing.
+    pub(crate) fn or_planned(self) -> Self {
+        if self.is_allowed() { self } else { Self::planned(self.label) }
+    }
+
+    /// Returns whether the user has not seen it yet.
+    pub(crate) const fn is_new(&self) -> bool {
+        self.is_new
+    }
+
+    /// Returns whether there is something to switch: the setting exists, and something follows it.
+    pub(crate) const fn is_implemented(&self) -> bool {
+        self.setting.is_some() && self.unneeded_note.is_none()
+    }
+
+    /// Returns why there is nothing to switch yet although the setting exists.
+    pub(crate) const fn unneeded_note(&self) -> Option<&'static str> {
+        self.unneeded_note
+    }
+}

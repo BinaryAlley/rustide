@@ -12,6 +12,7 @@ mod git_while_exiting;
 mod hostile_input;
 mod mcp_server;
 mod mcp_session;
+mod mcp_switch;
 mod new_files_over_mcp;
 mod output_over_mcp;
 mod session_end;

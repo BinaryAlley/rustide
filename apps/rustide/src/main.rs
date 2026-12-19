@@ -1,6 +1,6 @@
 //! The Rustide desktop app. Pass a solution file's path to open it at start.
 //!
-//! While it runs, an agent can attach to it with `rustide-cli mcp --attach`: it listens for automation on the
+//! While it runs and the user has MCP on, an agent can attach to it with `rustide-cli mcp --attach`: it listens for automation on the
 //! loopback interface and publishes where in [`AutomationEndpoint::default_file`].
 //!
 //! On Windows it is a windowed program, so starting it opens no console window (MAINWIN-038); other platforms ignore
@@ -11,11 +11,11 @@
 use std::{env, path::PathBuf};
 
 use gpui::App;
-use rustide::{assets_folder, main_window_bounds, start_desktop};
+use rustide::{assets_folder, main_window_bounds, start_desktop_or_exit};
 use rustide_automation::AutomationEndpoint;
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
-use rustide_user_interface::{AssetFolderSource, SettingsRegistry, exit_rustide};
+use rustide_user_interface::{AssetFolderSource, SettingsRegistry};
 
 fn main() {
     let solution_path = env::args_os().nth(1).map(PathBuf::from);
@@ -23,12 +23,6 @@ fn main() {
         SettingsRegistry::start(app, configuration_folder());
         let bounds = main_window_bounds(app, true);
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
-        match start_desktop(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options) {
-            Ok(_) => app.activate(true),
-            Err(error) => {
-                tracing::error!(%error, "Rustide could not start");
-                exit_rustide(app);
-            }
-        }
+        start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);
     });
 }

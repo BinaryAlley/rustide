@@ -176,6 +176,9 @@ pub enum QuestionError {
         /// Its title.
         title: String,
     },
+    /// The options window is open, which an agent's question must not cover (OPTIONS-005).
+    #[error("the Options window is open; the user has to close it first")]
+    OptionsWindowOpen,
     /// Rustide is exiting, so nobody could answer any more.
     #[error("Rustide is exiting and asks nothing more")]
     Exiting,
@@ -300,6 +303,24 @@ pub enum RegistrationError {
     DuplicateSetting {
         /// The name.
         name: &'static str,
+    },
+    /// A page of the options window names a setting that is not registered (OPTIONS-071).
+    #[error("no setting named {name} is registered")]
+    UnknownSetting {
+        /// The name.
+        name: &'static str,
+    },
+    /// A page of the options window shows a setting that decides what AI agents may do (MCPOPTIONS-051).
+    #[error("only Rustide's own section MCP can show the setting {name}")]
+    ProtectedSetting {
+        /// The name.
+        name: &'static str,
+    },
+    /// A page with contents is already registered for this entry of the options window (OPTIONS-071).
+    #[error("the options window already has a page with the id {id}")]
+    DuplicateOptionsPage {
+        /// The identifier of the entry.
+        id: &'static str,
     },
     /// Something to finish before Rustide ends is already registered with this name.
     #[error("what {name} has to finish before Rustide ends is already registered")]

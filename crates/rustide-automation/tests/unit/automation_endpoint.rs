@@ -57,3 +57,22 @@ fn default_file_when_called_should_be_absolute_and_named_for_rustide() {
     // Assert
     assert!(file.ends_with("rustide-automation-endpoint.json"));
 }
+
+/// Covers MCPOPTIONS-012: what this Rustide published goes, and what another one published since stays.
+#[test]
+fn withdraw_when_another_rustide_has_published_since_should_leave_its_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = folder.path().join("endpoint.json");
+    let [first, second] = [1, 2].map(AutomationEndpoint::new);
+
+    // Act
+    let written = second.write(&file);
+    let by_the_first = (first.withdraw(&file), file.exists());
+    let by_the_second = (second.withdraw(&file), file.exists());
+    let again = second.withdraw(&file);
+
+    // Assert
+    assert_eq!(written, Ok(()));
+    assert_eq!((by_the_first, by_the_second, again), ((Ok(()), true), (Ok(()), false), Ok(())));
+}

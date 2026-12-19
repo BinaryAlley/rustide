@@ -135,6 +135,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Destination**: where a path leads once its links are followed (`PathDestination`). A document keeps the one of its file.
 - **Permission**: something dangerous that the user can allow AI agents to do, such as Run Programs (`AgentPermission`).
   All are off until the user turns them on by hand.
+- **Permission group**: the frame on the page Dangerous Actions that a permission stands in. A permission with its group, its
+  setting and its risk in a few words is a **permission entry** (`AgentPermissionEntry`). It is **needed** while a command
+  that works, or an answer to a question, names it.
+- **Acceptance**: whether AI agents can reach this Rustide now (`AgentAcceptance`). It follows the user's switch for MCP a
+  moment later, and says why when it cannot.
 - **Permission need**: a permission that a command names, for any arguments or only for some values of one argument, such
   as the way to reset a branch that throws changes away (`PermissionNeed`).
 - **Group**: the rows of a menu, the buttons of the main toolbar or the items of the status bar that one feature adds
@@ -170,6 +175,13 @@ this list (see `docs/technical/templates/RustConventions.md`).
   registered with `CommandDispatcher::register_maybe_starting`.
 - **Setting**: something the user chooses and Rustide keeps from one run to the next (`Setting`), registered by the
   feature it belongs to (`SettingsRegistry`). Only chosen values are in the settings file (`SettingsFile`).
+- **Options entry**: a section, a group of pages or a page in the tree of the options window (`OptionsEntry`). An
+  **announced** entry has only a name and a place, and is red until a feature registers its page
+  (`register_options_entry`).
+- **Options page**: what a feature puts into the options window (`OptionsPage`): its settings, texts, buttons and links,
+  some of them in groups (`OptionsItem`). A **dependent** setting is disabled while the one it depends on is off.
+- **Harmless for agents**: a setting that AI agents may change by themselves, because it protects nobody from anything
+  (`OptionsSetting::harmless_for_agents`). All others are for the user only.
 - **Configuration folder**: the folder of the user's account that holds the settings file (`configuration_folder`).
 - **Folder watch**: what reports changes on disk to all of Rustide, whichever program makes them (`FolderWatch`). The
   folders it watches are **followed**, each as deep as its **depth** says (`FolderDepth`): alone or with its subfolders.

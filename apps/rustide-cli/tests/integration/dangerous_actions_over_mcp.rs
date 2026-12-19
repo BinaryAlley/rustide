@@ -112,10 +112,13 @@ impl AgentSession {
         CommandOrigin::Agent(Some(OTHER_CONNECTION))
     }
 
-    /// Pastes for `origin`, without asking for permissions, as if all were on.
+    /// Pastes for `origin` with all permissions on.
     fn paste_for(&self, origin: CommandOrigin) -> CommandOutcome {
         let paste = |app: &mut gpui::App| CommandDispatcher::run(CommandId::new("edit.paste"), &CommandArguments::default(), app);
-        let outcome = self.context.update(|app| CommandDispatcher::run_for(app, origin, paste));
+        let outcome = self.context.update(|app| {
+            let all = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
+            CommandDispatcher::run_with_permissions(app, origin, all, paste)
+        });
         self.context.run_until_parked();
         outcome
     }

@@ -22,6 +22,10 @@ pub trait AutomationClient: Send + Sync {
         Ok(())
     }
 
+    /// Says that an agent works through this client from now on, so that the user sees how many are connected. It is one of them until the connection ends.
+    /// A client through which no agent is connected has nobody to say it for, so without an implementation nothing happens.
+    fn begin_session(&self) {}
+
     /// Sends `request` and returns the answer.
     ///
     /// # Errors

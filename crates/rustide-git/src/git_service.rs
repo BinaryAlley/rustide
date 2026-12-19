@@ -14,17 +14,18 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, 
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
-    BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL,
-    QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background, register_exit_work,
+    AgentPermissions, BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, ExitWork,
+    GIT_FOLDER_REFUSAL, QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background,
+    register_exit_work,
 };
 use serde_json::Value;
 
 use crate::{
-    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, GitOperation, GitServiceOptions, OngoingOperationKind,
-    OperationOutcome, OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
+    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome,
+    OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
     bar_message::BarMessage,
     commit_messages::{CommitMessages, committed_text},
-    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
+    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
     git_settings::register_git_settings,
     git_status_bar::register_git_status_bar,
     operation_command::OperationCommand,
@@ -252,7 +253,7 @@ impl GitService {
     /// Registers the commands, and the permission that some of them need. They do not keep `service` alive.
     fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
         CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(handler(service, |this, _, context| this.refresh(context))))?;
-        CommandDispatcher::add_permission(app, COMMIT)?;
+        AgentPermissions::register(app, COMMIT_ENTRY)?;
         register_saving_questions(app)?;
         for command in OperationCommand::ALL {
             let started = service.downgrade();

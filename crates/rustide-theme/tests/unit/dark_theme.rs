@@ -446,6 +446,30 @@ fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_mea
     }
 }
 
+/// Covers OPTIONS-010, THEMEDARK-240 to THEMEDARK-243 and THEMEDARK-245. Only the two borders are values of their own.
+#[test]
+fn dark_theme_when_called_should_color_the_options_window_with_its_specified_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 8] = [
+        ("THEMEDARK-240 grip", |colors| colors.grip_dots, ThemeColor::rgb(0x66, 0x66, 0x66)),
+        ("THEMEDARK-241 fill of the tree", |colors| colors.dialog_fill, ThemeColor::rgb(0x24, 0x24, 0x24)),
+        ("THEMEDARK-241 border of the tree", |colors| colors.options_tree_border, ThemeColor::rgb(0x6A, 0x6A, 0x75)),
+        ("THEMEDARK-241 names", |colors| colors.text_primary, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("THEMEDARK-242 frame of a group", |colors| colors.options_group_border, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-242 disabled label", |colors| colors.text_disabled, ThemeColor::rgb(0x5C, 0x5C, 0x5C)),
+        ("THEMEDARK-243 description", |colors| colors.text_secondary, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),
+        ("THEMEDARK-245 outline of the focused control", |colors| colors.focus_outline, ThemeColor::rgb(0x99, 0x99, 0x99)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}
+
 /// Covers DOCWELL-013, DOCWELL-040, THEMEDARK-182 and THEMEDARK-290.
 #[test]
 fn dark_theme_when_called_should_give_document_tabs_their_colors() {

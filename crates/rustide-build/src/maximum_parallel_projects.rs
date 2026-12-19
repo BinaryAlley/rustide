@@ -20,7 +20,7 @@ pub(crate) static MAXIMUM_PARALLEL_PROJECTS: LazyLock<Setting<MaximumParallelPro
 });
 
 /// A number of projects that can be built at the same time: from 1 to 32. Reading any other value fails, so that the setting's default holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct MaximumParallelProjects(NonZeroU32);
 
 impl MaximumParallelProjects {

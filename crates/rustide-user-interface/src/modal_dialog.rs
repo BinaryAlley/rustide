@@ -23,14 +23,15 @@ type DialogOpener = Box<dyn FnOnce(u64, AnyWindowHandle, &mut App)>;
 /// # What a feature gives
 ///
 /// - The title, and what happens when the user gives up. That closes the dialog, by a command like every other change (AGENTS.md rule 22).
-/// - The size, worked out in the window that the dialog opens over, so that texts can be measured.
+/// - The size, worked out in the window that the dialog opens over, so that texts can be measured. The user can change it when the dialog is opened with
+///   [`ModalDialog::open_resizable`].
 /// - The view. Its [`Render`] returns [`crate::dialog_frame`] with the content inside. The buttons are [`crate::DialogButton`]s; a key listener on the frame
 ///   asks [`crate::DialogKey::of`] what a key means, and [`crate::move_focus`] goes around the controls.
 ///
 /// # What a feature may rely on
 ///
 /// - [`ModalDialog::open`] returns at once, before the window is there. The dialog can be closed from that moment on.
-/// - The dialog opens centered over the dialog that is open already, or else over the window the user works in, and never higher than the screen. Dialogs can
+/// - The dialog opens centered over the dialog that is open already, or else over the window the user works in, and never larger than the screen. Dialogs can
 ///   open over dialogs; only the last one takes clicks and keys.
 /// - The window closes only through [`ModalDialog::close`], or with all others when Rustide exits. Giving up only calls the feature's function, also when the
 ///   window could not be opened, or every window that it could open over has closed before.
@@ -90,7 +91,40 @@ impl ModalDialog {
         measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
         build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
     ) -> Option<Self> {
-        let dialog = DialogWindow { title, give_up: Rc::clone(&give_up), measure, build };
+        Self::open_window(app, DialogWindow { title, give_up, smallest: None, measure, build })
+    }
+
+    /// Opens a dialog like [`ModalDialog::open`], with edges and corners that the user can drag, down to the size `smallest` or that of a smaller screen.
+    pub fn open_resizable<V: Render>(
+        app: &mut App,
+        title: SharedString,
+        give_up: DialogGiveUp,
+        smallest: Size<Pixels>,
+        measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
+        build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
+    ) -> Option<Self> {
+        Self::open_window(app, DialogWindow { title, give_up, smallest: Some(smallest), measure, build })
+    }
+
+    /// Brings the dialog to the front, once its window is open.
+    pub fn bring_to_front(self, app: &mut App) {
+        let dialogs = app.default_global::<OpenDialogs>();
+        let window = dialogs.stack.iter().find(|dialog| dialog.number == self.number).and_then(OpenDialog::window);
+        activate(window, app);
+    }
+
+    /// Brings the dialog to the front that everything else waits for, if there is one.
+    pub(crate) fn bring_last_to_front(app: &mut App) {
+        let window = app.default_global::<OpenDialogs>().stack.last().and_then(OpenDialog::window);
+        activate(window, app);
+    }
+
+    /// Opens the window of `dialog` once its turn has come. Returns `None` when there is no main window.
+    fn open_window<V: Render>(
+        app: &mut App,
+        dialog: DialogWindow<impl FnOnce(&Window, &App) -> Size<Pixels> + 'static, impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static>,
+    ) -> Option<Self> {
+        let give_up = Rc::clone(&dialog.give_up);
         let open: DialogOpener = Box::new(move |number, over, opener_app| dialog.open(number, over, opener_app));
         let (windows, active) = (app.windows(), app.active_window());
         let dialogs = app.default_global::<OpenDialogs>();
@@ -257,6 +291,8 @@ struct DialogWindow<M, B> {
     title: SharedString,
     /// What happens when the user closes the window.
     give_up: DialogGiveUp,
+    /// The smallest size that the user can give the window; `None` when its size is fixed.
+    smallest: Option<Size<Pixels>>,
     /// Works out the size.
     measure: M,
     /// Creates the view.
@@ -269,18 +305,17 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
     where
         B: FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
     {
-        let Self { title, give_up, measure, build } = self;
+        let Self { title, give_up, smallest, measure, build } = self;
         let placed = over.update(app, |_, window, over_app| {
             let display = window.display(over_app);
-            let mut dialog_size = measure(window, over_app);
-            if let Some(display) = &display {
-                dialog_size.height = dialog_size.height.min(display.visible_bounds().size.height);
-            }
+            let screen = display.as_ref().map(|display| display.visible_bounds().size);
+            let fit = |wanted: Size<Pixels>| screen.map_or(wanted, |screen| wanted.min(&screen));
             // The operating system makes the active window the dialog's parent.
             window.activate_window();
-            (Bounds::centered_at(window.bounds().center(), dialog_size), display.map(|display| display.id()))
+            let dialog_size = fit(measure(window, over_app));
+            (Bounds::centered_at(window.bounds().center(), dialog_size), smallest.map(fit), display.map(|display| display.id()))
         });
-        let Ok((bounds, display_id)) = placed else {
+        let Ok((bounds, window_min_size, display_id)) = placed else {
             tracing::debug!("the window that asked closed before its dialog opened");
             finish_without_window(number, over, &give_up, app);
             return;
@@ -289,7 +324,8 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
             kind: WindowKind::Dialog,
-            is_resizable: false,
+            is_resizable: window_min_size.is_some(),
+            window_min_size,
             is_minimizable: false,
             display_id,
             window_decorations: Some(WindowDecorations::Client),
@@ -355,6 +391,15 @@ fn remove_window(window: AnyWindowHandle, app: &mut App) {
     });
 }
 
+/// Brings `window` to the front, if there is one. It stays where it is while it handles what led here, such as a key, because it is in front then.
+fn activate(window: Option<AnyWindowHandle>, app: &mut App) {
+    if let Some(window) = window
+        && window.update(app, |_, dialog_window, _| dialog_window.activate_window()).is_err()
+    {
+        tracing::debug!("the dialog closed, or is handling this itself, when it was to come to the front");
+    }
+}
+
 /// Returns the windows of the system for `dialog` and the window `over` that asked, and the size of the dialog's content in physical pixels, when the dialog's
 /// window did not open with the size `expected`. Windows draws an invisible frame around a window without a title bar of its own, which the pinned gpui counts
 /// as part of the content while it opens the window.
@@ -379,12 +424,7 @@ pub(crate) fn modal_blocker(window: &Window, app: &App) -> Option<AnyElement> {
     let viewport = window.viewport_size();
     let blocker = div().id("modal-blocker").w(viewport.width).h(viewport.height).occlude().capture_any_mouse_down(|_, _, press_app| {
         press_app.stop_propagation();
-        let dialog = press_app.try_global::<OpenDialogs>().and_then(|dialogs| dialogs.stack.last()).and_then(OpenDialog::window);
-        if let Some(dialog) = dialog
-            && dialog.update(press_app, |_, dialog_window, _| dialog_window.activate_window()).is_err()
-        {
-            tracing::debug!("the dialog closed while another window was pressed");
-        }
+        ModalDialog::bring_last_to_front(press_app);
     });
     Some(deferred(anchored().position(point(px(0.0), px(0.0))).child(blocker)).with_priority(BLOCKER_PRIORITY).into_any_element())
 }

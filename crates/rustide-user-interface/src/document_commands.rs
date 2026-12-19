@@ -14,6 +14,7 @@ use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, ExitWork, FileAccess, NavigationService, SolutionService, StateRegistry,
     StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
+    options_window::OptionsWindow,
     register_exit_work,
     save_service::{SaveService, changed_documents},
     saving_before_closing::{close_or_ask, register_saving_questions},
@@ -108,8 +109,7 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
         if let Some(path) = arguments.get("path") {
             return open_path(&open_documents, Path::new(path), handler_app);
         }
-        prompt_and_open(&open_documents, handler_app);
-        Ok(())
+        prompt_and_open(&open_documents, handler_app)
     });
     CommandDispatcher::register(
         app,
@@ -326,7 +326,12 @@ pub(crate) fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Resul
 }
 
 /// Asks for a file with the platform's open dialog and opens the one chosen, for whoever wanted the dialog.
-fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
+///
+/// # Errors
+///
+/// Returns that an agent wants the dialog while the options window is open (OPTIONS-005).
+fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
+    OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app)?;
     let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
     let chosen_documents = documents.clone();
     let origin = CommandDispatcher::origin(app);
@@ -349,6 +354,7 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) {
         }
     })
     .detach();
+    Ok(())
 }
 
 /// Starts saving every one of `documents` with unsaved changes, as Save All does (FILECMD-030), for a feature that works with the files on disk, such as a

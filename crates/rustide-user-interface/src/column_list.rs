@@ -364,8 +364,9 @@ impl<R: ListRows> Render for ColumnList<R> {
         let name = self.name;
         let entity = context.entity();
         let list_theme = theme.clone();
-        let scroll_bar = ListScrollBar::is_needed(&self.scroll)
-            .then(|| self.scroll_bar.render(&self.scroll, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, &theme, context));
+        let scroll_bar = ListScrollBar::is_needed(&self.scroll.0.borrow().base_handle).then(|| {
+            self.scroll_bar.render(&self.scroll.0.borrow().base_handle, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, &theme, context)
+        });
         let right_inset = if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 };
         let rows = uniform_list(SharedString::from(format!("{name}-row-list")), self.rows.row_count(), move |range, window, app| {
             Self::render_rows(&entity, range, &list_theme, window, app)

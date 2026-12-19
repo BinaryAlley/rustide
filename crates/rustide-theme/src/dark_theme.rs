@@ -67,6 +67,7 @@ const fn dark_colors() -> ThemeColors {
         status_bar_progress_filled: ThemeColor::rgb(0x06, 0xB0, 0x25), // THEMEDARK-219
         status_bar_progress_rest: ThemeColor::rgb(0xE6, 0xE6, 0xE6),   // THEMEDARK-219
         status_bar_progress_border: ThemeColor::rgb(0xBC, 0xBC, 0xBC), // THEMEDARK-219
+        options_new_mark: ThemeColor::rgb(0xFF, 0xE3, 0x9E),           // THEMEDARK-244
         status_bar_warning_dot: ThemeColor::rgb(0xFF, 0xE3, 0x9E),     // THEMEDARK-247
         editor_surface: ThemeColor::rgb(0x1E, 0x1E, 0x1E),
         auto_hide_bar: ThemeColor::rgb(0x38, 0x38, 0x38),
@@ -150,6 +151,10 @@ const fn dark_colors() -> ThemeColors {
         dialog_text_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                // THEMEDARK-185
         dialog_text_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),              // THEMEDARK-185
         focus_outline: ThemeColor::rgb(0x99, 0x99, 0x99),                       // THEMEDARK-245
+        options_tree_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                 // THEMEDARK-241
+        options_group_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                // THEMEDARK-242
+        link_text: ThemeColor::rgb(0x83, 0xBE, 0xEB),                           // THEMEDARK-177
+        link_disabled_text: ThemeColor::rgb(0x80, 0x80, 0x80),                  // THEMEDARK-177
         not_implemented_text: ThemeColor::rgb(0xF2, 0x5C, 0x5C),                // THEMEDARK-108
         not_implemented_icon_wash: ThemeColor::rgba(0xF2, 0x5C, 0x5C, 0x8C),    // THEMEDARK-109
         toolbar_split_button_divider: ThemeColor::rgb(0x66, 0x66, 0x66),        // THEMEDARK-103
@@ -326,6 +331,7 @@ const fn dark_metrics() -> ThemeMetrics {
         new_item_dialog_width: LogicalPixels::new(460.0),
         new_item_name_minimum_width: LogicalPixels::new(240.0),
         new_item_folder_gap: LogicalPixels::new(4.0),
+        dialog_resize_edge: LogicalPixels::new(4.0),
         undo_list_width: LogicalPixels::new(240.0),
         undo_list_text_left: LogicalPixels::new(8.0),
         undo_list_count_line_height: LogicalPixels::new(24.0),
@@ -356,6 +362,29 @@ const fn dark_metrics() -> ThemeMetrics {
         output_text_inset: LogicalPixels::new(13.0),
         output_source_box_width: LogicalPixels::new(230.0),
         output_source_box_minimum_width: LogicalPixels::new(80.0),
+        options_window_width: LogicalPixels::new(900.0),
+        options_window_height: LogicalPixels::new(600.0),
+        options_window_minimum_width: LogicalPixels::new(640.0),
+        options_window_minimum_height: LogicalPixels::new(420.0),
+        options_window_edge: LogicalPixels::new(12.0),
+        options_search_top: LogicalPixels::new(8.0),
+        options_tree_top: LogicalPixels::new(5.0),
+        options_tree_width: LogicalPixels::new(242.0),
+        options_tree_row_height: LogicalPixels::new(18.0),
+        options_tree_indent: LogicalPixels::new(19.0),
+        options_tree_name_gap: LogicalPixels::new(7.0),
+        options_page_start: LogicalPixels::new(19.0),
+        options_buttons_top: LogicalPixels::new(21.0),
+        options_button_width: LogicalPixels::new(86.0),
+        options_button_gap: LogicalPixels::new(9.0),
+        options_row_height: LogicalPixels::new(19.0),
+        options_item_gap: LogicalPixels::new(6.0),
+        options_check_box_size: LogicalPixels::new(13.0),
+        options_check_box_label_gap: LogicalPixels::new(6.0),
+        options_dependent_indent: LogicalPixels::new(20.0),
+        options_group_inset: LogicalPixels::new(10.0),
+        options_group_heading_start: LogicalPixels::new(8.0),
+        options_grip_size: LogicalPixels::new(12.0),
     }
 }
 

@@ -35,9 +35,12 @@ fn close_folder(context: &TestAppContext) {
     context.update(|app| ClosedFolders::close(app, ClosedFolder::new(env::temp_dir().join("closed"), REFUSAL)));
 }
 
-/// Runs the command `id` with `arguments` for the agent and lets what it started settle.
+/// Runs the command `id` with `arguments` for the agent, with all permissions on, and lets what it started settle.
 fn run_as_an_agent(context: &TestAppContext, id: CommandId, arguments: &CommandArguments) -> CommandOutcome {
-    let outcome = context.update(|app| CommandDispatcher::run_for(app, AGENT, |agent_app| CommandDispatcher::run(id, arguments, agent_app)));
+    let outcome = context.update(|app| {
+        let all = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
+        CommandDispatcher::run_with_permissions(app, AGENT, all, |agent_app| CommandDispatcher::run(id, arguments, agent_app))
+    });
     context.run_until_parked();
     outcome
 }

@@ -1,6 +1,7 @@
 //! The commands of Git, and the permission that agents need for some of them.
 
 use rustide_commands::{AgentAccess, AgentPermission, CommandId, PermissionNeed};
+use rustide_user_interface::{AgentPermissionEntry, GroupPlace};
 
 /// Reads the whole state of the repository again (GITBASE-014).
 pub(crate) const REFRESH: CommandId = CommandId::new("git.refresh");
@@ -30,6 +31,15 @@ pub(crate) const SHOW_REPOSITORY_PICKER: CommandId = CommandId::new("git.show-re
 pub const COMMIT: AgentPermission = AgentPermission {
     name: "Commit",
     description: "Agents may make, change and remove commits in your name. This includes merging, rebasing, resetting, pulling from a server, and deleting branches and tags on this computer. A removed commit is hard to get back.",
+};
+
+/// [`COMMIT`] with its place in the options window, before the permission Push.
+pub(crate) const COMMIT_ENTRY: AgentPermissionEntry = AgentPermissionEntry {
+    permission: COMMIT,
+    group: "Git",
+    place: GroupPlace::new(100),
+    setting: "mcp.allow-commit",
+    risk: "make, change and remove commits in your name",
 };
 
 /// What agents need for a command that always needs [`COMMIT`].

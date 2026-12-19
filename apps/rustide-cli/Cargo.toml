@@ -21,6 +21,7 @@ path = "src/main.rs"
 fixtures = []
 
 [dependencies]
+async-channel.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 rustide.workspace = true
@@ -35,13 +36,13 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-async-channel.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-commands.workspace = true
 rustide-editor-view.workspace = true
 rustide-git = { workspace = true, features = ["fixtures"] }
 rustide-language = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 rustide-automation = { workspace = true, features = ["fixtures"] }
 rustide-cli = { path = ".", features = ["fixtures"] }

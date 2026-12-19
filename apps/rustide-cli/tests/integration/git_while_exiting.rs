@@ -5,6 +5,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, BufRead as _, BufReader, Write as _},
+    path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::mpsc,
     thread,
@@ -15,7 +16,10 @@ use rustide_git::fixtures::TestRepository;
 use rustide_platform::{FolderDepth, FolderWatch};
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{tool_call, tool_result};
+use crate::{
+    mcp_switch::write_settings,
+    workbench_over_mcp::{tool_call, tool_result},
+};
 
 /// A headless Rustide in a process of its own, with the solution of a repository open, as an agent starts it. It exits when this is dropped, because that
 /// closes its input.
@@ -31,7 +35,7 @@ struct RustideProcess {
 }
 
 impl RustideProcess {
-    /// Starts Rustide with the solution `Shop.slnx` of `repository` and waits until the repository was read.
+    /// Starts Rustide, in whose settings MCP is on, with the solution `Shop.slnx` of `repository` and waits until the repository was read.
     ///
     /// # Errors
     ///
@@ -40,6 +44,8 @@ impl RustideProcess {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
         command.args([OsString::from("mcp"), OsString::from("--solution"), repository.path("Shop.slnx").into()]);
         repository.prepare(command.env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere"));
+        let configuration = command.get_envs().find(|(name, _)| *name == "XDG_CONFIG_HOME").and_then(|(_, value)| value).map(PathBuf::from);
+        write_settings(&configuration.ok_or_else(|| io::Error::other("the configuration has no folder of its own"))?, &json!({ "mcp.enabled": true }))?;
         let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else { return Err(io::Error::other("the streams are piped")) };
         let mut rustide = Self { process, input, output: BufReader::new(output), request_count: 0 };

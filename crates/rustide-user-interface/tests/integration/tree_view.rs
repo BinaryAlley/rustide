@@ -1,10 +1,10 @@
 //! Integration tests for [`TreeView`], drawn in a headless window.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, ops::Range, rc::Rc};
 
 use gpui::{Bounds, Modifiers, MouseButton, ScaledPixels, TestAppContext, VisualTestContext, point, px};
 use rustide_text::ByteOffset;
-use rustide_theme::Theme;
+use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{RowExpansion, TreeRow, TreeView, TreeViewEvent, to_color};
 
 /// Returns `count` rows at alternating depths.
@@ -190,4 +190,54 @@ fn set_scroll_offset_when_a_row_was_about_to_be_shown_should_go_to_the_offset_in
     assert!(scrolled.y < px(0.0), "the rows were scrolled: {scrolled:?}");
     assert_eq!(top, gpui::Point::default());
     assert_eq!(offset(window), scrolled);
+}
+
+/// Returns the middles, from the top, of what `window` paints in `color`.
+fn painted_middles(window: &mut VisualTestContext, color: ThemeColor) -> Vec<f32> {
+    let fill = to_color(color);
+    let quads = window.update(|drawn, _| drawn.painted_quads());
+    quads.iter().filter(|quad| quad.background.as_solid() == Some(fill)).map(|quad| quad.bounds.center().y.as_f32()).collect()
+}
+
+/// Covers OPTIONS-020 and OPTIONS-031: the tree of a dialog has lower rows on the dialog's fill, and the chevron of a red row is red too.
+#[test]
+fn set_not_implemented_rows_when_the_tree_has_names_only_should_wash_only_the_chevrons_of_those_rows() {
+    // Arrange
+    let theme = Theme::dark();
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new().with_names_only());
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(rows(6), None, view_context)));
+    window.run_until_parked();
+    let washed_before = painted_middles(window, theme.colors.not_implemented_icon_wash);
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_not_implemented_rows(BTreeSet::from([1, 4]), view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let washed = painted_middles(window, theme.colors.not_implemented_icon_wash);
+    let row_height = theme.metrics.options_tree_row_height.get() * window.update(|drawn, _| drawn.scale_factor());
+    let washed_rows: Vec<bool> =
+        (0_u8..6).map(|row| washed.iter().any(|middle| (f32::from(row)..f32::from(row) + 1.0).contains(&(middle / row_height)))).collect();
+    assert_eq!(washed_before, Vec::<f32>::new());
+    assert_eq!((washed.len(), washed_rows), (2, vec![false, true, false, false, true, false]));
+    assert_eq!(painted_middles(window, theme.colors.dialog_fill).len(), 1, "the rows stand on the dialog's fill");
+}
+
+/// Covers SETREE-014 and OPTIONS-024: the scroll bar comes and goes with the rows, without anything else that draws the tree again.
+#[test]
+fn set_rows_when_the_rows_stop_fitting_should_show_the_scroll_bar_at_once() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+
+    // Act
+    let shown = [3, 500, 3].map(|count| {
+        window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(rows(count), None, view_context)));
+        window.run_until_parked();
+        window.debug_bounds("tree-scroll-bar").is_some()
+    });
+
+    // Assert
+    assert_eq!(shown, [false, true, false]);
 }

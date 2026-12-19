@@ -29,7 +29,7 @@ pub use automation_client::AutomationClient;
 pub use automation_endpoint::AutomationEndpoint;
 pub use automation_error::AutomationError;
 pub use automation_host::answer_request;
-pub use automation_listener::listen_for_automation;
+pub use automation_listener::{AutomationListener, listen_for_automation};
 pub use automation_request::AutomationRequest;
 pub use automation_response::{AutomationResponse, RunOutcome};
 pub use channel_automation_client::{ChannelAutomationClient, start_automation};

@@ -100,3 +100,29 @@ fn write_when_the_new_file_cannot_be_put_in_place_should_fail_and_keep_the_old_o
     assert!(matches!(&written, Err(SettingsFileError::Unwritable { path, .. }) if path == file.path()), "{written:?}");
     assert_eq!(file.read(), Ok(one("explorer.is-on", json!(false))));
 }
+
+/// Covers MCPOPTIONS-044 and MCPOPTIONS-046: a look gives what the file holds and nothing else, and leaves a broken file where it is.
+#[test]
+fn peek_when_the_file_cannot_be_understood_should_give_nothing_and_leave_it() {
+    let cases = [
+        ("an object", Some("{ \"mcp.enabled\": true }"), Some(one("mcp.enabled", json!(true)))),
+        ("half", Some("{ \"mcp.en"), None),
+        ("a list", Some("[]"), None),
+    ];
+    for (case, text, expected) in cases.into_iter().chain([("no file", None, Some(Map::new()))]) {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let file = SettingsFile::new(folder.path());
+        if let Some(written) = text {
+            fs::write(file.path(), written).expect("the file can be written");
+        }
+
+        // Act
+        let peeked = file.peek();
+
+        // Assert
+        assert_eq!(peeked, expected, "case: {case}");
+        assert_eq!(fs::read_to_string(file.path()).ok().as_deref(), text, "case: {case}");
+        assert!(!folder.path().join("settings.broken.json").exists(), "case: {case}");
+    }
+}

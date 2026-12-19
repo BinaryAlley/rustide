@@ -9,15 +9,18 @@ use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
     NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem,
     TopLevelMenu,
-    agent_permissions::add_agent_permissions,
+    agent_permissions::register_agent_permissions,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
     edit_menu::{edit_menu, register_edit_menu_commands},
     message_place::register_message_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
+    options_commands::register_options_commands,
+    options_window::OptionsWindow,
     question_commands::register_question_commands,
     saving_before_closing::exit_or_ask,
+    tools_menu::{register_tools_menu_commands, tools_menu},
     undo_commands::{register_undo_commands, undo_toolbar_group},
 };
 
@@ -104,16 +107,17 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     documents.update(app, |well, context| well.color_tabs(solution, context));
     register_navigation_commands(app, documents)?;
     register_message_commands(app, documents)?;
-    add_agent_permissions(app)?;
+    register_agent_permissions(app)?;
     register_undo_commands(app, documents)?;
     register_edit_menu_commands(app)?;
+    register_options_commands(app)?;
+    register_tools_menu_commands(app)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {
             return open_solution_at(&open_solution, PathBuf::from(path), handler_app);
         }
-        prompt_and_open(&open_solution, handler_app);
-        Ok(())
+        prompt_and_open(&open_solution, handler_app)
     });
     let close_solution = solution.clone();
     let close: CommandHandler = Rc::new(move |_, handler_app| {
@@ -160,7 +164,12 @@ fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut
 }
 
 /// Asks for a solution with the platform's open dialog and opens the one chosen, for whoever wanted the dialog.
-fn prompt_and_open(solution: &Entity<SolutionService>, app: &mut App) {
+///
+/// # Errors
+///
+/// Returns that an agent wants the dialog while the options window is open (OPTIONS-005).
+fn prompt_and_open(solution: &Entity<SolutionService>, app: &mut App) -> Result<(), String> {
+    OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app)?;
     let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
     let chosen_solution = solution.clone();
     let origin = CommandDispatcher::origin(app);
@@ -183,6 +192,7 @@ fn prompt_and_open(solution: &Entity<SolutionService>, app: &mut App) {
         }
     })
     .detach();
+    Ok(())
 }
 
 /// Returns what agents need for the shell's placeholder `id` (ADR 0006).
@@ -241,7 +251,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         TopLevelMenu { label: "View", items: view_menu() },
     ];
     for label in ["Git", "Project", "Build", "Debug", "Test", "Analyze", "Tools", "Extensions", "Window", "Help"] {
-        menus.push(TopLevelMenu { label, items: Vec::new() });
+        menus.push(TopLevelMenu { label, items: if label == "Tools" { tools_menu() } else { Vec::new() } });
     }
     menus
 }

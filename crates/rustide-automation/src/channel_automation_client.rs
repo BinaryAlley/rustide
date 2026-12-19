@@ -11,10 +11,10 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Global, Task};
+use gpui::{App, AppContext as _, AsyncApp, Global, Task};
 use parking_lot::Mutex;
-use rustide_commands::AgentConnectionId;
-use rustide_user_interface::{AgentConnections, AgentFolders, ExitWork, FolderPlace, WorkGuard, WorkInProgress, register_exit_work};
+use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_user_interface::{AgentConnections, AgentFolders, AgentPermissions, ExitWork, FolderPlace, WorkGuard, WorkInProgress, register_exit_work};
 
 use crate::{AutomationClient, AutomationError, AutomationRequest, AutomationResponse, automation_host::answer_request_of};
 
@@ -33,6 +33,8 @@ impl Global for Exchanges {}
 /// What a connection sends to the user interface thread, in the order it happens.
 #[derive(Debug)]
 enum ConnectionMessage {
+    /// The agent has come.
+    Began(AgentConnectionId),
     /// The agent was given folders.
     Folders {
         /// The connection it uses.
@@ -109,17 +111,33 @@ pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
         while let Ok(message) = receiver.recv().await {
             match message {
                 ConnectionMessage::Request { connection, request, reply } => {
-                    let response = task_app.update(|update_app| answer_request_of(connection, request, update_app));
+                    // Without an answer the agent learns that its connection has ended, when `reply` is dropped.
+                    let Some(response) = answer_agent(connection, request, task_app).await else { continue };
                     if reply.send(response).await.is_err() {
                         tracing::debug!("an automation client stopped waiting for its answer");
                     }
                 }
+                ConnectionMessage::Began(connection) => task_app.update(|update_app| AgentConnections::connect(update_app, connection)),
                 ConnectionMessage::Folders { connection, folders } => task_app.update(|update_app| AgentFolders::give(update_app, connection, folders)),
                 ConnectionMessage::Ended(connection) => task_app.update(|update_app| AgentConnections::end(update_app, connection)),
             }
         }
     });
     (ChannelAutomationClient { connection: Connection::open(sender, exchanges(app)) }, task)
+}
+
+/// Answers the `request` that came through `connection`. Before a command runs, the settings file is consulted in the background, so that what the user has
+/// switched off in another Rustide is off here too (MCPOPTIONS-044). Returns nothing when the connection has ended, or MCP has been switched off meanwhile.
+async fn answer_agent(connection: AgentConnectionId, request: AutomationRequest, app: &mut AsyncApp) -> Option<AutomationResponse> {
+    let was_on = app.update(|update_app| AgentPermissions::is_mcp_on(update_app));
+    if matches!(request, AutomationRequest::RunCommand { .. }) {
+        app.update(AgentPermissions::follow_settings_file).await;
+    }
+    app.update(|update_app| {
+        let is_switched_off = was_on && !AgentPermissions::is_mcp_on(update_app);
+        let has_ended = AgentConnections::has_ended(update_app, CommandOrigin::Agent(Some(connection)));
+        (!is_switched_off && !has_ended).then(|| answer_request_of(connection, request, update_app))
+    })
 }
 
 /// Returns what agents wait for in `app`, which Rustide finishes before it ends.
@@ -160,6 +178,12 @@ impl AutomationClient for ChannelAutomationClient {
         self.connection.sender.send_blocking(message).map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped answering".to_owned() })?;
         *self.connection.announced_folders.lock() = Some(folders.to_vec());
         Ok(())
+    }
+
+    fn begin_session(&self) {
+        if self.connection.sender.send_blocking(ConnectionMessage::Began(self.connection.id)).is_err() {
+            tracing::debug!("an agent connected after Rustide stopped answering");
+        }
     }
 
     fn send(&self, request: AutomationRequest) -> Result<AutomationResponse, AutomationError> {

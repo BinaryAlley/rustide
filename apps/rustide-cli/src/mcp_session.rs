@@ -8,11 +8,12 @@ use std::{
     time::Duration,
 };
 
+use async_channel::Sender;
 use gpui::{App, AppContext as _, FutureExt as _};
 use rustide::Workbench;
 use rustide_automation::{AutomationClient as _, AutomationEndpoint, TcpAutomationClient, start_automation};
 use rustide_git::GitServiceOptions;
-use rustide_user_interface::{DocumentEntry, ExitWork, exit_rustide, register_exit_work};
+use rustide_user_interface::{AgentConnections, AgentPermissions, DocumentEntry, ExitWork, exit_rustide, register_exit_work};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{CliArguments, serve_mcp};
@@ -25,7 +26,8 @@ const SESSION_PATIENCE: Duration = Duration::from_secs(10);
 
 /// Starts a headless Rustide in `app` and serves it over MCP on its own thread, reading `input` and writing `output`.
 /// Opens the solution `arguments` name first, whose Git repository is read as `git_options` say. When `input` ends and every request in it is answered, Rustide
-/// exits (EXITING-021). Unsaved changes are not written then; the standard error output names the documents that had some.
+/// exits (EXITING-021). It also exits as soon as the settings have been read and MCP is off in them, or is switched off later, whoever does that
+/// (MCPOPTIONS-011, MCPOPTIONS-012). Unsaved changes are not written then; the standard error output names the documents that had some.
 ///
 /// # Errors
 ///
@@ -46,6 +48,7 @@ pub fn start_headless_mcp(
     if let Some(path) = arguments.solution {
         workbench.solution.update(app, |service, context| service.open(path, context));
     }
+    client.begin_session();
     thread::Builder::new()
         .name("mcp".to_owned())
         .spawn(move || {
@@ -54,9 +57,19 @@ pub fn start_headless_mcp(
             }
         })
         .map_err(|error| error.to_string())?;
+    let (ending, has_ended) = async_channel::unbounded();
+    let switched_off = ending.clone();
+    app.spawn(async move |_| {
+        answering.await;
+        end_session(&ending);
+    })
+    .detach();
+    end_when_switched_off(app, switched_off);
     app.spawn(async move |task_app| {
         // Until here this task keeps the services, such as the one for Git, and from then on what the session finishes does.
-        answering.await;
+        if has_ended.recv().await.is_err() {
+            tracing::debug!("nothing can end the session any more, so it ends");
+        }
         task_app.update(|exit_app| {
             if let Err(error) = register_exit_work(exit_app, session_end(workbench)) {
                 tracing::warn!(%error, "a session ends without saying what is unsaved");
@@ -66,6 +79,31 @@ pub fn start_headless_mcp(
     })
     .detach();
     Ok(())
+}
+
+/// Ends the session through `ending` once the settings have been read and MCP is off, now or later.
+fn end_when_switched_off(app: &mut App, ending: Sender<()>) {
+    let changes = AgentPermissions::changes(app);
+    let loaded = AgentPermissions::follow_settings_file(app);
+    app.spawn(async move |task_app| {
+        loaded.await;
+        while task_app.update(|update_app| AgentPermissions::is_mcp_on(update_app)) {
+            if changes.recv().await.is_err() {
+                return;
+            }
+        }
+        // From here on the agent gets no answers any more.
+        task_app.update(AgentConnections::end_all);
+        end_session(&ending);
+    })
+    .detach();
+}
+
+/// Says through `ending` that the session is over.
+fn end_session(ending: &Sender<()>) {
+    if ending.try_send(()).is_err() {
+        tracing::debug!("the session has ended already");
+    }
 }
 
 /// Returns what the session of `workbench` does when its agent is gone: it names the documents with unsaved changes, since nobody is left to ask about them.

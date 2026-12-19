@@ -58,6 +58,12 @@ impl SettingsFile {
         self.load_or_keep_aside()
     }
 
+    /// Returns the names and values in the file as it is now, and nothing when it cannot be read or does not hold a JSON object. Unlike [`Self::read`] it
+    /// leaves a broken file where it is, because somebody may be writing it at this moment.
+    pub fn peek(&self) -> Option<Map<String, Value>> {
+        self.load().ok().and_then(Result::ok)
+    }
+
     /// Gives the names in `changes` their values and leaves every other name in the file as it is now, whoever wrote it. A new file takes the place of the old
     /// one in one step. A file that does not hold a JSON object is kept under another name first.
     ///

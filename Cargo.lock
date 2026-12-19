@@ -5016,6 +5016,7 @@ dependencies = [
  "rustide-platform",
  "rustide-text",
  "rustide-theme",
+ "rustide-user-interface",
  "rustide-workspace",
  "serde",
  "serde_json",
