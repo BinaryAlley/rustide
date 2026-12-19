@@ -87,10 +87,12 @@ Each requirement names its **stage** in brackets after its id, and its source: *
   that what the question named is still true. If not, nothing happens, and the question is shown again with the new
   facts (decision, as GITBASE-063). If nothing is left to ask, because the documents have been saved meanwhile, what the
   user started goes on without a question (decision, 2026-12-19).
-- **QUESTION-023** (stage 1) — **After saving, the save prompt looks again.** When a document has unsaved changes once the
-  files are written, be it one that was just saved or another one, nothing is closed and Rustide does not exit; the
-  question is shown again with what is unsaved now. So nothing typed while files were being written is lost (decision,
-  2026-12-19).
+- **QUESTION-023** (stage 1) — **After saving, the save prompt looks again** (decision, 2026-12-19). When something has
+  unsaved changes once the files are written, the question is shown again with what is unsaved now, so nothing typed
+  while files were being written is lost. When documents are being closed, only those count, and the ones without changes
+  close; another document with changes stays open and asks nothing. When Rustide exits, every document counts, and it
+  does not exit before. A document that could not be saved stays open with its changes, the status bar says why, and
+  Rustide does not exit; the question does not come back by itself, since the same failure would follow.
 
 ### Keyboard and mouse
 
