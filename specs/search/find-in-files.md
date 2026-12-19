@@ -252,7 +252,9 @@ All of this is decision, 2026-12-19, except where marked.
   - The commands are `find-in-files.toggle-column` with `column` (`file`, `line` or `column`) and
     `find-in-files.lock-column-widths`. Widths that were dragged are kept over a restart too. A right click on one of
     several selected rows keeps them all selected, as in the Error List. The line between two headings reacts 2 px beside
-    it too.
+    it too. Dragging it changes only the two columns beside it, and none gets narrower than 24 px (decision).
+  - The right click selects through `find-in-files.go-to-result` with `onlySelect`, which opens nothing (decision).
+  - A line that is too long for List View is cut off at the right edge and whole in the tooltip (decision).
 - **FINDFILES-075** (stage 2) — **The list of expressions** (FINDFILES-016), shown while regular expressions are on. A click
   puts the text at the caret or in place of the selection:
 
