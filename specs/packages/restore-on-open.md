@@ -37,9 +37,11 @@ both of 2026-12-19.
   (MAINWIN-046), with a cross that cancels it. The bar has no known end and says so by moving (decision).
 - **RESTORE-011** — What NuGet says goes to the Output window, with a source of its own named "Packages". The window does
   not come forward for it (decision).
-- **RESTORE-012** — **Colors and completion come by themselves** as soon as the packages are there: the projects concerned
-  are loaded again for the language services, and every open document gets its colors without being opened again
-  (operator: today it had to be). Text, caret, selection, scroll position and the steps of Undo stay as they are.
+- **RESTORE-012** — **Colors and completion come by themselves** as soon as the packages are there: the solution is
+  loaded again for the language services, and every open document gets its colors without being opened again
+  (operator: today it had to be). Text, caret, selection, scroll position and the steps of Undo stay as they are. What
+  was known before stays in use until then. If the first load is still going on, the new one takes its place, so that
+  two never run at once, and if the restore changed nothing, nothing is loaded again (decision).
 - **RESTORE-013** — **What works without packages works from the start.** The solution's own types and those of .NET have
   their colors as far as they can be known before the restore has ended. One project without packages takes nothing away
   from the others (decision).
