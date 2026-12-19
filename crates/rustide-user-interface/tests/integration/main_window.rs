@@ -769,3 +769,43 @@ fn simulate_click_when_the_new_project_list_opens_should_hang_it_from_the_button
     assert_eq!(list.left(), button.left() + border);
     assert_eq!(list.top(), button.bottom() - border);
 }
+
+/// Covers DOCK-027: pressing Ctrl while the pointer rests takes the guides away, and letting it go brings them back, also while the focus is outside the dock
+/// area, where changed modifier keys do not go through it.
+#[test]
+fn simulate_modifiers_change_when_the_focus_is_outside_the_dock_area_should_still_reach_the_drag() {
+    // Arrange
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    let title = window.debug_bounds("tool-window-title-text").expect("the title bar is drawn").center();
+    let aside = title - point(px(300.0), px(-100.0));
+    window.update(|drawn, _| drawn.activate_window());
+    window.run_until_parked();
+    window.simulate_mouse_down(title, MouseButton::Left, Modifiers::none());
+    for _ in 0..2 {
+        window.simulate_mouse_move(aside, Some(MouseButton::Left), Modifiers::none());
+        window.run_until_parked();
+    }
+    let elsewhere = window.update(|drawn, app| {
+        // Nothing drawn has this focus, so it goes to the main window itself (DOCK-044).
+        let elsewhere = app.focus_handle();
+        drawn.focus(&elsewhere, app);
+        elsewhere
+    });
+    window.run_until_parked();
+    let is_in_main_window = window.update(|drawn, app| drawn.focused(app).is_some_and(|focused| focused != elsewhere));
+    let at_first = window.debug_bounds("dock-edge-plate-left");
+
+    // Act
+    window.simulate_modifiers_change(Modifiers::control());
+    window.run_until_parked();
+    let while_held = window.debug_bounds("dock-edge-plate-left");
+    window.simulate_modifiers_change(Modifiers::none());
+    window.run_until_parked();
+    let after_release = window.debug_bounds("dock-edge-plate-left");
+
+    // Assert
+    assert!(is_in_main_window, "the focus did not go to the main window");
+    assert!(at_first.is_some(), "the guides are not drawn");
+    assert_eq!((while_held, after_release), (None, at_first));
+}

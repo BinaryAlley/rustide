@@ -10,6 +10,7 @@ mod dialog_button;
 mod dialog_controls;
 mod dialog_key;
 mod dock_area;
+mod dock_guides;
 mod docking;
 mod document_commands;
 mod document_edits;

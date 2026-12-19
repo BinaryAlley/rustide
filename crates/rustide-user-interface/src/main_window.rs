@@ -1,8 +1,8 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, NavigationDirection, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
+    NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -329,6 +329,9 @@ impl Render for MainWindow {
             .id("main-window")
             .track_focus(&self.focus_handle)
             .on_action(run_shortcut)
+            .on_modifiers_changed(context.listener(|this, event: &ModifiersChangedEvent, _, context| {
+                this.dock_area.update(context, |area, area_context| area.modifiers_changed(event.modifiers, area_context));
+            }))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), |_, _, mouse_app| run_command(NAVIGATE_BACKWARD, mouse_app))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), |_, _, mouse_app| run_command(NAVIGATE_FORWARD, mouse_app))
             .flex()

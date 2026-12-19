@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-cli`.
 
 mod dangerous_actions_over_mcp;
+mod docking_over_mcp;
 mod error_list_over_mcp;
 mod exit_codes;
 mod find_in_files_folders;

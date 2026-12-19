@@ -97,16 +97,24 @@ pub struct ThemeColors {
     pub editor_surface: ThemeColor,
     /// The bar of an auto-hidden tool window tab.
     pub auto_hide_bar: ThemeColor,
-    /// The fill of a dock target (DOCK-013).
+    /// The fill of a dock target of the cross (DOCK-013), partly transparent.
     pub dock_target_fill: ThemeColor,
-    /// The border of a dock target.
+    /// The border of a dock target of the cross.
     pub dock_target_border: ThemeColor,
     /// The window glyph inside a dock target.
     pub dock_target_glyph: ThemeColor,
-    /// The fill of the plate behind the cross of dock targets.
+    /// The fill of the plate behind the cross of dock targets, partly transparent.
     pub dock_plate_fill: ThemeColor,
     /// The border of the plate behind the cross of dock targets.
     pub dock_plate_border: ThemeColor,
+    /// The fill of a dock target at an edge, which lets more shine through than one of the cross (DOCK-015).
+    pub edge_target_fill: ThemeColor,
+    /// The border of a dock target at an edge.
+    pub edge_target_border: ThemeColor,
+    /// The fill of the plate behind a dock target at an edge, partly transparent.
+    pub edge_plate_fill: ThemeColor,
+    /// The border of the plate behind a dock target at an edge.
+    pub edge_plate_border: ThemeColor,
     /// The fill of the drop preview: the accent color, partly transparent (DOCK-016).
     pub drop_preview_fill: ThemeColor,
     /// The border of the drop preview.

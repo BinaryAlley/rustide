@@ -129,7 +129,21 @@ pub struct ThemeMetrics {
     pub dock_target_gap: LogicalPixels,
     /// The margin of the plate around the cross of dock targets.
     pub dock_plate_margin: LogicalPixels,
-    /// The distance of an edge dock target from the main window's edge.
+    /// How far the diagonal across each inner corner of the cross's plate reaches along the two arms beside it.
+    pub dock_plate_corner_cut: LogicalPixels,
+    /// The radius of a dock target's corners.
+    pub dock_target_corner_radius: LogicalPixels,
+    /// The distance of the glyph on a dock target from the target's edges.
+    pub dock_glyph_inset: LogicalPixels,
+    /// The thickness of the lines in the glyph on a dock target, and the side of the dots in its dotted line.
+    pub dock_glyph_line: LogicalPixels,
+    /// The height of the title strip in the glyph on a dock target.
+    pub dock_glyph_title_strip: LogicalPixels,
+    /// The size of the arrow on a dock target, in the direction it points to.
+    pub dock_arrow_depth: LogicalPixels,
+    /// The size of the arrow on a dock target, across the direction it points to.
+    pub dock_arrow_length: LogicalPixels,
+    /// The distance of an edge dock target from the edge of the area that holds the panes.
     pub edge_target_inset: LogicalPixels,
     /// The width of the drop preview's border.
     pub drop_preview_border: LogicalPixels,

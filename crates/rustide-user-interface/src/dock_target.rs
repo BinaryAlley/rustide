@@ -16,22 +16,33 @@ pub enum DockTarget {
         /// Where relative to it.
         position: GroupPosition,
     },
+    /// Relative to the document area (a target of the cross over it, DOCK-056).
+    Documents(GroupPosition),
 }
 
-/// Where a tool window goes relative to a tab group.
+/// Where a tool window goes relative to a tab group or to the document area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GroupPosition {
-    /// Into the group, as a tab (the center target).
+    /// Into it, as a tab (the center target).
     Center,
-    /// Beside the group, splitting its pane (an inner target).
+    /// Beside it, splitting its pane (an inner target).
     Inside(DockSide),
-    /// Beside the split that holds the group (an outer target).
+    /// Beside the split that holds the group, or beside the document area (an outer target).
     Outside(DockSide),
 }
 
 impl DockTarget {
-    /// Reads a target written as automation writes it: `edge:<side>`, `group:<number>:center`,
-    /// `group:<number>:inside:<side>` or `group:<number>:outside:<side>`.
+    /// Returns whether a window can be docked to the target already (DOCK-056). The others are drawn in red, and [`DockLayout::dock`](crate::DockLayout::dock)
+    /// refuses them.
+    pub const fn is_implemented(self) -> bool {
+        match self {
+            Self::MainWindowEdge(_) | Self::Group { .. } | Self::Documents(GroupPosition::Outside(_)) => true,
+            Self::Documents(GroupPosition::Center | GroupPosition::Inside(_)) => false,
+        }
+    }
+
+    /// Reads a target written as automation writes it: `edge:<side>`, `group:<number>:<position>` or `documents:<position>`, where the position is `center`,
+    /// `inside:<side>` or `outside:<side>`.
     ///
     /// # Errors
     ///
@@ -39,20 +50,49 @@ impl DockTarget {
     pub fn parse(text: &str) -> Result<Self, DockingError> {
         let invalid = || DockingError::InvalidTarget { text: text.to_owned() };
         let parts: Vec<&str> = text.split(':').collect();
-        let side = |name: &str| DockSide::from_name(name).ok_or_else(invalid);
-        match parts.as_slice() {
-            ["edge", name] => Ok(Self::MainWindowEdge(side(name)?)),
+        let target = match parts.as_slice() {
+            ["edge", name] => DockSide::from_name(name).map(Self::MainWindowEdge),
             ["group", number, rest @ ..] => {
-                let group = GroupId(number.parse().map_err(|_| invalid())?);
-                let position = match rest {
-                    ["center"] => GroupPosition::Center,
-                    ["inside", name] => GroupPosition::Inside(side(name)?),
-                    ["outside", name] => GroupPosition::Outside(side(name)?),
-                    _ => return Err(invalid()),
-                };
-                Ok(Self::Group { group, position })
+                number.parse().ok().zip(GroupPosition::parse(rest)).map(|(number, position)| Self::Group { group: GroupId(number), position })
             }
-            _ => Err(invalid()),
+            ["documents", rest @ ..] => GroupPosition::parse(rest).map(Self::Documents),
+            _ => None,
+        };
+        target.ok_or_else(invalid)
+    }
+}
+
+impl GroupPosition {
+    /// Every position: the center, the four inner ones and the four outer ones.
+    pub(crate) const ALL: [Self; 9] = [
+        Self::Center,
+        Self::Inside(DockSide::Left),
+        Self::Inside(DockSide::Top),
+        Self::Inside(DockSide::Right),
+        Self::Inside(DockSide::Bottom),
+        Self::Outside(DockSide::Left),
+        Self::Outside(DockSide::Top),
+        Self::Outside(DockSide::Right),
+        Self::Outside(DockSide::Bottom),
+    ];
+
+    /// Returns the position whose text has `parts` between its colons, as [`fmt::Display`] writes it.
+    fn parse(parts: &[&str]) -> Option<Self> {
+        match parts {
+            ["center"] => Some(Self::Center),
+            ["inside", name] => DockSide::from_name(name).map(Self::Inside),
+            ["outside", name] => DockSide::from_name(name).map(Self::Outside),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for GroupPosition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Center => write!(formatter, "center"),
+            Self::Inside(side) => write!(formatter, "inside:{}", side.name()),
+            Self::Outside(side) => write!(formatter, "outside:{}", side.name()),
         }
     }
 }
@@ -61,9 +101,8 @@ impl fmt::Display for DockTarget {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MainWindowEdge(side) => write!(formatter, "edge:{}", side.name()),
-            Self::Group { group, position: GroupPosition::Center } => write!(formatter, "group:{}:center", group.0),
-            Self::Group { group, position: GroupPosition::Inside(side) } => write!(formatter, "group:{}:inside:{}", group.0, side.name()),
-            Self::Group { group, position: GroupPosition::Outside(side) } => write!(formatter, "group:{}:outside:{}", group.0, side.name()),
+            Self::Group { group, position } => write!(formatter, "group:{}:{position}", group.0),
+            Self::Documents(position) => write!(formatter, "documents:{position}"),
         }
     }
 }

@@ -9,18 +9,21 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyWindowHandle, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window,
-    WindowBounds, WindowKind, WindowOptions, canvas, deferred, div, font, point, px, size, svg,
+    AnyElement, AnyWindowHandle, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, ModifiersChangedEvent, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun,
+    WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, canvas, deferred, div, font, point, px, size, svg,
 };
 use rustide_commands::CommandArguments;
-use rustide_theme::Theme;
+use rustide_theme::{Theme, ThemeMetrics};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockGuide, DockNode, DockSide, DockingEvent, DockingService, DocumentWell, DocumentWellView, FLOAT,
-    FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, cross_guides,
+    ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockingEvent, DockingService, DocumentWell, DocumentWellView,
+    FLOAT, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId,
+    cross_guides,
+    dock_guides::DockGuides,
+    dock_overlay::render_dock_overlay,
     docking_commands::SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER,
-    drop_preview, edge_guides, guide_at,
+    drop_preview, edge_guides,
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
@@ -35,8 +38,28 @@ struct DrawnBounds {
     area: Option<Bounds<Pixels>>,
     /// Each node, by its path from the root.
     nodes: HashMap<Vec<usize>, Bounds<Pixels>>,
-    /// Each docked group, with its path.
-    groups: HashMap<GroupId, (Vec<usize>, Bounds<Pixels>)>,
+    /// Each pane, with its path.
+    panes: HashMap<DockPane, (Vec<usize>, Bounds<Pixels>)>,
+}
+
+impl DrawnBounds {
+    /// Returns where the pane of `group` is, if it is docked and takes space.
+    fn group(&self, group: GroupId) -> Option<Bounds<Pixels>> {
+        self.panes.get(&DockPane::Group(group)).map(|(_, bounds)| *bounds)
+    }
+
+    /// Returns the cross over `pane`.
+    fn cross(&self, pane: DockPane, metrics: &ThemeMetrics) -> Option<DockCross> {
+        self.panes.get(&pane).map(|(_, bounds)| cross_guides(pane, *bounds, metrics))
+    }
+
+    /// Returns the pane that the cross belongs over while the pointer is at `position`: `shown`, which it is over now, as long as the pointer is on its plate
+    /// (DOCK-058), and otherwise the pane under the pointer (DOCK-013).
+    fn pane_of_cross(&self, shown: Option<DockPane>, position: Point<Pixels>, metrics: &ThemeMetrics) -> Option<DockPane> {
+        shown
+            .filter(|pane| self.cross(*pane, metrics).is_some_and(|cross| cross.is_on_plate(position, metrics)))
+            .or_else(|| self.panes.iter().find(|(_, (_, bounds))| bounds.contains(&position)).map(|(pane, _)| *pane))
+    }
 }
 
 /// A drag in progress.
@@ -76,6 +99,8 @@ enum Drag {
         pane_size: Option<gpui::Size<Pixels>>,
         /// Whether Ctrl is held, which keeps the window from docking (DOCK-027).
         is_docking_suppressed: bool,
+        /// The pane that the cross of targets is over.
+        pane: Option<DockPane>,
     },
 }
 
@@ -157,7 +182,7 @@ impl DockArea {
             return;
         }
         let items = position_menu_items(service, id);
-        let group_bounds = service.layout().group_of(id).and_then(|group| self.drawn.borrow().groups.get(&group.id).map(|(_, bounds)| *bounds));
+        let group_bounds = service.layout().group_of(id).and_then(|group| self.drawn.borrow().group(group.id));
         let title_height = ActiveTheme::of(context).metrics.tool_window_title_height.get();
         let origin = group_bounds.map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.right() - px(50.0), bounds.top() + px(title_height)));
         let popup = context.new(|popup_context| MenuPopup::new(items, origin, window, popup_context));
@@ -281,19 +306,32 @@ impl DockArea {
             Some(Drag::Pressed { id, start }) => {
                 let moved = f32::from((position.x - start.x).abs()).max(f32::from((position.y - start.y).abs()));
                 if moved >= DRAG_THRESHOLD {
-                    let pane =
-                        self.docking.read(context).layout().group_of(id).and_then(|group| self.drawn.borrow().groups.get(&group.id).map(|(_, bounds)| *bounds));
-                    let grab = pane.map_or_else(|| point(px(0.0), px(0.0)), |bounds| start - bounds.origin);
-                    let pane_size = pane.map(|bounds| bounds.size);
-                    self.drag = Some(Drag::Window { id, position, grab, pane_size, is_docking_suppressed: is_control_held });
+                    let drawn = self.drawn.borrow();
+                    let dragged = self.docking.read(context).layout().group_of(id).and_then(|group| drawn.group(group.id));
+                    let grab = dragged.map_or_else(|| point(px(0.0), px(0.0)), |bounds| start - bounds.origin);
+                    let pane_size = dragged.map(|bounds| bounds.size);
+                    let pane = drawn.pane_of_cross(None, position, &ActiveTheme::of(context).metrics);
+                    drop(drawn);
+                    self.drag = Some(Drag::Window { id, position, grab, pane_size, is_docking_suppressed: is_control_held, pane });
                     context.notify();
                 }
             }
-            Some(Drag::Window { id, grab, pane_size, .. }) => {
-                self.drag = Some(Drag::Window { id, position, grab, pane_size, is_docking_suppressed: is_control_held });
+            Some(Drag::Window { id, grab, pane_size, is_docking_suppressed, pane: last, .. }) => {
+                // While the guides are hidden, there is no cross that could wait for the pointer.
+                let shown = last.filter(|_| !is_docking_suppressed);
+                let pane = self.drawn.borrow().pane_of_cross(shown, position, &ActiveTheme::of(context).metrics);
+                self.drag = Some(Drag::Window { id, position, grab, pane_size, is_docking_suppressed: is_control_held, pane });
                 context.notify();
             }
             None => {}
+        }
+    }
+
+    /// Follows the modifier keys during a window drag, also while the pointer rests (DOCK-027). Whoever draws the dock area calls this for keys that change
+    /// while the focus is outside it, because a changed modifier key only goes to the element with the focus and to what contains that.
+    pub(crate) fn modifiers_changed(&mut self, modifiers: Modifiers, context: &mut Context<'_, Self>) {
+        if let Some(Drag::Window { position, .. }) = self.drag {
+            self.drag_moved(position, modifiers.control, context);
         }
     }
 
@@ -301,11 +339,12 @@ impl DockArea {
     /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). `window_origin` is where the main window
     /// is on the screen.
     fn drag_ended(&mut self, window_origin: Point<Pixels>, context: &mut Context<'_, Self>) {
-        let guides = self.guides(context);
+        let metrics = ActiveTheme::of(context).metrics;
+        let guides = self.guides(&metrics);
         let drag = self.drag.take();
         context.notify();
         let Some(Drag::Window { id, position, grab, pane_size, .. }) = drag else { return };
-        let (command, arguments) = if let Some(guide) = guide_at(&guides, position) {
+        let (command, arguments) = if let Some(guide) = guides.and_then(|shown| shown.at(position, &metrics)) {
             (DOCK_TOOL_WINDOW, CommandArguments::default().with("toolWindow", id.as_str()).with("target", guide.target.to_string()))
         } else {
             let corner = window_origin + position - grab;
@@ -322,18 +361,27 @@ impl DockArea {
         tracing::debug!(?outcome, "tool window dropped");
     }
 
-    /// Returns the guides shown while a window is dragged: the edge targets and the cross over the pane under the
-    /// pointer.
-    fn guides(&self, app: &gpui::App) -> Vec<DockGuide> {
-        let Some(Drag::Window { position, is_docking_suppressed: false, .. }) = &self.drag else { return Vec::new() };
-        let metrics = ActiveTheme::of(app).metrics;
+    /// Returns the guides shown while a window is dragged: the edge targets and the cross over one pane. With Ctrl held there are none (DOCK-027).
+    fn guides(&self, metrics: &ThemeMetrics) -> Option<DockGuides> {
+        let Some(Drag::Window { pane, is_docking_suppressed: false, .. }) = &self.drag else { return None };
         let drawn = self.drawn.borrow();
-        let Some(area) = drawn.area else { return Vec::new() };
-        let mut guides = edge_guides(area, &metrics);
-        if let Some((group, (_, pane))) = drawn.groups.iter().find(|(_, (_, bounds))| bounds.contains(position)) {
-            guides.extend(cross_guides(*group, *pane, &metrics).guides);
-        }
-        guides
+        Some(DockGuides { edges: edge_guides(drawn.area?, metrics), cross: pane.and_then(|shown| drawn.cross(shown, metrics)) })
+    }
+
+    /// Returns an invisible element that records where its parent, which shows `pane` at `path`, is drawn.
+    fn pane_recorder(&self, pane: DockPane, path: &[usize]) -> impl IntoElement {
+        let drawn = Rc::clone(&self.drawn);
+        let pane_path = path.to_vec();
+        canvas(
+            move |bounds, _, _| {
+                drawn.borrow_mut().panes.insert(pane, (pane_path, bounds));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
     /// Returns the docked tree from `node` at `path`, or `None` when it takes no space.
@@ -344,7 +392,10 @@ impl DockArea {
         }
         let theme = ActiveTheme::of(context);
         match node {
-            DockNode::DocumentWell => Some(div().size_full().child(self.document_well.clone()).into_any_element()),
+            DockNode::DocumentWell => {
+                let pane = div().debug_selector(|| "document-area".to_owned()).relative().size_full().child(self.document_well.clone());
+                Some(pane.child(self.pane_recorder(DockPane::Documents, path)).into_any_element())
+            }
             DockNode::Group(group) => {
                 let entity = context.entity().downgrade();
                 let on_press: TitlePress = Rc::new(move |id, event, _, press_app| {
@@ -355,19 +406,7 @@ impl DockArea {
                 let group = group.clone();
                 let docking = self.docking.clone();
                 let frame = render_group_frame(&group, &docking, FramePlace::Docked, Some(on_press), window, context)?;
-                let drawn = Rc::clone(&self.drawn);
-                let group_path = path.to_vec();
-                let recorder = canvas(
-                    move |bounds, _, _| {
-                        drawn.borrow_mut().groups.insert(group.id, (group_path, bounds));
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full();
-                Some(div().relative().size_full().child(frame).child(recorder).into_any_element())
+                Some(div().relative().size_full().child(frame).child(self.pane_recorder(DockPane::Group(group.id), path)).into_any_element())
             }
             DockNode::Split(split) => Some(self.render_split(split, path, &theme, window, context)),
         }
@@ -520,65 +559,22 @@ impl DockArea {
         Some(panel.child(frame).into_any_element())
     }
 
-    /// Returns the dock guides and the drop preview while a window is dragged (DOCK-013 to DOCK-016).
-    fn render_drag_overlay(&self, theme: &Theme, app: &gpui::App) -> Option<AnyElement> {
-        let Some(Drag::Window { position, .. }) = &self.drag else { return None };
-        let colors = &theme.colors;
+    /// Returns the dock guides and the drop preview while a window is dragged (DOCK-013 to DOCK-016). A target that is not implemented has no preview
+    /// (DOCK-056).
+    fn render_drag_overlay(&self, theme: &Theme) -> Option<AnyElement> {
+        let Some(Drag::Window { position, pane: pane_under, .. }) = &self.drag else { return None };
+        let guides = self.guides(&theme.metrics)?;
         let drawn = self.drawn.borrow();
         let area = drawn.area?;
-        let guides = self.guides(app);
-        let pane_under = drawn.groups.iter().find(|(_, (_, bounds))| bounds.contains(position)).map(|(group, (path, bounds))| (*group, path.clone(), *bounds));
-        let mut overlay = div().absolute().top(px(0.0)).left(px(0.0)).size_full();
-        if let Some(guide) = guide_at(&guides, *position) {
-            let (pane, outer) = pane_under.as_ref().map_or((area, area), |(_, path, pane)| {
+        let preview = guides.at(*position, &theme.metrics).filter(|guide| guide.target.is_implemented()).map(|guide| {
+            let (pane, outer) = pane_under.and_then(|pane| drawn.panes.get(&pane)).map_or((area, area), |(path, pane)| {
                 let outer = path.split_last().and_then(|(_, parent)| drawn.nodes.get(parent).copied()).unwrap_or(area);
                 (*pane, outer)
             });
-            let preview = drop_preview(guide.target, area, pane, outer, theme.metrics.side_pane_width_fraction);
-            overlay = overlay.child(
-                placed(preview, area)
-                    .bg(to_color(colors.drop_preview_fill))
-                    .border(px(theme.metrics.drop_preview_border.get()))
-                    .border_color(to_color(colors.drop_preview_border)),
-            );
-        }
-        if let Some((group, _, pane)) = pane_under {
-            let cross = cross_guides(group, pane, &theme.metrics);
-            overlay = overlay.child(placed(cross.plate, area).bg(to_color(colors.dock_plate_fill)).border_1().border_color(to_color(colors.dock_plate_border)));
-        }
-        for guide in guides {
-            overlay = overlay.child(
-                placed(guide.bounds, area)
-                    .bg(to_color(colors.dock_target_fill))
-                    .border_1()
-                    .border_color(to_color(colors.dock_target_border))
-                    .p(px(7.0))
-                    .child(target_glyph(guide.target).border_color(to_color(colors.dock_target_glyph))),
-            );
-        }
-        Some(deferred(overlay).with_priority(3).into_any_element())
+            drop_preview(guide.target, area, pane, outer, theme.metrics.side_pane_width_fraction)
+        });
+        Some(deferred(render_dock_overlay(&guides, preview, area.origin, theme)).with_priority(3).into_any_element())
     }
-}
-
-/// Returns the glyph of a dock target: a window outline whose thick side shows where the window would go.
-fn target_glyph(target: crate::DockTarget) -> gpui::Div {
-    let glyph = div().size_full().border_1();
-    let side = match target {
-        crate::DockTarget::MainWindowEdge(side)
-        | crate::DockTarget::Group { position: crate::GroupPosition::Inside(side) | crate::GroupPosition::Outside(side), .. } => side,
-        crate::DockTarget::Group { position: crate::GroupPosition::Center, .. } => return glyph.border_t_4().border_b_4(),
-    };
-    match side {
-        DockSide::Left => glyph.border_l_4(),
-        DockSide::Top => glyph.border_t_4(),
-        DockSide::Right => glyph.border_r_4(),
-        DockSide::Bottom => glyph.border_b_4(),
-    }
-}
-
-/// Returns a div placed at `bounds`, which are window coordinates, inside the dock area at `area`.
-fn placed(bounds: Bounds<Pixels>, area: Bounds<Pixels>) -> gpui::Div {
-    div().absolute().left(bounds.left() - area.left()).top(bounds.top() - area.top()).w(bounds.size.width).h(bounds.size.height)
 }
 
 impl Render for DockArea {
@@ -597,9 +593,9 @@ impl Render for DockArea {
         let bottom = side(DockSide::Bottom).unwrap_or_else(|| div().h(margin).flex_none().into_any_element());
         let top = side(DockSide::Top);
         let slid_out = self.render_slid_out(&strips, &theme, window, context);
-        let overlay = self.render_drag_overlay(&theme, context);
+        let overlay = self.render_drag_overlay(&theme);
         self.drawn.borrow_mut().nodes.clear();
-        self.drawn.borrow_mut().groups.clear();
+        self.drawn.borrow_mut().panes.clear();
         let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));
         let middle = div()
             .flex()
@@ -611,7 +607,18 @@ impl Render for DockArea {
             .child(div().relative().flex_1().min_h_0().children(docked).child(area_recorder).children(overlay))
             .child(bottom);
         let menu = self.position_menu.as_ref().map(|(popup, _)| popup.clone());
-        div().relative().flex().flex_row().size_full().child(left).child(middle).child(right).children(slid_out).children(listener).children(menu)
+        div()
+            .on_modifiers_changed(context.listener(|this, event: &ModifiersChangedEvent, _, context| this.modifiers_changed(event.modifiers, context)))
+            .relative()
+            .flex()
+            .flex_row()
+            .size_full()
+            .child(left)
+            .child(middle)
+            .child(right)
+            .children(slid_out)
+            .children(listener)
+            .children(menu)
     }
 }
 
@@ -624,9 +631,13 @@ fn drag_listener(area: WeakEntity<DockArea>) -> AnyElement {
                 tracing::debug!("the dock area is gone");
             }
         },
-        move |_: &MouseUpEvent, released_window, app| {
+        move |event: &MouseUpEvent, released_window, app| {
             let window_origin = released_window.bounds().origin;
-            if area.update(app, |this, context| this.drag_ended(window_origin, context)).is_err() {
+            let ended = area.update(app, |this, context| {
+                this.modifiers_changed(event.modifiers, context);
+                this.drag_ended(window_origin, context);
+            });
+            if ended.is_err() {
                 tracing::debug!("the dock area is gone");
             }
         },

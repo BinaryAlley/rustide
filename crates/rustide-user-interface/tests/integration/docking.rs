@@ -1,7 +1,10 @@
 //! Integration tests for the docking commands, run as automation runs them, and for the dock area drawn in a
 //! headless window.
 
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Modifiers, Render, TestAppContext, Window, div, point, px};
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, Render, TestAppContext, Window, div, point,
+    px,
+};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -37,7 +40,7 @@ impl Focusable for BlankToolWindow {
 
 impl Render for BlankToolWindow {
     fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
-        div()
+        div().track_focus(&self.focus_handle)
     }
 }
 

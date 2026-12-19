@@ -33,6 +33,12 @@ pub enum DockingError {
         /// The text.
         text: String,
     },
+    /// Docking to this target does not exist yet (DOCK-056).
+    #[error("docking to {target} is not available in Rustide yet")]
+    TargetNotImplemented {
+        /// The target, written as automation writes it.
+        target: String,
+    },
     /// A split path does not lead to a split with a child after the given index.
     #[error("there is no splitter {index} in the split at {path}")]
     UnknownSplitter {

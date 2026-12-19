@@ -82,7 +82,7 @@ const DOCK_PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "toolWindow", description: "The identifier of the tool window.", kind: ParameterKind::Text, is_required: true },
     CommandParameter {
         name: "target",
-        description: "Where to dock it: edge:<side>, group:<number>:center, group:<number>:inside:<side> or group:<number>:outside:<side>, with sides left, top, right or bottom and group numbers from the state shell.docking.",
+        description: "Where to dock it: edge:<side>, group:<number>:center, group:<number>:inside:<side>, group:<number>:outside:<side>, documents:center, documents:inside:<side> or documents:outside:<side>, with sides left, top, right or bottom and group numbers from the state shell.docking, which also says which of the documents' targets are implemented.",
         kind: ParameterKind::Text,
         is_required: true,
     },

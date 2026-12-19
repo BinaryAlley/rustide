@@ -1,0 +1,127 @@
+//! Drawing the dock guides and the drop preview while a tool window is dragged (DOCK-013 to DOCK-016).
+
+use std::iter::successors;
+
+use gpui::{
+    AnyElement, BorderStyle, Bounds, Canvas, Div, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, Point, Styled as _,
+    Window, canvas, div, fill, outline, point, px, size,
+};
+use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
+
+use crate::{
+    DockGuide, DockSide, SplitAxis, TargetArrow,
+    dock_guides::{DockGuides, plate_outline, target_glyph},
+    to_color,
+    triangle::paint_polygon,
+};
+
+/// The colors of a dock target.
+#[derive(Debug, Clone, Copy)]
+struct TargetColors {
+    /// Its fill.
+    fill: ThemeColor,
+    /// Its border.
+    border: ThemeColor,
+}
+
+/// Returns `guides` and the drop preview at `preview`, for an element that fills an area whose top left corner is at `origin`, in the coordinates of the
+/// guides. The cross is on top of the edge targets (DOCK-058).
+pub(crate) fn render_dock_overlay(guides: &DockGuides, preview: Option<Bounds<Pixels>>, origin: Point<Pixels>, theme: &Theme) -> AnyElement {
+    let colors = &theme.colors;
+    let mut overlay = div().absolute().top(px(0.0)).left(px(0.0)).size_full();
+    if let Some(preview) = preview {
+        overlay = overlay.child(
+            placed(preview, origin, "drop-preview".to_owned())
+                .bg(to_color(colors.drop_preview_fill))
+                .border(px(theme.metrics.drop_preview_border.get()))
+                .border_color(to_color(colors.drop_preview_border)),
+        );
+    }
+    let at_edge = TargetColors { fill: colors.edge_target_fill, border: colors.edge_target_border };
+    for (edge, side) in guides.edges.iter().zip(DockSide::ALL) {
+        let plate = placed(edge.plate, origin, format!("dock-edge-plate-{}", side.name()))
+            .bg(to_color(colors.edge_plate_fill))
+            .border_1()
+            .border_color(to_color(colors.edge_plate_border));
+        overlay = overlay.child(plate).child(render_target(edge.guide, at_edge, origin, theme));
+    }
+    if let Some(cross) = &guides.cross {
+        let in_cross = TargetColors { fill: colors.dock_target_fill, border: colors.dock_target_border };
+        overlay = overlay
+            .child(placed(cross.plate, origin, "dock-cross-plate".to_owned()).child(cross_plate(theme)))
+            .children(cross.guides.iter().map(|guide| render_target(*guide, in_cross, origin, theme)));
+    }
+    overlay.into_any_element()
+}
+
+/// Returns the target of `guide` with its glyph, which is red when docking there is not implemented (DOCK-056).
+fn render_target(guide: DockGuide, colors: TargetColors, origin: Point<Pixels>, theme: &Theme) -> Div {
+    let surface = div()
+        .absolute()
+        .size_full()
+        .rounded(px(theme.metrics.dock_target_corner_radius.get()))
+        .bg(to_color(colors.fill))
+        .border_1()
+        .border_color(to_color(colors.border));
+    let color = to_color(if guide.target.is_implemented() { theme.colors.dock_target_glyph } else { theme.colors.not_implemented_text });
+    let metrics = theme.metrics.clone();
+    let glyph = canvas(|_, _, _| (), move |bounds, (), window, _| paint_glyph(DockGuide { bounds, ..guide }, &metrics, color, window)).absolute().size_full();
+    placed(guide.bounds, origin, format!("dock-target-{}", guide.target)).child(surface).child(glyph)
+}
+
+/// Paints what is on the target of `guide` (DOCK-014).
+fn paint_glyph(guide: DockGuide, metrics: &ThemeMetrics, color: Hsla, window: &mut Window) {
+    let glyph = target_glyph(guide, metrics);
+    window.paint_quad(outline(glyph.window, color, BorderStyle::Solid));
+    window.paint_quad(fill(glyph.title_strip, color));
+    if let Some(line) = glyph.divider {
+        for dot in dots(line) {
+            window.paint_quad(fill(dot, color));
+        }
+    }
+    if let Some(arrow) = glyph.arrow {
+        paint_polygon(PathBuilder::fill(), &arrow_corners(arrow), color, window);
+    }
+}
+
+/// Returns the dots of a dotted `line`: squares as wide as the line, with gaps of the same size between them.
+fn dots(line: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>> {
+    let side = line.size.width.min(line.size.height);
+    let step = if line.size.width > line.size.height { point(side * 2.0, px(0.0)) } else { point(px(0.0), side * 2.0) };
+    let first = Bounds::new(line.origin, size(side, side));
+    successors(Some(first), move |dot| Some(*dot + step)).take_while(move |dot| line.contains(&dot.origin))
+}
+
+/// Returns the corners of `arrow`: its tip on the side that it points to, and the other two at its opposite side.
+fn arrow_corners(arrow: TargetArrow) -> [Point<Pixels>; 3] {
+    let bounds = arrow.bounds;
+    let center = bounds.center();
+    let (near, far) = if arrow.side.comes_first() { (bounds.origin, bounds.bottom_right()) } else { (bounds.bottom_right(), bounds.origin) };
+    match arrow.side.axis() {
+        SplitAxis::Row => [point(near.x, center.y), point(far.x, near.y), far],
+        SplitAxis::Column => [point(center.x, near.y), point(near.x, far.y), far],
+    }
+}
+
+/// Returns the plate of the cross, which has the shape of a cross too.
+fn cross_plate(theme: &Theme) -> Canvas<()> {
+    let metrics = theme.metrics.clone();
+    let (plate_fill, border) = (to_color(theme.colors.dock_plate_fill), to_color(theme.colors.dock_plate_border));
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let line = metrics.dock_glyph_line.get();
+            paint_polygon(PathBuilder::fill(), &plate_outline(bounds, &metrics, 0.0), plate_fill, window);
+            // The middle of the border's line is half its width inside, so that the line covers whole pixels.
+            paint_polygon(PathBuilder::stroke(px(line)), &plate_outline(bounds, &metrics, line / 2.0), border, window);
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// Returns a div at `bounds` for a parent whose top left corner is at `origin`, which tests find by `selector`.
+fn placed(bounds: Bounds<Pixels>, origin: Point<Pixels>, selector: String) -> Div {
+    let place = bounds.origin - origin;
+    div().debug_selector(move || selector).absolute().left(place.x).top(place.y).w(bounds.size.width).h(bounds.size.height)
+}

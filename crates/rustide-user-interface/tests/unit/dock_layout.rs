@@ -1,5 +1,7 @@
 //! Unit tests for [`DockLayout`].
 
+use std::collections::BTreeMap;
+
 use crate::{
     DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, SplitAxis, ToolWindowId,
 };
@@ -548,4 +550,239 @@ fn share_edge_when_two_windows_are_docked_hidden_floating_or_unknown_should_comp
     // Assert
     assert_eq!((docked, hidden, floating), ([true, false], Ok([true, false]), Ok([false, false])));
     assert!(!unknown, "unknown windows are at no edge");
+}
+
+/// A part of the main window, as shares of it: left, top, right and bottom.
+type Area = [f32; 4];
+
+/// Returns the area of the documents (`None`) and of each group that takes space, by the number of the group. Splitters take no space here.
+fn areas(layout: &DockLayout) -> BTreeMap<Option<GroupId>, Area> {
+    let mut found = BTreeMap::new();
+    collect_areas(layout, layout.root(), [0.0, 0.0, 1.0, 1.0], &mut found);
+    found
+}
+
+/// Adds the areas of the panes in `node`, which is at `area`, to `found`.
+fn collect_areas(layout: &DockLayout, node: &DockNode, area: Area, found: &mut BTreeMap<Option<GroupId>, Area>) {
+    match node {
+        DockNode::DocumentWell => drop(found.insert(None, area)),
+        DockNode::Group(group) => drop(found.insert(Some(group.id), area)),
+        DockNode::Split(split) => {
+            let shown: Vec<_> = split.children.iter().filter(|child| layout.takes_space(&child.node)).collect();
+            let total: f32 = shown.iter().map(|child| child.weight).sum();
+            let [left, top, right, bottom] = area;
+            let mut start = 0.0;
+            for child in shown {
+                let end = start + child.weight / total;
+                let part = match split.axis {
+                    SplitAxis::Row => [(right - left).mul_add(start, left), top, (right - left).mul_add(end, left), bottom],
+                    SplitAxis::Column => [left, (bottom - top).mul_add(start, top), right, (bottom - top).mul_add(end, top)],
+                };
+                collect_areas(layout, &child.node, part, found);
+                start = end;
+            }
+        }
+    }
+}
+
+/// Returns whether `one` and `other` are the same area, apart from rounding.
+fn is_same_area(one: Area, other: Area) -> bool {
+    one.iter().zip(other).all(|(first, second)| (first - second).abs() < 0.001)
+}
+
+/// Returns what is wrong with the tree of `layout`, if anything: it has the documents once and every window once, no split without at least two children and
+/// no share that is not more than 0.
+fn fault(layout: &DockLayout) -> Option<String> {
+    let mut nodes = vec![layout.root()];
+    let (mut well_count, mut windows) = (0, Vec::new());
+    while let Some(node) = nodes.pop() {
+        match node {
+            DockNode::DocumentWell => well_count += 1,
+            DockNode::Group(group) => windows.extend(group.windows.iter().copied()),
+            DockNode::Split(split) => {
+                let has_bad_share = split.children.iter().any(|child| !child.weight.is_finite() || child.weight <= 0.0);
+                if split.children.len() < 2 || has_bad_share {
+                    return Some(format!("{split:?}"));
+                }
+                nodes.extend(split.children.iter().map(|child| &child.node));
+            }
+        }
+    }
+    let count = windows.len();
+    windows.sort_unstable();
+    windows.dedup();
+    (well_count != 1 || windows.len() != count).then(|| format!("{well_count} document areas, {count} windows of which {} differ", windows.len()))
+}
+
+/// The four sides.
+const SIDES: [DockSide; 4] = [DockSide::Left, DockSide::Top, DockSide::Right, DockSide::Bottom];
+
+/// Returns layouts in which the explorer floats, so that it leaves no room behind when it is docked: with nothing docked, with a window beside the documents,
+/// with one on each of two sides, and with one that is hidden and one that is closed.
+fn layouts_with_the_explorer_floating() -> Vec<DockLayout> {
+    let mut alone = DockLayout::new(0.25);
+    alone.show(EXPLORER, DockSide::Right);
+    let mut beside = alone.clone();
+    beside.show(OUTPUT, DockSide::Left);
+    let mut around = beside.clone();
+    around.show(PROPERTIES, DockSide::Bottom);
+    let mut hidden = around.clone();
+    let is_hidden = hidden.toggle_auto_hide(OUTPUT).and_then(|()| hidden.close(PROPERTIES));
+    assert_eq!(is_hidden, Ok(()));
+    let mut layouts = vec![alone, beside, around, hidden];
+    for layout in &mut layouts {
+        assert_eq!(layout.float(EXPLORER, BOUNDS), Ok(()));
+    }
+    layouts
+}
+
+/// Covers DOCK-056: the new pane is beside the documents, and its room is theirs alone, whatever is docked around them. A drop at an edge of the main window
+/// would put it outside the others.
+#[test]
+fn dock_when_the_target_is_beside_the_documents_should_take_room_only_from_them() {
+    for layout in layouts_with_the_explorer_floating() {
+        for side in SIDES {
+            let before = areas(&layout);
+            let mut docked = layout.clone();
+
+            // Act
+            let result = docked.dock(EXPLORER, DockTarget::Documents(GroupPosition::Outside(side)));
+
+            // Assert
+            let case = format!("{side:?} in {:?}", layout.root());
+            assert_eq!((result, fault(&docked)), (Ok(()), None), "{case}");
+            assert!(docked.is_open(EXPLORER) && !docked.is_floating(EXPLORER), "{case}");
+            let after = areas(&docked);
+            let new_group = group_number(&docked, EXPLORER);
+            for (group, area) in before.iter().filter(|(group, _)| group.is_some()) {
+                assert!(after.get(group).is_some_and(|now| is_same_area(*now, *area)), "{case}: {group:?} was at {area:?}, now {after:?}");
+            }
+            let (Some(documents_before), Some(documents), Some(pane)) = (before.get(&None), after.get(&None), after.get(&new_group)) else {
+                panic!("{case}: a pane is missing: {after:?}")
+            };
+            let [left, top, right, bottom] = *documents;
+            let [pane_left, pane_top, pane_right, pane_bottom] = *pane;
+            let (is_beside, is_smaller) = match side {
+                DockSide::Left => (
+                    is_same_area([pane_left, pane_top, right, pane_bottom], *documents_before) && pane_right <= left + 0.001,
+                    pane_right - pane_left < right - left,
+                ),
+                DockSide::Right => (
+                    is_same_area([left, pane_top, pane_right, pane_bottom], *documents_before) && pane_left >= right - 0.001,
+                    pane_right - pane_left < right - left,
+                ),
+                DockSide::Top => (
+                    is_same_area([pane_left, pane_top, pane_right, bottom], *documents_before) && pane_bottom <= top + 0.001,
+                    pane_bottom - pane_top < bottom - top,
+                ),
+                DockSide::Bottom => (
+                    is_same_area([pane_left, top, pane_right, pane_bottom], *documents_before) && pane_top >= bottom - 0.001,
+                    pane_bottom - pane_top < bottom - top,
+                ),
+            };
+            assert!(is_beside && is_smaller, "{case}: the documents were at {documents_before:?}, now {documents:?}, the pane at {pane:?}");
+        }
+    }
+}
+
+/// Covers DOCK-056 for windows that are not docked or not in view: wherever the window was, it is docked, open and in view afterwards, and the others stay.
+#[test]
+fn dock_when_the_window_was_hidden_closed_or_a_tab_should_show_it_beside_the_documents() {
+    // Arrange
+    let mut tabbed = DockLayout::new(0.25);
+    tabbed.show(OUTPUT, DockSide::Right);
+    let group = group_number(&tabbed, OUTPUT).expect("the output is docked");
+    tabbed.show(EXPLORER, DockSide::Left);
+    assert_eq!(tabbed.dock(EXPLORER, DockTarget::Group { group, position: GroupPosition::Center }), Ok(()));
+    let mut closed = tabbed.clone();
+    assert_eq!(closed.close(EXPLORER), Ok(()));
+    let mut hidden = tabbed.clone();
+    assert_eq!(hidden.toggle_auto_hide(EXPLORER), Ok(()));
+
+    for (case, mut layout) in [("a tab", tabbed), ("closed", closed), ("hidden", hidden)] {
+        // Act
+        let result = layout.dock(EXPLORER, DockTarget::Documents(GroupPosition::Outside(DockSide::Top)));
+
+        // Assert
+        assert_eq!((result, fault(&layout)), (Ok(()), None), "{case}");
+        assert!(layout.is_open(EXPLORER) && !layout.is_auto_hidden(EXPLORER), "{case}");
+        assert_eq!(layout.auto_hide_side(group_number(&layout, EXPLORER).expect("the explorer is docked")), DockSide::Top, "{case}");
+        assert_eq!(layout.group_of(EXPLORER).map(|found| found.windows.clone()), Some(vec![EXPLORER]), "{case}");
+        assert_eq!(layout.group_of(OUTPUT).map(|found| (found.id, found.windows.clone())), Some((group, vec![OUTPUT])), "{case}");
+    }
+}
+
+/// Covers DOCK-056: what is not implemented is refused, and not a thing changes, wherever the window is.
+#[test]
+fn dock_when_the_target_is_not_implemented_should_fail_and_change_nothing() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    layout.show(OUTPUT, DockSide::Bottom);
+    layout.show(PROPERTIES, DockSide::Left);
+    assert_eq!(layout.float(OUTPUT, BOUNDS).and_then(|()| layout.close(PROPERTIES)), Ok(()));
+    let before = layout.clone();
+    let positions = [GroupPosition::Center].into_iter().chain(SIDES.map(GroupPosition::Inside));
+
+    for target in positions.map(DockTarget::Documents) {
+        for id in [EXPLORER, OUTPUT, PROPERTIES] {
+            // Act
+            let result = layout.dock(id, target);
+
+            // Assert
+            assert_eq!(result, Err(DockingError::TargetNotImplemented { target: target.to_string() }), "{id}, {target}");
+            assert_eq!(layout, before, "{id}, {target}");
+        }
+    }
+}
+
+/// Covers DOCK-056 with DOCK-023, DOCK-025 and DOCK-032: the new place is a place like any other.
+#[test]
+fn dock_when_the_window_is_beside_the_documents_should_keep_that_place_while_it_is_closed_hidden_or_floating() {
+    for side in SIDES {
+        // Arrange
+        let mut layout = DockLayout::new(0.25);
+        layout.show(OUTPUT, DockSide::Bottom);
+        layout.show(EXPLORER, DockSide::Right);
+        assert_eq!(layout.dock(EXPLORER, DockTarget::Documents(GroupPosition::Outside(side))), Ok(()));
+        let docked = areas(&layout);
+
+        // Act
+        let closed = layout.close(EXPLORER);
+        layout.show(EXPLORER, DockSide::Right);
+        let shown_again = areas(&layout);
+        let hidden = layout.toggle_auto_hide(EXPLORER);
+        let strips = layout.auto_hidden();
+        let pinned = layout.toggle_auto_hide(EXPLORER);
+        let pinned_again = areas(&layout);
+        let floated = layout.float(EXPLORER, BOUNDS);
+        let docked_back = layout.dock_back(EXPLORER, DockSide::Right);
+
+        // Assert
+        assert_eq!([closed, hidden, pinned, floated, docked_back], [Ok(()), Ok(()), Ok(()), Ok(()), Ok(())], "{side:?}");
+        assert_eq!([&shown_again, &pinned_again, &areas(&layout)], [&docked; 3], "{side:?}");
+        assert_eq!(strips.get(&side), Some(&vec![EXPLORER]), "{side:?}: it hides to its own side: {strips:?}");
+        assert_eq!(fault(&layout), None, "{side:?}");
+    }
+}
+
+/// Covers DOCK-056 over a long time: window after window goes beside the documents, again and again, and the layout stays whole.
+#[test]
+fn dock_when_windows_go_around_the_documents_again_and_again_should_keep_a_whole_layout() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    let mut windows = [EXPLORER, OUTPUT, PROPERTIES].into_iter().cycle();
+
+    for (round, side) in SIDES.into_iter().cycle().take(50).enumerate() {
+        let id = windows.next().expect("the windows are repeated without end");
+        layout.add(id, DockSide::Right);
+
+        // Act
+        let result = layout.dock(id, DockTarget::Documents(GroupPosition::Outside(side)));
+
+        // Assert
+        assert_eq!((result, fault(&layout)), (Ok(()), None), "round {round}, {side:?}");
+        assert!(layout.is_open(id), "round {round}, {side:?}: the window is gone");
+        assert_eq!(areas(&layout).len(), layout.root().groups().len() + 1, "round {round}: a pane takes no room");
+    }
 }

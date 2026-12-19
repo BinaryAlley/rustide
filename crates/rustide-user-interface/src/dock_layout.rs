@@ -18,8 +18,8 @@ const MINIMUM_SHARE: f32 = 0.05;
 /// The share of a pane a window takes when it is docked beside that pane (an inner or outer target).
 const BESIDE_SHARE: f32 = 0.5;
 
-/// The share of the height that the pane below the documents takes from them (BUILDBASE-002).
-const BELOW_DOCUMENTS_SHARE: f32 = 0.3;
+/// The share that a pane beside the documents takes from them, below them (BUILDBASE-002) or on any side (DOCK-056).
+pub(crate) const BESIDE_DOCUMENTS_SHARE: f32 = 0.3;
 
 /// Where every tool window is: docked in the tree around the document well, auto-hidden, floating, or closed.
 ///
@@ -229,8 +229,13 @@ impl DockLayout {
     ///
     /// # Errors
     ///
-    /// Returns [`DockingError::UnknownGroup`] when the target group does not exist.
+    /// Returns [`DockingError::UnknownGroup`] when the target group does not exist, and [`DockingError::TargetNotImplemented`] when docking to the target does
+    /// not exist yet. The layout stays as it is then.
     pub fn dock(&mut self, id: ToolWindowId, target: DockTarget) -> Result<(), DockingError> {
+        let refusal = || DockingError::TargetNotImplemented { target: target.to_string() };
+        if !target.is_implemented() {
+            return Err(refusal());
+        }
         if let DockTarget::Group { group, position } = target {
             let target_group = self.group(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
             let is_alone_in_target = !target_group.windows.is_empty() && target_group.windows.iter().all(|window| *window == id);
@@ -250,11 +255,13 @@ impl DockLayout {
             id,
             match target {
                 DockTarget::Group { group, .. } => Some(group),
-                DockTarget::MainWindowEdge(_) => None,
+                DockTarget::MainWindowEdge(_) | DockTarget::Documents(_) => None,
             },
         );
         match target {
             DockTarget::MainWindowEdge(side) => self.insert_at_edge(id, side),
+            DockTarget::Documents(GroupPosition::Outside(side)) => self.insert_beside_documents(id, side),
+            DockTarget::Documents(GroupPosition::Center | GroupPosition::Inside(_)) => return Err(refusal()),
             DockTarget::Group { group, position: GroupPosition::Center } => self.insert_as_tab(id, group),
             DockTarget::Group { group, position: GroupPosition::Inside(side) } => {
                 let path = self.group_path(group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
@@ -386,7 +393,13 @@ impl DockLayout {
     /// Returns `node` as automation shows it.
     fn node_json(&self, node: &DockNode) -> Value {
         match node {
-            DockNode::DocumentWell => json!({ "kind": "documentWell" }),
+            DockNode::DocumentWell => {
+                let targets = GroupPosition::ALL.map(DockTarget::Documents);
+                json!({
+                    "kind": "documentWell",
+                    "targets": targets.map(|target| json!({ "name": target.to_string(), "isImplemented": target.is_implemented() })),
+                })
+            }
             DockNode::Group(group) => self.group_json(group),
             DockNode::Split(split) => json!({
                 "kind": "split",
@@ -513,9 +526,7 @@ impl DockLayout {
         let existing =
             self.root.groups().into_iter().filter(|group| is_below(group)).map(|group| group.id).find(|group| self.auto_hide_side(*group) == DockSide::Bottom);
         let Some(path) = existing.and_then(|group| self.group_path(group)) else {
-            let well_path = self.root.find_path(&|node| matches!(node, DockNode::DocumentWell)).unwrap_or_default();
-            let group = self.new_group(id);
-            self.insert_beside(&well_path, DockSide::Bottom, group, BELOW_DOCUMENTS_SHARE);
+            self.insert_beside_documents(id, DockSide::Bottom);
             return;
         };
         if let Some(DockNode::Group(group)) = self.root.at_mut(&path) {
@@ -524,6 +535,13 @@ impl DockLayout {
             group.windows.insert(position, id);
             group.selected = group.windows.first().copied();
         }
+    }
+
+    /// Docks `id` in a new pane on the `side` of the documents, which gets a part of their space.
+    fn insert_beside_documents(&mut self, id: ToolWindowId, side: DockSide) {
+        let well_path = self.root.find_path(&|node| matches!(node, DockNode::DocumentWell)).unwrap_or_default();
+        let group = self.new_group(id);
+        self.insert_beside(&well_path, side, group, BESIDE_DOCUMENTS_SHARE);
     }
 
     /// Puts `group` at the `side` end of the whole docked tree, taking `share` of its space.
