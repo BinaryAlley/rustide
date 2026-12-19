@@ -151,7 +151,9 @@ Examples use the solution `Shop`.
 - **FINDFILES-034** (stage 1) — **Going to a match**: a click on a row, or moving the selection with the keyboard, shows
   the file with the caret at the match and leaves the focus in the list; a double click or Enter also moves the focus
   into the document (observed for the clicks). Files open in the preview tab (inferred).
-  **Copy** writes one line for each selected row, in the form of FINDFILES-036 (decision, 2026-12-19).
+  **Copy** writes one line for each selected row, in the form of FINDFILES-036, and is disabled while no row with a
+  result is selected (decision, 2026-12-19). The results window is closed until the first search, and Reset Window
+  Layout closes it again; the results stay (decision, 2026-12-19).
 - **FINDFILES-035** (stage 1) — **F8 and Shift+F8** go to the next and previous row, wherever the focus is, and begin
   again at the other end (observed for F8). They belong to the list that was used last: results, Error List or Output
   (inferred).
