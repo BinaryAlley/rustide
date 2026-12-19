@@ -2,14 +2,25 @@
 
 use rustide_text_search::{SearchOption, TextQuery};
 
+use crate::{find_page::FindPage, new_text::NewText};
+
+/// What the window and the results call the choice whether the new text takes over capitals.
+pub(crate) const PRESERVE_CASE_LABEL: &str = "Preserve case";
+
 /// What the user chooses in the window "Find and Replace", from top to bottom (FINDFILES-003). [`Self::is_implemented`] is the one place that knows which of
 /// them do something yet: the window marks the others and the command that changes a choice refuses them by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FindChoice {
+    /// Which page is shown (FINDFILES-002).
+    Page,
     /// The text to search for.
     Text,
+    /// The text that takes its place, on the page for replacing.
+    NewText,
     /// An option that is on or off.
     Option(SearchOption),
+    /// Whether the new text takes over capitals, on the page for replacing.
+    PreserveCase,
     /// Where to look.
     LookIn,
     /// Whether files are searched that projects refer to outside of them (FINDFILES-014).
@@ -24,11 +35,14 @@ pub(crate) enum FindChoice {
 
 impl FindChoice {
     /// Every choice, in the order in which the window shows them.
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Page,
         Self::Text,
+        Self::NewText,
         Self::Option(SearchOption::MatchCase),
         Self::Option(SearchOption::MatchWholeWord),
         Self::Option(SearchOption::UseRegularExpressions),
+        Self::PreserveCase,
         Self::LookIn,
         Self::IncludeExternalItems,
         Self::IncludeMiscellaneousFiles,
@@ -44,8 +58,11 @@ impl FindChoice {
     /// Returns what commands and states call the choice.
     pub(crate) const fn name(self) -> &'static str {
         match self {
+            Self::Page => "page",
             Self::Text => "text",
+            Self::NewText => "newText",
             Self::Option(option) => option.name(),
+            Self::PreserveCase => "preserveCase",
             Self::LookIn => "lookIn",
             Self::IncludeExternalItems => "includeExternalItems",
             Self::IncludeMiscellaneousFiles => "includeMiscellaneousFiles",
@@ -57,8 +74,11 @@ impl FindChoice {
     /// Returns what the window calls the choice.
     pub(crate) const fn label(self) -> &'static str {
         match self {
+            Self::Page => "Page",
             Self::Text => "Find",
+            Self::NewText => "Replace",
             Self::Option(option) => option.label(),
+            Self::PreserveCase => PRESERVE_CASE_LABEL,
             Self::LookIn => "Look in",
             Self::IncludeExternalItems => "Include external items",
             Self::IncludeMiscellaneousFiles => "Include miscellaneous files",
@@ -67,20 +87,26 @@ impl FindChoice {
         }
     }
 
-    /// Returns whether the check box of the choice is on while `query` is what is looked for. One that does nothing yet shows its default
-    /// (FINDFILES-003).
-    pub(crate) const fn is_on(self, query: &TextQuery) -> bool {
+    /// Returns whether `page` shows the choice.
+    pub(crate) fn is_on_page(self, page: FindPage) -> bool {
+        page == FindPage::Replace || !matches!(self, Self::NewText | Self::PreserveCase)
+    }
+
+    /// Returns whether the check box of the choice is on while `query` is what is looked for and `new_text` is what takes its place. One that does nothing yet
+    /// shows its default (FINDFILES-003).
+    pub(crate) const fn is_on(self, query: &TextQuery, new_text: &NewText) -> bool {
         match self {
             Self::Option(option) => query.is_on(option),
+            Self::PreserveCase => new_text.should_preserve_case,
             Self::IncludeMiscellaneousFiles => true,
-            Self::Text | Self::LookIn | Self::IncludeExternalItems | Self::FileTypes | Self::AppendResults => false,
+            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::IncludeExternalItems | Self::FileTypes | Self::AppendResults => false,
         }
     }
 
     /// Returns whether the choice does something yet (AGENTS.md rule 30).
     pub(crate) const fn is_implemented(self) -> bool {
         match self {
-            Self::Text | Self::Option(_) | Self::LookIn => true,
+            Self::Page | Self::Text | Self::NewText | Self::Option(_) | Self::PreserveCase | Self::LookIn => true,
             Self::IncludeExternalItems | Self::IncludeMiscellaneousFiles | Self::FileTypes | Self::AppendResults => false,
         }
     }

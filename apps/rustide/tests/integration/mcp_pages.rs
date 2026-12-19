@@ -173,10 +173,9 @@ fn mcp_permissions_when_read_should_say_which_of_them_a_working_command_needs() 
     assert_eq!(listed.iter().map(fields).collect::<Vec<_>>(), expected);
     assert_eq!(shell.permissions_on(), Vec::<String>::new());
     let needed = needed(&shell);
-    for name in named_by_commands.into_iter().chain(["Open Solutions", "Run Programs", "Exit Rustide"]) {
+    for name in named_by_commands.into_iter().chain(["Change Closed Files", "Open Solutions", "Run Programs", "Exit Rustide"]) {
         assert!(needed.contains(&name), "a working command needs {name}: {needed:?}");
     }
-    assert!(!needed.contains(&"Change Closed Files"), "nothing replaces text in closed files yet");
 }
 
 /// Covers MCPOPTIONS-025 and MCPOPTIONS-033: when the first command that needs a permission arrives, it is an ordinary one, off and marked as new.

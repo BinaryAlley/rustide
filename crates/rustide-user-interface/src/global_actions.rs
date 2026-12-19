@@ -1,0 +1,274 @@
+//! The [`GlobalActions`] type.
+
+use std::{collections::HashSet, mem, path::Path, rc::Rc};
+
+use gpui::{App, EntityId, Global, SharedString};
+use rustide_commands::{AgentPermission, CommandError};
+use rustide_editor::StepId;
+use serde_json::{Value, json};
+
+use crate::{
+    CHANGE_CLOSED_FILES, ChangedFile, DocumentEdits, DocumentEditsEvent, DocumentEntry, UndoDirection,
+    document_editors::open_documents,
+    drop_in_background,
+    files_in_change::FileKey,
+    global_action::{ChangePlace, GlobalAction},
+    global_action_plan::{GlobalActionPlan, Steps},
+    global_action_run::{register_questions, take},
+};
+
+/// The actions that changed the text of several files at once, which Undo and Redo take back and make again in all of these (UNDOREDO-045 to UNDOREDO-057).
+///
+/// This is the extension point for whatever changes several files at once, such as Replace All. Its contract:
+///
+/// - The feature changes open documents with [`DocumentEntry::change_text`], each with one step, and closed files on disk. It holds a closed file with
+///   [`crate::FilesInChange`] from before it looks whether the file is open until it was written, so that no editor reads it halfway.
+/// - When all of it is done, it calls [`GlobalActions::record`] once, with every file that it changed and nothing else. It changes the open documents right
+///   before, without letting anything else run in between, so that nobody can edit one of them while nobody knows yet that it belongs to the action.
+/// - In return each changed document has one step with the action's description, and Undo, Redo, their lists and the two commands for global actions take the
+///   whole action back or make it again in all files, or in none. Files are found where they are by then, open or closed, and what was changed in them since is
+///   never lost: either the user is asked first, or nothing happens.
+/// - It keeps all that is needed for as long as Rustide runs, also after the solution is closed. The feature keeps nothing for it.
+#[derive(Debug, Default)]
+pub struct GlobalActions {
+    /// The actions that can be taken back, the latest last.
+    done: Vec<GlobalAction>,
+    /// The actions that can be made again, the one that was taken back last last.
+    undone: Vec<GlobalAction>,
+    /// The number of the last action.
+    last_id: u64,
+    /// The last time that an action was taken back or made again with files on disk, if there was one.
+    operation: Option<GlobalOperation>,
+}
+
+/// Taking actions back, or making them again, where files on disk are written.
+#[derive(Debug, Clone)]
+struct GlobalOperation {
+    /// Its number.
+    number: u64,
+    /// How it went.
+    status: OperationStatus,
+}
+
+/// How taking actions back or making them again went.
+#[derive(Debug, Clone)]
+enum OperationStatus {
+    /// Files are being written.
+    Running,
+    /// It was done in every file.
+    Finished,
+    /// It was done in none, for this reason.
+    Stopped(String),
+}
+
+impl Global for GlobalActions {}
+
+impl GlobalActions {
+    /// Takes note that one action, called `description`, has changed `files`. When that is one open document only, it is an ordinary step of it. A closed file
+    /// counts always, because nothing else could take the change back (FINDFILES-057).
+    pub fn record(app: &mut App, description: SharedString, files: Vec<ChangedFile>) {
+        if files.is_empty() || (files.len() == 1 && files.iter().all(|file| file.document().is_some())) {
+            return;
+        }
+        let actions = app.default_global::<Self>();
+        // Closed files have no history that says so: what was taken back in them before does not fit them any more.
+        let dropped: Vec<GlobalAction> = if actions.undone.is_empty() {
+            Vec::new()
+        } else {
+            let changed: HashSet<&FileKey> = files.iter().map(ChangedFile::key).collect();
+            actions.undone.extract_if(.., |action| action.files.iter().any(|file| changed.contains(file.key()))).collect()
+        };
+        actions.last_id = actions.last_id.saturating_add(1);
+        actions.done.push(GlobalAction { id: actions.last_id, description, files });
+        drop_in_background(dropped, app);
+    }
+
+    /// Returns the last action that `direction` can go through, by its description (UNDOREDO-055), or `None` when there is none or files are being written.
+    pub(crate) fn last(direction: UndoDirection, app: &App) -> Option<SharedString> {
+        let actions = app.try_global::<Self>().filter(|actions| !actions.is_running())?;
+        actions.list(direction).last().map(|action| action.description.clone())
+    }
+
+    /// Takes the last global action back, or makes the one that was taken back last again. Returns the number of the operation when files on disk are written,
+    /// which goes on then (UNDOREDO-048, UNDOREDO-057).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was started.
+    pub(crate) fn take_last(direction: UndoDirection, app: &mut App) -> Result<Option<u64>, String> {
+        take(direction, Steps::LastAction, app)
+    }
+
+    /// Takes `count` steps of `entry` back, or makes them again. Those that belong to global actions change all files of these (UNDOREDO-046, UNDOREDO-053).
+    /// Returns the number of the operation when files on disk are written, which goes on then.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was started.
+    pub(crate) fn take_steps(direction: UndoDirection, count: usize, entry: &DocumentEntry, app: &mut App) -> Result<Option<u64>, String> {
+        if Self::has_steps_in(direction, entry.view().entity_id(), app) {
+            take(direction, Steps::Of { entry: Box::new(entry.clone()), count }, app)
+        } else {
+            entry.take_steps(direction, count, app).map(|()| None)
+        }
+    }
+
+    /// Returns the permissions that an agent needs to take `steps` in `direction`: one when files on disk are written (FINDFILES-059).
+    pub(crate) fn agent_needs(direction: UndoDirection, steps: &Steps, app: &App) -> Vec<&'static AgentPermission> {
+        let is_relevant = match steps {
+            Steps::LastAction => Self::last(direction, app).is_some(),
+            Steps::Of { entry, .. } => Self::has_steps_in(direction, entry.view().entity_id(), app),
+        };
+        let writes_files = is_relevant && GlobalActionPlan::new(direction, steps, app).is_ok_and(|plan| plan.writes_files());
+        if writes_files { vec![&CHANGE_CLOSED_FILES] } else { Vec::new() }
+    }
+
+    /// Follows the documents, and registers the questions about global actions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+    pub(crate) fn register(app: &mut App) -> Result<(), CommandError> {
+        register_questions(app)?;
+        DocumentEdits::follow(app, Rc::new(Self::follow_edits));
+        Ok(())
+    }
+
+    /// Returns the actions that `direction` goes through, the next one last.
+    pub(crate) fn list(&self, direction: UndoDirection) -> &[GlobalAction] {
+        match direction {
+            UndoDirection::Undo => &self.done,
+            UndoDirection::Redo => &self.undone,
+        }
+    }
+
+    /// Returns whether files on disk are being written right now.
+    pub(crate) fn is_running(&self) -> bool {
+        self.operation.as_ref().is_some_and(|operation| matches!(operation.status, OperationStatus::Running))
+    }
+
+    /// Takes note that files on disk are going to be written, and returns the number of that operation.
+    pub(crate) fn begin(app: &mut App) -> u64 {
+        let actions = app.default_global::<Self>();
+        let number = actions.operation.as_ref().map_or(0, |last| last.number).saturating_add(1);
+        actions.operation = Some(GlobalOperation { number, status: OperationStatus::Running });
+        number
+    }
+
+    /// Takes note of how writing files ended.
+    pub(crate) fn end(app: &mut App, outcome: Result<(), String>) {
+        if let Some(operation) = &mut app.default_global::<Self>().operation {
+            operation.status = outcome.map_or_else(OperationStatus::Stopped, |()| OperationStatus::Finished);
+        }
+    }
+
+    /// Takes note that `direction` was done with the actions `ids`, in this order. `place_of` returns where a file of an action was changed for that.
+    pub(crate) fn mark_taken(app: &mut App, direction: UndoDirection, ids: &[u64], place_of: impl Fn(u64, &ChangedFile, &App) -> ChangePlace) {
+        let mut actions = mem::take(app.default_global::<Self>());
+        for id in ids {
+            let (from, to) = match direction {
+                UndoDirection::Undo => (&mut actions.done, &mut actions.undone),
+                UndoDirection::Redo => (&mut actions.undone, &mut actions.done),
+            };
+            let Some(place) = from.iter().position(|action| action.id == *id) else { continue };
+            let mut action = from.remove(place);
+            for file in &mut action.files {
+                file.place = place_of(*id, file, app);
+            }
+            to.push(action);
+        }
+        app.set_global(actions);
+    }
+
+    /// Makes the steps of the actions `ids` ordinary ones of their documents (UNDOREDO-050).
+    pub(crate) fn dissolve(app: &mut App, ids: &[u64]) {
+        let actions = app.default_global::<Self>();
+        let is_meant = |action: &mut GlobalAction| ids.contains(&action.id);
+        let dropped: Vec<GlobalAction> = actions.done.extract_if(.., is_meant).chain(actions.undone.extract_if(.., is_meant)).collect();
+        drop_in_background(dropped, app);
+    }
+
+    /// Returns whether an action that `direction` goes through has a step in the document with the view `view`.
+    fn has_steps_in(direction: UndoDirection, view: EntityId, app: &App) -> bool {
+        app.try_global::<Self>().is_some_and(|actions| actions.list(direction).iter().any(|action| action.steps_in(view).next().is_some()))
+    }
+
+    /// Takes note of what happened to a document.
+    fn follow_edits(event: DocumentEditsEvent<'_>, app: &mut App) {
+        match event {
+            DocumentEditsEvent::Edited { path, .. } => Self::follow_edit(path, app),
+            DocumentEditsEvent::Saved { path, unsaved_count } => {
+                let saved_count = DocumentEdits::edit_count(app, path).saturating_sub(unsaved_count);
+                let Some(actions) = Self::existing(app) else { return };
+                let files = actions.done.iter_mut().chain(&mut actions.undone).flat_map(|action| &mut action.files).filter(|file| file.path() == path);
+                for document in files.filter_map(ChangedFile::document_mut) {
+                    document.mark_saved(saved_count);
+                }
+            }
+            DocumentEditsEvent::Discarded { path } => {
+                let Some(actions) = Self::existing(app) else { return };
+                for (list, last) in [(&mut actions.done, UndoDirection::Redo), (&mut actions.undone, UndoDirection::Undo)] {
+                    for action in list.iter_mut() {
+                        close_without_saving(&mut action.files, path, last);
+                    }
+                    list.retain(|action| !action.files.is_empty());
+                }
+            }
+        }
+    }
+
+    /// Looks, after the document at `path` was edited, whether the actions that could be made again in it still can. A new edit throws the steps away that were
+    /// taken back, and the parts of these actions in other files are ordinary steps then (UNDOREDO-050).
+    fn follow_edit(path: &Path, app: &mut App) {
+        let is_concerned = |file: &ChangedFile| file.document().is_some() && file.path() == path;
+        if !app.try_global::<Self>().is_some_and(|actions| actions.undone.iter().any(|action| action.files.iter().any(is_concerned))) {
+            return;
+        }
+        let path = path.to_path_buf();
+        // The document is being updated and cannot be read now.
+        app.defer(move |later_app| {
+            let Some(entry) = open_documents(later_app).into_iter().find(|entry| entry.path() == path) else { return };
+            let view = entry.view().entity_id();
+            let left: HashSet<StepId> =
+                entry.step_ids(UndoDirection::Redo, 0..entry.step_count(UndoDirection::Redo, later_app), later_app).into_iter().collect();
+            if let Some(actions) = Self::existing(later_app) {
+                actions.undone.retain(|action| action.steps_in(view).all(|step| left.contains(&step)));
+            }
+        });
+    }
+
+    /// Returns the actions for changing them, if there were any yet.
+    fn existing(app: &mut App) -> Option<&mut Self> {
+        app.has_global::<Self>().then(|| app.global_mut::<Self>())
+    }
+
+    /// Returns the last time that an action was undone or redone with files on disk, as automation shows it, or null when there was none. Whoever was told the
+    /// number of the operation finds here how it went.
+    pub(crate) fn last_operation(app: &App) -> Value {
+        let operation = app.try_global::<Self>().and_then(|actions| actions.operation.as_ref());
+        operation.map_or(Value::Null, |known| {
+            let (status, reason) = match &known.status {
+                OperationStatus::Running => ("running", None),
+                OperationStatus::Finished => ("finished", None),
+                OperationStatus::Stopped(reason) => ("stopped", Some(reason)),
+            };
+            json!({ "operation": known.number, "status": status, "reason": reason })
+        })
+    }
+}
+
+/// Follows the files of an action after the document at `path` was closed without saving, when `last` is what was done with the action last. The file on disk
+/// stands for the document from then on if it has that too. Otherwise it never got it, and does not belong to the action any more (UNDOREDO-051).
+fn close_without_saving(files: &mut Vec<ChangedFile>, path: &Path, last: UndoDirection) {
+    files.retain_mut(|file| {
+        if file.path() != path {
+            return true;
+        }
+        let Some(document) = file.document() else { return true };
+        let is_on_disk = document.is_on_disk_after(last);
+        if is_on_disk {
+            file.place = ChangePlace::Disk;
+        }
+        is_on_disk
+    });
+}

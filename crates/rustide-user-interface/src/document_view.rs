@@ -3,11 +3,12 @@
 use std::{ops::Range, path::Path};
 
 use gpui::{App, Context, Entity, Focusable, Render, SharedString, Task};
+use rustide_editor::StepId;
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, TextPosition, TextSnapshot};
+use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentVisibility, TextSurfaceHandle, UndoDirection};
+use crate::{DocumentVisibility, TextStep, TextSurfaceHandle, UndoDirection};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -26,12 +27,15 @@ use crate::{DocumentVisibility, TextSurfaceHandle, UndoDirection};
 /// their defaults: it has nothing to undo. A document with one notifies its view when the history changes, and the buttons and
 /// rows follow. The first two are called each time a list is drawn, so they must not cost more when the history is longer.
 ///
+/// What changes the text of several files at once, such as Replace All, does it with [`DocumentView::change_text`], and takes it back in all of them as one
+/// global action ([`crate::GlobalActions`]), for which it has to find its steps again with [`DocumentView::step_ids`].
+///
 /// Some files are closed to AI agents, and [`crate::FileAccess`] decides which (GITBASE-098, MCPOPTIONS-054). The shell asks it before it lets an agent open,
 /// save or undo in a document. The editor does what only it can:
 ///
 /// - It takes [`crate::FileAccess::now`] when it is asked to open its file, and calls [`crate::FileAccess::follow`] in the background right before it reads the
 ///   file. When that says no, it shows the reason in place of the file and returns `true` from [`DocumentView::is_refused`]; otherwise it keeps the result for
-///   [`DocumentView::destination`].
+///   [`DocumentView::destination`]. Between the two it waits with [`crate::FilesInChange::settled`] until nobody in Rustide is writing the file.
 /// - It takes the value again when it is asked to save, and calls [`crate::FileAccess::check_on_disk`] in the background right before it writes.
 /// - It checks before each change of its content, at the one place that all changes go through. A change that comes later than the command that asked for it is
 ///   made on behalf of whoever ran the command, with [`crate::CommandDispatcher::run_for`].
@@ -140,5 +144,31 @@ pub trait DocumentView: Render + Focusable {
     /// Returns why the steps could not be taken.
     fn take_steps(&mut self, direction: UndoDirection, _count: usize, _context: &mut Context<'_, Self>) -> Result<(), String> {
         Err(format!("This document has nothing to {}.", direction.word().to_lowercase()))
+    }
+
+    /// Returns which steps stand at the positions `range`, the step undone or redone next at 0; positions past the last step are left out. Those that
+    /// [`Self::change_text`] returned have to be among them for as long as the document has them.
+    fn step_ids(&self, _direction: UndoDirection, _range: Range<usize>) -> Vec<StepId> {
+        Vec::new()
+    }
+
+    /// Changes the text as `step` says, as one step of the document's history, and returns which one, or `None` when the text was that already. The carets and
+    /// the selections stay at their text, and the document does not scroll. An editor that has no text to change keeps the default.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed, such as that the text has another version by now.
+    fn change_text(&mut self, _step: TextStep, _context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        Err("This document has no text that can be changed.".to_owned())
+    }
+
+    /// Takes `change` back, which was made in the file before the document was opened, as if it were the last step of the document's history: it becomes the
+    /// step called `name` that Redo makes next. The document counts as changed then. Returns which step it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed, such as that the document has steps of its own since.
+    fn take_back_change(&mut self, _change: &ReversibleEdits, _name: SharedString, _context: &mut Context<'_, Self>) -> Result<StepId, String> {
+        Err("This document has no text that can be changed.".to_owned())
     }
 }

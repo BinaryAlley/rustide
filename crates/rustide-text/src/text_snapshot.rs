@@ -37,6 +37,11 @@ impl TextSnapshot {
         ByteOffset::new(self.rope.len_bytes())
     }
 
+    /// Returns whether the text is `text`, whatever its version.
+    pub fn has_text(&self, text: &str) -> bool {
+        self.rope == text
+    }
+
     /// Returns whether the text is empty.
     pub fn is_empty(&self) -> bool {
         self.rope.len_bytes() == 0

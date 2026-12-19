@@ -11,6 +11,7 @@ use rustide_user_interface::{
 
 use crate::{
     FindInFiles,
+    find_page::FindPage,
     find_window::FindWindow,
     results_toolbar::title,
     results_window::ResultsWindow,
@@ -47,25 +48,28 @@ const RESULTS_WINDOW_STATE: &str = "find-in-files.results-window";
 pub fn register_find_windows(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, app: &mut App) -> Result<(), RegistrationError> {
     let window = app.new(|context| FindWindow::new(service, docking, context));
     let results_window = app.new(|context| ResultsWindow::new(service, docking, context));
-    register_window_commands(app, service, modify_find(service, docking, &window))?;
+    register_window_commands(app, service, (show_replace(service, docking, &window), modify_find(service, docking, &window)))?;
     let (shown, shown_results) = (window.clone(), results_window.clone());
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The window Find and Replace as the user sees it: the page that is chosen, the text and what is selected in it, where it looks, which list is open (text, lookIn or null), what is wrong with the text or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled. The id of a button is its command, and a check box says whether it is checked.",
+        "The window Find and Replace as the user sees it: the page that is chosen (find or replace), the text and what is selected in it, the new text on the page for replacing, where it looks, which list is open (text, newText, lookIn or null), what is wrong with the texts or null, and the controls from top to bottom, each with its kind, id, text and whether it is implemented and enabled. The id of a button is its command, and a check box says whether it is checked.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     StateRegistry::register(
         app,
         RESULTS_WINDOW_STATE,
-        "The window with the results of Find in Files as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, and the last line with the numbers. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
+        "The window with the results of Find in Files as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, and the last line with the numbers. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
         Rc::new(move |reader_app| shown_results.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     let (prepared, opened) = (service.clone(), window.clone());
     let registered = tool_window(ToolWindowEntry::new("Find and Replace", &window, app), FIND_PLACE).with_preparation(Rc::new(move |prepare_app| {
-        prepared.update(prepare_app, FindInFiles::begin_with_text_at_hand);
+        prepared.update(prepare_app, |this, context| {
+            this.show_page(FindPage::Find, context);
+            this.begin_with_text_at_hand(context);
+        });
         opened.update(prepare_app, |shown_window, context| shown_window.select_text(context));
     }));
     register_tool_window(app, docking, FIND_WINDOW, registered, show_command())?;
@@ -77,6 +81,19 @@ pub fn register_find_windows(service: &Entity<FindInFiles>, docking: &Entity<Doc
     add_tool_window(app, docking, FIND_RESULTS_WINDOW, registered_results);
     follow_searches(service, docking, app);
     Ok(())
+}
+
+/// Returns what Replace in Files does: it shows the window on its second page (FINDFILES-001).
+fn show_replace(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, window: &Entity<FindWindow>) -> CommandHandler {
+    let (prepared, shown_in, opened) = (service.clone(), docking.clone(), window.clone());
+    Rc::new(move |_, app| {
+        prepared.update(app, |this, context| {
+            this.show_page(FindPage::Replace, context);
+            this.begin_with_text_at_hand(context);
+        });
+        opened.update(app, |shown_window, context| shown_window.select_text(context));
+        show_tool_window(&shown_in, FIND_WINDOW, app)
+    })
 }
 
 /// Returns what Modify Find does: it shows the window with the search of the results (FINDFILES-038).

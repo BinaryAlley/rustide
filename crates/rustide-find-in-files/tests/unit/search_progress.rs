@@ -8,6 +8,7 @@ use rustide_platform::PathDestination;
 use crate::{
     matching_lines::{MAXIMUM_RESULT_COUNT, MatchingLines},
     path_key::PathKey,
+    replaced_files::UnwrittenFile,
     search_progress::{SearchCounts, SearchProgress},
     searched_file::{FoundFile, SearchedFile, UnreadFile},
 };
@@ -87,4 +88,46 @@ fn add_when_unread_files_have_very_long_paths_should_count_all_and_name_those_th
     let batch = progress.take();
     assert_eq!(batch.counts.unread_files, 100);
     assert!((1..100).contains(&batch.unread_files.len()), "{} files are named", batch.unread_files.len());
+}
+
+/// Covers FINDFILES-053 and FINDFILES-055: when a replacement is stopped, files behind one that was never reached are still there, in their order, with their
+/// numbers.
+#[test]
+fn hand_out_the_rest_when_a_file_never_came_should_hand_out_those_behind_it() {
+    // Arrange
+    let mut progress = SearchProgress::default();
+    let replaced = |name: &str, replacement_count: u64| match searched(name, 1) {
+        SearchedFile::Searched { matching_line_count, found } => SearchedFile::Replaced { replacement_count, matching_line_count, found },
+        other @ (SearchedFile::Unread(_) | SearchedFile::Replaced { .. } | SearchedFile::Unwritten(_) | SearchedFile::LeftOut) => other,
+    };
+    progress.add(0, replaced("a", 2));
+    progress.add(3, replaced("d", 4));
+    progress.add(2, SearchedFile::Unwritten(UnwrittenFile { path: PathBuf::from("c"), reason: "It is write-protected.".to_owned() }));
+    let before = (progress.take_replaced().replacement_count, taken(&mut progress));
+
+    // Act
+    progress.hand_out_the_rest();
+
+    // Assert
+    let after = progress.take_replaced();
+    assert_eq!(before, (2, vec![("a".to_owned(), 1)]));
+    assert_eq!((after.replacement_count, after.file_count, after.unwritten_count, after.unwritten_files.len()), (4, 1, 1, 1));
+    assert_eq!(taken(&mut progress), [("d".to_owned(), 1)]);
+}
+
+/// Covers FINDFILES-057: thousands of files that cannot be changed are counted, and the first ones are named.
+#[test]
+fn add_when_many_files_cannot_be_changed_should_name_only_the_first_ones() {
+    // Arrange
+    let mut progress = SearchProgress::default();
+
+    // Act
+    for position in 0..1_500 {
+        progress.add(position, SearchedFile::Unwritten(UnwrittenFile { path: PathBuf::from(position.to_string()), reason: "No.".to_owned() }));
+    }
+
+    // Assert
+    let replaced = progress.take_replaced();
+    assert_eq!((replaced.unwritten_count, replaced.unwritten_files.len()), (1_500, 1_000));
+    assert_eq!(replaced.unwritten_files.last().map(|file| file.path.clone()), Some(PathBuf::from("999")));
 }

@@ -1,7 +1,7 @@
 //! Behavior tests of AGENTS.md rules 62 and 63 for Find in Files: an agent searches, reads what was found in parts, goes to it and stops a search, through MCP
 //! alone, and stays within the folders it may use (FINDFILES-061 to FINDFILES-063).
 
-use std::{path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf, time::Duration};
 
 use gpui::TestAppContext;
 use rustide::Workbench;
@@ -419,4 +419,42 @@ fn set_choice_when_an_agent_runs_it_should_refuse_and_leave_the_users_choices_al
     assert!(is_error, "{answer}");
     assert_eq!(shared.choices(), before);
     assert!(!answer.to_string().contains("Unknown"), "the agent is not told why: {answer}");
+}
+
+/// Covers FINDFILES-059, FINDFILES-061 and AGENTS.md rule 62: an agent replaces in the open documents, reads what was replaced and takes it back, through MCP
+/// alone. Where files can be closed it is refused, told which permission is missing, and nothing changes.
+#[test]
+fn serve_mcp_when_an_agent_replaces_should_change_only_what_it_may() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "Shop/App/Item.cs", "Shop/App/Price.cs"];
+    let paths = names.map(|name| files.write(name, "one Total here\n"));
+    files.add_project("App", &names);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    for path in &paths[..2] {
+        shared.person_runs("file.open-file", &[("path", &path.to_string_lossy())]);
+    }
+    let replace_in = |look_in: &str| shared.agent_call("command_find-in-files_replace-all", json!({ "text": "Total", "newText": "Sum", "lookIn": look_in }));
+    let texts = || {
+        let (state, _) = shared.agent_call("state_shell_documents", json!({}));
+        [0, 1].map(|index| state["documents"][index]["state"]["text"].clone())
+    };
+
+    // Act
+    let (refused, refusal_failed) = replace_in("entire-solution");
+    let after_refusal = texts();
+    let (replaced, replace_failed) = replace_in("all-open-documents");
+    let after_replacing = texts();
+    let (results, _) = shared.agent_call(RESULTS, json!({}));
+    let (undone, undo_failed) = shared.agent_call("command_edit_undo-last-global-action", json!({}));
+
+    // Assert
+    assert!(refusal_failed && refused.to_string().contains("Change Closed Files"), "{refused}");
+    assert!(!replace_failed && !undo_failed, "{replaced}, {undone}");
+    assert_eq!((after_refusal, after_replacing), ([json!("one Total here\n"), json!("one Total here\n")], [json!("one Sum here\n"), json!("one Sum here\n")]));
+    assert_eq!((&results["counts"]["replacements"], &results["search"]["newText"]), (&json!(2), &json!("Sum")), "{results}");
+    assert_eq!(texts(), [json!("one Total here\n"), json!("one Total here\n")]);
+    for path in &paths {
+        assert_eq!(fs::read_to_string(path).expect("the file is there"), "one Total here\n", "{}", path.display());
+    }
 }

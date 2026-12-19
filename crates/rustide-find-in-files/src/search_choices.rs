@@ -4,7 +4,7 @@ use gpui::App;
 use rustide_text_search::TextQuery;
 use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch};
 
-use crate::look_in::LookIn;
+use crate::{look_in::LookIn, new_text::NewText};
 
 /// Where the next search looks.
 const LOOK_IN: Setting<LookIn> = Setting {
@@ -30,6 +30,7 @@ impl SearchChoices {
     /// Returns the name of a setting that is already registered.
     pub(crate) fn register_settings(app: &mut App) -> Result<(), &'static str> {
         SharedSearch::register(app)?;
+        NewText::register_settings(app)?;
         SettingsRegistry::register(app, &LOOK_IN)
     }
 

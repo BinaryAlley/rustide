@@ -3,7 +3,7 @@
 use gpui::Task;
 use serde_json::{Value, json};
 
-use crate::{search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
+use crate::{new_text::NewText, search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
 
 /// The search that the results belong to, running or ended.
 #[derive(Debug)]
@@ -14,6 +14,8 @@ pub(crate) struct ActiveSearch {
     pub(crate) status: SearchStatus,
     /// What it looks for.
     pub(crate) choices: SearchChoices,
+    /// What takes the place of the matches, when it replaces them (FINDFILES-051).
+    pub(crate) new_text: Option<NewText>,
     /// Where it looks.
     pub(crate) place: SearchPlace,
 }
@@ -40,6 +42,11 @@ impl ActiveSearch {
         self.run().is_some()
     }
 
+    /// Returns whether it is a replacement that runs.
+    pub(crate) const fn is_replacing(&self) -> bool {
+        self.is_running() && self.new_text.is_some()
+    }
+
     /// Returns the search itself while it runs.
     pub(crate) const fn run(&self) -> Option<&SearchRun> {
         match &self.status {
@@ -56,7 +63,7 @@ impl ActiveSearch {
             SearchStatus::Stopped => "stopped",
         };
         let query = &self.choices.query;
-        json!({
+        let mut state = json!({
             "operation": self.operation,
             "status": status,
             "text": query.text,
@@ -64,6 +71,11 @@ impl ActiveSearch {
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,
             "lookIn": self.choices.look_in.name(),
-        })
+        });
+        if let (Some(fields), Some(new_text)) = (state.as_object_mut(), &self.new_text) {
+            fields.insert("newText".to_owned(), json!(new_text.text));
+            fields.insert("preserveCase".to_owned(), json!(new_text.should_preserve_case));
+        }
+        state
     }
 }

@@ -29,8 +29,8 @@ const EDIT_ROWS: [Row; 29] = [
     Row::Line,
     Row::Runs("edit.undo", "Undo", Some("Ctrl+Z"), Some("undo")),
     Row::Runs("edit.redo", "Redo", Some("Ctrl+Y"), Some("redo")),
-    Row::Red("edit.undo-last-global-action", "Undo Last Global Action", None, Some("undo")),
-    Row::Red("edit.redo-last-global-action", "Redo Last Global Action", None, Some("redo")),
+    Row::Runs("edit.undo-last-global-action", "Undo Last Global Action", None, Some("undo")),
+    Row::Runs("edit.redo-last-global-action", "Redo Last Global Action", None, Some("redo")),
     Row::Line,
     Row::Runs("edit.cut", "Cut", Some("Ctrl+X"), Some("cut")),
     Row::Runs("edit.copy", "Copy", Some("Ctrl+C"), Some("copy")),
@@ -82,7 +82,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
             Row::Runs("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
             Row::Red("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
             Row::Runs("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
-            Row::Red("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
+            Row::Runs("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
         ],
     ),
     (
@@ -435,9 +435,9 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
         assert_eq!(FOCUSED_COMMANDS.map(|command| is_enabled(&shell, command)), expected.map(Some), "case: {case}");
         for row in SUBMENU_ROWS.iter().flat_map(|(_, rows)| *rows) {
             let Row::Runs(command, ..) = *row else { continue };
-            // Find in Files opens a window and needs neither a document nor the focus (FINDFILES-001).
-            let is_expected =
-                command == "edit.find-in-files" || is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            // Find in Files and Replace in Files open a window and need neither a document nor the focus (FINDFILES-001).
+            let is_expected = matches!(command, "edit.find-in-files" | "edit.replace-in-files")
+                || is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
             assert_eq!(is_enabled(&shell, command), Some(is_expected), "case: {case}: {command}");
         }
     }

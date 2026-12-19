@@ -5,7 +5,7 @@ use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 /// How many earlier texts are kept (FINDFILES-003).
 const MAXIMUM_COUNT: usize = 20;
 
-/// The texts that were searched for last, the latest first, each once. None is empty.
+/// The texts that were used last in a box, such as those that were searched for, the latest first, each once. None is empty.
 ///
 /// People can edit the file that keeps them, so what cannot be such a list, or is too much, is left out when it is read.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -14,7 +14,7 @@ pub struct EarlierTexts(Vec<String>);
 
 impl EarlierTexts {
     /// Creates a list without texts.
-    pub(crate) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self(Vec::new())
     }
 
@@ -28,8 +28,9 @@ impl EarlierTexts {
         &self.0
     }
 
-    /// Returns the list after `text` was searched for.
-    pub(crate) fn with_latest(&self, text: &str) -> Self {
+    /// Returns the list after `text` was used.
+    #[must_use]
+    pub fn with_latest(&self, text: &str) -> Self {
         Self::from_iter([text.to_owned()].iter().chain(&self.0))
     }
 }

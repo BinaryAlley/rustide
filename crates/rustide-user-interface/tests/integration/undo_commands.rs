@@ -101,9 +101,10 @@ fn register_shell_commands_when_called_should_register_the_undo_commands_with_th
     }
 }
 
-/// Covers UNDOREDO-071 and NOTDONE-001: the global commands are registered, do nothing and say so.
+/// Covers UNDOREDO-054, UNDOREDO-055 and UNDOREDO-071: the global commands work. Without a global action they have their plain names, are disabled, and change
+/// nothing, also when there is an ordinary step.
 #[test]
-fn run_when_a_global_command_is_run_should_say_that_it_is_not_implemented() {
+fn run_when_there_is_no_global_action_should_do_nothing_with_a_disabled_row() {
     // Arrange
     let shell = UndoShell::new().expect("the shell can be set up");
     let document = shell.open("global.txt");
@@ -115,9 +116,10 @@ fn run_when_a_global_command_is_run_should_say_that_it_is_not_implemented() {
         let outcome = shell.run(id, &[]);
 
         // Assert
-        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "case: {id}: {outcome:?}");
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "case: {id}: {outcome:?}");
         let row = shell.edit_menu_row(id);
-        assert_eq!((row.get("label"), row.get("isImplemented"), row.get("shortcut")), (Some(&json!(label)), Some(&json!(false)), Some(&Value::Null)), "{row}");
+        assert_eq!((row.get("label"), row.get("isImplemented"), row.get("shortcut")), (Some(&json!(label)), Some(&json!(true)), Some(&Value::Null)), "{row}");
+        assert_eq!(row.get("isEnabled"), Some(&json!(false)), "{row}");
         assert_eq!(shell.steps(&document), (texts(&["Typing"]), vec![]), "case: {id}");
     }
 }

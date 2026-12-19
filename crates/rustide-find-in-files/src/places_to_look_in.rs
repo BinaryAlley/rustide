@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, Entity};
 use rustide_platform::{PathDestination, is_same_path, normalize_lexically};
+use rustide_text::TextSnapshot;
 use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, SolutionService};
 use rustide_workspace::{NodeId, SolutionTree};
 use serde_json::{Value, json};
@@ -134,6 +135,12 @@ impl PlacesToLookIn {
         let entry = self.documents.read(app).active()?;
         let (text, selected) = (entry.text_snapshot(app)?, entry.selected_range(app)?);
         Some(StepStart { key: key_of(entry.path()), selection: text.offset_of(selected.start).get()..text.offset_of(selected.end).get() })
+    }
+
+    /// Returns the path and the text of the active document.
+    pub(crate) fn active_text(&self, app: &App) -> Option<(PathBuf, TextSnapshot)> {
+        let entry = self.documents.read(app).active()?;
+        Some((entry.path().to_path_buf(), entry.text_snapshot(app)?))
     }
 
     /// Returns the path by which the file at `path` is open, which can be written in another way, if it is.

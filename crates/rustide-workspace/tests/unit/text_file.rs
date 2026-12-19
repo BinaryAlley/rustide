@@ -3,9 +3,9 @@
 use std::{collections::BTreeSet, ffi::OsString, fs, io, path::Path};
 
 use rustide_testkit::link_folder;
-use rustide_text::{ByteOffset, LineEnding, TextEncoding, TextError};
+use rustide_text::{ByteOffset, LineEnding, TextEdit, TextEncoding, TextError};
 
-use crate::{TextFile, TextFileError};
+use crate::{FileChange, KnownText, TextFile, TextFileError};
 
 /// Returns the names of everything in `folder`.
 fn names_in(folder: &Path) -> BTreeSet<OsString> {
@@ -376,4 +376,68 @@ fn write_when_the_file_cannot_be_replaced_should_leave_it_and_nothing_beside_it(
     assert!(matches!(written, Err(TextFileError::Unwritable { .. })), "{written:?}");
     assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("old"));
     assert_eq!(names_in(folder.path()), BTreeSet::from(["held.txt".into()]));
+}
+
+/// Covers UNDOREDO-051 and UNDOREDO-052: changes follow one another, and the file keeps its encoding.
+#[test]
+fn change_when_the_file_holds_the_text_should_make_the_changes_in_their_order() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Program.cs");
+    TextFile::write(&path, "one\r\n", TextEncoding::Utf16LittleEndian).expect("the file can be written");
+    let at_start = |length: usize, text: &str| vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(length), text)];
+    let (first, second) = (at_start(3, "tw\u{f6}"), at_start(4, "three"));
+    let (one, two) = (KnownText::of("one\r\n"), KnownText::of("tw\u{f6}\r\n"));
+
+    // Act
+    let outcome = TextFile::change(&path, &[FileChange { expected: &one, edits: &first }, FileChange { expected: &two, edits: &second }]);
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    let file = TextFile::read(&path).expect("the file can be read");
+    assert_eq!((file.text.as_str(), file.encoding), ("three\r\n", TextEncoding::Utf16LittleEndian));
+    assert_eq!(TextFile::check(&path, &KnownText::of("three\r\n")), Ok(()));
+}
+
+/// Covers UNDOREDO-051: what somebody else wrote stays.
+#[test]
+fn change_when_the_file_holds_another_text_should_leave_it_alone() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Program.cs");
+    fs::write(&path, "one").expect("the file can be written");
+    let edits = [TextEdit::delete(ByteOffset::new(0)..ByteOffset::new(1))];
+    let (one, other) = (KnownText::of("one"), KnownText::of("other"));
+    let cases = [
+        ("the first text", vec![FileChange { expected: &other, edits: &edits }]),
+        ("the second text", vec![FileChange { expected: &one, edits: &edits }, FileChange { expected: &other, edits: &edits }]),
+    ];
+
+    for (case, changes) in cases {
+        // Act
+        let outcome = TextFile::change(&path, &changes);
+
+        // Assert
+        assert_eq!(outcome, Err(TextFileError::Changed { path: path.clone() }), "{case}");
+        assert_eq!(fs::read_to_string(&path).expect("the file can be read"), "one", "{case}");
+    }
+    assert_eq!(TextFile::check(&path, &other), Err(TextFileError::Changed { path: path.clone() }));
+    assert!(matches!(TextFile::check(&folder.path().join("gone.cs"), &one), Err(TextFileError::Unreadable { .. })));
+}
+
+#[test]
+fn reason_when_something_failed_should_leave_out_the_file() {
+    let path = Path::new("Program.cs").to_path_buf();
+    for (error, expected) in [
+        (TextFileError::Unreadable { path: path.clone(), reason: "gone".to_owned() }, "gone"),
+        (TextFileError::Unwritable { path: path.clone(), reason: "full".to_owned() }, "full"),
+        (TextFileError::Changed { path: path.clone() }, "its text was changed meanwhile"),
+        (TextFileError::NotText { path, source: TextError::InvalidUtf8 { offset: ByteOffset::new(3) } }, "the file is not UTF-8 text: invalid bytes at 3"),
+    ] {
+        // Act
+        let reason = error.reason();
+
+        // Assert
+        assert_eq!(reason, expected);
+    }
 }

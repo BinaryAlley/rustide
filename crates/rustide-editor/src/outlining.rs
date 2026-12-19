@@ -89,6 +89,13 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
+    /// Moves the regions from version `from` to the buffer's current version, as [`Self::map_forward`] does, but leaves collapsed regions collapsed that an
+    /// edit reached into.
+    pub(crate) fn map_forward_collapsed(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {
+        self.regions.map_forward(buffer, from, edited);
+        self.rebuild(&buffer.snapshot());
+    }
+
     /// Moves the regions from version `from` to the buffer's current version, dropping regions the edits broke and
     /// expanding collapsed regions an edit reached into. Each offset names the character after it, so text inserted at
     /// an offset goes before it. `edited` holds the ranges the edits left in the current text, in order.

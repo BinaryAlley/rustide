@@ -3,10 +3,13 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, SelectionChange, SharedSearch, StartingCommandHandler};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_user_interface::{
+    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, SelectionChange, SharedSearch,
+    StartingCommandHandler,
+};
 
-use crate::{FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices};
+use crate::{FindInFiles, find_step::StepDirection, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
 
 /// Lists every match (FINDFILES-020).
 pub(crate) const FIND_ALL: CommandId = CommandId::new("find-in-files.find-all");
@@ -16,6 +19,10 @@ pub(crate) const FIND_NEXT: CommandId = CommandId::new("find-in-files.find-next"
 pub(crate) const FIND_PREVIOUS: CommandId = CommandId::new("find-in-files.find-previous");
 /// Goes to the first match in the next file (FINDFILES-023).
 pub(crate) const SKIP_FILE: CommandId = CommandId::new("find-in-files.skip-file");
+/// Replaces every match (FINDFILES-051).
+pub(crate) const REPLACE_ALL: CommandId = CommandId::new("find-in-files.replace-all");
+/// Replaces the selected match and goes to the next one (FINDFILES-050).
+pub(crate) const REPLACE_NEXT: CommandId = CommandId::new("find-in-files.replace-next");
 /// Runs the search of the results again (FINDFILES-038).
 pub(crate) const REFRESH: CommandId = CommandId::new("find-in-files.refresh");
 /// Ends what runs (FINDFILES-021).
@@ -30,8 +37,13 @@ pub(crate) const PREVIOUS_RESULT: CommandId = CommandId::new("find-in-files.prev
 /// The key context of both windows of Find in Files, where Stop has the first right to its shortcuts (FINDFILES-021).
 pub(crate) const FIND_KEY_CONTEXT: &str = "FindInFiles";
 
+/// When an agent needs a permission for [`REPLACE_ALL`] (FINDFILES-059).
+const REPLACE_ACCESS: AgentAccess = AgentAccess::DependsOnState {
+    explanation: "It needs the permission Change Closed Files unless it looks in the open documents or in the current one only.",
+};
+
 /// The input of the commands that search.
-const SEARCH_PARAMETERS: &[CommandParameter] = &[
+const SEARCH_PARAMETERS: [CommandParameter; 5] = [
     CommandParameter {
         name: "text",
         description: "The text to search for; the one that was searched for last when left out.",
@@ -64,6 +76,24 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The input of the commands that replace.
+const REPLACE_PARAMETERS: [CommandParameter; 7] = {
+    let [text, match_case, match_whole_word, use_regular_expressions, look_in] = SEARCH_PARAMETERS;
+    let new_text = CommandParameter {
+        name: "newText",
+        description: "The text that takes the place of what is found, of at most 10000 characters. An empty one deletes what is found. With regular expressions $1 and ${name} stand for what the groups matched, $0 for the whole match, $$ for a $, and \\n, \\t and \\\\ for a line break, a tab and a backslash.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    };
+    let preserve_case = CommandParameter {
+        name: "preserveCase",
+        description: "Whether the new text takes over the capitals of what is found: true or false; as the user chose last when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    [text, new_text, match_case, match_whole_word, use_regular_expressions, preserve_case, look_in]
+};
+
 /// The input of [`GO_TO_RESULT`].
 const RESULT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
@@ -93,6 +123,7 @@ const RESULT_PARAMETERS: &[CommandParameter] = &[
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
     register_searches(app, service)?;
+    register_replacements(app, service)?;
     let stopped = service.clone();
     let stop: CommandHandler = Rc::new(move |_, handler_app| stopped.update(handler_app, FindInFiles::stop));
     let stop_command = Command::new(STOP, "Stop Find").with_shortcut("Alt+F3, S").with_more_shortcuts(&["Ctrl+Break"]).with_preferred_context(FIND_KEY_CONTEXT);
@@ -126,20 +157,43 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
         let choices = choices_of(arguments, handler_app)?;
         searched.update(handler_app, |find, context| find.find_all(choices, context))
     });
-    CommandDispatcher::register_starting(app, Command::new(FIND_ALL, "Find All in Files").with_parameters(SEARCH_PARAMETERS), find_all)?;
+    CommandDispatcher::register_starting(app, Command::new(FIND_ALL, "Find All in Files").with_parameters(&SEARCH_PARAMETERS), find_all)?;
     for (id, label, direction) in steps {
         let stepping = service.clone();
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
             let choices = choices_of(arguments, handler_app)?;
             stepping.update(handler_app, |find, context| find.find_match(choices, direction, context))
         });
-        CommandDispatcher::register_starting(app, Command::new(id, label).with_parameters(SEARCH_PARAMETERS), step)?;
+        CommandDispatcher::register_starting(app, Command::new(id, label).with_parameters(&SEARCH_PARAMETERS), step)?;
     }
     let refreshed = service.clone();
     let refresh: StartingCommandHandler = Rc::new(move |_, handler_app| refreshed.update(handler_app, FindInFiles::refresh));
     CommandDispatcher::register_starting(app, Command::new(REFRESH, "Refresh Find Results"), refresh)?;
     enable_while(app, REFRESH, service, FindInFiles::has_searched);
     Ok(())
+}
+
+/// Registers the commands that replace.
+fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
+    let needs: CommandAgentNeeds = Rc::new(|arguments, needs_app| {
+        let look_in = arguments.get("lookIn").map_or_else(|| Ok(SearchChoices::chosen_last(needs_app).look_in), LookIn::from_argument);
+        // A place that does not exist is refused by the command itself.
+        Ok(if look_in.is_ok_and(LookIn::has_closed_files) { vec![&CHANGE_CLOSED_FILES] } else { Vec::new() })
+    });
+    CommandDispatcher::set_agent_needs(app, REPLACE_ALL, needs);
+    let replaced = service.clone();
+    let replace_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
+        let (choices, new_text) = (choices_of(arguments, handler_app)?, new_text_of(arguments, handler_app)?);
+        replaced.update(handler_app, |find, context| find.replace_all(choices, new_text, context))
+    });
+    let all_command = Command::new(REPLACE_ALL, "Replace All in Files").with_parameters(&REPLACE_PARAMETERS).with_agent_access(REPLACE_ACCESS);
+    CommandDispatcher::register_starting(app, all_command, replace_all)?;
+    let stepping = service.clone();
+    let replace_next: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
+        let (choices, new_text) = (choices_of(arguments, handler_app)?, new_text_of(arguments, handler_app)?);
+        stepping.update(handler_app, |find, context| find.replace_next(choices, &new_text, context))
+    });
+    CommandDispatcher::register_starting(app, Command::new(REPLACE_NEXT, "Replace Next in Files").with_parameters(&REPLACE_PARAMETERS), replace_next)
 }
 
 /// Enables the command `id` while `condition` holds for `service`.
@@ -176,4 +230,25 @@ fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, 
         choices.look_in = LookIn::from_argument(name)?;
     }
     Ok(choices)
+}
+
+/// Returns the new text that `arguments` give, with Preserve case as the user chose it last when they do not say.
+///
+/// # Errors
+///
+/// Returns that there is none, because deleting every match is nothing that should happen by mistake (FINDFILES-059), or which argument makes no sense.
+fn new_text_of(arguments: &CommandArguments, app: &App) -> Result<NewText, String> {
+    let text = arguments.get("newText").ok_or_else(|| "newText is missing. An empty one deletes what is found.".to_owned())?.to_owned();
+    let should_preserve_case = flag_of(arguments, "preserveCase")?.unwrap_or_else(|| NewText::chosen_last(app).should_preserve_case);
+    Ok(NewText { text, should_preserve_case })
+}
+
+/// Returns whether the argument `name` is on, or `None` when it is left out.
+///
+/// # Errors
+///
+/// Returns that it is neither on nor off.
+fn flag_of(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, String> {
+    let is_on = |text: &str| text.parse().map_err(|_| format!("{name} is either true or false."));
+    arguments.get(name).map(is_on).transpose()
 }

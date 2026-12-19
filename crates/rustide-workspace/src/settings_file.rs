@@ -8,7 +8,7 @@ use std::{
 use rustide_text::TextEncoding;
 use serde_json::{Map, Value};
 
-use crate::{SettingsFileError, TextFile, TextFileError, settings_lock::SettingsLock};
+use crate::{SettingsFileError, TextFile, settings_lock::SettingsLock};
 
 /// The name of the settings file.
 const FILE_NAME: &str = "settings.json";
@@ -83,13 +83,8 @@ impl SettingsFile {
         };
         values.extend(changes.clone());
         let text = serde_json::to_string_pretty(&values).map_err(|error| unwritable(&self.path, &error.into()))?;
-        TextFile::write(&self.path, &format!("{text}\n"), TextEncoding::Utf8).map_err(|error| {
-            let reason = match error {
-                TextFileError::Unwritable { reason, .. } | TextFileError::Unreadable { reason, .. } => reason,
-                TextFileError::NotText { source, .. } => source.to_string(),
-            };
-            SettingsFileError::Unwritable { path: self.path.clone(), reason }
-        })
+        TextFile::write(&self.path, &format!("{text}\n"), TextEncoding::Utf8)
+            .map_err(|error| SettingsFileError::Unwritable { path: self.path.clone(), reason: error.reason() })
     }
 
     /// Waits until no other instance changes the settings folder, and keeps them from it until the result is dropped.

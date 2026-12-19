@@ -3,9 +3,12 @@
 use std::{cmp::Ordering, ops::Range, path::Path};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
+use rustide_commands::AgentPermission;
 use serde_json::{Value, json};
 
-use crate::{DocumentWell, EditTarget, StatePart, TextField, UndoDirection, open_document, text_field_in_use::TextFieldInUse};
+use crate::{
+    DocumentWell, EditTarget, GlobalActions, StatePart, TextField, UndoDirection, global_action_plan::Steps, open_document, text_field_in_use::TextFieldInUse,
+};
 
 /// The main window's undo service, which the toolbar and the main window find.
 struct MainUndo(Entity<UndoService>);
@@ -55,25 +58,44 @@ impl UndoService {
         EditTarget::with_history(app).map_or_else(Vec::new, |target| target.step_names(direction, range, app))
     }
 
-    /// Takes `count` steps at once in `direction`: in the open document at `path`, or in the history in use without one (UNDOREDO-061).
+    /// Takes `count` steps at once in `direction`: in the open document at `path`, or in the history in use without one (UNDOREDO-061). Global actions among
+    /// them change all their files. Returns the number of the operation when files on disk are written for that, which goes on then.
     ///
     /// # Errors
     ///
-    /// Returns why nothing was taken: no such document is open, or it has fewer steps than that (UNDOREDO-062).
-    pub(crate) fn take_steps(direction: UndoDirection, count: usize, path: Option<&str>, app: &mut App) -> Result<(), String> {
-        let target = match path {
-            Some(path) => Some(open_document(app, Path::new(path)).map(Box::new).map(EditTarget::Document).ok_or_else(|| format!("{path} is not open."))?),
-            None => EditTarget::with_history(app),
-        };
-        let Some(target) = target else { return Err(nothing_to_take(direction)) };
+    /// Returns why nothing was taken: no such document is open, it has fewer steps than that (UNDOREDO-062), or one of the steps belongs to a global action
+    /// that cannot be gone through now.
+    pub(crate) fn take_steps(direction: UndoDirection, count: usize, path: Option<&str>, app: &mut App) -> Result<Option<u64>, String> {
+        let Some(target) = Self::target(path, app)? else { return Err(nothing_to_take(direction)) };
         let available = target.step_count(direction, app);
         let verb = direction.word().to_lowercase();
         match (available, count.cmp(&available)) {
             (0, _) => Err(nothing_to_take(direction)),
-            (_, Ordering::Less | Ordering::Equal) => target.take_steps(direction, count, app),
+            (_, Ordering::Less | Ordering::Equal) => match target {
+                EditTarget::Document(entry) => GlobalActions::take_steps(direction, count, &entry, app),
+                EditTarget::TextField(_) | EditTarget::ToolWindow(_) => target.take_steps(direction, count, app).map(|()| None),
+            },
             (1, Ordering::Greater) => Err(format!("There is only 1 step to {verb}.")),
             (_, Ordering::Greater) => Err(format!("There are only {available} steps to {verb}.")),
         }
+    }
+
+    /// Returns the permissions that an agent needs for what [`Self::take_steps`] does with the same values now.
+    pub(crate) fn agent_needs(direction: UndoDirection, count: usize, path: Option<&str>, app: &App) -> Vec<&'static AgentPermission> {
+        match Self::target(path, app) {
+            Ok(Some(EditTarget::Document(entry))) => GlobalActions::agent_needs(direction, &Steps::Of { entry, count }, app),
+            Ok(Some(EditTarget::TextField(_) | EditTarget::ToolWindow(_)) | None) | Err(_) => Vec::new(),
+        }
+    }
+
+    /// Returns whose steps are meant: those of the open document at `path`, or of the history in use without one, if there is any.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no such document is open.
+    fn target(path: Option<&str>, app: &App) -> Result<Option<EditTarget>, String> {
+        let Some(path) = path else { return Ok(EditTarget::with_history(app)) };
+        open_document(app, Path::new(path)).map(Box::new).map(EditTarget::Document).map(Some).ok_or_else(|| format!("{path} is not open."))
     }
 
     /// Returns whether the list for `direction` is open.
@@ -141,6 +163,8 @@ impl UndoService {
             "isListOpen": self.is_list_open(direction),
             "selectedCount": self.selected_count(direction),
             "countLine": self.count_line(direction),
+            "globalAction": GlobalActions::last(direction, app).map(|name| name.to_string()),
+            "lastGlobalOperation": GlobalActions::last_operation(app),
         })
     }
 

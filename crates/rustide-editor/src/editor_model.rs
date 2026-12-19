@@ -2,25 +2,26 @@
 
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     mem,
     ops::{Range, RangeInclusive},
     sync::Arc,
 };
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits};
 
 use crate::{
     BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, LineMeasuring, LineWidths, Movement,
-    OpeningBraceStyle, Outlining, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StructureKind, StructureRegion, VirtualSpace, ZoomLevel,
+    OpeningBraceStyle, Outlining, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, VirtualSpace,
+    ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
     indentation_provider::{block_indentation, line_indentation},
     selections::{Caret, Padding},
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
-    undo_history::{EditRecord, UndoHistory, UndoStep},
+    undo_history::{EditRecord, RegionReach, UndoHistory, UndoStep},
     widest_line::WidestLine,
 };
 
@@ -613,6 +614,16 @@ impl EditorModel {
         self.history.redo_names(range)
     }
 
+    /// Returns which steps can be undone at the positions `range`, the newest step at 0; positions past the last step are left out.
+    pub fn undo_step_ids(&self, range: Range<usize>) -> Vec<StepId> {
+        self.history.undo_ids(range)
+    }
+
+    /// Returns which steps can be redone at the positions `range`, the step [`Self::redo`] would make again at 0; positions past the last step are left out.
+    pub fn redo_step_ids(&self, range: Range<usize>) -> Vec<StepId> {
+        self.history.redo_ids(range)
+    }
+
     /// Undoes the newest step. Returns whether there was one.
     ///
     /// # Errors
@@ -643,7 +654,7 @@ impl EditorModel {
             return Ok(false);
         }
         let edits = compose_edits(self.history.undoing(count))?;
-        self.apply_to_buffer(&edits)?;
+        self.apply_to_buffer(&edits, RegionReach::Expands)?;
         let last = self.history.take_undos(count);
         Ok(self.restore_selections(last.map(|entry| entry.before)))
     }
@@ -660,7 +671,7 @@ impl EditorModel {
             return Ok(false);
         }
         let edits = compose_edits(self.history.redoing(count))?;
-        self.apply_to_buffer(&edits)?;
+        self.apply_to_buffer(&edits, RegionReach::Expands)?;
         let last = self.history.take_redos(count);
         Ok(self.restore_selections(last.map(|entry| entry.after)))
     }
@@ -1130,6 +1141,48 @@ impl EditorModel {
             let head = caret.filter(|offset| is_position(*offset)).unwrap_or(after_last_edit);
             Selections::new(Selection::new(head, head))
         })
+    }
+
+    /// Changes the text as `edits` say, together as one undoable step called `name`, as a feature does that replaces text in many places. The carets and
+    /// selections stay at their text: an end right before text that is replaced stays before the new text, and one inside of it goes behind that. Collapsed
+    /// regions stay collapsed. Returns which step it is, or `None` when the text was that already and there is none (UNDOREDO-016).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when the edits overlap or are out of order;
+    /// the text is then unchanged.
+    pub fn change_text(&mut self, edits: Vec<TextEdit>, name: &'static str) -> Result<Option<StepId>, EditorError> {
+        let before = self.history.newest();
+        let starts: HashSet<ByteOffset> = {
+            let carets: HashSet<ByteOffset> = self.selections.all().flat_map(|selection| [selection.anchor, selection.head]).collect();
+            edits.iter().map(|edit| edit.range.start).filter(|start| carets.contains(start)).collect()
+        };
+        self.apply_edits_around_carets(edits, EditRecord::change(name), |offset| starts.contains(&offset))?;
+        Ok(self.history.newest().filter(|newest| Some(*newest) != before))
+    }
+
+    /// Takes `change` back, which was made in the file before it was opened, and records it as the step called `name` that Redo makes next. The document counts
+    /// as changed then, since its file still has the change. Returns which step it is, or `None` when there are steps to undo, because these could not be
+    /// undone any more; the text is then unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when the change does not fit the text; the text is then unchanged.
+    pub fn take_back_change(&mut self, change: &ReversibleEdits, name: &'static str) -> Result<Option<StepId>, EditorError> {
+        if self.history.can_undo() {
+            return Ok(None);
+        }
+        let after = self.selections.without_goals();
+        let (version, primary) = (self.buffer.version(), self.selections.primary_index());
+        let selected: Vec<Selection> = self.selections.all().collect();
+        self.apply_to_buffer(change.inverse(), RegionReach::StaysCollapsed)?;
+        let place = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Left).unwrap_or(offset);
+        let moved = Selections::from_selections(selected.iter().map(|selection| Selection::new(place(selection.anchor), place(selection.head))), primary);
+        let before = moved.without_goals();
+        self.inserted_pairs.clear();
+        self.replace_selections(moved);
+        let step = UndoStep { edits: change.edits().to_vec(), inverse: change.inverse().to_vec(), before, after };
+        Ok(Some(self.history.record_undone(step, name)))
     }
 
     /// Returns how the current text differs from the text at `version`, or `None` when it does not.
@@ -1782,24 +1835,29 @@ impl EditorModel {
         self.apply_edits(text_edits, record, |_| after)
     }
 
-    /// Applies edits at line starts as one undoable step called `name`, keeping every selection on the same text: an end at a line start stays at it.
+    /// Applies `edits` as one undoable step called `name`, keeping every selection on the same text: an end at a line start stays at it.
     fn apply_line_edits(&mut self, edits: Vec<TextEdit>, name: &'static str) -> Result<(), EditorError> {
+        let snapshot = self.buffer.snapshot();
+        self.apply_edits_around_carets(edits, EditRecord::step(name), |offset| snapshot.line_start(snapshot.line_of(offset)) == Some(offset))
+    }
+
+    /// Applies `edits` as one undoable step recorded as `record` says, keeping every selection on the same text. An end for which `stays_before` holds stays
+    /// before what is put in there, and every other one goes behind it.
+    fn apply_edits_around_carets(&mut self, edits: Vec<TextEdit>, record: EditRecord, stays_before: impl Fn(ByteOffset) -> bool) -> Result<(), EditorError> {
         if edits.is_empty() {
             return Ok(());
         }
         let before: Vec<Selection> = self.selections.all().collect();
         let primary = self.selections.primary_index();
         let version = self.buffer.version();
-        let snapshot = self.buffer.snapshot();
-        let is_line_start = |offset: ByteOffset| snapshot.line_start(snapshot.line_of(offset)) == Some(offset);
         let biased: Vec<(Selection, Bias, Bias)> = before
             .iter()
             .map(|selection| {
-                let bias = |offset: ByteOffset| if is_line_start(offset) { Bias::Left } else { Bias::Right };
+                let bias = |offset: ByteOffset| if stays_before(offset) { Bias::Left } else { Bias::Right };
                 (*selection, bias(selection.anchor), bias(selection.head))
             })
             .collect();
-        self.apply_edits(edits, EditRecord::step(name), |buffer| {
+        self.apply_edits(edits, record, |buffer| {
             let map = |offset: ByteOffset, bias: Bias| buffer.map_offset(offset, version, bias).unwrap_or(offset);
             Selections::from_selections(
                 biased.iter().map(|(selection, anchor, head)| Selection::new(map(selection.anchor, *anchor), map(selection.head, *head))),
@@ -1828,7 +1886,7 @@ impl EditorModel {
             self.replace_selections(after);
             return Ok(());
         }
-        self.apply_to_buffer(&edits)?;
+        self.apply_to_buffer(&edits, record.reach)?;
         let before = self.selections.without_goals();
         let after = selections_after(&self.buffer);
         self.selections = after.clone();
@@ -1865,8 +1923,8 @@ impl EditorModel {
         });
     }
 
-    /// Applies `edits` to the buffer and moves the outlining along.
-    fn apply_to_buffer(&mut self, edits: &[TextEdit]) -> Result<(), EditorError> {
+    /// Applies `edits` to the buffer and moves the outlining along, with the collapsed regions that they change as `reach` says.
+    fn apply_to_buffer(&mut self, edits: &[TextEdit], reach: RegionReach) -> Result<(), EditorError> {
         if edits.is_empty() {
             return Ok(());
         }
@@ -1885,7 +1943,10 @@ impl EditorModel {
                 ByteOffset::new(start)..ByteOffset::new(start.saturating_add(edit.text.len()).max(start.saturating_add(1)))
             })
             .collect();
-        self.outlining.map_forward(&self.buffer, version, &edited);
+        match reach {
+            RegionReach::Expands => self.outlining.map_forward(&self.buffer, version, &edited),
+            RegionReach::StaysCollapsed => self.outlining.map_forward_collapsed(&self.buffer, version, &edited),
+        }
         self.widest_line.apply_edits(edits, &before, &after);
         self.widest_line.follow_rows(self.outlining.display_map());
         Ok(())

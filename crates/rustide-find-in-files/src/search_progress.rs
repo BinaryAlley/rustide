@@ -1,18 +1,19 @@
 //! The [`SearchProgress`] type.
 
-use std::{collections::BTreeMap, mem};
+use std::{collections::BTreeMap, mem, path::Path};
 
 use crate::{
     matching_lines::{MAXIMUM_RESULT_COUNT, MAXIMUM_RESULT_SIZE},
+    replaced_files::ReplacedFiles,
     searched_file::{FoundFile, SearchedFile, UnreadFile},
 };
 
-/// The most unread files that are named (FINDFILES-041).
-const MAXIMUM_UNREAD_NAME_COUNT: usize = 1_000;
+/// The most unread files that are named (FINDFILES-041), and the most that could not be changed.
+const MAXIMUM_NAME_COUNT: usize = 1_000;
 
-/// The most bytes that the names and reasons of unread files take together: 1 MiB. They are in every answer to an agent, whatever part of the results it asks
+/// The most bytes that the names and reasons of such files take together: 1 MiB. They are in every answer to an agent, whatever part of the results it asks
 /// for.
-const MAXIMUM_UNREAD_NAME_SIZE: usize = 1024 * 1024;
+const MAXIMUM_NAME_SIZE: usize = 1024 * 1024;
 
 /// What the threads of a search have found out, put in order.
 ///
@@ -33,8 +34,21 @@ pub(crate) struct SearchProgress {
     first_cut: Option<usize>,
     /// What is ready to be handed out.
     ready: SearchBatch,
-    /// How many unread files were named, and the bytes that took.
-    named_unread: (usize, usize),
+    /// What was replaced, as far as it is ready to be handed out.
+    ready_replaced: ReplacedFiles,
+    /// The names of unread files.
+    unread_names: NameLimit,
+    /// The names of files that could not be changed.
+    unwritten_names: NameLimit,
+}
+
+/// How many files were named already that a search or a replacement had to leave out.
+#[derive(Debug, Default)]
+struct NameLimit {
+    /// How many.
+    count: usize,
+    /// The bytes that their names and the reasons take.
+    size: usize,
 }
 
 /// The results that came since the last time, in their order, with the numbers that belong to them.
@@ -95,6 +109,19 @@ impl SearchProgress {
         mem::take(&mut self.ready)
     }
 
+    /// Takes what was replaced since the last time.
+    pub(crate) fn take_replaced(&mut self) -> ReplacedFiles {
+        mem::take(&mut self.ready_replaced)
+    }
+
+    /// Hands out the files that still wait for one before them. That one never comes, because the replacement was stopped before it.
+    pub(crate) fn hand_out_the_rest(&mut self) {
+        for (position, file) in mem::take(&mut self.waiting) {
+            self.next_position = position.saturating_add(1);
+            self.hand_out(file);
+        }
+    }
+
     /// Leaves out results from the end of the list until the others fit. Those that were handed out stay: they are the first ones, and they fitted.
     fn leave_out_the_last(&mut self) {
         for (position, file) in self.waiting.iter_mut().rev() {
@@ -126,15 +153,37 @@ impl SearchProgress {
             }
             SearchedFile::Unread(unread) => {
                 counts.unread_files = counts.unread_files.saturating_add(1);
-                let (name_count, name_size) = self.named_unread;
-                let size = name_size.saturating_add(unread.path.as_os_str().len()).saturating_add(unread.reason.len());
-                if name_count < MAXIMUM_UNREAD_NAME_COUNT && size <= MAXIMUM_UNREAD_NAME_SIZE {
-                    self.named_unread = (name_count.saturating_add(1), size);
+                if self.unread_names.allows(&unread.path, &unread.reason) {
                     self.ready.unread_files.push(unread);
                 }
             }
+            SearchedFile::Replaced { replacement_count, matching_line_count, found } => {
+                counts.searched_files = counts.searched_files.saturating_add(1);
+                counts.matching_lines = counts.matching_lines.saturating_add(matching_line_count);
+                counts.matching_files = counts.matching_files.saturating_add(1);
+                self.ready.files.extend(found.map(|boxed| *boxed));
+                self.ready_replaced.add(ReplacedFiles { replacement_count, file_count: 1, ..ReplacedFiles::default() });
+            }
+            SearchedFile::Unwritten(unwritten) => {
+                counts.searched_files = counts.searched_files.saturating_add(1);
+                let is_named = self.unwritten_names.allows(&unwritten.path, &unwritten.reason);
+                let unwritten_files = if is_named { vec![unwritten] } else { Vec::new() };
+                self.ready_replaced.add(ReplacedFiles { unwritten_count: 1, unwritten_files, ..ReplacedFiles::default() });
+            }
             SearchedFile::LeftOut => {}
         }
+    }
+}
+
+impl NameLimit {
+    /// Returns whether the file at `path` can be named with `reason` too, and takes note of it then.
+    fn allows(&mut self, path: &Path, reason: &str) -> bool {
+        let size = self.size.saturating_add(path.as_os_str().len()).saturating_add(reason.len());
+        let is_allowed = self.count < MAXIMUM_NAME_COUNT && size <= MAXIMUM_NAME_SIZE;
+        if is_allowed {
+            (self.count, self.size) = (self.count.saturating_add(1), size);
+        }
+        is_allowed
     }
 }
 

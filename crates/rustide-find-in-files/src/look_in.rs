@@ -41,6 +41,14 @@ impl LookIn {
         }
     }
 
+    /// Returns whether files can be among those of the place that are not open (FINDFILES-059).
+    pub(crate) const fn has_closed_files(self) -> bool {
+        match self {
+            Self::EntireSolution | Self::CurrentProject | Self::CurrentDirectory => true,
+            Self::AllOpenDocuments | Self::CurrentDocument => false,
+        }
+    }
+
     /// Returns what the list calls the place.
     pub(crate) const fn label(self) -> &'static str {
         match self {

@@ -4,7 +4,7 @@ use std::fmt::Debug;
 
 use proptest::prelude::*;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextChange, TextEdit, TextError, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextChange, TextEdit, TextError, TextVersion};
 
 use crate::{
     BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
@@ -2499,6 +2499,80 @@ fn undo_steps_and_redo_steps_when_there_are_not_that_many_should_change_nothing(
     }
 }
 
+/// Returns the edit that puts `text` in the place of the bytes from `start` to `end`.
+fn replacing(start: usize, end: usize, text: &str) -> TextEdit {
+    TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), text)
+}
+
+/// Covers UNDOREDO-047 for what a feature changes: many places are one step with its name, and the carets stay at their text.
+#[test]
+fn change_text_when_there_are_many_edits_should_be_one_step_that_keeps_the_carets() {
+    // Arrange
+    let mut editor = with_carets("one two one", &[(4, 7)]);
+
+    // Act
+    let step = editor.change_text(vec![replacing(0, 3, "three"), replacing(8, 11, "")], "Replace");
+
+    // Assert
+    assert_eq!((text_of(&editor), carets_of(&editor)), ("three two ".to_owned(), vec![(6, 9)]));
+    assert_eq!(step.map(|made| made.into_iter().collect()), Ok(editor.undo_step_ids(0..9)));
+    assert_eq!(editor.undo_step_names(0..9), ["Replace"]);
+    assert_eq!(editor.undo(), Ok(true));
+    assert_eq!((text_of(&editor), carets_of(&editor)), ("one two one".to_owned(), vec![(4, 7)]));
+}
+
+#[test]
+fn change_text_when_nothing_changes_or_the_edits_do_not_fit_should_make_no_step() {
+    for (edits, is_refused) in [(vec![], false), (vec![replacing(0, 1, "a")], false), (vec![replacing(0, 9, "x")], true)] {
+        // Arrange
+        let mut editor = model("ab");
+
+        // Act
+        let step = editor.change_text(edits.clone(), "Replace");
+
+        // Assert
+        assert_eq!((step.is_err(), step.ok().flatten()), (is_refused, None), "{edits:?}");
+        assert_eq!((text_of(&editor).as_str(), editor.undo_step_count()), ("ab", 0), "{edits:?}");
+    }
+}
+
+/// Covers UNDOREDO-051: a file that was changed before it was opened loses the change in the editor, and Redo makes it again. Only then the text is that of the
+/// file.
+#[test]
+fn take_back_change_when_there_are_no_steps_should_leave_the_change_to_redo() {
+    // Arrange
+    let change = ReversibleEdits::new("one two", vec![replacing(0, 3, "three")]).expect("the edit fits");
+    let mut editor = with_carets("three two", &[(6, 9)]);
+
+    // Act
+    let step = editor.take_back_change(&change, "Replace");
+
+    // Assert
+    assert_eq!((text_of(&editor), carets_of(&editor), editor.is_modified()), ("one two".to_owned(), vec![(4, 7)], true));
+    assert_eq!(step.map(|taken| taken.into_iter().collect()), Ok(editor.redo_step_ids(0..9)));
+    assert_eq!((editor.undo_step_count(), editor.redo_step_names(0..9)), (0, vec!["Replace"]));
+    assert_eq!(editor.redo(), Ok(true));
+    assert_eq!((text_of(&editor), editor.is_modified()), ("three two".to_owned(), false));
+}
+
+#[test]
+fn take_back_change_when_there_are_steps_or_it_does_not_fit_should_change_nothing() {
+    // Arrange
+    let change = ReversibleEdits::new("one two", vec![replacing(4, 7, "twenty")]).expect("the edit fits");
+    let mut edited = model("one twenty");
+    edited.insert_text("x").expect("the edit applies");
+    let mut short = model("one");
+
+    // Act
+    let outcomes = (edited.take_back_change(&change, "Replace"), short.take_back_change(&change, "Replace"));
+
+    // Assert
+    assert_eq!(outcomes.0, Ok(None));
+    assert!(matches!(outcomes.1, Err(crate::EditorError::EditRejected { .. })), "{:?}", outcomes.1);
+    assert_eq!((text_of(&edited).as_str(), text_of(&short).as_str()), ("xone twenty", "one"));
+    assert_eq!((edited.redo_step_count(), short.redo_step_count()), (0, 0));
+}
+
 /// Covers UNDOREDO-026: a list that shows a few rows asks for those alone.
 #[test]
 fn step_names_when_a_range_is_given_should_return_the_names_at_those_positions() {
@@ -2717,5 +2791,43 @@ proptest! {
             // Assert
             prop_assert_eq!(editor.widest_columns(), widest_shown_line(&editor), "after {:?} in {:?}", step, text_of(&editor));
         }
+    }
+}
+
+/// Covers QUICKFIND-024: changing text in collapsed regions, as a replacement does, leaves them collapsed.
+#[test]
+fn change_text_when_the_places_are_in_collapsed_regions_should_keep_them_collapsed() {
+    // Arrange
+    let mut editor = outlined("a {\n    b;\n}\nc {\n    d;\n}\n");
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+    editor.toggle_outlining_at_line(LineIndex::new(3));
+    let edits = [(8, 9), (21, 22)].map(|(start, end)| TextEdit::new(ByteOffset::new(start)..ByteOffset::new(end), "longer")).to_vec();
+
+    // Act
+    let changed = editor.change_text(edits, "Change");
+
+    // Assert
+    assert!(changed.is_ok_and(|step| step.is_some()));
+    assert_eq!(editor.snapshot().to_text(), "a {\n    longer;\n}\nc {\n    longer;\n}\n");
+    let collapsed: Vec<bool> = editor.outlining().regions().iter().map(|region| editor.outlining().is_collapsed(&region)).collect();
+    assert_eq!(collapsed, [true, true]);
+}
+
+/// Covers QUICKFIND-021: a caret right before a place stays there, one right behind it stays behind it, and one inside goes behind it.
+#[test]
+fn change_text_when_a_caret_is_at_a_place_should_keep_it_on_its_side() {
+    for (text, caret_at, expected) in
+        [("x ab y", 2, 2), ("x ab y", 4, 8), ("x ab y", 3, 8), ("x ab y", 1, 1), ("x ab y", 5, 9), ("x\nab\ny", 2, 2), ("x\nab\ny", 5, 9)]
+    {
+        // Arrange
+        let mut editor = model(text);
+        editor.set_selection(caret(caret_at));
+
+        // Act
+        let changed = editor.change_text(vec![TextEdit::new(ByteOffset::new(2)..ByteOffset::new(4), "longer")], "Change");
+
+        // Assert
+        assert!(changed.is_ok_and(|step| step.is_some()));
+        assert_eq!(editor.selection(), caret(expected), "{text:?} with the caret at {caret_at}");
     }
 }

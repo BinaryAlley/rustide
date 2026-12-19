@@ -8,11 +8,12 @@ use std::{
 };
 
 use gpui::{AnyView, App, Entity, FocusHandle, Global, SharedString, Subscription, Task};
+use rustide_editor::StepId;
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, TextPosition, TextSnapshot};
+use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextSurfaceHandle, UndoDirection, WorkInProgress};
+use crate::{DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -43,6 +44,15 @@ type DocumentStepNameReader = Rc<dyn Fn(UndoDirection, Range<usize>, &App) -> Ve
 
 /// Undoes or redoes a number of the document's steps.
 type DocumentStepTaker = Rc<dyn Fn(UndoDirection, usize, &mut App) -> Result<(), String>>;
+
+/// Reads which of the document's steps stand at a range of positions.
+type DocumentStepIdReader = Rc<dyn Fn(UndoDirection, Range<usize>, &App) -> Vec<StepId>>;
+
+/// Changes the document's text as one step.
+type DocumentTextChanger = Rc<dyn Fn(TextStep, &mut App) -> Result<Option<StepId>, String>>;
+
+/// Takes back a change that was made before the document was opened.
+type DocumentChangeReverser = Rc<dyn Fn(&ReversibleEdits, SharedString, &mut App) -> Result<StepId, String>>;
 
 /// The saves of all documents that are under way.
 #[derive(Debug, Default)]
@@ -97,6 +107,12 @@ pub struct DocumentEntry {
     step_version: DocumentReader<u64>,
     /// Undoes or redoes steps.
     take_steps: DocumentStepTaker,
+    /// Reads which steps there are.
+    step_ids: DocumentStepIdReader,
+    /// Changes the text as one step.
+    change_text: DocumentTextChanger,
+    /// Takes back a change that was made before the document was opened.
+    take_back_change: DocumentChangeReverser,
     /// Watches the view for changes.
     observe: DocumentObserver,
 }
@@ -128,6 +144,9 @@ impl DocumentEntry {
         let named_view = view.clone();
         let versioned_view = view.clone();
         let stepped_view = view.clone();
+        let listed_view = view.clone();
+        let changed_view = view.clone();
+        let reversed_view = view.clone();
         let observed_view = view.clone();
         Self {
             path: view.read(app).path().to_path_buf(),
@@ -157,6 +176,11 @@ impl DocumentEntry {
             step_version: Rc::new(move |reader_app| versioned_view.read(reader_app).step_version()),
             take_steps: Rc::new(move |direction, count, step_app| {
                 stepped_view.update(step_app, |stepped, context| stepped.take_steps(direction, count, context))
+            }),
+            step_ids: Rc::new(move |direction, range, reader_app| listed_view.read(reader_app).step_ids(direction, range)),
+            change_text: Rc::new(move |step, changer_app| changed_view.update(changer_app, |changed, context| changed.change_text(step, context))),
+            take_back_change: Rc::new(move |change, name, reverser_app| {
+                reversed_view.update(reverser_app, |reversed, context| reversed.take_back_change(change, name, context))
             }),
             observe: Rc::new(move |observer_app, callback| observer_app.observe(&observed_view, move |_, changed_app| callback(changed_app))),
         }
@@ -319,6 +343,34 @@ impl DocumentEntry {
     pub fn take_steps(&self, direction: UndoDirection, count: usize, app: &mut App) -> Result<(), String> {
         self.check_access(app)?;
         (self.take_steps)(direction, count, app)
+    }
+
+    /// Returns which of the document's steps stand at the positions `range`, the step undone or redone next at 0.
+    pub fn step_ids(&self, direction: UndoDirection, range: Range<usize>, app: &App) -> Vec<StepId> {
+        (self.step_ids)(direction, range, app)
+    }
+
+    /// Changes the document's text as `step` says, as one step of its history. This is the one way in which a feature changes the text of an open document,
+    /// such as replacing in it. The carets and the selections stay at their text, and the document does not scroll. Returns which step it is, or `None` when
+    /// the text was that already. One action that changes several files also tells [`crate::GlobalActions`], so that Undo takes it back in all of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed: the text has another version than the one that the edits are for, the document has no text, or it is closed to whoever
+    /// wants that ([`DocumentEntry::check_access`]).
+    pub fn change_text(&self, step: TextStep, app: &mut App) -> Result<Option<StepId>, String> {
+        self.check_access(app)?;
+        (self.change_text)(step, app)
+    }
+
+    /// Takes `change` back, which was made in the file before the document was opened, and has it as the step called `name` that Redo makes next.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed: the document has steps to undo, or it is closed to whoever wants that ([`DocumentEntry::check_access`]).
+    pub(crate) fn take_back_change(&self, change: &ReversibleEdits, name: SharedString, app: &mut App) -> Result<StepId, String> {
+        self.check_access(app)?;
+        (self.take_back_change)(change, name, app)
     }
 
     /// Calls `callback` each time the document's view changes, while the returned subscription is kept.

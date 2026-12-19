@@ -114,6 +114,23 @@ pub enum TextFileError {
         /// The operating system's reason.
         reason: String,
     },
+    /// The file holds another text than the one that was to be changed.
+    #[error("cannot change {path:?}: its text was changed meanwhile")]
+    Changed {
+        /// The file.
+        path: PathBuf,
+    },
+}
+
+impl TextFileError {
+    /// Returns why, without the file, for a list that names the file itself.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Unreadable { reason, .. } | Self::Unwritable { reason, .. } => reason.clone(),
+            Self::NotText { source, .. } => source.to_string(),
+            Self::Changed { .. } => "its text was changed meanwhile".to_owned(),
+        }
+    }
 }
 
 /// Why reading or writing the settings file failed.

@@ -10,8 +10,8 @@ use crate::{FindInFiles, find_choice::FindChoice, find_commands::enable_while};
 
 /// Edit > Find and Replace > Find in Files: opens the window (FINDFILES-001).
 const SHOW_FIND_WINDOW: CommandId = CommandId::new("edit.find-in-files");
-/// Edit > Find and Replace > Replace in Files, which the page "Replace in Files" runs too (FINDFILES-001).
-pub(crate) const REPLACE_IN_FILES: CommandId = CommandId::new("edit.replace-in-files");
+/// Edit > Find and Replace > Replace in Files: opens the window on its second page (FINDFILES-001).
+const REPLACE_IN_FILES: CommandId = CommandId::new("edit.replace-in-files");
 /// Changes one of the choices in the window (FINDFILES-061).
 pub(crate) const SET_CHOICE: CommandId = CommandId::new("find-in-files.set-choice");
 /// The button "...": chooses the folders to look in (FINDFILES-010).
@@ -43,13 +43,13 @@ const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the windo
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "choice",
-        description: "What to change: text, matchCase, matchWholeWord, useRegularExpressions or lookIn.",
+        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase or lookIn.",
         kind: ParameterKind::Text,
         is_required: true,
     },
     CommandParameter {
         name: "value",
-        description: "What it becomes: any text for text, true or false for the three options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document.",
+        description: "What it becomes: find or replace for page, any text for text and newText, true or false for the options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -60,12 +60,18 @@ pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_FIND_WINDOW, "Find in Files").with_shortcut("Ctrl+Shift+F")
 }
 
-/// Registers the commands of both windows but the one that shows the first. `modify_find` is what Modify Find does.
+/// Registers the commands of both windows but the one that shows the first. `show_replace` is what Replace in Files does, and `modify_find` what Modify Find
+/// does.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
-pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFiles>, modify_find: CommandHandler) -> Result<(), CommandError> {
+pub(crate) fn register_window_commands(
+    app: &mut App,
+    service: &Entity<FindInFiles>,
+    (show_replace, modify_find): (CommandHandler, CommandHandler),
+) -> Result<(), CommandError> {
+    CommandDispatcher::register(app, Command::new(REPLACE_IN_FILES, "Replace in Files").with_shortcut("Ctrl+Shift+H"), Some(show_replace))?;
     let changed = service.clone();
     let set_choice: CommandHandler = Rc::new(move |arguments, handler_app| {
         let name = arguments.get("choice").unwrap_or_default();

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     path_key::PathKey,
+    replaced_files::ReplacedFiles,
     result_row_key::ResultRowKey,
     result_rows::{ListedFile, ResultRows},
     search_progress::{SearchBatch, SearchCounts},
@@ -38,6 +39,8 @@ pub(crate) struct ResultList {
     counts: SearchCounts,
     /// The unread files that are named.
     unread_files: Vec<UnreadFile>,
+    /// What was replaced, when the results are those of a replacement.
+    replaced: Option<ReplacedFiles>,
     /// The number of the first edit that was made after the search began.
     first_edit: u64,
 }
@@ -98,6 +101,24 @@ impl ResultList {
     /// Creates the list of a search that begins when `first_edit` is the number of the next edit, whose results have ids from `first_id` on.
     pub(crate) fn new(first_id: u64, first_edit: u64) -> Self {
         Self { rows: ResultRows::new(first_id), first_edit, ..Self::default() }
+    }
+
+    /// Returns the same list for a replacement, whose results are the new lines.
+    #[must_use]
+    pub(crate) fn for_replacement(self) -> Self {
+        Self { replaced: Some(ReplacedFiles::default()), ..self }
+    }
+
+    /// Returns what was replaced, when the results are those of a replacement.
+    pub(crate) const fn replaced(&self) -> Option<&ReplacedFiles> {
+        self.replaced.as_ref()
+    }
+
+    /// Adds what was replaced after all that is in the list.
+    pub(crate) fn add_replaced(&mut self, files: ReplacedFiles) {
+        if let Some(replaced) = &mut self.replaced {
+            replaced.add(files);
+        }
     }
 
     /// Returns the rows that show the results.
@@ -213,14 +234,22 @@ impl ResultList {
             results.push(listed.to_json(edits, selection.contains(ResultRowKey::Result(listed.id))));
         }
         let unread_files: Vec<Value> = self.unread_files.iter().map(|file| json!({ "path": file.path.display().to_string(), "reason": file.reason })).collect();
-        json!({
+        let mut state = json!({
             "results": results,
             "firstResult": part.start(),
             "resultCount": self.count(),
             "counts": self.counts,
             "unreadFiles": unread_files,
             "hasLeftOutResults": self.has_left_out(),
-        })
+        });
+        if let (Some(replaced), Some(fields)) = (&self.replaced, state.as_object_mut()) {
+            fields.insert("unwrittenFiles".to_owned(), replaced.unwritten_to_json());
+            if let Some(counts) = fields.get_mut("counts").and_then(Value::as_object_mut) {
+                counts.insert("replacements".to_owned(), json!(replaced.replacement_count));
+                counts.insert("unwrittenFiles".to_owned(), json!(replaced.unwritten_count));
+            }
+        }
+        state
     }
 
     /// Returns the result at `position`, which is in `file`.

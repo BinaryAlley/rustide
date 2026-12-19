@@ -130,7 +130,7 @@ fn window_when_opened_should_list_the_controls_of_the_spec() {
     let listed: Vec<Value> = controls.iter().map(|control| json!([control["kind"], control["id"], control["text"], control["isImplemented"]])).collect();
     let expected = [
         json!(["page", "find", "Find in Files", true]),
-        json!(["page", "replace", "Replace in Files", false]),
+        json!(["page", "replace", "Replace in Files", true]),
         json!(["textBox", "text", "Find", true]),
         json!(["checkBox", "matchCase", "Match case", true]),
         json!(["checkBox", "matchWholeWord", "Match whole word", true]),
@@ -177,22 +177,6 @@ fn window_when_drawn_should_place_the_controls_as_measured() {
     assert!(is_about(next.left() - previous.right(), 8.0) && is_about(skip.left() - next.right(), 8.0), "{previous:?}, {next:?}, {skip:?}");
     assert!(is_about(next.top() - previous.top(), 0.0) && is_about(skip.top() - previous.top(), 0.0), "{previous:?}, {next:?}, {skip:?}");
     assert!(is_about(all.top() - previous.top(), 39.0), "{previous:?}, {all:?}");
-}
-
-/// Covers FINDFILES-002 and AGENTS.md rule 30: replacing is of a later stage, so its page is not shown, and its command says that it does nothing yet.
-#[test]
-fn replace_page_when_chosen_should_stay_on_the_first_page() {
-    // Arrange
-    let (windows, mut find_window, _files) = opened().expect("the shell can be set up");
-
-    // Act
-    click(&mut find_window, "find-window-page-replace");
-    let outcome = windows.shell.run("edit.replace-in-files", &[]);
-
-    // Assert
-    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
-    assert_eq!(windows.find_window("page"), "find");
-    assert!(windows.is_open(FIND_WINDOW));
 }
 
 /// Covers FINDFILES-004: without a text nothing can be started, neither by a click nor by Enter.

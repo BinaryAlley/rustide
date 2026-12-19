@@ -6,7 +6,7 @@ use rustide_editor::text_at_hand;
 use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 use rustide_user_interface::{CommandDispatcher, SharedSearch};
 
-use crate::{FindInFiles, find_choice::FindChoice, look_in::LookIn, search_choices::SearchChoices};
+use crate::{FindInFiles, find_choice::FindChoice, find_page::FindPage, look_in::LookIn, new_text::NewText, search_choices::SearchChoices};
 
 impl FindInFiles {
     /// Returns what the window shows: the user's last choices, with the text typed since the last search if there is one.
@@ -18,6 +18,21 @@ impl FindInFiles {
         choices
     }
 
+    /// Returns what the window shows of the new text: that of the user's last replacement, or the one typed since.
+    pub(crate) fn shown_new_text(&self, app: &App) -> NewText {
+        let mut new_text = NewText::chosen_last(app);
+        if let Some(typed) = &self.typed_new_text {
+            new_text.text.clone_from(typed);
+        }
+        new_text
+    }
+
+    /// Shows `page` in the window.
+    pub(crate) fn show_page(&mut self, page: FindPage, context: &mut Context<'_, Self>) {
+        self.page = page;
+        context.notify();
+    }
+
     /// Changes `choice` to `value` without searching (FINDFILES-061).
     ///
     /// # Errors
@@ -25,11 +40,17 @@ impl FindInFiles {
     /// Returns why nothing changed: the choice does nothing yet, or cannot have the value.
     pub(crate) fn change_choice(service: &Entity<Self>, choice: FindChoice, value: &str, app: &mut App) -> Result<(), String> {
         match choice {
-            FindChoice::Text => service.update(app, |this, context| this.show_text(Some(value.to_owned()), context)),
-            FindChoice::Option(option) => {
-                let is_on = value.parse().map_err(|_| format!("{} is either true or false.", option.name()))?;
-                SharedSearch::keep_option(app, option, is_on);
+            FindChoice::Page => {
+                let page = FindPage::from_name(value).ok_or_else(|| format!("There is no page called \"{value}\"."))?;
+                service.update(app, |this, context| this.show_page(page, context));
             }
+            FindChoice::Text => service.update(app, |this, context| this.show_text(Some(value.to_owned()), context)),
+            FindChoice::NewText => service.update(app, |this, context| {
+                this.typed_new_text = Some(value.to_owned());
+                context.notify();
+            }),
+            FindChoice::Option(option) => SharedSearch::keep_option(app, option, parse_flag(choice, value)?),
+            FindChoice::PreserveCase => NewText::keep_preserve_case(app, parse_flag(choice, value)?),
             FindChoice::LookIn => SearchChoices::keep_look_in(app, LookIn::from_argument(value)?),
             FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles | FindChoice::FileTypes | FindChoice::AppendResults => {
                 return Err(format!("\"{}\" is not implemented yet.", choice.label()));
@@ -73,4 +94,13 @@ impl FindInFiles {
         self.typed_text = text;
         context.notify();
     }
+}
+
+/// Returns whether `value` switches `choice` on.
+///
+/// # Errors
+///
+/// Returns that it switches it neither on nor off.
+fn parse_flag(choice: FindChoice, value: &str) -> Result<bool, String> {
+    value.parse().map_err(|_| format!("{} is either true or false.", choice.name()))
 }

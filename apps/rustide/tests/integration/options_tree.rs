@@ -12,6 +12,9 @@ use crate::edit_shell::EditShell;
 /// The setting that is in the window already (OPTIONS-078).
 const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 
+/// The setting that switches off the question before an undo over several files (UNDOREDO-050).
+const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
+
 /// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).
 const QUICK_FIND_SETTINGS: [&str; 3] = ["find.fill-from-editor", "find.show-informational-messages", "find.show-warning-messages"];
 
@@ -355,7 +358,7 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
     let is_working = |entry: &&(String, Value)| entry.1.get("isImplemented") != Some(&json!(false));
     let named: Vec<(String, Value)> = name_paths(&entries).into_iter().zip(entries).filter(|(path, _)| path != "MCP" && !path.starts_with("MCP > ")).collect();
     let working: Vec<&str> = named.iter().filter(is_working).map(|(path, _)| path.as_str()).collect();
-    let expected = ["Environment", "Environment > Find and Replace", "Projects and Solutions", "Projects and Solutions > General"];
+    let expected = ["Environment", "Environment > Documents", "Environment > Find and Replace", "Projects and Solutions", "Projects and Solutions > General"];
     assert_eq!(working, expected);
 }
 
@@ -489,7 +492,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     let registered = shell.context.read(SettingsRegistry::settings);
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
-    let expected: Vec<&str> = QUICK_FIND_SETTINGS.into_iter().chain([EXTERNAL_ITEMS]).collect();
+    let expected: Vec<&str> = [ASK_BEFORE_GLOBAL_UNDO].into_iter().chain(QUICK_FIND_SETTINGS).chain([EXTERNAL_ITEMS]).collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }
 

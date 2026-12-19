@@ -3,6 +3,7 @@
 use std::{
     borrow::Cow,
     cell::Cell,
+    collections::HashMap,
     fmt, mem,
     ops::Range,
     path::{Path, PathBuf},
@@ -16,15 +17,15 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    RegionIndex, Selection, SelectionMode, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
+    RegionIndex, Selection, SelectionMode, StepId, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, LanguageKnowledge, MenuPopup, StatusMessage, TextField, TextFieldEvent, TextFieldStyle,
-    TextSurfaceFocus, TextSurfaceHandle, UndoDirection, to_color,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, StatusMessage, TextField, TextFieldEvent,
+    TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, to_color,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -136,6 +137,8 @@ pub struct EditorView {
     pub(crate) corner: EditorCorner,
     /// What gets the focus with the next drawing.
     pub(crate) wanted_focus: Option<TextSurfaceFocus>,
+    /// What the steps that features have made are called.
+    pub(crate) step_names: HashMap<StepId, SharedString>,
 }
 
 /// A place in the text that the view scrolls to.
@@ -283,6 +286,7 @@ impl EditorView {
                 marks: EditorMarks::default(),
                 corner: EditorCorner::default(),
                 wanted_focus: None,
+                step_names: HashMap::new(),
             };
             view.load(context);
             view
@@ -356,7 +360,12 @@ impl EditorView {
     fn load(&mut self, context: &mut Context<'_, Self>) {
         let path = self.path.clone();
         let access = FileAccess::now(context);
-        let read = context.background_spawn(async move { access.follow(&path).map(|destination| (destination, TextFile::read(&path))) });
+        let files_in_change = FilesInChange::of(context);
+        let read = context.background_spawn(async move {
+            let destination = access.follow(&path)?;
+            files_in_change.settled(&destination).await;
+            Ok((destination, TextFile::read(&path)))
+        });
         self.load_task = Some(context.spawn(async move |view, task_context| {
             let result = read.await;
             let finished = view.update(task_context, |this, update_context| {
@@ -1424,11 +1433,7 @@ impl rustide_user_interface::DocumentView for EditorView {
     }
 
     fn step_names(&self, direction: UndoDirection, range: Range<usize>) -> Vec<SharedString> {
-        let names = self.model().map_or_else(Vec::new, |model| match direction {
-            UndoDirection::Undo => model.undo_step_names(range),
-            UndoDirection::Redo => model.redo_step_names(range),
-        });
-        names.into_iter().map(SharedString::new_static).collect()
+        self.names_of_steps(direction, range)
     }
 
     fn step_version(&self) -> u64 {
@@ -1437,6 +1442,18 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn take_steps(&mut self, direction: UndoDirection, count: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.undo_or_redo(direction, count, context)
+    }
+
+    fn step_ids(&self, direction: UndoDirection, range: Range<usize>) -> Vec<StepId> {
+        self.steps_at(direction, range)
+    }
+
+    fn change_text(&mut self, step: TextStep, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        self.make_step(step, context)
+    }
+
+    fn take_back_change(&mut self, change: &ReversibleEdits, name: SharedString, context: &mut Context<'_, Self>) -> Result<StepId, String> {
+        self.reverse_change(change, name, context)
     }
 }
 

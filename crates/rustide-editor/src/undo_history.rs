@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_text::TextEdit;
 
-use crate::{SavePoint, Selections};
+use crate::{SavePoint, Selections, StepId};
 
 /// The changes that can be undone and redone. Each entry is one user action, such as typing a run of characters,
 /// and may hold several steps; undoing applies their inverses in reverse order.
@@ -124,6 +124,35 @@ impl UndoHistory {
         newest_in(&self.redo, range).map(|entry| entry.name).collect()
     }
 
+    /// Returns which action was made last, or `None` when there is nothing to undo.
+    pub(crate) fn newest(&self) -> Option<StepId> {
+        self.undo.last().map(|entry| StepId(entry.id))
+    }
+
+    /// Returns which actions can be undone at the positions `range`, counted from the newest.
+    pub(crate) fn undo_ids(&self, range: Range<usize>) -> Vec<StepId> {
+        newest_in(&self.undo, range).map(|entry| StepId(entry.id)).collect()
+    }
+
+    /// Returns which actions can be redone at the positions `range`, counted from the one undone last.
+    pub(crate) fn redo_ids(&self, range: Range<usize>) -> Vec<StepId> {
+        newest_in(&self.redo, range).map(|entry| StepId(entry.id)).collect()
+    }
+
+    /// Records `step`, called `name`, as an action that was undone just now, although it was made before this history began: redoing it is what comes next. If
+    /// the text was saved, it is as it was before that. The history must hold nothing to undo, because that would not fit the text any more.
+    pub(crate) fn record_undone(&mut self, step: UndoStep, name: &'static str) -> StepId {
+        let was_saved = !self.is_modified();
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        self.redo.push(UndoEntry { id, name, kind: EditKind::Other, before: step.before.clone(), after: step.after.clone(), steps: vec![step] });
+        if was_saved {
+            self.saved = Some(id);
+        }
+        self.can_merge = false;
+        StepId(id)
+    }
+
     /// Returns the changes that undo the newest `count` actions, in the order to make them.
     pub(crate) fn undoing(&self, count: usize) -> impl Iterator<Item = &[TextEdit]> {
         newest_in(&self.undo, 0..count).flat_map(|entry| entry.steps.iter().rev()).map(|step| step.inverse.as_slice())
@@ -198,20 +227,36 @@ pub(crate) struct EditRecord {
     pub(crate) kind: EditKind,
     /// What its step is called in the lists of steps (UNDOREDO-030).
     pub(crate) name: &'static str,
+    /// What becomes of the collapsed regions that it reaches into.
+    pub(crate) reach: RegionReach,
+}
+
+/// What becomes of collapsed regions when an edit changes text that they hide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RegionReach {
+    /// They expand, so that people see what they edit (EDITOR-123).
+    Expands,
+    /// They stay collapsed, because the edit is one of many that were not made by hand (QUICKFIND-024).
+    StaysCollapsed,
 }
 
 impl EditRecord {
     /// Characters typed, which join the run of typing before them.
-    pub(crate) const TYPING: Self = Self { kind: EditKind::Typing, name: "Typing" };
+    pub(crate) const TYPING: Self = Self { kind: EditKind::Typing, name: "Typing", reach: RegionReach::Expands };
 
     /// Returns the record of a step of its own called `name`.
     pub(crate) const fn step(name: &'static str) -> Self {
-        Self { kind: EditKind::Other, name }
+        Self { kind: EditKind::Other, name, reach: RegionReach::Expands }
+    }
+
+    /// Returns the record of a step of its own called `name`, which a feature makes in many places and which leaves collapsed regions collapsed.
+    pub(crate) const fn change(name: &'static str) -> Self {
+        Self { reach: RegionReach::StaysCollapsed, ..Self::step(name) }
     }
 
     /// Returns the record of the rest of the step just recorded, called `name`.
     pub(crate) const fn rest_of(name: &'static str) -> Self {
-        Self { kind: EditKind::Continuation, name }
+        Self { kind: EditKind::Continuation, name, reach: RegionReach::Expands }
     }
 }
 

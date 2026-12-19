@@ -7,18 +7,23 @@ use rustide_workspace::fixtures::SolutionOnDisk;
 use crate::find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, SEARCH, file_name, found_files, ids, items, shop, value_at};
 
 /// Runs the command `id` with the arguments `pairs`, as an agent that was given no folder does, to its end.
-fn run_as_agent(shell: &FindShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+pub(crate) fn run_as_agent(shell: &FindShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
     run_as(shell, None, id, pairs)
 }
 
 /// Runs the command `id` with the arguments `pairs`, as the agent of `connection` does, to its end.
 fn run_as(shell: &FindShell, connection: Option<AgentConnectionId>, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
-    let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
-    let outcome = shell.context.update(|app| {
-        CommandDispatcher::run_for(app, CommandOrigin::Agent(connection), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
-    });
+    let outcome = start_as(shell, connection, id, pairs);
     shell.settle();
     outcome
+}
+
+/// Runs the command `id` with the arguments `pairs`, as the agent of `connection` does. What it starts in the background has not run yet.
+pub(crate) fn start_as(shell: &FindShell, connection: Option<AgentConnectionId>, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+    shell.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(connection), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+    })
 }
 
 /// Returns the name of the file of the selected result, or an empty text when none is selected.

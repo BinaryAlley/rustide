@@ -423,6 +423,8 @@ pub struct ThemeMetrics {
     pub options_grip_size: LogicalPixels,
     /// The space between the left border of the window "Find and Replace" and its controls (specs/search/find-in-files.md, as the ones below).
     pub find_window_left_inset: LogicalPixels,
+    /// The space between the box with the search text and that with the new text in the window "Find and Replace".
+    pub find_text_box_gap: LogicalPixels,
     /// The space between its controls and its right border.
     pub find_window_right_inset: LogicalPixels,
     /// The names of its pages, with the line under the chosen one.

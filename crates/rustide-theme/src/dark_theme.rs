@@ -422,6 +422,7 @@ const fn dark_metrics() -> ThemeMetrics {
         options_group_heading_start: LogicalPixels::new(8.0),
         options_grip_size: LogicalPixels::new(12.0),
         find_window_left_inset: LogicalPixels::new(13.0),
+        find_text_box_gap: LogicalPixels::new(4.0),
         find_window_right_inset: LogicalPixels::new(21.0),
         find_page_height: LogicalPixels::new(26.0),
         find_text_box_height: LogicalPixels::new(25.0),

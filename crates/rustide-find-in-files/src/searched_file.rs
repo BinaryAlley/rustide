@@ -11,6 +11,7 @@ use crate::{
     file_to_search::{FileToSearch, TextSource},
     matching_lines::MatchingLines,
     path_key::PathKey,
+    replaced_files::UnwrittenFile,
     search_access::SearchAccess,
 };
 
@@ -26,6 +27,17 @@ pub(crate) enum SearchedFile {
     },
     /// It could not be read (FINDFILES-018).
     Unread(UnreadFile),
+    /// It was searched, and its matches were replaced (FINDFILES-051).
+    Replaced {
+        /// How many matches were.
+        replacement_count: u64,
+        /// How many lines have a new text.
+        matching_line_count: u64,
+        /// The file with its lines as they are now, when it has any that are kept.
+        found: Option<Box<FoundFile>>,
+    },
+    /// It was searched and has matches, but it could not be changed (FINDFILES-055).
+    Unwritten(UnwrittenFile),
     /// It holds no text and is left out.
     LeftOut,
 }
@@ -89,22 +101,22 @@ impl SearchedFile {
     /// Returns the file with its results, when it has any.
     pub(crate) fn found(&self) -> Option<&FoundFile> {
         match self {
-            Self::Searched { found, .. } => found.as_deref(),
-            Self::Unread(_) | Self::LeftOut => None,
+            Self::Searched { found, .. } | Self::Replaced { found, .. } => found.as_deref(),
+            Self::Unread(_) | Self::Unwritten(_) | Self::LeftOut => None,
         }
     }
 
     /// Returns the file with its results for changing them, when it has any.
     pub(crate) fn found_mut(&mut self) -> Option<&mut FoundFile> {
         match self {
-            Self::Searched { found, .. } => found.as_deref_mut(),
-            Self::Unread(_) | Self::LeftOut => None,
+            Self::Searched { found, .. } | Self::Replaced { found, .. } => found.as_deref_mut(),
+            Self::Unread(_) | Self::Unwritten(_) | Self::LeftOut => None,
         }
     }
 
     /// Leaves out the results. What was counted stays.
     pub(crate) fn drop_results(&mut self) {
-        if let Self::Searched { found, .. } = self {
+        if let Self::Searched { found, .. } | Self::Replaced { found, .. } = self {
             *found = None;
         }
     }

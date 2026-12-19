@@ -165,8 +165,8 @@ fn serve_mcp_when_an_agent_undoes_what_cannot_be_undone_should_tell_it_so() {
         ("more steps than there are", "command_edit_undo-steps", json!({ "count": "2" }), json!("failed")),
         ("no count", "command_edit_undo-steps", json!({}), Value::Null),
         ("a count of nothing", "command_edit_undo-steps", json!({ "count": "0" }), json!("failed")),
-        ("a global action", "command_edit_undo-last-global-action", json!({}), json!("notImplemented")),
-        ("a global action to redo", "command_edit_redo-last-global-action", json!({}), json!("notImplemented")),
+        ("a global action", "command_edit_undo-last-global-action", json!({}), json!("failed")),
+        ("a global action to redo", "command_edit_redo-last-global-action", json!({}), json!("failed")),
     ];
 
     for (case, tool, arguments, kind) in cases {

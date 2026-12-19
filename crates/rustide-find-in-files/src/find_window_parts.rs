@@ -14,62 +14,62 @@ use rustide_user_interface::{
 
 use crate::{
     find_choice::FindChoice,
-    find_commands::{FIND_ALL, FIND_KEY_CONTEXT},
-    find_window::{CHOOSE_FOLDERS_LABEL, FIND_PAGE, FindWindow, REPLACE_PAGE, SEARCH_BUTTONS, run, set_choice},
-    window_commands::{CHOOSE_FOLDERS, REPLACE_IN_FILES},
+    find_commands::FIND_KEY_CONTEXT,
+    find_page::FindPage,
+    find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, set_choice},
+    window_commands::CHOOSE_FOLDERS,
 };
 
 /// The patterns that a search uses until the user can choose others (FINDFILES-003).
 const DEFAULT_FILE_TYPES: &str = r"!*\bin\*;!*\obj\*;!*\.*\*";
 
 impl FindWindow {
-    /// Returns the names of the two pages, with a line under the chosen one. A click on the second runs its command, which is not implemented yet.
-    fn render_pages(theme: &Theme) -> Div {
+    /// Returns the names of the two pages, with a line under the one that is `chosen`.
+    fn render_pages(chosen: FindPage, theme: &Theme) -> Div {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let page = |name: &'static str, label: &'static str, is_chosen: bool| {
-            let (text, line) = if is_chosen { (colors.text_primary, colors.accent) } else { (colors.not_implemented_text, colors.tool_window_background) };
+        let name = |page: FindPage| {
+            let line = if page == chosen { colors.accent } else { colors.tool_window_background };
+            let selector = format!("find-window-page-{}", page.name());
             div()
-                .id(name)
-                .debug_selector(move || name.to_owned())
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector)
                 .h(to_pixels(metrics.find_page_height))
                 .flex()
                 .items_center()
                 .border_b_2()
                 .border_color(to_color(line))
-                .text_color(to_color(text))
-                .child(label)
+                .text_color(to_color(colors.text_primary))
+                .child(page.label())
+                .on_click(move |_, _, app| set_choice(FindChoice::Page, page.name(), app))
         };
-        div()
-            .flex_none()
-            .flex()
-            .gap(to_pixels(metrics.find_window_left_inset))
-            .child(page("find-window-page-find", FIND_PAGE, true))
-            .child(page("find-window-page-replace", REPLACE_PAGE, false).on_click(|_, _, app| run(REPLACE_IN_FILES, &CommandArguments::default(), app)))
+        div().flex_none().flex().gap(to_pixels(metrics.find_window_left_inset)).children(FindPage::ALL.map(name))
     }
 
-    /// Returns the box with the search text and the button that opens the list of earlier texts. Its border says whether the text is wrong.
-    fn render_text_box(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+    /// Returns the box of `choice`, with the search text or the new one, and the button that opens the list of earlier texts. `name` is what tests find it by.
+    fn render_text_box(&self, (choice, name): (FindChoice, &'static str), theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+        let text_box = if choice == FindChoice::NewText { &self.new_text_box } else { &self.text_box };
+        let button_name = SharedString::from(format!("{name}-list-button"));
+        let button_selector = button_name.to_string();
         let list_button = div()
-            .id("find-window-text-list-button")
-            .debug_selector(|| "find-window-text-list-button".to_owned())
+            .id(button_name)
+            .debug_selector(move || button_selector)
             .flex_none()
             .h_full()
             .flex()
             .items_center()
             .child(icon("dropdown-arrow", window))
-            .on_click(context.listener(|this, _, click_window, click_context| this.open_list(FindChoice::Text, click_window, click_context)));
-        dialog_text_box(&self.field, FindChoice::Text.label().into(), window, context)
-            .debug_selector(|| "find-window-text".to_owned())
+            .on_click(context.listener(move |this, _, click_window, click_context| this.open_list(choice, click_window, click_context)));
+        dialog_text_box(&text_box.field, choice.label().into(), window, context)
+            .debug_selector(move || name.to_owned())
             .flex_none()
             .w_full()
             .h(to_pixels(theme.metrics.find_text_box_height))
-            .when(self.message.is_some(), |text_box| text_box.border_color(to_color(theme.colors.wrong_field)))
             .child(list_button)
-            .child(recorder(&self.text_box))
+            .child(recorder(&text_box.bounds))
     }
 
-    /// Returns the line under the box, which says what is wrong with the text. Its place stays when nothing is, so that the controls below do not move, unless
-    /// it takes more than one line.
+    /// Returns the line under the boxes, which says what is wrong with the text. Its place stays when nothing is, so that the controls below do not move,
+    /// unless it takes more than one line.
     fn render_message(&self, theme: &Theme) -> Div {
         let line_height = to_pixels(theme.metrics.dialog_question_line_height);
         div()
@@ -87,7 +87,7 @@ impl FindWindow {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let name = SharedString::from(format!("find-window-check-box-{}", choice.name()));
         let selector = name.to_string();
-        let is_on = choice.is_on(&self.choices(context).query);
+        let is_on = choice.is_on(&self.choices(context).query, &self.new_text(context));
         let (label_color, outline, mark) = if choice.is_implemented() {
             (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark)
         } else {
@@ -143,31 +143,39 @@ impl FindWindow {
         Self::render_labelled(choice, file_types, theme)
     }
 
-    /// Returns the buttons that search: the default one stands below the others. In a narrow window, such as a docked one, the others take more than one row.
+    /// Returns the buttons in two rows. In a narrow window, such as a docked one, they take more.
     fn render_buttons(&self, theme: &Theme, context: &Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
         let window = context.entity();
+        let default_command = self.default_command(context);
         let button = |(command, label): (CommandId, &'static str)| {
-            let searching: Entity<Self> = window.clone();
-            let role = if command == FIND_ALL { DialogButtonRole::Default } else { DialogButtonRole::Plain };
+            let pressed: Entity<Self> = window.clone();
+            let role = if command == default_command { DialogButtonRole::Default } else { DialogButtonRole::Plain };
             let drawn = DialogButton::new(label.into(), command, CommandArguments::default(), role, self.button_focus.clone())
                 .with_size(metrics.find_button_width, metrics.find_button_height)
-                .pressed_by(move |_, app| Self::search(&searching, command, app))
-                .enabled_when(self.can_search());
+                .pressed_by(move |_, app| Self::press(&pressed, command, app))
+                .enabled_when(self.can_run(command, context));
             self.without_focus(command, drawn).h(to_pixels(metrics.find_button_pitch))
         };
-        let (last, first) = SEARCH_BUTTONS.split_last().map_or((None, [].as_slice()), |(last, first)| (Some(*last), first));
         let row = || div().flex().flex_wrap().justify_end().gap_x(to_pixels(metrics.find_button_gap));
-        div().flex_none().flex().flex_col().child(row().children(first.iter().copied().map(button))).child(row().children(last.map(button)))
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(row().children(FIRST_BUTTONS.map(button)))
+            .child(row().children(self.last_buttons(context).iter().copied().map(button)))
     }
 
-    /// Returns `button`, which runs `command`, in a box that keeps the focus in the box with the text when the button is pressed.
+    /// Returns `button`, which runs `command`, in a box that keeps the focus in the box that has it when the button is pressed, or gives it to the one with the
+    /// search text.
     fn without_focus(&self, command: CommandId, button: DialogButton) -> Div {
-        let field = self.field.clone();
+        let (text_focus, new_text_focus) = (self.text_box.field.clone(), self.new_text_box.field.clone());
         div()
             .flex_none()
             .capture_any_mouse_down(move |_, window, app| {
-                window.focus(&field.focus_handle(app), app);
+                if !new_text_focus.focus_handle(app).is_focused(window) {
+                    window.focus(&text_focus.focus_handle(app), app);
+                }
                 window.prevent_default();
             })
             .child(button.with_selector(format!("{command}-button")))
@@ -180,21 +188,34 @@ impl Render for FindWindow {
         let metrics = &theme.metrics;
         let (none, indented) = (LogicalPixels::new(0.0), metrics.find_label_width);
         let gap = || div().flex_none().h(to_pixels(metrics.find_button_gap));
-        let mut controls = div()
-            .flex()
-            .flex_col()
-            .child(Self::render_pages(&theme))
-            .child(gap())
-            .child(self.render_text_box(&theme, window, context))
-            .child(self.render_message(&theme));
-        for choice in FindChoice::ALL {
+        let page = self.page(context);
+        let mut controls = div().flex().flex_col();
+        for choice in FindChoice::ALL.into_iter().filter(|choice| choice.is_on_page(page)) {
             controls = match choice {
-                FindChoice::Text => controls,
+                FindChoice::Page => controls.child(Self::render_pages(page, &theme)).child(gap()),
+                FindChoice::Text => {
+                    let text_box = self.render_text_box((choice, "find-window-text"), &theme, window, context);
+                    let is_wrong = self.message.is_some();
+                    let marked = text_box.when(is_wrong, |wrong_box| wrong_box.border_color(to_color(theme.colors.wrong_field)));
+                    // On the other page the message comes after the second box.
+                    controls.child(marked).children((page == FindPage::Find).then(|| self.render_message(&theme)))
+                }
+                FindChoice::NewText => {
+                    let text_box = self.render_text_box((choice, "find-window-new-text"), &theme, window, context);
+                    controls.child(text_box.mt(to_pixels(metrics.find_text_box_gap))).child(self.render_message(&theme))
+                }
                 FindChoice::LookIn => controls.child(gap()).child(self.render_look_in(&theme, window, context)),
                 FindChoice::FileTypes => controls.child(gap()).child(Self::render_file_types(&theme, window, context)).child(gap()),
                 FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles => controls.child(self.render_check_box(choice, indented, context)),
-                FindChoice::Option(_) | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, context)),
+                FindChoice::Option(_) | FindChoice::PreserveCase | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, context)),
             };
+        }
+        if page == FindPage::Find {
+            // The buttons stand at the same place on both pages.
+            controls = controls
+                .child(div().flex_none().h(to_pixels(metrics.find_text_box_height)))
+                .child(div().flex_none().h(to_pixels(metrics.find_text_box_gap)))
+                .child(div().flex_none().h(to_pixels(metrics.find_check_box_pitch)));
         }
         div()
             .id("find-window")

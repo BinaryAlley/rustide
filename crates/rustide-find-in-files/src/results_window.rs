@@ -1,12 +1,13 @@
 //! The [`ResultsWindow`] type: the window with the results (FINDFILES-030 to FINDFILES-035).
 
-use std::rc::Rc;
+use std::{ops::Range, rc::Rc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div,
+    Styled as _, Subscription, Window, div, uniform_list,
 };
 use rustide_commands::CommandArguments;
+use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DockingService, ListRows as _, NavigationService, SelectionChange, ToolWindowNavigation,
     to_color, to_pixels, tool_window_toolbar, toolbar_state,
@@ -16,12 +17,16 @@ use serde_json::{Value, json};
 use crate::{
     FIND_RESULTS_WINDOW, FindInFiles,
     find_commands::{FIND_KEY_CONTEXT, GO_TO_RESULT},
+    replaced_files::{ReplacedFiles, UnwrittenFile},
     result_columns::{group_text, result_content, shown_code},
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
     results_toolbar::{description, summary, toolbar_items},
     window_commands::RESULTS_KEY_CONTEXT,
 };
+
+/// The most files that a replacement could not change that show at once. One scrolls to the others.
+const MOST_UNWRITTEN_ROWS: usize = 5;
 
 /// The window with the results: the toolbar, a line that repeats the search, the list, and a line with the numbers. The results and what is selected among them
 /// belong to [`FindInFiles`].
@@ -109,8 +114,24 @@ impl ResultsWindow {
         }
     }
 
+    /// Returns the list of the files that a replacement could not change, each with the reason, or `None` when there is none (FINDFILES-055).
+    fn render_unwritten_files(&self, theme: &Theme, context: &Context<'_, Self>) -> Option<impl IntoElement + use<>> {
+        let files = &self.service.read(context).results.replaced()?.unwritten_files;
+        let (row_height, inset) = (to_pixels(theme.metrics.list_row_height), to_pixels(theme.metrics.list_cell_inset));
+        let color = to_color(theme.colors.text_primary);
+        let service = self.service.clone();
+        let rows = move |range: Range<usize>, _: &mut Window, app: &mut App| -> Vec<Div> {
+            let replaced = service.read(app).results.replaced();
+            let shown = replaced.and_then(|known| known.unwritten_files.get(range)).unwrap_or_default();
+            let text = |file: &UnwrittenFile| format!("Not changed: {}: {}", file.path.display(), file.reason);
+            shown.iter().map(|file| div().h(row_height).px(inset).truncate().text_color(color).child(text(file))).collect()
+        };
+        let height = row_height * files.len().min(MOST_UNWRITTEN_ROWS);
+        (!files.is_empty()).then(|| uniform_list("find-results-unwritten-files", files.len(), rows).flex_none().h(height))
+    }
+
     /// Returns what a person sees of the window (FINDFILES-062): the toolbar, the line that repeats the search, the columns, the rows on the screen, and the
-    /// last line. Rows are on the screen only while the window is.
+    /// last line, with the files above it that a replacement could not change. Rows are on the screen only while the window is.
     pub(crate) fn state(&self, app: &App) -> Value {
         let (list, service) = (self.list.read(app), self.service.read(app));
         let in_view = if self.docking.read(app).is_shown(FIND_RESULTS_WINDOW) { list.rows_on_screen(app) } else { 0..0 };
@@ -120,6 +141,7 @@ impl ResultsWindow {
             "description": service.search.as_ref().map(description),
             "columns": list.columns_state(),
             "rows": rows,
+            "unwrittenFiles": service.results.replaced().map(ReplacedFiles::unwritten_to_json),
             "summary": service.search.as_ref().map(|search| summary(search, &service.results)),
         })
     }
@@ -160,6 +182,7 @@ impl Render for ResultsWindow {
             .child(tool_window_toolbar(toolbar_items(metrics), context))
             .child(repeated)
             .child(div().flex_1().min_h_0().child(self.list.clone()))
+            .children(self.render_unwritten_files(&theme, context))
             .child(numbers)
     }
 }

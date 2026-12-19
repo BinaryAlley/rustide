@@ -3,7 +3,7 @@
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuItem, PermissionNeed};
 
-use crate::{CommandDispatcher, READ_THE_CLIPBOARD, REDO, UNDO};
+use crate::{CommandDispatcher, READ_THE_CLIPBOARD, REDO, REDO_LAST_GLOBAL_ACTION, UNDO, UNDO_LAST_GLOBAL_ACTION};
 
 /// One row of the Edit menu as written in the spec: a command, a submenu or a separator.
 #[derive(Debug, Clone, Copy)]
@@ -26,7 +26,7 @@ const RENAME_CONTEXT: &str = "Editor";
 
 /// The Edit menu's commands that do nothing yet: identifier, label, shortcut text and icon. The text editor registers its own commands, one that does nothing
 /// yet among them. A command whose keys in the product do something else in Rustide has no shortcut (MENUBAR-031).
-const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
+const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 62] = [
     ("edit.go-to-line", "Go To Line...", Some("Ctrl+G"), None),
     ("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
     ("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
@@ -41,10 +41,7 @@ const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
     ("edit.quick-replace", "Quick Replace", Some("Ctrl+H"), None),
     ("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
-    ("edit.replace-in-files", "Replace in Files", Some("Ctrl+Shift+H"), None),
     ("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
-    ("edit.undo-last-global-action", "Undo Last Global Action", None, Some("undo")),
-    ("edit.redo-last-global-action", "Redo Last Global Action", None, Some("redo")),
     ("edit.show-clipboard-history", "Show Clipboard History", Some("Ctrl+Shift+V"), Some("paste")),
     ("edit.insert-file-as-text", "Insert File As Text...", None, None),
     ("edit.next-method", "Next Method", None, None),
@@ -102,8 +99,8 @@ const EDIT: &[Row] = &[
     Line,
     Run(UNDO.as_str()),
     Run(REDO.as_str()),
-    Run("edit.undo-last-global-action"),
-    Run("edit.redo-last-global-action"),
+    Run(UNDO_LAST_GLOBAL_ACTION.as_str()),
+    Run(REDO_LAST_GLOBAL_ACTION.as_str()),
     Line,
     Run("edit.cut"),
     Run("edit.copy"),

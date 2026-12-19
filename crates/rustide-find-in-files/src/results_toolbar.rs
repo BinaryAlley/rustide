@@ -1,11 +1,12 @@
 //! The toolbar of the results (FINDFILES-032), the title, and the lines above and below the list (FINDFILES-030, FINDFILES-031).
 
-use rustide_text_search::SearchOption;
+use rustide_text_search::{SearchOption, quoted};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox};
 
 use crate::{
     active_search::{ActiveSearch, SearchStatus},
+    find_choice::PRESERVE_CASE_LABEL,
     find_commands::{NEXT_RESULT, PREVIOUS_RESULT, REFRESH, STOP},
     result_list::ResultList,
     search_place::SearchPlace,
@@ -39,30 +40,44 @@ pub(crate) fn toolbar_items(metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
 
 /// Returns the title of the window while it shows the results of `search`, or of none.
 pub(crate) fn title(search: Option<&ActiveSearch>) -> String {
-    search.map_or_else(|| "Find Results".to_owned(), |shown| format!("Find \"{}\"", shown.choices.query.quoted()))
+    let Some(shown) = search else { return "Find Results".to_owned() };
+    format!("{} {}", if shown.new_text.is_some() { "Replace" } else { "Find" }, quoted_texts(shown))
 }
 
 /// Returns the line that repeats `search`: its text, the options that are on, and where it looks.
 pub(crate) fn description(search: &ActiveSearch) -> String {
     let query = &search.choices.query;
     let options = SearchOption::ALL.into_iter().filter(|option| query.is_on(*option)).map(|option| option.label().to_owned());
+    let preserves_case = search.new_text.as_ref().is_some_and(|new_text| new_text.should_preserve_case);
+    let more_options = preserves_case.then(|| PRESERVE_CASE_LABEL.to_owned());
     let label = search.choices.look_in.label();
     let place = match &search.place {
         SearchPlace::Folder(folder) => format!("{label} ({})", folder.display()),
         SearchPlace::Solution | SearchPlace::Project(_) | SearchPlace::OpenDocuments | SearchPlace::Document(_) => label.to_owned(),
     };
-    let parts: Vec<String> = [format!("Find all \"{}\"", query.quoted())].into_iter().chain(options).chain([place]).collect();
+    let action = format!("{} {}", if search.new_text.is_some() { "Replace all" } else { "Find all" }, quoted_texts(search));
+    let parts: Vec<String> = [action].into_iter().chain(options).chain(more_options).chain([place]).collect();
     parts.join(", ")
 }
 
 /// Returns the last line: the numbers of `results`, how far `search` is, and whether results are left out (FINDFILES-021, FINDFILES-041).
 pub(crate) fn summary(search: &ActiveSearch, results: &ResultList) -> String {
     let counts = results.counts();
-    let numbers = format!("Matching lines: {}  Matching files: {}  Files searched: {}", counts.matching_lines, counts.matching_files, counts.searched_files);
+    let found = format!("Matching lines: {}  Matching files: {}  Files searched: {}", counts.matching_lines, counts.matching_files, counts.searched_files);
+    let (numbers, doing, action) = match results.replaced() {
+        Some(replaced) => (format!("{found}  Replacements: {}", replaced.replacement_count), "Replacing", "replacement"),
+        None => (found, "Searching", "search"),
+    };
     let with_status = match search.status {
-        SearchStatus::Running { .. } => format!("Searching...  {numbers}"),
+        SearchStatus::Running { .. } => format!("{doing}...  {numbers}"),
         SearchStatus::Finished => numbers,
-        SearchStatus::Stopped => format!("{numbers}  The search was stopped."),
+        SearchStatus::Stopped => format!("{numbers}  The {action} was stopped."),
     };
     if results.has_left_out() { format!("{with_status}  Only the first {} are listed, the others are left out.", results.count()) } else { with_status }
+}
+
+/// Returns the text that `search` looks for, and the new one when it replaces, as the title repeats them.
+fn quoted_texts(search: &ActiveSearch) -> String {
+    let text = quoted(&search.choices.query.text);
+    search.new_text.as_ref().map_or_else(|| format!("\"{text}\""), |new_text| format!("\"{text}\" with \"{}\"", quoted(&new_text.text)))
 }

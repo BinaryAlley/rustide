@@ -20,6 +20,7 @@ use crate::{
     file_to_search::FileToSearch,
     files_to_search::{FilesToSearch, OrderedFiles},
     path_key::PathKey,
+    replaced_files::ReplacedFiles,
     search_access::SearchAccess,
     search_progress::{SearchBatch, SearchProgress},
     searched_file::SearchedFile,
@@ -36,19 +37,19 @@ pub(crate) struct SearchRun {
     shared: Arc<SharedSearch>,
     /// Receives a signal when there are results to take, and ends when there will be no more.
     news: Receiver<()>,
-    /// Starts the threads and waits for them. It ends with why the search could not begin, if it could not.
+    /// Ends with the threads, with why the search could not begin, if it could not.
     working: Option<Task<Result<(), String>>>,
 }
 
 /// What the threads of a search share.
-#[derive(Debug)]
-struct SharedSearch {
+#[derive(Debug, Default)]
+pub(crate) struct SharedSearch {
     /// Whether the threads are to stop.
-    is_stopped: AtomicBool,
+    pub(crate) is_stopped: AtomicBool,
     /// What they have found.
-    progress: Mutex<SearchProgress>,
+    pub(crate) progress: Mutex<SearchProgress>,
     /// The files that were edited meanwhile.
-    edited_files: EditedFiles,
+    pub(crate) edited_files: EditedFiles,
 }
 
 /// One of the threads of a search, or rather what it needs.
@@ -70,8 +71,13 @@ impl SearchRun {
     pub(crate) fn start(pattern: TextPattern, files: FilesToSearch, access: Arc<SearchAccess>, executor: &BackgroundExecutor) -> Self {
         // It holds one signal, so further ones add nothing until that one is taken.
         let (changes, news) = async_channel::bounded(1);
-        let shared = Arc::new(SharedSearch { is_stopped: AtomicBool::new(false), progress: Mutex::default(), edited_files: EditedFiles::default() });
+        let shared = Arc::<SharedSearch>::default();
         let working = executor.spawn(work(Arc::clone(&shared), pattern, files, access, changes, executor.clone()));
+        Self::new(shared, news, working)
+    }
+
+    /// Creates the search, or the replacement, whose threads share `shared`, send a signal to `news` when there are results to take, and end with `working`.
+    pub(crate) const fn new(shared: Arc<SharedSearch>, news: Receiver<()>, working: Task<Result<(), String>>) -> Self {
         Self { shared, news, working: Some(working) }
     }
 
@@ -83,6 +89,16 @@ impl SearchRun {
     /// Takes what was found since the last time. It costs the same however much that is.
     pub(crate) fn take(&self) -> SearchBatch {
         self.shared.progress.lock().take()
+    }
+
+    /// Takes what was replaced since the last time.
+    pub(crate) fn take_replaced(&self) -> ReplacedFiles {
+        self.shared.progress.lock().take_replaced()
+    }
+
+    /// Returns whether somebody has ended the search.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.shared.is_stopped()
     }
 
     /// Takes note of what the file with the key `key` is now, because it was edited.
@@ -98,6 +114,26 @@ impl SearchRun {
     /// Returns what ends with the search, with why it could not begin if it could not. Only the first call gets it.
     pub(crate) const fn take_ending(&mut self) -> Option<Task<Result<(), String>>> {
         self.working.take()
+    }
+}
+
+impl SharedSearch {
+    /// Returns whether the threads are to stop.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.is_stopped.load(Ordering::Relaxed)
+    }
+
+    /// Takes note of what was found out about the file at `position`, and tells `changes` when there are results to take.
+    pub(crate) fn add(&self, position: usize, file: SearchedFile, changes: &Sender<()>) {
+        let has_news = {
+            let mut progress = self.progress.lock();
+            progress.add(position, file);
+            progress.has_news()
+        };
+        if has_news {
+            // The channel stays open while the search goes on, so it only fails because a signal is waiting already.
+            let _is_waiting: bool = changes.try_send(()).is_err();
+        }
     }
 }
 
@@ -117,15 +153,7 @@ impl SearchWorker {
             else {
                 return;
             };
-            let has_news = {
-                let mut progress = self.shared.progress.lock();
-                progress.add(position, searched);
-                progress.has_news()
-            };
-            if has_news {
-                // The channel stays open while the search goes on, so it only fails because a signal is waiting already.
-                let _is_waiting: bool = self.changes.try_send(()).is_err();
-            }
+            self.shared.add(position, searched, &self.changes);
             // Waiting for a task that does nothing lets other work in the background have its turn.
             executor.spawn_with_priority(Priority::Low, ready(())).await;
         }
@@ -133,7 +161,7 @@ impl SearchWorker {
 
     /// Returns the next file that nobody has taken yet, with its position, unless the search is stopped.
     fn next_file(&self) -> Option<(usize, FileToSearch)> {
-        if self.shared.is_stopped.load(Ordering::Relaxed) {
+        if self.shared.is_stopped() {
             return None;
         }
         self.files.lock().next()

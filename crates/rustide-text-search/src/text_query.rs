@@ -30,6 +30,11 @@ impl TextQuery {
 
     /// Returns the text as a message or a title repeats it: in one line, and cut when it is long.
     pub fn quoted(&self) -> String {
-        self.text.chars().take(MAXIMUM_QUOTED_LENGTH).map(|character| if character.is_control() { ' ' } else { character }).collect()
+        quoted(&self.text)
     }
+}
+
+/// Returns `text`, which somebody typed into a search, as a message or a title repeats it: in one line, and cut when it is long.
+pub fn quoted(text: &str) -> String {
+    text.chars().take(MAXIMUM_QUOTED_LENGTH).map(|character| if character.is_control() { ' ' } else { character }).collect()
 }

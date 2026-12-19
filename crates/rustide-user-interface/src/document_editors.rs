@@ -33,6 +33,11 @@ pub fn open_document(app: &App, path: &Path) -> Option<DocumentEntry> {
     app.try_global::<MainDocumentWell>()?.0.read(app).find(path).cloned()
 }
 
+/// Returns every open document of the main window's document well, in tab order.
+pub(crate) fn open_documents(app: &App) -> Vec<DocumentEntry> {
+    app.try_global::<MainDocumentWell>().map_or_default(|main| main.0.read(app).documents().into_iter().cloned().collect())
+}
+
 /// A kind of document editor a feature contributes: which files it opens and how it opens one.
 ///
 /// This is the whole document editor extension point. A feature registers a factory with

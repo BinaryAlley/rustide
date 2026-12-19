@@ -19,7 +19,7 @@ use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, exit_rustide, install_key_bindings,
-    register_docking_commands, register_mcp, register_shell_commands, register_shell_states,
+    register_docking_commands, register_documents_page, register_mcp, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
@@ -65,6 +65,7 @@ impl Workbench {
         register_shell_states(app, &solution).map_err(|id| anyhow::anyhow!("the state {id} is registered twice"))?;
         register_mcp(app)?;
         announce_options(app)?;
+        register_documents_page(app)?;
         let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
         let docking = app.new(|_| DockingService::new(edge_share));
         register_docking_commands(app, &docking)?;

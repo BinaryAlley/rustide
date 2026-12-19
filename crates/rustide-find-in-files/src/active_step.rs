@@ -22,8 +22,8 @@ pub(crate) struct ActiveStep {
 pub(crate) enum StepStatus {
     /// It looks for the match.
     Running {
-        /// The step itself, which ends when this is dropped.
-        step: FindStep,
+        /// The step itself, which ends when this is dropped, or `None` while it is found out whether the selected match is replaced before.
+        step: Option<FindStep>,
         /// Goes to the match once it is found.
         _going: Task<()>,
     },
@@ -45,13 +45,13 @@ pub(crate) enum StepStatus {
 impl ActiveStep {
     /// Returns whether the step runs.
     pub(crate) const fn is_running(&self) -> bool {
-        self.running().is_some()
+        matches!(self.status, StepStatus::Running { .. })
     }
 
     /// Returns the step itself while it runs.
     pub(crate) const fn running(&self) -> Option<&FindStep> {
         match &self.status {
-            StepStatus::Running { step, .. } => Some(step),
+            StepStatus::Running { step, .. } => step.as_ref(),
             StepStatus::Found { .. } | StepStatus::NotFound | StepStatus::Stopped => None,
         }
     }

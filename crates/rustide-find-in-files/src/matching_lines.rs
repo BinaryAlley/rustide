@@ -1,6 +1,9 @@
 //! The [`MatchingLines`] type.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use regex::Regex;
 
@@ -29,26 +32,31 @@ impl MatchingLines {
     ///
     /// Finding all matches of a text can take time that grows with the square of its length, so whether to go on is asked for each match.
     pub(crate) fn find(text: &str, pattern: &Regex, should_keep_results: bool, is_stopped: &AtomicBool) -> Option<Self> {
+        Self::at(text, pattern.find_iter(text).map(|found| found.range()), should_keep_results, is_stopped)
+    }
+
+    /// Returns the lines of `text` in which the parts `matches` begin, which are in order, as [`Self::find`] does.
+    pub(crate) fn at(text: &str, matches: impl Iterator<Item = Range<usize>>, should_keep_results: bool, is_stopped: &AtomicBool) -> Option<Self> {
         let mut found_lines = Self::default();
         let mut line = LineCursor::new(text);
         // The number of the line of the last match, and its result while it is kept.
         let mut last: Option<(u32, Option<SearchResult>)> = None;
-        for found in pattern.find_iter(text) {
+        for found in matches {
             if is_stopped.load(Ordering::Relaxed) {
                 return None;
             }
-            line.advance_to(found.start());
+            line.advance_to(found.start);
             match &mut last {
                 Some((number, result)) if *number == line.number() => {
                     if let Some(result) = result {
-                        result.add_match(&found.range());
+                        result.add_match(&found);
                     }
                 }
                 _ => {
                     found_lines.count = found_lines.count.saturating_add(1);
                     found_lines.keep(last.take().and_then(|(_, result)| result));
                     let can_keep = should_keep_results && found_lines.can_keep_more();
-                    last = Some((line.number(), can_keep.then(|| SearchResult::new(&line, &found.range()))));
+                    last = Some((line.number(), can_keep.then(|| SearchResult::new(&line, &found))));
                 }
             }
         }

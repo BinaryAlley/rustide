@@ -12,7 +12,8 @@ use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationRe
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, PermissionNeed};
 use rustide_git::COMMIT;
 use rustide_user_interface::{
-    CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService, READ_THE_CLIPBOARD, RUN_PROGRAMS,
+    CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
+    READ_THE_CLIPBOARD, RUN_PROGRAMS,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -117,11 +118,10 @@ const HARMLESS: &[&str] = &[
     "edit.quick-find",
     "edit.quick-info",
     "edit.quick-replace",
-    "edit.redo",
     "edit.redo-list",
-    "edit.redo-steps",
     "edit.remove-and-sort-usings",
     "edit.remove-last-caret",
+    "edit.replace-in-files",
     "edit.rotate-primary-caret-down",
     "edit.rotate-primary-caret-up",
     "edit.select-all",
@@ -141,9 +141,7 @@ const HARMLESS: &[&str] = &[
     "edit.toggle-line-comment",
     "edit.toggle-outlining-expansion",
     "edit.uncomment-selection",
-    "edit.undo",
     "edit.undo-list",
-    "edit.undo-steps",
     "edit.untabify-selected-lines",
     "edit.view-white-space",
     "edit.word-transpose",
@@ -242,6 +240,7 @@ const HARMLESS: &[&str] = &[
     "find-in-files.next-result",
     "find-in-files.previous-result",
     "find-in-files.refresh",
+    "find-in-files.replace-next",
     "find-in-files.search-results",
     "find-in-files.skip-file",
     "find-in-files.stop",
@@ -429,7 +428,16 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
 ];
 
 /// The commands whose danger depends on the state Rustide is in. What they need each time is decided in [`QUESTIONS`].
-const DEPENDS_ON_STATE: &[&str] = &["window.answer-question"];
+const DEPENDS_ON_STATE: &[&str] = &[
+    "edit.redo",
+    "edit.redo-last-global-action",
+    "edit.redo-steps",
+    "edit.undo",
+    "edit.undo-last-global-action",
+    "edit.undo-steps",
+    "find-in-files.replace-all",
+    "window.answer-question",
+];
 
 /// The answers of a kind of question with the permissions each needs, or `None` when only the user can answer it.
 type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPermission])]>;
@@ -438,6 +446,8 @@ type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPe
 const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("documents.save-changes", Some(&[("save", &[]), ("dont-save", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
     ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
+    ("edit.take-steps-in-closed-files", Some(&[("all-files", &[&CHANGE_CLOSED_FILES]), ("this-file", &[]), ("cancel", &[])])),
+    ("edit.take-steps-in-open-files", Some(&[("all-files", &[]), ("this-file", &[]), ("cancel", &[])])),
     ("git.save-before-commit", Some(&[("save", &[&COMMIT]), ("dont-save", &[&COMMIT]), ("cancel", &[])])),
     ("git.save-before-staging", Some(&[("save", &[]), ("dont-save", &[]), ("cancel", &[])])),
     ("mcp.enable-all-permissions", None),
@@ -470,12 +480,9 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("edit.encapsulate-field", "it can change closed files"),
     ("edit.extract-interface", "it writes a new file and can change closed ones"),
     ("edit.insert-file-as-text", "it reads any file"),
-    ("edit.redo-last-global-action", "it can change many files at once"),
     ("edit.remove-parameters", "it can change closed files"),
     ("edit.rename", "it can change closed files"),
     ("edit.reorder-parameters", "it can change closed files"),
-    ("edit.replace-in-files", "it can change closed files"),
-    ("edit.undo-last-global-action", "it can change many files at once"),
     ("file.account-settings", "what accounts Rustide will have is open"),
     ("file.clone-repository", "contacts a server and writes many files; it also needs Open Solutions if it opens what it cloned"),
     ("file.new-project", "it writes files and can run the program of a template; it also needs Open Solutions if it opens what it made"),

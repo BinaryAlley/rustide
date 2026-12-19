@@ -2,13 +2,14 @@
 
 use std::{collections::BTreeSet, mem, path::PathBuf, rc::Rc, slice, time::Duration};
 
-use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
+use async_channel::Receiver;
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
-use rustide_text::TextSnapshot;
-use rustide_text_search::TextPattern;
+use rustide_text::{TextEdit, TextSnapshot, TextVersion};
+use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SharedSearch, SolutionService, StatePart, StateRegistry, StatusMessage,
-    drop_in_background, open_at_place,
+    TextStep, drop_in_background, open_at_place,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -18,14 +19,18 @@ use crate::{
     active_step::{ActiveStep, StepStatus},
     edited_files::EditedFile,
     find_commands::register_find_commands,
-    find_step::{FindStep, FoundMatch, StepDirection},
+    find_page::FindPage,
+    find_step::{FindStep, FoundMatch, StepDirection, StepStart},
+    new_text::NewText,
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
+    replacement::{ReplacementRequest, start_replacing},
     result_list::{MovedPlaces, PlacesToMove, ResultList},
     result_rows::ResultRows,
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_run::SearchRun,
+    selected_match::SelectedMatch,
 };
 
 /// How long results are collected before the next time they are shown: about a frame. The first ones show at once.
@@ -58,10 +63,16 @@ pub struct FindInFiles {
     pub(crate) results: ResultList,
     /// The rows of the results that are selected.
     pub(crate) selection: ListSelection<ResultRows>,
+    /// The page that the window shows.
+    pub(crate) page: FindPage,
     /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
     pub(crate) typed_text: Option<String>,
+    /// The new text that the user typed into the window since the last replacement, or `None` while the window shows that of the last one.
+    pub(crate) typed_new_text: Option<String>,
     /// The last find step, running or ended.
     step: Option<ActiveStep>,
+    /// What is closed when the last replacement has ended, which can go on after something else is searched for.
+    replacing: Option<Receiver<()>>,
     /// The edits that results do not follow yet, or that a search which runs has to know, and those that were not saved, which closing a document can take
     /// back; by the keys of the documents.
     pub(crate) edits: EditLog,
@@ -89,8 +100,11 @@ impl FindInFiles {
             search: None,
             results: ResultList::default(),
             selection: ListSelection::default(),
+            page: FindPage::default(),
             typed_text: None,
+            typed_new_text: None,
             step: None,
+            replacing: None,
             edits: EditLog::default(),
             edited: BTreeSet::new(),
             catching_up: None,
@@ -106,6 +120,11 @@ impl FindInFiles {
     /// Returns whether a search or a find step runs.
     pub(crate) fn is_running(&self) -> bool {
         self.search.as_ref().is_some_and(ActiveSearch::is_running) || self.step.as_ref().is_some_and(ActiveStep::is_running)
+    }
+
+    /// Returns whether a replacement runs.
+    pub(crate) fn is_replacing(&self) -> bool {
+        self.search.as_ref().is_some_and(ActiveSearch::is_replacing)
     }
 
     /// Returns whether there are results.
@@ -155,7 +174,82 @@ impl FindInFiles {
         self.start_step(choices, pattern, (&place, direction), context)
     }
 
-    /// Ends the search and the find step that run (FINDFILES-021). What was found stays.
+    /// Replaces every match of `choices` by `new_text`, and returns the number of the operation (FINDFILES-051).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was started.
+    pub(crate) fn replace_all(&mut self, choices: SearchChoices, new_text: NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let pattern = TextPattern::new(&choices.query)?;
+        new_text.check()?;
+        let place = self.places.place(choices.look_in, context)?;
+        let request = ReplacementRequest {
+            pattern,
+            new_text: new_text.for_query(&choices.query),
+            files: self.places.files_in(&place, context)?,
+            access: self.places.access(&place, context)?,
+            may_write_closed_files: choices.look_in.has_closed_files(),
+            origin: CommandDispatcher::origin(context),
+            description: describe(&choices, &new_text),
+        };
+        self.keep(&choices, &place, context);
+        self.keep_new_text(&new_text, context);
+        self.empty_results(context);
+        self.results = mem::take(&mut self.results).for_replacement();
+        let (run, ended) = start_replacing(context.weak_entity(), request, self.replacing.take(), context);
+        self.replacing = Some(ended);
+        Ok(self.follow_run(run, (choices, Some(new_text), place), context))
+    }
+
+    /// Replaces what is selected in the active document by `new_text` if it is a match of `choices`, and then looks for the next match and goes there. Returns
+    /// the number of the operation (FINDFILES-050).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was started.
+    pub(crate) fn replace_next(&mut self, choices: SearchChoices, new_text: &NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let pattern = TextPattern::new(&choices.query)?;
+        new_text.check()?;
+        let place = self.places.place(choices.look_in, context)?;
+        let files = self.places.files_in(&place, context)?;
+        let access = self.places.access(&place, context)?;
+        let description = describe(&choices, new_text);
+        let selected = self.places.step_start(context).zip(self.places.active_text(context)).map(|(start, (path, text))| {
+            let replacement = new_text.for_query(&choices.query);
+            SelectedMatch { start, path, text, pattern: pattern.clone(), new_text: replacement, files, access }
+        });
+        self.keep(&choices, &place, context);
+        self.keep_new_text(new_text, context);
+        let operation = self.next_operation();
+        let Some(selected_match) = selected else {
+            return self.begin_step(operation, choices, pattern, (&place, StepDirection::Next, None), context);
+        };
+        let origin = CommandDispatcher::origin(context);
+        let (key, version) = (selected_match.start.key.clone(), selected_match.text.version());
+        let replacing = context.background_spawn(async move { selected_match.replace() });
+        let going = context.spawn(async move |service, task_context| {
+            let edit = replacing.await;
+            let Some(this) = service.upgrade() else { return };
+            task_context.update(|app| {
+                CommandDispatcher::run_for(app, origin, |step_app| {
+                    let start = edit.and_then(|made| replace_selected(&this, made, (&key, version), description, step_app));
+                    let outcome = this.update(step_app, |updated, update_context| {
+                        let from = start.or_else(|| updated.places.step_start(update_context));
+                        updated.begin_step(operation, choices, pattern, (&place, StepDirection::Next, from), update_context)
+                    });
+                    if let Err(message) = outcome {
+                        Self::end_without_match(&this, StepStatus::Stopped, message, step_app);
+                    }
+                });
+            });
+        });
+        self.step = Some(ActiveStep { operation, status: StepStatus::Running { step: None, _going: going } });
+        context.notify();
+        Ok(operation)
+    }
+
+    /// Ends the search and the find step that run (FINDFILES-021). What was found stays. A replacement ends a moment later, with the files that it is
+    /// changing.
     ///
     /// # Errors
     ///
@@ -164,7 +258,10 @@ impl FindInFiles {
         if !self.is_running() {
             return Err("No search is running.".to_owned());
         }
-        self.end_search(SearchStatus::Stopped, context);
+        match self.search.as_ref().filter(|search| search.is_replacing()).and_then(ActiveSearch::run) {
+            Some(replacement) => replacement.stop(),
+            None => self.end_search(SearchStatus::Stopped, context),
+        }
         self.end_step();
         self.catch_up(context);
         context.notify();
@@ -177,14 +274,14 @@ impl FindInFiles {
         StateRegistry::register_long(
             app,
             RESULTS_STATE,
-            "The results of Find in Files: those from firstResult on out of resultCount, in the order of their files, each a matching line with its id, path, line and column of the first match counted from 1, text, whether that is only a part of the line, the matches in it as highlights in bytes, and whether it is selected; the search they belong to with its operation, status (running, finished or stopped), text, options and place, or null when there is none; the numbers of matching lines, matching files, searched files and unread files; up to 1000 of the unread files, each with the reason; and whether there were more results than are kept.",
+            "The results of Find in Files: those from firstResult on out of resultCount, in the order of their files, each a matching line with its id, path, line and column of the first match counted from 1, text, whether that is only a part of the line, the matches in it as highlights in bytes, and whether it is selected; the search they belong to with its operation, status (running, finished or stopped), text, options and place, or null when there is none; the numbers of matching lines, matching files, searched files and unread files; up to 1000 of the unread files, each with the reason; after Replace All also the new text and whether it takes over capitals, the numbers of replacements and of files that could not be changed, and up to 1000 of these files, each with the reason; and whether there were more results than are kept.",
             Rc::new(move |reader_app, part| listed.read(reader_app).results_state(part)),
         )?;
         let shown = service.clone();
         StateRegistry::register(
             app,
             SEARCH_STATE,
-            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous or Skip File with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
+            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
             Rc::new(move |reader_app| shown.read(reader_app).search_state(reader_app)),
         )
     }
@@ -205,12 +302,30 @@ impl FindInFiles {
         self.places.remember(place);
     }
 
+    /// Keeps `new_text` for the next time, when it is the user who chose it.
+    fn keep_new_text(&mut self, new_text: &NewText, context: &mut Context<'_, Self>) {
+        if !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
+            new_text.keep(context);
+            self.typed_new_text = None;
+        }
+    }
+
     /// Starts looking for `pattern`, as `choices` say, in `place`, in place of the search that runs (FINDFILES-022).
     fn start_search(&mut self, choices: SearchChoices, pattern: TextPattern, place: SearchPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let files = self.places.files_in(&place, context)?;
         let access = self.places.access(&place, context)?;
         self.empty_results(context);
-        let mut run = SearchRun::start(pattern, files, access, context.background_executor());
+        let run = SearchRun::start(pattern, files, access, context.background_executor());
+        Ok(self.follow_run(run, (choices, None, place), context))
+    }
+
+    /// Shows what `run` does, which searches as the choices say, or replaces when there is a new text, in the place. Returns the number of the operation.
+    fn follow_run(
+        &mut self,
+        mut run: SearchRun,
+        (choices, new_text, place): (SearchChoices, Option<NewText>, SearchPlace),
+        context: &mut Context<'_, Self>,
+    ) -> u64 {
         let (news, ending) = (run.news(), run.take_ending());
         let following = context.spawn(async move |service, task_context| {
             while news.recv().await.is_ok() {
@@ -228,12 +343,13 @@ impl FindInFiles {
             }
         });
         let operation = self.next_operation();
-        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, place });
+        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, new_text, place });
         context.notify();
-        Ok(operation)
+        operation
     }
 
-    /// Starts looking in `place` for the match of `pattern`, as `choices` say, that `direction` leads to, in place of the find step that runs.
+    /// Starts looking in `place` for the match of `pattern`, as `choices` say, that `direction` leads to from the caret on, in place of the find step that
+    /// runs.
     fn start_step(
         &mut self,
         choices: SearchChoices,
@@ -241,11 +357,23 @@ impl FindInFiles {
         (place, direction): (&SearchPlace, StepDirection),
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
+        let operation = self.next_operation();
+        let start = self.places.step_start(context);
+        self.begin_step(operation, choices, pattern, (place, direction, start), context)
+    }
+
+    /// Does the same from `start` on, as the operation with the number `operation`, which it returns.
+    fn begin_step(
+        &mut self,
+        operation: u64,
+        choices: SearchChoices,
+        pattern: TextPattern,
+        (place, direction, start): (&SearchPlace, StepDirection, Option<StepStart>),
+        context: &mut Context<'_, Self>,
+    ) -> Result<u64, String> {
         let files = self.places.files_in(place, context)?;
         let origin = CommandDispatcher::origin(context);
         let access = self.places.access(place, context)?;
-        let operation = self.next_operation();
-        let start = self.places.step_start(context);
         let (step, finding) = FindStep::begin(pattern, files, (direction, start), access, context.background_executor());
         let first_edit = self.edits.next_number();
         let going = context.spawn(async move |service, task_context| {
@@ -260,7 +388,7 @@ impl FindInFiles {
                 });
             });
         });
-        self.step = Some(ActiveStep { operation, status: StepStatus::Running { step, _going: going } });
+        self.step = Some(ActiveStep { operation, status: StepStatus::Running { step: Some(step), _going: going } });
         context.notify();
         Ok(operation)
     }
@@ -269,6 +397,7 @@ impl FindInFiles {
     fn take_over(&mut self, context: &mut Context<'_, Self>) {
         if let Some(run) = self.search.as_ref().and_then(ActiveSearch::run) {
             self.results.add(run.take());
+            self.results.add_replaced(run.take_replaced());
             context.notify();
         }
     }
@@ -276,8 +405,15 @@ impl FindInFiles {
     /// Ends the search after its threads have, as `outcome` says.
     fn finish_search(&mut self, outcome: Result<(), String>, context: &mut Context<'_, Self>) {
         self.take_over(context);
+        let was_stopped = self.search.as_ref().and_then(ActiveSearch::run).is_some_and(SearchRun::is_stopped);
         let status = match outcome {
-            Ok(()) => SearchStatus::Finished,
+            Ok(()) => {
+                if let Some(replaced) = self.results.replaced() {
+                    let message = replaced.message(was_stopped);
+                    StatusMessage::set(context, message);
+                }
+                if was_stopped { SearchStatus::Stopped } else { SearchStatus::Finished }
+            }
             Err(message) => {
                 StatusMessage::set(context, message);
                 SearchStatus::Stopped
@@ -468,6 +604,7 @@ impl FindInFiles {
     /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062).
     fn search_state(&self, app: &App) -> Value {
         let SearchChoices { query, look_in } = SearchChoices::chosen_last(app);
+        let new_text = NewText::chosen_last(app);
         json!({
             "text": query.text,
             "earlierTexts": SharedSearch::earlier_texts(app).texts(),
@@ -475,10 +612,37 @@ impl FindInFiles {
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,
             "lookIn": look_in.name(),
+            "newText": new_text.text,
+            "earlierNewTexts": NewText::earlier_texts(app).texts(),
+            "preserveCase": new_text.should_preserve_case,
             "lookInChoices": self.places.to_json(app),
             "step": self.step.as_ref().map(ActiveStep::to_json),
         })
     }
+}
+
+/// Returns what a replacement as `choices` say by `new_text` is called (FINDFILES-057).
+fn describe(choices: &SearchChoices, new_text: &NewText) -> SharedString {
+    format!("Replace '{}' with '{}'", quoted(&choices.query.text), quoted(&new_text.text)).into()
+}
+
+/// Makes `edit` in the active document as a step called `name`, if that is still the one with the key `key` and its text has the version `version`. Returns
+/// where the next match is looked for: behind the new text. Otherwise nothing changes.
+fn replace_selected(
+    service: &Entity<FindInFiles>,
+    edit: TextEdit,
+    (key, version): (&PathKey, TextVersion),
+    name: SharedString,
+    app: &mut App,
+) -> Option<StepStart> {
+    let entry = service.read(app).places.documents().read(app).active().filter(|entry| key_of(entry.path()) == *key)?.clone();
+    let end = edit.range.start.get().saturating_add(edit.text.len());
+    if let Err(message) = entry.change_text(TextStep { name, version, edits: vec![edit] }, app) {
+        // Most likely the user typed meanwhile, or an agent may not change the document.
+        tracing::debug!(message, "the selected match was not replaced");
+        return None;
+    }
+    Some(StepStart { key: key.clone(), selection: end..end })
 }
 
 #[cfg(test)]
