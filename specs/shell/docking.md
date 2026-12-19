@@ -194,10 +194,32 @@ questions.
 - **DOCK-035** — The IDE keeps the user's window layout: a tool window docked somewhere else is docked in the same
   place the next time the IDE starts (public documentation, which says the customized position, size and behavior of
   windows are retained). That floating, auto-hidden and closed states are kept as well is inferred from that wording.
+- **DOCK-049** — **What is kept** (decision, 2026-12-19). The places of DOCK-035, the last docked place of each window
+  (DOCK-023, DOCK-029), and the order and the selected tab of a group. Sizes of docked windows are kept as shares of the
+  main window, places and sizes of floating ones in logical pixels. Which window is active and which one is slid into
+  view is not kept. The layout belongs to the user, not to a solution. A change is written half a second after the last
+  one, and before the exit if it is still due (EXITING-013).
+- **DOCK-050** — **Windows that came or went** (decision). A tool window that no longer exists is left out, and comes
+  back to its place if it exists again. One that the stored layout does not know stays closed if it is closed by
+  default, becomes a tab behind another one where DOCK-046 says so, and is otherwise auto-hidden at its default edge, so
+  that something new never takes room away (BUILDBASE-002).
+- **DOCK-051** — **Monitors** (decision). A floating window whose title bar cannot be reached, because a monitor is gone
+  or smaller, opens on the nearest monitor and shrinks to fit. Its stored place stays until the user moves it, so it is
+  back once the monitor is. Where the desktop does not let a program choose places, as on Wayland, only sizes are kept.
+- **DOCK-052** — **Files that do not fit** (decision). A damaged or impossible layout is set aside, and Rustide starts
+  with the default one. A file of a newer version of Rustide is neither used nor changed nor set aside. If the layout
+  cannot be read or written, Rustide goes on with the one in memory. Each of these is logged once.
+- **DOCK-053** — **Several Rustides** (decision). The layout that was changed last counts. One in which nothing was
+  changed writes nothing, also not when it closes. A Rustide without a window neither reads nor writes the layout.
+- **DOCK-054** — **Start and agents** (decision). The layout is read while Rustide starts and never holds up the window
+  by more than half a second; if it takes longer, the default one is shown, and the stored one stays for the next start
+  unless the user changes something. What an agent does to the windows is kept like what the user does; that needs no
+  permission, since Reset Window Layout takes it back. Agents cannot open the file itself (MCPOPTIONS-054).
 - **DOCK-036** — **Window > Reset Window Layout** returns every window to the default layout: each window moves to
   its default place, windows that are closed in the default layout close, and windows that are open in the default
   layout open (public documentation). Rustide's default layout has Solution Explorer docked on the right
-  (MAINWIN-019).
+  (MAINWIN-019). It is kept like any other change, does not ask first, and leaves the main window and dialogs as they are
+  (decision).
 - **DOCK-037** — The Window menu holds window management commands that act on the active window: Float, Dock, Dock
   as Tabbed Document, Auto Hide, Hide, Pin Tab, then Auto Hide All, Close All Documents and Reset Window Layout
   (public documentation; the published screenshot is of an older version in a light theme, so the current Window
