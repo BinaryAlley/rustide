@@ -210,7 +210,9 @@ Examples use the solution `Shop`.
   MCPOPTIONS-054), also while the user has them open; links are resolved before the check. When the folder
   to look in, such as the current directory, is itself outside, the search does not run and nobody looks which files are
   there: "This did not run. AI agents cannot search that folder." A place on another computer is told by its name, before
-  anything is asked there (decision, 2026-12-19). An agent cannot go to a result
+  anything is asked there (decision, 2026-12-19). That a folder's name is a link leading outside may only turn out in the
+  background, because the UI thread does not ask the disk. The search has started then and ends as stopped, with that
+  sentence and without names or numbers; it takes the place of the results before it (decision, 2026-12-19). An agent cannot go to a result
   outside its folders that a person's search found; the next and the previous result skip those. What an agent leaves out is as the user chose last, but what it
   chooses does not change the user's choices and earlier texts.
 
