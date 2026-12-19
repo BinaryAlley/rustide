@@ -156,6 +156,18 @@ questions.
 - **DOCK-031** — By default a floating tool window belongs to the main window: it is minimized with it, stays in
   front of it while the IDE is active, and has no taskbar button of its own (public documentation). A floating window
   may be moved to another monitor (public documentation).
+- **DOCK-055** — **Dragging a floating window** by its title bar (DOCK-026, observed for the guides) (decision, 2026-12-19,
+  except where marked):
+  - The system moves the window, so that it feels as every other window does and goes to screen edges and other monitors
+    in the usual ways. Rustide follows that move. The guides and the drop preview show as soon as the pointer is over the
+    main window, they can be seen although the dragged window lies over it, and they go with the end of the drag.
+  - Releasing over a guide docks all windows of the floating window there, in their order and with the same one in view
+    (DOCK-028). Anywhere else the window stays where it was dropped.
+  - While Ctrl is held there are no guides, and nothing docks (DOCK-027), also when it is pressed or released on the way.
+    Esc ends the drag: the window goes back to where it was, and nothing docks.
+  - A floating window is not docked into another floating one yet.
+  - Where the desktop does not tell a program where its windows and the pointer are, as under Wayland, no guides show.
+    The window position menu (DOCK-021) and Ctrl + double-click (DOCK-029) do the same there.
 
 ### Auto-hide
 
