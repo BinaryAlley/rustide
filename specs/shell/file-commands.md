@@ -195,8 +195,9 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
   - Of several such files for one file the newest is finished first; an older one with another text is for the user to
     decide (FILECMD-043).
   - The pane "Files" of the Output window names each file whose save was finished, and the state `files.unfinished-saves`
-    lists them as `{ path, temporaryPath, result }`, where `result` is `finished`, `incomplete`, `changed` or
-    `stillRunning`. Finding them must not hold up the opening of a large
+    lists them as `{ path, temporaryPath, result }`, where `result` is `finished`, `incomplete`, `changed`,
+    `stillRunning` or `failed`. A save that cannot be finished, for example because the file is protected against writing,
+    has `failed`: both files stay, and the pane "Files" gives the reason (decision). Finding them must not hold up the opening of a large
     solution, nor the user interface (AGENTS.md rule 24).
 - **FILECMD-043** — **The user decides between two versions** (operator, 2026-12-19). When a save was cut off and the file was
   changed since by something else, a dialog says so in our own words: which file, that its last save was not finished, and
