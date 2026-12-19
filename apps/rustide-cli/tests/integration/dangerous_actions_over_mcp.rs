@@ -8,7 +8,7 @@ use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionFileFixture};
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{mcp_session, open_solution_as_a_person, tool_call, tool_result};
+use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
 
 /// A real workbench that an agent uses through MCP, with a file it has opened and changed but not saved.
 struct AgentSession {
@@ -36,7 +36,7 @@ impl AgentSession {
         let file = folder.path().join("Notes.txt");
         fs::write(&file, "first line\n").map_err(|error| error.to_string())?;
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let workbench = context.update(|app| Workbench::create(app, options)).map_err(|error| error.to_string())?;
+        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
         let (client, answering) = context.update(start_automation);
         answering.detach();
         let session = Self { context, workbench, client, folder, file };

@@ -1,0 +1,231 @@
+//! The [`RepositoryState`] type.
+
+use std::path::PathBuf;
+
+use rustide_platform::FolderWatchEvent;
+use rustide_user_interface::StatePart;
+use serde_json::{Value, json};
+
+use crate::{
+    ChangeKind, ChangeSection, ChangedFile, ConflictKind, GitMessage, OngoingOperation, OngoingOperationKind, RepositoryPath, RepositoryReading,
+    RepositorySnapshot,
+};
+
+/// What is known about the repository of the open solution, with everything that takes long to find out from it (GITBASE-020).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RepositoryState {
+    /// No solution is open.
+    NoSolution,
+    /// The repository is read for the first time.
+    Reading,
+    /// The repository was read.
+    Read {
+        /// What was found.
+        reading: RepositoryReading,
+        /// How many files have changed, when the repository can be read.
+        counts: Option<FileCounts>,
+    },
+}
+
+/// How many files have changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileCounts {
+    /// The files in conflict.
+    unmerged: usize,
+    /// The staged files.
+    staged: usize,
+    /// The files with changes that are not staged.
+    changes: usize,
+    /// The files in any of the sections, each counted once (GITBAR-002).
+    changed_files: usize,
+}
+
+impl RepositoryState {
+    /// Returns the state after a read that found `reading`, or that ended before it had finished, or `None` when that is the same as this one. The work grows
+    /// with the number of changed files.
+    pub(crate) fn after_read(&self, reading: Option<RepositoryReading>) -> Option<Self> {
+        let found = match (reading, self) {
+            (Some(reading), _) => reading,
+            (None, Self::Reading) => {
+                RepositoryReading::Unreadable { message: GitMessage::from_output(b"Reading the repository ended before it had finished.") }
+            }
+            (None, Self::NoSolution | Self::Read { .. }) => return None,
+        };
+        if matches!(self, Self::Read { reading: known, .. } if *known == found) {
+            return None;
+        }
+        let counts = found.snapshot().map(|snapshot| FileCounts::new(&snapshot.files));
+        Some(Self::Read { reading: found, counts })
+    }
+
+    /// Returns whether a change on disk can change this state. Where no repository was found, only the user makes Rustide look again (GITBASE-005).
+    pub(crate) const fn can_change(&self) -> bool {
+        match self {
+            Self::Reading | Self::Read { reading: RepositoryReading::Ready(_) | RepositoryReading::Unreadable { .. }, .. } => true,
+            Self::NoSolution
+            | Self::Read { reading: RepositoryReading::NoRepository | RepositoryReading::GitNotFound | RepositoryReading::GitTooOld { .. }, .. } => false,
+        }
+    }
+
+    /// Returns the folders whose changes matter, the outermost ones first, or `None` when those that are followed already stay: a repository that cannot be
+    /// read right now may be readable after the next change.
+    pub(crate) fn folders_to_follow(&self) -> Option<Vec<PathBuf>> {
+        let Some(snapshot) = self.snapshot() else { return (!self.can_change()).then(Vec::new) };
+        let mut folders = vec![snapshot.top_folder.clone()];
+        folders.extend(snapshot.data_folders.iter().cloned());
+        folders.sort_by_key(|folder| folder.components().count());
+        Some(folders)
+    }
+
+    /// Returns whether what `event` reports can change this state. It looks at the disk and can take a while when a lot has changed.
+    pub(crate) fn is_changed_by(&self, event: &FolderWatchEvent) -> bool {
+        self.can_change()
+            && match event {
+                FolderWatchEvent::ChangesLost => true,
+                FolderWatchEvent::Changed { paths } => self.snapshot().is_none_or(|snapshot| paths.iter().any(|path| !snapshot.is_ignored(path))),
+            }
+    }
+
+    /// Returns the state `git.repository` (GITBASE-081), where `number` is the number of this state.
+    pub(crate) fn to_repository_json(&self, number: u64, is_reading: bool) -> Value {
+        let (installed, needed, problem) = match self.reading() {
+            Some(RepositoryReading::GitTooOld { installed, needed }) => (Some(installed.to_string()), Some(needed.to_string()), None),
+            Some(RepositoryReading::Unreadable { message }) => (None, None, Some(message.as_str())),
+            Some(RepositoryReading::Ready(_) | RepositoryReading::NoRepository | RepositoryReading::GitNotFound) | None => (None, None, None),
+        };
+        let snapshot = self.snapshot();
+        let counts = self.counts();
+        let commit_counts = snapshot.and_then(|ready| ready.commit_counts);
+        json!({
+            "status": self.status(),
+            "problem": problem,
+            "installedVersion": installed,
+            "neededVersion": needed,
+            "name": snapshot.map(|ready| ready.top_folder.file_name().unwrap_or(ready.top_folder.as_os_str()).to_string_lossy()),
+            "topFolder": snapshot.map(|ready| ready.top_folder.to_string_lossy()),
+            "branch": snapshot.map(|ready| &ready.branch),
+            "commit": snapshot.map(|ready| &ready.commit),
+            "followedBranch": snapshot
+                .and_then(|ready| ready.followed_branch.as_ref())
+                .map(|followed| json!({ "name": followed.name, "isGone": followed.is_gone })),
+            "outgoingCount": commit_counts.map(|commits| commits.outgoing),
+            "incomingCount": commit_counts.map(|commits| commits.incoming),
+            "ongoingOperation": snapshot
+                .and_then(|ready| ready.ongoing_operation.as_ref())
+                .map(|operation| operation_json(operation, counts.is_some_and(|files| files.unmerged > 0))),
+            "fileCounts": counts.map(|files| json!({ "unmerged": files.unmerged, "staged": files.staged, "changes": files.changes })),
+            "changedFileCount": counts.map(|files| files.changed_files),
+            "isReading": is_reading,
+            "stateNumber": number,
+        })
+    }
+
+    /// Returns the part `part` of the state `git.changed-files` (GITCHANGES-092), where `number` is the number of this state.
+    pub(crate) fn to_files_json(&self, number: u64, part: StatePart) -> Value {
+        let files = self.snapshot().map_or(&[][..], |snapshot| &snapshot.files);
+        json!({
+            "stateNumber": number,
+            "fileCount": files.len(),
+            "firstFile": part.start(),
+            "files": files.get(part.start()..).unwrap_or_default().iter().take(part.count()).map(file_json).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Returns the word for what is known.
+    const fn status(&self) -> &'static str {
+        match self {
+            Self::NoSolution => "no-solution",
+            Self::Reading => "reading",
+            Self::Read { reading, .. } => match reading {
+                RepositoryReading::Ready(_) => "ready",
+                RepositoryReading::NoRepository => "no-repository",
+                RepositoryReading::GitNotFound => "git-not-found",
+                RepositoryReading::GitTooOld { .. } => "git-too-old",
+                RepositoryReading::Unreadable { .. } => "unreadable",
+            },
+        }
+    }
+
+    /// Returns what the last read found, if there was one.
+    const fn reading(&self) -> Option<&RepositoryReading> {
+        match self {
+            Self::Read { reading, .. } => Some(reading),
+            Self::NoSolution | Self::Reading => None,
+        }
+    }
+
+    /// Returns the repository, when it is there and can be read.
+    fn snapshot(&self) -> Option<&RepositorySnapshot> {
+        self.reading()?.snapshot()
+    }
+
+    /// Returns how many files have changed, when the repository is there and can be read.
+    const fn counts(&self) -> Option<FileCounts> {
+        match self {
+            Self::Read { counts, .. } => *counts,
+            Self::NoSolution | Self::Reading => None,
+        }
+    }
+}
+
+impl FileCounts {
+    /// Counts `files`, which are sorted by path.
+    fn new(files: &[ChangedFile]) -> Self {
+        let count_in = |section| files.iter().filter(|file| file.section == section).count();
+        Self {
+            unmerged: count_in(ChangeSection::Unmerged),
+            staged: count_in(ChangeSection::Staged),
+            changes: count_in(ChangeSection::Changes),
+            changed_files: files.chunk_by(|one, next| one.path == next.path).count(),
+        }
+    }
+}
+
+/// Returns `operation`, with whether files are in conflict, as automation shows it (GITCONFLICT-050).
+fn operation_json(operation: &OngoingOperation, has_conflicts: bool) -> Value {
+    let kind = match operation.kind {
+        OngoingOperationKind::Merge => "merge",
+        OngoingOperationKind::Rebase => "rebase",
+        OngoingOperationKind::CherryPick => "cherry-pick",
+        OngoingOperationKind::Revert => "revert",
+    };
+    json!({
+        "kind": kind,
+        "step": operation.step.map(|step| step.number),
+        "stepCount": operation.step.map(|step| step.count),
+        "hasConflicts": has_conflicts,
+        "current": operation.current,
+        "incoming": operation.incoming,
+    })
+}
+
+/// Returns `file` as automation shows it.
+fn file_json(file: &ChangedFile) -> Value {
+    let (letter, conflict) = match file.kind {
+        ChangeKind::Modified => ("M", None),
+        ChangeKind::Added | ChangeKind::Copied => ("A", None),
+        ChangeKind::Deleted => ("D", None),
+        ChangeKind::Renamed => ("R", None),
+        ChangeKind::InConflict(conflict) => ("C", Some(conflict_text(conflict))),
+    };
+    let section = match file.section {
+        ChangeSection::Unmerged => "unmerged",
+        ChangeSection::Staged => "staged",
+        ChangeSection::Changes => "changes",
+    };
+    let old_path = file.old_path.as_ref().map(RepositoryPath::to_text);
+    json!({ "path": file.path.to_text(), "section": section, "letter": letter, "oldPath": old_path, "conflict": conflict })
+}
+
+/// Returns the words for `conflict` (GITCONFLICT-011).
+const fn conflict_text(conflict: ConflictKind) -> &'static str {
+    match conflict {
+        ConflictKind::BothModified => "both modified",
+        ConflictKind::BothAdded => "both added",
+        ConflictKind::BothDeleted => "both deleted",
+        ConflictKind::DeletedByIncoming => "deleted by incoming",
+        ConflictKind::DeletedByCurrent => "deleted by current",
+        ConflictKind::AddedByCurrent => "added by current",
+        ConflictKind::AddedByIncoming => "added by incoming",
+    }
+}

@@ -13,6 +13,8 @@ use rustide_user_interface::{ErrorListService, OutputService};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
+use crate::workbench::git_that_reads_nothing;
+
 /// Goes to the first line of the chosen output.
 const GO_TO_MESSAGE: &str = "output.go-to-message";
 
@@ -41,7 +43,7 @@ fn run(context: &TestAppContext, command: &str, name: &str, value: &str) -> bool
 fn application_with_places_in(path: &Path) -> Result<(TestAppContext, String), String> {
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create(app, options)).map_err(|error| error.to_string())?;
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
     let output = context.update(|app| OutputService::register(app, "Build")).map_err(str::to_owned)?;
     let source = context.update(|app| ErrorListService::source(app, "Build")).map_err(str::to_owned)?;
     let place = FilePlace { path: path.to_path_buf(), line: 30, column: Some(4) };

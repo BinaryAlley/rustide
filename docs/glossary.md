@@ -196,3 +196,22 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Worker process**: a process of MSBuild that builds projects for the host. The host itself builds none. In each one, the
   **worker logger** chooses what the host gets to know (`WorkerLogger`).
 - **Quiet task**: a task of MSBuild that says nothing about whether a project was up to date (`QuietTasks`).
+
+## Git
+
+- **Repository**: the Git repository that the open solution lies in. Its **top folder** holds the files, and its **data
+  folders** hold what Git keeps about them.
+- **Repository snapshot**: everything the Git parts show about the repository as it was at one moment
+  (`RepositorySnapshot`). All of them show the same one.
+- **Read**: finding out the repository's state with the installed Git, in the background (`RepositoryReader`). What it
+  finds is a **reading** (`RepositoryReading`): a snapshot, or why there is none.
+- **State number**: the number that grows when what is known about the repository has changed, so that parts of
+  different states are not mixed.
+- **Repository path**: the path of a file relative to the top folder, as bytes, because it need not be valid text
+  (`RepositoryPath`). Its **quoted form** names such a path exactly; its **shown text** is for people.
+- **Section**: where a changed file is listed: **unmerged**, **staged**, or **changes** that are not staged
+  (`ChangeSection`). A file can be in two.
+- **Ongoing operation**: a merge, rebase, cherry-pick or revert that was started and is not finished
+  (`OngoingOperation`). Its **current** side has the user's own commits; the other is the **incoming** one.
+- **Followed branch**: the branch on the server that a branch exchanges commits with (`FollowedBranch`). **Outgoing**
+  commits are not on the server yet, **incoming** ones are not in the branch yet (`CommitCounts`).

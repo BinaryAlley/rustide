@@ -17,10 +17,12 @@ use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_cli::serve_mcp;
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, MenuItem};
 use rustide_editor_view::{LanguageSupport, register_language};
+use rustide_git::{GitServiceOptions, fixtures::FakeRepositoryReader};
 use rustide_language::{
     CompletionItemKind, LanguageService,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
+use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
     CommandDispatcher, GroupPlace, MenuGroup, RegistrationError, SolutionService, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, ToolbarButton,
@@ -31,6 +33,12 @@ use rustide_workspace::{
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
 };
 use serde_json::{Value, json};
+
+/// Returns the options of a Git service whose reads never end, so that no test starts the Git of this computer or depends on its configuration.
+pub(crate) fn git_that_reads_nothing() -> GitServiceOptions {
+    let (watch, events, _) = FolderWatch::with_reporter();
+    GitServiceOptions::new(Arc::new(FakeRepositoryReader::default())).with_folder_watch(watch, events)
+}
 
 /// Serves the MCP messages `messages` to `client` on another thread while `context` answers, and returns the
 /// responses.
@@ -84,7 +92,7 @@ pub(crate) fn open_solution_as_a_person(context: &TestAppContext, workbench: &Wo
 }
 
 /// Waits until the solution of `workbench` has loaded: its tree exists and nothing is loading.
-fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
+pub(crate) fn wait_until_loaded(context: &TestAppContext, workbench: &Workbench) {
     let is_loaded = |service: &SolutionService| service.tree().is_some() && !service.is_loading();
     if context.read(|app| is_loaded(workbench.solution.read(app))) {
         return;
@@ -111,7 +119,7 @@ fn serve_mcp_when_a_person_opened_a_solution_should_let_an_agent_read_and_drive_
         ..SolutionFileOverrides::default()
     });
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let allowed = vec![solution_file.folder().to_path_buf()];
@@ -169,7 +177,7 @@ fn serve_mcp_when_an_agent_opens_a_file_outside_the_allowed_folders_should_refus
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
@@ -217,7 +225,7 @@ fn serve_mcp_when_an_agent_searches_the_solution_explorer_should_let_it_read_ope
     let notes = solution_file.folder().join("Big Customer Notes.txt");
     fs::write(&notes, "notes\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let session = |messages: &[Value]| {
@@ -267,7 +275,7 @@ fn serve_mcp_when_an_agent_goes_back_forward_and_home_should_let_it_read_where_i
     let folders = vec![("docs".to_owned(), ["Customer Notes.txt", "readme.md"].map(str::to_owned).to_vec())];
     let solution_file = solution_fixture.create_with(SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() });
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let call = |name: &str, arguments: &Value| {
@@ -366,7 +374,7 @@ fn serve_mcp_when_an_agent_types_in_a_csharp_file_should_let_it_read_and_commit_
     fs::write(&file, "class Garden\n{\n    void Grow()\n    {\n        \n    }\n}\n").expect("the file can be written");
     let caret = "class Garden\n{\n    void Grow()\n    {\n        ".len();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     offer_locals_in_csharp(&context, &["plot", "plots", "Plant"]);
     let (client, answering) = context.update(start_automation);
     answering.detach();
@@ -425,7 +433,7 @@ fn serve_mcp_when_an_agent_closes_a_changed_document_should_let_it_read_and_answ
     let file = folder.path().join("Notes.txt");
     fs::write(&file, "first line\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
@@ -496,7 +504,7 @@ fn serve_mcp_when_an_agent_opens_two_files_should_let_it_navigate_backward_and_r
     fs::write(&first, "first file\n").expect("the file can be written");
     fs::write(&second, "second file\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
@@ -574,7 +582,7 @@ fn serve_mcp_when_an_agent_changes_a_file_should_let_it_read_that_save_is_enable
     let file = folder.path().join("Notes.txt");
     fs::write(&file, "first line\n").expect("the file can be written");
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let allowed = vec![folder.path().to_path_buf()];
@@ -647,7 +655,7 @@ impl LongSolution {
         let overrides = SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() };
         let solution_file = solution_fixture.create_with(overrides);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let workbench = context.update(|app| Workbench::create(app, options)).map_err(|error| error.to_string())?;
+        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
         let (client, answering) = context.update(start_automation);
         answering.detach();
         let long_solution = Self { context, client, solution_file, _solution_fixture: solution_fixture };
@@ -758,7 +766,14 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
         })
         .collect();
     let offered = |name: &str| state_tools.iter().find(|(tool, _)| *tool == name).map(|(_, argument_count)| *argument_count);
-    let long_states = ["state_error-list_entries", "state_output_text", "state_solution-explorer_tree", "state_shell_undo-steps", "state_shell_redo-steps"];
+    let long_states = [
+        "state_error-list_entries",
+        "state_git_changed-files",
+        "state_output_text",
+        "state_solution-explorer_tree",
+        "state_shell_undo-steps",
+        "state_shell_redo-steps",
+    ];
     for name in long_states {
         assert_eq!(offered(name), Some(2), "{name} is a long state: {state_tools:?}");
     }
@@ -804,7 +819,7 @@ fn serve_mcp_when_a_feature_contributes_to_the_shell_should_let_an_agent_read_an
     // Arrange
     let context = TestAppContext::single();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let _workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     context.update(register_greeting).expect("the feature is new");
     let (client, answering) = context.update(start_automation);
     answering.detach();

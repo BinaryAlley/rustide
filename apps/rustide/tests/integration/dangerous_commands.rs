@@ -12,6 +12,8 @@ use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailabilit
 use rustide_user_interface::{CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, RUN_PROGRAMS};
 use rustide_workspace::HostLaunchOptions;
 
+use crate::workbench::git_that_reads_nothing;
+
 /// The commands agents may always run: what they change is shown only, or can be taken back.
 const HARMLESS: &[&str] = &[
     "completion.close",
@@ -173,6 +175,7 @@ const HARMLESS: &[&str] = &[
     "file.save",
     "file.save-all",
     "file.start-window",
+    "git.refresh",
     "output.go-to-message",
     "output.select-source",
     "solution-explorer.back",
@@ -351,7 +354,7 @@ fn with_workbench<T>(read: impl FnOnce(&mut App) -> T) -> Result<T, String> {
     let options = HostLaunchOptions::new("this-program-does-not-exist-anywhere".into(), "Rustide.Host.dll".into());
     let context = TestAppContext::single();
     context.update(|app| {
-        let _workbench = Workbench::create(app, options).map_err(|error| error.to_string())?;
+        let _workbench = Workbench::create_with_git(app, options, git_that_reads_nothing()).map_err(|error| error.to_string())?;
         Ok(read(app))
     })
 }

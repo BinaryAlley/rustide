@@ -7,12 +7,16 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
+use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{CommandDispatcher, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage};
 use rustide_workspace::{
@@ -23,6 +27,12 @@ use rustide_workspace::{
 /// Returns launch options whose language host cannot start, so loading a solution needs no .NET.
 fn host_that_cannot_start() -> HostLaunchOptions {
     HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"))
+}
+
+/// Returns the options of a Git service whose reads never end, so that no test starts the Git of this computer or depends on its configuration.
+pub(crate) fn git_that_reads_nothing() -> GitServiceOptions {
+    let (watch, events, _) = FolderWatch::with_reporter();
+    GitServiceOptions::new(Arc::new(FakeRepositoryReader::default())).with_folder_watch(watch, events)
 }
 
 /// Returns the value of a state response, or `None` for any other response.
@@ -67,8 +77,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
     let context = TestAppContext::single();
 
     // Act
-    let first = context.update(|app| Workbench::create(app, host_that_cannot_start()).map(|_| ()));
-    let second = context.update(|app| Workbench::create(app, host_that_cannot_start()).map(|_| ()));
+    let first = context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing()).map(|_| ()));
+    let second = context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing()).map(|_| ()));
 
     // Assert
     assert!(first.is_ok(), "first: {first:?}");
@@ -78,6 +88,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
         states,
         [
             "error-list.entries",
+            "git.changed-files",
+            "git.repository",
             "output.text",
             "shell.docking",
             "shell.documents",
@@ -99,7 +111,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
 fn open_main_window_when_shortcuts_are_pressed_should_run_their_commands_where_they_apply() {
     // Arrange
     let context = TestAppContext::single();
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     context.update(|app| {
         let bounds = main_window_bounds(app, false);
         open_main_window(app, &workbench, bounds);
@@ -136,7 +149,8 @@ fn answer_request_when_a_solution_is_opened_by_path_should_show_it_in_the_states
         name: Override::Fixed("Sample".to_owned()),
         solution_folders: Override::Fixed(vec![("docs".to_owned(), vec!["readme.md".to_owned()])]),
     });
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let path = solution_file.path().display().to_string();
 
     // Act
@@ -179,13 +193,13 @@ fn start_desktop_when_called_should_open_the_window_the_solution_and_the_automat
     // Act
     let started = context.update(|app| {
         let bounds = main_window_bounds(app, false);
-        start_desktop(app, Some(solution_file.path().to_path_buf()), &endpoint_file, bounds)
+        start_desktop(app, Some(solution_file.path().to_path_buf()), &endpoint_file, bounds, git_that_reads_nothing())
     });
     let workbench = started.expect("the desktop starts");
     wait_until_loaded(&context, &workbench);
     let unwritable = context.update(|app| {
         let bounds = main_window_bounds(app, false);
-        start_desktop(app, None, &endpoint_folder.path().join("missing").join("endpoint.json"), bounds).map(|_| ())
+        start_desktop(app, None, &endpoint_folder.path().join("missing").join("endpoint.json"), bounds, git_that_reads_nothing()).map(|_| ())
     });
 
     // Assert
@@ -203,7 +217,8 @@ fn start_desktop_when_called_should_open_the_window_the_solution_and_the_automat
 fn answer_request_when_the_solution_node_is_selected_should_show_build_solution_as_not_implemented() {
     // Arrange
     let context = TestAppContext::single();
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let mut solution_fixture = SolutionFileFixture::default();
     let solution_file = solution_fixture.create();
     let opened = open_solution_as_a_person(&context, solution_file.path());
@@ -306,7 +321,8 @@ fn answer_request_when_an_agent_opens_or_closes_a_solution_should_refuse_and_lea
 
     for is_open in [false, true] {
         let context = TestAppContext::single();
-        let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+        let workbench =
+            context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
         if is_open {
             assert_eq!(open_solution_as_a_person(&context, person_solution.path()), CommandOutcome::Completed);
             wait_until_loaded(&context, &workbench);
@@ -353,7 +369,8 @@ fn answer_request_when_an_agent_opens_a_solution_or_project_file_as_a_file_shoul
 
     for name in ["Other.slnx", "Other.sln", "Other.slnf", "Other.csproj"] {
         let context = TestAppContext::single();
-        let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+        let workbench =
+            context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
         let path = folder.path().join(name);
         fs::write(&path, "<Solution />\n").expect("the file can be written");
 
@@ -374,7 +391,8 @@ fn answer_request_when_an_agent_opens_a_solution_or_project_file_as_a_file_shoul
 fn answer_request_when_a_file_is_opened_from_the_solution_explorer_should_record_the_explorer_then_the_document() {
     // Arrange
     let context = TestAppContext::single();
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let mut solution_fixture = SolutionFileFixture::default();
     let (_, readme) = open_solution_with_a_readme(&context, &workbench, &mut solution_fixture);
     run_command(&context, "solution-explorer.select-node", &[("node", &readme)]);
@@ -404,7 +422,8 @@ fn answer_request_when_a_file_is_opened_from_the_solution_explorer_should_record
 fn answer_request_when_navigating_back_to_the_solution_explorer_should_activate_it_and_select_its_item_again() {
     // Arrange
     let context = TestAppContext::single();
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let mut solution_fixture = SolutionFileFixture::default();
     let (docs, readme) = open_solution_with_a_readme(&context, &workbench, &mut solution_fixture);
     run_command(&context, "solution-explorer.select-node", &[("node", &readme)]);
@@ -427,7 +446,8 @@ fn answer_request_when_navigating_back_to_the_solution_explorer_should_activate_
 fn answer_request_when_the_solution_explorer_is_activated_should_record_a_place_for_it_after_the_document() {
     // Arrange
     let context = TestAppContext::single();
-    let _workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let _workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let notes = folder.path().join("Notes.txt");
     fs::write(&notes, "first line\n").expect("the file can be written");
@@ -452,7 +472,8 @@ fn answer_request_when_the_solution_explorer_is_activated_should_record_a_place_
 fn answer_request_when_a_solution_is_opened_should_empty_the_navigation_history() {
     // Arrange
     let context = TestAppContext::single();
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     let notes = folder.path().join("Notes.txt");
     fs::write(&notes, "first line\n").expect("the file can be written");
@@ -530,7 +551,7 @@ fn open_saving_solution(context: &TestAppContext) -> Result<(Workbench, SavingSo
     fs::write(&solution, format!("<Solution>{folder_rows}{project_rows}</Solution>\n"))?;
     let host = FakeHostProgram::reporting(&[(&project, vec![&notes]), (&library, vec![&tool])])?;
     let language_host = FakeLanguageHost::default();
-    let workbench = context.update(|app| Workbench::create(app, host.launch_options()))?;
+    let workbench = context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing()))?;
     context.update(|app| LanguageHost::set(app, language_host.client()));
     let opened = open_solution_as_a_person(context, &solution);
     if opened != CommandOutcome::Completed {
@@ -778,7 +799,8 @@ fn simulate_keystrokes_when_ctrl_s_is_pressed_in_the_solution_explorer_should_wr
 fn answer_request_when_the_next_tree_is_being_built_should_show_the_latest_finished_tree_at_once() {
     // Arrange
     let mut context = TestAppContext::single();
-    let workbench = context.update(|app| Workbench::create(app, host_that_cannot_start())).expect("the workbench is created once");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     let load = FakeSolutionLoad::new("Sample", 3);
     workbench.solution.update(&mut context, |service, service_context| service.open_load(load.load(), service_context));
     load.read_solution();
@@ -953,7 +975,7 @@ fn create_when_the_settings_were_started_should_remember_the_search_option_from_
         let context = TestAppContext::single();
         let created = context.update(|app| {
             SettingsRegistry::start(app, Some(settings_folder.clone()));
-            Workbench::create(app, host_that_cannot_start()).map(|_| ())
+            Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing()).map(|_| ())
         });
         context.run_until_parked();
         (context, created)
@@ -999,4 +1021,38 @@ fn answer_request_when_navigating_back_to_an_item_during_a_search_should_clear_t
         assert_eq!(search_state(&context, "resultsFor"), results_for, "{text}");
         assert_eq!(tree.get("selectedNode"), Some(&serde_json::json!(guide_key)), "{text}: {tree}");
     }
+}
+
+/// Covers GITBASE-011: what was done elsewhere, such as in a terminal, shows when the user comes back to Rustide.
+#[test]
+fn open_main_window_when_the_window_becomes_active_again_should_read_the_repository_again() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let reader = FakeRepositoryReader::default();
+    let (watch, events, _) = FolderWatch::with_reporter();
+    let git = GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events);
+    let workbench = context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git)).expect("the workbench is created once");
+    let mut window = open_window(&context, &workbench).expect("the main window opens");
+    window.update(|active_window, _| active_window.activate_window());
+    let load = FakeSolutionLoad::new("Sample", 1);
+    workbench.solution.update(&mut context, |service, service_context| service.open_load(load.load(), service_context));
+    load.read_solution();
+    context.run_until_parked();
+    let is_read = reader.next_read().expect("the first read starts at once").answer(RepositoryReading::NoRepository);
+    let pass = || {
+        context.run_until_parked();
+        context.executor().advance_clock(Duration::from_secs(5));
+        context.run_until_parked();
+        reader.next_read().is_some()
+    };
+    let was_read_before = pass();
+
+    // Act
+    window.deactivate_window();
+    let was_read_when_left = pass();
+    window.update(|active_window, _| active_window.activate_window());
+
+    // Assert
+    assert!(is_read);
+    assert_eq!((was_read_before, was_read_when_left, pass()), (false, false, true));
 }

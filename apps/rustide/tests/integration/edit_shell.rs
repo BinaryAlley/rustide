@@ -9,6 +9,8 @@ use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
+use crate::workbench::git_that_reads_nothing;
+
 /// Focuses the Solution Explorer's search box.
 const SEARCH: &str = "solution-explorer.search";
 
@@ -46,7 +48,7 @@ impl EditShell {
     pub(crate) fn new() -> Result<Self, Box<dyn Error>> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let workbench = context.update(|app| Workbench::create(app, options))?;
+        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing()))?;
         let folder = tempfile::tempdir()?;
         let solution = folder.path().join("Sample.slnx");
         fs::write(&solution, "<Solution />")?;

@@ -19,7 +19,7 @@ use rustide_workspace::{
 };
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{open_solution_as_a_person, row_key, tool_call, tool_result};
+use crate::workbench_over_mcp::{git_that_reads_nothing, open_solution_as_a_person, row_key, tool_call, tool_result};
 
 /// The messages of a short session: initialize, then list the tools.
 const SESSION: &str = concat!(
@@ -50,7 +50,7 @@ fn start_headless_mcp_when_input_ends_should_have_answered_and_quit() {
     });
 
     // Act
-    let started = context.update(|app| start_headless_mcp(app, arguments, BufReader::new(SESSION.as_bytes()), output_writer));
+    let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(SESSION.as_bytes()), output_writer));
     context.executor().allow_parking();
     let output = context.foreground_executor().block_test(receiver.recv()).unwrap_or_default();
     let _joined = reader.join();
@@ -131,7 +131,7 @@ fn start_headless_mcp_when_a_solution_is_named_should_have_it_open_without_a_per
     });
 
     // Act
-    let started = context.update(|app| start_headless_mcp(app, arguments, BufReader::new(input_reader), output_writer));
+    let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), output_writer));
     let status = context.read(StatusMessage::text);
     assert!(status.contains(&path), "the solution is being opened: {status}");
     context.executor().allow_parking();
@@ -181,7 +181,7 @@ fn serve_attached_mcp_when_a_person_opened_a_solution_should_let_the_agent_work_
     });
     let readme = solution_file.folder().join("readme.md").display().to_string();
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let workbench = context.update(|app| Workbench::create(app, options)).expect("the workbench is created once");
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
     let (client, answering) = context.update(start_automation);
     answering.detach();
     let folder = tempfile::tempdir().expect("a temporary folder can be created");

@@ -4679,6 +4679,7 @@ dependencies = [
  "rustide-commands",
  "rustide-csharp",
  "rustide-editor-view",
+ "rustide-git",
  "rustide-platform",
  "rustide-solution-explorer",
  "rustide-testkit",
@@ -4722,6 +4723,7 @@ dependencies = [
  "rustide-cli",
  "rustide-commands",
  "rustide-editor-view",
+ "rustide-git",
  "rustide-language",
  "rustide-platform",
  "rustide-testkit",
@@ -4786,6 +4788,24 @@ dependencies = [
  "rustide-testkit",
  "rustide-text",
  "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-git"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "parking_lot",
+ "proptest",
+ "rustide-commands",
+ "rustide-platform",
+ "rustide-testkit",
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",

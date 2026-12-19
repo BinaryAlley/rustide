@@ -1,0 +1,80 @@
+//! The [`RepositorySnapshotFixture`] type.
+
+use std::path::PathBuf;
+
+use rustide_testkit::{DeterministicRandom, Override};
+
+use crate::{ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, OngoingOperation, RepositoryPath, RepositorySnapshot};
+
+/// Creates [`RepositorySnapshot`] values for tests.
+#[derive(Debug, Default)]
+pub struct RepositorySnapshotFixture {
+    /// The random source for generated values.
+    random: DeterministicRandom,
+    /// How many random snapshots were made, which tells their commits apart.
+    count: u64,
+}
+
+impl RepositorySnapshotFixture {
+    /// Creates a snapshot with random values: a branch that follows one on the server, with changed files and nothing in progress.
+    pub fn create(&mut self) -> RepositorySnapshot {
+        self.create_with(RepositorySnapshotOverrides::default())
+    }
+
+    /// Creates a snapshot from the values pinned in `overrides`, and random values for the rest.
+    pub fn create_with(&mut self, overrides: RepositorySnapshotOverrides) -> RepositorySnapshot {
+        self.count = self.count.saturating_add(1);
+        let top_folder = overrides.top_folder.resolve(|| PathBuf::from("/repositories").join(self.random.identifier(1..=12)));
+        let branch = overrides.branch.resolve(|| Some(self.random.identifier(1..=20)));
+        RepositorySnapshot {
+            data_folders: overrides.data_folders.resolve(|| vec![top_folder.join(".git")]),
+            commit: overrides.commit.resolve(|| Some(format!("{:040x}", self.count))),
+            followed_branch: overrides
+                .followed_branch
+                .resolve(|| branch.as_ref().map(|name| FollowedBranch { name: format!("origin/{name}"), is_gone: false })),
+            commit_counts: overrides.commit_counts.resolve(|| Some(CommitCounts { outgoing: self.count, incoming: 0 })),
+            ongoing_operation: overrides.ongoing_operation.resolve(|| None),
+            files: overrides.files.resolve(|| {
+                let count = self.random.usize_in(1..=5);
+                (0..count).map(|index| modified_file(&format!("{index}-{}.txt", self.random.identifier(1..=8)))).collect()
+            }),
+            ignored_folders: overrides.ignored_folders.resolve(Vec::new),
+            branch,
+            top_folder,
+        }
+    }
+
+    /// Creates `count` snapshots with random values.
+    pub fn create_many(&mut self, count: usize) -> Vec<RepositorySnapshot> {
+        (0..count).map(|_| self.create()).collect()
+    }
+}
+
+/// Returns a file that was changed and not staged.
+fn modified_file(path: &str) -> ChangedFile {
+    ChangedFile { path: RepositoryPath::from_bytes(path.as_bytes().to_vec()), old_path: None, section: ChangeSection::Changes, kind: ChangeKind::Modified }
+}
+
+/// The values to pin when [`RepositorySnapshotFixture::create_with`] creates a [`RepositorySnapshot`]. Every field left at [`Override::Random`] gets a random
+/// valid value.
+#[derive(Debug, Default)]
+pub struct RepositorySnapshotOverrides {
+    /// The folder that holds the repository's files.
+    pub top_folder: Override<PathBuf>,
+    /// The folders with the repository's own data.
+    pub data_folders: Override<Vec<PathBuf>>,
+    /// The branch that is checked out.
+    pub branch: Override<Option<String>>,
+    /// The commit that is checked out.
+    pub commit: Override<Option<String>>,
+    /// The branch on the server that the current one follows.
+    pub followed_branch: Override<Option<FollowedBranch>>,
+    /// How far the branch and the server are apart.
+    pub commit_counts: Override<Option<CommitCounts>>,
+    /// The operation in progress.
+    pub ongoing_operation: Override<Option<OngoingOperation>>,
+    /// The changed files.
+    pub files: Override<Vec<ChangedFile>>,
+    /// The folders that hold nothing but ignored files.
+    pub ignored_folders: Override<Vec<RepositoryPath>>,
+}

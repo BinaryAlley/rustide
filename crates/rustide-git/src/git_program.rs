@@ -1,0 +1,108 @@
+//! The [`GitProgram`] type.
+
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+};
+
+use crate::{
+    RepositoryReader, RunningRead,
+    repository_read::RepositoryRead,
+    running_program::{EndOnDrop, RunningProgram},
+};
+
+/// The variables with which a program that starts Rustide, such as a hook, can point Git to another repository than the one of the solution.
+const REPOSITORY_VARIABLES: [&str; 8] =
+    ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX"];
+
+/// The variables that keep reading from disturbing anybody (GITBASE-016): no lock is taken for writing down what was found out, nothing is asked, and no server
+/// is contacted, also not for content that is missing in a partial clone. An address can name a program, so no kind of address is allowed; only newer versions
+/// of Git know the last variable.
+const READING_VARIABLES: [(&str, &str); 4] =
+    [("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_ALLOW_PROTOCOL", "none"), ("GIT_NO_LAZY_FETCH", "1")];
+
+/// The settings that count more than those of the repository: a file monitor can be any program (GITBASE-097), and without the other one Git for Windows does
+/// not read paths of more than 260 characters.
+const READING_SETTINGS: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "core.longPaths=true"];
+
+/// The Git program on the user's computer (ADR 0005). Each read looks for it again, so one that is installed while Rustide runs is found.
+///
+/// Reading runs on a thread of its own, starts no program that the repository names, except the filters Git needs to compare files, and changes nothing.
+#[derive(Debug, Clone)]
+pub struct GitProgram {
+    /// The program's path, or its name, which is then looked for where the operating system looks for programs.
+    path: PathBuf,
+    /// The variables it gets besides those of Rustide.
+    variables: Vec<(OsString, OsString)>,
+    /// Whether it was found to be new enough, which is not asked again.
+    is_new_enough: Arc<AtomicBool>,
+}
+
+impl GitProgram {
+    /// Creates the program at `path`.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into(), variables: Vec::new(), is_new_enough: Arc::default() }
+    }
+
+    /// Creates the program that a terminal would run as `git`.
+    pub fn from_environment() -> Self {
+        Self::new("git")
+    }
+
+    /// Returns the program that gets the variable `name` with `value` as well.
+    #[must_use]
+    pub fn with_variable(mut self, name: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.variables.push((name.as_ref().to_owned(), value.as_ref().to_owned()));
+        self
+    }
+
+    /// Returns the command that runs Git with `arguments` in such a way that it only reads.
+    pub(crate) fn reading_command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(&self.path);
+        for variable in REPOSITORY_VARIABLES {
+            command.env_remove(variable);
+        }
+        command.envs(self.variables.iter().map(|(name, value)| (name, value))).envs(READING_VARIABLES);
+        command.args(READING_SETTINGS).args(arguments);
+        command
+    }
+
+    /// Returns whether there is no such program. One that has only a name is looked for when it is started. Windows does not fail to start a script that is not
+    /// there, because it starts another program to run it.
+    pub(crate) fn is_missing(&self) -> bool {
+        self.path.is_absolute() && !self.path.is_file()
+    }
+
+    /// Returns whether the program was found to be new enough.
+    pub(crate) fn is_new_enough(&self) -> bool {
+        self.is_new_enough.load(Ordering::Relaxed)
+    }
+
+    /// Notes that the program is new enough.
+    pub(crate) fn set_new_enough(&self) {
+        self.is_new_enough.store(true, Ordering::Relaxed);
+    }
+}
+
+impl RepositoryReader for GitProgram {
+    fn start_read(&self, folder: &Path) -> RunningRead {
+        let (sender, result) = async_channel::bounded(1);
+        let running = Arc::new(RunningProgram::default());
+        let read = RepositoryRead::new(self.clone(), folder.to_owned(), Arc::clone(&running));
+        let spawned = thread::Builder::new().name("git read".to_owned()).spawn(move || {
+            if let Some(reading) = read.finish() {
+                let _is_wanted: bool = sender.try_send(reading).is_ok();
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::error!(%error, "the repository cannot be read because no thread could be started");
+        }
+        RunningRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
+    }
+}

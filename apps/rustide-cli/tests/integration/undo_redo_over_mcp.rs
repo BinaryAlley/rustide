@@ -10,7 +10,7 @@ use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::workbench_over_mcp::{entry_of, mcp_session, tool_call, tool_result};
+use crate::workbench_over_mcp::{entry_of, git_that_reads_nothing, mcp_session, tool_call, tool_result};
 
 /// A workbench with an agent connected to it, and a folder of files the agent may open.
 struct Agent {
@@ -33,7 +33,7 @@ impl Agent {
     fn new() -> Result<Self, String> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let workbench = context.update(|app| Workbench::create(app, options)).map_err(|error| error.to_string())?;
+        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
         let (client, answering) = context.update(start_automation);
         answering.detach();
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;

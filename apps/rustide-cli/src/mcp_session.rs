@@ -9,12 +9,13 @@ use std::{
 use gpui::App;
 use rustide::Workbench;
 use rustide_automation::{AutomationEndpoint, TcpAutomationClient, start_automation};
+use rustide_git::GitServiceOptions;
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{CliArguments, serve_mcp};
 
 /// Starts a headless Rustide in `app` and serves it over MCP on its own thread, reading `input` and writing `output`.
-/// Opens the solution `arguments` name first. When `input` ends, the protocol thread stops and `app` quits.
+/// Opens the solution `arguments` name first, whose Git repository is read as `git_options` say. When `input` ends, the protocol thread stops and `app` quits.
 ///
 /// # Errors
 ///
@@ -22,10 +23,11 @@ use crate::{CliArguments, serve_mcp};
 pub fn start_headless_mcp(
     app: &mut App,
     arguments: CliArguments,
+    git_options: GitServiceOptions,
     input: impl BufRead + Send + 'static,
     output: impl Write + Send + 'static,
 ) -> Result<(), String> {
-    let workbench = Workbench::create(app, HostLaunchOptions::from_environment()).map_err(|error| error.to_string())?;
+    let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options).map_err(|error| error.to_string())?;
     if let Some(path) = arguments.solution {
         workbench.solution.update(app, |service, context| service.open(path, context));
     }

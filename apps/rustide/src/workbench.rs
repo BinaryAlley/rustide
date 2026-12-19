@@ -5,10 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{App, AppContext as _, Bounds, Entity, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
 use rustide_automation::{listen_for_automation, start_automation};
 use rustide_csharp::register_csharp;
 use rustide_editor_view::register_text_editor;
+use rustide_git::{GitService, GitServiceOptions};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -34,17 +35,19 @@ pub struct Workbench {
     pub docking: Entity<DockingService>,
     /// The open documents.
     pub documents: Entity<DocumentWell>,
+    /// The Git repository of the open solution.
+    pub git: Entity<GitService>,
 }
 
 impl Workbench {
     /// Sets up the services in `app`, registers every built-in command, state and feature, and binds the commands'
-    /// shortcuts. The language host is started with `host_options` when a solution is opened.
+    /// shortcuts. The language host is started with `host_options`, and the solution's Git repository read as `git_options` say, when a solution is opened.
     ///
     /// # Errors
     ///
     /// Returns an error when a command or state is registered twice, which means this was called twice, or when the C#
     /// grammar and its highlight query do not load together.
-    pub fn create(app: &mut App, host_options: HostLaunchOptions) -> anyhow::Result<Self> {
+    pub fn create_with_git(app: &mut App, host_options: HostLaunchOptions, git_options: GitServiceOptions) -> anyhow::Result<Self> {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
         LanguageHost::set(app, LanguageHostClient::start(host_options.clone()));
@@ -59,21 +62,28 @@ impl Workbench {
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         register_text_editor(app)?;
         register_csharp(app)?;
+        let git = GitService::create(git_options, &solution, &documents, app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
-        Ok(Self { solution, explorer, docking, documents })
+        Ok(Self { solution, explorer, docking, documents, git })
     }
 }
 
 /// Starts the desktop Rustide in `app`: creates the workbench, opens the main window at `bounds`, listens for agents
-/// attaching (publishing where in `endpoint_file`), and opens `solution_path` when given. An agent that cannot attach
-/// does not stop the start; it is logged.
+/// attaching (publishing where in `endpoint_file`), and opens `solution_path` when given. Its Git repository is read as
+/// `git_options` say. An agent that cannot attach does not stop the start; it is logged.
 ///
 /// # Errors
 ///
-/// Returns the error of [`Workbench::create`].
-pub fn start_desktop(app: &mut App, solution_path: Option<PathBuf>, endpoint_file: &Path, bounds: WindowBounds) -> anyhow::Result<Workbench> {
-    let workbench = Workbench::create(app, HostLaunchOptions::from_environment())?;
+/// Returns the error of [`Workbench::create_with_git`].
+pub fn start_desktop(
+    app: &mut App,
+    solution_path: Option<PathBuf>,
+    endpoint_file: &Path,
+    bounds: WindowBounds,
+    git_options: GitServiceOptions,
+) -> anyhow::Result<Workbench> {
+    let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options)?;
     open_main_window(app, &workbench, bounds);
     let (client, answering) = start_automation(app);
     answering.detach();
@@ -93,16 +103,26 @@ pub fn main_window_bounds(app: &App, is_maximized: bool) -> WindowBounds {
     if is_maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }
 }
 
-/// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus.
+/// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus. Each time it becomes active, the state of the Git
+/// repository is read again (GITBASE-011).
 pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBounds) {
     let options = WindowOptions { window_bounds: Some(bounds), ..WindowOptions::default() };
     let solution = workbench.solution.clone();
     let docking = workbench.docking.clone();
     let documents = workbench.documents.clone();
+    let git = workbench.git.clone();
     let explorer_focus = workbench.explorer.read(app).focus_handle(app);
     app.open_window(options, move |window, window_app| {
         window.focus(&explorer_focus, window_app);
-        window_app.new(|context| MainWindow::new(solution, docking, documents, window, context))
+        window_app.new(|context: &mut Context<'_, MainWindow>| {
+            let activation = context.observe_window_activation(window, move |_, changed_window, window_context| {
+                if changed_window.is_window_active() {
+                    git.update(window_context, GitService::window_activated);
+                }
+            });
+            activation.detach();
+            MainWindow::new(solution, docking, documents, window, context)
+        })
     })
     .detach_and_log_err(app);
 }
