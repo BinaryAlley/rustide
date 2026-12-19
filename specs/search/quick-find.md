@@ -103,7 +103,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - **Find Next**: a menu that begins at the lower edge of the first row, with its left edge at the small arrow, and may
     reach beyond the editor. Its rows have an icon, a name and a shortcut: "Find Next" F3, "Find Previous" Shift+F3,
     "Find All" without one.
-  - **Where to search**: the list is as wide as its control and begins at its lower edge. The present choice has a
+  - **Where to search**: the list begins at the lower edge of its control; its width is in QUICKFIND-030. The present choice has a
     darker row. The control is lighter while the list is open, its arrow's part a little more than the rest.
 - **QUICKFIND-056** (stage 1) — **The lists with the keyboard** (decision, 2026-12-19). Arrow down in the search text or the
   new text opens its list of earlier texts. In an open list the arrow keys go from row to row, Enter takes the row, and
@@ -237,6 +237,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - It ends, and the place is Current document, when the user clicks into the text, inside the area too. It also ends with
     Ctrl+F while a match is selected, as that is a selection in one line; the match is the search text then. Find Next and
     Find Previous do not end it.
+  - Find Next right after opening goes to the first match inside and Find Previous to the last one, without the message
+    about beginning again, whichever end of the selection has the caret. Moving the caret with the keys does not end it.
+    Of a rectangle only its columns count, and `searchedRange` goes from its first letter to its last (decision,
+    2026-12-20).
   - Replace All stays inside, the area grows and shrinks with the new texts and stays, and one Undo takes everything back,
     with the area and the marks. When nothing is left of it, the place is Current document (decision).
   - Find All names "Selection" as the place, and Refresh searches the place where it has moved to.
@@ -307,8 +311,12 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     caret directly before the first letter it is the member; with the caret in the indent in front of it, in a comment
     above it or directly behind its closing brace it is the next outer block, so for a member its type and for a type its
     namespace.
+  - Behind the last character of a member without braces it is the next outer block too. A namespace that is declared for
+    the whole file goes to the end of the last declaration in it. With Current block as the place, Ctrl+F on a match or
+    another selection in one line keeps it and takes the selected text as the search text (decision, 2026-12-20).
   - **In a file without such a structure**, as a text file, it is the paragraph, the lines up to the next empty line, with
-    the label "Current block (Current Paragraph)". On an empty line there is none (observed, 2026-12-20).
+    the label "Current block (Current Paragraph)". On an empty line there is none (observed, 2026-12-20). It ends with
+    its last letter, without the line break, and a line with nothing but spaces counts as empty (decision, 2026-12-20).
   - **Label** (observed, 2026-12-20): "Current block (...)" with the type of the result, the names of the types around it
     without the namespace, the name, and the parameters with types and names:
     "void Cart.Add(string name, int amount)", "Cart.Cart(int item)", "Cart.~Cart()", "int Cart.Total",
