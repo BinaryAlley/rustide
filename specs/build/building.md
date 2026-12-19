@@ -263,7 +263,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
 
   The button never blinks, which the guide keeps for what needs an answer at once (documented). Once a share was shown,
   the band does not come back in the same build. A build that did not start (BUILD-021) shows nothing. Rebuild, Clean
-  and builds started by an agent do the same.
+  and builds started by an agent do the same. The share may follow the bar's by one frame. A Rustide without any window
+  has no button, and a failure leaves nothing in its state (decision, 2026-12-19).
 
 ### Project dependencies and build order
 
