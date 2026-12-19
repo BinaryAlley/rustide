@@ -103,6 +103,9 @@ questions.
   below the toolbars and between the strips of hidden windows, each centered along its edge, with a
   narrow-window-and-arrow glyph pointing to that edge (dock along the main window's edge). *Corrected (2026-12-19):* it
   said the edges of the main window (observed).
+- **DOCK-058** — **Little room** (decision, 2026-12-19). The cross stays where it is while the pointer is on its plate, also
+  where the plate reaches beyond its pane, so that each of its targets can be reached. Where the plate covers an edge
+  target, the cross is on top and gets the drop.
 - **DOCK-016** — While the pointer is over a target, a drop preview shows the area the window would take: a rectangle
   filled with the accent color, semi-transparent, with a gray border, drawn over the IDE. In the capture, hovering the
   right edge target showed the preview over the right part of the main window, full height.
