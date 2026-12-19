@@ -102,6 +102,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     "Find All" without one.
   - **Where to search**: the list is as wide as its control and begins at its lower edge. The present choice has a
     darker row. The control is lighter while the list is open, its arrow's part a little more than the rest.
+- **QUICKFIND-056** (stage 1) — **The lists with the keyboard** (decision, 2026-12-19). Arrow down in the search text or the
+  new text opens its list of earlier texts. In an open list the arrow keys go from row to row, Enter takes the row, and
+  Esc closes the list. The state has `openList`: `earlier-texts`, `earlier-new-texts`, `find-next`, `places` or null.
 - **QUICKFIND-053** (stage 1) — **The cross in the search text** shows while there is a text. It empties the box, takes the
   marks away and leaves the focus in the box (the cross observed, the rest decision).
 - **QUICKFIND-054** (stage 1) — **The grip** in the lower left corner makes the box wider or narrower while it is dragged
@@ -135,6 +138,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   (decision; the product shows no number, observed). When nothing is found, "No matches" stands in its place and the text
   box looks as always (observed for the box), so that the look of a wrong field means a wrong expression only; after a
   command the status bar says it too (decision). The selection in the editor stays as it was (observed).
+  The number stands inside the search text, in front of the cross. The reason why an expression is wrong is the tooltip
+  of the search text (decision).
 - **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (observed).
   They follow every edit. A collapsed region with a match is opened only when the user goes to that match with Find Next
   or Find Previous, and stays open then; while the user types, the view goes to its first line (decision).
