@@ -28,7 +28,9 @@ project, 2026-12-19).
   name of its file, extension included, because several can be in one folder (decision).
 - **SOLSTATE-002** (stage 1) — It is **hidden**: by its name, and on Windows by the attribute as well (operator). Rustide
   does not show it in the Solution Explorer, not with Show All Files either, does not search it and takes no change in it
-  for an outside change (decision).
+  for an outside change (decision). That holds for every folder with this name. A search of the "current directory"
+  finds nothing while the active document is in one. Such files never count as something a project reads, also if a
+  project takes in every file below its folder; otherwise each build would be a reason for the next one (decision).
 - **SOLSTATE-003** (stage 1) — **It stays out of Git by itself.** It holds a file `.gitignore` that leaves out everything
   in the folder, itself included. Rustide never changes the user's own `.gitignore` for this (decision).
 - **SOLSTATE-004** (stage 1) — It is created when there is something to remember, not by opening a solution and looking
@@ -40,14 +42,18 @@ project, 2026-12-19).
   silently, and is written anew. The same holds for one that is damaged, cut off or from a version of Rustide that this
   one does not understand (decision).
 - **SOLSTATE-006** (stage 1) — **Agents cannot reach it**, whatever their permissions: it is closed like Rustide's settings
-  folder (MCPOPTIONS-054), and so is the secret (decision).
+  folder (MCPOPTIONS-054), and so is the secret (decision). That holds for every folder with the name `.rt`, whatever
+  solution it belongs to, as for `.git`. The text of a file in it stays closed to them also while the user has it open
+  as a document, and the refusal says that they can neither read nor change it (decision, 2026-12-19).
 - **SOLSTATE-007** (stage 1) — **Where Rustide may not write**, for example on a read-only drive, nothing is remembered.
   There is no message; the log says it once (decision).
 - **SOLSTATE-009** (stage 1) — **Links are not followed.** A solution from somebody else could bring `.rt` as a link to
   another folder of the user, and Rustide would write and delete there. If the folder, or anything in it that Rustide
   wants to use, is a link, nothing is remembered, as in SOLSTATE-007 (decision).
 - **SOLSTATE-008** (stage 1) — Files in it are replaced as a whole, in the background (AGENTS.md rule 24). When two
-  Rustides have the same solution open, the one that writes last counts (decision).
+  Rustides have the same solution open, the one that writes last counts (decision). A lock file with something in it,
+  for example from an archive, neither blocks anything nor is changed. A solution's folder that is gone is not created
+  again (decision).
 
 ### Open documents
 
