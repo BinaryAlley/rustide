@@ -1,6 +1,10 @@
 //! Integration tests for a replacement that is still being worked out: nobody waits for it, it replaces everything or nothing, and never by an older text
 //! (QUICKFIND-024; AGENTS.md rules 24 and 25). What runs in the background goes on only when a test lets it, so none of them looks at a clock.
 
+use std::fs;
+
+use rustide_commands::CommandOutcome;
+use rustide_user_interface::{ClosedFolder, ClosedFolders};
 use serde_json::json;
 
 use crate::{
@@ -170,4 +174,126 @@ fn replace_all_when_started_twice_should_do_both_in_their_order() {
     // Assert
     assert_eq!(shell.text(), "box one\n");
     assert_eq!(undo_steps(&shell).len(), 2);
+}
+
+/// Covers QUICKFIND-024 and FINDFILES-057: a text that would be larger than 64 MB afterwards is refused with a message, for the user and for an agent, and
+/// nothing changes. The same box still replaces what fits.
+#[test]
+fn replace_all_when_the_text_would_be_too_large_should_say_so_and_change_nothing() {
+    for is_agent in [false, true] {
+        // Arrange
+        let (text, new_text) = ("cart ".repeat(6_500), "x".repeat(10_000));
+        let shell = ready_to_replace(&text, ("cart", &new_text)).expect("the box opens");
+        shell.clear_status();
+
+        // Act
+        if is_agent {
+            shell.run_as_an_agent(REPLACE_ALL, &[("text", "cart"), ("newText", &new_text)]);
+        } else {
+            shell.run(REPLACE_ALL, &[]);
+        }
+
+        // Assert
+        assert!(shell.text() == text, "the text was changed, by an agent: {is_agent}");
+        assert!(!is_unsaved(&shell) && undo_steps(&shell).is_empty(), "by an agent: {is_agent}");
+        let step = shell.active_box()["lastStep"].clone();
+        let message = if is_agent { step["message"].as_str().unwrap_or_default().to_owned() } else { shell.status() };
+        assert!(message.contains("64 MB"), "by an agent: {is_agent}: {message:?}");
+        assert_eq!(step["replacements"], 0, "by an agent: {is_agent}");
+        shell.choose("newText", "bag");
+        shell.run(REPLACE_ALL, &[]);
+        assert!(shell.text() == "bag ".repeat(6_500), "by an agent: {is_agent}");
+    }
+}
+
+/// Covers QUICKFIND-025, AGENTS.md rule 63 and MCPOPTIONS-054: from the moment when the document is closed to agents, a replacement that an agent has started
+/// changes nothing in it any more. The user still replaces there.
+#[test]
+fn replace_when_the_document_is_closed_to_the_agent_meanwhile_should_change_nothing_more() {
+    for command in [REPLACE_NEXT, REPLACE_ALL] {
+        at_every_moment(|steps| {
+            // Arrange
+            let shell = ready_to_replace("cart one, cart two\n", ("cart", "box")).expect("the box opens");
+            shell.select(0..4);
+            let started = shell.start_as_an_agent(command, &[("text", "cart"), ("newText", "bag")]);
+            let is_running = go_on(&shell, steps);
+            let before = shell.text();
+
+            // Act
+            let closed = ClosedFolder::new(shell.folder().to_path_buf(), "This did not run. The folder is closed.");
+            shell.context.update(|app| ClosedFolders::close(app, closed));
+            shell.settle();
+
+            // Assert
+            assert!(matches!(started, CommandOutcome::Started { .. }), "{command}: {started:?}");
+            assert!(steps > 0 || before.starts_with("cart one"), "{command}: the replacement did not run in the background");
+            assert_eq!(shell.text(), before, "{command}, {steps} steps");
+            shell.run(REPLACE_ALL, &[]);
+            assert_eq!(shell.text(), before.replace("cart", "box"), "{command}, {steps} steps: the user cannot replace any more");
+            is_running
+        });
+    }
+}
+
+/// Covers QUICKFIND-024: Replace Next replaces the match also when the box closes or looks for something else meanwhile, but then it goes to no next match.
+#[test]
+fn replace_next_when_the_box_closes_or_changes_meanwhile_should_replace_and_select_no_other_match() {
+    let changes: [Change; 2] = [
+        ("the box closes", |shell| drop(shell.start(CLOSE, &[]))),
+        ("another search text", |shell| drop(shell.start("quick-find.set-choice", &[("choice", "text"), ("value", "two")]))),
+    ];
+    for (case, change) in changes {
+        at_every_moment(|steps| {
+            // Arrange
+            let shell = ready_to_replace("cart one, cart two\n", ("cart", "bag")).expect("the box opens");
+            shell.select(0..4);
+            shell.start(REPLACE_NEXT, &[]);
+            let is_running = go_on(&shell, steps);
+            let was_at_the_next = shell.selection() == (9..13);
+
+            // Act
+            change(&shell);
+            shell.settle();
+
+            // Assert
+            assert_eq!(shell.text(), "bag one, cart two\n", "{case}, {steps} steps");
+            assert!(steps > 0 || !was_at_the_next, "{case}: the replacement did not run in the background");
+            assert_eq!(shell.selection(), if was_at_the_next { 9..13 } else { 3..3 }, "{case}, {steps} steps");
+            assert_eq!(undo_steps(&shell).len(), 1, "{case}, {steps} steps");
+            is_running
+        });
+    }
+}
+
+/// Covers QUICKFIND-024: whenever the document closes before something was replaced, nothing is, neither in its file nor in another document, where the same
+/// commands still work.
+#[test]
+fn replace_when_the_document_closes_at_any_moment_should_replace_nowhere() {
+    for command in [REPLACE_NEXT, REPLACE_ALL] {
+        at_every_moment(|steps| {
+            // Arrange
+            let shell = QuickFindShell::new().expect("the shell can be set up");
+            shell.open("Other.txt", "cart\n").expect("the file opens");
+            let path = shell.open("Shop.txt", "cart one\n").expect("the file opens");
+            open_to_replace(&shell, ("cart", "bag"));
+            shell.select(0..4);
+            shell.start(command, &[]);
+            let is_running = go_on(&shell, steps);
+            if is_unsaved(&shell) {
+                return is_running;
+            }
+
+            // Act
+            shell.start("window.close-document", &[]);
+            shell.settle();
+
+            // Assert
+            assert_eq!((shell.text().as_str(), is_unsaved(&shell)), ("cart\n", false), "{command}, {steps} steps");
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("cart one\n"), "{command}, {steps} steps");
+            open_to_replace(&shell, ("cart", "bag"));
+            shell.run(REPLACE_ALL, &[]);
+            assert_eq!(shell.text(), "bag\n", "{command}, {steps} steps");
+            is_running
+        });
+    }
 }

@@ -172,10 +172,18 @@ impl QuickFindShell {
         result
     }
 
-    /// Runs the command `id` with the arguments `pairs` as an agent does, and lets everything it started come to its end.
-    pub(crate) fn run_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    /// Runs the command `id` with the arguments `pairs` as an agent does. What it starts in the background has not run yet.
+    pub(crate) fn start_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = arguments_of(pairs);
-        self.as_an_agent(|agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+        let run = |agent_app: &mut App| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app);
+        self.context.update(|app| CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(AGENT)), run))
+    }
+
+    /// Runs the command `id` as [`Self::start_as_an_agent`] does, and lets everything it started come to its end.
+    pub(crate) fn run_as_an_agent(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.start_as_an_agent(id, pairs);
+        self.settle();
+        outcome
     }
 
     /// Gives the active document the focus, as a click on its tab does. Until then it is in the box, where Undo and Delete belong to the text there.
