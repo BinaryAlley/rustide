@@ -163,7 +163,7 @@ impl MainWindow {
                         this.focus_where_work_goes_on(window, context);
                     }
                 }
-                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) => {}
+                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) | DockingEvent::Closed(_) => {}
             }),
         ]
     }

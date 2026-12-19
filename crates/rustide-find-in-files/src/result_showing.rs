@@ -9,11 +9,11 @@ use gpui::{AppContext as _, Context, Task};
 use rustide_user_interface::{SettingsRegistry, drop_in_background};
 
 use crate::{
-    FindInFiles,
     file_filter::FileFilter,
     grouping::{GROUP_BY_SETTING, Grouping},
     result_filters::ResultFilters,
     result_rows::ResultRows,
+    result_set::ResultSet,
 };
 
 /// The work that finds out which results are shown, while it goes on in the background. It ends when this is dropped.
@@ -31,7 +31,7 @@ impl Drop for ShowingResults {
     }
 }
 
-impl FindInFiles {
+impl ResultSet {
     /// Shows only the results in the files that `filter` names.
     pub(crate) fn filter_files(&mut self, filter: FileFilter, context: &mut Context<'_, Self>) {
         let files = filter.files(self.places.documents().read(context), context);

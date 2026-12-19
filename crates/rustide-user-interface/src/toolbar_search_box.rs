@@ -8,7 +8,7 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, TextField, icon, to_color, to_pixels};
+use crate::{ActiveTheme, CommandDispatcher, TextField, ToolWindowId, icon, to_color, to_pixels};
 
 /// The search box at the right end of a toolbar: a text, and a magnifier. In a narrow window it is the first control to shrink, and the only one
 /// (ERRORLIST-002).
@@ -25,12 +25,14 @@ pub struct ToolbarSearchBox {
     width: LogicalPixels,
     /// The text.
     field: Option<Entity<TextField>>,
+    /// The tool window whose toolbar it is in, if its command acts on that one of several.
+    pub(crate) tool_window: Option<ToolWindowId>,
 }
 
 impl ToolbarSearchBox {
     /// Creates a box up to `width` wide that says `placeholder` and runs `command`.
     pub fn new(command: CommandId, placeholder: impl Into<SharedString>, width: LogicalPixels) -> Self {
-        Self { command, placeholder: placeholder.into(), width, field: None }
+        Self { command, placeholder: placeholder.into(), width, field: None, tool_window: None }
     }
 
     /// Returns the box as one that the user types into: with the text of `field`, which belongs to the window and tells it what is typed.
@@ -47,7 +49,7 @@ impl ToolbarSearchBox {
             "command": self.command.as_str(),
             "text": self.placeholder.as_ref(),
             "isImplemented": CommandDispatcher::is_implemented(app, self.command),
-            "isEnabled": CommandDispatcher::is_enabled(app, self.command),
+            "isEnabled": CommandDispatcher::is_enabled_in(app, self.command, self.tool_window),
         })
     }
 }
@@ -57,7 +59,7 @@ impl RenderOnce for ToolbarSearchBox {
         let theme = ActiveTheme::of(app);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let command = self.command;
-        let (is_enabled, is_implemented) = (CommandDispatcher::is_enabled(app, command), CommandDispatcher::is_implemented(app, command));
+        let (is_enabled, is_implemented) = (CommandDispatcher::is_enabled_in(app, command, self.tool_window), CommandDispatcher::is_implemented(app, command));
         let text_color = if is_implemented { colors.text_secondary } else { colors.not_implemented_text };
         let hover_fill = to_color(colors.search_box_hover_fill);
         let wash = to_color(colors.not_implemented_icon_wash);

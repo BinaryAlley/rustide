@@ -1,6 +1,9 @@
 //! Integration tests for the public API of `rustide-find-in-files`.
 
 mod agents;
+mod append_window_box;
+mod appended_results;
+mod buttons_of_each_window;
 mod changing_open_documents;
 mod file_types;
 mod file_types_box;
@@ -9,6 +12,7 @@ mod find_next;
 mod find_shell;
 mod find_window;
 mod hostile_input;
+mod kept_results;
 mod look_in;
 mod messages;
 mod miscellaneous_files;
@@ -23,6 +27,7 @@ mod result_grouping;
 mod results_focus;
 mod results_search_box;
 mod results_window;
+mod results_windows;
 mod running_replacement;
 mod running_search;
 mod search_choices;

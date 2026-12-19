@@ -57,13 +57,12 @@ impl FindWindow {
     /// Does what Enter means in `control`, when it `is_enter`, or Space. Enter presses the default button unless the control is a button or a page.
     fn press_control(&self, control: Option<FindControl>, is_enter: bool, context: &mut Context<'_, Self>) {
         let window = context.entity();
-        let switched = |choice: FindChoice| (!choice.is_on(&self.choices(context), &self.new_text(context))).to_string();
         match control {
             Some(FindControl::Page(page)) => context.defer(move |app| set_choice(FindChoice::Page, page.name(), app)),
             Some(FindControl::Button(command)) => context.defer(move |app| Self::press(&window, command, app)),
             Some(FindControl::Choice(choice)) if !is_enter => {
                 if choice.is_check_box() && self.is_usable(FindControl::Choice(choice), context) {
-                    let value = switched(choice);
+                    let value = (!self.is_on(choice, context)).to_string();
                     context.defer(move |app| set_choice(choice, &value, app));
                 }
             }
@@ -82,7 +81,8 @@ impl FindControl {
     fn choice_with_list(self) -> Option<FindChoice> {
         match self {
             Self::Choice(choice) => {
-                Some(choice).filter(|known| matches!(known, FindChoice::Text | FindChoice::NewText | FindChoice::LookIn | FindChoice::FileTypes))
+                let has_list = matches!(choice, FindChoice::Text | FindChoice::NewText | FindChoice::LookIn | FindChoice::FileTypes | FindChoice::AppendWindow);
+                has_list.then_some(choice)
             }
             Self::Page(FindPage::Find | FindPage::Replace) | Self::Button(_) => None,
         }

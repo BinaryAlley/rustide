@@ -19,7 +19,7 @@ use crate::{
 pub(crate) const COPY: &str = "find-in-files.copy";
 
 /// The controls of later stages, which are there and do nothing yet.
-const LATER: [&str; 2] = ["find-in-files.keep-results", "find-in-files.list-view"];
+const LATER: [&str; 1] = ["find-in-files.list-view"];
 
 /// Returns a solution in which `Total` is in two lines of `App/Cart.cs`, twice in the second one, and in one line of `Library/Price.cs`.
 pub(crate) fn three_lines() -> SolutionOnDisk {
@@ -123,7 +123,7 @@ fn toolbar_when_read_should_list_every_control_of_the_spec() {
         separator.clone(),
         json!(["button", STOP, null, true]),
         json!(["button", REFRESH, null, true]),
-        json!(["button", "find-in-files.keep-results", "Keep Results", false]),
+        json!(["button", "find-in-files.keep-results", "Keep Results", true]),
         json!(["button", "find-in-files.list-view", "List View", false]),
         separator,
         json!(["button", MODIFY, "Modify Find", true]),

@@ -217,8 +217,9 @@ fn serve_mcp_when_an_agent_lists_the_tools_should_offer_only_the_options_of_the_
 
     // Assert
     let tools = responses[0]["result"]["tools"].as_array().expect("there are tools");
-    let options = ["fileTypes", "includeMiscellaneousFiles", "lookIn", "matchCase", "matchWholeWord", "text", "useRegularExpressions"];
-    for (command, expected) in [("find-all", &options[..]), ("find-next", &options), ("find-previous", &options), ("skip-file", &options), ("refresh", &[])] {
+    let steps = ["fileTypes", "includeMiscellaneousFiles", "lookIn", "matchCase", "matchWholeWord", "text", "useRegularExpressions"];
+    let find_all = [&["appendResults", "appendWindow"][..], &steps].concat();
+    for (command, expected) in [("find-all", &find_all[..]), ("find-next", &steps), ("find-previous", &steps), ("skip-file", &steps), ("refresh", &[])] {
         let name = format!("command_find-in-files_{command}");
         let tool = tools.iter().find(|tool| tool["name"] == name.as_str()).unwrap_or(&Value::Null);
         let mut offered: Vec<&String> = tool["inputSchema"]["properties"].as_object().map_or_else(Vec::new, |all| all.keys().collect());
@@ -520,4 +521,35 @@ fn filter_results_when_an_agent_runs_it_should_show_only_what_fits() {
     assert_eq!(shared.found_files(), ["Cart.cs", "Item.cs", "Price.cs"], "the results are all still there");
     assert_eq!((is_nonsense_refused, has_clearing_failed), (true, false));
     assert_eq!(look(), [json!("all-files"), json!("none"), json!("")]);
+}
+
+/// Covers FINDFILES-073, FINDFILES-078 and AGENTS.md rule 62: an agent keeps results, searches beside them, goes back to them and adds to them.
+#[test]
+fn keep_results_when_an_agent_runs_it_should_leave_them_for_later() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "int Total;\nint Count;\nclass Cart\n");
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let find = |text: &str, append: &str| json!({ "text": text, "lookIn": "entire-solution", "appendResults": append });
+    let lines = || -> Vec<Value> { shared.results()["results"].as_array().into_iter().flatten().map(|item| item["line"].clone()).collect() };
+
+    // Act
+    let calls = [
+        (FIND_ALL, find("Total", "false")),
+        ("command_find-in-files_keep-results", json!({})),
+        (FIND_ALL, find("class", "false")),
+        ("command_find-in-files_show-results", json!({ "window": "1" })),
+    ];
+    let have_failed = calls.map(|(name, arguments)| shared.agent_call(name, arguments).1);
+    let (listed, _) = shared.agent_call("state_find-in-files_results-windows", json!({}));
+    let of_the_first = lines();
+    let (_, has_appending_failed) = shared.agent_call(FIND_ALL, find("int", "true"));
+
+    // Assert
+    assert_eq!((have_failed, has_appending_failed), ([false; 4], false));
+    let windows: Vec<Value> =
+        listed["windows"].as_array().into_iter().flatten().map(|window| json!([window["window"], window["isKept"], window["isUsedLast"]])).collect();
+    assert_eq!(windows, [json!([1, true, true]), json!([2, false, false])], "{listed}");
+    assert_eq!((of_the_first, lines()), (vec![json!(1)], vec![json!(1), json!(2)]));
 }

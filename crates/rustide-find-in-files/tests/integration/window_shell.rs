@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use gpui::{AppContext as _, Bounds, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, VisualTestContext, px, size};
+use rustide_commands::CommandOutcome;
 use rustide_find_in_files::{FIND_WINDOW, register_find_windows};
 use rustide_user_interface::{DockingService, MainWindow, ToolWindowId, install_key_bindings, register_docking_commands};
 use rustide_workspace::fixtures::SolutionOnDisk;
@@ -37,6 +38,17 @@ pub(crate) const CLEAR_ALL_FILTERS: &str = "find-in-files.clear-all-filters";
 
 /// Groups the results as the argument `grouping` says: `path`, `path-then-file` or `none`. The setting that keeps it has the same name (FINDFILES-078).
 pub(crate) const GROUP_BY: &str = "find-in-files.group-by";
+
+/// Keeps the results of the window that was used last, or gives them free again (FINDFILES-073).
+pub(crate) const KEEP_RESULTS: &str = "find-in-files.keep-results";
+
+/// Shows the window with results that the argument `window` names by its number, from 1 to 6 (FINDFILES-078). All other commands act on it then.
+pub(crate) const SHOW_RESULTS: &str = "find-in-files.show-results";
+
+/// The state of the windows with results that are open (FINDFILES-078): its `windows` in the order of their numbers, each with its number as `window`, the name
+/// of the tool window as `toolWindow`, its `title`, whether it `isKept` and whether it `isUsedLast`. The states [`RESULTS_WINDOW`] and
+/// `find-in-files.results` are those of the window that was used last.
+const RESULTS_WINDOWS: &str = "find-in-files.results-windows";
 
 /// The state of the window "Find and Replace": the chosen `page`, `find` or `replace`; the `text` in the box and the `selectedText` in it; `lookIn`;
 /// `fileTypes`; the `openList`, `text`, `lookIn`, `fileTypes` or null; the `message` under the box or null; and its `controls` from top to bottom, each with
@@ -180,6 +192,34 @@ impl WindowShell {
     /// Returns the field `field` of the state of the results' window.
     pub(crate) fn results_window(&self, field: &str) -> Value {
         self.shell.state(RESULTS_WINDOW).get(field).cloned().unwrap_or_default()
+    }
+
+    /// Returns the windows with results that are open.
+    pub(crate) fn results_windows(&self) -> Vec<Value> {
+        value_at(&self.shell.state(RESULTS_WINDOWS), "/windows").as_array().cloned().unwrap_or_default()
+    }
+
+    /// Returns the title of each window with results and whether it is kept.
+    pub(crate) fn titles(&self) -> Vec<(String, bool)> {
+        let windows = self.results_windows();
+        windows.iter().map(|window| (value_at(window, "/title").as_str().unwrap_or_default().to_owned(), value_at(window, "/isKept") == true)).collect()
+    }
+
+    /// Returns the tool window of the window with results that has the number `window`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is none, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a window that is not open must fail the test that looks for it")]
+    pub(crate) fn results_tool_window(&self, window: u64) -> ToolWindowId {
+        let windows = self.results_windows();
+        let found = windows.iter().find(|listed| value_at(listed, "/window") == window).and_then(|listed| value_at(listed, "/toolWindow").as_str());
+        ToolWindowId::new(selector(found.expect("the window is not open").to_owned()))
+    }
+
+    /// Shows the window with results that has the number `window`.
+    pub(crate) fn show_results(&self, window: u64) -> CommandOutcome {
+        self.shell.run(SHOW_RESULTS, &[("window", &window.to_string())])
     }
 
     /// Returns the rows of the results' window that are on the screen.

@@ -13,7 +13,7 @@ use rustide_commands::{
 };
 
 use crate::{
-    AgentPermissions, ExitProgress, QuestionService, StatusMessage,
+    AgentPermissions, ExitProgress, QuestionService, StatusMessage, ToolWindowId,
     exiting::{EXITING_MESSAGE, exit_progress},
 };
 
@@ -34,6 +34,10 @@ type AnyCommandHandler = Rc<dyn Fn(&CommandArguments, &mut App) -> Result<Comman
 
 /// Says whether a command can run right now, such as Navigate Backward only while there is a place to go back to.
 pub type CommandEnablement = Rc<dyn Fn(&App) -> bool>;
+
+/// Says whether a command that acts on one of several tool windows can run right now: on the given one, such as the one whose toolbar has a button for it, or
+/// on the one that it would act on now when none is given.
+pub type ToolWindowCommandEnablement = Rc<dyn Fn(Option<ToolWindowId>, &App) -> bool>;
 
 /// Says whether menus list a command's rows right now, such as Hide Selection only while something is selected.
 pub type CommandVisibility = Rc<dyn Fn(&App) -> bool>;
@@ -100,7 +104,7 @@ pub struct CommandDispatcher {
     /// The handler of each command that has one.
     handlers: HashMap<CommandId, AnyCommandHandler>,
     /// The enablement of each command that can only run in some states.
-    enablements: HashMap<CommandId, CommandEnablement>,
+    enablements: HashMap<CommandId, ToolWindowCommandEnablement>,
     /// The visibility of each command whose menu rows come and go.
     visibilities: HashMap<CommandId, CommandVisibility>,
     /// The check of each command that can be enabled and have nothing to do.
@@ -267,13 +271,26 @@ impl CommandDispatcher {
     /// Makes the command `id` run only while `enablement` says it can; it replaces an earlier enablement of the same
     /// command.
     pub fn set_enablement(app: &mut App, id: CommandId, enablement: CommandEnablement) {
+        Self::set_tool_window_enablement(app, id, Rc::new(move |_, enabled_app| enablement(enabled_app)));
+    }
+
+    /// Makes the command `id`, which acts on one of several tool windows, run only while `enablement` says it can; it replaces an earlier enablement of the
+    /// same command. The controls of such a tool window ask for that window ([`Self::is_enabled_in`]), so a press on one of them has to make the command act
+    /// on it before the command runs.
+    pub fn set_tool_window_enablement(app: &mut App, id: CommandId, enablement: ToolWindowCommandEnablement) {
         app.default_global::<Self>().enablements.insert(id, enablement);
     }
 
     /// Returns whether the command `id` can run right now: it has no enablement, or its enablement says it can.
     pub fn is_enabled(app: &App, id: CommandId) -> bool {
+        Self::is_enabled_in(app, id, None)
+    }
+
+    /// Returns whether the command `id` can run right now on `tool_window`, or where it would act now when that is `None`. Only a command with an enablement
+    /// for tool windows ([`Self::set_tool_window_enablement`]) makes a difference between them.
+    pub fn is_enabled_in(app: &App, id: CommandId, tool_window: Option<ToolWindowId>) -> bool {
         let enablement = app.try_global::<Self>().and_then(|dispatcher| dispatcher.enablements.get(&id).map(Rc::clone));
-        enablement.is_none_or(|enablement| enablement(app))
+        enablement.is_none_or(|enablement| enablement(tool_window, app))
     }
 
     /// Makes menus list the command `id` only while `visibility` says so; it replaces an earlier visibility of the same command. The command may be registered

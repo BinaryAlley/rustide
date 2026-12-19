@@ -242,6 +242,7 @@ const HARMLESS: &[&str] = &[
     "find-in-files.refresh",
     "find-in-files.replace-next",
     "find-in-files.search-results",
+    "find-in-files.show-results",
     "find-in-files.skip-file",
     "find-in-files.stop",
     "git.close-message",

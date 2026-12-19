@@ -6,7 +6,7 @@ use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
 use crate::{
-    find_shell::{NEXT_RESULT, many_files, refusal, value_at},
+    find_shell::{NEXT_RESULT, REFRESH, many_files, refusal, value_at},
     results_window::{COPY, place, toolbar_control},
     window_shell::{CLEAR_ALL_FILTERS, FILTER_RESULTS, GROUP_BY, ROWS, SEARCH_RESULTS, WindowShell, bounds_of, button, choice_row, click, click_to_add, press},
 };
@@ -248,6 +248,24 @@ fn find_all_when_the_results_were_filtered_should_begin_without_filters() {
     let fields = ["filter", "searchText", "grouping"].map(|field| windows.results_window(field));
     assert_eq!(fields, [json!("all-files"), json!(""), json!("none")]);
     assert!(!windows.shell.is_enabled(CLEAR_ALL_FILTERS));
+}
+
+/// Covers FINDFILES-072: Refresh is the same search again, so the filters stay.
+#[test]
+fn refresh_when_the_results_are_filtered_should_keep_the_filters() {
+    // Arrange
+    let (windows, files) = searched_files().expect("the shell can be set up");
+    windows.shell.open(&files.path("Shop/App/Cart.cs"));
+    filter(&windows, "current-document");
+    windows.shell.run(SEARCH_RESULTS, &[("text", "int ")]);
+
+    // Act
+    let outcome = windows.shell.run(REFRESH, &[]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    assert_eq!((windows.results_window("filter"), windows.results_window("searchText")), (json!("current-document"), json!("int ")));
+    assert_eq!((windows.shown(), windows.shell.results()["resultCount"].clone()), (vec!["Cart.cs:1".to_owned()], json!(4)));
 }
 
 /// Covers FINDFILES-078: a filter that does not exist, or none at all, is refused with the reason.

@@ -30,13 +30,15 @@ pub(crate) enum FindChoice {
     IncludeMiscellaneousFiles,
     /// The patterns that say which files are searched (FINDFILES-013).
     FileTypes,
-    /// Whether the results are added to those before (FINDFILES-037).
+    /// Whether the results are added to those of a window that is there (FINDFILES-037).
     AppendResults,
+    /// The window that they are added to (FINDFILES-073).
+    AppendWindow,
 }
 
 impl FindChoice {
     /// Every choice, in the order in which the window shows them.
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Page,
         Self::Text,
         Self::NewText,
@@ -49,6 +51,7 @@ impl FindChoice {
         Self::IncludeMiscellaneousFiles,
         Self::FileTypes,
         Self::AppendResults,
+        Self::AppendWindow,
     ];
 
     /// Returns the choice that commands call `name`, or `None` when there is none.
@@ -69,6 +72,7 @@ impl FindChoice {
             Self::IncludeMiscellaneousFiles => "includeMiscellaneousFiles",
             Self::FileTypes => "fileTypes",
             Self::AppendResults => "appendResults",
+            Self::AppendWindow => "appendWindow",
         }
     }
 
@@ -85,6 +89,8 @@ impl FindChoice {
             Self::IncludeMiscellaneousFiles => "Include miscellaneous files",
             Self::FileTypes => "File types",
             Self::AppendResults => "Append Results",
+            // It belongs to the check box above it.
+            Self::AppendWindow => "",
         }
     }
 
@@ -92,7 +98,7 @@ impl FindChoice {
     pub(crate) const fn is_check_box(self) -> bool {
         match self {
             Self::Option(_) | Self::PreserveCase | Self::IncludeExternalItems | Self::IncludeMiscellaneousFiles | Self::AppendResults => true,
-            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::FileTypes => false,
+            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::FileTypes | Self::AppendWindow => false,
         }
     }
 
@@ -102,13 +108,21 @@ impl FindChoice {
     }
 
     /// Returns whether the check box of the choice is on while `choices` say what is looked for and `new_text` is what takes its place. One that does nothing
-    /// yet shows its default (FINDFILES-003).
+    /// yet shows its default (FINDFILES-003). Whether results are appended is nothing that a search looks for, so [`crate::find_window::FindWindow::is_on`]
+    /// knows it.
     pub(crate) const fn is_on(self, choices: &SearchChoices, new_text: &NewText) -> bool {
         match self {
             Self::Option(option) => choices.query.is_on(option),
             Self::PreserveCase => new_text.should_preserve_case,
             Self::IncludeMiscellaneousFiles => choices.should_include_miscellaneous_files,
-            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::IncludeExternalItems | Self::FileTypes | Self::AppendResults => false,
+            Self::Page
+            | Self::Text
+            | Self::NewText
+            | Self::LookIn
+            | Self::IncludeExternalItems
+            | Self::FileTypes
+            | Self::AppendResults
+            | Self::AppendWindow => false,
         }
     }
 
@@ -122,8 +136,10 @@ impl FindChoice {
             | Self::PreserveCase
             | Self::LookIn
             | Self::IncludeMiscellaneousFiles
-            | Self::FileTypes => true,
-            Self::IncludeExternalItems | Self::AppendResults => false,
+            | Self::FileTypes
+            | Self::AppendResults
+            | Self::AppendWindow => true,
+            Self::IncludeExternalItems => false,
         }
     }
 

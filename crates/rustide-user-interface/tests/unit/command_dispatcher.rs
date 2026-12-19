@@ -21,7 +21,7 @@ use tracing::{
 };
 
 use crate::{
-    CommandDispatcher, CommandHandler, StatusMessage,
+    CommandDispatcher, CommandHandler, StatusMessage, ToolWindowId,
     command_dispatcher::{not_available_message, not_enabled_message},
 };
 
@@ -358,6 +358,28 @@ fn is_enabled_when_the_command_has_no_enablement_or_one_that_says_so_should_foll
     // Assert
     assert_eq!(before, (true, false));
     assert!(after);
+}
+
+/// Covers FINDFILES-073: one command can be enabled in one tool window and disabled in another, and without a window the answer is where it acts now.
+#[test]
+fn is_enabled_in_when_the_enablement_is_by_tool_window_should_answer_for_the_given_one() {
+    // Arrange
+    let context = TestAppContext::single();
+    let [by_window, plain, without_any] = ["test.by-window", "test.plain", "test.without-any"].map(CommandId::new);
+    let [first, second] = ["first", "second"].map(ToolWindowId::new);
+    context.update(|app| {
+        CommandDispatcher::set_tool_window_enablement(app, by_window, Rc::new(move |tool_window, _| tool_window.unwrap_or(second) == first));
+        CommandDispatcher::set_enablement(app, plain, Rc::new(|_| false));
+    });
+
+    // Act
+    let answers = context.read(|app| {
+        [by_window, plain, without_any].map(|id| [Some(first), Some(second), None].map(|window| CommandDispatcher::is_enabled_in(app, id, window)))
+    });
+
+    // Assert
+    assert_eq!(answers, [[true, false, false], [false; 3], [true; 3]]);
+    assert!(!context.read(|app| CommandDispatcher::is_enabled(app, by_window)));
 }
 
 #[test]

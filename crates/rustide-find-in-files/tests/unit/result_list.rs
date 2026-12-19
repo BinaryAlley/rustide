@@ -45,8 +45,8 @@ fn lines(list: &ResultList, edits: &EditLog) -> Vec<Value> {
 fn at_when_several_files_have_results_should_find_each_by_its_position() {
     // Arrange
     let mut list = ResultList::new(100, 0);
-    list.add(batch(&["a"]));
-    list.add(batch(&["b", "c"]));
+    list.add(batch(&["a"]), &EditLog::default());
+    list.add(batch(&["b", "c"]), &EditLog::default());
 
     // Act
     let found: Vec<(u64, PathBuf)> = (0..10).filter_map(|position| list.at(position)).map(|listed| (listed.id, listed.file.path.clone())).collect();
@@ -70,7 +70,7 @@ fn move_to_when_the_list_catches_up_with_edits_should_not_follow_them_twice() {
     edits.record(key.as_path(), &[line_above()]);
     edits.mark_saved(key.as_path(), 0);
     let mut list = ResultList::new(0, edits.next_number());
-    list.add(batch(&["a", "b"]));
+    list.add(batch(&["a", "b"]), &EditLog::default());
     edits.record(key.as_path(), &[line_above()]);
     let before = lines(&list, &edits);
 
@@ -104,7 +104,7 @@ fn move_back_when_the_document_was_saved_before_should_put_the_results_where_the
         let mut edits = EditLog::default();
         let key = PathKey::new(&PathBuf::from("a"));
         let mut list = ResultList::new(0, edits.next_number());
-        list.add(batch(&["a"]));
+        list.add(batch(&["a"]), &EditLog::default());
         let catch_up = |behind: &mut ResultList, log: &mut EditLog| {
             for moved in behind.places_to_move(&BTreeSet::from([key.clone()]), log).into_iter().map(PlacesToMove::follow) {
                 behind.move_to(moved, log);
@@ -131,4 +131,27 @@ fn move_back_when_the_document_was_saved_before_should_put_the_results_where_the
         assert_eq!(before, [4, 5, 6].map(Value::from), "{case}");
         assert_eq!(lines(&list, &edits), [2, 3, 4].map(Value::from), "{case}");
     }
+}
+
+/// Covers FINDFILES-073: a line that an earlier search listed is left out by where it is now, and the numbers are those of what is listed.
+#[test]
+fn add_when_a_second_search_finds_lines_again_should_list_only_the_new_ones() {
+    // Arrange
+    let mut edits = EditLog::default();
+    let key = PathKey::new(&PathBuf::from("a"));
+    let mut list = ResultList::new(0, edits.next_number());
+    let counts = |matching_lines, searched_files| SearchCounts { matching_lines, matching_files: matching_lines / 3, searched_files, unread_files: 0 };
+    list.add(SearchBatch { counts: counts(6, 5), ..batch(&["a", "b"]) }, &edits);
+    edits.record(key.as_path(), &[line_above()]);
+
+    // Act
+    list.begin_part(edits.next_number());
+    list.add(SearchBatch { counts: counts(6, 4), ..batch(&["a", "c"]) }, &edits);
+
+    // Assert
+    // The lines 1 to 3 of the first file are its lines 2 to 4 now, so only its new first line is added.
+    assert_eq!(lines(&list, &edits), [2, 3, 4, 1, 2, 3, 1, 1, 2, 3].map(Value::from));
+    let SearchCounts { matching_lines, matching_files, searched_files, .. } = list.counts();
+    assert_eq!((matching_lines, matching_files, searched_files), (10, 3, 4));
+    assert!(!list.has_left_out());
 }

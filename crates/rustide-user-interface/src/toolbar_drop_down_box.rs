@@ -10,7 +10,7 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::LogicalPixels;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, ToolbarButtonBounds, TooltipMemory, icon, text_width, to_color};
+use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarButtonBounds, TooltipMemory, icon, text_width, to_color};
 
 /// The width of the part with the arrow at the right end.
 const ARROW_WIDTH: f32 = 16.0;
@@ -37,6 +37,8 @@ pub struct ToolbarDropDownBox {
     debug_name: Option<&'static str>,
     /// What opens its list, when its command needs to know what was chosen from it.
     list: Option<ToolbarBoxList>,
+    /// The tool window whose toolbar it is in, if its command acts on that one of several.
+    pub(crate) tool_window: Option<ToolWindowId>,
 }
 
 /// Opens the list of a drop-down box.
@@ -60,7 +62,7 @@ impl fmt::Debug for ToolbarBoxList {
 impl ToolbarDropDownBox {
     /// Creates a box `width` wide that shows `text` and runs `command`, with the tooltip `tooltip`.
     pub fn new(command: CommandId, text: impl Into<SharedString>, tooltip: impl Into<SharedString>, width: LogicalPixels) -> Self {
-        Self { command, text: text.into(), tooltip: tooltip.into(), width, minimum_width: None, label: None, debug_name: None, list: None }
+        Self { command, text: text.into(), tooltip: tooltip.into(), width, minimum_width: None, label: None, debug_name: None, list: None, tool_window: None }
     }
 
     /// Returns the box with `label` before it. The tests of its window find the box as `debug_name`.
@@ -94,7 +96,7 @@ impl ToolbarDropDownBox {
             "text": self.text.as_ref(),
             "tooltip": self.tooltip.as_ref(),
             "isImplemented": CommandDispatcher::is_implemented(app, self.command),
-            "isEnabled": CommandDispatcher::is_enabled(app, self.command),
+            "isEnabled": CommandDispatcher::is_enabled_in(app, self.command, self.tool_window),
         })
     }
 }
@@ -104,7 +106,7 @@ impl RenderOnce for ToolbarDropDownBox {
         let theme = ActiveTheme::of(app);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let command = self.command;
-        let (is_enabled, is_implemented) = (CommandDispatcher::is_enabled(app, command), CommandDispatcher::is_implemented(app, command));
+        let (is_enabled, is_implemented) = (CommandDispatcher::is_enabled_in(app, command, self.tool_window), CommandDispatcher::is_implemented(app, command));
         let text_color = match (is_implemented, is_enabled) {
             (false, _) => colors.not_implemented_text,
             (true, true) => colors.text_primary,

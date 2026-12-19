@@ -11,7 +11,7 @@ use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, icon, menu_rows_state, to_color};
+use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, icon, menu_rows_state, to_color};
 
 /// The width the drop-down arrow of a button takes.
 const DROP_DOWN_WIDTH: f32 = 8.0;
@@ -28,7 +28,7 @@ pub type ToolbarButtonBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
 
 /// An icon button of a toolbar that runs a command, with a text after the icon if it has one.
 ///
-/// A button whose command is disabled right now ([`CommandDispatcher::is_enabled`]) shows its disabled icon, or its icon
+/// A button whose command is disabled right now ([`CommandDispatcher::is_enabled_in`]) shows its disabled icon, or its icon
 /// dimmed, and does not react to the pointer (MAINWIN-043, NAVHIST-003). A split button has a drop-down part, after a
 /// divider, that runs a second command, such as opening a list; under the pointer both parts take the hover fill and
 /// one border, with the divider between them, and while the list is open the button takes the open style
@@ -59,6 +59,8 @@ pub struct ToolbarButton {
     is_checked: Option<bool>,
     /// What is told of a press on the button.
     press_reach: PressReach,
+    /// The tool window whose toolbar it is in, if its command acts on that one of several.
+    tool_window: Option<ToolWindowId>,
 }
 
 impl ToolbarButton {
@@ -77,6 +79,7 @@ impl ToolbarButton {
             bounds: None,
             is_checked: None,
             press_reach: PressReach::Surroundings,
+            tool_window: None,
         }
     }
 
@@ -153,6 +156,11 @@ impl ToolbarButton {
         self
     }
 
+    /// Returns whether the button's command can run right now, on the tool window that the button belongs to.
+    fn is_enabled(&self, app: &App) -> bool {
+        CommandDispatcher::is_enabled_in(app, self.command, self.tool_window)
+    }
+
     /// Returns the drop-down command of a split button.
     pub const fn drop_down_command(&self) -> Option<CommandId> {
         match self.drop_down {
@@ -169,7 +177,7 @@ impl ToolbarButton {
             "command": self.command.as_str(),
             "tooltip": self.tooltip.as_ref(),
             "isImplemented": CommandDispatcher::is_implemented(app, self.command),
-            "isEnabled": CommandDispatcher::is_enabled(app, self.command),
+            "isEnabled": self.is_enabled(app),
         });
         if let Some(fields) = state.as_object_mut() {
             fields.extend(self.text.as_ref().map(|text| ("text".to_owned(), json!(text.as_ref()))));
@@ -220,7 +228,7 @@ impl ToolbarButton {
     /// Returns the drop-down part of a split button that runs `command`: a divider, shown while the pointer is over the
     /// button of `group` unless the list is open, then the arrow, marked like the glyph (MAINWIN-040, NOTDONE-003).
     fn render_drop_down_part(&self, command: CommandId, group: &SharedString, theme: &Theme, window: &Window, app: &App) -> AnyElement {
-        let is_enabled = CommandDispatcher::is_enabled(app, self.command);
+        let is_enabled = self.is_enabled(app);
         let divider_color = to_color(theme.colors.toolbar_split_button_divider);
         let mut divider = div().w(px(1.0)).h_full();
         if is_enabled && !self.is_drop_down_open {
@@ -255,7 +263,7 @@ impl RenderOnce for ToolbarButton {
         let theme = ActiveTheme::of(app);
         let colors = &theme.colors;
         let command = self.command;
-        let is_enabled = CommandDispatcher::is_enabled(app, command);
+        let is_enabled = self.is_enabled(app);
         let height = if self.is_row_height { theme.metrics.toolbar_row_height.get() } else { theme.metrics.toolbar_button_width.get() };
         let group = SharedString::from(format!("toolbar-button-{command}"));
         let mut glyph_part = div().id(ElementId::Name(command.as_str().into())).h_full().flex().items_center().justify_center();
@@ -343,6 +351,21 @@ pub enum ToolbarItem {
     SearchBox(ToolbarSearchBox),
     /// A separator between groups of buttons.
     Separator,
+}
+
+impl ToolbarItem {
+    /// Returns the entry as one in the toolbar of `tool_window`, whose command acts on that one of several: it is drawn, answers a click and says in the state
+    /// what can be done there ([`CommandDispatcher::set_tool_window_enablement`]), also while the command would act on another one.
+    #[must_use]
+    pub const fn of_tool_window(mut self, tool_window: ToolWindowId) -> Self {
+        match &mut self {
+            Self::Button(button) => button.tool_window = Some(tool_window),
+            Self::DropDownBox(drop_down_box) => drop_down_box.tool_window = Some(tool_window),
+            Self::SearchBox(search_box) => search_box.tool_window = Some(tool_window),
+            Self::Separator => {}
+        }
+        self
+    }
 }
 
 impl RenderOnce for ToolbarItem {

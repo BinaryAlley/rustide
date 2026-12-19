@@ -67,7 +67,21 @@ impl FindInFiles {
                     context.notify();
                 });
             }
-            FindChoice::IncludeExternalItems | FindChoice::AppendResults => {
+            FindChoice::AppendResults => {
+                let is_on = parse_flag(choice, value)?;
+                service.update(app, |this, context| {
+                    this.should_append = is_on;
+                    context.notify();
+                });
+            }
+            FindChoice::AppendWindow => {
+                let number = service.read(app).open_set_named(value, app)?.read(app).number;
+                service.update(app, |this, context| {
+                    this.append_window = Some(number);
+                    context.notify();
+                });
+            }
+            FindChoice::IncludeExternalItems => {
                 return Err(format!("\"{}\" is not implemented yet.", choice.label()));
             }
         }
@@ -103,17 +117,17 @@ impl FindInFiles {
         if matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
             return Err("This did not run. It puts the search into the user's choices, which AI agents cannot change.".to_owned());
         }
-        let search = self.search.as_ref().ok_or_else(|| "There is no search to modify.".to_owned())?;
-        search.choices.keep_all_but_text(context);
+        let last = self.used_last().read(context).search.as_ref().map(|search| (search.choices.clone(), search.new_text.clone()));
+        let (choices, replaced_by) = last.ok_or_else(|| "There is no search to modify.".to_owned())?;
+        choices.keep_all_but_text(context);
         self.typed_file_types = None;
-        let text = search.choices.query.text.clone();
         self.page = FindPage::Find;
-        if let Some(new_text) = search.new_text.clone() {
+        if let Some(new_text) = replaced_by {
             NewText::keep_preserve_case(context, new_text.should_preserve_case);
             self.typed_new_text = Some(new_text.text);
             self.page = FindPage::Replace;
         }
-        self.show_text(Some(text), context);
+        self.show_text(Some(choices.query.text), context);
         Ok(())
     }
 

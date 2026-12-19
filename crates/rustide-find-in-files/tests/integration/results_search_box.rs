@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     find_shell::FindShell,
-    results_window::{place, searched},
+    results_window::{place, searched, selected},
     window_shell::{FILTER_RESULTS, GROUP_BY, SEARCH_RESULTS, WindowShell, button, click, press, type_text},
 };
 
@@ -97,9 +97,9 @@ fn search_results_when_files_are_filtered_too_should_show_what_fits_both() {
     }
 }
 
-/// Covers FINDFILES-072: Esc empties the box, and everything is shown again. Whether the box keeps the focus is left open.
+/// Covers FINDFILES-072: Esc empties the box, which keeps the focus, and everything is shown again.
 #[test]
-fn box_when_escape_is_pressed_should_be_empty() {
+fn box_when_escape_is_pressed_should_be_empty_and_keep_the_focus() {
     // Arrange
     let (windows, _files) = with_the_box().expect("the shell can be set up");
     let mut main = windows.main.clone();
@@ -111,13 +111,32 @@ fn box_when_escape_is_pressed_should_be_empty() {
     press(&mut main, "escape");
     windows.shell.settle();
     let emptied = (windows.results_window("searchText"), windows.shown().len());
-    click(&mut main, button(SEARCH_RESULTS));
     type_text(&mut main, "int ");
     windows.shell.settle();
 
     // Assert
     assert_eq!((filtered, emptied), (vec!["Price.cs:1".to_owned()], (json!(""), 3)));
     assert_eq!((windows.results_window("searchText"), windows.shown()), (json!("int "), vec!["Cart.cs:3".to_owned()]));
+}
+
+/// Covers FINDFILES-072: a second Esc goes back to the list, where Down selects the first row and letters do not go into the box.
+#[test]
+fn box_when_escape_is_pressed_twice_should_give_the_focus_to_the_list() {
+    // Arrange
+    let (windows, _files) = with_the_box().expect("the shell can be set up");
+    let mut main = windows.main.clone();
+    type_text(&mut main, "Price.cs");
+
+    // Act
+    for keys in ["escape", "escape", "down"] {
+        press(&mut main, keys);
+    }
+    type_text(&mut main, "x");
+    windows.shell.settle();
+
+    // Assert
+    assert_eq!((windows.results_window("searchText"), windows.shown().len()), (json!(""), 3));
+    assert_eq!(selected(&windows), [0]);
 }
 
 /// Covers FINDFILES-035 and FINDFILES-072: F8 works from the box too, where the letters of the text do nothing else.

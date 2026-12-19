@@ -11,8 +11,8 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::json;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, CommandHandler, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, to_color, tool_window_toolbar,
-    toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, to_color,
+    tool_window_toolbar, toolbar_state,
 };
 
 /// A toolbar with a drop-down box and a search box in a narrow room.
@@ -43,6 +43,23 @@ impl Render for ButtonOwner {
     fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
         let press_count = Rc::clone(&self.press_count);
         div().flex().on_mouse_down(MouseButton::Left, move |_, _, _| press_count.set(press_count.get() + 1)).child(self.button.clone())
+    }
+}
+
+/// A tool window with one control, which becomes the one that commands act on when it is pressed.
+struct UsedWindow {
+    /// The control.
+    item: ToolbarItem,
+    /// The tool window.
+    tool_window: ToolWindowId,
+    /// The one that commands act on.
+    used: Rc<Cell<ToolWindowId>>,
+}
+
+impl Render for UsedWindow {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        let (used, tool_window) = (Rc::clone(&self.used), self.tool_window);
+        div().flex().capture_any_mouse_down(move |_, _, _| used.set(tool_window)).child(self.item.clone())
     }
 }
 
@@ -249,4 +266,48 @@ fn tool_window_toolbar_when_the_commands_of_its_boxes_are_not_implemented_should
     // Assert
     let quads = window.update(|drawn, _| drawn.painted_quads());
     assert_eq!(quads.iter().filter(|quad| quad.background.as_solid() == Some(wash)).count(), 2, "the arrow and the magnifier");
+}
+
+/// Covers FINDFILES-073 and NOTDONE-006: the controls say, and a click does, what is possible in the tool window that the toolbar belongs to. The click runs
+/// the command because the press makes it act on that window before, as the owner does here.
+#[test]
+fn of_tool_window_when_the_command_acts_on_another_window_should_answer_for_its_own() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let command = CommandId::new("test.command");
+    let [own, other] = ["own", "other"].map(ToolWindowId::new);
+    let (used, run_count) = (Rc::new(Cell::new(other)), Rc::new(Cell::new(0)));
+    let (asked, counted) = (Rc::clone(&used), Rc::clone(&run_count));
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        let handler: CommandHandler = Rc::new(move |_, _| {
+            counted.set(counted.get() + 1);
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(command, "Refresh"), Some(handler)).expect("the id is new");
+        CommandDispatcher::set_tool_window_enablement(app, command, Rc::new(move |tool_window, _| tool_window.unwrap_or_else(|| asked.get()) == own));
+    });
+    let width = LogicalPixels::new(100.0);
+    let items = [
+        ToolbarItem::Button(ToolbarButton::new(command, "refresh", "Refresh")),
+        ToolbarItem::DropDownBox(ToolbarDropDownBox::new(command, "All", "Files", width)),
+        ToolbarItem::SearchBox(ToolbarSearchBox::new(command, "Search", width)),
+        ToolbarItem::Separator,
+    ];
+    let enabled_in = |tool_window: ToolWindowId| {
+        let owned: Vec<ToolbarItem> = items.iter().cloned().map(|item| item.of_tool_window(tool_window)).collect();
+        let state = context.read(|app| toolbar_state(&owned, app));
+        state.as_array().into_iter().flatten().map(|item| item["isEnabled"].as_bool()).collect::<Vec<_>>()
+    };
+
+    // Act
+    let answers = [enabled_in(own), enabled_in(other)];
+    let owner = UsedWindow { item: items[0].clone().of_tool_window(own), tool_window: own, used: Rc::clone(&used) };
+    let (_view, window) = context.add_window_view(|_, _| owner);
+    let position = window.debug_bounds("test.command-button").expect("the button is drawn").center();
+    window.simulate_click(position, Modifiers::none());
+
+    // Assert
+    assert_eq!(answers, [[Some(true), Some(true), Some(true), None], [Some(false), Some(false), Some(false), None]]);
+    assert_eq!((run_count.get(), used.get()), (1, own), "one click is enough");
 }

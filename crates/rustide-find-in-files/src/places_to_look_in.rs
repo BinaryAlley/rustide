@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// The places to look in as they are now: which project, folder and document the current ones are, and which files belong to them (FINDFILES-010).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PlacesToLookIn {
     /// The open solution.
     solution: Entity<SolutionService>,

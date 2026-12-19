@@ -185,7 +185,7 @@ impl DockArea {
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
                 DockingEvent::FocusRequested(id) => this.focus(id, window, context),
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
-                DockingEvent::WorkGoesOnInMainWindow => {}
+                DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow => {}
             }),
         ];
         let mut focus_watch = ToolWindowFocusWatch::default();

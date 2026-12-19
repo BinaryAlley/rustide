@@ -39,8 +39,10 @@ const MOST_FILES_AT_ONCE: usize = 5_000;
 /// of their number.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ResultRows {
-    /// The files that have results, in their order.
+    /// The files that have results, in their order. Those of a search whose results were added to others come behind these, in an order of their own.
     files: BlockList<ListedFile>,
+    /// The index of the first file of each search but the first one.
+    parts: Vec<usize>,
     /// The folders that they lie in, also those above the shared one, each before what is in it.
     folders: BlockList<ListedFolder>,
     /// The indexes of the folders that the last file lies in, the outermost first.
@@ -158,14 +160,24 @@ impl ResultRows {
         self.files.partition_point(|file| file.end() <= position)
     }
 
-    /// Returns the index of the file with the key `key`, if it has results.
-    pub(crate) fn find_file(&self, key: &PathKey) -> Option<usize> {
-        let index = self.files.partition_point(|file| file.found.key < *key);
-        self.files.get(index).filter(|file| file.found.key == *key).map(|_| index)
+    /// Returns the indexes of the file with the key `key`, which it has once for each search that found something in it.
+    pub(crate) fn find_files(&self, key: &PathKey) -> Vec<usize> {
+        let starts = [0].into_iter().chain(self.parts.iter().copied());
+        let ends = self.parts.iter().copied().chain([self.files.length()]);
+        let found_in = |(start, end): (usize, usize)| {
+            let index = self.files.partition_point_in(start..end, |file| file.found.key < *key);
+            self.files.get(index).filter(|file| index < end && file.found.key == *key).map(|_| index)
+        };
+        starts.zip(ends).filter_map(found_in).collect()
     }
 
-    /// Adds `found`, whose place is behind every file that is here, and whose results follow all edits but those from `first_edit` on. It has no row before
-    /// [`Self::show_rest`].
+    /// Makes the rows ready for the files of one more search, whose order begins anew.
+    pub(crate) fn begin_part(&mut self) {
+        self.parts.push(self.files.length());
+    }
+
+    /// Adds `found`, whose place is behind every file of its search that is here, and whose results follow all edits but those from `first_edit` on. It has no
+    /// row before [`Self::show_rest`].
     pub(crate) fn add(&mut self, found: FoundFile, first_edit: u64) {
         let file_index = self.files.length();
         let depth = row_depth(&found, found.key.folder_count());

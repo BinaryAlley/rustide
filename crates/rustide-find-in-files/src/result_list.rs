@@ -1,6 +1,9 @@
 //! The [`ResultList`] type.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use rustide_user_interface::{ListSelection, StatePart};
 use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
@@ -8,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     grouping::Grouping,
+    matching_lines::{MAXIMUM_RESULT_COUNT, MAXIMUM_RESULT_SIZE},
     path_key::PathKey,
     replaced_files::ReplacedFiles,
     result_row_key::ResultRowKey,
@@ -45,6 +49,8 @@ pub(crate) struct ResultList {
     replaced: Option<ReplacedFiles>,
     /// The number of the first edit that was made after the search began.
     first_edit: u64,
+    /// The memory that the results take.
+    size: usize,
 }
 
 /// Where the results in a file are after some of its edits.
@@ -159,14 +165,54 @@ impl ResultList {
         self.rows.first_id().saturating_add(to_number(self.count()))
     }
 
-    /// Adds what was found after all that is in the list. It is not shown yet.
-    pub(crate) fn add(&mut self, batch: SearchBatch) {
-        for found in batch.files {
+    /// Makes the list ready for the results of one more search, which come behind those that are here and begins when `first_edit` is the number of the next
+    /// edit (FINDFILES-073). How many files were searched and what could not be read are told of the last search, which is also the one that the window names.
+    pub(crate) fn begin_part(&mut self, first_edit: u64) {
+        self.rows.begin_part();
+        self.first_edit = first_edit;
+        self.counts = SearchCounts { searched_files: 0, unread_files: 0, ..self.counts };
+        self.unread_files.clear();
+        self.replaced = None;
+    }
+
+    /// Adds what was found after all that is in the list, but for the lines that are there already after `edits`, and for those that are too many together
+    /// (FINDFILES-041). It is not shown yet.
+    pub(crate) fn add(&mut self, batch: SearchBatch, edits: &EditLog) {
+        let mut counts = batch.counts;
+        for mut found in batch.files {
             let first_edit = found.first_edit.unwrap_or(self.first_edit);
-            self.rows.add(found, first_edit);
+            let earlier = self.rows.find_files(&found.key);
+            if !earlier.is_empty() {
+                let listed_count = self.leave_out_listed(&mut found, first_edit, &earlier, edits);
+                counts.matching_lines = counts.matching_lines.saturating_sub(to_number(listed_count));
+                counts.matching_files = counts.matching_files.saturating_sub(1);
+            }
+            let room = if self.size < MAXIMUM_RESULT_SIZE { MAXIMUM_RESULT_COUNT.saturating_sub(self.count()) } else { 0 };
+            found.lines.results.truncate(room);
+            if !found.lines.results.is_empty() {
+                self.size = self.size.saturating_add(found.lines.size);
+                self.rows.add(found, first_edit);
+            }
         }
-        self.counts = self.counts.plus(batch.counts);
+        self.counts = self.counts.plus(counts);
         self.unread_files.extend(batch.unread_files);
+    }
+
+    /// Takes those results out of `found`, which follow all of `edits` but those from `first_edit` on, whose lines are in one of the files at the indexes
+    /// `earlier`. Returns how many these are.
+    fn leave_out_listed(&self, found: &mut FoundFile, first_edit: u64, earlier: &[usize], edits: &EditLog) -> usize {
+        let path = found.key.as_path().to_path_buf();
+        let line_after = |steps: &[DocumentEdit], position: SourcePosition| steps.iter().fold(position, |current, edit| edit.map(current)).line;
+        let steps_from = |number: u64| -> Vec<DocumentEdit> { edits.steps(&path, number..edits.next_number()).collect() };
+        let mut listed = HashSet::new();
+        for file in earlier.iter().filter_map(|index| self.rows.file(*index)) {
+            let steps = steps_from(file.current.first_edit);
+            listed.extend((0..file.found.lines.results.len()).filter_map(|index| file.position_of(index)).map(|position| line_after(&steps, position)));
+        }
+        let steps = steps_from(first_edit);
+        let count_before = found.lines.results.len();
+        found.lines.results.retain(|result| !listed.contains(&line_after(&steps, result.position)));
+        count_before.saturating_sub(found.lines.results.len())
     }
 
     /// Returns the position in the list of the result `id`, or `None` when the list has none with that id.
@@ -181,7 +227,7 @@ impl ResultList {
 
     /// Returns whether the file with the key `key` has results.
     pub(crate) fn has_results_in(&self, key: &PathKey) -> bool {
-        self.rows.find_file(key).is_some()
+        !self.rows.find_files(key).is_empty()
     }
 
     /// Returns the places in the documents with the keys `edited` with what they have to follow of `edits`. It copies only those edits that they do not follow
@@ -189,8 +235,8 @@ impl ResultList {
     pub(crate) fn places_to_move(&self, edited: &BTreeSet<PathKey>, edits: &EditLog) -> Vec<PlacesToMove> {
         edited
             .iter()
-            .filter_map(|key| {
-                let file_index = self.rows.find_file(key)?;
+            .flat_map(|key| self.rows.find_files(key).into_iter().map(move |file_index| (key, file_index)))
+            .filter_map(|(key, file_index)| {
                 let file = self.rows.file(file_index)?;
                 let (first_edit, first_unsaved) = (edits.next_number(), edits.first_unsaved(key.as_path()).max(file.saved.first_edit));
                 let to_follow = |places: &FollowedPlaces, end| {
@@ -221,8 +267,10 @@ impl ResultList {
     /// Makes the results in the document with the key `key` follow the edits once more from where they were when it was saved last, because the document was
     /// closed without saving and edits are gone.
     pub(crate) fn move_back(&mut self, key: &PathKey) {
-        if let Some(file) = self.rows.find_file(key).and_then(|index| self.rows.file_mut(index)) {
-            file.current = file.saved.clone();
+        for index in self.rows.find_files(key) {
+            if let Some(file) = self.rows.file_mut(index) {
+                file.current = file.saved.clone();
+            }
         }
     }
 

@@ -101,13 +101,16 @@ impl fmt::Debug for RegisteredToolWindow {
     }
 }
 
-/// What the main window must do after the layout changed, beyond drawing it again.
+/// What the main window must do after the layout changed, beyond drawing it again, and what features must know of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockingEvent {
     /// Give the keyboard focus to this tool window, which was just shown.
     FocusRequested(ToolWindowId),
     /// Open the window position menu of this tool window (DOCK-004).
     PositionMenuRequested(ToolWindowId),
+    /// The user or a command closed this tool window (DOCK-002). Reset Window Layout, which closes some too, is no reason for a feature to give up what is in
+    /// them, so it does not say this.
+    Closed(ToolWindowId),
     /// Bring the main window to the front and let the user go on working there: a floating window that had the keyboard closed, or lost what had its focus
     /// (DOCK-044).
     WorkGoesOnInMainWindow,
@@ -288,6 +291,7 @@ impl DockingService {
             self.active = None;
         }
         ToolWindowInUse::leave_tool_window(context, id);
+        context.emit(DockingEvent::Closed(id));
         context.notify();
         Ok(())
     }

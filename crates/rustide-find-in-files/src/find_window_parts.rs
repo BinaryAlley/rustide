@@ -114,8 +114,7 @@ impl FindWindow {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let name = SharedString::from(format!("find-window-check-box-{}", choice.name()));
         let selector = name.to_string();
-        let choices = self.choices(context);
-        let (is_on, is_enabled) = (choice.is_on(&choices, &self.new_text(context)), choice.is_enabled(choices.look_in));
+        let (is_on, is_enabled) = (self.is_on(choice, context), self.is_enabled(choice, context));
         let (label_color, outline, mark) = match (choice.is_implemented(), is_enabled) {
             (false, _) => (colors.not_implemented_text, colors.not_implemented_text, colors.not_implemented_text),
             (true, false) => (colors.text_disabled, colors.text_disabled, colors.text_disabled),
@@ -144,21 +143,49 @@ impl FindWindow {
         div().flex_none().flex().items_center().child(label).child(drop_down_box)
     }
 
+    /// Returns the box of `choice` with the value `label`, which a click opens the list of. `name` is what tests find it by, and `bounds` is where its place is
+    /// recorded.
+    fn render_drop_down_box(
+        &self,
+        choice: FindChoice,
+        (label, name, bounds): (String, &'static str, &ToolbarButtonBounds),
+        window: &Window,
+        context: &Context<'_, Self>,
+    ) -> Div {
+        let theme = ActiveTheme::of(context);
+        let control = FindControl::Choice(choice);
+        let drop_down_box = dialog_drop_down_box(label.into(), choice.is_implemented(), window, context)
+            .id(name)
+            .debug_selector(move || name.to_owned())
+            .map(|shown| {
+                if self.is_usable(control, context) {
+                    shown.on_click(context.listener(move |this, _, click_window, click_context| this.open_list(choice, click_window, click_context)))
+                } else {
+                    shown.text_color(to_color(theme.colors.text_disabled))
+                }
+            })
+            .when(self.focused == Some(control), |focused| focused.border_color(to_color(theme.colors.focus_outline)))
+            .child(recorder(bounds));
+        // It takes the focus around the box, as `Self::focusable` says.
+        let around = self.without_focus_unless_usable(control, context).flex_1().min_w_0();
+        around.when_some(self.control_focus.of(control), InteractiveElement::track_focus).child(drop_down_box)
+    }
+
+    /// Returns the row below Append Results with the window that results are added to.
+    fn render_append_window(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+        let shown = (self.append_label(context), "find-window-append-window", &self.append_box);
+        let append_box = self.render_drop_down_box(FindChoice::AppendWindow, shown, window, context);
+        Self::render_labelled(FindChoice::AppendWindow, append_box, theme)
+    }
+
     /// Returns the row Look in: the box and the button that chooses folders.
     fn render_look_in(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
-        let look_in_box = dialog_drop_down_box(self.look_in_label(context).into(), true, window, context)
-            .id("find-window-look-in")
-            .debug_selector(|| "find-window-look-in".to_owned())
-            .on_click(context.listener(|this, _, click_window, click_context| this.open_list(FindChoice::LookIn, click_window, click_context)))
-            .when(self.focused == Some(FindControl::Choice(FindChoice::LookIn)), |focused| focused.border_color(to_color(theme.colors.focus_outline)))
-            .child(recorder(&self.look_in_box));
-        // It takes the focus around the box, as `Self::focusable` says.
-        let focus = self.control_focus.of(FindControl::Choice(FindChoice::LookIn));
-        let focused_box = div().flex_1().min_w_0().when_some(focus, InteractiveElement::track_focus).child(look_in_box);
+        let shown = (self.look_in_label(context), "find-window-look-in", &self.look_in_box);
+        let look_in_box = self.render_drop_down_box(FindChoice::LookIn, shown, window, context);
         let (label, size) = (CHOOSE_FOLDERS_LABEL, metrics.dialog_text_box_height);
         let choose_folders = self.render_button((CHOOSE_FOLDERS, label), DialogButtonRole::Plain, context, |button| button.with_size(size, size));
-        Self::render_labelled(FindChoice::LookIn, focused_box, theme)
+        Self::render_labelled(FindChoice::LookIn, look_in_box, theme)
             .gap(to_pixels(LogicalPixels::new(0.0)))
             .child(choose_folders.ml(to_pixels(metrics.find_button_gap)))
     }
@@ -239,6 +266,7 @@ impl Render for FindWindow {
                 FindChoice::LookIn => controls.child(gap()).child(self.render_look_in(&theme, window, context)),
                 FindChoice::FileTypes => controls.child(gap()).child(self.render_file_types(&theme, window, context)).child(gap()),
                 FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles => controls.child(self.render_check_box(choice, indented, context)),
+                FindChoice::AppendWindow => controls.child(self.render_append_window(&theme, window, context)),
                 FindChoice::Option(_) | FindChoice::PreserveCase | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, context)),
             };
         }

@@ -56,3 +56,18 @@ fn partition_point_when_items_are_in_order_should_return_where_the_condition_end
     }
     assert_eq!(BlockList::<usize>::default().partition_point(|_| true), 0);
 }
+
+#[test]
+fn partition_point_in_when_only_a_part_is_in_order_should_look_no_further() {
+    // Arrange
+    let mut list = numbers();
+    (0..COUNT).for_each(|number| list.push(number));
+
+    for (range, expected) in [(COUNT..2 * COUNT, COUNT + 600), (0..COUNT, 600), (0..100, 100), (700..COUNT, 700), (5..5, 5)] {
+        // Act
+        let found = list.partition_point_in(range.clone(), |number| *number < 600);
+
+        // Assert
+        assert_eq!(found, expected, "{range:?}");
+    }
+}

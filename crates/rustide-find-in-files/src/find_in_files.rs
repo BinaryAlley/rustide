@@ -1,46 +1,45 @@
 //! The [`FindInFiles`] type.
 
-use std::{collections::BTreeSet, mem, path::PathBuf, rc::Rc, slice, time::Duration};
+use std::{mem, path::PathBuf, rc::Rc, slice};
 
 use async_channel::Receiver;
-use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
-use rustide_text::{TextEdit, TextSnapshot, TextVersion};
+use rustide_text::{TextEdit, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, NewText, SettingsRegistry, SharedSearch, SolutionService, StatePart,
-    StateRegistry, StatusMessage, TextStep, drop_in_background, open_at_place,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, NewText, Setting, SettingsRegistry, SharedSearch, SolutionService, StatePart,
+    StateRegistry, StatusMessage, TextStep, open_at_place,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
 
 use crate::{
-    active_search::{ActiveSearch, SearchStatus},
     active_step::{ActiveStep, StepStatus},
     edited_files::EditedFile,
     file_types::FileTypes,
     find_commands::register_find_commands,
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, StepDirection, StepStart},
-    grouping::{GROUP_BY_SETTING, Grouping},
+    grouping::GROUP_BY_SETTING,
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     replacement::{ReplacementRequest, start_replacing},
-    result_filters::ResultFilters,
-    result_list::{MovedPlaces, PlacesToMove, ResultList},
-    result_rows::ResultRows,
-    result_showing::ShowingResults,
+    result_set::{EarlierResults, PlannedSearch, ResultSet},
     search_choices::SearchChoices,
     search_place::SearchPlace,
-    search_run::SearchRun,
     selected_match::SelectedMatch,
 };
 
-/// How long results are collected before the next time they are shown: about a frame. The first ones show at once.
-const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
+/// How many windows can keep their results at the same time (FINDFILES-037).
+const MOST_KEPT_WINDOWS: usize = 5;
 
-/// How long the edits of documents are collected before the results follow them.
-const FOLLOW_DELAY: Duration = Duration::from_millis(250);
+/// Whether each search keeps its results (FINDFILES-078).
+const KEEP_BY_DEFAULT: Setting<bool> = Setting {
+    name: "find-in-files.keep-results-by-default",
+    default: false,
+    description: "Whether the results of every search with Find in Files are kept at once, so that the next search shows its own in another window.",
+};
 
 /// The state of the results (FINDFILES-062).
 const RESULTS_STATE: &str = "find-in-files.results";
@@ -48,10 +47,9 @@ const RESULTS_STATE: &str = "find-in-files.results";
 /// The state of what the next search does (FINDFILES-003).
 const SEARCH_STATE: &str = "find-in-files.search";
 
-/// Find in Files (specs/search/find-in-files.md): what to search for and where, the search that runs, and the list of what was found.
+/// Find in Files (specs/search/find-in-files.md): what to search for and where, and the windows with what was found.
 ///
-/// Files are found, read and searched on other threads ([`SearchRun`], [`FindStep`]). The user interface thread takes over what they found at most once a
-/// frame, which costs the same however many files there are, and tells the observers.
+/// Each window has its own search and its own results ([`ResultSet`]). A find step looks for one match on other threads ([`FindStep`]).
 #[derive(Debug)]
 pub struct FindInFiles {
     /// The places to look in.
@@ -60,18 +58,12 @@ pub struct FindInFiles {
     solution_path: Option<PathBuf>,
     /// The number of the last operation.
     last_operation: u64,
-    /// The search that the results belong to, running or ended.
-    pub(crate) search: Option<ActiveSearch>,
-    /// The results.
-    pub(crate) results: ResultList,
-    /// The rows of the results that are selected.
-    pub(crate) selection: ListSelection<ResultRows>,
-    /// What decides which results are shown.
-    pub(crate) filters: ResultFilters,
-    /// Which groups they stand in.
-    pub(crate) grouping: Grouping,
-    /// Finds out in the background which results are shown, while that takes long.
-    pub(crate) showing: Option<ShowingResults>,
+    /// The results of every window that was ever there, in the order of their numbers. One whose window was closed is used again.
+    sets: Vec<Entity<ResultSet>>,
+    /// Those of the window that was used last, on which the commands act (FINDFILES-073). There is one before the first search too, without a window.
+    used_last: Entity<ResultSet>,
+    /// Those that were used before it, the latest last.
+    used_before: Vec<Entity<ResultSet>>,
     /// The page that the window shows.
     pub(crate) page: FindPage,
     /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
@@ -80,19 +72,19 @@ pub struct FindInFiles {
     pub(crate) typed_file_types: Option<FileTypes>,
     /// The new text that the user typed into the window since the last replacement, or `None` while the window shows that of the last one.
     pub(crate) typed_new_text: Option<String>,
+    /// Whether the user wants the next results added to those of a window (FINDFILES-037). Rustide does not keep it.
+    pub(crate) should_append: bool,
+    /// The number of the window that the user chose for that, or `None` for the one that was used last.
+    pub(crate) append_window: Option<usize>,
     /// The last find step, running or ended.
     step: Option<ActiveStep>,
     /// What is closed when the last replacement has ended, which can go on after something else is searched for.
     replacing: Option<Receiver<()>>,
-    /// The edits that results do not follow yet, or that a search which runs has to know, and those that were not saved, which closing a document can take
-    /// back; by the keys of the documents.
+    /// The edits that a find step which runs has to know, and those that were not saved, which closing a document can take back; by the keys of the documents.
+    /// Every [`ResultSet`] takes note of the same edits for its results, under the same numbers.
     pub(crate) edits: EditLog,
-    /// The keys of the documents with edits that results do not follow yet.
-    edited: BTreeSet<PathKey>,
-    /// Makes the results follow the edits, while there are some to follow.
-    catching_up: Option<Task<()>>,
-    /// The subscriptions to the solution, which can be closed, to the documents and to the settings.
-    _subscriptions: [Subscription; 3],
+    /// Notices when the solution is closed.
+    _subscription: Subscription,
 }
 
 impl FindInFiles {
@@ -105,30 +97,28 @@ impl FindInFiles {
         let duplicate = |name| CommandError::DuplicateId { id: CommandId::new(name) };
         SearchChoices::register_settings(app).map_err(duplicate)?;
         SettingsRegistry::register(app, &GROUP_BY_SETTING).map_err(duplicate)?;
-        let service = app.new(|context| Self {
-            places: PlacesToLookIn::new(solution, documents),
-            solution_path: None,
-            last_operation: 0,
-            search: None,
-            results: ResultList::default(),
-            selection: ListSelection::default(),
-            filters: ResultFilters::default(),
-            grouping: SettingsRegistry::get(context, &GROUP_BY_SETTING),
-            showing: None,
-            page: FindPage::default(),
-            typed_text: None,
-            typed_file_types: None,
-            typed_new_text: None,
-            step: None,
-            replacing: None,
-            edits: EditLog::default(),
-            edited: BTreeSet::new(),
-            catching_up: None,
-            _subscriptions: [
-                context.observe(solution, |this: &mut Self, _, observer_context| this.follow_solution(observer_context)),
-                context.observe(documents, |this, _, observer_context| this.follow_documents(observer_context)),
-                context.observe_global::<SettingsRegistry>(Self::follow_grouping),
-            ],
+        SettingsRegistry::register(app, &KEEP_BY_DEFAULT).map_err(duplicate)?;
+        let service = app.new(|context| {
+            let places = PlacesToLookIn::new(solution, documents);
+            let first = Self::new_set(1, (&places, &EditLog::default()), context);
+            Self {
+                places,
+                solution_path: None,
+                last_operation: 0,
+                sets: vec![first.clone()],
+                used_last: first,
+                used_before: Vec::new(),
+                page: FindPage::default(),
+                typed_text: None,
+                typed_file_types: None,
+                typed_new_text: None,
+                should_append: false,
+                append_window: None,
+                step: None,
+                replacing: None,
+                edits: EditLog::default(),
+                _subscription: context.observe(solution, |this: &mut Self, _, observer_context| this.follow_solution(observer_context)),
+            }
         });
         let followed = service.clone();
         DocumentEdits::follow(app, Rc::new(move |event, follower_app| followed.update(follower_app, |this, context| this.follow_edits(event, context))));
@@ -137,52 +127,140 @@ impl FindInFiles {
         Ok(service)
     }
 
-    /// Returns whether a search or a find step runs.
-    pub(crate) fn is_running(&self) -> bool {
-        self.search.as_ref().is_some_and(ActiveSearch::is_running) || self.step.as_ref().is_some_and(ActiveStep::is_running)
+    /// Returns the results of the window that was used last.
+    pub(crate) const fn used_last(&self) -> &Entity<ResultSet> {
+        &self.used_last
     }
 
-    /// Returns whether a replacement runs.
-    pub(crate) fn is_replacing(&self) -> bool {
-        self.search.as_ref().is_some_and(ActiveSearch::is_replacing)
+    /// Returns the results of every window that is there, in the order of their numbers.
+    pub(crate) fn open_sets(&self, app: &App) -> Vec<Entity<ResultSet>> {
+        self.sets.iter().filter(|set| set.read(app).is_open).cloned().collect()
     }
 
-    /// Returns whether there are results.
-    pub(crate) const fn has_results(&self) -> bool {
-        self.results.count() > 0
+    /// Returns the results of every window that was ever there, in the order of their numbers.
+    pub(crate) fn sets(&self) -> &[Entity<ResultSet>] {
+        &self.sets
     }
 
-    /// Returns whether there is a search that can run again.
-    pub(crate) const fn has_searched(&self) -> bool {
-        self.search.is_some()
+    /// Returns the results of the window with the number `number`, if it is there.
+    pub(crate) fn open_set(&self, number: usize, app: &App) -> Option<Entity<ResultSet>> {
+        self.sets.iter().find(|set| set.read(app).is_open && set.read(app).number == number).cloned()
     }
 
-    /// Starts the search for every match of `choices` and returns the number of the operation (FINDFILES-020).
+    /// Returns the results of the window whose number is written as `text`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it is not there.
+    pub(crate) fn open_set_named(&self, text: &str, app: &App) -> Result<Entity<ResultSet>, String> {
+        let set = text.parse().ok().and_then(|number| self.open_set(number, app));
+        set.ok_or_else(|| format!("There is no window with results that has the number \"{text}\"."))
+    }
+
+    /// Takes note that the user or an agent went to the window of `set`, on which the commands act then.
+    pub(crate) fn use_window(&mut self, set: &Entity<ResultSet>, context: &mut Context<'_, Self>) {
+        if !set.read(context).is_open {
+            // Going back in the navigation history shows a window that was closed, without results.
+            set.update(context, |shown, set_context| {
+                shown.is_open = true;
+                set_context.notify();
+            });
+        }
+        self.set_used_last(set, context);
+    }
+
+    /// Makes the window of `set` the one that was used last.
+    fn set_used_last(&mut self, set: &Entity<ResultSet>, context: &mut Context<'_, Self>) {
+        if self.used_last != *set {
+            self.used_before.retain(|used| used != set);
+            self.used_before.push(mem::replace(&mut self.used_last, set.clone()));
+            context.notify();
+        }
+    }
+
+    /// Gives the results of `set` up, because its window was closed. The commands act on the window that was used before it then, if there is one.
+    pub(crate) fn give_up(&mut self, set: &Entity<ResultSet>, context: &mut Context<'_, Self>) {
+        set.update(context, ResultSet::give_up);
+        if self.append_window == Some(set.read(context).number) {
+            self.append_window = None;
+        }
+        if self.used_last == *set
+            && let Some(other) = self.used_before.iter().rev().find(|used| used.read(context).is_open).cloned()
+        {
+            self.set_used_last(&other, context);
+        }
+        context.notify();
+    }
+
+    /// Returns the results of the window to which those of the next search are added when the user wants that: the one that the user chose, or the one that was
+    /// used last. It is `None` while no window is there.
+    pub(crate) fn window_to_append_to(&self, app: &App) -> Option<Entity<ResultSet>> {
+        let chosen = self.append_window.and_then(|number| self.open_set(number, app));
+        chosen.or_else(|| Some(self.used_last.clone()).filter(|set| set.read(app).is_open))
+    }
+
+    /// Returns whether the results `set` can be kept, or be given free again.
+    pub(crate) fn can_toggle_kept(&self, set: &ResultSet, app: &App) -> bool {
+        set.is_open && (set.is_kept || self.has_room_to_keep(app))
+    }
+
+    /// Keeps the results of the window that was used last, so that the next search uses another one, or gives them free again (FINDFILES-073).
+    ///
+    /// # Errors
+    ///
+    /// Returns why neither is possible.
+    pub(crate) fn toggle_kept(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.used_last.read(context).is_open {
+            return Err("There are no results to keep.".to_owned());
+        }
+        if !self.can_toggle_kept(self.used_last.read(context), context) {
+            return Err(format!("The results of {MOST_KEPT_WINDOWS} windows are kept already. Close one of them, or give its results free."));
+        }
+        self.used_last.update(context, |set, set_context| {
+            set.is_kept = !set.is_kept;
+            set_context.notify();
+        });
+        Ok(())
+    }
+
+    /// Returns whether a search, a replacement or a find step runs that Stop ends: one in another window than the one used last goes on.
+    pub(crate) fn is_running(&self, app: &App) -> bool {
+        self.can_stop(self.used_last.read(app))
+    }
+
+    /// Returns whether Stop has something to end when it acts on the window with the results `set`: what runs there, or a find step, which has no window.
+    pub(crate) fn can_stop(&self, set: &ResultSet) -> bool {
+        set.is_running() || self.step.as_ref().is_some_and(ActiveStep::is_running)
+    }
+
+    /// Returns whether a replacement runs in the window that was used last.
+    pub(crate) fn is_replacing(&self, app: &App) -> bool {
+        self.used_last.read(app).is_replacing()
+    }
+
+    /// Starts the search for every match of `choices` and returns the number of the operation (FINDFILES-020). The results are added to those of the window
+    /// `append_to`, if one is given, and have a window of their own otherwise.
     ///
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn find_all(&mut self, choices: SearchChoices, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    pub(crate) fn find_all(&mut self, choices: SearchChoices, append_to: Option<&Entity<ResultSet>>, context: &mut Context<'_, Self>) -> Result<u64, String> {
         let pattern = TextPattern::new(&choices.query)?;
         choices.file_types.check()?;
         let place = self.places.place(choices.look_in, context)?;
         self.keep(&choices, &place, context);
-        self.start_search(choices, pattern, place, context)
+        self.start_search((PlannedSearch { choices, place }, pattern), append_to, context)
     }
 
-    /// Runs the search of the results again in the same place (FINDFILES-038, FINDFILES-041), on behalf of whoever asks now, and returns the number of the
-    /// operation. The filters stay (FINDFILES-072).
+    /// Runs the searches of the window that was used last again in the same places, on behalf of whoever asks now, and returns the number of the operation
+    /// ([`ResultSet::refresh`]).
     ///
     /// # Errors
     ///
     /// Returns why nothing was started.
     pub(crate) fn refresh(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let Some(search) = &self.search else { return Err("There is no search to run again.".to_owned()) };
-        let (choices, place) = (search.choices.clone(), search.place.clone());
-        let pattern = TextPattern::new(&choices.query)?;
-        let filters = self.filters.clone();
-        let operation = self.start_search(choices, pattern, place, context)?;
-        self.filters = filters;
+        let operation = self.next_operation();
+        self.used_last.update(context, |set, set_context| set.refresh(operation, set_context))?;
         Ok(operation)
     }
 
@@ -220,11 +298,14 @@ impl FindInFiles {
         };
         self.keep(&choices, &place, context);
         self.keep_new_text(&new_text, context);
-        self.empty_results(context);
-        self.results = mem::take(&mut self.results).for_replacement();
+        let set = self.set_for_next_search(context);
+        set.update(context, ResultSet::begin_replacement);
         let (run, ended) = start_replacing(context.weak_entity(), request, self.replacing.take(), context);
         self.replacing = Some(ended);
-        Ok(self.follow_run(run, (choices, Some(new_text), place), context))
+        let operation = self.next_operation();
+        set.update(context, |shown, set_context| shown.follow_replacement(run, operation, (PlannedSearch { choices, place }, new_text), set_context));
+        self.open_window(&set, context);
+        Ok(operation)
     }
 
     /// Replaces what is selected in the active document by `new_text` if it is a match of `choices`, and then looks for the next match and goes there. Returns
@@ -275,22 +356,22 @@ impl FindInFiles {
         Ok(operation)
     }
 
-    /// Ends the search and the find step that run (FINDFILES-021). What was found stays. A replacement ends a moment later, with the files that it is
-    /// changing.
+    /// Ends the search in the window that was used last, and the find step (FINDFILES-021). What was found stays. A replacement ends a moment later, with the
+    /// files that it is changing.
     ///
     /// # Errors
     ///
     /// Returns that nothing runs.
     pub(crate) fn stop(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if !self.is_running() {
+        if !self.is_running(context) {
             return Err("No search is running.".to_owned());
         }
-        match self.search.as_ref().filter(|search| search.is_replacing()).and_then(ActiveSearch::run) {
-            Some(replacement) => replacement.stop(),
-            None => self.end_search(SearchStatus::Stopped, context),
-        }
+        self.used_last.update(context, |set, set_context| {
+            if set.is_running() {
+                set.stop(set_context);
+            }
+        });
         self.end_step();
-        self.catch_up(context);
         context.notify();
         Ok(())
     }
@@ -301,14 +382,14 @@ impl FindInFiles {
         StateRegistry::register_long(
             app,
             RESULTS_STATE,
-            "The results of Find in Files: those from firstResult on out of resultCount, in the order of their files, each a matching line with its id, path, line and column of the first match counted from 1, text, whether that is only a part of the line, the matches in it as highlights in bytes, and whether it is selected; the search they belong to with its operation, status (running, finished or stopped), text, options and place, or null when there is none; the numbers of matching lines, matching files, searched files and unread files; up to 1000 of the unread files, each with the reason; after Replace All also the new text and whether it takes over capitals, the numbers of replacements and of files that could not be changed, and up to 1000 of these files, each with the reason; and whether there were more results than are kept.",
-            Rc::new(move |reader_app, part| listed.read(reader_app).results_state(part)),
+            "The results of Find in Files in the window that was used last: those from firstResult on out of resultCount, in the order of their files, each a matching line with its id, path, line and column of the first match counted from 1, text, whether that is only a part of the line, the matches in it as highlights in bytes, and whether it is selected; the search they belong to with its operation, status (running, finished or stopped), text, options and place, or null when there is none; the numbers of matching lines, matching files, searched files and unread files; up to 1000 of the unread files, each with the reason; after Replace All also the new text and whether it takes over capitals, the numbers of replacements and of files that could not be changed, and up to 1000 of these files, each with the reason; and whether there were more results than are kept.",
+            Rc::new(move |reader_app, part| listed.read(reader_app).results_state(part, reader_app)),
         )?;
         let shown = service.clone();
         StateRegistry::register(
             app,
             SEARCH_STATE,
-            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
+            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
             Rc::new(move |reader_app| shown.read(reader_app).search_state(reader_app)),
         )
     }
@@ -338,43 +419,58 @@ impl FindInFiles {
         }
     }
 
-    /// Starts looking for `pattern`, as `choices` say, in `place`, in place of the search that runs (FINDFILES-022).
-    fn start_search(&mut self, choices: SearchChoices, pattern: TextPattern, place: SearchPlace, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let files = self.places.files_in(&place, &choices, context)?;
-        let access = self.places.access(&place, context)?;
-        self.empty_results(context);
-        let run = SearchRun::start(pattern, files, access, context.background_executor());
-        Ok(self.follow_run(run, (choices, None, place), context))
+    /// Starts looking for what `planned` says. The results are added to those of `append_to`, if it is given. Otherwise they take the place of those in a
+    /// window that does not keep its results, in which the search ends that runs (FINDFILES-022).
+    pub(crate) fn start_search(
+        &mut self,
+        planned: (PlannedSearch, TextPattern),
+        append_to: Option<&Entity<ResultSet>>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<u64, String> {
+        let (set, earlier) = match append_to {
+            Some(chosen) => (chosen.clone(), EarlierResults::Kept),
+            None => (self.set_for_next_search(context), EarlierResults::Replaced),
+        };
+        let operation = self.next_operation();
+        set.update(context, |shown, set_context| shown.start_search(operation, planned, earlier, set_context))?;
+        self.open_window(&set, context);
+        Ok(operation)
     }
 
-    /// Shows what `run` does, which searches as the choices say, or replaces when there is a new text, in the place. Returns the number of the operation.
-    fn follow_run(
-        &mut self,
-        mut run: SearchRun,
-        (choices, new_text, place): (SearchChoices, Option<NewText>, SearchPlace),
-        context: &mut Context<'_, Self>,
-    ) -> u64 {
-        let (news, ending) = (run.news(), run.take_ending());
-        let following = context.spawn(async move |service, task_context| {
-            while news.recv().await.is_ok() {
-                if service.update(task_context, Self::take_over).is_err() {
-                    return;
-                }
-                task_context.background_executor().timer(TAKE_OVER_INTERVAL).await;
-            }
-            let outcome = match ending {
-                Some(ended) => ended.await,
-                None => Ok(()),
-            };
-            if service.update(task_context, |this, update_context| this.finish_search(outcome, update_context)).is_err() {
-                tracing::debug!("a search ended after the feature was gone");
-            }
+    /// Returns where the next search shows its results: in the window that was used last, or else in another one, unless their results are kept, or in a new
+    /// one. Since not all can be kept there is always one.
+    fn set_for_next_search(&mut self, context: &mut Context<'_, Self>) -> Entity<ResultSet> {
+        let is_free = |set: &&Entity<ResultSet>| !set.read(context).is_kept;
+        let used = [&self.used_last].into_iter().chain(self.used_before.iter().rev()).filter(|set| set.read(context).is_open).find(is_free);
+        if let Some(free) = used.or_else(|| self.sets.iter().find(is_free)) {
+            return free.clone();
+        }
+        let set = Self::new_set(self.sets.len().saturating_add(1), (&self.places, &self.edits), context);
+        self.sets.push(set.clone());
+        set
+    }
+
+    /// Creates the results of the window with the number `number`, which know `edits`, and tells the observers of Find in Files when they change.
+    fn new_set(number: usize, (places, edits): (&PlacesToLookIn, &EditLog), context: &mut Context<'_, Self>) -> Entity<ResultSet> {
+        let set = context.new(|set_context| ResultSet::new(number, places.clone(), edits.clone(), set_context));
+        context.observe(&set, |_, _, observer_context| observer_context.notify()).detach();
+        set
+    }
+
+    /// Makes the window of `set` the one that was used last. When it was not there, its results are kept at once if the user wants that (FINDFILES-078).
+    fn open_window(&mut self, set: &Entity<ResultSet>, context: &mut Context<'_, Self>) {
+        let is_kept = SettingsRegistry::get(context, &KEEP_BY_DEFAULT) && self.has_room_to_keep(context);
+        set.update(context, |shown, _| {
+            shown.is_open = true;
+            shown.is_kept |= is_kept;
         });
-        let operation = self.next_operation();
-        let is_of_the_user = !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
-        self.search = Some(ActiveSearch { operation, status: SearchStatus::Running { run, following }, choices, new_text, place, is_of_the_user });
+        self.set_used_last(set, context);
         context.notify();
-        operation
+    }
+
+    /// Returns whether one more window can keep its results.
+    fn has_room_to_keep(&self, app: &App) -> bool {
+        self.sets.iter().filter(|set| set.read(app).is_kept).count() < MOST_KEPT_WINDOWS
     }
 
     /// Starts looking in `place` for the match of `pattern`, as `choices` say, that `direction` leads to from the caret on, in place of the find step that
@@ -425,70 +521,10 @@ impl FindInFiles {
         Ok(operation)
     }
 
-    /// Takes over what the search has found since the last time.
-    fn take_over(&mut self, context: &mut Context<'_, Self>) {
-        if let Some(run) = self.search.as_ref().and_then(ActiveSearch::run) {
-            self.results.add(run.take());
-            self.results.add_replaced(run.take_replaced());
-            self.show_added(context);
-            context.notify();
-        }
-    }
-
-    /// Ends the search after its threads have, as `outcome` says.
-    fn finish_search(&mut self, outcome: Result<(), String>, context: &mut Context<'_, Self>) {
-        self.take_over(context);
-        let was_stopped = self.search.as_ref().and_then(ActiveSearch::run).is_some_and(SearchRun::is_stopped);
-        let status = match outcome {
-            Ok(()) => {
-                if let Some(replaced) = self.results.replaced() {
-                    let message = replaced.message(was_stopped);
-                    StatusMessage::set(context, message);
-                }
-                if was_stopped { SearchStatus::Stopped } else { SearchStatus::Finished }
-            }
-            Err(message) => {
-                StatusMessage::set(context, message);
-                SearchStatus::Stopped
-            }
-        };
-        self.end_search(status, context);
-        self.catch_up(context);
-        context.notify();
-    }
-
-    /// Ends the search, if it runs, with `status`.
-    fn end_search(&mut self, status: SearchStatus, context: &mut Context<'_, Self>) {
-        if let Some(search) = self.search.as_mut().filter(|search| search.is_running())
-            && let SearchStatus::Running { run, following } = mem::replace(&mut search.status, status)
-        {
-            run.stop();
-            drop(following);
-            // What the threads have not handed over yet can be much.
-            drop_in_background(run, context);
-        }
-    }
-
     /// Ends the find step, if it runs. It opens nothing.
     fn end_step(&mut self) {
         if let Some(step) = self.step.as_mut().filter(|step| step.is_running()) {
             step.status = StepStatus::Stopped;
-        }
-    }
-
-    /// Ends the search, empties the results and forgets the filters.
-    fn empty_results(&mut self, context: &mut Context<'_, Self>) {
-        self.end_search(SearchStatus::Stopped, context);
-        self.search = None;
-        drop_in_background(self.selection.clear(), context);
-        self.catching_up = None;
-        self.showing = None;
-        self.filters = ResultFilters::default();
-        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).grouped(self.grouping);
-        drop_in_background(mem::replace(&mut self.results, emptied), context);
-        if !self.is_running() {
-            self.edits.forget_saved();
-            self.edited.clear();
         }
     }
 
@@ -501,94 +537,39 @@ impl FindInFiles {
         let was_open = mem::replace(&mut self.solution_path, open_path).is_some();
         if was_open {
             self.end_step();
-            self.empty_results(context);
+            for set in &self.sets {
+                set.update(context, |shown, set_context| {
+                    shown.is_kept = false;
+                    shown.empty_results(set_context);
+                    set_context.notify();
+                });
+            }
             context.notify();
         }
     }
 
-    /// Takes note of what happened to a document, for the results in it (FINDFILES-039).
+    /// Takes note of what happened to a document, for the results in it (FINDFILES-039) and for a find step that runs.
     fn follow_edits(&mut self, event: DocumentEditsEvent<'_>, context: &mut Context<'_, Self>) {
+        for set in &self.sets {
+            set.update(context, |shown, set_context| shown.follow_edits(event, set_context));
+        }
         let (path, text) = match event {
             DocumentEditsEvent::Edited { path, after, .. } => (path, Some(after)),
             DocumentEditsEvent::Saved { path, .. } | DocumentEditsEvent::Discarded { path } => (path, None),
         };
         let key = key_of(path);
-        let is_needed = self.is_running() || self.results.has_results_in(&key);
         match event {
-            // This is noted at any time: when a search finds text that is not saved, closing the document takes back edits from before the search.
             DocumentEditsEvent::Edited { edit, .. } => self.edits.record(key.as_path(), slice::from_ref(edit)),
             DocumentEditsEvent::Saved { unsaved_count, .. } => self.edits.mark_saved(key.as_path(), unsaved_count),
-            DocumentEditsEvent::Discarded { .. } => {
-                self.edits.take_back_unsaved(key.as_path());
-                // Places that are being worked out may follow the edits that are gone. The work begins again.
-                self.catching_up = None;
-                self.results.move_back(&key);
+            DocumentEditsEvent::Discarded { .. } => self.edits.take_back_unsaved(key.as_path()),
+        }
+        if !self.step.as_ref().is_some_and(ActiveStep::is_running) {
+            if text.is_none() {
+                self.edits.forget_saved_in(key.as_path(), self.edits.next_number());
             }
+        } else if let Some(step) = self.step.as_ref().and_then(ActiveStep::running).filter(|_| !matches!(event, DocumentEditsEvent::Saved { .. })) {
+            step.set_edited(&key, EditedFile { text: text.cloned(), first_edit: self.edits.next_number() });
         }
-        if !matches!(event, DocumentEditsEvent::Saved { .. }) {
-            self.tell_searches(&key, text);
-        }
-        if is_needed {
-            self.edited.insert(key);
-            self.catch_up(context);
-            context.notify();
-        } else if text.is_none() {
-            self.edits.forget_saved_in(key.as_path(), self.edits.next_number());
-        }
-    }
-
-    /// Tells what searches now that the document with the key `key` was edited, with its text, or `None` when it was closed without saving.
-    fn tell_searches(&self, key: &PathKey, text: Option<&TextSnapshot>) {
-        let file = EditedFile { text: text.cloned(), first_edit: self.edits.next_number() };
-        if let Some(run) = self.search.as_ref().and_then(ActiveSearch::run) {
-            run.set_edited(key, file.clone());
-        }
-        if let Some(step) = self.step.as_ref().and_then(ActiveStep::running) {
-            step.set_edited(key, file);
-        }
-    }
-
-    /// Makes the results follow the edits after [`FOLLOW_DELAY`], unless that is under way. While something runs the edits are kept, because results that are
-    /// still to come have to follow them too.
-    fn catch_up(&mut self, context: &mut Context<'_, Self>) {
-        if self.catching_up.is_some() || self.edited.is_empty() || self.is_running() {
-            return;
-        }
-        self.catching_up = Some(context.spawn(async move |service, task_context| {
-            task_context.background_executor().timer(FOLLOW_DELAY).await;
-            let Ok(Some((places, first_edit))) = service.update(task_context, |this, _| this.begin_catching_up()) else { return };
-            let moved: Vec<MovedPlaces> = task_context.background_spawn(async move { places.into_iter().map(PlacesToMove::follow).collect() }).await;
-            let caught_up = service.update(task_context, |this, update_context| {
-                for places_of_file in moved {
-                    this.results.move_to(places_of_file, &mut this.edits);
-                }
-                let Self { edited, edits, .. } = this;
-                edited.retain(|key| edits.steps(key.as_path(), first_edit..u64::MAX).next().is_some());
-                this.catching_up = None;
-                this.catch_up(update_context);
-                update_context.notify();
-            });
-            if caught_up.is_err() {
-                tracing::debug!("the results were gone before they followed the edits");
-            }
-        }));
-    }
-
-    /// Returns the places that have to follow edits, and the number of the first edit that they do not follow then, after edits have come for a moment. While
-    /// something runs it waits for its end.
-    fn begin_catching_up(&mut self) -> Option<(Vec<PlacesToMove>, u64)> {
-        if self.is_running() {
-            self.catching_up = None;
-            return None;
-        }
-        let first_edit = self.edits.next_number();
-        let Self { edited, edits, results, .. } = self;
-        // Edits that were kept for a search in case it would find something are not needed any more.
-        for key in edited.iter().filter(|key| !results.has_results_in(key)) {
-            edits.forget_saved_in(key.as_path(), first_edit);
-        }
-        edited.retain(|key| results.has_results_in(key));
-        Some((results.places_to_move(edited, edits), first_edit))
     }
 
     /// Ends the find step, which went in `direction` and began when `first_edit` was the number of the next edit, by going to the match that it found.
@@ -623,17 +604,13 @@ impl FindInFiles {
         if let Some(step) = &mut self.step {
             step.status = status;
         }
-        self.catch_up(context);
+        self.edits.forget_saved();
         context.notify();
     }
 
-    /// Returns the state of the results with those of `part` (FINDFILES-062).
-    fn results_state(&self, part: StatePart) -> Value {
-        let mut state = self.results.to_json(part, &self.edits, &self.selection);
-        if let Some(fields) = state.as_object_mut() {
-            fields.insert("search".to_owned(), self.search.as_ref().map_or(Value::Null, ActiveSearch::to_json));
-        }
-        state
+    /// Returns the state of the results in the window that was used last, with those of `part` (FINDFILES-062).
+    pub(crate) fn results_state(&self, part: StatePart, app: &App) -> Value {
+        self.used_last.read(app).state(part)
     }
 
     /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062).
@@ -655,6 +632,8 @@ impl FindInFiles {
             "newText": new_text.text,
             "earlierNewTexts": NewText::earlier_texts(app).texts(),
             "preserveCase": new_text.should_preserve_case,
+            "appendResults": self.should_append,
+            "appendWindow": self.window_to_append_to(app).map(|set| set.read(app).number),
             "lookInChoices": self.places.to_json(app),
             "step": self.step.as_ref().map(ActiveStep::to_json),
         })

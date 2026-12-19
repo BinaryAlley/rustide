@@ -12,6 +12,7 @@ use crate::{
     find_choice::FindChoice,
     find_commands::enable_while,
     grouping::{GROUP_BY_SETTING, Grouping},
+    result_set::ResultSet,
 };
 
 /// Edit > Find and Replace > Find in Files: opens the window (FINDFILES-001).
@@ -34,6 +35,8 @@ pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("find-in-files.cl
 pub(crate) const GROUP_BY: CommandId = CommandId::new("find-in-files.group-by");
 /// Toolbar: Keep Results (FINDFILES-037).
 pub(crate) const KEEP_RESULTS: CommandId = CommandId::new("find-in-files.keep-results");
+/// Shows one of the windows with results, on which the commands act then (FINDFILES-073).
+pub(crate) const SHOW_RESULTS: CommandId = CommandId::new("find-in-files.show-results");
 /// Toolbar: List View (FINDFILES-036).
 pub(crate) const LIST_VIEW: CommandId = CommandId::new("find-in-files.list-view");
 /// Toolbar: the search box for the results (FINDFILES-032).
@@ -49,13 +52,13 @@ const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the windo
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "choice",
-        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase, lookIn, includeMiscellaneousFiles or fileTypes.",
+        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase, lookIn, includeMiscellaneousFiles, fileTypes, appendResults or appendWindow.",
         kind: ParameterKind::Text,
         is_required: true,
     },
     CommandParameter {
         name: "value",
-        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document.",
+        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, and for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document, and the number of a window with results for appendWindow.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -85,22 +88,36 @@ const RESULT_TEXT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The input of [`SHOW_RESULTS`].
+const WINDOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "window",
+    description: "The number of the window with results, as the state find-in-files.results-windows lists it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// Returns the command that shows the window "Find and Replace".
 pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_FIND_WINDOW, "Find in Files").with_shortcut("Ctrl+Shift+F")
 }
 
-/// Registers the commands of both windows but the one that shows the first. `show_replace` is what Replace in Files does, and `modify_find` what Modify Find
-/// does.
+/// What the commands do that show a window.
+pub(crate) struct ShowingHandlers {
+    /// Replace in Files.
+    pub(crate) show_replace: CommandHandler,
+    /// Modify Find.
+    pub(crate) modify_find: CommandHandler,
+    /// [`SHOW_RESULTS`].
+    pub(crate) show_results: CommandHandler,
+}
+
+/// Registers the commands of the windows but the one that shows "Find and Replace". `showing` is what those do that show a window.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
-pub(crate) fn register_window_commands(
-    app: &mut App,
-    service: &Entity<FindInFiles>,
-    (show_replace, modify_find): (CommandHandler, CommandHandler),
-) -> Result<(), CommandError> {
+pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFiles>, showing: ShowingHandlers) -> Result<(), CommandError> {
+    let ShowingHandlers { show_replace, modify_find, show_results } = showing;
     CommandDispatcher::register(app, Command::new(REPLACE_IN_FILES, "Replace in Files").with_shortcut("Ctrl+Shift+H"), Some(show_replace))?;
     let changed = service.clone();
     let set_choice: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -113,12 +130,13 @@ pub(crate) fn register_window_commands(
         .with_agent_access(AgentAccess::UserOnly { reason: CHOICES_ARE_THE_USERS });
     CommandDispatcher::register(app, set_command, Some(set_choice))?;
     CommandDispatcher::register(app, Command::new(MODIFY_FIND, "Modify Find").with_icon("pencil"), Some(modify_find))?;
-    enable_while(app, MODIFY_FIND, service, FindInFiles::has_searched);
+    enable_while(app, MODIFY_FIND, service, |_, set, _| set.has_searched());
+    CommandDispatcher::register(app, Command::new(SHOW_RESULTS, "Show Find Results").with_parameters(WINDOW_PARAMETERS), Some(show_results))?;
     let copied = service.clone();
-    let copy: CommandHandler = Rc::new(move |_, handler_app| copied.read(handler_app).copy_selected(handler_app));
+    let copy: CommandHandler = Rc::new(move |_, handler_app| copied.read(handler_app).used_last().read(handler_app).copy_selected(handler_app));
     let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(RESULTS_KEY_CONTEXT).with_icon("copy");
     CommandDispatcher::register(app, copy_command, Some(copy))?;
-    enable_while(app, COPY, service, FindInFiles::has_selected_result);
+    enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
     register_filter_commands(app, service)?;
     for command in placeholder_commands() {
         CommandDispatcher::register(app, command, None)?;
@@ -126,14 +144,15 @@ pub(crate) fn register_window_commands(
     Ok(())
 }
 
-/// Registers the commands that decide which results are shown, and how (FINDFILES-072).
+/// Registers the commands that decide which results are shown, and how (FINDFILES-072), and whether they are kept (FINDFILES-073).
 fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
     // Returns a handler that does `change` with the value of the argument `name`, which has to be there.
-    let changing = |name: &'static str, change: fn(&mut FindInFiles, &str, &mut Context<'_, FindInFiles>) -> Result<(), String>| -> CommandHandler {
+    let changing = |name: &'static str, change: fn(&mut ResultSet, &str, &mut Context<'_, ResultSet>) -> Result<(), String>| -> CommandHandler {
         let changed = service.clone();
         Rc::new(move |arguments, handler_app| {
             let value = arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))?;
-            changed.update(handler_app, |this, context| change(this, value, context))
+            let results = changed.read(handler_app).used_last().clone();
+            results.update(handler_app, |this, context| change(this, value, context))
         })
     };
     let filter = changing("filter", |this, name, context| {
@@ -141,7 +160,7 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(FILTER_RESULTS, "Filter Find Results").with_parameters(FILTER_PARAMETERS), Some(filter))?;
-    let search = changing("text", FindInFiles::filter_by_text);
+    let search = changing("text", ResultSet::filter_by_text);
     CommandDispatcher::register(app, Command::new(SEARCH_RESULTS, "Search Find Results").with_parameters(RESULT_TEXT_PARAMETERS), Some(search))?;
     let group: CommandHandler = Rc::new(move |arguments, handler_app| {
         let grouping = Grouping::from_argument(arguments.get("grouping").unwrap_or_default())?;
@@ -151,20 +170,20 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
     CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Find Results").with_parameters(GROUPING_PARAMETERS), Some(group))?;
     let cleared = service.clone();
     let clear: CommandHandler = Rc::new(move |_, handler_app| {
-        cleared.update(handler_app, FindInFiles::clear_filters);
+        let results = cleared.read(handler_app).used_last().clone();
+        results.update(handler_app, ResultSet::clear_filters);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
-    enable_while(app, CLEAR_ALL_FILTERS, service, FindInFiles::has_filters);
+    enable_while(app, CLEAR_ALL_FILTERS, service, |_, set, _| set.has_filters());
+    let kept = service.clone();
+    let keep: CommandHandler = Rc::new(move |_, handler_app| kept.update(handler_app, FindInFiles::toggle_kept));
+    CommandDispatcher::register(app, Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"), Some(keep))?;
+    enable_while(app, KEEP_RESULTS, service, FindInFiles::can_toggle_kept);
     Ok(())
 }
 
 /// Returns the commands of the windows that do nothing yet.
-fn placeholder_commands() -> [Command; 3] {
-    [
-        Command::new(CHOOSE_FOLDERS, "Choose Search Folders..."),
-        Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"),
-        Command::new(LIST_VIEW, "List View").with_icon("list-view"),
-    ]
-    .map(Command::not_implemented)
+fn placeholder_commands() -> [Command; 2] {
+    [Command::new(CHOOSE_FOLDERS, "Choose Search Folders..."), Command::new(LIST_VIEW, "List View").with_icon("list-view")].map(Command::not_implemented)
 }

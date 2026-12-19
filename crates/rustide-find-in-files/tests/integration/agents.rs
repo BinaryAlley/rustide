@@ -6,7 +6,7 @@ use rustide_workspace::fixtures::SolutionOnDisk;
 
 use crate::{
     find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, SEARCH, file_name, found_files, ids, items, shop, value_at},
-    window_shell::{SEARCH_RESULTS, WindowShell},
+    window_shell::{KEEP_RESULTS, SEARCH_RESULTS, WindowShell},
 };
 
 /// Runs the command `id` with the arguments `pairs`, as an agent that was given no folder does, to its end.
@@ -255,4 +255,40 @@ fn next_result_when_the_user_filtered_the_results_should_lead_an_agent_only_to_t
 
     // Assert
     assert_eq!(visited, ["Cart.cs", "Item.cs", "Price.cs", "Cart.cs"]);
+}
+
+/// Covers FINDFILES-064 and FINDFILES-072: the state still has the results that the user's filters hide, so an agent can go to one of them.
+#[test]
+fn go_to_result_when_the_user_hid_the_result_should_take_an_agent_there() {
+    // Arrange
+    let files = shop();
+    let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    let found = windows.shell.find("Total", &[]);
+    let position = items(&found).iter().position(|item| file_name(item) == "Price.cs").expect("the file is found");
+    windows.shell.run(SEARCH_RESULTS, &[("text", "Cart.cs")]);
+
+    // Act
+    let outcome = run_as_agent(&windows.shell, GO_TO_RESULT, &[("result", &ids(&found)[position])]);
+
+    // Assert
+    assert_eq!((outcome, file_name(&windows.shell.active_document())), (CommandOutcome::Completed, "Price.cs".to_owned()));
+    assert_eq!(windows.shown(), ["Cart.cs:1"], "the filters of the user stay");
+}
+
+/// Covers FINDFILES-064 and FINDFILES-073: what the user keeps is not overwritten by an agent's search either.
+#[test]
+fn find_all_when_the_user_keeps_the_results_should_give_an_agent_another_window() {
+    // Arrange
+    let files = shop();
+    let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    let kept = windows.shell.find("Total", &[]);
+    windows.shell.run(KEEP_RESULTS, &[]);
+
+    // Act
+    run_as_agent(&windows.shell, FIND_ALL, &[("text", "one"), ("lookIn", "entire-solution")]);
+
+    // Assert
+    assert_eq!(windows.titles(), [("Find \"Total\"".to_owned(), true), ("Find \"one\"".to_owned(), false)]);
+    windows.show_results(1);
+    assert_eq!(windows.shell.results(), kept);
 }

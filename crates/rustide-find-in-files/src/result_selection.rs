@@ -3,12 +3,12 @@
 use gpui::{App, ClipboardItem, Entity};
 use rustide_user_interface::{DocumentFocus, FileAccess, ListRows as _, SelectionChange, drop_in_background, go_to_place};
 
-use crate::{FindInFiles, result_row_key::ResultRowKey, search_access::SearchAccess};
+use crate::{result_row_key::ResultRowKey, result_set::ResultSet, search_access::SearchAccess};
 
 /// What is answered when there is nothing to go to.
 const NO_RESULT: &str = "There is no result to go to.";
 
-impl FindInFiles {
+impl ResultSet {
     /// Does what choosing the row `text` of the results means. When it becomes the only selected row and is a result, its place is shown, with the focus as
     /// `focus` says. A group is only selected, and so is a row that joins others, because the document can show one place.
     ///

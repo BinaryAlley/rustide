@@ -21,15 +21,19 @@ fn root() -> PathBuf {
     PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" })
 }
 
+/// Returns what was found in the file `name`, which is a path below [`root`]: a match in each of its `line_count` lines.
+fn found_in(name: &str, line_count: usize) -> FoundFile {
+    let pattern = Regex::new("Total").expect("the expression is valid");
+    let path: PathBuf = root().components().chain(PathBuf::from(name).components()).collect();
+    let lines = MatchingLines::find(&"Total\n".repeat(line_count), &pattern, true, &AtomicBool::new(false)).expect("the search goes to its end");
+    FoundFile { key: PathKey::new(&normalize_lexically(&path)), destination: PathDestination::by_name(&path), path, first_edit: None, lines }
+}
+
 /// Returns the rows of the files `names`, which are paths below [`root`] in their order, each with a match in each of its `line_count` lines.
 fn rows_of(names: &[&str], line_count: usize) -> ResultRows {
-    let pattern = Regex::new("Total").expect("the expression is valid");
     let mut rows = ResultRows::new(50);
     for name in names {
-        let path: PathBuf = root().components().chain(PathBuf::from(name).components()).collect();
-        let lines = MatchingLines::find(&"Total\n".repeat(line_count), &pattern, true, &AtomicBool::new(false)).expect("the search goes to its end");
-        let key = PathKey::new(&normalize_lexically(&path));
-        rows.add(FoundFile { key, destination: PathDestination::by_name(&path), path, first_edit: None, lines }, 0);
+        rows.add(found_in(name, line_count), 0);
         rows.show_rest(&ResultFilters::default(), &AtomicBool::new(false));
     }
     rows
@@ -219,4 +223,26 @@ fn is_rest_small_when_there_is_much_to_look_at_should_return_false() {
 
     // Assert
     assert_eq!((without_text, with_text, rows.is_rest_small(&filters), rows.has_rest()), (true, false, true, false));
+}
+
+/// Covers FINDFILES-073: each search has an order of its own, so a file that two of them found something in is there twice.
+#[test]
+fn find_files_when_several_searches_found_something_should_return_the_file_of_each() {
+    // Arrange
+    let mut rows = rows_of(&["a/B.cs", "a/D.cs"], 1);
+    rows.begin_part();
+    rows.begin_part();
+    for name in ["a/A.cs", "a/B.cs"] {
+        rows.add(found_in(name, 1), 0);
+    }
+    rows.show_rest(&ResultFilters::default(), &AtomicBool::new(false));
+
+    // Act
+    let indexes = ["a/A.cs", "a/B.cs", "a/D.cs", "a/E.cs"].map(|name| rows.find_files(&found_in(name, 1).key));
+
+    // Assert
+    assert_eq!(indexes, [vec![2], vec![0, 3], vec![1], Vec::new()]);
+    let shared = root().join("a").display().to_string();
+    let shared_row = format!("{shared} (4)");
+    assert_eq!(written(&rows), [shared_row.as_str(), "  B.cs (1)", "    1", "  D.cs (1)", "    1", "  A.cs (1)", "    1", "  B.cs (1)", "    1"]);
 }

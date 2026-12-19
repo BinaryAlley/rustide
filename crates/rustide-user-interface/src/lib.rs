@@ -213,7 +213,7 @@ pub use closed_folders::ClosedFolders;
 pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent};
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,
-    StartingCommandHandler, agent_refusal,
+    StartingCommandHandler, ToolWindowCommandEnablement, agent_refusal,
 };
 pub use corner_box::CornerBox;
 pub use counts::{to_count, to_float};

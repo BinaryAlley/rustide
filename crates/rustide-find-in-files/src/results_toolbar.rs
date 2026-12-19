@@ -2,32 +2,33 @@
 
 use rustide_text_search::{SearchOption, quoted};
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox};
+use rustide_user_interface::{ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox};
 
 use crate::{
-    FindInFiles,
     active_search::{ActiveSearch, SearchStatus},
     file_types::FileTypes,
     find_choice::PRESERVE_CASE_LABEL,
     find_commands::{NEXT_RESULT, PREVIOUS_RESULT, REFRESH, STOP},
     result_list::ResultList,
+    result_set::ResultSet,
     search_place::SearchPlace,
     window_commands::{CLEAR_ALL_FILTERS, COPY, FILTER_RESULTS, GROUP_BY, KEEP_RESULTS, LIST_VIEW, MODIFY_FIND, SEARCH_RESULTS},
 };
 
-/// Returns the toolbar's controls for the results of `service`, left to right. `prepare` gives the box that filters the files, the one that groups and the one
-/// that searches what they do when they are used.
+/// Returns the toolbar's controls for the window `tool_window` with the results `set`, left to right. They say what can be done with these results, also while
+/// another window was used last (FINDFILES-073). `prepare` gives the box that filters the files, the one that groups and
+/// the one that searches what they do when they are used.
 pub(crate) fn toolbar_items(
-    service: &FindInFiles,
+    (set, tool_window): (&ResultSet, ToolWindowId),
     metrics: &ThemeMetrics,
     prepare: impl FnOnce([ToolbarDropDownBox; 2], ToolbarSearchBox) -> ([ToolbarDropDownBox; 2], ToolbarSearchBox),
 ) -> Vec<ToolbarItem> {
-    let filter = service.filters.files().label();
+    let filter = set.filters.files().label();
     let filter_box = ToolbarDropDownBox::new(FILTER_RESULTS, filter, "Files whose results are shown", metrics.find_results_filter_box_width);
-    let group_box = ToolbarDropDownBox::new(GROUP_BY, service.grouping().label(), "Group by", metrics.find_results_group_box_width);
+    let group_box = ToolbarDropDownBox::new(GROUP_BY, set.grouping().label(), "Group by", metrics.find_results_group_box_width);
     let plain_search_box = ToolbarSearchBox::new(SEARCH_RESULTS, "Search Find Results", metrics.find_results_search_box_width);
     let ([files, groups], search_box) = prepare([filter_box, group_box], plain_search_box);
-    vec![
+    let items = [
         ToolbarItem::DropDownBox(files),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(COPY, "copy", "Copy (Ctrl+C)")),
@@ -41,12 +42,13 @@ pub(crate) fn toolbar_items(
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(STOP, "stop-search", "Stop (Alt+F3, S)")),
         ToolbarItem::Button(ToolbarButton::new(REFRESH, "refresh", "Refresh")),
-        ToolbarItem::Button(ToolbarButton::new(KEEP_RESULTS, "status-padlock", "Keep Results").with_text("Keep Results")),
+        ToolbarItem::Button(ToolbarButton::new(KEEP_RESULTS, "status-padlock", "Keep Results").with_text("Keep Results").checked(set.is_kept)),
         ToolbarItem::Button(ToolbarButton::new(LIST_VIEW, "list-view", "List View").with_text("List View")),
         ToolbarItem::Separator,
         ToolbarItem::Button(ToolbarButton::new(MODIFY_FIND, "pencil", "Modify Find").with_text("Modify Find")),
         ToolbarItem::SearchBox(search_box),
-    ]
+    ];
+    items.into_iter().map(|item| item.of_tool_window(tool_window)).collect()
 }
 
 /// Returns the title of the window while it shows the results of `search`, or of none.

@@ -1,6 +1,6 @@
 //! The [`BlockList`] type.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// How many items a block holds.
 const BLOCK_LENGTH: usize = 512;
@@ -63,6 +63,20 @@ impl<T: Clone> BlockList<T> {
         let Some(block) = self.blocks.partition_point(begins_before).checked_sub(1) else { return 0 };
         let in_block = self.blocks.get(block).map_or(0, |items| items.partition_point(&is_before));
         block.saturating_mul(BLOCK_LENGTH).saturating_add(in_block)
+    }
+
+    /// Does the same among the items at `range` only.
+    pub(crate) fn partition_point_in(&self, range: Range<usize>, is_before: impl Fn(&T) -> bool) -> usize {
+        let Range { mut start, mut end } = range;
+        while start < end {
+            let middle = start.midpoint(end);
+            if self.get(middle).is_some_and(&is_before) {
+                start = middle.saturating_add(1);
+            } else {
+                end = middle;
+            }
+        }
+        start
     }
 }
 

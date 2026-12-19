@@ -8,7 +8,8 @@ use rustide_user_interface::{DocumentWell, SolutionService, StatePart, StatusMes
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{
-    file_types::FileTypes, find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices, search_place::SearchPlace,
+    file_types::FileTypes, find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, result_set::PlannedSearch, search_choices::SearchChoices,
+    search_place::SearchPlace,
 };
 
 /// Returns Find in Files with nothing open, what it searches for, and a pattern that the check would not let through, because it is too large.
@@ -40,13 +41,15 @@ fn start_search_when_the_pattern_cannot_be_used_should_stop_and_say_why() {
     let (find, choices, pattern) = find_with_a_pattern_that_is_too_large(&context);
 
     // Act
-    let started = context.update(|app| find.update(app, |this, find_context| this.start_search(choices, pattern, SearchPlace::OpenDocuments, find_context)));
+    let started = context.update(|app| {
+        find.update(app, |this, find_context| this.start_search((PlannedSearch { choices, place: SearchPlace::OpenDocuments }, pattern), None, find_context))
+    });
     settle(&context);
 
     // Assert
     assert!(started.is_ok(), "{started:?}");
     let (state, status, is_running) =
-        context.read(|app| (find.read(app).results_state(StatePart::new(None, None)), StatusMessage::text(app), find.read(app).is_running()));
+        context.read(|app| (find.read(app).results_state(StatePart::new(None, None), app), StatusMessage::text(app), find.read(app).is_running(app)));
     assert_eq!(state["search"]["status"], "stopped");
     assert!(status.contains("too large"), "{status}");
     assert!(!is_running);

@@ -354,3 +354,28 @@ fn is_shown_when_the_window_is_moved_about_should_say_whether_its_content_can_be
     assert_eq!((hidden, slid_out), ((false, false), (true, false)));
     assert!(!is_shown(EXPLORER) && !is_shown(ToolWindowId::new("unknown")));
 }
+
+/// Covers FINDFILES-073: a feature is told that its window was closed, and not when the layout is reset, which closes windows too.
+#[test]
+fn close_when_run_should_say_which_window_was_closed_unlike_a_reset() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    let (signal, closed) = async_channel::unbounded::<ToolWindowId>();
+    let _subscription = context.update(|app| {
+        app.subscribe(&docking, move |_, event: &DockingEvent, _| {
+            if let DockingEvent::Closed(id) = *event {
+                let sent = signal.try_send(id);
+                assert_eq!(sent, Ok(()));
+            }
+        })
+    });
+
+    // Act
+    let outcome = run_for(&context, CLOSE_TOOL_WINDOW, OUTPUT);
+    let _reset = context.update(|app| CommandDispatcher::run(RESET_WINDOW_LAYOUT, &CommandArguments::default(), app));
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!((closed.try_recv(), closed.try_recv().is_err()), (Ok(OUTPUT), true));
+}

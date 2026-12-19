@@ -5,11 +5,14 @@ use std::rc::Rc;
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{
-    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, DocumentFocus, NewText, SelectionChange, SharedSearch,
-    StartingCommandHandler,
+    CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandHandler, DocumentFocus, NewText, SelectionChange, SharedSearch, StartingCommandHandler,
+    ToolWindowCommandEnablement,
 };
 
-use crate::{FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices};
+use crate::{
+    FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, result_set::ResultSet, results_windows::results_in,
+    search_choices::SearchChoices,
+};
 
 /// Lists every match (FINDFILES-020).
 pub(crate) const FIND_ALL: CommandId = CommandId::new("find-in-files.find-all");
@@ -66,6 +69,24 @@ const SEARCH_PARAMETERS: [CommandParameter; 7] = {
     [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files]
 };
 
+/// The input of [`FIND_ALL`].
+const FIND_ALL_PARAMETERS: [CommandParameter; 9] = {
+    let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files] = SEARCH_PARAMETERS;
+    let append_results = CommandParameter {
+        name: "appendResults",
+        description: "Whether the results are added to those of a window that is there, behind them and without the lines that it has already: true or false; as the user chose last when left out. While no window is there it does nothing.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    let append_window = CommandParameter {
+        name: "appendWindow",
+        description: "The number of that window, as the state find-in-files.results-windows lists it; the one that the user chose, or else the one that was used last, when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files, append_results, append_window]
+};
+
 /// The input of the commands that replace.
 const REPLACE_PARAMETERS: [CommandParameter; 9] = {
     let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files] = SEARCH_PARAMETERS;
@@ -107,19 +128,23 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
     let stop: CommandHandler = Rc::new(move |_, handler_app| stopped.update(handler_app, FindInFiles::stop));
     let stop_command = Command::new(STOP, "Stop Find").with_shortcut("Alt+F3, S").with_more_shortcuts(&["Ctrl+Break"]).with_preferred_context(FIND_KEY_CONTEXT);
     CommandDispatcher::register(app, stop_command, Some(stop))?;
-    enable_while(app, STOP, service, FindInFiles::is_running);
+    enable_while(app, STOP, service, |find, set, _| find.can_stop(set));
     let chosen = service.clone();
     let go_to_result: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = arguments.get("result").unwrap_or_default();
-        FindInFiles::go_to_result(&chosen, id, (selection_change(arguments)?, document_focus(arguments)?), handler_app)
+        let results = chosen.read(handler_app).used_last().clone();
+        ResultSet::go_to_result(&results, id, (selection_change(arguments)?, document_focus(arguments)?), handler_app)
     });
     CommandDispatcher::register(app, Command::new(GO_TO_RESULT, "Go to Find Result").with_parameters(RESULT_PARAMETERS), Some(go_to_result))?;
     let neighbors = [(NEXT_RESULT, "Next Find Result", "F8", true), (PREVIOUS_RESULT, "Previous Find Result", "Shift+F8", false)];
     for (id, label, shortcut, is_forward) in neighbors {
         let listed = service.clone();
-        let go_to_neighbor: CommandHandler = Rc::new(move |_, handler_app| FindInFiles::go_to_neighbor(&listed, is_forward, handler_app));
+        let go_to_neighbor: CommandHandler = Rc::new(move |_, handler_app| {
+            let results = listed.read(handler_app).used_last().clone();
+            ResultSet::go_to_neighbor(&results, is_forward, handler_app)
+        });
         CommandDispatcher::register(app, Command::new(id, label).with_shortcut(shortcut), Some(go_to_neighbor))?;
-        enable_while(app, id, service, FindInFiles::has_results);
+        enable_while(app, id, service, |_, set, _| set.has_results());
     }
     Ok(())
 }
@@ -134,9 +159,10 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
     let searched = service.clone();
     let find_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
         let choices = choices_of(arguments, handler_app)?;
-        searched.update(handler_app, |find, context| find.find_all(choices, context))
+        let append_to = window_to_append_to(&searched, arguments, handler_app)?;
+        searched.update(handler_app, |find, context| find.find_all(choices, append_to.as_ref(), context))
     });
-    CommandDispatcher::register_starting(app, Command::new(FIND_ALL, "Find All in Files").with_parameters(&SEARCH_PARAMETERS), find_all)?;
+    CommandDispatcher::register_starting(app, Command::new(FIND_ALL, "Find All in Files").with_parameters(&FIND_ALL_PARAMETERS), find_all)?;
     for (id, label, direction) in steps {
         let stepping = service.clone();
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
@@ -148,7 +174,7 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
     let refreshed = service.clone();
     let refresh: StartingCommandHandler = Rc::new(move |_, handler_app| refreshed.update(handler_app, FindInFiles::refresh));
     CommandDispatcher::register_starting(app, Command::new(REFRESH, "Refresh Find Results"), refresh)?;
-    enable_while(app, REFRESH, service, FindInFiles::has_searched);
+    enable_while(app, REFRESH, service, |_, set, _| set.has_searched());
     Ok(())
 }
 
@@ -175,11 +201,14 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
     CommandDispatcher::register_starting(app, Command::new(REPLACE_NEXT, "Replace Next in Files").with_parameters(&REPLACE_PARAMETERS), replace_next)
 }
 
-/// Enables the command `id` while `condition` holds for `service`.
-pub(crate) fn enable_while(app: &mut App, id: CommandId, service: &Entity<FindInFiles>, condition: fn(&FindInFiles) -> bool) {
+/// Enables the command `id`, which acts on a window with results, while `condition` holds for `service` and the results there (FINDFILES-073).
+pub(crate) fn enable_while(app: &mut App, id: CommandId, service: &Entity<FindInFiles>, condition: fn(&FindInFiles, &ResultSet, &App) -> bool) {
     let asked = service.clone();
-    let enablement: CommandEnablement = Rc::new(move |enabled_app| condition(asked.read(enabled_app)));
-    CommandDispatcher::set_enablement(app, id, enablement);
+    let enablement: ToolWindowCommandEnablement = Rc::new(move |tool_window, enabled_app| {
+        let find = asked.read(enabled_app);
+        condition(find, results_in(find, tool_window).read(enabled_app), enabled_app)
+    });
+    CommandDispatcher::set_tool_window_enablement(app, id, enablement);
 }
 
 /// Returns what the argument `selection` says becomes of the other rows: they are unselected when it is left out.
@@ -215,4 +244,28 @@ fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, 
         choices.should_include_miscellaneous_files = value.parse().map_err(|_| "includeMiscellaneousFiles is either true or false.".to_owned())?;
     }
     Ok(choices)
+}
+
+/// Returns the results of the window to which `arguments` say that those of a search are added, with what the user chose last for what they leave out, or
+/// `None` when they have a window of their own.
+///
+/// # Errors
+///
+/// Returns which argument makes no sense, or that the window is not there.
+fn window_to_append_to(service: &Entity<FindInFiles>, arguments: &CommandArguments, app: &App) -> Result<Option<Entity<ResultSet>>, String> {
+    let find = service.read(app);
+    if !flag_of(arguments, "appendResults")?.unwrap_or(find.should_append) {
+        return Ok(None);
+    }
+    arguments.get("appendWindow").map_or_else(|| Ok(find.window_to_append_to(app)), |number| find.open_set_named(number, app).map(Some))
+}
+
+/// Returns whether the argument `name` is on, or `None` when it is left out.
+///
+/// # Errors
+///
+/// Returns that it is neither on nor off.
+fn flag_of(arguments: &CommandArguments, name: &str) -> Result<Option<bool>, String> {
+    let is_on = |text: &str| text.parse().map_err(|_| format!("{name} is either true or false."));
+    arguments.get(name).map(is_on).transpose()
 }
