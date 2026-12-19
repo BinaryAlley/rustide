@@ -250,7 +250,10 @@ The File menu names the active document in some items; this spec writes it as Cu
     With the focus elsewhere in a tool window they would mean the items selected there, which Rustide cannot do yet, so
     there they are disabled rather than change a document the user is not working in (inferred). *Revised (2026-12-18):*
     with the focus in the tree of Solution Explorer, Cut, Copy, Paste and Delete act on the items selected there as soon
-    as those commands exist (FILEOP-006). Duplicate is disabled in a text field as well (inferred).
+    as those commands exist (FILEOP-006). Duplicate is disabled in a text field as well (inferred). *Revised
+    (2026-12-19):* every tool window can offer a command of its own for any of these rows, as a built-in window does for
+    its list: Copy and Select All in Output, Select All in the Error List. The row and its shortcut run it while the
+    window is in use; a row for which the window offers nothing is disabled (decision).
   - Paste is also disabled when the clipboard holds no text (inferred; the capture shows it disabled, and what was on
     the clipboard is not known). Cut and Copy are enabled with nothing selected, since they take the whole line
     (EDITOR-071; capture: enabled, the selection is not visible). In a text field they need a selection (inferred).

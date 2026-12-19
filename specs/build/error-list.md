@@ -68,7 +68,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 - **ERRORLIST-005** (stage 1) — **Empty texts**, centered at the top of the list in the dimmer gray of THEMEDARK-019
   (decision): "Build the solution to see its errors and warnings here." before the first build, "No errors, warnings or
   messages." after a build without any, and "No entry matches the filters." when filters hide all entries. Without a
-  solution the list is blank.
+  solution the list is blank, and while a build runs that has reported nothing yet it keeps the text it had (decision, 2026-12-19).
 
 ### Severity buttons
 
@@ -79,7 +79,7 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   Error" and "2 Errors" (public documentation: published screenshots). While a scope, a column filter or a search hides
   some of them, it reads "2 of 7 Errors" (public documentation). A button that is off counts as a filter too: it reads
   "0 of 2 Warnings", and "0 Messages" when there are none (observed). Numbers of 10,000 and more have separators,
-  "12,345 Warnings" (decision).
+  "12,345 Warnings" (decision). The word goes by the number in total: "0 of 1 Error" (decision, 2026-12-19).
 - **ERRORLIST-012** (stage 1) — The choice is remembered for the IDE, as the settings `error-list.show-errors`,
   `error-list.show-warnings` and `error-list.show-messages` (ADR 0004). When a build fails while errors are switched
   off, they stay off; the count shows them (decision).
@@ -129,7 +129,9 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
 
 - **ERRORLIST-025** (stage 1) — **Select**: a click, Up, Down, Page Up, Page Down, Home and End; Ctrl and Shift select
   several, Ctrl+A all that are shown (inferred). A row under the pointer does not change its look (observed). The look
-  is that of a selected row in Solution Explorer, with and without the focus (THEMEDARK-217).
+  is that of a selected row in Solution Explorer, with and without the focus (THEMEDARK-217). Shift selects from the entry
+  that was last selected without it; with nothing selected, Down selects the first entry. A right click on an entry that
+  is not selected selects only it, on one of several selected ones it keeps them (decision, 2026-12-19).
 - **ERRORLIST-026** (stage 1) — **Open**: a double-click (public documentation) or Enter (inferred) opens the file with
   the line in view and the caret at the column, and the editor gets the focus. If the message names a range it is not
   selected (decision). An entry without a file does nothing more than stay selected; one whose file no longer exists
@@ -221,13 +223,19 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   number of entries shown, the position of the first one returned, the counts for each severity (shown and in total),
   the severity buttons, scope, order, filters, grouping and search, the number of the build the list is of, and whether
   entries were left out (ERRORLIST-041).
-- **ERRORLIST-061** (stage 1) — Commands: `error-list.open-entry` and `error-list.select-entry` with an `entry` id;
+- **ERRORLIST-061** (stage 1) — Commands: `error-list.open-entry` and `error-list.select-entry` with an `entry` id; the
+  latter takes `selection` too: `only`, which is meant when it is left out, `toggle` as with Ctrl, or `range` as with
+  Shift; `error-list.select-all`, which Edit > Select All runs while the list is in use (MENUBAR-030);
   `error-list.toggle-errors`, `error-list.toggle-warnings`, `error-list.toggle-messages`. From stage 2:
   `error-list.sort`, `error-list.search`, `error-list.clear-search`, `error-list.next-entry`,
-  `error-list.previous-entry`, `error-list.copy-row`, `error-list.show-help`. An id stays valid until the entry is
+  `error-list.previous-entry`, `error-list.copy`, `error-list.copy-row`, `error-list.show-help`. An id stays valid until the entry is
   replaced; an unknown one is refused with a message (AGENTS.md rule 22). From stage 3: `error-list.set-scope`,
   `error-list.set-column-filter`, `error-list.clear-all-filters`, `error-list.group-by`, `error-list.toggle-column`,
   `error-list.move-column`, `error-list.toggle-details`. From stage A: `error-list.select-source`.
+- **ERRORLIST-064** (stage 1) — **State `error-list.window`**: what a person sees of the window besides the entries: the
+  toolbar, the columns, the rows on the screen with the text of each cell, the text of an empty list, the line about
+  entries that were left out, and the context menu. The scope, order, filters, grouping and search of ERRORLIST-060 join
+  the entries' state with the stage that brings them (decision, 2026-12-19).
 - **ERRORLIST-062** (stage 1) — The toolbar's controls are listed with command, tooltip, whether each is enabled and
   `isImplemented` (NOTDONE-006). Tooltips: "Scope of the list", "Show or hide errors", "Show or hide warnings", "Show or
   hide messages", "Clear All Filters", "Source of the entries" (decision, our words).
