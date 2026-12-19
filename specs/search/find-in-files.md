@@ -251,7 +251,7 @@ All of this is decision, 2026-12-19, except where marked.
   folders that they were given. The folders used last are in the list of Look in.
 - **FINDFILES-077** (stage 2) — **Messages and focus.** The settings of Quick Find for messages and for filling the search
   text hold here too (QUICKFIND-040). After Find All the list has the focus, also when it is empty, without a selected
-  row; Down selects the first. An agent's search moves no focus.
+  row; Down selects the first row, which is a folder in the grouped list. An agent's search moves no focus.
 - **FINDFILES-078** (stage 2) — **Names.** Choices, arguments and state: `fileTypes`, `includeMiscellaneousFiles`,
   `earlierFileTypes`. `find-in-files.filter-results` takes `filter` (`all-files`, `current-document`, `changed-documents`,
   `open-documents`), `find-in-files.group-by` takes `grouping` (`path`, `path-then-file`, `none`),
