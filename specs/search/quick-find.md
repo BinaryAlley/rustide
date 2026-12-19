@@ -150,7 +150,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   begins after the caret, so it always gets past it.
 - **Matches over several lines**: marked on each line; the box itself holds one line, where `\r?\n` stands for a line end.
 - **Find Next while the text is being edited in another place by an agent**: it goes by the text as it is then.
-- **100,000 matches and more**: all are counted as far as 1,000,000; after that the number reads "1,000,000+" (decision).
+- **100,000 matches and more**: all are counted as far as 1,000,000; after that the number reads "1,000,000+" (decision). Find Next and Find
+  Previous reach the matches after those too.
 
 ## Open questions
 
