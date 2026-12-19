@@ -86,7 +86,7 @@ fn is_no_question_open(state: Option<&(Value, bool)>) -> bool {
 }
 
 /// Returns whether `result` is the refusal of a command that needs the permission `name`.
-fn is_refused(result: Option<&(Value, bool)>, name: &str) -> bool {
+pub(crate) fn is_refused(result: Option<&(Value, bool)>, name: &str) -> bool {
     result.is_some_and(|(value, is_error)| {
         let message = value.get("message").and_then(Value::as_str).unwrap_or_default();
         *is_error && message.contains(name) && message.contains("did not run") && message.contains("Only the user can turn")

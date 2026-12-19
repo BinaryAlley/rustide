@@ -91,7 +91,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   a **kind** that a feature registers (`QuestionKind`), and lists the **items** it is about (`QuestionItem`).
 - **Answer**: one of the things a question can be answered with, each with a button (`QuestionAnswer`). The **default
   answer** never loses anything and has the focus at first; the **way out** changes nothing, and Esc gives it.
-- **Save prompt**: the question whether to save documents with unsaved changes before they close or Rustide exits.
+- **Save prompt**: the question whether to save documents with unsaved changes before they close, Rustide exits, or Git
+  reads their files.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
 - **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc
@@ -258,3 +259,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`OngoingOperation`). Its **current** side has the user's own commits; the other is the **incoming** one.
 - **Followed branch**: the branch on the server that a branch exchanges commits with (`FollowedBranch`). **Outgoing**
   commits are not on the server yet, **incoming** ones are not in the branch yet (`CommitCounts`).
+- **Operation**: something Rustide has Git change in the repository, such as staging files or a commit (`GitOperation`).
+  Not to be confused with an ongoing operation, which is Git's own. An **operation runner** does it in the background
+  (`OperationRunner`), and how it ended is its **outcome** (`OperationOutcome`).
+- **Over**: an operation is over when the repository has been read again after it ended. Until then it counts as running.
+- **Message bar**: the place that says how the last operation went (`BarMessage`).
+- **Unfinished commit message**: what the user has typed for the next commit of a repository (`CommitMessages`).
+  Rustide keeps it in a file from one run to the next (`CommitMessageFiles`).
+- **Prepared message**: the message that Git has ready for the commit that finishes a merge, cherry-pick or revert.
+- **Scope**: which changes a commit takes: what is staged, all of them, or all but new files (`CommitScope`).

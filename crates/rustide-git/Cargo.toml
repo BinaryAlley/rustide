@@ -1,6 +1,6 @@
 [package]
 name = "rustide-git"
-description = "Git in Rustide: reads the state of the solution's repository with the installed Git program."
+description = "Git in Rustide: reads the state of the solution's repository with the installed Git program and runs what the user does with it."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ autotests = false
 [features]
 # Exposes the `fixtures` module to the integration tests of this crate and others. A feature crate cannot turn it on with a dev-dependency on itself, as other
 # crates do: the layer check takes that for a dependency on a feature crate.
-fixtures = ["dep:rustide-testkit", "dep:tempfile"]
+fixtures = ["dep:rustide-testkit"]
 
 [dependencies]
 async-channel.workspace = true
@@ -20,17 +20,17 @@ parking_lot.workspace = true
 rustide-commands.workspace = true
 rustide-platform.workspace = true
 rustide-testkit = { workspace = true, optional = true }
+rustide-text.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
 serde_json.workspace = true
-tempfile = { workspace = true, optional = true }
+tempfile.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 rustide-testkit.workspace = true
-tempfile.workspace = true
 
 [[test]]
 name = "integration"

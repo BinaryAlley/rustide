@@ -114,10 +114,7 @@ impl TestRepository {
     /// Returns what Git said when it fails.
     pub fn git_in<Argument: AsRef<OsStr>>(&self, folder: &Path, arguments: impl IntoIterator<Item = Argument>, input: &[u8]) -> io::Result<String> {
         let mut command = Command::new("git");
-        command.args(arguments).current_dir(folder).envs(self.variables()).env("GIT_EDITOR", "true");
-        for variable in INHERITED_VARIABLES {
-            command.env_remove(variable);
-        }
+        self.prepare(command.args(arguments).current_dir(folder).env("GIT_EDITOR", "true"));
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         if let Some(mut standard_input) = child.stdin.take() {
             standard_input.write_all(input)?;
@@ -147,6 +144,15 @@ impl TestRepository {
         self.git_in(&self.folder(), ["-c", "core.protectNTFS=false", "update-index", "--add", "-z", "--index-info"], &input).map(drop)
     }
 
+    /// Gives `command` the environment of [`TestRepository::git`], for Git itself and for programs that run it, such as Rustide. Rustide's own configuration is
+    /// then in the repository's home folder too.
+    pub fn prepare(&self, command: &mut Command) {
+        command.envs(self.variables());
+        for variable in INHERITED_VARIABLES {
+            command.env_remove(variable);
+        }
+    }
+
     /// Returns the installed Git as Rustide runs it, in the same environment as [`TestRepository::git`].
     pub fn program(&self) -> GitProgram {
         self.with_variables(GitProgram::from_environment())
@@ -159,6 +165,11 @@ impl TestRepository {
     /// Returns why the program that stands for it could not be written.
     pub fn older_program(&self) -> io::Result<GitProgram> {
         write_older_git(self.root()).map(|path| self.with_variables(GitProgram::new(path)))
+    }
+
+    /// Returns the program at `path`, which stands for Git, in the same environment as [`TestRepository::git`].
+    pub fn program_at(&self, path: PathBuf) -> GitProgram {
+        self.with_variables(GitProgram::new(path))
     }
 
     /// Returns `program` with the variables of this repository.

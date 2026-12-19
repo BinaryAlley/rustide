@@ -6,13 +6,12 @@ use std::{
     env,
     io::{self, BufReader, Write as _},
     process::ExitCode,
-    sync::Arc,
 };
 
 use gpui::App;
 use rustide_automation::AutomationEndpoint;
 use rustide_cli::{CliArguments, USAGE, serve_attached_mcp, start_headless_mcp};
-use rustide_git::{GitProgram, GitServiceOptions};
+use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
 use rustide_user_interface::SettingsRegistry;
 
@@ -29,7 +28,7 @@ fn main() -> ExitCode {
     }
     gpui_platform::headless().run(move |app: &mut App| {
         SettingsRegistry::start(app, configuration_folder());
-        let git_options = GitServiceOptions::new(Arc::new(GitProgram::from_environment()));
+        let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         if let Err(message) = start_headless_mcp(app, arguments, git_options, BufReader::new(io::stdin()), io::stdout()) {
             let _code = fail(&message);
             app.quit();

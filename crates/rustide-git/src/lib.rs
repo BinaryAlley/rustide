@@ -1,17 +1,29 @@
-//! Git in Rustide: reads the state of the solution's repository with the installed Git program (ADR 0005) and keeps it up to date.
+//! Git in Rustide: reads the state of the solution's repository with the installed Git program (ADR 0005), keeps it up to date, and runs what the user does
+//! with it.
 //!
-//! [`RepositoryReader`] is where the rest of the crate meets Git. Everything that shows something about the repository takes it from one
-//! [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
+//! [`RepositoryReader`] and [`OperationRunner`] are where the rest of the crate meets Git. Everything that shows something about the repository takes it from
+//! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
+mod bar_message;
 mod changed_file;
+mod commit_cancellation;
+mod commit_message_files;
+mod commit_messages;
 mod git_commands;
 mod git_message;
+mod git_operation;
 mod git_program;
 mod git_service;
 mod git_service_options;
+mod git_settings;
 mod git_version;
 mod ongoing_operation;
+mod operation_command;
 mod operation_files;
+mod operation_kind;
+mod operation_list;
+mod operation_run;
+mod operation_runner;
 mod repository_path;
 mod repository_read;
 mod repository_reader;
@@ -20,18 +32,23 @@ mod repository_snapshot;
 mod repository_state;
 mod repository_status;
 mod running_program;
+mod saving_before_operation;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
 pub use changed_file::{ChangeKind, ChangeSection, ChangedFile, ConflictKind};
+pub use git_commands::COMMIT;
 pub use git_message::GitMessage;
+pub use git_operation::{CommitScope, FailureReason, GitOperation, OperationOutcome};
 pub use git_program::GitProgram;
 pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
+pub use git_settings::{ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES};
 pub use git_version::GitVersion;
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
+pub use operation_runner::{OperationRunner, RunningOperation};
 pub use repository_path::RepositoryPath;
 pub use repository_reader::{RepositoryReader, RunningRead};
 pub use repository_reading::RepositoryReading;

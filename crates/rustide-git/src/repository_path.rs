@@ -26,6 +26,11 @@ impl RepositoryPath {
         (!bytes.is_empty() && !bytes.contains(&0)).then(|| Self::from_bytes(bytes))
     }
 
+    /// Returns the bytes of the path.
+    pub(crate) const fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     /// Returns a text that names the path exactly: the path itself or, when it is not valid text, the quoted form Git prints (GITBASE-090). A path that begins
     /// with a quotation mark is quoted too.
     pub fn to_text(&self) -> String {
@@ -43,6 +48,11 @@ impl RepositoryPath {
     /// Returns whether the path lies in `folder` or in one of its subfolders.
     pub fn is_inside(&self, folder: &Self) -> bool {
         self.0.strip_prefix(&*folder.0).is_some_and(|rest| rest.starts_with(b"/"))
+    }
+
+    /// Returns whether `other` is the same path when letters that differ only in their case count as the same.
+    pub(crate) fn is_same_ignoring_case(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
     }
 
     /// Returns the path in quotation marks, with everything but printable ASCII characters escaped.

@@ -9,11 +9,14 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, TestAppContext, Window, div};
 use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_git::{
-    GitService, GitServiceOptions, RepositoryReader, RepositoryReading, RepositorySnapshot,
-    fixtures::{FakeRead, FakeRepositoryReader},
+    ChangeKind, ChangeSection, ChangedFile, GitProgram, GitService, GitServiceOptions, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader,
+    RepositoryReading, RepositorySnapshot,
+    fixtures::{FakeOperation, FakeOperationRunner, FakeRead, FakeRepositoryReader},
 };
 use rustide_platform::{FolderChangeReporter, FolderWatch, FolderWatchEvents};
-use rustide_user_interface::{CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage, register_shell_commands,
+};
 use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
 
@@ -23,12 +26,14 @@ pub(crate) const PAUSE: Duration = Duration::from_millis(600);
 /// A part of the pause that is too short for a read to start, though two of them are not.
 pub(crate) const PART_OF_PAUSE: Duration = Duration::from_millis(400);
 
-/// A document whose dirty flag a test sets. It shows nothing.
+/// A document whose dirty flag and save outcome a test sets. It shows nothing.
 pub(crate) struct FakeDocumentView {
     /// The document's file.
     path: PathBuf,
     /// Whether it has unsaved changes.
     is_dirty: bool,
+    /// What saving returns.
+    save_outcome: Result<(), String>,
     /// Its focus handle.
     focus_handle: FocusHandle,
 }
@@ -38,6 +43,16 @@ impl FakeDocumentView {
     pub(crate) fn set_dirty(&mut self, is_dirty: bool, context: &mut Context<'_, Self>) {
         self.is_dirty = is_dirty;
         context.notify();
+    }
+
+    /// Returns whether the document has unsaved changes.
+    pub(crate) const fn has_unsaved_changes(&self) -> bool {
+        self.is_dirty
+    }
+
+    /// Makes saving fail with `reason` from now on.
+    pub(crate) fn refuse_saving(&mut self, reason: &str) {
+        self.save_outcome = Err(reason.to_owned());
     }
 }
 
@@ -67,8 +82,10 @@ impl DocumentView for FakeDocumentView {
     }
 
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        self.set_dirty(false, context);
-        Task::ready(Ok(()))
+        if self.save_outcome.is_ok() {
+            self.set_dirty(false, context);
+        }
+        Task::ready(self.save_outcome.clone())
     }
 
     fn state(&self, _app: &App) -> Value {
@@ -76,8 +93,8 @@ impl DocumentView for FakeDocumentView {
     }
 }
 
-/// The parts of Rustide that the Git service works with. The reads are the test's to answer, unless it brings a reader of its own, and time passes only when
-/// the test says so.
+/// The parts of Rustide that the Git service works with. The reads are the test's to answer and the operations the test's to end, unless it asks for the
+/// installed Git, and time passes only when the test says so.
 pub(crate) struct GitShell {
     /// The application.
     pub(crate) context: TestAppContext,
@@ -89,6 +106,8 @@ pub(crate) struct GitShell {
     pub(crate) service: Option<Entity<GitService>>,
     /// The reads that were started.
     pub(crate) reader: FakeRepositoryReader,
+    /// The operations that were started.
+    operations: FakeOperationRunner,
     /// Reports changes as if they came from the operating system.
     pub(crate) changes: FolderChangeReporter,
 }
@@ -100,9 +119,35 @@ impl GitShell {
     ///
     /// Returns why the service could not be created.
     pub(crate) fn new() -> Result<Self, CommandError> {
+        Self::with_message_folder(None)
+    }
+
+    /// Creates the shell with no solution open, whose service keeps unfinished commit messages in `message_folder`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the service could not be created.
+    pub(crate) fn with_message_folder(message_folder: Option<&Path>) -> Result<Self, CommandError> {
         let reader = FakeRepositoryReader::default();
         let (watch, events, changes) = FolderWatch::with_reporter();
-        Self::with_options(Arc::new(reader.clone()), reader, (watch, events), changes)
+        let operations = FakeOperationRunner::default();
+        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, message_folder)
+    }
+
+    /// Creates the shell with no solution open, whose service reads and works with `program`. It hears of no changes by itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the service could not be created.
+    pub(crate) fn with_program(program: &GitProgram) -> Result<Self, CommandError> {
+        let (watch, events, changes) = FolderWatch::with_reporter();
+        Self::with_options(
+            (Arc::new(program.clone()), Arc::new(program.clone())),
+            (FakeRepositoryReader::default(), FakeOperationRunner::default()),
+            (watch, events),
+            changes,
+            None,
+        )
     }
 
     /// Creates the shell with no solution open, whose service reads with `used_reader` and follows folders with `used_watch`.
@@ -112,15 +157,17 @@ impl GitShell {
     /// Returns why the service could not be created.
     pub(crate) fn with_reader_and_watch(used_reader: Arc<dyn RepositoryReader>, used_watch: (FolderWatch, FolderWatchEvents)) -> Result<Self, CommandError> {
         let (_, _, changes) = FolderWatch::with_reporter();
-        Self::with_options(used_reader, FakeRepositoryReader::default(), used_watch, changes)
+        let operations = FakeOperationRunner::default();
+        Self::with_options((used_reader, Arc::new(operations.clone())), (FakeRepositoryReader::default(), operations), used_watch, changes, None)
     }
 
-    /// Creates the shell from its parts.
+    /// Creates the shell from its parts: what the service uses, and the stand-ins that the test asks.
     fn with_options(
-        used_reader: Arc<dyn RepositoryReader>,
-        reader: FakeRepositoryReader,
+        (used_reader, used_operations): (Arc<dyn RepositoryReader>, Arc<dyn OperationRunner>),
+        (reader, operations): (FakeRepositoryReader, FakeOperationRunner),
         (watch, events): (FolderWatch, FolderWatchEvents),
         changes: FolderChangeReporter,
+        message_folder: Option<&Path>,
     ) -> Result<Self, CommandError> {
         let context = TestAppContext::single();
         let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
@@ -128,12 +175,17 @@ impl GitShell {
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(host));
             let documents = app.new(|_| DocumentWell::new());
-            let options = GitServiceOptions::new(used_reader).with_folder_watch(watch, events);
+            register_shell_commands(app, &solution, &documents)?;
+            let options = GitServiceOptions::new(used_reader).with_operation_runner(used_operations).with_folder_watch(watch, events);
+            let options = match message_folder {
+                Some(folder) => options.with_message_folder(folder.to_owned()),
+                None => options,
+            };
             let service = GitService::create(options, &solution, &documents, app)?;
             Ok((solution, documents, service))
         })?;
         context.run_until_parked();
-        Ok(Self { context, solution, documents, service: Some(service), reader, changes })
+        Ok(Self { context, solution, documents, service: Some(service), reader, operations, changes })
     }
 
     /// Creates the shell with the solution `Shop` open, whose repository was read once and is in the state `snapshot`.
@@ -167,7 +219,12 @@ impl GitShell {
 
     /// Opens a document for `path` without unsaved changes.
     pub(crate) fn open_document(&mut self, path: &Path) -> Entity<FakeDocumentView> {
-        let view = self.context.new(|view_context| FakeDocumentView { path: path.to_owned(), is_dirty: false, focus_handle: view_context.focus_handle() });
+        let view = self.context.new(|view_context| FakeDocumentView {
+            path: path.to_owned(),
+            is_dirty: false,
+            save_outcome: Ok(()),
+            focus_handle: view_context.focus_handle(),
+        });
         let entry = self.context.read(|app| DocumentEntry::new(&view, app));
         self.documents.update(&mut self.context, |documents, documents_context| documents.open(entry, documents_context));
         self.context.run_until_parked();
@@ -198,7 +255,7 @@ impl GitShell {
         self.context.run_until_parked();
     }
 
-    /// Waits, for as long as the installed Git takes, until no read runs.
+    /// Waits, for as long as the installed Git takes, until no operation and no read runs.
     pub(crate) fn finish_reading(&mut self) {
         self.context.executor().allow_parking();
         loop {
@@ -211,18 +268,68 @@ impl GitShell {
                 })
             });
             self.context.run_until_parked();
-            if self.repository().get("isReading") != Some(&Value::Bool(true)) {
+            let state = self.repository();
+            if state.get("isReading") != Some(&Value::Bool(true)) && state.get("runningOperation").is_none_or(Value::is_null) {
                 break;
             }
             let _is_notified = self.context.foreground_executor().block_test(changed.recv()).is_ok();
         }
     }
 
-    /// Runs `git.refresh`.
-    pub(crate) fn refresh(&mut self) -> CommandOutcome {
-        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new("git.refresh"), &CommandArguments::default(), app));
+    /// Returns the next operation that was started, if any.
+    pub(crate) fn next_operation(&self) -> Option<FakeOperation> {
+        self.context.run_until_parked();
+        self.operations.next_operation()
+    }
+
+    /// Ends the next operation that was started with `outcome`, and answers every read that follows with `snapshot`.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no operation was started, that nobody wants its outcome, or that the state was not read after it.
+    pub(crate) fn end_next_operation(&self, outcome: OperationOutcome, snapshot: &RepositorySnapshot) -> Result<(), String> {
+        if !self.next_operation().ok_or("no operation was started")?.end(outcome) {
+            return Err("nobody wants the outcome".to_owned());
+        }
+        if self.answer_reads(snapshot) == 0 { Err("the state was not read after the operation".to_owned()) } else { Ok(()) }
+    }
+
+    /// Answers with `snapshot` until no read is started any more, and returns how many there were.
+    pub(crate) fn answer_reads(&self, snapshot: &RepositorySnapshot) -> usize {
+        let mut count = 0;
+        while let Some(read) = self.next_read() {
+            let _is_wanted = read.answer(RepositoryReading::Ready(Box::new(snapshot.clone())));
+            count += 1;
+        }
+        count
+    }
+
+    /// Runs the command `id` with `arguments`.
+    pub(crate) fn run(&mut self, id: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = arguments.iter().fold(CommandArguments::default(), |given, (name, value)| given.with(*name, *value));
+        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
         self.context.run_until_parked();
         outcome
+    }
+
+    /// Returns whether the command `id` can run right now.
+    pub(crate) fn is_enabled(&self, id: &'static str) -> bool {
+        self.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(id)))
+    }
+
+    /// Returns the text of the message box.
+    pub(crate) fn commit_message(&self) -> String {
+        self.context.read(|app| self.service.as_ref().map(|service| service.read(app).commit_message().to_owned())).unwrap_or_default()
+    }
+
+    /// Returns the operation `number` in `git.repository`.
+    pub(crate) fn operation(&self, number: u64) -> Option<Value> {
+        self.repository().get("operations")?.as_array()?.iter().find(|operation| operation.get("number") == Some(&Value::from(number))).cloned()
+    }
+
+    /// Runs `git.refresh`.
+    pub(crate) fn refresh(&mut self) -> CommandOutcome {
+        self.run("git.refresh", &[])
     }
 
     /// Tells the service that Rustide's window became active.
@@ -242,6 +349,29 @@ impl GitShell {
     pub(crate) fn changed_files(&self, start: usize, count: usize) -> Value {
         self.context.read(|app| StateRegistry::read_part(app, "git.changed-files", StatePart::new(Some(start), Some(count)))).unwrap_or_default()
     }
+}
+
+/// Returns the top folder of the repository in tests that read nothing from disk. Its path is absolute on this computer.
+pub(crate) fn work_folder() -> PathBuf {
+    PathBuf::from(if cfg!(windows) { r"C:\work\Shop" } else { "/work/Shop" })
+}
+
+/// Returns the path of `name`, whose parts are separated by slashes, seen from [`work_folder`]. A part `..` leads to the folder above.
+pub(crate) fn work_path(name: &str) -> PathBuf {
+    name.split('/').fold(work_folder(), |mut path, part| {
+        if part == ".." {
+            path.pop()
+        } else {
+            path.push(part);
+            true
+        };
+        path
+    })
+}
+
+/// Returns a changed file that was not renamed.
+pub(crate) fn changed(path: impl AsRef<[u8]>, section: ChangeSection, kind: ChangeKind) -> ChangedFile {
+    ChangedFile { path: RepositoryPath::from_bytes(path.as_ref().to_vec()), old_path: None, section, kind }
 }
 
 /// Returns the field of `state` at `pointer`, such as `/fileCounts/staged`. A field that is missing is not the same as one that is null.

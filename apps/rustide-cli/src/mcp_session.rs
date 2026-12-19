@@ -9,13 +9,14 @@ use std::{
 use gpui::App;
 use rustide::Workbench;
 use rustide_automation::{AutomationEndpoint, TcpAutomationClient, start_automation};
-use rustide_git::GitServiceOptions;
+use rustide_git::{GitService, GitServiceOptions};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{CliArguments, serve_mcp};
 
 /// Starts a headless Rustide in `app` and serves it over MCP on its own thread, reading `input` and writing `output`.
-/// Opens the solution `arguments` name first, whose Git repository is read as `git_options` say. When `input` ends, the protocol thread stops and `app` quits.
+/// Opens the solution `arguments` name first, whose Git repository is read as `git_options` say. When `input` ends, the protocol thread
+/// stops and `app` quits, after Git has done what it is doing in the repository (GITBASE-095).
 ///
 /// # Errors
 ///
@@ -43,6 +44,7 @@ pub fn start_headless_mcp(
         .map_err(|error| error.to_string())?;
     app.spawn(async move |task_app| {
         answering.await;
+        task_app.update(|quit_app| workbench.git.update(quit_app, GitService::finish_operations)).await;
         task_app.update(|quit_app| quit_app.quit());
         // Nothing else keeps the services, such as the one for Git, whose states the agent reads until the end.
         drop(workbench);

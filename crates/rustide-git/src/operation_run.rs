@@ -1,0 +1,470 @@
+//! The [`OperationRun`] type.
+
+use std::{
+    collections::HashSet,
+    fs::File,
+    io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
+    mem,
+    path::{Path, PathBuf},
+    process::ExitStatus,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use rustide_platform::path_from_bytes;
+
+use crate::{
+    CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, OperationOutcome, RepositoryPath, RepositoryReading,
+    commit_cancellation::CommitCancellation,
+    repository_read::{GitRun, RepositoryRead, read_text},
+    repository_status::read_record,
+    running_program::RunningProgram,
+};
+
+/// How long one step of an operation waits in all for other programs to let go of their locks before it gives up (GITBASE-037).
+const LOCK_PATIENCE: Duration = Duration::from_secs(2);
+
+/// How long to wait before trying again.
+const LOCK_PAUSE: Duration = Duration::from_millis(100);
+
+/// The most bytes that are read of what Git and the hooks wrote. It is more than a [`GitMessage`] keeps.
+const MAXIMUM_OUTPUT: u64 = 1024 * 1024;
+
+/// The most bytes of a line that are looked at to find out whether it is a conflict marker.
+const MARKER_PLACE: u64 = 256;
+
+/// One operation in a repository, with several runs of Git after each other.
+///
+/// What Git reads and writes while it changes something are files that no program has to be there for: when Rustide exits, Git goes on and finishes
+/// (GITBASE-095). For the same reason the last thing an operation needs is always done by Git in one run.
+///
+/// The steps return the outcome that the whole operation ends with as an error when they find that it cannot go on.
+#[derive(Debug)]
+pub(crate) struct OperationRun {
+    /// The Git program.
+    program: GitProgram,
+    /// The repository's top folder.
+    top_folder: PathBuf,
+    /// Finds out what an operation has to know.
+    questions: RepositoryRead,
+    /// What stops a commit.
+    cancellation: Arc<CommitCancellation>,
+    /// How long one step waits for the locks of other programs. The time that Git itself takes does not count.
+    lock_patience: Duration,
+}
+
+/// What came out of one run of Git that was to change something.
+#[derive(Debug)]
+struct ChangingRun {
+    /// How it ended.
+    status: ExitStatus,
+    /// Everything that Git and the hooks wrote.
+    message: GitMessage,
+}
+
+impl ChangingRun {
+    /// Returns whether Git did not succeed because of a lock, as far as its message says.
+    fn met_lock(&self) -> bool {
+        let text = self.message.as_str();
+        !self.status.success() && (text.contains(".lock") || text.contains("could not lock"))
+    }
+
+    /// Returns whether a commit ended because of the index's lock, before any hook ran: Git takes the lock first and ends with its own code, 128, after it has
+    /// said so. A hook that meets a lock ends the commit with another one.
+    fn met_lock_before_hooks(&self) -> bool {
+        let first_line = self.message.as_str().lines().find(|line| !line.trim().is_empty());
+        self.status.code() == Some(128) && first_line.is_some_and(|line| line.contains("index.lock"))
+    }
+}
+
+impl OperationRun {
+    /// Creates an operation in the repository whose top folder is `top_folder`, with `program`. When it is a commit, `cancellation` stops it.
+    pub(crate) fn new(program: GitProgram, top_folder: PathBuf, cancellation: Arc<CommitCancellation>) -> Self {
+        let questions = RepositoryRead::new(program.clone(), top_folder.clone(), Arc::default());
+        Self { program, top_folder, questions, cancellation, lock_patience: LOCK_PATIENCE }
+    }
+
+    /// Does `operation` and returns how it ended.
+    pub(crate) fn finish(&self, operation: &GitOperation) -> OperationOutcome {
+        let commit = match operation {
+            GitOperation::Stage { paths } => self.stage(paths).map(|()| None),
+            GitOperation::Unstage { paths } => self.unstage(paths).map(|()| None),
+            GitOperation::Commit { message, scope } => self.commit(message, *scope),
+            GitOperation::SetIdentity { name, email } => self.set_identity(name, email).map(|()| None),
+        };
+        commit.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
+    }
+
+    /// Stages `paths`. Git gets them as plain names and not as patterns, which would take a folder for the files in it: where a deleted file was replaced by a
+    /// folder, staging the deletion must not stage what is in the folder.
+    fn stage(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        self.check_conflicts(paths)?;
+        self.check_presence(paths)?;
+        self.change(&["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &zero_separated(paths))
+    }
+
+    /// Checks that none of `paths` that are in conflict still holds a conflict marker (GITCONFLICT-021).
+    fn check_conflicts(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        let unmerged = self.ask(&["ls-files", "--unmerged", "-z"], |output| {
+            read_paths(output, |entry| entry.iter().position(|byte| *byte == b'\t').and_then(|tab| entry.get(tab.saturating_add(1)..)))
+        })?;
+        if unmerged.is_empty() {
+            return Ok(());
+        }
+        for path in paths.iter().filter(|path| unmerged.contains(path)) {
+            let name = path.to_shown_text();
+            match self.path_on_disk(path).map_or(Ok(None), |place| marker_line(&place)) {
+                Ok(None) => {}
+                Ok(Some(line)) => {
+                    return Err(failed(&format!("{name} still holds a conflict marker in line {line}. Solve the conflict there, then stage the file.")));
+                }
+                Err(error) => return Err(failed(&format!("{name} could not be searched for conflict markers: {error}"))),
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that each of `paths` is on disk or at least known to Git, which passes silently over a name that is neither.
+    fn check_presence(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        let missing: Vec<&RepositoryPath> = paths.iter().filter(|path| self.path_on_disk(path).is_some_and(|place| is_missing(&place))).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let deleted = self.ask(&["ls-files", "--deleted", "-z"], |output| read_paths(output, |record| record.get(..)))?;
+        missing.iter().find(|path| !deleted.contains(**path)).map_or(Ok(()), |path| {
+            Err(failed(&format!("There is no file {} any more, and Git does not know one with this name either.", path.to_shown_text())))
+        })
+    }
+
+    /// Takes `paths` out of the next commit: what the last commit has of exactly these files is put into the list of what is staged. The files on disk are not
+    /// touched.
+    fn unstage(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        if self.head()?.is_none() {
+            return self.change(&["update-index", "--force-remove", "-z", "--stdin"], &zero_separated(paths));
+        }
+        let wanted: HashSet<&[u8]> = paths.iter().map(RepositoryPath::as_bytes).collect();
+        let arguments = ["diff-index", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "--ignore-submodules=none", "HEAD", "--"];
+        let entries = self.ask(&arguments, |output| read_committed_entries(output, &wanted))?;
+        self.change(&["update-index", "-z", "--index-info"], &entries)
+    }
+
+    /// Makes a commit of `scope` with `message`, and returns its short id.
+    ///
+    /// All changes are staged first, and Git then commits what is staged, in one run that nothing has to follow. `git commit --all` would leave new files out,
+    /// and on Windows it would leave its lock behind when it is cancelled.
+    fn commit(&self, message: &str, scope: CommitScope) -> Result<Option<String>, OperationOutcome> {
+        let lock = self.ask(&["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], read_text)?;
+        self.cancellation.set_index_lock(lock.into());
+        let last_commit = self.head()?;
+        let all_files = match scope {
+            CommitScope::Staged => None,
+            CommitScope::AllChanges => Some("--all"),
+            CommitScope::ChangesToKnownFiles => Some("--update"),
+        };
+        let Some(all_files) = all_files else { return self.commit_staged(message, last_commit.as_deref()) };
+        // What is staged by now was staged by another program since the user decided, and it could not be told apart from the rest afterwards.
+        if !self.run_question(&["diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none"])? {
+            return Err(failed("Some files were staged or came into conflict meanwhile. Look at them, then commit again."));
+        }
+        let committed = self.change(&["add", all_files], b"").and_then(|()| self.commit_staged(message, last_commit.as_deref()));
+        committed.map_err(|outcome| match self.change(&["reset", "--quiet", "--", "."], b"") {
+            Ok(()) => outcome,
+            Err(problem) => with_problem(outcome, &problem),
+        })
+    }
+
+    /// Commits what is staged with `message`. `last_commit` is the commit before it.
+    fn commit_staged(&self, message: &str, last_commit: Option<&str>) -> Result<Option<String>, OperationOutcome> {
+        // Git would give up at once, so a lock that can be seen is waited for first.
+        let mut patience = self.lock_patience;
+        wait_while(|| self.cancellation.is_locked() && !self.cancellation.is_requested(), &mut patience);
+        // The message is in UTF-8, whatever the user has set up for messages from elsewhere.
+        let arguments = ["-c", "i18n.commitEncoding=UTF-8", "commit", "--file=-", "--cleanup=verbatim"];
+        let input = format!("{message}\n");
+        let commit = || {
+            if self.cancellation.is_requested() {
+                Err(OperationOutcome::Cancelled)
+            } else {
+                self.run(self.cancellation.program(), &arguments, input.as_bytes())
+            }
+        };
+        let run = Self::run_until_unlocked(commit, |run| !self.cancellation.is_requested() && run.met_lock_before_hooks(), patience);
+        if self.cancellation.is_requested() {
+            // It may have been too late to stop it, for example while a hook ran that comes after the commit.
+            return if self.head()?.as_deref() == last_commit { Err(OperationOutcome::Cancelled) } else { Ok(self.short_id()) };
+        }
+        let ended = run?;
+        if ended.status.success() {
+            return Ok(self.short_id());
+        }
+        let reason = if names_lock(ended.message.as_str()) {
+            FailureReason::Locked
+        } else if self.is_author_known()? {
+            FailureReason::Other
+        } else {
+            FailureReason::UnknownAuthor
+        };
+        Err(OperationOutcome::Failed { reason, message: ended.message })
+    }
+
+    /// Writes the name and the e-mail address into the user's own configuration.
+    fn set_identity(&self, name: &str, email: &str) -> Result<(), OperationOutcome> {
+        let set = |setting: &str, value: &str| self.change(&["config", "--global", "--replace-all", setting, value], b"");
+        set("user.name", name)?;
+        set("user.email", email)
+    }
+
+    /// Returns the commit that is checked out, or `None` while there is none yet.
+    fn head(&self) -> Result<Option<String>, OperationOutcome> {
+        let run = self.questions.run_in_folder(&["rev-parse", "--verify", "--quiet", "HEAD"], read_text).map_err(to_failure)?;
+        if run.status.success() { run.into_output().map(Some).map_err(to_failure) } else { Ok(None) }
+    }
+
+    /// Returns the short id of the commit that was just made.
+    fn short_id(&self) -> Option<String> {
+        self.ask(&["rev-parse", "--short", "HEAD"], read_text).ok()
+    }
+
+    /// Returns whether Git knows who makes commits.
+    fn is_author_known(&self) -> Result<bool, OperationOutcome> {
+        Ok(self.run_question(&["var", "GIT_AUTHOR_IDENT"])? && self.run_question(&["var", "GIT_COMMITTER_IDENT"])?)
+    }
+
+    /// Runs Git with `arguments`, which change nothing, and returns whether it says yes.
+    fn run_question(&self, arguments: &[&str]) -> Result<bool, OperationOutcome> {
+        self.questions.run_in_folder(arguments, read_text).map(|run| run.status.success()).map_err(to_failure)
+    }
+
+    /// Runs Git with `arguments`, which change nothing, and makes of its output what `read` does.
+    fn ask<Output>(&self, arguments: &[&str], read: impl FnOnce(&mut dyn BufRead) -> io::Result<Output>) -> Result<Output, OperationOutcome> {
+        self.questions.run_in_folder(arguments, read).and_then(GitRun::into_output).map_err(to_failure)
+    }
+
+    /// Runs Git with `arguments`, which change something, and hands it `input`. While another program has the lock, it is tried again (GITBASE-037).
+    fn change(&self, arguments: &[&str], input: &[u8]) -> Result<(), OperationOutcome> {
+        let ChangingRun { status, message } =
+            Self::run_until_unlocked(|| self.run(&RunningProgram::default(), arguments, input), ChangingRun::met_lock, self.lock_patience)?;
+        if status.success() {
+            return Ok(());
+        }
+        let reason = if names_lock(message.as_str()) { FailureReason::Locked } else { FailureReason::Other };
+        Err(OperationOutcome::Failed { reason, message })
+    }
+
+    /// Does `run`, and again as long as it says that another program has a lock, which is what `is_locked` finds out, and waits for at
+    /// most `patience` in between (GITBASE-037). Returns the last run.
+    ///
+    /// Only waiting uses up the patience, so a slow Git is tried as well as a quick one: at least twice, and once more when the lock it names at the end is
+    /// gone by then. Each other try follows some waiting, which bounds their number.
+    fn run_until_unlocked(
+        run: impl Fn() -> Result<ChangingRun, OperationOutcome>,
+        is_locked: impl Fn(&ChangingRun) -> bool,
+        mut patience: Duration,
+    ) -> Result<ChangingRun, OperationOutcome> {
+        let mut last = run()?;
+        while is_locked(&last) {
+            // Not every message says where the lock is, so there is a pause in any case.
+            let mut is_first = true;
+            wait_while(|| mem::take(&mut is_first) || names_existing_lock(last.message.as_str()), &mut patience);
+            last = run()?;
+            if patience.is_zero() {
+                break;
+            }
+        }
+        if is_locked(&last) && !names_existing_lock(last.message.as_str()) { run() } else { Ok(last) }
+    }
+
+    /// Runs Git once with `arguments`, which change something, hands it `input`, and waits for its end. `running` can end it.
+    fn run(&self, running: &RunningProgram, arguments: &[&str], input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
+        if self.program.is_missing() {
+            return Err(failed("Git was not found on this computer."));
+        }
+        let run_program = || -> io::Result<ChangingRun> {
+            let mut input_file = tempfile::tempfile()?;
+            input_file.write_all(input)?;
+            input_file.rewind()?;
+            let output_file = tempfile::tempfile()?;
+            let mut command = self.program.changing_command(arguments);
+            // Both streams go into one file, which keeps the order in which Git and the hooks wrote.
+            command.current_dir(&self.top_folder).stdin(input_file).stdout(output_file.try_clone()?).stderr(output_file.try_clone()?);
+            let (program, _) = running.start(&mut command)?;
+            let status = program.wait()?;
+            let output = read_end(output_file)?;
+            let message = if output.trim_ascii().is_empty() {
+                GitMessage::from_output(format!("Git ended without saying why ({status}).").as_bytes())
+            } else {
+                GitMessage::from_output(&output)
+            };
+            Ok(ChangingRun { status, message })
+        };
+        run_program().map_err(|error| failed(&format!("Git could not be run: {error}")))
+    }
+
+    /// Returns where `path` is on disk, or `None` when no file on this computer can have that name.
+    fn path_on_disk(&self, path: &RepositoryPath) -> Option<PathBuf> {
+        path_from_bytes(path.as_bytes()).map(|relative| self.top_folder.join(relative))
+    }
+}
+
+/// Returns `paths` as Git reads them from its input: each followed by a zero byte, so that a name can hold anything.
+fn zero_separated(paths: &[RepositoryPath]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(paths.iter().map(|path| path.as_bytes().len().saturating_add(1)).sum());
+    for path in paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+/// Reads the paths that `path_in` finds in the records of `output`, which each end with a zero byte.
+fn read_paths(mut output: &mut dyn BufRead, path_in: impl Fn(&[u8]) -> Option<&[u8]>) -> io::Result<HashSet<RepositoryPath>> {
+    let mut paths = HashSet::new();
+    let mut record = Vec::new();
+    while read_record(&mut output, &mut record)? {
+        paths.extend(path_in(&record).map(|path| RepositoryPath::from_bytes(path.to_vec())));
+    }
+    Ok(paths)
+}
+
+/// Reads what `git diff-index --raw -z` prints about staged files, and returns what the last commit has of those in `wanted`, as `git update-index
+/// --index-info` takes it. A file that is new in the next commit has the mode 0 there, which takes it out.
+fn read_committed_entries(mut output: &mut dyn BufRead, wanted: &HashSet<&[u8]>) -> io::Result<Vec<u8>> {
+    let (mut taken_out, mut put_back) = (Vec::new(), Vec::new());
+    let (mut change, mut path) = (Vec::new(), Vec::new());
+    while read_record(&mut output, &mut change)? {
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "git printed a list of staged files that cannot be understood");
+        let description = str::from_utf8(&change).ok().and_then(|text| text.strip_prefix(':')).ok_or_else(invalid)?;
+        let [old_mode, _, old_id, _, letter] = description.split(' ').collect::<Vec<_>>().try_into().map_err(|_| invalid())?;
+        if !read_record(&mut output, &mut path)? {
+            return Err(invalid());
+        }
+        // A file in conflict is not staged.
+        if letter == "U" || !wanted.contains(path.as_slice()) {
+            continue;
+        }
+        // A file has to go before another one can take the place of its folder.
+        let entries = if letter == "A" { &mut taken_out } else { &mut put_back };
+        entries.extend_from_slice(format!("{old_mode} {old_id}\t").as_bytes());
+        entries.extend_from_slice(&path);
+        entries.push(0);
+    }
+    taken_out.append(&mut put_back);
+    Ok(taken_out)
+}
+
+/// Returns the number of the first line of the file at `path` that is a conflict marker, or `None` when there is none or no such file. Git leaves at least
+/// seven of the same character at the start of a line, with a space or nothing after them. The line of "=" between the versions is not looked for, because it
+/// can be a heading, and it never stands alone.
+fn marker_line(path: &Path) -> io::Result<Option<usize>> {
+    let file = match File::open(path) {
+        Ok(file) if file.metadata()?.is_file() => file,
+        Ok(_) => return Ok(None),
+        Err(_) if is_missing(path) || path.is_dir() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut reader = BufReader::new(file);
+    let mut beginning = Vec::new();
+    let mut number = 1_usize;
+    loop {
+        beginning.clear();
+        if reader.by_ref().take(MARKER_PLACE).read_until(b'\n', &mut beginning)? == 0 {
+            return Ok(None);
+        }
+        if is_marker(&beginning) {
+            return Ok(Some(number));
+        }
+        if !beginning.ends_with(b"\n") {
+            reader.skip_until(b'\n')?;
+        }
+        number = number.saturating_add(1);
+    }
+}
+
+/// Returns whether a line that begins with `beginning` is a conflict marker.
+fn is_marker(beginning: &[u8]) -> bool {
+    b"<>".iter().any(|character| {
+        let count = beginning.iter().take_while(|byte| *byte == character).count();
+        count >= 7 && beginning.get(count).is_none_or(u8::is_ascii_whitespace)
+    })
+}
+
+/// Returns whether there is nothing at `path`.
+fn is_missing(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|error| matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
+}
+
+/// Waits as long as `is_locked` says so and there is some of `patience` left, and takes the time from it.
+fn wait_while(mut is_locked: impl FnMut() -> bool, patience: &mut Duration) {
+    let start = Instant::now();
+    while start.elapsed() < *patience && is_locked() {
+        thread::park_timeout(LOCK_PAUSE);
+    }
+    *patience = patience.saturating_sub(start.elapsed());
+}
+
+/// Returns whether `text`, which Git wrote, names a lock file that is in the way (GITBASE-095).
+fn names_lock(text: &str) -> bool {
+    names_existing_lock(text) || text.lines().any(|line| line.contains("could not lock config file") && line.contains("File exists"))
+}
+
+/// Returns whether `text`, which Git wrote, names a lock file in quotation marks that is there right now.
+fn names_existing_lock(text: &str) -> bool {
+    text.lines().any(|line| {
+        let end = line.find(".lock'").map(|start| start.saturating_add(".lock".len()));
+        // The path itself can hold a quotation mark.
+        end.and_then(|end| line.get(..end))
+            .is_some_and(|before| before.match_indices('\'').any(|(quote, _)| before.get(quote.saturating_add(1)..).is_some_and(is_file)))
+    })
+}
+
+/// Returns whether there is a file at `path`.
+fn is_file(path: &str) -> bool {
+    Path::new(path).is_file()
+}
+
+/// Reads the end of `file`, which is all of it unless somebody wrote very much.
+fn read_end(mut file: File) -> io::Result<Vec<u8>> {
+    let start = file.metadata()?.len().saturating_sub(MAXIMUM_OUTPUT);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.take(MAXIMUM_OUTPUT).read_to_end(&mut bytes)?;
+    if start > 0 {
+        // An address that is cut in the middle would not be recognized, and what is secret in it would stay.
+        let cut_word = bytes.iter().position(u8::is_ascii_whitespace).unwrap_or(bytes.len());
+        bytes.drain(..cut_word);
+    }
+    Ok(bytes)
+}
+
+/// Returns the outcome of an operation that failed because of `problem`.
+fn failed(problem: &str) -> OperationOutcome {
+    OperationOutcome::Failed { reason: FailureReason::Other, message: GitMessage::from_output(problem.as_bytes()) }
+}
+
+/// Returns the outcome of an operation that could not find out what it has to know.
+fn to_failure(reading: RepositoryReading) -> OperationOutcome {
+    match reading {
+        RepositoryReading::Unreadable { message } => OperationOutcome::Failed { reason: FailureReason::Other, message },
+        RepositoryReading::GitNotFound => failed("Git was not found on this computer."),
+        RepositoryReading::Ready(_) | RepositoryReading::NoRepository | RepositoryReading::GitTooOld { .. } => failed("The repository cannot be used."),
+    }
+}
+
+/// Returns the outcome of a commit that ended with `outcome`, after which the files could not be taken out of the next commit again because of `problem`.
+fn with_problem(outcome: OperationOutcome, problem: &OperationOutcome) -> OperationOutcome {
+    let (reason, text) = match outcome {
+        OperationOutcome::Failed { reason, message } => (reason, message.as_str().to_owned()),
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } => (FailureReason::Other, "The commit was cancelled.".to_owned()),
+    };
+    let detail = match problem {
+        OperationOutcome::Failed { message, .. } => message.as_str(),
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } => "",
+    };
+    let message = GitMessage::from_output(format!("{text}\nAll changes are still staged, because they could not be unstaged again: {detail}").as_bytes());
+    OperationOutcome::Failed { reason, message }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/operation_run.rs"]
+mod tests;

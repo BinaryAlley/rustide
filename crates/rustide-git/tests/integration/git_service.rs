@@ -16,12 +16,7 @@ use rustide_testkit::Override;
 use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
-use crate::git_shell::{GitShell, PAUSE, field};
-
-/// Returns a changed file that was not renamed.
-fn changed(path: &[u8], section: ChangeSection, kind: ChangeKind) -> ChangedFile {
-    ChangedFile { path: RepositoryPath::from_bytes(path.to_vec()), old_path: None, section, kind }
-}
+use crate::git_shell::{GitShell, PAUSE, changed, field};
 
 /// Returns a file of `git.changed-files` as it should be.
 fn row(path: &str, section: &str, letter: &str, old_path: Option<&str>, conflict: Option<&str>) -> Value {
@@ -36,7 +31,7 @@ fn create_when_no_solution_is_open_should_register_its_states_and_read_nothing()
 
     // Assert
     let ids: Vec<&str> = shell.context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
-    let long: Vec<&str> = ids.iter().copied().filter(|id| shell.context.read(|app| StateRegistry::is_long(app, id))).collect();
+    let long: Vec<&str> = ids.iter().copied().filter(|id| id.starts_with("git.") && shell.context.read(|app| StateRegistry::is_long(app, id))).collect();
     assert!(ids.contains(&"git.repository"), "states: {ids:?}");
     assert_eq!(long, ["git.changed-files"]);
     assert_eq!(field(&shell.repository(), "/status"), Some(json!("no-solution")));

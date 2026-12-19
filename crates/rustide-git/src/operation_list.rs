@@ -1,0 +1,231 @@
+//! The [`OperationList`] type.
+
+use std::{collections::VecDeque, fmt, mem, path::PathBuf};
+
+use rustide_commands::CommandOrigin;
+use rustide_user_interface::DocumentEntry;
+use serde_json::{Value, json};
+
+use crate::{GitOperation, OperationOutcome, operation_kind::OperationKind};
+
+/// How many operations automation can read about (GITBASE-082).
+const RECORD_COUNT: usize = 20;
+
+/// The operations: the one that runs, those that wait for it, and how the last ones ended. One runs at a time (GITBASE-030).
+#[derive(Debug, Default)]
+pub(crate) struct OperationList {
+    /// The number of the last operation.
+    last_number: u64,
+    /// The operations that wait for their turn, in order, with their numbers.
+    waiting: VecDeque<(u64, RequestedOperation)>,
+    /// The operation that runs.
+    running: Option<RunningEntry>,
+    /// The operations that have ended while the state after them was not read yet (GITBASE-083).
+    ended: Vec<EndedOperation>,
+    /// How the last operations went, the oldest first.
+    records: VecDeque<OperationRecord>,
+}
+
+/// An operation that the user asked for.
+#[derive(Debug)]
+pub(crate) struct RequestedOperation {
+    /// What to do.
+    pub(crate) operation: GitOperation,
+    /// The top folder of the repository.
+    pub(crate) top_folder: PathBuf,
+    /// The documents that have to be saved first.
+    pub(crate) documents: Vec<DocumentEntry>,
+    /// Who wants it, on whose behalf the documents are saved.
+    pub(crate) origin: CommandOrigin,
+    /// The text of the message box that a commit takes its message from.
+    pub(crate) typed_message: Option<String>,
+    /// Whether it is a commit that finishes a merge or the like.
+    pub(crate) is_finishing: bool,
+}
+
+/// What is known about an operation from its start on.
+#[derive(Debug, Clone)]
+pub(crate) struct StartedOperation {
+    /// Its number.
+    pub(crate) number: u64,
+    /// What it does.
+    pub(crate) kind: OperationKind,
+    /// The top folder of the repository.
+    pub(crate) top_folder: PathBuf,
+    /// The text of the message box that a commit took its message from.
+    pub(crate) typed_message: Option<String>,
+    /// Whether it is a commit that finishes a merge or the like.
+    pub(crate) is_finishing: bool,
+}
+
+/// The operation that runs.
+struct RunningEntry {
+    /// What is known about it.
+    started: StartedOperation,
+    /// Asks it to stop, if it can be and was not asked yet.
+    canceller: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl fmt::Debug for RunningEntry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("RunningEntry").field("started", &self.started).field("can_cancel", &self.canceller.is_some()).finish()
+    }
+}
+
+/// An operation that has ended.
+#[derive(Debug)]
+pub(crate) struct EndedOperation {
+    /// What is known about it.
+    pub(crate) started: StartedOperation,
+    /// How it ended, or `None` when nobody knows.
+    pub(crate) outcome: Option<OperationOutcome>,
+    /// Whether the repository has been read, or is being read, since it ended.
+    is_read: bool,
+}
+
+/// What automation can read about an operation.
+#[derive(Debug)]
+struct OperationRecord {
+    /// Its number.
+    number: u64,
+    /// What it does.
+    kind: OperationKind,
+    /// The word for how it went so far.
+    result: &'static str,
+    /// Why it failed.
+    problem: Option<String>,
+}
+
+impl OperationList {
+    /// Returns why an operation of `kind` cannot be started now, if another one is in the way (GITBASE-030).
+    pub(crate) fn check_can_start(&self, kind: OperationKind) -> Result<(), String> {
+        self.current()
+            .filter(|(_, running)| !running.lets_wait(kind))
+            .map_or(Ok(()), |(number, running)| Err(format!("{} is still going on (operation {number}). Try again when it has ended.", running.activity())))
+    }
+
+    /// Adds `requested` behind those that wait, and returns its number.
+    pub(crate) fn add(&mut self, requested: RequestedOperation) -> u64 {
+        self.last_number = self.last_number.saturating_add(1);
+        if self.records.len() >= RECORD_COUNT {
+            self.records.pop_front();
+        }
+        let kind = OperationKind::of(&requested.operation);
+        self.records.push_back(OperationRecord { number: self.last_number, kind, result: "running", problem: None });
+        self.waiting.push_back((self.last_number, requested));
+        self.last_number
+    }
+
+    /// Makes the next operation that waits the one that runs, and returns its number and what to do, or `None` when one runs already or none waits.
+    pub(crate) fn start_next(&mut self) -> Option<(u64, RequestedOperation)> {
+        if self.running.is_some() {
+            return None;
+        }
+        let (number, mut requested) = self.waiting.pop_front()?;
+        let started = StartedOperation {
+            number,
+            kind: OperationKind::of(&requested.operation),
+            top_folder: requested.top_folder.clone(),
+            typed_message: requested.typed_message.take(),
+            is_finishing: requested.is_finishing,
+        };
+        self.running = Some(RunningEntry { started, canceller: None });
+        Some((number, requested))
+    }
+
+    /// Returns the operation that runs.
+    pub(crate) fn running(&self) -> Option<&StartedOperation> {
+        self.running.as_ref().map(|running| &running.started)
+    }
+
+    /// Returns whether no operation runs or waits.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.running.is_none() && self.waiting.is_empty()
+    }
+
+    /// Notes what asks the operation that runs to stop.
+    pub(crate) fn set_canceller(&mut self, canceller: Option<Box<dyn FnOnce() + Send>>) {
+        if let Some(running) = &mut self.running {
+            running.canceller = canceller;
+        }
+    }
+
+    /// Returns why nothing can be cancelled now, if so (GITBASE-032).
+    pub(crate) fn check_can_cancel(&self) -> Result<(), String> {
+        match &self.running {
+            Some(RunningEntry { canceller: Some(_), .. }) => Ok(()),
+            Some(RunningEntry { started, .. }) if started.kind == OperationKind::Commit => {
+                Err("The commit is being cancelled, or has not begun yet.".to_owned())
+            }
+            Some(RunningEntry { started, .. }) => Err(format!("{} cannot be cancelled.", started.kind.activity())),
+            None => Err("There is no operation to cancel.".to_owned()),
+        }
+    }
+
+    /// Asks the operation that runs to stop, and returns whether it can be.
+    pub(crate) fn cancel(&mut self) -> bool {
+        let canceller = self.running.as_mut().and_then(|running| running.canceller.take());
+        canceller.map(|cancel| cancel()).is_some()
+    }
+
+    /// Notes that the operation that runs has ended with `outcome`, and returns what is known about it.
+    pub(crate) fn end(&mut self, outcome: Option<OperationOutcome>) -> Option<StartedOperation> {
+        let started = self.running.take()?.started;
+        self.ended.push(EndedOperation { started: started.clone(), outcome, is_read: false });
+        Some(started)
+    }
+
+    /// Ends the operation that runs before it has begun, and returns what is known about it.
+    pub(crate) fn give_up(&mut self) -> Option<StartedOperation> {
+        self.running.take().map(|running| running.started)
+    }
+
+    /// Notes that the repository is read from now on, and with it what all operations have done that have ended.
+    pub(crate) fn note_read(&mut self) {
+        for ended in &mut self.ended {
+            ended.is_read = true;
+        }
+    }
+
+    /// Returns the operations whose effect was read, which are then over, and with `is_unread_too` the others that have ended as well.
+    pub(crate) fn take_over(&mut self, is_unread_too: bool) -> Vec<EndedOperation> {
+        let (over, unread) = mem::take(&mut self.ended).into_iter().partition(|ended| ended.is_read || is_unread_too);
+        self.ended = unread;
+        over
+    }
+
+    /// Notes how the operation `number` went: `outcome`, and `problem` when it failed.
+    pub(crate) fn record(&mut self, number: u64, outcome: Option<&OperationOutcome>, problem: Option<String>) {
+        if let Some(record) = self.records.iter_mut().find(|record| record.number == number) {
+            record.result = match outcome {
+                Some(OperationOutcome::Succeeded { .. }) => "succeeded",
+                Some(OperationOutcome::Cancelled) => "cancelled",
+                Some(OperationOutcome::Failed { .. }) | None => "failed",
+            };
+            record.problem = problem;
+        }
+    }
+
+    /// Returns the operation that runs as automation shows it, or null. Until its effect was read, one that has ended counts as running.
+    pub(crate) fn running_to_json(&self) -> Value {
+        let can_cancel = self.check_can_cancel().is_ok();
+        self.current().map_or(Value::Null, |(number, kind)| json!({ "number": number, "kind": kind.name(), "progress": null, "canCancel": can_cancel }))
+    }
+
+    /// Returns how the last operations went, as automation shows it.
+    pub(crate) fn records_to_json(&self) -> Value {
+        self.records
+            .iter()
+            .map(|record| json!({ "number": record.number, "kind": record.kind.name(), "result": record.result, "problem": record.problem }))
+            .collect()
+    }
+
+    /// Returns the number and the kind of the operation that is going on as far as anybody can see.
+    fn current(&self) -> Option<(u64, OperationKind)> {
+        self.running().or_else(|| self.ended.last().map(|ended| &ended.started)).map(|started| (started.number, started.kind))
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/operation_list.rs"]
+mod tests;

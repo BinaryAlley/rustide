@@ -1,6 +1,7 @@
 //! The [`GitService`] type.
 
 use std::{
+    collections::BTreeSet,
     mem,
     path::{Path, PathBuf},
     rc::Rc,
@@ -10,14 +11,27 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
-use rustide_commands::{Command, CommandError};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
-    BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, GIT_FOLDER_REFUSAL, SolutionService, StatePart, StateRegistry,
-    drop_in_background,
+    BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, GIT_FOLDER_REFUSAL,
+    QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background,
 };
+use serde_json::Value;
 
-use crate::{GitServiceOptions, RepositoryReader, RepositoryReading, git_commands::REFRESH, repository_state::RepositoryState};
+use crate::{
+    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, GitOperation, GitServiceOptions, OngoingOperationKind,
+    OperationOutcome, OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
+    bar_message::BarMessage,
+    commit_messages::{CommitMessages, committed_text},
+    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
+    git_settings::register_git_settings,
+    operation_command::OperationCommand,
+    operation_kind::OperationKind,
+    operation_list::{OperationList, RequestedOperation},
+    repository_state::RepositoryState,
+    saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
+};
 
 /// How long nothing has to change before the repository is read again (GITBASE-013).
 const PAUSE: Duration = Duration::from_millis(500);
@@ -25,11 +39,31 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// How long changes that keep coming can put off reading.
 const LONGEST_PAUSE: Duration = Duration::from_secs(2);
 
-/// The one reader of the open solution's repository for the whole of Rustide (GITBASE-010). Everything that shows something about the repository observes it.
+/// How long an operation runs before the status bar names it (GITBASE-031).
+const SHORT_OPERATION: Duration = Duration::from_millis(500);
+
+/// How long an operation may go on after its solution was closed, before it is cancelled if it can be (GITBASE-033).
+const CLOSING_PATIENCE: Duration = Duration::from_secs(5);
+
+/// How long Rustide waits for operations when it exits (GITBASE-095).
+const EXIT_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long changes of the commit message are collected before they are written.
+const WRITE_DELAY: Duration = Duration::from_millis(500);
+
+/// What replaces the text of the message box.
+const MESSAGE_TEXT: &[CommandParameter] =
+    &[CommandParameter { name: "text", description: "The whole text of the message box.", kind: ParameterKind::Text, is_required: true }];
+
+/// The one reader of the open solution's repository for the whole of Rustide, and the one place that changes it (GITBASE-010, GITBASE-030). Everything that
+/// shows something about the repository observes it.
 ///
 /// It reads when a solution is opened, when it is told to, and after changes on disk, after saving a document and when Rustide's window becomes active, but
 /// never two times at once and not too often (GITBASE-013). Reading, comparing and counting happen away from the user interface thread, which only takes over
 /// the finished state. The folders with the repository's own data are closed to AI agents as soon as they were read (GITBASE-098).
+///
+/// Operations run one after the other, away from the user interface thread as well. The repository is read again after each, and only then it counts as ended
+/// (GITBASE-083). Whoever lets Rustide exit waits for [`GitService::finish_operations`] first.
 #[derive(Debug)]
 pub struct GitService {
     /// What reads the repository.
@@ -52,6 +86,32 @@ pub struct GitService {
     last_read: Option<(Instant, Duration)>,
     /// The paths of the open documents with unsaved changes.
     unsaved_documents: Vec<PathBuf>,
+    /// The open documents.
+    documents: Entity<DocumentWell>,
+    /// What changes the repository. Without it, Rustide only reads.
+    operation_runner: Option<Arc<dyn OperationRunner>>,
+    /// The operations.
+    operations: OperationList,
+    /// The last question about unsaved documents, so that it can be taken back when another solution is opened.
+    question: Option<QuestionId>,
+    /// Follows the operation that runs. Dropping it does not end the operation.
+    operation_task: Option<Task<()>>,
+    /// Names the operation that runs in the status bar when it takes long.
+    naming: Option<Task<()>>,
+    /// The text that the status bar had before an operation was named there, and the one that names it.
+    status_texts: Option<(StatusMessage, StatusMessage)>,
+    /// Cancels the operation that runs when its solution was closed and it takes too long.
+    closing: Option<Task<()>>,
+    /// Those that wait until no operation runs or waits. Each channel closes then.
+    idle_waiters: Vec<Sender<()>>,
+    /// What the message bar says.
+    bar_message: Option<BarMessage>,
+    /// The text of the message box, for each repository.
+    messages: CommitMessages,
+    /// Takes over a message that was kept from an earlier run.
+    loading: Option<Task<()>>,
+    /// Writes the messages that have changed, from the first change until everything is written.
+    writing: Option<Task<()>>,
     /// Takes the folders that have to be followed, each time all of them.
     followed_folders: Sender<Vec<PathBuf>>,
     /// Waits for changes in the followed folders.
@@ -70,7 +130,8 @@ struct Changes {
 }
 
 impl GitService {
-    /// Creates the service for the repository of `solution`, which reads again when one of `documents` is saved, and registers its command and states.
+    /// Creates the service for the repository of `solution`, which reads again when one of `documents` is saved, and registers its commands,
+    /// states and settings.
     ///
     /// # Errors
     ///
@@ -81,7 +142,7 @@ impl GitService {
         documents: &Entity<DocumentWell>,
         app: &mut App,
     ) -> Result<Entity<Self>, CommandError> {
-        let GitServiceOptions { reader, folder_watch } = options;
+        let GitServiceOptions { reader, operation_runner, message_folder, folder_watch } = options;
         let service = app.new(|context: &mut Context<'_, Self>| {
             let (followed_folders, wanted_folders) = async_channel::unbounded();
             let subscriptions = vec![
@@ -90,7 +151,10 @@ impl GitService {
                 // Nobody waits for a read when Rustide exits (GITBASE-095).
                 context.on_app_quit(|this, _| {
                     this.read = None;
-                    async {}
+                    let written = this.messages.order_writes();
+                    async move {
+                        let _closed = written.recv().await;
+                    }
                 }),
             ];
             Self {
@@ -104,14 +168,26 @@ impl GitService {
                 pause: None,
                 last_read: None,
                 unsaved_documents: Vec::new(),
+                documents: documents.clone(),
+                operation_runner,
+                operations: OperationList::default(),
+                question: None,
+                operation_task: None,
+                naming: None,
+                status_texts: None,
+                closing: None,
+                idle_waiters: Vec::new(),
+                bar_message: None,
+                messages: CommitMessages::new(message_folder, context.background_executor()),
+                loading: None,
+                writing: None,
                 followed_folders,
                 _following: context.spawn(async move |service, task_context| follow_changes(service, folder_watch, wanted_folders, task_context).await),
                 _subscriptions: subscriptions,
             }
         });
-        let refreshed = service.downgrade();
-        let refresh = Rc::new(move |_: &_, handler_app: &mut App| refreshed.update(handler_app, Self::refresh).unwrap_or_else(|error| Err(error.to_string())));
-        CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(refresh))?;
+        Self::register_commands(&service, app)?;
+        register_git_settings(app);
         Self::register_states(&service, app);
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
@@ -122,6 +198,34 @@ impl GitService {
         self.read.is_some()
     }
 
+    /// Returns the text of the message box, as it was typed (GITCHANGES-030).
+    pub fn commit_message(&self) -> &str {
+        self.messages.text()
+    }
+
+    /// Ends the read that runs, and returns what is ready when no operation runs or waits any more, after ten seconds at the latest, and the unfinished commit
+    /// messages are kept. Whoever lets Rustide exit waits for it (GITBASE-095). An operation that takes longer is left to finish by itself.
+    pub fn finish_operations(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
+        self.read = None;
+        self.pause = None;
+        let (waiter, idle) = async_channel::bounded::<()>(1);
+        let timer = context.background_executor().timer(EXIT_PATIENCE);
+        let late_waiter = waiter.clone();
+        let patience = context.background_spawn(async move {
+            timer.await;
+            late_waiter.close();
+        });
+        self.idle_waiters.push(waiter);
+        self.release_waiters();
+        context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let _closed = idle.recv().await;
+            drop(patience);
+            if let Ok(written) = service.update(task_context, |this, _| this.messages.order_writes()) {
+                let _written = written.recv().await;
+            }
+        })
+    }
+
     /// Reads the repository again soon, because Rustide's window became active: the user may have done something elsewhere, such as installing Git
     /// (GITBASE-005, GITBASE-011).
     pub fn window_activated(&mut self, context: &mut Context<'_, Self>) {
@@ -130,16 +234,43 @@ impl GitService {
         }
     }
 
+    /// Registers the commands, and the permission that some of them need. They do not keep `service` alive.
+    fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+        CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(handler(service, |this, _, context| this.refresh(context))))?;
+        CommandDispatcher::add_permission(app, COMMIT)?;
+        register_saving_questions(app)?;
+        for command in OperationCommand::ALL {
+            let started = service.downgrade();
+            let start = move |arguments: &CommandArguments, handler_app: &mut App| {
+                let start_operation = |this: &mut Self, context: &mut Context<'_, Self>| this.run_command(command, arguments, context);
+                let number = started.update(handler_app, start_operation).unwrap_or_else(|error| Err(error.to_string()))?;
+                // The dispatcher puts the question in the place of the number, and no operation has this one.
+                Ok(number.unwrap_or_default())
+            };
+            CommandDispatcher::register_starting(app, command.command(), Rc::new(start))?;
+            set_check(app, command.command().id, service, move |this, check_app| this.check_command(command, check_app));
+        }
+        let set_message = Command::new(SET_COMMIT_MESSAGE, "Set Commit Message").with_parameters(MESSAGE_TEXT);
+        let set_text = |this: &mut Self, arguments: &CommandArguments, context: &mut Context<'_, Self>| {
+            this.set_message(arguments.get("text").unwrap_or_default(), context)
+        };
+        CommandDispatcher::register(app, set_message, Some(handler(service, set_text)))?;
+        CommandDispatcher::register(app, Command::new(CLOSE_MESSAGE, "Close Message"), Some(handler(service, |this, _, context| this.close_message(context))))?;
+        set_check(app, CLOSE_MESSAGE, service, |this, _| this.check_message());
+        let cancel = Command::new(CANCEL_OPERATION, "Cancel").with_agent_access(NEEDS_COMMIT);
+        CommandDispatcher::register(app, cancel, Some(handler(service, |this, _, context| this.cancel_operation(context))))?;
+        set_check(app, CANCEL_OPERATION, service, |this, _| this.operations.check_can_cancel());
+        Ok(())
+    }
+
     /// Registers the states. They do not keep `service` alive.
     fn register_states(service: &Entity<Self>, app: &mut App) {
         let shown = service.downgrade();
-        let reader = Rc::new(move |reader_app: &App| {
-            shown.upgrade().map(|upgraded| upgraded.read(reader_app)).map_or_default(|this| this.state.to_repository_json(this.state_number, this.is_reading()))
-        });
+        let reader = Rc::new(move |reader_app: &App| shown.upgrade().map(|upgraded| upgraded.read(reader_app)).map_or_default(Self::to_repository_json));
         let repository = StateRegistry::register(
             app,
             "git.repository",
-            "The Git repository of the open solution: whether it can be used, its branch, the commits that only one side has, the operation in progress and the numbers of changed files.",
+            "The Git repository of the open solution: whether it can be used, its branch, the commits that only one side has, the merge or the like in progress and the numbers of changed files. runningOperation is what Rustide is doing with it right now. operations tells how the last 20 operations went: each has the number that its command returned, and its result is running, succeeded, failed or cancelled. message is what the message bar says.",
             reader,
         );
         let listed = service.downgrade();
@@ -182,9 +313,17 @@ impl GitService {
         self.changes = None;
         self.pause = None;
         self.last_read = None;
+        self.messages.leave();
+        self.close_operation(context);
+        if let Some(question) = self.question.take() {
+            QuestionService::withdraw(context, question);
+        }
         // Until the first read says what else has to be followed, changes near the solution are not missed.
         self.follow_folders(self.folder.iter().cloned().collect());
         self.show(if self.folder.is_some() { RepositoryState::Reading } else { RepositoryState::NoSolution }, context);
+        if self.folder.is_none() {
+            self.take_over_operations(true);
+        }
         self.start_read(context);
         context.notify();
     }
@@ -233,6 +372,7 @@ impl GitService {
         self.is_refresh_wanted = false;
         self.changes = None;
         self.pause = None;
+        self.operations.note_read();
         let running = self.reader.start_read(folder);
         let known = Arc::clone(&self.state);
         let executor = context.background_executor().clone();
@@ -267,6 +407,8 @@ impl GitService {
         if let Some(state) = state {
             self.show(state, context);
         }
+        self.take_over_operations(false);
+        self.show_message(context);
         // Also when nothing has changed: a folder that was gone meanwhile has to be followed anew.
         if let Some(folders) = self.state.folders_to_follow() {
             self.follow_folders(folders);
@@ -286,6 +428,384 @@ impl GitService {
         drop_in_background(replaced, context);
     }
 
+    /// Returns the state `git.repository`.
+    fn to_repository_json(&self) -> Value {
+        let mut state = self.state.to_repository_json(self.state_number, self.is_reading());
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("runningOperation".to_owned(), self.operations.running_to_json());
+            fields.insert("operations".to_owned(), self.operations.records_to_json());
+            fields.insert("message".to_owned(), self.bar_message.as_ref().map_or(Value::Null, BarMessage::to_json));
+        }
+        state
+    }
+
+    /// Returns why `command` cannot run right now, if so. An operation that is in the way comes first, because it ends by itself.
+    fn check_command(&self, command: OperationCommand, app: &App) -> Result<(), String> {
+        if self.operation_runner.is_none() {
+            return Err("This Rustide can only read repositories.".to_owned());
+        }
+        self.operations.check_can_start(command.kind())?;
+        command.check(&self.state, SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES))
+    }
+
+    /// Runs `command`, for which [`Self::check_command`] found nothing in the way, and returns the number of the operation, or `None` when there is a question
+    /// to be answered first.
+    fn run_command(&mut self, command: OperationCommand, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        let wanted = WantedOperation {
+            command,
+            arguments: arguments.clone(),
+            folder: self.folder.clone(),
+            top_folder: self.state.usable_snapshot()?.top_folder.clone(),
+            origin: CommandDispatcher::origin(context),
+        };
+        self.start_or_ask(wanted, None, context)
+    }
+
+    /// Starts what `wanted` says and returns its number, unless documents it reads have unsaved changes: then it asks first whether to save them, and returns
+    /// `None` (GITBASE-050). It does not ask when the user has chosen that they are saved without asking (GITBASE-053), or when `left_out` are the paths of
+    /// exactly these documents, which the user has decided not to save.
+    fn start_or_ask(&mut self, wanted: WantedOperation, left_out: Option<&BTreeSet<PathBuf>>, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        let mut requested = self.request(&wanted, context)?;
+        if left_out.is_some_and(|paths| *paths == paths_of(&requested.documents)) {
+            requested.documents.clear();
+        }
+        if !requested.documents.is_empty() && SettingsRegistry::get(context, &ASK_BEFORE_USING_UNSAVED_FILES) {
+            self.ask(wanted, &requested.documents, context)?;
+            return Ok(None);
+        }
+        let number = self.operations.add(requested);
+        self.start_next_operation(context);
+        Ok(Some(number))
+    }
+
+    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first.
+    fn request(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
+        let state = Arc::clone(&self.state);
+        let snapshot = state.usable_snapshot()?;
+        let is_commit = wanted.command.kind() == OperationKind::Commit;
+        let message = committed_text(self.messages.text());
+        if is_commit && message.is_empty() {
+            let problem = "Type a message for the commit first.";
+            self.bar_message = Some(BarMessage::information(problem));
+            context.notify();
+            return Err(problem.to_owned());
+        }
+        let includes_new_files = SettingsRegistry::get(context, &COMMIT_ALL_INCLUDES_NEW_FILES);
+        let operation = wanted.command.operation(snapshot, &wanted.arguments, message, includes_new_files)?;
+        Ok(RequestedOperation {
+            documents: self.unsaved_documents_for(&operation, snapshot, context),
+            operation,
+            top_folder: snapshot.top_folder.clone(),
+            origin: wanted.origin,
+            typed_message: is_commit.then(|| self.messages.text().to_owned()),
+            is_finishing: is_commit && snapshot.ongoing_operation.is_some(),
+        })
+    }
+
+    /// Asks whether `unsaved` are saved before what `wanted` says starts.
+    fn ask(&mut self, wanted: WantedOperation, unsaved: &[DocumentEntry], context: &mut Context<'_, Self>) -> Result<(), String> {
+        let question = wanted.question(unsaved, context);
+        let asked = paths_of(unsaved);
+        let service = context.weak_entity();
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if service.update(answer_app, |this, update_context| this.follow_answer(wanted, &asked, answer, update_context)).is_err() {
+                tracing::debug!("a question was answered after the Git service was gone");
+            }
+        };
+        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        Ok(())
+    }
+
+    /// Carries out `answer` to the question that named the documents at `asked`. When others are unsaved by now, nothing starts and the question comes again;
+    /// when none is, there is nothing left to ask (QUESTION-022).
+    fn follow_answer(&mut self, wanted: WantedOperation, asked: &BTreeSet<PathBuf>, answer: &str, context: &mut Context<'_, Self>) {
+        self.question = None;
+        if answer == CANCEL.id {
+            return;
+        }
+        if answer != SAVE.id {
+            self.go_on(wanted, Some(asked), context);
+            return;
+        }
+        match self.request(&wanted, context) {
+            Ok(requested) if !requested.documents.is_empty() && paths_of(&requested.documents) == *asked => {
+                Self::save_and_go_on(wanted, requested.documents, context);
+            }
+            Ok(_) | Err(_) => self.go_on(wanted, None, context),
+        }
+    }
+
+    /// Saves `unsaved` one after another and then looks again: what was changed while the files were written is asked about (QUESTION-023). When a save fails,
+    /// nothing starts, and the message bar says why.
+    fn save_and_go_on(wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &Context<'_, Self>) {
+        context
+            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let mut problem = None;
+                for entry in unsaved {
+                    let saving = task_context.update(|save_app| CommandDispatcher::run_for(save_app, wanted.origin, |origin_app| entry.save(origin_app)));
+                    if let Err(reason) = saving.await {
+                        problem = Some(save_problem(&entry, &reason));
+                        break;
+                    }
+                }
+                let gone_on = service.update(task_context, |this, update_context| match problem {
+                    Some(problem) => {
+                        this.bar_message = Some(BarMessage::failure(wanted.command.kind(), &problem));
+                        update_context.notify();
+                    }
+                    None => this.go_on(wanted, None, update_context),
+                });
+                if gone_on.is_err() {
+                    tracing::debug!("documents were saved for Git after its service was gone");
+                }
+            })
+            .detach();
+    }
+
+    /// Does what [`Self::start_or_ask`] does after an answer, when everything may be different from when the command ran, and no command is there to say that
+    /// it cannot go on; the status bar says it then.
+    fn go_on(&mut self, wanted: WantedOperation, left_out: Option<&BTreeSet<PathBuf>>, context: &mut Context<'_, Self>) {
+        let is_same_repository = self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder));
+        let started = if is_same_repository {
+            self.check_command(wanted.command, context).and_then(|()| self.start_or_ask(wanted, left_out, context))
+        } else {
+            Err("Nothing was done, because another solution or repository was opened meanwhile.".to_owned())
+        };
+        if let Err(problem) = started {
+            StatusMessage::set(context, problem);
+        }
+    }
+
+    /// Returns the documents with unsaved changes whose files `operation` reads from the disk in the repository `snapshot` (GITBASE-050, GITCHANGES-040).
+    fn unsaved_documents_for(&self, operation: &GitOperation, snapshot: &RepositorySnapshot, app: &App) -> Vec<DocumentEntry> {
+        let is_read = |entry: &DocumentEntry| {
+            let Some(path) = snapshot.document_path(entry.path()) else { return false };
+            match operation {
+                GitOperation::Stage { paths } => paths.iter().any(|staged| staged.is_same_ignoring_case(&path)),
+                GitOperation::Commit { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. } => true,
+                GitOperation::Commit { scope: CommitScope::Staged, .. } | GitOperation::Unstage { .. } | GitOperation::SetIdentity { .. } => false,
+            }
+        };
+        self.documents.read(app).documents().into_iter().filter(|entry| entry.is_dirty(app) && is_read(entry)).cloned().collect()
+    }
+
+    /// Starts the operation that waits first, unless one runs. The documents it reads are saved before.
+    fn start_next_operation(&mut self, context: &mut Context<'_, Self>) {
+        let Some((number, requested)) = self.operations.start_next() else { return };
+        let RequestedOperation { operation, top_folder, documents, origin, .. } = requested;
+        if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
+            self.bar_message = None;
+        }
+        self.name_after_pause(OperationKind::of(&operation), context);
+        let saved: Vec<(DocumentEntry, Task<Result<(), String>>)> = documents
+            .into_iter()
+            .map(|entry| {
+                let saving = CommandDispatcher::run_for(context, origin, |save_app| entry.save(save_app));
+                (entry, saving)
+            })
+            .collect();
+        self.operation_task = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let mut problem = None;
+            for (entry, saving) in saved {
+                if let Err(reason) = saving.await {
+                    problem.get_or_insert_with(|| save_problem(&entry, &reason));
+                }
+            }
+            if let Some(problem) = problem {
+                if service.update(task_context, |this, update_context| this.refuse_operation(number, &problem, update_context)).is_err() {
+                    tracing::debug!("a document could not be saved after the Git service was gone");
+                }
+                return;
+            }
+            let Ok(running) = service.update(task_context, |this, update_context| this.run_operation(&top_folder, operation, update_context)) else { return };
+            let outcome = match running {
+                Some(outcome) => outcome.recv().await.ok(),
+                None => None,
+            };
+            if service.update(task_context, |this, update_context| this.finish_operation(outcome, update_context)).is_err() {
+                tracing::debug!("an operation ended after the Git service was gone");
+            }
+        }));
+        context.notify();
+    }
+
+    /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
+    fn run_operation(&mut self, top_folder: &Path, operation: GitOperation, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
+        let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
+        self.operations.set_canceller(running.canceller);
+        context.notify();
+        Some(running.outcome)
+    }
+
+    /// Ends the operation `number` before it has begun, because of `problem`: what could not be saved would be missing in it.
+    fn refuse_operation(&mut self, number: u64, problem: &str, context: &mut Context<'_, Self>) {
+        let Some(started) = self.operations.give_up() else { return };
+        let message = BarMessage::failure(started.kind, problem);
+        self.operations.record(number, None, Some(message.text().to_owned()));
+        self.bar_message = Some(message);
+        self.go_on_after_operation(context);
+    }
+
+    /// Takes over that the operation that ran has ended with `outcome`, or that nobody knows how, and reads what it did.
+    fn finish_operation(&mut self, outcome: Option<OperationOutcome>, context: &mut Context<'_, Self>) {
+        let is_done = matches!(outcome, Some(OperationOutcome::Succeeded { .. }));
+        if let Some(started) = self.operations.end(outcome)
+            && let Some(typed) = started.typed_message.filter(|_| is_done)
+        {
+            self.messages.finish_commit(&started.top_folder, &typed);
+            self.write_messages_soon(context);
+        }
+        self.go_on_after_operation(context);
+        if self.refresh(context).is_err() {
+            // There is no solution whose repository could be read.
+            self.take_over_operations(true);
+        }
+    }
+
+    /// Cleans up after the operation that ran, and starts the next one.
+    fn go_on_after_operation(&mut self, context: &mut Context<'_, Self>) {
+        self.naming = None;
+        self.closing = None;
+        if let Some((before, shown)) = self.status_texts.take()
+            && context.try_global::<StatusMessage>() == Some(&shown)
+        {
+            context.set_global(before);
+        }
+        self.start_next_operation(context);
+        self.release_waiters();
+        context.notify();
+    }
+
+    /// Notes how the operations went whose effect is part of the state now, and with `is_unread_too` all others that have ended.
+    fn take_over_operations(&mut self, is_unread_too: bool) {
+        let has_changes = self.state.counts().is_some_and(|counts| counts.changes > 0);
+        for ended in self.operations.take_over(is_unread_too) {
+            let message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
+            let problem = message.as_ref().filter(|message| message.is_warning()).map(|message| message.text().to_owned());
+            self.operations.record(ended.started.number, ended.outcome.as_ref(), problem);
+            self.bar_message = message;
+        }
+    }
+
+    /// Lets those go on that wait until no operation runs or waits, if so.
+    fn release_waiters(&mut self) {
+        if self.operations.is_idle() {
+            for waiter in self.idle_waiters.drain(..) {
+                waiter.close();
+            }
+        }
+    }
+
+    /// Names the operation of `kind` that has just started in the status bar, when it still runs after a while (GITBASE-031).
+    fn name_after_pause(&mut self, kind: OperationKind, context: &Context<'_, Self>) {
+        let pause = context.background_executor().timer(SHORT_OPERATION);
+        self.naming = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            pause.await;
+            let named = service.update(task_context, |this, update_context| {
+                let before = update_context.try_global::<StatusMessage>().cloned().unwrap_or_default();
+                StatusMessage::set(update_context, format!("{}...", kind.activity()));
+                this.status_texts = update_context.try_global::<StatusMessage>().cloned().map(|shown| (before, shown));
+            });
+            if named.is_err() {
+                tracing::debug!("the Git service was gone before its operation took long");
+            }
+        }));
+    }
+
+    /// Gives the operation that runs, if any, some more time after its solution was closed, and then cancels it if it can be (GITBASE-033).
+    fn close_operation(&mut self, context: &Context<'_, Self>) {
+        let Some(number) = self.operations.running().map(|running| running.number) else { return };
+        let patience = context.background_executor().timer(CLOSING_PATIENCE);
+        self.closing = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            patience.await;
+            let cancelled = service.update(task_context, |this, update_context| {
+                if this.operations.running().is_some_and(|running| running.number == number) && this.operations.cancel() {
+                    update_context.notify();
+                }
+            });
+            if cancelled.is_err() {
+                tracing::debug!("the Git service was gone before the operation of a closed solution took too long");
+            }
+        }));
+    }
+
+    /// Asks the operation that runs to stop (GITBASE-032).
+    fn cancel_operation(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.operations.check_can_cancel()?;
+        if self.operations.cancel() {
+            context.notify();
+        }
+        Ok(())
+    }
+
+    /// Returns why the message bar cannot be closed, if so.
+    fn check_message(&self) -> Result<(), String> {
+        if self.bar_message.is_some() { Ok(()) } else { Err("There is no message to close.".to_owned()) }
+    }
+
+    /// Closes the message bar.
+    fn close_message(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_message()?;
+        self.bar_message = None;
+        context.notify();
+        Ok(())
+    }
+
+    /// Replaces the text of the message box by `text`.
+    fn set_message(&mut self, text: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.messages.set_text(text) {
+            return Err("There is no repository that a commit message could be for.".to_owned());
+        }
+        self.write_messages_soon(context);
+        context.notify();
+        Ok(())
+    }
+
+    /// Shows the commit message of the repository that was read, and fills it with the one that Git prepared for a merge (GITCONFLICT-025).
+    fn show_message(&mut self, context: &Context<'_, Self>) {
+        let Some(snapshot) = self.state.snapshot() else { return };
+        let Some(loaded) = self.messages.show(&snapshot.top_folder) else {
+            // The message of a rebase is for a commit that only Git itself makes.
+            let is_rebase = snapshot.ongoing_operation.as_ref().is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase);
+            self.messages.fill_in(snapshot.prepared_message.as_deref().filter(|_| !is_rebase));
+            return;
+        };
+        let top_folder = snapshot.top_folder.clone();
+        self.loading = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let text = loaded.recv().await.unwrap_or_default();
+            let shown = service.update(task_context, |this, update_context| {
+                this.messages.finish_loading(&top_folder, text);
+                if this.messages.is_shown(&top_folder) {
+                    this.show_message(update_context);
+                }
+                update_context.notify();
+            });
+            if shown.is_err() {
+                tracing::debug!("the Git service was gone before an unfinished commit message was read");
+            }
+        }));
+    }
+
+    /// Writes the commit messages that have changed after [`WRITE_DELAY`], unless that is under way.
+    fn write_messages_soon(&mut self, context: &Context<'_, Self>) {
+        if self.writing.is_some() || !self.messages.has_unwritten() {
+            return;
+        }
+        let delay = context.background_executor().timer(WRITE_DELAY);
+        self.writing = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            delay.await;
+            let Ok(written) = service.update(task_context, |this, _| this.messages.order_writes()) else { return };
+            let _closed = written.recv().await;
+            let gone_on = service.update(task_context, |this, update_context| {
+                this.writing = None;
+                this.write_messages_soon(update_context);
+            });
+            if gone_on.is_err() {
+                tracing::debug!("the Git service was gone before the commit messages were written");
+            }
+        }));
+    }
+
     /// Follows `folders`, and no others any more.
     fn follow_folders(&self, folders: Vec<PathBuf>) {
         if self.followed_folders.try_send(folders).is_err() {
@@ -299,6 +819,32 @@ impl GitService {
 fn closed_folders(reading: &RepositoryReading) -> Vec<ClosedFolder> {
     let folders = reading.snapshot().map_or(&[][..], |snapshot| &snapshot.data_folders);
     folders.iter().map(|folder| ClosedFolder::new(folder, GIT_FOLDER_REFUSAL).follow()).collect()
+}
+
+/// Returns the handler that runs `run` on `service`, which it does not keep alive.
+fn handler(
+    service: &Entity<GitService>,
+    run: impl Fn(&mut GitService, &CommandArguments, &mut Context<'_, GitService>) -> Result<(), String> + 'static,
+) -> CommandHandler {
+    let service = service.downgrade();
+    Rc::new(move |arguments, app| service.update(app, |this, context| run(this, arguments, context)).unwrap_or_else(|error| Err(error.to_string())))
+}
+
+/// Lets the command `id` run only while `check` finds nothing in the way on `service`, and makes its outcome say what is.
+fn set_check(app: &mut App, id: CommandId, service: &Entity<GitService>, check: impl Fn(&GitService, &App) -> Result<(), String> + 'static) {
+    let service = service.downgrade();
+    let check: CommandRunCheck = Rc::new(move |check_app| {
+        let checked = service.upgrade().ok_or("The Git service has ended.")?;
+        check(checked.read(check_app), check_app)
+    });
+    let enablement = Rc::clone(&check);
+    CommandDispatcher::set_enablement(app, id, Rc::new(move |enablement_app| enablement(enablement_app).is_ok()));
+    CommandDispatcher::set_run_check(app, id, check);
+}
+
+/// Returns why an operation does not start, as a sentence: `entry` could not be saved because of `reason`.
+fn save_problem(entry: &DocumentEntry, reason: &str) -> String {
+    format!("{} could not be saved: {reason}", entry.path().display())
 }
 
 /// Follows the folders that arrive in `wanted_folders` with `folder_watch`, or with a new watch, and tells `service` about changes that matter.

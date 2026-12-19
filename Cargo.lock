@@ -4830,6 +4830,7 @@ dependencies = [
  "rustide-commands",
  "rustide-platform",
  "rustide-testkit",
+ "rustide-text",
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",

@@ -31,13 +31,15 @@ pub(crate) enum RepositoryState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileCounts {
     /// The files in conflict.
-    unmerged: usize,
+    pub(crate) unmerged: usize,
     /// The staged files.
-    staged: usize,
+    pub(crate) staged: usize,
     /// The files with changes that are not staged.
-    changes: usize,
+    pub(crate) changes: usize,
+    /// The files with changes that are not staged, without new ones.
+    pub(crate) changes_to_known_files: usize,
     /// The files in any of the sections, each counted once (GITBAR-002).
-    changed_files: usize,
+    pub(crate) changed_files: usize,
 }
 
 impl RepositoryState {
@@ -84,6 +86,26 @@ impl RepositoryState {
                 FolderWatchEvent::ChangesLost => true,
                 FolderWatchEvent::Changed { paths } => self.snapshot().is_none_or(|snapshot| paths.iter().any(|path| !snapshot.is_ignored(path))),
             }
+    }
+
+    /// Returns the repository, for something that is to be done in it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is none that can be used, in a sentence (GITBASE-004).
+    pub(crate) fn usable_snapshot(&self) -> Result<&RepositorySnapshot, String> {
+        let problem = match self {
+            Self::NoSolution => "No solution is open.".to_owned(),
+            Self::Reading => "The repository is still being read.".to_owned(),
+            Self::Read { reading, .. } => match reading {
+                RepositoryReading::Ready(snapshot) => return Ok(snapshot),
+                RepositoryReading::NoRepository => "The solution is not in a Git repository.".to_owned(),
+                RepositoryReading::GitNotFound => "Git was not found on this computer.".to_owned(),
+                RepositoryReading::GitTooOld { installed, needed } => format!("Rustide needs Git {needed} or later. This computer has {installed}."),
+                RepositoryReading::Unreadable { message } => format!("The repository could not be read. {}", message.reason()),
+            },
+        };
+        Err(problem)
     }
 
     /// Returns the state `git.repository` (GITBASE-081), where `number` is the number of this state.
@@ -155,12 +177,12 @@ impl RepositoryState {
     }
 
     /// Returns the repository, when it is there and can be read.
-    fn snapshot(&self) -> Option<&RepositorySnapshot> {
+    pub(crate) fn snapshot(&self) -> Option<&RepositorySnapshot> {
         self.reading()?.snapshot()
     }
 
     /// Returns how many files have changed, when the repository is there and can be read.
-    const fn counts(&self) -> Option<FileCounts> {
+    pub(crate) const fn counts(&self) -> Option<FileCounts> {
         match self {
             Self::Read { counts, .. } => *counts,
             Self::NoSolution | Self::Reading => None,
@@ -176,6 +198,7 @@ impl FileCounts {
             unmerged: count_in(ChangeSection::Unmerged),
             staged: count_in(ChangeSection::Staged),
             changes: count_in(ChangeSection::Changes),
+            changes_to_known_files: files.iter().filter(|file| file.section == ChangeSection::Changes && file.kind != ChangeKind::Added).count(),
             changed_files: files.chunk_by(|one, next| one.path == next.path).count(),
         }
     }

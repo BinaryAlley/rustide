@@ -1,29 +1,95 @@
-//! The behavior test of AGENTS.md rule 62 for Git: an agent reads the state of the solution's repository, and has it read again, through MCP alone, against a
-//! real workbench and the installed Git.
+//! The behavior tests of AGENTS.md rule 62 for Git: an agent reads the state of the solution's repository, stages, unstages and writes the commit message
+//! through MCP alone, against a real workbench and the installed Git. Committing needs a permission (GITBASE-087).
 
-use std::{path::PathBuf, sync::Arc};
+use std::{fs, io, path::PathBuf, sync::Arc};
 
 use gpui::TestAppContext;
 use rustide::Workbench;
-use rustide_automation::start_automation;
-use rustide_git::{GitService, GitServiceOptions, fixtures::TestRepository};
+use rustide_automation::{ChannelAutomationClient, start_automation};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_git::{GitServiceOptions, fixtures::TestRepository};
 use rustide_platform::FolderWatch;
+use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
-use crate::workbench_over_mcp::{mcp_session, tool_call, tool_result, wait_until_loaded};
+use crate::{
+    dangerous_actions_over_mcp::{asked_question, is_refused},
+    workbench_over_mcp::{mcp_session, open_solution_as_a_person, tool_call, tool_result},
+};
 
-/// Waits, for as long as Git takes, until the Git service of `workbench` has read the repository and reads no more.
-fn wait_until_read(context: &TestAppContext, workbench: &Workbench) {
-    let (signal, notified) = async_channel::unbounded();
-    let _subscription = context.update(|app| {
-        app.observe(&workbench.git, move |_, _| {
-            let _is_sent = signal.try_send(()).is_ok();
-        })
-    });
-    context.executor().allow_parking();
-    while context.read(|app| GitService::is_reading(workbench.git.read(app))) {
-        let _is_notified = context.foreground_executor().block_test(notified.recv()).is_ok();
+/// A real workbench that an agent uses through MCP, with a solution in a folder of a repository. The agent may use the solution's folder only.
+struct AgentSession {
+    /// The application.
+    context: TestAppContext,
+    /// The workbench, for what the person does in it.
+    workbench: Workbench,
+    /// The agent's connection.
+    client: ChannelAutomationClient,
+    /// The repository. New in it are `app/a.txt`, `app/b.txt` and `outside.txt`; the solution is in `app`.
+    repository: TestRepository,
+}
+
+impl AgentSession {
+    /// Creates the repository, starts the workbench, opens the solution as a person and waits until the repository was read.
+    ///
+    /// # Errors
+    ///
+    /// Returns why something could not be set up.
+    fn new() -> io::Result<Self> {
+        let repository = TestRepository::new()?;
+        repository.commit_file("app/Shop.slnx", "<Solution />")?;
+        for name in ["app/a.txt", "app/b.txt", "outside.txt"] {
+            repository.write(name, "new")?;
+        }
+        let context = TestAppContext::single();
+        let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let (watch, events, _) = FolderWatch::with_reporter();
+        let git = GitServiceOptions::new(Arc::new(repository.program())).with_operation_runner(Arc::new(repository.program())).with_folder_watch(watch, events);
+        let workbench = context.update(|app| Workbench::create_with_git(app, host, git)).map_err(io::Error::other)?;
+        let (client, answering) = context.update(start_automation);
+        answering.detach();
+        open_solution_as_a_person(&context, &workbench, &repository.path("app/Shop.slnx")).map_err(|outcome| io::Error::other(format!("{outcome:?}")))?;
+        let session = Self { context, workbench, client, repository };
+        session.wait_until(|_| true);
+        Ok(session)
+    }
+
+    /// Calls the tools `calls`, each with its arguments, one after the other in one MCP session, and returns each result and whether it is an error.
+    fn call(&self, calls: &[(&str, Value)]) -> Vec<(Value, bool)> {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let mut messages = vec![initialize, json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })];
+        messages.extend((2..).zip(calls).map(|(id, (name, arguments))| tool_call(id, name, arguments)));
+        let responses = mcp_session(&self.context, &self.client, vec![self.repository.path("app")], &messages);
+        self.context.run_until_parked();
+        responses.iter().skip(1).map(|response| tool_result(Some(response))).collect()
+    }
+
+    /// Waits, for as long as Git takes, until no operation and no read runs and the state `git.repository` is as `is_expected` wants it.
+    fn wait_until(&self, is_expected: impl Fn(&Value) -> bool) {
+        let (signal, notified) = async_channel::unbounded();
+        let _subscription = self.context.update(|app| {
+            app.observe(&self.workbench.git, move |_, _| {
+                let _is_sent = signal.try_send(()).is_ok();
+            })
+        });
+        self.context.executor().allow_parking();
+        loop {
+            let state = self.context.read(|app| StateRegistry::read(app, "git.repository")).unwrap_or_default();
+            if state.get("isReading") == Some(&json!(false)) && state.get("runningOperation").is_none_or(Value::is_null) && is_expected(&state) {
+                break;
+            }
+            let _is_notified = self.context.foreground_executor().block_test(notified.recv()).is_ok();
+        }
+    }
+
+    /// Returns the names of the files that the next commit would change, as Git lists them.
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it fails.
+    fn staged_files(&self) -> io::Result<String> {
+        self.repository.git(["diff", "--cached", "--name-only"])
     }
 }
 
@@ -31,45 +97,151 @@ fn wait_until_read(context: &TestAppContext, workbench: &Workbench) {
 #[test]
 fn serve_mcp_when_an_agent_reads_the_repository_should_return_its_state_and_its_files_in_parts() {
     // Arrange
-    let repository = TestRepository::new().expect("git works");
-    repository.commit_file("Shop.slnx", "<Solution />").expect("git works");
-    for name in ["a.txt", "b.txt", "c.txt"] {
-        repository.write(name, "new").expect("the folder is writable");
-    }
-    let context = TestAppContext::single();
-    let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-    let (watch, events, _) = FolderWatch::with_reporter();
-    let git = GitServiceOptions::new(Arc::new(repository.program())).with_folder_watch(watch, events);
-    let workbench = context.update(|app| Workbench::create_with_git(app, host, git)).expect("the workbench is created once");
-    let (client, answering) = context.update(start_automation);
-    answering.detach();
-    context.update(|app| workbench.solution.update(app, |service, service_context| service.open(repository.path("Shop.slnx"), service_context)));
-    wait_until_loaded(&context, &workbench);
-    wait_until_read(&context, &workbench);
-    let start = [
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } }),
-        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-    ];
-    let session = |calls: &[Value]| mcp_session(&context, &client, vec![repository.folder()], &[&start[..], calls].concat());
+    let session = AgentSession::new().expect("git works");
 
     // Act
-    let first = session(&[tool_call(2, "state_git_repository", &json!({})), tool_call(3, "state_git_changed-files", &json!({ "start": 1, "count": 1 }))]);
-    repository.git(["checkout", "--quiet", "-b", "topic"]).expect("git works");
-    let refreshing = session(&[tool_call(2, "command_git_refresh", &json!({}))]);
-    wait_until_read(&context, &workbench);
-    let second = session(&[tool_call(2, "state_git_repository", &json!({}))]);
+    let first = session.call(&[("state_git_repository", json!({})), ("state_git_changed-files", json!({ "start": 1, "count": 1 }))]);
+    session.repository.git(["checkout", "--quiet", "-b", "topic"]).expect("git works");
+    let refreshing = session.call(&[("command_git_refresh", json!({}))]);
+    session.wait_until(|_| true);
+    let second = session.call(&[("state_git_repository", json!({}))]);
 
     // Assert
-    let (repository_state, is_repository_error) = tool_result(first.get(1));
-    let (files_state, is_files_error) = tool_result(first.get(2));
-    assert!(!is_repository_error && !is_files_error, "responses: {first:?}");
+    let [(repository_state, false), (files_state, false)] = &first[..] else { panic!("both states can be read: {first:?}") };
     assert_eq!(
         ["/status", "/name", "/branch"].map(|pointer| repository_state.pointer(pointer)),
         [Some(&json!("ready")), Some(&json!("Shop")), Some(&json!("main"))]
     );
-    assert_eq!(files_state.pointer("/files/0/path"), Some(&json!("b.txt")), "state: {files_state}");
+    assert_eq!(files_state.pointer("/files/0/path"), Some(&json!("app/b.txt")), "state: {files_state}");
     assert_eq!(files_state.pointer("/files/1"), None, "state: {files_state}");
     assert_eq!(files_state.pointer("/fileCount"), Some(&json!(3)), "state: {files_state}");
-    assert!(!tool_result(refreshing.get(1)).1, "response: {refreshing:?}");
-    assert_eq!(tool_result(second.get(1)).0.pointer("/branch"), Some(&json!("topic")));
+    assert_eq!(refreshing.first().map(|(_, is_error)| *is_error), Some(false), "response: {refreshing:?}");
+    assert_eq!(second.first().and_then(|(state, _)| state.pointer("/branch")), Some(&json!("topic")));
+}
+
+/// Covers GITBASE-080, GITBASE-082, GITBASE-085, GITCHANGES-060 and GITCHANGES-061: staging needs no permission, but stays in the folders the agent may use.
+#[test]
+fn serve_mcp_when_an_agent_stages_should_change_only_what_it_may_name() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let path = |name: &str| json!({ "path": session.repository.path(name).to_string_lossy() });
+
+    // Act
+    let refused =
+        session.call(&[("command_git_stage", path("outside.txt")), ("command_git_stage", json!({ "path": session.repository.folder().to_string_lossy() }))]);
+    let after_refusing = session.staged_files().expect("git works");
+    let staging = session.call(&[("command_git_stage", path("app/a.txt"))]);
+    session.wait_until(|state| state.pointer("/operations/0/result") != Some(&json!("running")));
+    let after_staging = session.staged_files().expect("git works");
+    let state = session.call(&[("state_git_repository", json!({}))]);
+    let staging_all = session.call(&[("command_git_stage-all", json!({}))]);
+    session.wait_until(|_| true);
+    let after_staging_all = session.staged_files().expect("git works");
+    session.call(&[("command_git_unstage-all", json!({}))]);
+    session.wait_until(|_| true);
+
+    // Assert
+    assert!(refused.iter().all(|(_, is_error)| *is_error), "{refused:?}");
+    assert_eq!(after_refusing, "");
+    assert_eq!(staging.first().and_then(|(outcome, _)| outcome.get("kind")), Some(&json!("started")), "{staging:?}");
+    assert_eq!(after_staging, "app/a.txt");
+    let operation = state.first().and_then(|(repository_state, _)| repository_state.pointer("/operations/0")).cloned().unwrap_or_default();
+    assert_eq!(operation.get("number"), staging.first().and_then(|(outcome, _)| outcome.get("operation")), "{operation}");
+    assert_eq!((operation.get("kind"), operation.get("result")), (Some(&json!("stage")), Some(&json!("succeeded"))), "{operation}");
+    assert_eq!(staging_all.first().map(|(_, is_error)| *is_error), Some(false), "the whole repository may be staged: {staging_all:?}");
+    assert_eq!(after_staging_all, "app/a.txt\napp/b.txt\noutside.txt");
+    assert_eq!(session.staged_files().ok().as_deref(), Some(""));
+}
+
+/// Covers GITBASE-032, GITBASE-087, GITBASE-096 and ADR 0006: an agent writes the message, and the person commits. What is refused changes nothing and asks
+/// nothing.
+#[test]
+fn serve_mcp_when_an_agent_commits_should_refuse_and_name_the_permission() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let file = session.repository.path("app/a.txt").to_string_lossy().into_owned();
+    let edited = session.call(&[
+        ("command_git_set-commit-message", json!({ "text": "from an agent" })),
+        ("command_file_open-file", json!({ "path": file })),
+        ("command_editor_set-selection", json!({ "anchor": "0" })),
+        ("command_editor_insert-text", json!({ "text": "changed " })),
+    ]);
+    let before = session.repository.git(["rev-parse", "HEAD"]).expect("git works");
+    let configuration = fs::read_to_string(session.repository.user_configuration()).expect("the file is there");
+
+    // Act
+    let refused = session.call(&[
+        ("command_git_commit-all", json!({})),
+        ("command_git_commit-staged", json!({})),
+        ("command_git_cancel-operation", json!({})),
+        ("command_git_set-identity", json!({ "name": "An Agent", "email": "agent@example.invalid" })),
+    ]);
+
+    // Assert
+    let states = session.call(&[("state_shell_question", json!({})), ("state_git_repository", json!({}))]);
+    let message = session.context.read(|app| session.workbench.git.read(app).commit_message().to_owned());
+    assert!(edited.iter().all(|(_, is_error)| !is_error), "{edited:?}");
+    assert_eq!(refused.len(), 4);
+    assert!(refused.iter().all(|result| is_refused(Some(result), "Commit")), "{refused:?}");
+    assert_eq!(states.first().and_then(|(question, _)| question.get("id")), Some(&Value::Null), "nothing was asked");
+    assert_eq!(states.get(1).and_then(|(state, _)| state.get("operations")), Some(&json!([])));
+    assert_eq!(session.repository.git(["rev-parse", "HEAD"]).ok(), Some(before));
+    assert_eq!(fs::read_to_string(session.repository.user_configuration()).ok(), Some(configuration));
+    assert_eq!(message, "from an agent");
+}
+
+/// Covers GITBASE-050 and GITBASE-084 for agents: they get the same question as a person, and since staging needs no permission, neither does saving first.
+#[test]
+fn serve_mcp_when_an_agent_stages_a_file_with_unsaved_changes_should_let_it_save_them() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let file = session.repository.path("app/a.txt").to_string_lossy().into_owned();
+    session.call(&[
+        ("command_file_open-file", json!({ "path": file })),
+        ("command_editor_set-selection", json!({ "anchor": "0" })),
+        ("command_editor_insert-text", json!({ "text": "changed " })),
+    ]);
+
+    // Act
+    let asked = session.call(&[("command_git_stage", json!({ "path": file })), ("state_shell_question", json!({}))]);
+    let after_asking = session.staged_files().expect("git works");
+    let question = asked_question(asked.first()).unwrap_or_default();
+    let answered = session.call(&[("command_window_answer-question", json!({ "question": question, "answer": "save" }))]);
+    assert_eq!(answered.first().map(|(_, is_error)| *is_error), Some(false), "nothing will start: {asked:?} {answered:?}");
+    session.wait_until(|state| state.pointer("/operations/0/result").is_some_and(|result| result != "running"));
+
+    // Assert
+    assert_eq!(asked.get(1).and_then(|(prompt, _)| prompt.pointer("/items/0/path")), Some(&json!(file)), "{asked:?}");
+    assert_eq!(after_asking, "");
+    assert_eq!(session.repository.git(["show", ":app/a.txt"]).ok().as_deref(), Some("changed new"));
+}
+
+/// Covers GITBASE-084, GITBASE-087 and QUESTION-062: the person commits, and is asked about unsaved changes. An answer that goes on would commit, so an agent
+/// cannot give it without the permission Commit. The question stays open for the person; the way out is open to the agent.
+#[test]
+fn serve_mcp_when_an_agent_answers_the_question_of_a_persons_commit_should_not_commit() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let file = session.repository.path("app/a.txt").to_string_lossy().into_owned();
+    session.call(&[
+        ("command_git_set-commit-message", json!({ "text": "from a person" })),
+        ("command_file_open-file", json!({ "path": file })),
+        ("command_editor_insert-text", json!({ "text": "changed " })),
+    ]);
+    let before = session.repository.git(["rev-parse", "HEAD"]).expect("git works");
+    let asked = session.context.update(|app| CommandDispatcher::run(CommandId::new("git.commit-all"), &CommandArguments::default(), app));
+    let CommandOutcome::Asked { question } = asked else { panic!("the person is asked first: {asked:?}") };
+    let answer = |given: &str| ("command_window_answer-question", json!({ "question": question.to_string(), "answer": given }));
+
+    // Act
+    let refused = session.call(&[answer("save"), answer("dont-save"), ("state_shell_question", json!({}))]);
+    let canceled = session.call(&[answer("cancel"), ("state_shell_question", json!({})), ("state_git_repository", json!({}))]);
+
+    // Assert
+    assert!(refused.iter().take(2).all(|result| is_refused(Some(result), "Commit")), "{refused:?}");
+    assert_eq!(refused.get(2).and_then(|(state, _)| state.get("causedBy")), Some(&json!("user")), "it is still open: {refused:?}");
+    assert_eq!(canceled.first().map(|(_, is_error)| *is_error), Some(false), "{canceled:?}");
+    assert_eq!(canceled.get(1).and_then(|(state, _)| state.get("id")), Some(&Value::Null), "{canceled:?}");
+    assert_eq!(canceled.get(2).and_then(|(state, _)| state.get("operations")), Some(&json!([])), "{canceled:?}");
+    assert_eq!(session.repository.git(["rev-parse", "HEAD"]).ok(), Some(before));
 }

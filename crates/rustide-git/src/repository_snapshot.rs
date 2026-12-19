@@ -1,8 +1,8 @@
 //! The [`RepositorySnapshot`] type.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, is_separator};
 
-use crate::{ChangedFile, OngoingOperation, RepositoryPath};
+use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath};
 
 /// Everything the Git parts show about a repository, as it was at one moment (GITBASE-010). It never changes; the next read makes a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub struct RepositorySnapshot {
     pub commit_counts: Option<CommitCounts>,
     /// The merge or the like that is in progress.
     pub ongoing_operation: Option<OngoingOperation>,
+    /// The commit message that Git prepared for the merge or the like in progress, without its comments, or `None` when there is none (GITCONFLICT-025).
+    pub prepared_message: Option<String>,
     /// The changed files, sorted by the bytes of their paths and then by section.
     pub files: Vec<ChangedFile>,
     /// Folders that hold nothing but ignored files, such as build output: a change in them changes nothing here. There are at most
@@ -32,6 +34,66 @@ pub struct RepositorySnapshot {
 impl RepositorySnapshot {
     /// The most ignored folders a snapshot holds.
     pub const MAXIMUM_IGNORED_FOLDERS: usize = 1_000;
+
+    /// Returns the place in the repository that `text`, an absolute path or its quoted form, names, or `None` for the top folder itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it names none, in a sentence.
+    pub(crate) fn named_place(&self, text: &str) -> Result<Option<RepositoryPath>, String> {
+        let is_quoted = text.starts_with('"');
+        let quoted = if is_quoted {
+            RepositoryPath::from_text(text).ok_or_else(|| format!("{text} is not a path in the quoted form that Git prints."))?
+        } else {
+            RepositoryPath::from_bytes(text.as_bytes().to_vec())
+        };
+        let place = match str::from_utf8(quoted.as_bytes()) {
+            Ok(path) if !Path::new(path).is_absolute() => return Err(format!("The path has to be absolute, and \"{path}\" is not.")),
+            Ok(path) => Path::new(path).strip_prefix(&self.top_folder).ok().and_then(to_repository_path),
+            Err(_) => self.path_below_top_folder(quoted.as_bytes(), <[u8]>::eq),
+        };
+        let place = place.ok_or_else(|| format!("{text} is not in the repository {}.", self.top_folder.display()))?;
+        Ok((!place.as_bytes().is_empty()).then_some(place))
+    }
+
+    /// Returns the files that an operation on `section` has to name for `place`, sorted: the file there, or else all files below it, and all of the section
+    /// without a place. A renamed file has two names.
+    pub(crate) fn files_at(&self, section: ChangeSection, place: Option<&RepositoryPath>) -> Vec<RepositoryPath> {
+        let in_section = || self.files.iter().filter(|file| file.section == section);
+        let names = |file: &ChangedFile| {
+            let old_path = file.old_path.clone().filter(|_| file.kind == ChangeKind::Renamed);
+            [Some(file.path.clone()), old_path].into_iter().flatten()
+        };
+        let mut paths: Vec<RepositoryPath> = match place {
+            Some(place) => {
+                let exact: Vec<RepositoryPath> = in_section().filter(|file| file.path == *place).flat_map(names).collect();
+                if exact.is_empty() { in_section().filter(|file| file.path.is_inside(place)).flat_map(names).collect() } else { exact }
+            }
+            None => in_section().flat_map(names).collect(),
+        };
+        paths.sort_unstable();
+        paths.dedup();
+        paths
+    }
+
+    /// Returns the path in the repository of the open document at `path`, or `None` when it is not in it or lies in Git's own data. Letters that differ only in
+    /// their case count as the same: a document can be open under another spelling than Git knows, and what it has not saved must not be overlooked
+    /// (GITBASE-050).
+    pub(crate) fn document_path(&self, path: &Path) -> Option<RepositoryPath> {
+        let document = self.path_below_top_folder(path.as_os_str().as_encoded_bytes(), <[u8]>::eq_ignore_ascii_case)?;
+        let is_git_data = document.as_bytes().split(|byte| *byte == b'/').any(|name| name.eq_ignore_ascii_case(b".git"));
+        (!is_git_data).then_some(document)
+    }
+
+    /// Returns the part of `path` below the top folder, or `None` when it lies elsewhere; `is_same` compares the names of the top folder.
+    fn path_below_top_folder(&self, path: &[u8], is_same: fn(&[u8], &[u8]) -> bool) -> Option<RepositoryPath> {
+        let top_folder = with_slashes(self.top_folder.as_os_str().as_encoded_bytes());
+        let path = with_slashes(path);
+        let (beginning, rest) = path.split_at_checked(top_folder.len())?;
+        let rest = rest.strip_prefix(b"/")?;
+        let is_plain = rest.split(|byte| *byte == b'/').all(|name| !matches!(name, b"" | b"." | b".."));
+        (is_same(beginning, &top_folder) && is_plain).then(|| RepositoryPath::from_bytes(rest.to_vec()))
+    }
 
     /// Returns whether `path`, an absolute one, is an ignored folder or lies in one, so that a change there changes nothing here.
     pub(crate) fn is_ignored(&self, path: &Path) -> bool {
@@ -60,6 +122,11 @@ pub struct CommitCounts {
     pub outgoing: u64,
     /// The commits that were fetched and are not in the branch yet.
     pub incoming: u64,
+}
+
+/// Returns the bytes of a path with slashes between its names, as Git writes them on every system.
+fn with_slashes(path: &[u8]) -> Vec<u8> {
+    path.iter().map(|byte| if byte.is_ascii() && is_separator(char::from(*byte)) { b'/' } else { *byte }).collect()
 }
 
 /// Returns the path in the repository for `path`, which is relative to the top folder, or `None` when it leads elsewhere.

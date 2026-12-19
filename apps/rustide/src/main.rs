@@ -8,12 +8,12 @@
 
 #![windows_subsystem = "windows"]
 
-use std::{env, path::PathBuf, sync::Arc};
+use std::{env, path::PathBuf};
 
 use gpui::App;
 use rustide::{assets_folder, main_window_bounds, start_desktop};
 use rustide_automation::AutomationEndpoint;
-use rustide_git::{GitProgram, GitServiceOptions};
+use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
 use rustide_user_interface::{AssetFolderSource, SettingsRegistry};
 
@@ -22,7 +22,7 @@ fn main() {
     gpui_platform::application().with_assets(AssetFolderSource::new(assets_folder())).run(move |app: &mut App| {
         SettingsRegistry::start(app, configuration_folder());
         let bounds = main_window_bounds(app, true);
-        let git_options = GitServiceOptions::new(Arc::new(GitProgram::from_environment()));
+        let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         match start_desktop(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options) {
             Ok(_) => app.activate(true),
             Err(error) => {

@@ -38,6 +38,15 @@ impl GitMessage {
         &self.text
     }
 
+    /// Returns the first line that names the reason, as far as that can be told: one that Git marks as an error, or else the first one that is no mere hint. It
+    /// is empty only when the message is.
+    pub(crate) fn reason(&self) -> &str {
+        let lines = || self.text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("hint:"));
+        let first_with = |beginnings: [&str; 2]| lines().find(|line| beginnings.iter().any(|beginning| line.starts_with(beginning)));
+        // When there is nothing to commit, Git says so without calling it an error, after a line that only names the branch.
+        first_with(["fatal:", "error:"]).or_else(|| first_with(["nothing ", "no changes "])).or_else(|| lines().next()).unwrap_or_default()
+    }
+
     /// Returns whether the message was longer and only its end is left.
     pub const fn is_shortened(&self) -> bool {
         self.is_shortened

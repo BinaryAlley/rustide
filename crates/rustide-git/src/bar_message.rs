@@ -1,0 +1,82 @@
+//! The [`BarMessage`] type.
+
+use serde_json::{Value, json};
+
+use crate::{FailureReason, GitMessage, OperationOutcome, operation_kind::OperationKind};
+
+/// What the message bar of the Git Changes window says about the last operation (GITBASE-034).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BarMessage {
+    /// Whether it is about something that did not work.
+    is_warning: bool,
+    /// The text, in our own words and, after a failure, with the line that names Git's reason.
+    text: String,
+    /// Everything that Git and the user's hooks wrote.
+    details: Option<GitMessage>,
+}
+
+impl BarMessage {
+    /// Creates a message that is about no failure.
+    pub(crate) fn information(text: impl Into<String>) -> Self {
+        Self { is_warning: false, text: text.into(), details: None }
+    }
+
+    /// Creates the message that an operation of `kind` did not work because of `problem`, which is a sentence.
+    pub(crate) fn failure(kind: OperationKind, problem: &str) -> Self {
+        Self { is_warning: true, text: format!("{}. {problem}", kind.failure()), details: None }
+    }
+
+    /// Returns the message for an operation of `kind` that ended with `outcome`, which is `None` when nobody knows how it ended. Most that succeed have none.
+    /// `leaves_changes` says whether the commit finished a merge and left changes out of it (GITCONFLICT-026).
+    pub(crate) fn for_outcome(kind: OperationKind, outcome: Option<&OperationOutcome>, leaves_changes: bool) -> Option<Self> {
+        match outcome {
+            Some(OperationOutcome::Succeeded { commit }) => (kind == OperationKind::Commit).then(|| {
+                let created = commit.as_ref().map_or_else(|| "The commit was created.".to_owned(), |id| format!("Commit {id} was created."));
+                let rest = if leaves_changes { " Some changes were not staged and are not part of it." } else { "" };
+                Self::information(created + rest)
+            }),
+            Some(OperationOutcome::Cancelled) => Some(Self::information("The commit was cancelled.")),
+            Some(OperationOutcome::Failed { reason, message }) => {
+                let cause = message.reason();
+                let failure = kind.failure();
+                let text = match reason {
+                    FailureReason::Other => format!("{failure}. {cause}"),
+                    FailureReason::UnknownAuthor => format!(
+                        "{failure}, because Git does not know the name and e-mail address for your commits. Set user.name and user.email in Git's configuration, then commit again."
+                    ),
+                    FailureReason::Locked => {
+                        format!(
+                            "{failure}, because another program is using the repository. {cause} The lock file it names may be removed when no Git is running."
+                        )
+                    }
+                };
+                Some(Self { is_warning: true, text: text.trim_end().to_owned(), details: Some(message.clone()) })
+            }
+            None => Some(Self::failure(kind, "Nobody knows how it ended, because Git could not be followed.")),
+        }
+    }
+
+    /// Returns the text.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Returns whether the message is about something that did not work, so that it stays when the next operation starts.
+    pub(crate) const fn is_warning(&self) -> bool {
+        self.is_warning
+    }
+
+    /// Returns the message as automation shows it.
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "kind": if self.is_warning { "warning" } else { "information" },
+            "text": self.text,
+            "details": self.details.as_ref().map(GitMessage::as_str),
+            "isShortened": self.details.as_ref().is_some_and(GitMessage::is_shortened),
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/bar_message.rs"]
+mod tests;

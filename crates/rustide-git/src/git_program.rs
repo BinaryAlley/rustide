@@ -12,7 +12,9 @@ use std::{
 };
 
 use crate::{
-    RepositoryReader, RunningRead,
+    GitOperation, OperationRunner, RepositoryReader, RunningOperation, RunningRead,
+    commit_cancellation::CommitCancellation,
+    operation_run::OperationRun,
     repository_read::RepositoryRead,
     running_program::{EndOnDrop, RunningProgram},
 };
@@ -32,9 +34,17 @@ const READING_VARIABLES: [(&str, &str); 4] =
 /// before 2.38 do not know it and go on without.
 const READING_SETTINGS: [&str; 6] = ["-c", "core.fsmonitor=false", "-c", "core.longPaths=true", "-c", "safe.bareRepository=explicit"];
 
+/// The variable that makes an operation fail instead of asking something in a terminal that nobody sees. Everything else is as on the command line
+/// (GITBASE-044), so programs that ask in a window of their own still do.
+const CHANGING_VARIABLE: (&str, &str) = ("GIT_TERMINAL_PROMPT", "0");
+
+/// The setting that counts more than those of the user in an operation, for paths of more than 260 characters on Windows.
+const CHANGING_SETTINGS: [&str; 2] = ["-c", "core.longPaths=true"];
+
 /// The Git program on the user's computer (ADR 0005). Each read looks for it again, so one that is installed while Rustide runs is found.
 ///
 /// Reading runs on a thread of its own, starts no program that the repository names, except the filters Git needs to compare files, and changes nothing.
+/// An operation runs on a thread of its own as well, with the user's whole configuration, hooks and signing as on the command line (GITBASE-044).
 #[derive(Debug, Clone)]
 pub struct GitProgram {
     /// The program's path, or its name, which is then looked for where the operating system looks for programs.
@@ -65,12 +75,17 @@ impl GitProgram {
 
     /// Returns the command that runs Git with `arguments` in such a way that it only reads.
     pub(crate) fn reading_command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::new(&self.path);
-        for variable in REPOSITORY_VARIABLES {
-            command.env_remove(variable);
-        }
-        command.envs(self.variables.iter().map(|(name, value)| (name, value))).envs(READING_VARIABLES);
-        command.args(READING_SETTINGS).args(arguments);
+        let mut command = self.command();
+        command.envs(READING_VARIABLES).args(READING_SETTINGS).args(arguments);
+        command
+    }
+
+    /// Returns the command that runs Git with `arguments` to change something, as the user would on the command line, only that it never waits for an answer in
+    /// a terminal.
+    pub(crate) fn changing_command(&self, arguments: &[&str]) -> Command {
+        let (name, value) = CHANGING_VARIABLE;
+        let mut command = self.command();
+        command.env(name, value).args(CHANGING_SETTINGS).args(arguments);
         command
     }
 
@@ -88,6 +103,33 @@ impl GitProgram {
     /// Notes that the program is new enough.
     pub(crate) fn set_new_enough(&self) {
         self.is_new_enough.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns the command that runs Git without arguments, in an environment that points it to no other repository.
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.path);
+        for variable in REPOSITORY_VARIABLES {
+            command.env_remove(variable);
+        }
+        command.envs(self.variables.iter().map(|(name, value)| (name, value)));
+        command
+    }
+}
+
+impl OperationRunner for GitProgram {
+    fn start_operation(&self, top_folder: &Path, operation: GitOperation) -> RunningOperation {
+        let (sender, outcome) = async_channel::bounded(1);
+        let cancellation = Arc::new(CommitCancellation::default());
+        let asked = Arc::clone(&cancellation);
+        let canceller = matches!(operation, GitOperation::Commit { .. }).then(|| -> Box<dyn FnOnce() + Send> { Box::new(move || asked.cancel()) });
+        let run = OperationRun::new(self.clone(), top_folder.to_owned(), cancellation);
+        let spawned = thread::Builder::new().name("git operation".to_owned()).spawn(move || {
+            let _is_wanted: bool = sender.try_send(run.finish(&operation)).is_ok();
+        });
+        if let Err(error) = spawned {
+            tracing::error!(%error, "nothing was changed in the repository because no thread could be started");
+        }
+        RunningOperation { outcome, canceller }
     }
 }
 

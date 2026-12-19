@@ -2,7 +2,7 @@
 //! QUESTION-022, QUESTION-023).
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     path::{Path, PathBuf},
 };
 
@@ -131,7 +131,7 @@ impl Leaving {
             origin: self.origin,
             title: "Rustide".into(),
             text: "Do you want to save the changes to these items?".into(),
-            items: question_items(&unsaved, app),
+            items: QuestionItem::for_documents(&unsaved, app),
             note: None,
             labels: vec![(SAVE.id, "Save".into()), (DO_NOT_SAVE.id, "Don't Save".into()), (CANCEL.id, "Cancel".into())],
         };
@@ -200,26 +200,4 @@ impl Leaving {
 /// Returns the paths of `entries`.
 fn paths_of(entries: &[DocumentEntry]) -> BTreeSet<PathBuf> {
     entries.iter().map(|entry| entry.path().to_path_buf()).collect()
-}
-
-/// Returns the list of the question: the name of each of `entries`, marked as changed, with the folder of those whose name is in the list more than once
-/// (QUESTION-013).
-fn question_items(entries: &[DocumentEntry], app: &App) -> Vec<QuestionItem> {
-    let labels: Vec<_> = entries.iter().map(|entry| entry.label(app)).collect();
-    let mut counts: HashMap<_, usize> = HashMap::new();
-    for label in &labels {
-        *counts.entry(label.clone()).or_default() += 1;
-    }
-    entries
-        .iter()
-        .zip(labels)
-        .map(|(entry, label)| {
-            let is_alone = counts.get(&label) == Some(&1);
-            let item = QuestionItem::new(label).with_path(entry.path().to_path_buf());
-            match entry.path().parent().filter(|_| !is_alone) {
-                Some(folder) => item.with_detail(folder.display().to_string()),
-                None => item,
-            }
-        })
-        .collect()
 }

@@ -1,7 +1,7 @@
 //! The [`RepositoryRead`] type.
 
 use std::{
-    fs,
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
@@ -43,13 +43,13 @@ struct RepositoryPlace {
 
 /// What came out of one run of Git.
 #[derive(Debug)]
-struct GitRun<Output> {
+pub(crate) struct GitRun<Output> {
     /// What was made of its output.
     output: io::Result<Output>,
     /// What it wrote about problems.
     error_output: Vec<u8>,
     /// How it ended.
-    status: ExitStatus,
+    pub(crate) status: ExitStatus,
 }
 
 impl RepositoryRead {
@@ -76,6 +76,7 @@ impl RepositoryRead {
         let ongoing_operation = operation.map(|files| self.name_sides(files, &status));
         let commit_counts = self.count_commits(&status)?;
         let is_gone = status.commit.is_some() && status.commit_counts.is_none();
+        let prepared_message = ongoing_operation.is_some().then(|| self.read_prepared_message(&place.data)).flatten();
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
         Ok(RepositorySnapshot {
             top_folder: place.top,
@@ -85,6 +86,7 @@ impl RepositoryRead {
             followed_branch: status.followed_branch.map(|name| FollowedBranch { name, is_gone }),
             commit_counts,
             ongoing_operation,
+            prepared_message,
             files: status.files,
             ignored_folders: status.ignored_folders,
         })
@@ -98,7 +100,7 @@ impl RepositoryRead {
         if self.program.is_new_enough() {
             return Ok(());
         }
-        let text = self.run(None, &["version"], read_text)?.into_output()?;
+        let text = self.run(None, &["version"], Stdio::null(), read_text)?.into_output()?;
         let Some(installed) = GitVersion::parse(&text) else {
             return Err(unreadable(&format!("The program that was run as Git does not say which version it is: {text}")));
         };
@@ -203,6 +205,15 @@ impl RepositoryRead {
         }
     }
 
+    /// Returns the commit message that Git has prepared in `data_folder` for the operation in progress (GITCONFLICT-025), if it has. Git itself takes its
+    /// remarks out, because the user's configuration says what they begin with.
+    fn read_prepared_message(&self, data_folder: &Path) -> Option<String> {
+        let prepared = File::open(data_folder.join("MERGE_MSG")).ok()?;
+        let run = self.run(Some(&self.folder), &["stripspace", "--strip-comments"], prepared.into(), read_text);
+        let message = run.and_then(GitRun::into_output).ok()?;
+        (!message.is_empty()).then_some(message)
+    }
+
     /// Returns the name of a branch that is at `commit`, if there is one; one of the repository itself comes before one on the server.
     fn branch_at(&self, commit: &str) -> Option<String> {
         // What stands for another branch, such as `origin/HEAD`, has an empty line.
@@ -218,23 +229,24 @@ impl RepositoryRead {
     }
 
     /// Runs Git with `arguments` in the folder, and makes of its output what `read` does.
-    fn run_in_folder<Output>(
+    pub(crate) fn run_in_folder<Output>(
         &self,
         arguments: &[&str],
         read: impl FnOnce(&mut dyn BufRead) -> io::Result<Output>,
     ) -> Result<GitRun<Output>, RepositoryReading> {
-        self.run(Some(&self.folder), arguments, read)
+        self.run(Some(&self.folder), arguments, Stdio::null(), read)
     }
 
-    /// Runs Git with `arguments` in `folder`, or where Rustide runs, and makes of its output what `read` does.
+    /// Runs Git with `arguments` in `folder`, or where Rustide runs, hands it `input`, and makes of its output what `read` does.
     fn run<Output>(
         &self,
         folder: Option<&Path>,
         arguments: &[&str],
+        input: Stdio,
         read: impl FnOnce(&mut dyn BufRead) -> io::Result<Output>,
     ) -> Result<GitRun<Output>, RepositoryReading> {
         let mut command = self.program.reading_command(arguments);
-        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.stdin(input).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(folder) = folder {
             command.current_dir(folder);
         }
@@ -265,7 +277,7 @@ impl RepositoryRead {
 
 impl<Output> GitRun<Output> {
     /// Returns what was made of the output, or what Git said when it did not succeed.
-    fn into_output(self) -> Result<Output, RepositoryReading> {
+    pub(crate) fn into_output(self) -> Result<Output, RepositoryReading> {
         match self.output {
             Ok(output) if self.status.success() => Ok(output),
             _ if !self.error_output.trim_ascii().is_empty() => Err(RepositoryReading::Unreadable { message: GitMessage::from_output(&self.error_output) }),
@@ -276,7 +288,7 @@ impl<Output> GitRun<Output> {
 }
 
 /// Reads a short output whole, without the line break at its end.
-fn read_text(output: &mut dyn BufRead) -> io::Result<String> {
+pub(crate) fn read_text(output: &mut dyn BufRead) -> io::Result<String> {
     let mut bytes = Vec::new();
     output.read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes);

@@ -811,7 +811,7 @@ fn serve_mcp_when_an_agent_lists_the_state_tools_should_offer_a_part_only_where_
     for name in long_states {
         assert_eq!(offered(name), Some(2), "{name} is a long state: {state_tools:?}");
     }
-    for name in ["state_shell_menus", "state_shell_status-bar", "state_shell_toolbar", "state_workspace_solution"] {
+    for name in ["state_shell_menus", "state_shell_status-bar", "state_shell_toolbar", "state_workspace_solution", "state_git_repository"] {
         assert_eq!(offered(name), Some(0), "{name} is not a long state: {state_tools:?}");
     }
     for (name, argument_count) in state_tools {

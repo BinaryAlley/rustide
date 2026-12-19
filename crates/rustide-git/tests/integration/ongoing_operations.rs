@@ -141,3 +141,26 @@ fn start_read_when_no_branch_is_at_a_side_should_name_it_by_its_short_id() {
     let operation = snapshot.ongoing_operation.expect("a rebase is in progress");
     assert_eq!((operation.current, operation.incoming), (current, incoming));
 }
+
+/// Covers GITCONFLICT-025: the message that Git prepared is read without Git's own remarks, whatever character they begin with, and only while it is needed.
+#[test]
+fn start_read_when_git_prepared_a_message_should_return_it_without_comments() {
+    // Arrange
+    let cases = [(None, "merge", "Merge branch 'main' into topic"), (Some(";"), "merge", "Merge branch 'main' into topic"), (None, "cherry-pick", "both.txt")];
+
+    for (comment_character, command, expected) in cases {
+        let repository = diverged_repository().expect("git works");
+        if let Some(character) = comment_character {
+            repository.git(["config", "core.commentChar", character]).expect("git works");
+        }
+        let before = snapshot(&repository).expect("the repository can be read");
+        stop_at_conflict(&repository, &[command, "main"]);
+
+        // Act
+        let during = snapshot(&repository).expect("the repository can be read");
+
+        // Assert
+        assert_eq!(before.prepared_message, None, "case: {command} {comment_character:?}");
+        assert_eq!(during.prepared_message.as_deref(), Some(expected), "case: {command} {comment_character:?}");
+    }
+}

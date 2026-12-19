@@ -10,6 +10,7 @@ use gpui::{App, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, answer_request};
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, PermissionNeed};
+use rustide_git::COMMIT;
 use rustide_user_interface::{
     CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService, RUN_PROGRAMS,
 };
@@ -219,7 +220,13 @@ const HARMLESS: &[&str] = &[
     "file.save",
     "file.save-all",
     "file.start-window",
+    "git.close-message",
     "git.refresh",
+    "git.set-commit-message",
+    "git.stage",
+    "git.stage-all",
+    "git.unstage",
+    "git.unstage-all",
     "output.go-to-message",
     "output.select-source",
     "solution-explorer.back",
@@ -335,6 +342,10 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("file.open-project-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.open-web-site", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.open-workspace", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("git.cancel-operation", &[PermissionNeed::Always(&COMMIT)]),
+    ("git.commit-all", &[PermissionNeed::Always(&COMMIT)]),
+    ("git.commit-staged", &[PermissionNeed::Always(&COMMIT)]),
+    ("git.set-identity", &[PermissionNeed::Always(&COMMIT)]),
     ("solution-explorer.batch-build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.build", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.build-docker-image", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -369,6 +380,8 @@ type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPe
 const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("documents.save-changes", Some(&[("save", &[]), ("dont-save", &[&DISCARD_UNSAVED_WORK]), ("cancel", &[])])),
     ("documents.save-changes-before-exit", Some(&[("save", &[&EXIT_RUSTIDE]), ("dont-save", &[&DISCARD_UNSAVED_WORK, &EXIT_RUSTIDE]), ("cancel", &[])])),
+    ("git.save-before-commit", Some(&[("save", &[&COMMIT]), ("dont-save", &[&COMMIT]), ("cancel", &[])])),
+    ("git.save-before-staging", Some(&[("save", &[]), ("dont-save", &[]), ("cancel", &[])])),
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist.
@@ -512,11 +525,12 @@ fn create_when_called_should_list_every_permission_a_command_names() {
         }
     }
     let shared: Vec<&str> =
-        [DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, DELETE_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS, PUSH].iter().map(|permission| permission.name).collect();
-    assert_eq!(shared, ["Discard Unsaved Work", "Exit Rustide", "Delete Files", "Open Solutions", "Run Programs", "Push"]);
+        [DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, DELETE_FILES, OPEN_SOLUTIONS, RUN_PROGRAMS, PUSH, COMMIT].iter().map(|permission| permission.name).collect();
+    assert_eq!(shared, ["Discard Unsaved Work", "Exit Rustide", "Delete Files", "Open Solutions", "Run Programs", "Push", "Commit"]);
     assert!(shared.iter().all(|name| listed.contains_key(name)), "listed: {listed:?}");
     assert!(permissions.iter().all(|permission| !permission.description.trim().is_empty()), "permissions: {permissions:?}");
     assert!(OPEN_SOLUTIONS.description.contains("open and close solutions"), "MCPOPTIONS-022: {}", OPEN_SOLUTIONS.description);
+    assert!(COMMIT.description.contains("make, change and remove commits in your name"), "MCPOPTIONS-022: {}", COMMIT.description);
 }
 
 /// Covers ADR 0006, point 2: a permission for some values of an argument names an argument that the command takes, so a typing error cannot open a gap.

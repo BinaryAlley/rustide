@@ -5,7 +5,7 @@ use std::{io, process::Command, sync::Arc};
 use parking_lot::Mutex;
 use rustide_platform::{ProcessStreams, ProcessTree};
 
-/// The program that a read is running, which is one after the other, so that another thread can end it and keep further ones from being started.
+/// The program that a read or a commit is running, which is one after the other, so that another thread can end it and keep further ones from being started.
 #[derive(Debug, Default)]
 pub(crate) struct RunningProgram {
     /// What runs, and whether it may.
@@ -17,7 +17,7 @@ pub(crate) struct RunningProgram {
 struct RunningState {
     /// The program that was started last. It may have ended.
     program: Option<Arc<ProcessTree>>,
-    /// Whether the read was ended.
+    /// Whether the read or the commit was ended.
     is_ended: bool,
 }
 
@@ -26,12 +26,13 @@ impl RunningProgram {
     ///
     /// # Errors
     ///
-    /// Returns the operating system's error when the program cannot be started, and one of the kind [`io::ErrorKind::Interrupted`] when the read was ended.
+    /// Returns the operating system's error when the program cannot be started, and one of the kind [`io::ErrorKind::Interrupted`] when [`Self::end`] was
+    /// called.
     pub(crate) fn start(&self, command: &mut Command) -> io::Result<(Arc<ProcessTree>, ProcessStreams)> {
         if self.is_ended() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        // Starting a program takes a while, and whoever ends the read does not wait for it, so the lock is not held.
+        // Starting a program takes a while, and whoever ends it does not wait for it, so the lock is not held.
         let (program, streams) = ProcessTree::spawn(command)?;
         let program = Arc::new(program);
         let mut state = self.state.lock();
@@ -45,13 +46,13 @@ impl RunningProgram {
         Ok((program, streams))
     }
 
-    /// Returns whether the read was ended.
+    /// Returns whether [`Self::end`] was called.
     pub(crate) fn is_ended(&self) -> bool {
         self.state.lock().is_ended
     }
 
     /// Ends the program that runs, if any, with everything it started, and lets no other start.
-    fn end(&self) {
+    pub(crate) fn end(&self) {
         let mut state = self.state.lock();
         state.is_ended = true;
         let program = state.program.take();

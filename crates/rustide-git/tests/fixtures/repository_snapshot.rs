@@ -34,6 +34,7 @@ impl RepositorySnapshotFixture {
                 .resolve(|| branch.as_ref().map(|name| FollowedBranch { name: format!("origin/{name}"), is_gone: false })),
             commit_counts: overrides.commit_counts.resolve(|| Some(CommitCounts { outgoing: self.count, incoming: 0 })),
             ongoing_operation: overrides.ongoing_operation.resolve(|| None),
+            prepared_message: overrides.prepared_message.resolve(|| None),
             files: overrides.files.resolve(|| {
                 let count = self.random.usize_in(1..=5);
                 (0..count).map(|index| modified_file(&format!("{index}-{}.txt", self.random.identifier(1..=8)))).collect()
@@ -73,6 +74,8 @@ pub struct RepositorySnapshotOverrides {
     pub commit_counts: Override<Option<CommitCounts>>,
     /// The operation in progress.
     pub ongoing_operation: Override<Option<OngoingOperation>>,
+    /// The commit message that Git prepared.
+    pub prepared_message: Override<Option<String>>,
     /// The changed files.
     pub files: Override<Vec<ChangedFile>>,
     /// The folders that hold nothing but ignored files.
