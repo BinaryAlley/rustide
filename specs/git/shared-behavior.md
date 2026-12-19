@@ -341,6 +341,8 @@ All of this is a decision of 2026-12-18.
   its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage
   refuses it by name; stashing and discarding everything leave it on the disk, since it can hold the only copy of a text.
+  One that Git tracks already, because something else has committed it, is a file like any other, so that no change of a
+  tracked file is hidden (decision, 2026-12-20).
 - **GITBASE-098** (stage 1) — **Git's own data folder is closed to agents**, whatever their permissions (decision,
   2026-12-19). Its configuration and hooks name programs that Git starts, also while Rustide only reads the repository
   (GITBASE-097) or stages files, so an agent that could write there could run any program. Every command that names a
