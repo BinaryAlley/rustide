@@ -461,6 +461,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   do not count (decision). It follows every edit, also when the widest line gets shorter or is deleted. In a very long
   file the width may be worked out in the background after opening; until then the bar goes by the widest line known so
   far, and typing and scrolling never wait for it (AGENTS.md rule 24; decision).
+  Moving the caret does not change the bar either: the caret position beside it (EDITOR-046) always takes the room of the
+  longest one possible in the document, its last line with its widest column, and its text stands at the right of that
+  room. So the bar's end moves only when the document itself gets longer or wider (decision, 2026-12-19).
 - **EDITOR-041** — The editor's bottom bar is 17 px tall (at 90% zoom; question 1) with a gray fill (THEMEDARK-060),
   across the full width of the well. From left to right it holds: the zoom box (EDITOR-042), then the file health
   indicator (EDITOR-045), a 1 px vertical separator, a code cleanup button, the horizontal scroll bar (EDITOR-039),
