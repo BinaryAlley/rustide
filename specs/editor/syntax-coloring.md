@@ -67,6 +67,12 @@ The product's own labels for these kinds in its options were not recorded.
   https://dotnet.microsoft.com/download and open the solution again." For projects: "3 projects could not be loaded, so
   colors by meaning and completion are missing there.", with the reasons in the Output window. Agents read the same in
   the state of the solution. What Rustide itself can color stays.
+- **SYNTAX-083** — **The colors by meaning follow what Rustide knows** (operator, 2026-12-19: files that were opened
+  before the solution was loaded stayed without them until they were opened again). Whenever the language services know
+  more or something else than before, above all when the solution has been loaded, when a project was loaded again and
+  after packages were restored (RESTORE-012), every open document gets its new colors by itself: those on screen at
+  once, the others when they are shown. Until the new colors are there the old ones stay, so nothing flickers. Text,
+  carets, selections, scroll position and the steps of Undo do not change. A completion list that is open stays.
 - **SYNTAX-007** — Text keeps its colors on the caret's line, inside the selection (the selection fill,
   THEMEDARK-056, is drawn behind it; EDITOR-034) and inside the highlight that marks other references to the name at
   the caret (observed: colors measured inside a selection were unchanged).
