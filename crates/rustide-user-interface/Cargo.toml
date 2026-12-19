@@ -23,6 +23,7 @@ rustide-editor.workspace = true
 rustide-platform.workspace = true
 rustide-host-protocol.workspace = true
 rustide-text.workspace = true
+rustide-text-search.workspace = true
 rustide-theme.workspace = true
 rustide-workspace.workspace = true
 serde.workspace = true

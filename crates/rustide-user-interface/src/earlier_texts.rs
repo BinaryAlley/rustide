@@ -10,7 +10,7 @@ const MAXIMUM_COUNT: usize = 20;
 /// People can edit the file that keeps them, so what cannot be such a list, or is too much, is left out when it is read.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(from = "Vec<String>")]
-pub(crate) struct EarlierTexts(Vec<String>);
+pub struct EarlierTexts(Vec<String>);
 
 impl EarlierTexts {
     /// Creates a list without texts.
@@ -24,7 +24,7 @@ impl EarlierTexts {
     }
 
     /// Returns the texts, the latest first.
-    pub(crate) fn texts(&self) -> &[String] {
+    pub fn texts(&self) -> &[String] {
         &self.0
     }
 

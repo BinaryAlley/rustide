@@ -52,6 +52,7 @@ mod question_dialog;
 mod question_service;
 mod saving_before_closing;
 mod settings_registry;
+mod shared_search;
 mod shell_commands;
 mod shell_outline;
 mod shell_states;

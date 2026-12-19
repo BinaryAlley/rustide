@@ -5028,6 +5028,7 @@ dependencies = [
  "rustide-host-protocol",
  "rustide-platform",
  "rustide-text",
+ "rustide-text-search",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",

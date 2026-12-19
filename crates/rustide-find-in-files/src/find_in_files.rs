@@ -7,7 +7,7 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SolutionService, StatePart, StateRegistry, StatusMessage,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, ListSelection, SharedSearch, SolutionService, StatePart, StateRegistry, StatusMessage,
     drop_in_background, open_at_place,
 };
 use rustide_workspace::EditLog;
@@ -473,7 +473,7 @@ impl FindInFiles {
         let SearchChoices { query, look_in } = SearchChoices::chosen_last(app);
         json!({
             "text": query.text,
-            "earlierTexts": SearchChoices::earlier_texts(app).texts(),
+            "earlierTexts": SharedSearch::earlier_texts(app).texts(),
             "matchCase": query.should_match_case,
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,

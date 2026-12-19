@@ -1,13 +1,16 @@
 //! Unit tests for [`text_at_hand`].
 
 use rustide_text::{ByteOffset, LineIndex, TextPosition, TextSnapshot, TextVersion};
-use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 
-use super::text_at_hand;
+use crate::text_at_hand;
+
+/// The longest text that the tests take.
+const MAXIMUM_LENGTH: usize = 10_000;
+
 /// Returns the text that `selected`, the line and the column of both ends, leads to in `text`.
 fn at_hand(text: &str, [start, end]: [(usize, usize); 2]) -> Option<String> {
     let position = |(line, column)| TextPosition::new(LineIndex::new(line), ByteOffset::new(column));
-    text_at_hand(&TextSnapshot::new(text, TextVersion::default()), (position(start), position(end)))
+    text_at_hand(&TextSnapshot::new(text, TextVersion::default()), (position(start), position(end)), MAXIMUM_LENGTH)
 }
 
 /// Covers FINDFILES-005: what is selected, or else the word at the caret, or else nothing, so that the last text stays.
@@ -36,7 +39,7 @@ fn text_at_hand_when_asked_for_should_return_the_selected_text_or_the_word_at_th
 /// Covers FINDFILES-005: a text that no search takes is left out, however the user reaches it.
 #[test]
 fn text_at_hand_when_the_text_is_too_long_to_search_for_should_return_nothing() {
-    for (length, expected) in [(MAXIMUM_TEXT_LENGTH, Some(MAXIMUM_TEXT_LENGTH)), (MAXIMUM_TEXT_LENGTH + 1, None)] {
+    for (length, expected) in [(MAXIMUM_LENGTH, Some(MAXIMUM_LENGTH)), (MAXIMUM_LENGTH + 1, None)] {
         // Arrange
         let text = "x".repeat(length);
 
@@ -46,6 +49,6 @@ fn text_at_hand_when_the_text_is_too_long_to_search_for_should_return_nothing() 
 
         // Assert
         assert_eq!(selected.map(|found| found.len()), expected, "{length}");
-        assert!(at_caret.is_none_or(|found| found.len() <= MAXIMUM_TEXT_LENGTH), "{length}");
+        assert!(at_caret.is_none_or(|found| found.len() <= MAXIMUM_LENGTH), "{length}");
     }
 }

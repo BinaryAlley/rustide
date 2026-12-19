@@ -2,9 +2,11 @@
 
 use gpui::{App, Context, Entity};
 use rustide_commands::CommandOrigin;
-use rustide_user_interface::CommandDispatcher;
+use rustide_editor::text_at_hand;
+use rustide_text_search::MAXIMUM_TEXT_LENGTH;
+use rustide_user_interface::{CommandDispatcher, SharedSearch};
 
-use crate::{FindInFiles, find_choice::FindChoice, look_in::LookIn, search_choices::SearchChoices, text_at_hand::text_at_hand};
+use crate::{FindInFiles, find_choice::FindChoice, look_in::LookIn, search_choices::SearchChoices};
 
 impl FindInFiles {
     /// Returns what the window shows: the user's last choices, with the text typed since the last search if there is one.
@@ -26,7 +28,7 @@ impl FindInFiles {
             FindChoice::Text => service.update(app, |this, context| this.show_text(Some(value.to_owned()), context)),
             FindChoice::Option(option) => {
                 let is_on = value.parse().map_err(|_| format!("{} is either true or false.", option.name()))?;
-                SearchChoices::keep_option(app, option, is_on);
+                SharedSearch::keep_option(app, option, is_on);
             }
             FindChoice::LookIn => SearchChoices::keep_look_in(app, LookIn::from_argument(value)?),
             FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles | FindChoice::FileTypes | FindChoice::AppendResults => {
@@ -45,7 +47,7 @@ impl FindInFiles {
         let documents = self.places.documents().read(context);
         let at_hand = documents.active().and_then(|entry| {
             let (text, selected) = (entry.text_snapshot(context)?, entry.selected_range(context)?);
-            text_at_hand(&text, (selected.start, selected.end))
+            text_at_hand(&text, (selected.start, selected.end), MAXIMUM_TEXT_LENGTH)
         });
         self.show_text(at_hand, context);
     }

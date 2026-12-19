@@ -1,6 +1,6 @@
 //! Unit tests for [`EarlierTexts`].
 
-use crate::earlier_texts::EarlierTexts;
+use crate::EarlierTexts;
 
 /// Covers FINDFILES-003 and FINDFILES-007: the twenty latest texts are kept, and one that is searched for again moves to the front.
 #[test]

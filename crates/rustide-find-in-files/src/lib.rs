@@ -3,7 +3,6 @@
 mod active_search;
 mod active_step;
 mod block_list;
-mod earlier_texts;
 mod edited_files;
 mod file_text;
 mod file_to_search;
@@ -35,7 +34,6 @@ mod search_progress;
 mod search_result;
 mod search_run;
 mod searched_file;
-mod text_at_hand;
 mod window_choices;
 mod window_commands;
 

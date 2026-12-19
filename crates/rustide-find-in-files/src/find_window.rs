@@ -4,8 +4,8 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{
-    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, SettingsRegistry, TextField, TextFieldEvent,
-    ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width, to_pixels,
+    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, SettingsRegistry, SharedSearch, TextField,
+    TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width, to_pixels,
 };
 use serde_json::{Value, json};
 
@@ -195,7 +195,7 @@ impl FindWindow {
             }
         };
         if choice != FindChoice::LookIn {
-            return SearchChoices::earlier_texts(app).texts().iter().map(|text| row(text, text, false)).collect();
+            return SharedSearch::earlier_texts(app).texts().iter().map(|text| row(text, text, false)).collect();
         }
         let (places, chosen) = (&self.service.read(app).places, self.choices(app).look_in);
         places.available(app).into_iter().map(|place| row(place.name(), &places.label(place, app), place == chosen)).collect()

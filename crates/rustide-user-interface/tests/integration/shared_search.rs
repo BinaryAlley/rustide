@@ -1,0 +1,70 @@
+//! Integration tests for [`SharedSearch`]: what one feature searched for is there for the next (FINDFILES-007, QUICKFIND-005).
+
+use gpui::TestAppContext;
+use rustide_text_search::{SearchOption, TextQuery};
+use rustide_user_interface::{Setting, SettingsRegistry, SharedSearch};
+
+/// Covers QUICKFIND-005 and AGENTS.md rule 60: every feature that searches registers the settings, whichever of them are there.
+#[test]
+fn register_when_several_features_call_it_should_register_the_settings_once() {
+    // Arrange
+    let context = TestAppContext::single();
+
+    // Act
+    let results = context.update(|app| [SharedSearch::register(app), SharedSearch::register(app)]);
+
+    // Assert
+    let names: Vec<&str> = context.read(SettingsRegistry::settings).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(results, [Ok(()), Ok(())]);
+    let expected = ["find-in-files.earlier-texts", "find-in-files.match-case", "find-in-files.match-whole-word", "find-in-files.use-regular-expressions"];
+    assert_eq!(names, expected);
+}
+
+/// A setting of something else with the name of a shared one is a mistake that is told.
+#[test]
+fn register_when_a_name_is_taken_should_return_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let taken = Setting { name: "find-in-files.match-case", default: 1_u32, description: "Something else." };
+
+    // Act
+    let results = context.update(|app| (SettingsRegistry::register(app, &taken), SharedSearch::register(app)));
+
+    // Assert
+    assert_eq!(results, (Ok(()), Err("find-in-files.match-case")));
+}
+
+/// Covers FINDFILES-007: the text and each option are kept on their own, and an option changes no other.
+#[test]
+fn last_query_when_texts_and_options_were_kept_should_return_the_last_ones() {
+    // Arrange
+    let context = TestAppContext::single();
+    let query = |text: &str, on: Option<SearchOption>| TextQuery {
+        text: text.to_owned(),
+        should_match_case: on == Some(SearchOption::MatchCase),
+        should_match_whole_word: on == Some(SearchOption::MatchWholeWord),
+        should_use_expressions: on == Some(SearchOption::UseRegularExpressions),
+    };
+    let at_first = context.update(|app| SharedSearch::register(app).map(|()| SharedSearch::last_query(app)));
+
+    // Act
+    let after_texts = context.update(|app| {
+        for text in ["Cart", "Item"] {
+            SharedSearch::keep_text(app, text);
+        }
+        SharedSearch::last_query(app)
+    });
+    let after_options = SearchOption::ALL.map(|option| {
+        context.update(|app| {
+            SharedSearch::keep_options(app, &query("not kept", None));
+            SharedSearch::keep_option(app, option, true);
+            SharedSearch::last_query(app)
+        })
+    });
+
+    // Assert
+    assert_eq!(at_first, Ok(query("", None)));
+    assert_eq!(after_texts, query("Item", None));
+    assert_eq!(after_options, SearchOption::ALL.map(|option| query("Item", Some(option))));
+    assert_eq!(context.read(SharedSearch::earlier_texts).texts(), ["Item", "Cart"]);
+}
