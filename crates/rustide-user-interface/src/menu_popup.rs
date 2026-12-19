@@ -179,6 +179,13 @@ impl MenuPopup {
         self
     }
 
+    /// Returns how wide a label can be in a list of choices that is `list_width` wide, beside the room for the check marks and the edges. A longer label makes
+    /// the list wider.
+    pub fn label_room(list_width: Pixels, app: &App) -> f32 {
+        let around = MenuGeometry::new(&[MenuRowShape::Item], 0.0, 0.0, &ActiveTheme::of(app).metrics).width;
+        (f32::from(list_width) - around).max(0.0)
+    }
+
     /// Closes the menu, giving the focus back to what held it before.
     fn dismiss(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.focus.give_back(window, context);

@@ -5,7 +5,7 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text_search::{TextPattern, TextQuery};
 use rustide_user_interface::{
     ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingService, MenuChoice, MenuPopup, MenuPopupEvent, NewText, SettingsRegistry, SharedSearch,
-    TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width, to_pixels,
+    TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style, shorten_in_middle, text_width,
 };
 use serde_json::{Value, json};
 
@@ -332,11 +332,10 @@ impl FindWindow {
         context.notify();
     }
 
-    /// Returns the rows of the list of `choice`, shortened so that the list is about as wide as its box, which is `width` wide.
+    /// Returns the rows of the list of `choice`, shortened so that the list is as wide as its box, which is `width` wide, and stays inside the window.
     fn list_choices(&self, choice: FindChoice, width: Pixels, window: &Window, app: &App) -> Vec<MenuChoice> {
         let theme = ActiveTheme::of(app);
-        // The label column begins after the one for check marks.
-        let room = f32::from(width - to_pixels(theme.metrics.find_label_width)).max(0.0);
+        let room = MenuPopup::label_room(width, app);
         let row = |value: &str, label: &str, is_checked: bool| {
             let measured: String = label.chars().take(MOST_MEASURED).collect();
             MenuChoice {

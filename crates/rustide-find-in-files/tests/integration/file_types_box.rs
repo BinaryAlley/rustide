@@ -9,7 +9,8 @@ use crate::{
     file_types::{CPP_FILE_TYPES, DEFAULT_FILE_TYPES, WEB_FILE_TYPES},
     find_shell::{FIND_NEXT, found_files, shop},
     window_shell::{
-        FILE_TYPES_BOX, FILE_TYPES_LIST_BUTTON, LOOK_IN_BOX, MODIFY, TEXT_BOX, WindowShell, bounds_of, button, check_box, click, list_row, press, type_text,
+        FILE_TYPES_BOX, FILE_TYPES_LIST_BUTTON, LOOK_IN_BOX, MODIFY, TEXT_BOX, TEXT_LIST_BUTTON, WindowShell, bounds_of, button, check_box, click, list_row,
+        press, type_text,
     },
 };
 
@@ -145,4 +146,50 @@ fn modify_find_when_the_search_had_file_types_should_bring_them_back() {
     // Assert
     let is_checked = windows.control("includeMiscellaneousFiles")["isChecked"].clone();
     assert_eq!((windows.find_window("fileTypes"), is_checked), (json!("*.cs"), json!(false)));
+}
+
+/// Covers FINDFILES-003 and FINDFILES-019: a list begins at the left edge of its box and is at least as wide, also when its rows are longer than the box. It
+/// stays inside the window, and its rows inside of it.
+#[test]
+fn list_when_its_rows_are_longer_than_its_box_should_begin_where_the_box_does_and_stay_inside_the_window() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let folders = ["a-folder-with-a-rather-long-name", "another-folder-with-a-long-name", "and-a-third-folder-of-that-kind"].join("/");
+    let file = format!("Shop/App/{folders}/Cart.cs");
+    files.write(&file, "one Total here\n");
+    files.add_project("App", &[&file]);
+    let mut windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    windows.shell.open(&files.path(&file));
+    windows.shell.replace(&"many words ".repeat(40), &"other words ".repeat(40), &[]);
+    windows.shell.run("edit.replace-in-files", &[]);
+    let mut find_window = windows.floating_window().expect("the window opens");
+    let mut faults = Vec::new();
+
+    for (name, text_box, opener) in [
+        ("text", TEXT_BOX, TEXT_LIST_BUTTON),
+        ("newText", "find-window-new-text", "find-window-new-text-list-button"),
+        ("lookIn", LOOK_IN_BOX, LOOK_IN_BOX),
+        ("fileTypes", FILE_TYPES_BOX, FILE_TYPES_LIST_BUTTON),
+    ] {
+        // Act
+        click(&mut find_window, opener);
+
+        // Assert
+        assert_eq!(windows.find_window("openList"), json!(name));
+        let (around, list) = (bounds_of(&mut find_window, text_box), bounds_of(&mut find_window, "menu-0"));
+        let window_size = find_window.update(|shown, _| shown.viewport_size());
+        let rows: Vec<_> = (0..10).map_while(|index| find_window.debug_bounds(list_row(index))).collect();
+        let checks = [
+            ("does not begin where its box does", (list.left() - around.left()).abs() <= px(1.0)),
+            ("ends before its box does", list.right() >= around.right() - px(1.0)),
+            ("is not inside the window", list.right() <= window_size.width && list.bottom() <= window_size.height),
+            ("has no rows", !rows.is_empty()),
+            ("has rows that reach out of it at a side", rows.iter().all(|row| row.left() >= list.left() && row.right() <= list.right())),
+            ("has rows that reach out of it above or below", rows.iter().all(|row| row.top() >= list.top() && row.bottom() <= list.bottom())),
+        ];
+        let failed = checks.into_iter().filter(|(_, is_right)| !is_right);
+        faults.extend(failed.map(|(fault, _)| format!("the list of {name} {fault}: {list:?} at {around:?} in {window_size:?}")));
+        press(&mut find_window, "escape");
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
 }
