@@ -7,7 +7,7 @@ use std::{
 };
 
 use rustide_automation::{AutomationClient, AutomationRequest, AutomationResponse, CommandDescription, ParameterType, StateDescription};
-use rustide_user_interface::GIT_FOLDER_REFUSAL;
+use rustide_user_interface::{GIT_FOLDER_REFUSAL, WorkGuard};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -36,6 +36,11 @@ impl<'client> AutomationToolset<'client> {
     /// solution's folder.
     pub(crate) fn new(client: &'client dyn AutomationClient, allowed_folders: &[PathBuf]) -> Self {
         Self { client, path_policy: PathPolicy::new(allowed_folders) }
+    }
+
+    /// Returns what keeps the Rustide behind the tools from ending until the answer to the message being handled is written (EXITING-020).
+    pub(crate) fn begin_exchange(&self) -> Option<WorkGuard> {
+        self.client.begin_exchange()
     }
 
     /// Returns one tool per registered command, then one per registered state.

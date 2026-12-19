@@ -7,12 +7,12 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{AnyView, App, Entity, FocusHandle, SharedString, Subscription, Task};
+use gpui::{AnyView, App, Entity, FocusHandle, Global, SharedString, Subscription, Task};
 use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, TextPosition};
 use serde_json::Value;
 
-use crate::{DocumentView, FileAccess, UndoDirection};
+use crate::{DocumentView, FileAccess, UndoDirection, WorkInProgress};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -37,6 +37,12 @@ type DocumentStepNameReader = Rc<dyn Fn(UndoDirection, Range<usize>, &App) -> Ve
 
 /// Undoes or redoes a number of the document's steps.
 type DocumentStepTaker = Rc<dyn Fn(UndoDirection, usize, &mut App) -> Result<(), String>>;
+
+/// The saves of all documents that are under way.
+#[derive(Debug, Default)]
+struct DocumentSaves(WorkInProgress);
+
+impl Global for DocumentSaves {}
 
 /// An open document as the document well holds it: its view, whatever kind of editor shows it.
 #[derive(Clone)]
@@ -176,12 +182,23 @@ impl DocumentEntry {
     }
 
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
-    /// saved.
+    /// saved. Rustide does not end while a document is being saved (EXITING-011).
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
-        (self.save)(app)
+        let under_way = Self::saves(app).begin();
+        let saving = (self.save)(app);
+        app.spawn(async move |_| {
+            let outcome = saving.await;
+            drop(under_way);
+            outcome
+        })
+    }
+
+    /// Returns the saves of all documents, for whoever has to wait until those that are under way have ended.
+    pub fn saves(app: &mut App) -> WorkInProgress {
+        app.default_global::<DocumentSaves>().0.clone()
     }
 
     /// Returns whether the document is still being read.

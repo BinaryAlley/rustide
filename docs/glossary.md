@@ -93,6 +93,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   answer** never loses anything and has the focus at first; the **way out** changes nothing, and Esc gives it.
 - **Save prompt**: the question whether to save documents with unsaved changes before they close, Rustide exits, or Git
   reads their files.
+- **Exit work**: what a feature has to finish before Rustide ends, such as changing a repository or writing a file, with the
+  longest time it may take (`ExitWork`). Every way out leads through `exit_rustide`, which asks all features at once and
+  waits for them; **exit progress** says how far that is (`ExitProgress`).
+- **Work in progress**: the pieces of one kind of work that are under way on any thread (`WorkInProgress`), such as files
+  being saved, which an exit work can wait for.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.
 - **Tool window**: a dockable window such as the Solution Explorer.
 - **Default place**: where a tool window is docked until the user moves it, and again after Reset Window Layout

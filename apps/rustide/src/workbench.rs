@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, TaskExt as _, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, WindowBounds, WindowOptions, px, size};
 use rustide_automation::{listen_for_automation, start_automation};
 use rustide_build::{BuildOptions, register_build};
 use rustide_csharp::register_csharp;
@@ -15,8 +15,8 @@ use rustide_git::{GitService, GitServiceOptions};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, install_key_bindings, register_docking_commands,
-    register_shell_commands, register_shell_states,
+    ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, exit_rustide, install_key_bindings,
+    register_docking_commands, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
@@ -76,7 +76,8 @@ impl Workbench {
 
 /// Starts the desktop Rustide in `app`: creates the workbench, opens the main window at `bounds`, listens for agents
 /// attaching (publishing where in `endpoint_file`), and opens `solution_path` when given. Its Git repository is read as
-/// `git_options` say. An agent that cannot attach does not stop the start; it is logged.
+/// `git_options` say. An agent that cannot attach does not stop the start; it is logged. Closing the last window does not end the process any more; only
+/// [`exit_rustide`] does, once every feature has finished.
 ///
 /// # Errors
 ///
@@ -89,6 +90,7 @@ pub fn start_desktop(
     git_options: GitServiceOptions,
 ) -> anyhow::Result<Workbench> {
     let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options)?;
+    app.set_quit_mode(QuitMode::Explicit);
     open_main_window(app, &workbench, bounds);
     let (client, answering) = start_automation(app);
     answering.detach();
@@ -109,7 +111,8 @@ pub fn main_window_bounds(app: &App, is_maximized: bool) -> WindowBounds {
 }
 
 /// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus. Each time it becomes active, the state of the Git
-/// repository is read again (GITBASE-011).
+/// repository is read again (GITBASE-011). Rustide exits when the window cannot be opened or is gone, however that came about, so that no process is left
+/// that nobody sees.
 pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBounds) {
     let options = WindowOptions { window_bounds: Some(bounds), ..WindowOptions::default() };
     let solution = workbench.solution.clone();
@@ -117,7 +120,7 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
     let documents = workbench.documents.clone();
     let git = workbench.git.clone();
     let explorer_focus = workbench.explorer.read(app).focus_handle(app);
-    app.open_window(options, move |window, window_app| {
+    let opening = app.open_window(options, move |window, window_app| {
         window.focus(&explorer_focus, window_app);
         window_app.new(|context: &mut Context<'_, MainWindow>| {
             let activation = context.observe_window_activation(window, move |_, changed_window, window_context| {
@@ -128,8 +131,26 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
             activation.detach();
             MainWindow::new(solution, docking, documents, window, context)
         })
+    });
+    app.spawn(async move |task_app| {
+        let opened = opening.await;
+        task_app.update(|opened_app| match opened {
+            Ok(main_window) => {
+                let main_window_id = main_window.window_id();
+                let exit_with_it = opened_app.on_window_closed(move |closed_app, window_id| {
+                    if window_id == main_window_id {
+                        exit_rustide(closed_app);
+                    }
+                });
+                exit_with_it.detach();
+            }
+            Err(error) => {
+                tracing::error!(%error, "the main window could not be opened");
+                exit_rustide(opened_app);
+            }
+        });
     })
-    .detach_and_log_err(app);
+    .detach();
 }
 
 /// Returns the folder the assets are served from: the one `RUSTIDE_ASSETS_PATH` names, otherwise `assets` next to

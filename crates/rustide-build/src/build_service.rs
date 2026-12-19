@@ -8,9 +8,9 @@ use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, DockingService, DocumentWell, ErrorListService, GroupPlace, OutputService, RegistrationError, SettingsRegistry,
-    SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background, register_status_bar_group,
-    save_changed_documents,
+    CommandDispatcher, CommandEnablement, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService, RegistrationError,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, drop_in_background,
+    register_exit_work, register_status_bar_group, save_changed_documents,
 };
 use rustide_workspace::OutputText;
 use serde_json::{Value, json};
@@ -51,6 +51,10 @@ const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 /// How many ended builds the state `build.status` lists (BUILD-070).
 const RECENT_BUILD_COUNT: usize = 20;
 
+/// How long Rustide waits for builds when it exits: longer than a cancelled build gets to end by itself, because ending it by force takes a moment
+/// (EXITING-011).
+const EXIT_PATIENCE: Duration = Duration::from_secs(8);
+
 /// The builds of the open solution, of which one runs at a time (BUILD-030).
 ///
 /// It starts, cancels and forgets builds, and tells its observers when one changes, at most once a frame. Everything that grows with a build, its output, its
@@ -79,6 +83,8 @@ struct BuildService {
     stopping: Vec<ActiveBuild>,
     /// The builds before the current one, the newest first.
     earlier: VecDeque<Arc<BuildRecord>>,
+    /// Those that wait until no build runs. Each channel closes then.
+    idle_waiters: Vec<Sender<()>>,
     /// Tells the observers about changes.
     _following: Task<()>,
     /// Publishes new entries.
@@ -131,7 +137,8 @@ impl BuildService {
         let reporter = Arc::new(Mutex::new(reporter));
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
-            // No build runs on after Rustide (BUILD-043). gpui waits only a moment here, so the processes are ended by force.
+            // No build runs on after Rustide (BUILD-043), whatever `finish_builds` has reached by now. gpui waits only a moment here, so the processes are
+            // ended by force.
             context.on_app_quit(|this, _| {
                 this.end_everything();
                 async {}
@@ -150,6 +157,7 @@ impl BuildService {
             current: None,
             stopping: Vec::new(),
             earlier: VecDeque::new(),
+            idle_waiters: Vec::new(),
             _following: context.spawn(async move |service, task_context| {
                 while signals.recv().await.is_ok() {
                     if service.update(task_context, Self::take_over).is_err() {
@@ -318,6 +326,28 @@ impl BuildService {
         Ok(())
     }
 
+    /// Cancels the running build, and returns what is ready once neither it nor one of a closed solution runs any more. Rustide waits for it when it exits
+    /// (BUILD-043). A build that is being cancelled already gets no more time by this.
+    fn finish_builds(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        if let Err(reason) = self.cancel(context) {
+            tracing::debug!(reason, "no build has to be cancelled before Rustide ends");
+        }
+        let (waiter, idle) = async_channel::bounded::<()>(1);
+        self.idle_waiters.push(waiter);
+        self.release_waiters();
+        context.background_spawn(async move {
+            let _closed = idle.recv().await;
+            Ok(())
+        })
+    }
+
+    /// Lets those go on that wait until no build runs, if so.
+    fn release_waiters(&mut self) {
+        if !self.current.iter().chain(&self.stopping).any(|build| build.record.state().is_running()) {
+            self.idle_waiters.clear();
+        }
+    }
+
     /// Returns what shows the running time of the build of `record` from now on, each second.
     fn show_running_time(record: Arc<BuildRecord>, context: &Context<'_, Self>) -> Task<()> {
         context.spawn(async move |service, task_context| {
@@ -391,6 +421,7 @@ impl BuildService {
             build.run = None;
             build.limit = None;
         }
+        self.release_waiters();
         self.show_status(false, context);
         context.notify();
     }
@@ -467,7 +498,9 @@ pub fn register_build(
     BuildService::register_commands(&service, app)?;
     register_build_menu(app, &BuildService::build_enablement(&service))?;
     BuildService::register_status_bar(&service, app)?;
-    BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })
+    BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
+    let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
+    register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
 }
 
 /// Publishes the entries that `reporter` got whenever `unpublished` says that there are some, but not too often.

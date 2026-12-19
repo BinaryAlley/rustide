@@ -1,12 +1,16 @@
 //! The [`QuestionService`] type: the extension point through which every feature asks the user (specs/shell/question-dialog.md).
 
-use std::{fmt, future, rc::Rc};
+use std::{fmt, rc::Rc};
 
-use gpui::{App, Global, Subscription};
+use gpui::{App, Global};
 use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin};
 use serde_json::{Value, json};
 
-use crate::{AgentConnections, CommandDispatcher, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart, asked_question::AskedQuestion};
+use crate::{
+    AgentConnections, CommandDispatcher, ExitProgress, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart,
+    asked_question::AskedQuestion,
+    exiting::{exit_progress, watch_system_exit},
+};
 
 /// What a feature does with the answer to its question: it gets the answer's identifier.
 type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
@@ -113,10 +117,6 @@ pub struct QuestionService {
     open: Option<(Rc<AskedQuestion>, Answered)>,
     /// The number of the last question.
     last_number: u64,
-    /// Whether Rustide is exiting.
-    is_exiting: bool,
-    /// Gives the open question the way out when Rustide exits.
-    exit_subscription: Option<Subscription>,
 }
 
 impl fmt::Debug for QuestionService {
@@ -126,8 +126,7 @@ impl fmt::Debug for QuestionService {
             .field("kinds", &self.kinds)
             .field("open", &self.open.as_ref().map(|(question, _)| question))
             .field("last_number", &self.last_number)
-            .field("is_exiting", &self.is_exiting)
-            .finish_non_exhaustive()
+            .finish()
     }
 }
 
@@ -165,12 +164,14 @@ impl QuestionService {
     /// Returns why the question is not asked, and `answered` is never called: it does not fit its kind, Rustide is exiting, or another question is open.
     pub fn ask(app: &mut App, question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Result<QuestionId, QuestionError> {
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
-        Self::watch_exit(app);
+        // Without this, the feature would get no answer when the operating system ends Rustide.
+        watch_system_exit(app);
+        let is_exiting = exit_progress(app) != ExitProgress::Running;
         let service = app.default_global::<Self>();
         let kind = *service.kinds.iter().find(|kind| kind.id == question.kind).ok_or(QuestionError::UnknownKind { kind: question.kind })?;
         let id = QuestionId::new(service.last_number.saturating_add(1));
         let asked = AskedQuestion::new(id, kind, question)?;
-        if service.is_exiting {
+        if is_exiting {
             return Err(QuestionError::Exiting);
         }
         if !is_abandoned && let Some((open, _)) = &service.open {
@@ -192,6 +193,13 @@ impl QuestionService {
             && let Some((question, answered)) = app.default_global::<Self>().open.take()
         {
             Self::give_way_out_later(app, question, answered);
+        }
+    }
+
+    /// Takes the open question back, if there is one, because Rustide is exiting. No other one is asked then.
+    pub(crate) fn withdraw_open(app: &mut App) {
+        if let Some(question) = Self::open(app) {
+            Self::withdraw(app, question.id);
         }
     }
 
@@ -273,21 +281,6 @@ impl QuestionService {
                 CommandDispatcher::run_for(answer_app, question.origin, |origin_app| answered(way_out.id, origin_app));
             }
         });
-    }
-
-    /// Makes sure that the open question gets the way out when Rustide exits, however that comes about, and that none is asked after that.
-    fn watch_exit(app: &mut App) {
-        if app.default_global::<Self>().exit_subscription.is_some() {
-            return;
-        }
-        let subscription = app.on_app_quit(|exit_app| {
-            exit_app.default_global::<Self>().is_exiting = true;
-            if let Some(question) = Self::open(exit_app) {
-                Self::withdraw(exit_app, question.id);
-            }
-            future::ready(())
-        });
-        app.default_global::<Self>().exit_subscription = Some(subscription);
     }
 }
 

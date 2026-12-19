@@ -3,16 +3,18 @@
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
-use gpui::{App, Entity, PathPromptOptions, Task};
+use gpui::{App, AppContext as _, Entity, PathPromptOptions, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{plain_path, plain_path_on_disk};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, FileAccess, NavigationService, SolutionService, StateRegistry,
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentWell, ExitWork, FileAccess, NavigationService, SolutionService, StateRegistry,
     StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
+    register_exit_work,
     save_service::{SaveService, changed_documents},
     saving_before_closing::{close_or_ask, register_saving_questions},
 };
@@ -90,6 +92,9 @@ const MOVE_TAB_PARAMETERS: &[CommandParameter] = &[
 const TAB_LAYOUT_PARAMETERS: &[CommandParameter] =
     &[CommandParameter { name: "layout", description: "single-row or multiple-rows.", kind: ParameterKind::Text, is_required: true }];
 
+/// How long Rustide waits for files that are being saved when it exits (EXITING-011).
+const SAVING_PATIENCE: Duration = Duration::from_secs(10);
+
 /// Registers the document commands, whose handlers act on `documents`, and the `shell.documents` state. Save All is also
 /// enabled while `solution` has a solution open.
 ///
@@ -112,6 +117,14 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
         Some(open),
     )?;
     register_save_commands(app, documents, solution)?;
+    let finish = Rc::new(|finish_app: &mut App| {
+        let saves = DocumentEntry::saves(finish_app);
+        finish_app.background_spawn(async move {
+            saves.finished().await;
+            Ok(())
+        })
+    });
+    register_exit_work(app, ExitWork { name: "Documents", limit: SAVING_PATIENCE, finish }).map_err(|_| CommandError::DuplicateId { id: SAVE })?;
     register_window_commands(app, documents)
 }
 

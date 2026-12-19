@@ -58,6 +58,7 @@ fn serve_connection(stream: TcpStream, token: &str, client: &dyn AutomationClien
         if !read_bounded_line(&mut reader, &mut line)? {
             return Ok(());
         }
+        let _exchange = client.begin_exchange();
         let response = match serde_json::from_str::<AutomationRequest>(&line) {
             Ok(request) => client.send(request).unwrap_or_else(|error| AutomationResponse::Error { message: error.to_string() }),
             Err(error) => AutomationResponse::Error { message: format!("the request is not valid: {error}") },

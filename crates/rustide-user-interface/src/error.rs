@@ -1,5 +1,7 @@
 //! The errors of this crate.
 
+use std::time::Duration;
+
 use rustide_commands::CommandError;
 
 use crate::QuestionId;
@@ -193,8 +195,9 @@ pub enum QuestionError {
 /// Why a feature could not register what it adds to the shell, and the contract of the function in which it does that.
 ///
 /// Every feature has one such function, `register_<feature>(app, services...) -> Result<(), RegistrationError>`, named after the feature. It gets the services
-/// the feature needs and registers everything the feature brings: commands, states, tool windows, document editors, and groups of menu rows, toolbar buttons
-/// and status bar items. Adding the feature to an application is one call; without that call, nothing of the feature is left and the rest keeps working.
+/// the feature needs and registers everything the feature brings: commands, states, tool windows, document editors, groups of menu rows, toolbar buttons and
+/// status bar items, and what has to be finished before Rustide ends ([`crate::ExitWork`]). Adding the feature to an application is one call; without that
+/// call, nothing of the feature is left and the rest keeps working.
 ///
 /// When the function is called, a feature may rely on this:
 ///
@@ -297,6 +300,20 @@ pub enum RegistrationError {
     DuplicateSetting {
         /// The name.
         name: &'static str,
+    },
+    /// Something to finish before Rustide ends is already registered with this name.
+    #[error("what {name} has to finish before Rustide ends is already registered")]
+    DuplicateExitWork {
+        /// The name.
+        name: &'static str,
+    },
+    /// A feature wants more time to finish than any gets (EXITING-011).
+    #[error("{name} cannot have {limit:?} to finish before Rustide ends; ten seconds is the most")]
+    ExitLimitTooLong {
+        /// The feature's name.
+        name: &'static str,
+        /// The rejected limit.
+        limit: Duration,
     },
     /// The menu strip has no menu with this title.
     #[error("the menu strip has no menu titled `{menu}`")]

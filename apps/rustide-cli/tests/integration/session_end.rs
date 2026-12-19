@@ -1,0 +1,101 @@
+//! Behavior tests of what `rustide-cli` says when its agent is gone (EXITING-021), in a process of its own, as an agent starts it.
+
+use std::{
+    fs,
+    io::{self, BufRead as _, BufReader, Write as _},
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+
+use crate::workbench_over_mcp::{tool_call, tool_result};
+
+/// How long a small file gets to load, which takes a moment in fact.
+const LOAD_LIMIT: Duration = Duration::from_secs(30);
+
+/// A session with a `rustide-cli` in a process of its own.
+struct Session {
+    /// The process.
+    process: Child,
+    /// Where the agent writes.
+    input: ChildStdin,
+    /// Where Rustide answers.
+    output: BufReader<ChildStdout>,
+}
+
+impl Session {
+    /// Starts Rustide with its configuration in a folder inside `folder`, which the agent may use.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it could not be started or does not answer.
+    fn start(folder: &Path) -> io::Result<Self> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+        command.args(["mcp", "--allow"]).arg(folder).env("XDG_CONFIG_HOME", folder.join("configuration"));
+        let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else { return Err(io::Error::other("the streams are piped")) };
+        let mut session = Self { process, input, output: BufReader::new(output) };
+        let client = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } });
+        session.request(&json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": client }))?;
+        Ok(session)
+    }
+
+    /// Sends `message` and returns the response.
+    ///
+    /// # Errors
+    ///
+    /// Returns that Rustide ended or wrote something else than a response.
+    fn request(&mut self, message: &Value) -> io::Result<Value> {
+        writeln!(self.input, "{message}")?;
+        let mut line = String::new();
+        self.output.read_line(&mut line)?;
+        serde_json::from_str(&line).map_err(io::Error::other)
+    }
+
+    /// Opens `file` and types something into it, once it was read.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Session::request`] returns, or that the file cannot be changed.
+    fn change(&mut self, file: &Path) -> io::Result<()> {
+        self.request(&tool_call(1, "command_file_open-file", &json!({ "path": file })))?;
+        let deadline = Instant::now() + LOAD_LIMIT;
+        while Instant::now() < deadline {
+            let response = self.request(&tool_call(2, "command_editor_insert-text", &json!({ "text": "new " })))?;
+            if !tool_result(Some(&response)).1 {
+                return Ok(());
+            }
+        }
+        Err(io::Error::other("the document takes no text"))
+    }
+}
+
+/// Covers EXITING-021: unsaved changes are not written, and the error output names the documents that had some, and no others.
+#[test]
+fn rustide_cli_when_its_input_ends_with_unsaved_changes_should_name_the_documents_on_its_error_output() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let files = ["changed.txt", "saved.txt"].map(|name| folder.path().join(name));
+    for file in &files {
+        fs::write(file, "one\n").expect("the file can be written");
+    }
+    let [changed, saved] = &files;
+    let mut session = Session::start(folder.path()).expect("the program starts");
+    session.change(saved).expect("the file opens");
+    session.request(&tool_call(3, "command_file_save", &json!({}))).expect("the program answers");
+    session.change(changed).expect("the file opens");
+    let Session { process, input, output } = session;
+
+    // Act
+    drop((input, output));
+    let ended = process.wait_with_output().expect("the program ends");
+
+    // Assert
+    let errors = String::from_utf8_lossy(&ended.stderr);
+    assert!(ended.status.success(), "{:?}", ended.status);
+    assert_eq!(files.each_ref().map(|file| errors.contains(&file.display().to_string())), [true, false], "errors: {errors}");
+    assert_eq!(fs::read_to_string(changed).ok().as_deref(), Some("one\n"), "what is unsaved is not written");
+    assert_eq!(fs::read_to_string(saved).ok().as_deref(), Some("new one\n"), "what was asked to be written is");
+}

@@ -6,6 +6,7 @@ mod build_shell;
 mod build_windows;
 mod building;
 mod command_outcomes;
+mod exiting;
 mod hostile_input;
 mod maximum_parallel_projects;
 mod real_host;

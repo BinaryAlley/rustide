@@ -32,8 +32,8 @@ type DialogOpener = Box<dyn FnOnce(u64, AnyWindowHandle, &mut App)>;
 /// - [`ModalDialog::open`] returns at once, before the window is there. The dialog can be closed from that moment on.
 /// - The dialog opens centered over the dialog that is open already, or else over the window the user works in, and never higher than the screen. Dialogs can
 ///   open over dialogs; only the last one takes clicks and keys.
-/// - The window never closes by itself, only through [`ModalDialog::close`]. Giving up only calls the feature's function, also when the window could not be
-///   opened.
+/// - The window closes only through [`ModalDialog::close`], or with all others when Rustide exits. Giving up only calls the feature's function, also when the
+///   window could not be opened, or every window that it could open over has closed before.
 /// - A key that is held down is none of the keys that close a dialog, so the key that opened it cannot close it (QUESTION-026). A control that is clicked has
 ///   no focus itself, but an element around it has, because gpui clicks the focused element when a key is released.
 ///
@@ -90,15 +90,15 @@ impl ModalDialog {
         measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
         build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
     ) -> Option<Self> {
-        let dialog = DialogWindow { title, give_up, measure, build };
-        let opener: DialogOpener = Box::new(move |number, over, opener_app| dialog.open(number, over, opener_app));
+        let dialog = DialogWindow { title, give_up: Rc::clone(&give_up), measure, build };
+        let open: DialogOpener = Box::new(move |number, over, opener_app| dialog.open(number, over, opener_app));
         let (windows, active) = (app.windows(), app.active_window());
         let dialogs = app.default_global::<OpenDialogs>();
         dialogs.main.filter(|main| windows.contains(main))?;
         dialogs.last_number += 1;
         let number = dialogs.last_number;
         let asked_in = dialogs.closed_over.or(active);
-        dialogs.stack.push(OpenDialog { number, asked_in, stage: DialogStage::Waiting(opener) });
+        dialogs.stack.push(OpenDialog { number, asked_in, stage: DialogStage::Waiting { open, give_up } });
         app.refresh_windows();
         // The window that asks may be handling the click that led here, and can only be measured after that.
         app.defer(OpenDialogs::open_next);
@@ -152,24 +152,30 @@ struct OpenDialogs {
 impl Global for OpenDialogs {}
 
 impl OpenDialogs {
-    /// Opens the window of the first dialog that waits for one, unless another one is being opened.
+    /// Opens the window of the first dialog that waits for one, unless another one is being opened. When no window is left that it could open over, its feature
+    /// gives up, and the next one has its turn.
     fn open_next(app: &mut App) {
         let windows = app.windows();
         let dialogs = app.default_global::<Self>();
         if dialogs.is_opening {
             return;
         }
-        let Some(index) = dialogs.stack.iter().position(|dialog| matches!(dialog.stage, DialogStage::Waiting(_))) else { return };
+        let Some(index) = dialogs.stack.iter().position(|dialog| matches!(dialog.stage, DialogStage::Waiting { .. })) else { return };
         let below = dialogs.stack.iter().take(index).next_back().and_then(OpenDialog::window);
         let over =
             [below, dialogs.stack.get(index).and_then(|dialog| dialog.asked_in), dialogs.main].into_iter().flatten().find(|window| windows.contains(window));
+        let Some(over) = over else {
+            if let DialogStage::Waiting { give_up, .. } = dialogs.stack.remove(index).stage {
+                give_up(app);
+            }
+            Self::open_next(app);
+            return;
+        };
         let Some(dialog) = dialogs.stack.get_mut(index) else { return };
         let number = dialog.number;
-        if let Some(over) = over
-            && let DialogStage::Waiting(opener) = mem::replace(&mut dialog.stage, DialogStage::Opening { over })
-        {
+        if let DialogStage::Waiting { open, .. } = mem::replace(&mut dialog.stage, DialogStage::Opening { over }) {
             dialogs.is_opening = true;
-            opener(number, over, app);
+            open(number, over, app);
         }
     }
 
@@ -207,7 +213,7 @@ impl OpenDialog {
     const fn window(&self) -> Option<AnyWindowHandle> {
         match self.stage {
             DialogStage::Open { window, .. } => Some(window),
-            DialogStage::Waiting(_) | DialogStage::Opening { .. } => None,
+            DialogStage::Waiting { .. } | DialogStage::Opening { .. } => None,
         }
     }
 }
@@ -215,7 +221,12 @@ impl OpenDialog {
 /// How far the window of a dialog is.
 enum DialogStage {
     /// Another dialog's window is being opened first.
-    Waiting(DialogOpener),
+    Waiting {
+        /// Opens the window.
+        open: DialogOpener,
+        /// What happens when there is nothing to open it over.
+        give_up: DialogGiveUp,
+    },
     /// The window is being opened.
     Opening {
         /// The window it opens over.
@@ -233,7 +244,7 @@ enum DialogStage {
 impl fmt::Debug for DialogStage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Waiting(_) => formatter.write_str("Waiting"),
+            Self::Waiting { .. } => formatter.write_str("Waiting"),
             Self::Opening { over } => formatter.debug_struct("Opening").field("over", over).finish(),
             Self::Open { window, over } => formatter.debug_struct("Open").field("window", window).field("over", over).finish(),
         }
@@ -307,6 +318,11 @@ impl<M: FnOnce(&Window, &App) -> Size<Pixels>, B> DialogWindow<M, B> {
                 tracing::debug!(%error, "a dialog stays where it opened");
             }
             task_app.update(|opened_app| match opened {
+                Ok(handle) if !opened_app.windows().contains(&over) => {
+                    tracing::debug!("the window that asked closed while its dialog opened");
+                    remove_window(handle.into(), opened_app);
+                    finish_without_window(number, over, &give_up, opened_app);
+                }
                 Ok(handle) => {
                     OpenDialogs::finish_opening(number, Some(handle.into()), over, opened_app);
                 }

@@ -4955,6 +4955,7 @@ dependencies = [
  "async-channel",
  "futures-channel",
  "gpui",
+ "parking_lot",
  "rustide-commands",
  "rustide-host-protocol",
  "rustide-platform",

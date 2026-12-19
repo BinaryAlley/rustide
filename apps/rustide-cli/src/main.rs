@@ -13,7 +13,7 @@ use rustide_automation::AutomationEndpoint;
 use rustide_cli::{CliArguments, USAGE, serve_attached_mcp, start_headless_mcp};
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
-use rustide_user_interface::SettingsRegistry;
+use rustide_user_interface::{SettingsRegistry, exit_rustide};
 
 fn main() -> ExitCode {
     let arguments = match CliArguments::parse(env::args_os().skip(1)) {
@@ -31,7 +31,7 @@ fn main() -> ExitCode {
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         if let Err(message) = start_headless_mcp(app, arguments, git_options, BufReader::new(io::stdin()), io::stdout()) {
             let _code = fail(&message);
-            app.quit();
+            exit_rustide(app);
         }
     });
     ExitCode::SUCCESS

@@ -1,18 +1,31 @@
 //! The [`ChannelAutomationClient`] type and [`start_automation`].
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
-use gpui::{App, Task};
+use gpui::{App, AppContext as _, Global, Task};
 use rustide_commands::AgentConnectionId;
-use rustide_user_interface::AgentConnections;
+use rustide_user_interface::{AgentConnections, ExitWork, WorkGuard, WorkInProgress, register_exit_work};
 
 use crate::{AutomationClient, AutomationError, AutomationRequest, AutomationResponse, automation_host::answer_request_of};
 
 /// The number of the next connection of this process.
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+
+/// How long Rustide waits for answers to get out when it exits. They are short, and whoever asked is waiting for them.
+const ANSWERING_PATIENCE: Duration = Duration::from_secs(1);
+
+/// What agents have asked for and have not been given the answer to yet, over every connection.
+#[derive(Debug, Default)]
+struct Exchanges(WorkInProgress);
+
+impl Global for Exchanges {}
 
 /// What a connection sends to the user interface thread, in the order it happens.
 #[derive(Debug)]
@@ -37,12 +50,14 @@ struct Connection {
     id: AgentConnectionId,
     /// Where its messages go.
     sender: async_channel::Sender<ConnectionMessage>,
+    /// What agents wait for.
+    exchanges: WorkInProgress,
 }
 
 impl Connection {
-    /// Opens a connection that sends to `sender`.
-    fn open(sender: async_channel::Sender<ConnectionMessage>) -> Arc<Self> {
-        Arc::new(Self { id: AgentConnectionId::new(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)), sender })
+    /// Opens a connection that sends to `sender` and notes what its agent waits for in `exchanges`.
+    fn open(sender: async_channel::Sender<ConnectionMessage>, exchanges: WorkInProgress) -> Arc<Self> {
+        Arc::new(Self { id: AgentConnectionId::new(NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed)), sender, exchanges })
     }
 }
 
@@ -70,12 +85,12 @@ impl ChannelAutomationClient {
     /// Returns a client for the same Rustide with a connection of its own.
     #[must_use]
     pub fn new_connection(&self) -> Self {
-        Self { connection: Connection::open(self.connection.sender.clone()) }
+        Self { connection: Connection::open(self.connection.sender.clone(), self.connection.exchanges.clone()) }
     }
 }
 
 /// Starts answering automation requests in `app`. Returns a client and the task that answers; the task ends when
-/// every client is dropped, whatever its connection.
+/// every client is dropped, whatever its connection. Rustide does not end before the answers that are under way have got out (EXITING-020).
 pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
     let (sender, receiver) = async_channel::unbounded::<ConnectionMessage>();
     let task = app.spawn(async move |task_app| {
@@ -91,7 +106,28 @@ pub fn start_automation(app: &mut App) -> (ChannelAutomationClient, Task<()>) {
             }
         }
     });
-    (ChannelAutomationClient { connection: Connection::open(sender) }, task)
+    (ChannelAutomationClient { connection: Connection::open(sender, exchanges(app)) }, task)
+}
+
+/// Returns what agents wait for in `app`, which Rustide finishes before it ends.
+fn exchanges(app: &mut App) -> WorkInProgress {
+    if let Some(known) = app.try_global::<Exchanges>() {
+        return known.0.clone();
+    }
+    let exchanges = WorkInProgress::default();
+    app.set_global(Exchanges(exchanges.clone()));
+    let answered = exchanges.clone();
+    let finish = Rc::new(move |finish_app: &mut App| {
+        let finished = answered.clone().finished();
+        finish_app.background_spawn(async move {
+            finished.await;
+            Ok(())
+        })
+    });
+    if let Err(error) = register_exit_work(app, ExitWork { name: "Automation", limit: ANSWERING_PATIENCE, finish }) {
+        tracing::warn!(%error, "Rustide does not wait for answers to agents when it exits");
+    }
+    exchanges
 }
 
 impl AutomationClient for ChannelAutomationClient {
@@ -100,5 +136,9 @@ impl AutomationClient for ChannelAutomationClient {
         let message = ConnectionMessage::Request { connection: self.connection.id, request, reply };
         self.connection.sender.send_blocking(message).map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped answering".to_owned() })?;
         answer.recv_blocking().map_err(|_| AutomationError::Disconnected { reason: "Rustide stopped before answering".to_owned() })
+    }
+
+    fn begin_exchange(&self) -> Option<WorkGuard> {
+        Some(self.connection.exchanges.begin())
     }
 }

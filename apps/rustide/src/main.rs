@@ -15,7 +15,7 @@ use rustide::{assets_folder, main_window_bounds, start_desktop};
 use rustide_automation::AutomationEndpoint;
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
-use rustide_user_interface::{AssetFolderSource, SettingsRegistry};
+use rustide_user_interface::{AssetFolderSource, SettingsRegistry, exit_rustide};
 
 fn main() {
     let solution_path = env::args_os().nth(1).map(PathBuf::from);
@@ -27,7 +27,7 @@ fn main() {
             Ok(_) => app.activate(true),
             Err(error) => {
                 tracing::error!(%error, "Rustide could not start");
-                app.quit();
+                exit_rustide(app);
             }
         }
     });

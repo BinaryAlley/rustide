@@ -4,18 +4,25 @@ use std::{
     fs,
     io::{self, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
-    sync::Arc,
+    process::{Command, Stdio},
+    rc::Rc,
+    sync::{
+        Arc,
+        mpsc::{self, RecvTimeoutError},
+    },
     thread,
+    time::Duration,
 };
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{listen_for_automation, start_automation};
 use rustide_cli::{CliArguments, serve_attached_mcp, start_headless_mcp};
+use rustide_commands::{CommandArguments, CommandId};
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
-use rustide_user_interface::{StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, ExitProgress, ExitWork, StateRegistry, StatusMessage, exit_progress, register_exit_work};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{SolutionFileFixture, SolutionFileOverrides},
@@ -99,6 +106,144 @@ fn start_headless_mcp_when_the_session_goes_on_should_still_show_the_repository(
     assert_eq!(started, Ok(()));
     assert!(was_read, "the repository of the solution is read");
     assert_eq!(repository.get("status"), Some(&json!("no-repository")), "state: {repository}");
+}
+
+/// Registers a feature in `context` that has ten seconds to finish. It tells when it is asked, with the state `git.repository` at that moment, and ends when
+/// the returned sender is used or dropped.
+fn finishing_feature(context: &TestAppContext) -> (async_channel::Receiver<Value>, async_channel::Sender<()>) {
+    let (asked, was_asked) = async_channel::bounded(1);
+    let (gate, opened) = async_channel::bounded::<()>(1);
+    let finish = Rc::new(move |app: &mut App| {
+        let _told = asked.try_send(StateRegistry::read(app, "git.repository").unwrap_or_default());
+        let gate_opened = opened.clone();
+        app.spawn(async move |_| {
+            let _opened = gate_opened.recv().await;
+            Ok(())
+        })
+    });
+    let work = ExitWork { name: "Test", limit: Duration::from_secs(10), finish };
+    let registered = context.update(|app| register_exit_work(app, work));
+    assert_eq!(registered, Ok(()));
+    (was_asked, gate)
+}
+
+/// Lets `context` run until the feature behind `was_asked` is asked to finish, and returns what it was sent then. The end of the input arrives from another
+/// thread, so this waits for real. When Rustide asks no feature at all, the test goes on after a while instead of hanging.
+fn wait_until_asked(context: &TestAppContext, was_asked: &async_channel::Receiver<Value>) -> Option<Value> {
+    let given_up = was_asked.clone();
+    let (waiting, has_ended) = mpsc::channel::<()>();
+    let watcher = thread::spawn(move || {
+        if has_ended.recv_timeout(Duration::from_secs(10)) == Err(RecvTimeoutError::Timeout) {
+            given_up.close();
+        }
+    });
+    let sent = context.foreground_executor().block_test(was_asked.recv()).ok();
+    drop(waiting);
+    let _joined = watcher.join();
+    sent
+}
+
+/// Covers EXITING-001 and EXITING-021: without a window Rustide waits as well, and the services that features need to finish are there until the end.
+#[test]
+fn start_headless_mcp_when_input_ends_should_keep_the_services_until_every_feature_has_finished() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
+    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
+    let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), io::sink()));
+    let (was_asked, gate) = finishing_feature(&context);
+    let at_first = context.read(|app| StateRegistry::read(app, "git.repository")).unwrap_or_default();
+    context.executor().allow_parking();
+
+    // Act
+    drop(input_writer);
+    let when_asked = wait_until_asked(&context, &was_asked);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(started, Ok(()));
+    assert!(at_first.get("status").is_some_and(|status| !status.is_null()), "{at_first}");
+    assert_eq!(when_asked.as_ref(), Some(&at_first), "the service for Git is there when features begin to finish");
+    assert_eq!(context.read(exit_progress), ExitProgress::Finishing);
+    assert_eq!(context.read(|app| StateRegistry::read(app, "git.repository")), Some(at_first), "and as long as one of them goes on");
+    drop(gate);
+    context.run_until_parked();
+    assert_eq!(context.read(exit_progress), ExitProgress::Ended);
+}
+
+/// Covers EXITING-011 and EXITING-021 with QUESTION-065: nobody is left who could answer a question, so Rustide ends even with unsaved changes.
+#[test]
+fn start_headless_mcp_when_input_ends_with_unsaved_changes_should_not_wait_for_an_answer() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = folder.path().join("notes.txt");
+    fs::write(&file, "one\n").expect("the file can be written");
+    let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
+    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
+    let started = context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), io::sink()));
+    let (was_asked, gate) = finishing_feature(&context);
+    drop(gate);
+    let commands = [
+        ("file.open-file", CommandArguments::default().with("path", file.to_string_lossy())),
+        ("editor.set-selection", CommandArguments::default().with("anchor", "0")),
+        ("editor.insert-text", CommandArguments::default().with("text", "changed ")),
+    ];
+    let outcomes = commands.map(|(id, command_arguments)| {
+        let outcome = context.update(|app| CommandDispatcher::run(CommandId::new(id), &command_arguments, app));
+        context.run_until_parked();
+        outcome
+    });
+    let documents = context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+    context.executor().allow_parking();
+
+    // Act
+    drop(input_writer);
+    let asked = wait_until_asked(&context, &was_asked);
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(started, Ok(()));
+    assert_eq!(documents.pointer("/documents/0/isDirty"), Some(&json!(true)), "{outcomes:?}, {documents}");
+    assert!(asked.is_some(), "the features were not asked to finish");
+    assert_eq!(context.read(exit_progress), ExitProgress::Ended);
+}
+
+/// Covers EXITING-013 and EXITING-021 in a process of its own, which is the only way to see that Rustide really ends: every request is answered, and the choice
+/// that the last one made is on the disk.
+#[test]
+fn rustide_cli_when_its_input_ends_should_have_answered_and_written_the_settings_before_the_process_ends() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let mut process = Command::new(env!("CARGO_BIN_EXE_rustide-cli"))
+        .arg("mcp")
+        .env("XDG_CONFIG_HOME", folder.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the program can be started");
+    let choice = tool_call(3, "command_solution-explorer_search-within-external-items", &json!({}));
+    let mut input = process.stdin.take().expect("the input is a pipe");
+    input.write_all(format!("{SESSION}{choice}\n").as_bytes()).expect("the program reads");
+
+    // Act
+    drop(input);
+    let output = process.wait_with_output().expect("the program ends");
+
+    // Assert
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(response_ids(&text), [1, 2, 3], "output: {text}");
+    let settings = files_below(folder.path()).iter().find_map(|path| fs::read_to_string(path).ok().filter(|_| path.ends_with("settings.json")));
+    assert!(settings.as_ref().is_some_and(|settings| settings.contains("search-within-external-items")), "settings: {settings:?}");
+}
+
+/// Returns the files in the folders of `folder`.
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let entries =
+        |parent: &Path| fs::read_dir(parent).map_or_else(|_| Vec::new(), |found| found.filter_map(|entry| Some(entry.ok()?.path())).collect::<Vec<_>>());
+    entries(folder).iter().flat_map(|inner| entries(inner)).collect()
 }
 
 #[test]

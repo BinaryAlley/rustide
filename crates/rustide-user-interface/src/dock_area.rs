@@ -198,38 +198,49 @@ impl DockArea {
             if self.floating_windows.contains_key(&group) || self.opening.contains(&group) {
                 continue;
             }
-            let docking = self.docking.clone();
-            let window_bounds = Bounds::new(point(px(bounds.x), px(bounds.y)), size(px(bounds.width), px(bounds.height)));
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(window_bounds)),
-                titlebar: None,
-                focus: self.docking.read(context).takes_focus_when_opened(group),
-                kind: WindowKind::Floating,
-                ..WindowOptions::default()
-            };
-            let opening = context.open_window(options, move |window, window_context| {
-                window_context.new(|view_context| FloatingToolWindow::new(docking, group, window, view_context))
-            });
-            self.opening.insert(group);
-            context
-                .spawn(async move |this, task_context| {
-                    let opened = opening.await;
-                    let recorded = this.update(task_context, |this, this_context| {
-                        this.opening.remove(&group);
-                        match opened {
-                            Ok(handle) => {
-                                this.floating_windows.insert(group, handle.into());
-                            }
-                            Err(error) => tracing::warn!(%error, "a floating tool window could not be opened"),
-                        }
-                        this.sync_floating_windows(this_context);
-                    });
-                    if recorded.is_err() {
-                        tracing::debug!("the dock area closed while a floating window opened");
-                    }
-                })
-                .detach();
+            self.open_floating_window(group, bounds, context);
         }
+    }
+
+    /// Opens the window of the floating group `group` at `bounds`. It closes again when the main window is gone before it is there.
+    fn open_floating_window(&mut self, group: GroupId, bounds: crate::FloatingBounds, context: &mut Context<'_, Self>) {
+        let docking = self.docking.clone();
+        let window_bounds = Bounds::new(point(px(bounds.x), px(bounds.y)), size(px(bounds.width), px(bounds.height)));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(window_bounds)),
+            titlebar: None,
+            focus: self.docking.read(context).takes_focus_when_opened(group),
+            kind: WindowKind::Floating,
+            ..WindowOptions::default()
+        };
+        let opening = context.open_window(options, move |window, window_context| {
+            window_context.new(|view_context| FloatingToolWindow::new(docking, group, window, view_context))
+        });
+        self.opening.insert(group);
+        context
+            .spawn(async move |this, task_context| {
+                let opened = opening.await;
+                let window = opened.as_ref().ok().copied();
+                let recorded = this.update(task_context, |this, this_context| {
+                    this.opening.remove(&group);
+                    match opened {
+                        Ok(handle) => {
+                            this.floating_windows.insert(group, handle.into());
+                        }
+                        Err(error) => tracing::warn!(%error, "a floating tool window could not be opened"),
+                    }
+                    this.sync_floating_windows(this_context);
+                });
+                if recorded.is_err()
+                    && let Some(window) = window
+                {
+                    // The main window closed meanwhile, and no floating window outlives it (EXITING-002).
+                    if window.update(task_context, |_, orphan, _| orphan.remove_window()).is_err() {
+                        tracing::debug!("a floating window that nobody needs was closed already");
+                    }
+                }
+            })
+            .detach();
     }
 
     /// Starts watching a press on the title bar of `id`.

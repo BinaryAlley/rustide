@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, mem, time::Duration};
 
 use async_channel::{Receiver, Sender};
 use futures_channel::oneshot;
-use gpui::{AppContext as _, Context, Subscription, Task};
+use gpui::{AppContext as _, BackgroundExecutor, Context, Subscription, Task};
 use rustide_workspace::SettingsFile;
 use serde_json::{Map, Value};
 
@@ -36,7 +36,7 @@ pub(crate) struct SettingsStore {
     reading: Option<Task<()>>,
     /// What writes the changes, from the first change until everything is written.
     writing: Option<Task<()>>,
-    /// Writes what is left when Rustide exits.
+    /// Writes what was chosen so late that [`SettingsStore::finish_writing`] did not see it, while other features were still finishing.
     _quit_subscription: Subscription,
 }
 
@@ -182,6 +182,16 @@ impl SettingsStore {
             tracing::warn!("nothing writes the settings any more");
         }
         Some(receiver)
+    }
+
+    /// Orders the write of everything that is unwritten, also while the file is still being read. The returned task ends when the file has it, or with the
+    /// reason why it does not.
+    pub(crate) fn finish_writing(&self, executor: &BackgroundExecutor) -> Task<Result<(), String>> {
+        let Some(finished) = self.order_write() else { return Task::ready(Ok(())) };
+        executor.spawn(async move {
+            let is_written = finished.await.is_ok_and(|finished_write| finished_write.is_written);
+            if is_written { Ok(()) } else { Err("the last choices could not be written to the settings file".to_owned()) }
+        })
     }
 
     /// Goes on after a write: with what changed while it ran, if anything did. What could not be written is tried again with the next change and when Rustide

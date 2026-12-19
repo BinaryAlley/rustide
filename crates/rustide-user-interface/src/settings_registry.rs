@@ -1,16 +1,23 @@
 //! The [`SettingsRegistry`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{App, AppContext as _, Entity, Global};
 use rustide_workspace::SettingsFile;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{ClosedFolder, ClosedFolders, Setting, settings_store::SettingsStore};
+use crate::{ClosedFolder, ClosedFolders, ExitWork, Setting, register_exit_work, settings_store::SettingsStore};
 
 /// What an agent is told that tries to use the folder of the settings file (MCPOPTIONS-054).
 const SETTINGS_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
+
+/// How long Rustide waits for the settings file when it exits (EXITING-011).
+const WRITING_PATIENCE: Duration = Duration::from_secs(10);
 
 /// The user's settings: what features ask the user to choose and Rustide keeps from one run to the next (ADR 0004).
 ///
@@ -41,6 +48,10 @@ impl SettingsRegistry {
         if let Some(folder) = folder {
             close_to_agents(app, &folder);
             store.update(app, |settings, context| settings.follow_file(SettingsFile::new(folder), context));
+            let finish = Rc::new(move |finish_app: &mut App| store.read(finish_app).finish_writing(finish_app.background_executor()));
+            if let Err(error) = register_exit_work(app, ExitWork { name: "Settings", limit: WRITING_PATIENCE, finish }) {
+                tracing::error!(%error, "Rustide does not wait for the settings when it exits");
+            }
         } else {
             tracing::warn!("no folder for the user's configuration is known, so settings are not kept");
         }

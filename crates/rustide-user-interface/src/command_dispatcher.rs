@@ -8,7 +8,10 @@ use rustide_commands::{
     MenuItem, PermissionNeed,
 };
 
-use crate::{QuestionService, StatusMessage};
+use crate::{
+    ExitProgress, QuestionService, StatusMessage,
+    exiting::{EXITING_MESSAGE, exit_progress},
+};
 
 /// What runs when a command is run: it gets the command's arguments and returns why it could not run, if it could
 /// not. Handlers need no window, so commands work headless (AGENTS.md rule 22).
@@ -321,6 +324,9 @@ impl CommandDispatcher {
 
     /// Runs the command `id` with `arguments`, once the origin is set.
     fn run_now(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
+        if exit_progress(app) != ExitProgress::Running {
+            return CommandOutcome::Failed { message: EXITING_MESSAGE.to_owned() };
+        }
         let Some(command) = Self::command(app, id) else {
             tracing::warn!(%id, "a command that is not registered was run");
             return CommandOutcome::Unknown;

@@ -54,6 +54,7 @@ impl<'client> McpServer<'client> {
     pub(crate) fn serve(&self, input: impl BufRead, mut output: impl Write) -> Result<(), McpServerError> {
         let mut reader = LineReader::new(input, MAXIMUM_MESSAGE_LENGTH);
         while let Some(line) = reader.next_line().map_err(|source| McpServerError::ReadFailed { source })? {
+            let _exchange = self.toolset.begin_exchange();
             let answer = match line {
                 Line::Complete(bytes) => self.answer_line(&bytes),
                 Line::TooLong => Some(error_response(

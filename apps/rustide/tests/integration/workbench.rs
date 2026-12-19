@@ -18,7 +18,9 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
-use rustide_user_interface::{CommandDispatcher, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage};
+use rustide_user_interface::{
+    CommandDispatcher, ExitProgress, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, exit_progress, exit_rustide, exit_works,
+};
 use rustide_workspace::{
     HostLaunchOptions,
     fixtures::{FakeHostProgram, FakeLanguageHost, FakeSolutionLoad, SolutionFileFixture, SolutionFileOverrides},
@@ -1048,6 +1050,33 @@ fn create_when_the_settings_were_started_should_remember_the_search_option_from_
     assert!(matches!(response, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "response: {response:?}");
     assert_eq!((at_first, is_on(&second)), (serde_json::json!(false), serde_json::json!(true)));
     assert!(names.contains(&"solution-explorer.search-within-external-items"), "names: {names:?}");
+}
+
+/// Covers EXITING-010, EXITING-011 and GITBASE-095 in the application: the features say what they finish, and a solution that is open, with a repository that
+/// is being read, gives them nothing to wait for.
+#[test]
+fn exit_rustide_when_a_solution_is_open_should_end_without_a_pause() {
+    // Arrange
+    let context = TestAppContext::single();
+    let settings_folder = tempfile::tempdir().expect("a temporary folder can be created");
+    context.update(|app| SettingsRegistry::start(app, Some(settings_folder.path().to_path_buf())));
+    let workbench = context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is new");
+    let mut solution_fixture = SolutionFileFixture::default();
+    let solution_file = solution_fixture.create();
+    open_solution_as_a_person(&context, solution_file.path());
+    wait_until_loaded(&context, &workbench);
+    let exits_at = context.executor().now();
+
+    // Act
+    context.update(exit_rustide);
+    context.run_until_parked();
+
+    // Assert
+    let works = context.read(exit_works);
+    let names: Vec<&str> = works.iter().map(|(name, _)| *name).collect();
+    assert!(["Build", "Git", "Settings"].iter().all(|name| names.contains(name)), "{names:?}");
+    assert!(works.iter().all(|(_, limit)| *limit <= Duration::from_secs(10)), "{works:?}");
+    assert_eq!((context.read(exit_progress), context.executor().now()), (ExitProgress::Ended, exits_at));
 }
 
 /// Covers SESEARCH-055 and NAVHIST-024: going back to an item that the results do not show clears the search first, and to one that they show does not.

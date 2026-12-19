@@ -1,8 +1,15 @@
 //! Unit tests for [`ModalDialog`], with the views of a feature that is not a question.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
-use gpui::{AnyWindowHandle, App, Context, Empty, IntoElement, Render, SharedString, TestAppContext, VisualTestContext, Window, div, px, size};
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Empty, HeadlessAppContext, IntoElement, NoopTextSystem, Render, SharedString, TestAppContext,
+    VisualTestContext, Window, div, px, size,
+};
 use rustide_theme::Theme;
 
 use crate::{ActiveTheme, DialogGiveUp, ModalDialog, dialog_frame};
@@ -172,4 +179,51 @@ fn open_when_there_is_no_main_window_should_open_nothing() {
 
     // Assert
     assert_eq!((dialog, context.windows().len(), titles.borrow().len()), (None, 0, 0));
+}
+
+/// Runs `update` as `window` would for a click. Unlike gpui's other contexts, the headless one starts what was deferred only after the update of a window.
+fn update_in<R>(window: AnyWindowHandle, context: &mut HeadlessAppContext, update: impl FnOnce(&mut Window, &mut App) -> R) -> Option<R> {
+    let returned = context.update_window(window, |_, updated, app| update(updated, app)).ok();
+    context.run_until_parked();
+    returned
+}
+
+/// The user cannot see a dialog that the system opens no window for, so the feature's function is called: once, and not before `open` has returned. The main
+/// window works again once the feature has closed it, and other dialogs open as usual.
+#[test]
+fn open_when_the_system_opens_no_window_should_give_up_once_and_go_on_with_the_next() {
+    for is_next_waiting in [false, true] {
+        // Arrange
+        let can_open = Rc::new(Cell::new(true));
+        let allowed = Rc::clone(&can_open);
+        let factory = move || if allowed.replace(true) { Ok(None) } else { Err(anyhow::anyhow!("the system opens no window")) };
+        let mut context = HeadlessAppContext::with_platform(Arc::new(NoopTextSystem::new()), Arc::new(()), factory);
+        let main: AnyWindowHandle = context.open_window(size(px(800.0), px(600.0)), |_, app| app.new(|_| Empty)).expect("the first window opens").into();
+        update_in(main, &mut context, |_, app| {
+            app.set_global(ActiveTheme(Theme::dark()));
+            ModalDialog::set_main_window(app, main);
+        });
+        let titles = GivenUp::default();
+        can_open.set(false);
+
+        // Act
+        let opened = update_in(main, &mut context, |_, app| {
+            let unseen = open("Unseen", &titles, app);
+            let waiting = is_next_waiting.then(|| open("Next", &titles, app)).flatten();
+            (unseen, waiting, titles.borrow().len())
+        });
+
+        // Assert
+        let (unseen, waiting, given_up_at_once) = opened.expect("the main window is open");
+        assert!(unseen.is_some() && given_up_at_once == 0, "next one waiting: {is_next_waiting}");
+        assert_eq!(*titles.borrow(), ["Unseen"], "next one waiting: {is_next_waiting}");
+        assert_eq!(context.update(|app| app.windows().len()), if is_next_waiting { 2 } else { 1 });
+        for closed in [waiting, unseen].into_iter().flatten() {
+            update_in(main, &mut context, |_, app| closed.close(app));
+        }
+        assert_eq!(update_in(main, &mut context, |window, app| ModalDialog::blocks(window, app)), Some(false), "next one waiting: {is_next_waiting}");
+        let later = update_in(main, &mut context, |_, app| open("Later", &titles, app)).flatten();
+        assert!(later.is_some());
+        assert_eq!((context.update(|app| app.windows().len()), titles.borrow().len()), (2, 1), "next one waiting: {is_next_waiting}");
+    }
 }

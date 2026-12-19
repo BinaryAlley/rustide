@@ -14,8 +14,8 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, 
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
-    BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, GIT_FOLDER_REFUSAL,
-    QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background,
+    BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL,
+    QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background, register_exit_work,
 };
 use serde_json::Value;
 
@@ -64,7 +64,7 @@ const MESSAGE_TEXT: &[CommandParameter] =
 /// the finished state. The folders with the repository's own data are closed to AI agents as soon as they were read (GITBASE-098).
 ///
 /// Operations run one after the other, away from the user interface thread as well. The repository is read again after each, and only then it counts as ended
-/// (GITBASE-083). Whoever lets Rustide exit waits for [`GitService::finish_operations`] first.
+/// (GITBASE-083). Rustide waits for [`GitService::finish_operations`] when it exits.
 #[derive(Debug)]
 pub struct GitService {
     /// What reads the repository.
@@ -93,6 +93,8 @@ pub struct GitService {
     operation_runner: Option<Arc<dyn OperationRunner>>,
     /// The operations.
     operations: OperationList,
+    /// How many operations start once the documents are saved that the user wanted to save for them.
+    prepared_count: usize,
     /// The last question about unsaved documents, so that it can be taken back when another solution is opened.
     question: Option<QuestionId>,
     /// Follows the operation that runs. Dropping it does not end the operation.
@@ -149,7 +151,8 @@ impl GitService {
             let subscriptions = vec![
                 context.observe(solution, |this, changed_solution, context| this.follow_solution(&changed_solution, context)),
                 context.observe(documents, |this, changed_documents, context| this.follow_documents(&changed_documents, context)),
-                // Nobody waits for a read when Rustide exits (GITBASE-095).
+                // Nobody waits for a read when Rustide exits (GITBASE-095). This also writes a message that was changed after `finish_operations`, or when the
+                // operating system ends Rustide, where that gets no further.
                 context.on_app_quit(|this, _| {
                     this.read = None;
                     let written = this.messages.order_writes();
@@ -172,6 +175,7 @@ impl GitService {
                 documents: documents.clone(),
                 operation_runner,
                 operations: OperationList::default(),
+                prepared_count: 0,
                 question: None,
                 operation_task: None,
                 naming: None,
@@ -191,6 +195,7 @@ impl GitService {
         register_git_settings(app);
         Self::register_states(&service, app);
         register_git_status_bar(app, &service)?;
+        Self::register_exit(&service, app);
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
     }
@@ -211,10 +216,12 @@ impl GitService {
     }
 
     /// Ends the read that runs, and returns what is ready when no operation runs or waits any more, after ten seconds at the latest, and the unfinished commit
-    /// messages are kept. Whoever lets Rustide exit waits for it (GITBASE-095). An operation that takes longer is left to finish by itself.
+    /// messages are kept. Rustide waits for it when it exits (GITBASE-095). An operation that takes longer is left to finish by itself.
     pub fn finish_operations(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
         self.read = None;
         self.pause = None;
+        // An operation can use up all the time there is, so the messages do not wait for it.
+        let written_first = self.messages.order_writes();
         let (waiter, idle) = async_channel::bounded::<()>(1);
         let timer = context.background_executor().timer(EXIT_PATIENCE);
         let late_waiter = waiter.clone();
@@ -227,6 +234,7 @@ impl GitService {
         context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let _closed = idle.recv().await;
             drop(patience);
+            let _written_first = written_first.recv().await;
             if let Ok(written) = service.update(task_context, |this, _| this.messages.order_writes()) {
                 let _written = written.recv().await;
             }
@@ -292,6 +300,24 @@ impl GitService {
         );
         for id in [repository, files].into_iter().filter_map(Result::err) {
             tracing::warn!(id, "a state of Git is already registered");
+        }
+    }
+
+    /// Registers what is finished before Rustide ends. It does not keep `service` alive before that.
+    fn register_exit(service: &Entity<Self>, app: &mut App) {
+        let exiting = service.downgrade();
+        let finish = Rc::new(move |finish_app: &mut App| {
+            let Some(finishing_service) = exiting.upgrade() else { return Task::ready(Ok(())) };
+            let finished = finishing_service.update(finish_app, Self::finish_operations);
+            // The windows that may hold the service last close now, so this does.
+            finish_app.spawn(async move |task_app| {
+                finished.await;
+                let is_idle = task_app.read_entity(&finishing_service, |this, _| this.is_idle());
+                if is_idle { Ok(()) } else { Err("an operation in the repository goes on by itself".to_owned()) }
+            })
+        });
+        if let Err(error) = register_exit_work(app, ExitWork { name: "Git", limit: EXIT_PATIENCE, finish }) {
+            tracing::warn!(%error, "Rustide does not wait for Git when it exits");
         }
     }
 
@@ -536,7 +562,7 @@ impl GitService {
         }
         match self.request(&wanted, context) {
             Ok(requested) if !requested.documents.is_empty() && paths_of(&requested.documents) == *asked => {
-                Self::save_and_go_on(wanted, requested.documents, context);
+                self.save_and_go_on(wanted, requested.documents, context);
             }
             Ok(_) | Err(_) => self.go_on(wanted, None, context),
         }
@@ -544,7 +570,8 @@ impl GitService {
 
     /// Saves `unsaved` one after another and then looks again: what was changed while the files were written is asked about (QUESTION-023). When a save fails,
     /// nothing starts, and the message bar says why.
-    fn save_and_go_on(wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &Context<'_, Self>) {
+    fn save_and_go_on(&mut self, wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &Context<'_, Self>) {
+        self.prepared_count = self.prepared_count.saturating_add(1);
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let mut problem = None;
@@ -555,12 +582,15 @@ impl GitService {
                         break;
                     }
                 }
-                let gone_on = service.update(task_context, |this, update_context| match problem {
-                    Some(problem) => {
+                let gone_on = service.update(task_context, |this, update_context| {
+                    this.prepared_count = this.prepared_count.saturating_sub(1);
+                    if let Some(problem) = problem {
                         this.bar_message = Some(BarMessage::failure(wanted.command.kind(), &problem));
                         update_context.notify();
+                    } else {
+                        this.go_on(wanted, None, update_context);
                     }
-                    None => this.go_on(wanted, None, update_context),
+                    this.release_waiters();
                 });
                 if gone_on.is_err() {
                     tracing::debug!("documents were saved for Git after its service was gone");
@@ -694,9 +724,14 @@ impl GitService {
         }
     }
 
+    /// Returns whether no operation runs, waits or is about to start.
+    fn is_idle(&self) -> bool {
+        self.prepared_count == 0 && self.operations.is_idle()
+    }
+
     /// Lets those go on that wait until no operation runs or waits, if so.
     fn release_waiters(&mut self) {
-        if self.operations.is_idle() {
+        if self.is_idle() {
             for waiter in self.idle_waiters.drain(..) {
                 waiter.close();
             }
