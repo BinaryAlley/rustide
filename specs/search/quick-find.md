@@ -121,7 +121,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   goes to the first one in the document, without a message (decision).
 - **QUICKFIND-011** (stage 1) — **Find Next** (F3, Enter in the box) and **Find Previous** (Shift+F3, Shift+Enter in the box)
   select the next or previous match and scroll it into view (public documentation for the commands and F3; Enter
-  inferred). Right after typing, Find Next selects the match that the view already shows. They begin again at the other
+  inferred). Right after typing, Find Next selects the match that the view already shows. If exactly
+  that match is selected already, as after Ctrl+F with a selected word, it goes on to the next one. They begin again at the other
   end, and the status bar says each time "The search began again at the start of the document." or "... at the end of the
   document."; a single match that is selected already stays selected. They also work while the box is closed, with the
   last text (inferred), and from a tool window, where the focus stays; F8 belongs to the lists (FINDFILES-035). They are
