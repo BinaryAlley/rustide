@@ -528,7 +528,8 @@ each is its own token.
   before its message: gold #FFE39E, the warning of THEMEDARK-184. The message itself: #FAFAFA. They are not red, because
   red means not implemented (THEMEDARK-108).
 - **THEMEDARK-245** — Outline of the focused control: #999999, 1 px, the value of THEMEDARK-205; around a check box it
-  encloses box and label.
+  encloses box and label. The default button of a dialog, whose border has that color already, shows the focus by a second
+  outline inside it (decision, 2026-12-19).
 - **THEMEDARK-246** — Letters on a page that match the search: the fill of THEMEDARK-118, #006CBE, letters #FAFAFA.
 - **THEMEDARK-247** — MCP glyph in the status bar (MCPOPTIONS-016): the color of the status bar's other glyphs
   (THEMEDARK-047); its dot while a dangerous action is allowed: gold #FFE39E, the warning of THEMEDARK-184.

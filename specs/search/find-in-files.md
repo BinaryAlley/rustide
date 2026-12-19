@@ -277,7 +277,8 @@ All of this is decision, 2026-12-19, except where marked.
   passed over. The names of the two pages are controls too. Space switches a check box, presses a button and chooses a
   page. Enter presses the button or chooses the page that has the focus, and anywhere else it presses the default
   button, as in the options window. The state `find-in-files.window` has `focusedControl`, the `id` of the entry in
-  `controls` that has the focus, or null. Arrow
+  `controls` that has the focus, or null. A click on a control that is disabled or not implemented leaves the focus where
+  it is, and a box that is reached with Tab has its text selected. Arrow
   down in the search text, the new text, Look in and File types opens the list, as QUICKFIND-056 says. The control with
   the focus has the outline of THEMEDARK-245. A tab character is looked for with `\t` in a regular expression.
 - **FINDFILES-080** (stage 2) — **Modify Find after a replacement** opens the page for replacing, with the new text and the
