@@ -341,8 +341,18 @@ All of this is a decision of 2026-12-18.
   any spelling the operating system takes for that name, and also when it is reached through a link. This holds inside
   the folders an agent may use too. The result says "This did not run. AI agents cannot use Git's own data folder."
   Names such as `.gitignore`, `.gitattributes` and `.github` are ordinary. FILEOP-212 says the same for file operations.
-  A document from that folder which the user has opened can be read by agents like any other, but not edited or saved,
-  as MCPOPTIONS-054 says for Rustide's settings.
+  - **It holds for files, not only for paths in a command** (decision, 2026-12-19). What an agent starts opens no file of
+    that folder in whatever way it is named: a node of the Solution Explorer, an entry of the Error List, a line of the
+    output, going back and forward. A document from it that the user has opened can be read by agents like any other, but
+    what an agent starts does not edit it, undo in it or save it, also without naming it. Save All, a build that saves
+    first, and the answer Save to a question leave such a document out when an agent started or answered it, and the
+    result names it; when it would have been lost by going on, nothing is done at all. People are not affected. The same
+    holds for Rustide's settings folder (MCPOPTIONS-054), with the one check in Rustide itself (MCPOPTIONS-055).
+  - **Under another name.** When `.git` is a file or a link that names another folder, or the repository's data lies
+    elsewhere, that folder is closed too as soon as the repository has been read. Folders that only hold hooks under an
+    ordinary name are ordinary files, like the code that a build runs.
+  - **No repository without `.git`.** Git also takes a folder for a repository that holds `HEAD`, `objects`, `refs` and
+    `config`. Rustide finds no such repository by itself, so that a few ordinary files cannot become one.
 - **GITBASE-086** (stage 1) — **Long lists** are long states
   ([../shell/reading-long-state.md](../shell/reading-long-state.md), LONGSTATE-001): the changed files, branches,
   stashes and commits.
