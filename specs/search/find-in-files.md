@@ -1,0 +1,221 @@
+# Find in Files
+
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
+Observer: agent session, 2026-12-19, on a small solution of our own
+Sources: https://learn.microsoft.com/en-us/visualstudio/ide/find-in-files (page dated 2026-10-08: scopes, file types,
+results as they are found, kept results, cancelling); operator-provided captures of the options pages
+([../options/pages/environment.md](../options/pages/environment.md))
+
+## Summary
+
+Find in Files searches the text of many files at once: those of the solution, of a project, of folders or of the open
+documents. The matching lines are listed in a window of their own, from which the user goes to each place. The same
+window replaces text in all of them. Users reach for it when they look for a text rather than for a class or a file by
+name.
+
+Requirements are marked **observed**, **public documentation**, **inferred** or **decision** (Rustide's own choice).
+Examples use the solution `Shop`.
+
+## Stages
+
+| Stage | Name | What the user can do after it |
+|---|---|---|
+| 1 | Find | search the solution, see the matches as they come, go to each one, cancel |
+| 2 | Narrow down | file types, folders, regular expressions with help, keep results, filter and group them |
+| 3 | Replace | replace text in files, one by one or all, and take it back |
+
+## Requirements
+
+### The window
+
+- **FINDFILES-001** (stage 1) — **Edit > Find and Replace > Find in Files** and Ctrl+Shift+F open a tool window titled
+  "Find and Replace"; **Replace in Files** and Ctrl+Shift+H open the same window on its other page (observed). It floats
+  by default, 538 × 569 px, and can be docked like any tool window (observed for the floating one).
+- **FINDFILES-002** (stage 1; page 2 stage 3) — Below the title bar are two pages, "Find in Files" and "Replace in
+  Files", with a line under the chosen one; both share text and settings (observed).
+- **FINDFILES-003** (stage 1, or the stage in the table) — **The controls**, from top to bottom (observed):
+
+  | Control | Kind | Default | Stage |
+  |---|---|---|---|
+  | the search text, hint "Find" | box with a list of earlier texts, the last 20 (public documentation) | | 1 |
+  | the new text, hint "Replace", on the second page only | box with a list | | 3 |
+  | Match case | check box | off | 1 |
+  | Match whole word | check box | off | 1 |
+  | Use regular expressions | check box | off | 1 |
+  | Preserve case, on the second page only | check box | off | 3 |
+  | Look in | box with a list, and a button "..." | Entire solution | 1; "..." 2 |
+  | Include external items | check box, indented | off | 2 |
+  | Include miscellaneous files | check box, indented | on | 2 |
+  | File types | box with a list | `!*\bin\*;!*\obj\*;!*\.*\*` | 2 |
+  | Append Results, with a list of the open result windows below it | check box | off | 2 |
+
+  Values seen may be the operator's own choices, so the defaults are inferred.
+- **FINDFILES-004** (stage 1) — **Buttons.** On the first page Find Previous, Find Next and Skip File, and below them
+  Find All, the default button; on the second page Find Next is the default button and Replace Next and Replace All
+  stand in the last row (observed). All are disabled while the search text is empty (observed).
+- **FINDFILES-005** (stage 1) — **Opening.** The search text is the selected text or the word at the caret, if there is
+  one, or else the last text, and it is selected, so that typing replaces it (inferred; observed: the last text,
+  selected). The focus is in the box (observed).
+- **FINDFILES-006** (stage 1) — **Enter** does what the default button does (inferred). **Esc** closes an open list
+  first and the window the next time (decision; in the product Esc with an open list closed the window, observed). Find
+  All closes the window too, unless it is docked (observed for the floating one).
+- **FINDFILES-007** (stage 1) — All choices and the earlier texts are kept for the next time, also over a restart
+  (ADR 0004; observed within a session).
+
+### What is searched
+
+- **FINDFILES-010** (stage 1) — **Look in** offers (observed):
+  - Entire solution: every file of every project and solution folder;
+  - Current project: the project of the active document;
+  - Current directory, with the path in parentheses: the active document's folder and those below it;
+  - All open documents;
+  - Current document.
+
+  With "..." the user chooses folders, also outside the solution; several are separated by ";" (public documentation).
+- **FINDFILES-011** (stage 1) — **Open documents are searched as they are in the editor**, with unsaved changes; others
+  as they are on disk (inferred).
+- **FINDFILES-012** (stage 1) — **Left out**: folders that are hidden or belong to the system (public documentation),
+  binary files (inferred), and what File types excludes.
+- **FINDFILES-013** (stage 2) — **File types** takes patterns such as `*.cs;*.razor`, separated by ";". A pattern with
+  "!" before it leaves files out, and one with a folder in it is compared with the whole path (observed for the form of
+  the default; public documentation). An empty box means all files.
+- **FINDFILES-014** (stage 2) — **Include external items** also searches files that C++ projects refer to
+  outside the project; it waits for C++ (public documentation). **Include miscellaneous files** also searches open
+  documents that belong to no project (public documentation).
+- **FINDFILES-015** (stage 1) — **Regular expressions** follow .NET's syntax, which the product documents. A multi-line
+  match counts at the line where it begins (inferred). An engine with a guaranteed run time may be used if it names what
+  it does not support (decision).
+- **FINDFILES-016** (stage 2) — While regular expressions are on, a button "(a)+" at the right of each box opens a list
+  of useful expressions, each with a short explanation in our own words; choosing one inserts it at the caret (observed
+  for the list; the inserting is inferred).
+- **FINDFILES-017** (stage 1) — **An expression that is not valid** gets the look of a wrong field, and a line under the
+  box says what is wrong; the buttons are disabled (decision; the product shows a message box after Find All, observed).
+
+### Searching
+
+- **FINDFILES-020** (stage 1) — **Find All** runs in the background. Results appear while it goes on, in the order of
+  the files (public documentation). Typing and all other windows stay usable (AGENTS.md rules 24 and 46).
+- **FINDFILES-021** (stage 1) — **Stop** is a red cross in the results window, enabled only during a search, with
+  Alt+F3, S (observed); Ctrl+Break does the same (public documentation). What was found so far stays, and the last line
+  says that the search was stopped (decision).
+- **FINDFILES-022** (stage 1) — A new search stops the one that writes into the same window (inferred).
+- **FINDFILES-023** (stage 1) — **Find Next and Find Previous** go to the next match in the files that are searched, one
+  at a time, opening them, with the match selected; Skip File goes to the first match in the next file (inferred). After
+  the last match the search begins again, and the status bar says so (inferred).
+
+### The results
+
+- **FINDFILES-030** (stage 1) — Results show in a tool window at the bottom titled `Find "text"`, or
+  `Replace "old" with "new"` (observed). The next search uses the same window unless its results are kept (observed).
+- **FINDFILES-031** (stage 1) — From top to bottom (observed): a toolbar; a line that repeats the search with its
+  options; the list; and a last line with the numbers, such as "Matching lines: 6  Matching files: 2  Files searched:
+  9", after a replacement also the number of replacements. A search without matches has an empty list and zeros there,
+  and no message (observed).
+- **FINDFILES-032** (stage 1, or the stage in the table) — **Toolbar** (observed, names are the tooltips). "|" marks a
+  separator after the row:
+
+  | Control | Icon | Shortcut | Stage |
+  |---|---|---|---|
+  | All Files ▾: All Files, Current Document, Changed Documents, Open Documents \| | none | | 2 |
+  | Copy \| | two pages | Ctrl+C | 1 |
+  | Previous match | list with an arrow to the left | Shift+F8 | 1 |
+  | Next match \| | list with an arrow to the right | F8 | 1 |
+  | Clear All Filters \| | a filter list | | 2 |
+  | Group by ▾: Path only, Path then File, No Grouping \| | none | | 2 |
+  | Stop | red cross | Alt+F3, S | 1 |
+  | Refresh | round arrow, blue | | 1 |
+  | Keep Results | padlock, with its name | | 2 |
+  | List View \| | list, with its name | | 2 |
+  | Modify Find | pencil, with its name | | 1 |
+
+  At the right end is a search box for the results, "Search Find Results" (observed), stage 2.
+- **FINDFILES-033** (stage 1) — **The list** has the columns Code, File, Line and Col (observed). By default it is
+  grouped by path and file: first the folder all matches share, then the folders below it, then the files, each in bold
+  with its number of matching lines (observed). A row shows the matching line without the spaces at its beginning; all
+  matches in it have a blue fill; Line and Col are those of the first one (observed). A line with two matches is one row
+  (observed).
+- **FINDFILES-034** (stage 1) — **Going to a match**: a click on a row, or moving the selection with the keyboard, shows
+  the file with the caret at the match and leaves the focus in the list; a double click or Enter also moves the focus
+  into the document (observed for the clicks). Files open in the preview tab (inferred).
+- **FINDFILES-035** (stage 1) — **F8 and Shift+F8** go to the next and previous row, wherever the focus is, and begin
+  again at the other end (observed for F8). They belong to the list that was used last: results, Error List or Output
+  (inferred).
+- **FINDFILES-036** (stage 2) — **List View** shows the same as plain text in the Output window's font, one line each,
+  as `C:\Projects\Shop\Cart.cs(16):public int Total()`; Group by is disabled then (observed).
+- **FINDFILES-037** (stage 2) — **Keep Results** makes the next search open a window of its own; up to five are kept
+  (public documentation). With **Append Results** the matches are added to the chosen window (observed for the control).
+- **FINDFILES-038** (stage 1) — **Refresh** runs the same search again; **Modify Find** opens the window with the
+  search's text and options (observed for the text).
+- **FINDFILES-039** (stage 1) — **After an edit** in an open document the rows of that document keep pointing at their
+  line (inferred). The list is not searched again by itself.
+- **FINDFILES-040** (stage 2) — **Context menu** of the list (observed): Show Columns ▸, Grouping ▸, Lock column widths;
+  Copy (Ctrl+C); Go To Previous Location (Shift+F8), Go To Next Location (F8). Ctrl+C copies the selected rows.
+
+### Replacing
+
+- **FINDFILES-050** (stage 3) — **Replace Next** replaces the selected match and goes to the next one (inferred).
+- **FINDFILES-051** (stage 3) — **Replace All** replaces all matches in all files that are searched (observed; without a
+  question before). While it runs the button reads "Stop Replace" (observed). Afterwards a message says how many were
+  replaced (observed); in Rustide it is the last line of the results and the status bar, not a dialog (decision).
+- **FINDFILES-052** (stage 3) — **Open documents** are changed in the editor and stay unsaved; **others** are changed on
+  disk (decision; the product saved the open one too, observed). Encoding and line ends of the files are kept.
+- **FINDFILES-053** (stage 3) — The whole replacement is one global action: Undo takes it back in all files
+  ([../shell/undo-redo.md](../shell/undo-redo.md), UNDOREDO-045 to UNDOREDO-057; observed: the Edit menu offers it). Its
+  description names both texts.
+- **FINDFILES-054** (stage 3) — The results list the replaced lines as they are now, with the new text marked
+  (observed).
+- **FINDFILES-055** (stage 3) — **Files that cannot be written** are left as they are and named in the results
+  (decision).
+- **FINDFILES-056** (stage 3) — With regular expressions `$1` and `${name}` in the new text stand for what the groups
+  matched (inferred). **Preserve case** gives the new text the capitals of the old one, as in `Total` and
+  `total` (inferred).
+
+### Settings and automation
+
+- **FINDFILES-060** (stage 2) — The settings of Environment > Find and Replace and "Use indexing with Find in Files" in
+  the options catalog are part of the work on the stage that can honor them (AGENTS.md rule 57).
+- **FINDFILES-061** (stage 1) — Every command works headless and through MCP (AGENTS.md rules 22, 61 and 62): find with
+  all options of FINDFILES-003, stop, refresh, go to a result, replace all, and replace one.
+- **FINDFILES-062** (stage 1) — **State**: the search with its options, whether it is still running, the numbers, and
+  the matches with path, line, column and text, as a long state
+  ([../shell/reading-long-state.md](../shell/reading-long-state.md)).
+- **FINDFILES-063** (stage 1) — **Permissions for agents**: finding is harmless, within the folders of AGENTS.md rule
+  63. Replacing in open documents is harmless, since Undo takes it back. Replacing in closed files overwrites them;
+  whether that needs a permission is open question 1, and until it is answered agents cannot do it.
+
+## Measurements
+
+Sizes are screen pixels at 100%, measured on captures.
+
+| Item | Value | How measured |
+|---|---|---|
+| Window | 538 × 569 px, 13 px margin at the left, 21 px at the right | capture |
+| Search box | 506 × 25 px; 474 px with the "(a)+" button | capture |
+| Check boxes | 15 px, 24 px from one to the next | capture |
+| Look in and File types | labels at the left margin, boxes 62 px further right | capture |
+| Buttons | 106 × 23 px, 8 px between them, rows 39 px apart | capture |
+| Results: rows | 19 px; group rows 20 px, 10 px further in for each level | row pitch |
+| Results: columns | File 150, Line 35, Col 35 px; Code takes the rest | capture |
+| Fill of a match in the list | #006CBE, text #FAFAFA | most common pixels |
+
+## Edge cases
+
+- **No solution open**: Entire solution and Current project are not offered; Current directory is the last folder used
+  (inferred).
+- **Thousands of matches**: all are listed; only the rows in view are drawn (AGENTS.md rule 46).
+- **Very long lines**: the row shows the part around the first match (decision).
+- **A file that changes or goes away during the search**: skipped, and counted as not searched (inferred).
+- **An empty new text** deletes the matches (inferred).
+
+## Out of scope
+
+- Finding in the current document with its small window (Ctrl+F, Ctrl+H): a spec of its own.
+- Finding classes, files and commands by name.
+- An index that makes searches faster, beyond what the targets of AGENTS.md rule 46 need.
+
+## Open questions
+
+1. For the operator: may an agent replace text in files that are not open without a permission, since Rustide can undo
+   it until it is closed, or does it need one, and which? Default: it cannot, until decided.
+2. What does the results window look like while a long search runs? Our sample was searched too quickly.
+3. What fills the search text when text is selected in the editor, or only the caret stands in a word?

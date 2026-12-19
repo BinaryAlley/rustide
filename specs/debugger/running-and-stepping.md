@@ -1,0 +1,244 @@
+# Running and stepping
+
+Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
+Observer: agent session, 2026-12-19, with a small console program of our own for .NET 8
+Sources: https://learn.microsoft.com/en-us/visualstudio/debugger/navigating-through-code-with-the-debugger (page dated
+2026-10-13: the stepping commands, running to a line, breaking into the program)
+
+## Summary
+
+The debugger starts the program, stops it where the user wants, and moves through it line by line. This spec covers
+starting, breaking, stepping and stopping, the marks in the editor, the Call Stack window, and what happens when the
+program throws an exception. Breakpoints are in [breakpoints.md](breakpoints.md), the values of variables in
+[variables.md](variables.md). What Start starts, and the toolbar at rest, is in
+[../build/start-toolbar.md](../build/start-toolbar.md).
+
+Requirements are marked **observed**, **public documentation**, **inferred** or **decision** (Rustide's own choice).
+
+## Stages
+
+The stages are shared by the three specs of this folder.
+
+| Stage | Name | What the user can do after it |
+|---|---|---|
+| 1 | The basics | start, stop at breakpoints, step, see the call stack, the local variables and unhandled exceptions |
+| 2 | More control | conditions and messages at breakpoints, watches, editing values, exception settings, running to a line |
+| 3 | Comfort | restart, attaching, threads, values in the editor, hot reload |
+
+## Words
+
+- **Running**: the program runs. **Paused**: it stands still, and its state can be looked at.
+- **Next statement**: the statement that runs next when the program goes on.
+- **Frame**: one call on the call stack. The **current frame** is the one whose variables are shown.
+
+## Requirements
+
+### States
+
+- **DEBUGRUN-001** (stage 1) — The session is stopped, running or paused, and every command below says in which of them
+  it is enabled. Commands that are not enabled are dimmed (observed).
+- **DEBUGRUN-002** (stage 1) — **Marks of a session** (observed while paused): the window title reads
+  "Shop (Debugging)"; the status bar has its own color (THEMEDARK-308); Start becomes Continue; the controls of
+  DEBUGRUN-010 come onto the toolbar. The title while the program runs is "Shop (Running)" (inferred).
+- **DEBUGRUN-003** (stage 1) — **Arrangement of the windows.** A session has an arrangement of tool windows of its own.
+  It comes when a session starts and goes when it ends, and what the user changes in it is kept for the next session
+  (observed: both arrangements; the keeping is inferred). Documents stay as they are (observed). By default the bottom
+  holds Autos, Locals and Watch 1, and Call Stack, Breakpoints, Exception Settings and Output (inferred: the observed
+  arrangement was the operator's).
+- **DEBUGRUN-004** (stage 1) — When the program pauses, Rustide comes to the front, if the option says so
+  (OPTDEBUG-001; observed as on).
+- **DEBUGRUN-005** (stage 1) — **A console program** runs in a console window of its own. After the session ends it
+  stays open until the user closes it, unless the option closes it (OPTDEBUG-001; observed with the option off).
+
+### Toolbar and menu
+
+- **DEBUGRUN-010** (stage 1, or as in the table) — **Toolbar during a session**, right of the start controls (observed):
+
+  | Control | Icon | Shortcut | Enabled | Stage |
+  |---|---|---|---|---|
+  | Break All | two upright bars | Ctrl+Alt+Break | running | 1 |
+  | Stop Debugging | red square | Shift+F5 | running, paused | 1 |
+  | Restart | round arrow, blue | Ctrl+Shift+F5 | running, paused | 3 |
+  | — | separator | | | |
+  | Show Next Statement | arrow to the right, white | Alt+Num * | paused | 1 |
+  | Step Into | blue arrow down to a dot | F11 | paused | 1 |
+  | Step Over | blue arrow over a dot | F10 | paused | 1 |
+  | Step Out | blue arrow up from a dot | Shift+F11 | paused | 1 |
+  | — | separator | | | |
+  | Show Threads in Source | two threads | | paused | 3 |
+
+- **DEBUGRUN-011** (stage 3) — **A second row** holds Process, Thread and Stack Frame, each a label and a list that
+  shows and changes the current one, and buttons that flag threads (observed). An entry reads "[16116] Shop.App.exe" or
+  "[32004] Main Thread" (observed).
+- **DEBUGRUN-012** (stage 1) — **The Continue button's list** has (observed): Continue; then the launch profiles,
+  dimmed; then the project's debug properties and Configure Startup Projects.... The configuration and platform boxes
+  are dimmed during a session (observed).
+- **DEBUGRUN-013** (stage 1, commands of later stages in the not-implemented red) — **The Debug menu** (observed). "—"
+  before a row marks a separator before it:
+
+  | Row | Shortcut | When |
+  |---|---|---|
+  | Windows ▸ (DEBUGRUN-014) | | |
+  | — Start Debugging; Continue during a session | F5 | |
+  | Start Without Debugging | Ctrl+F5 | not during a session |
+  | Break All | Ctrl+Alt+Break | during a session |
+  | Stop Debugging | Shift+F5 | during a session |
+  | Detach All | | during a session |
+  | Terminate All | | during a session |
+  | Restart | Ctrl+Shift+F5 | during a session |
+  | Apply Code Changes (the Hot Reload command) | Alt+F10 | |
+  | Performance Profiler... | Alt+F2 | |
+  | Relaunch Performance Profiler | Shift+Alt+F2 | |
+  | Attach to Process... | Ctrl+Alt+P | |
+  | Reattach to Process | Shift+Alt+P | not during a session |
+  | Debug Dump File | | |
+  | Other Debug Targets ▸ | | |
+  | — Step Into | F11 | |
+  | Step Over | F10 | |
+  | Step Out | Shift+F11 | during a session |
+  | — Quick Watch... (VARIABLES-040) | Ctrl+D, Q | during a session |
+  | — Toggle Breakpoint | F9 | |
+  | New Breakpoint ▸ | | |
+  | Delete All Breakpoints | Ctrl+Shift+F9 | dimmed without any |
+  | Disable All Breakpoints | | shown with any |
+  | — Clear All Data Tips, Export Data Tips..., Import Data Tips... | | |
+  | — Save Dump As... | | during a session |
+  | — Options... | | |
+  | the startup project's name and "Debug Properties" | | |
+
+- **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
+  Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
+  (Ctrl+D, S), Parallel Watch ▸; Watch ▸, Autos (Ctrl+D, A), Locals (Ctrl+D, L), Immediate (Ctrl+D, I); Call Stack
+  (Ctrl+D, C), Threads (Ctrl+D, T), Modules (Ctrl+D, M), Processes (Ctrl+D, P); Memory ▸, Disassembly (Ctrl+Alt+D),
+  Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision).
+
+### Starting and stopping
+
+- **DEBUGRUN-020** (stage 1) — **Start Debugging** builds what is out of date, as STARTBAR-020 says, and starts the
+  program under the debugger. If the build fails, the program is not started (inferred).
+- **DEBUGRUN-021** (stage 1) — **Step Into without a session** starts it and pauses at the program's first statement
+  (observed).
+- **DEBUGRUN-022** (stage 1) — **Stop Debugging** ends the program at once and without a question (observed). **Detach
+  All** lets it go on without the debugger (inferred), stage 3.
+- **DEBUGRUN-023** (stage 1) — **The program ends by itself**: the session ends, and the Output window says with which
+  exit code (inferred).
+- **DEBUGRUN-024** (stage 1) — **Break All** pauses the running program (public documentation); the next statement may
+  then be in code without a source, which a page in a tab says instead of showing source (inferred).
+- **DEBUGRUN-025** (stage 1) — **Output** has a source "Debug" that gets what the debugger reports: loaded modules,
+  ended threads, exceptions, messages of breakpoints (observed, except the messages). It is chosen when a session starts
+  (observed).
+- **DEBUGRUN-026** (stage 1) — **The debugger breaks down or does not answer**: the session ends, the user is told, and
+  the editor goes on working (decision).
+
+### Stepping
+
+- **DEBUGRUN-030** (stage 1) — **Step Into** goes to the next statement, into a called method if there is one, where it
+  stops at the opening brace (observed). **Step Over** runs the call and stops after it; **Step Out** runs on until
+  the method returns and stops in the caller, at the statement of the call (observed).
+- **DEBUGRUN-031** (stage 1) — Braces count as places to stop: the opening brace of a body and the closing brace of a
+  loop or a method (observed).
+- **DEBUGRUN-032** (stage 1) — **Only the user's own code**: steps do not stop in code without symbols, such as the
+  framework's (observed; the option "Enable My Code Only", OPTDEBUG-001, is on).
+- **DEBUGRUN-033** (stage 1) — A breakpoint that is reached during a step ends it there (inferred).
+- **DEBUGRUN-034** (stage 2) — **Run to Cursor** (Ctrl+F10) runs until the line of the caret (public documentation).
+  **Set Next Statement** moves the next statement without running what is between (inferred). Both are in the editor's
+  context menu.
+- **DEBUGRUN-035** (stage 1) — While the program is paused the user may edit. Whether the change reaches the running
+  program belongs to Hot Reload (STARTBAR-030). Marks move with the text (observed: a line inserted above the next
+  statement moved it and the breakpoint).
+
+### In the editor
+
+- **DEBUGRUN-040** (stage 1) — **The next statement** has a yellow fill behind exactly its text, with black text, and a
+  yellow arrow in the breakpoint margin, over the dot if there is a breakpoint (observed). The document comes to the
+  front, with the caret at the statement, and scrolls only if it is not in view (observed).
+- **DEBUGRUN-041** (stage 1) — **Another current frame**: its call has a gray-green fill and a bent green arrow in the
+  margin (observed); its document is shown as above. Calls of the other frames on the stack have a gray fill, without an
+  arrow (observed).
+- **DEBUGRUN-042** (stage 3) — **How long the last step took** stands after the next statement, small and gray, such as
+  "≤ 2ms elapsed" (observed; option of OPTDEBUG-001).
+- **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).
+
+### Call Stack
+
+- **DEBUGRUN-050** (stage 1) — **Call Stack** (Ctrl+D, C) lists the frames, the newest at the top, with the columns Name
+  and Language (observed). A name reads `Shop.App.dll!Shop.App.Cart.Total() Line 22`, with the types and names of
+  parameters (observed).
+- **DEBUGRUN-051** (stage 1) — **At the left of a row** (observed): a yellow arrow at the newest frame, a bent green
+  arrow at the current one if it is another, and a red dot where a breakpoint is at the call.
+- **DEBUGRUN-052** (stage 1) — **A double click** on a frame, or Enter, makes it the current one (observed for the
+  click): its source is shown, and Locals, Autos and Watch show its values (inferred).
+- **DEBUGRUN-053** (stage 1) — **Code without a source** is one gray row "[External Code]" (inferred); the button Show
+  External Code shows these frames (observed for the button).
+- **DEBUGRUN-054** (stage 3) — The toolbar also has a search box with "previous" and "next", and "View all Threads"
+  (observed).
+- **DEBUGRUN-055** (stage 1) — While the program runs the window is empty (inferred).
+
+### Exceptions
+
+- **DEBUGRUN-060** (stage 1) — **An unhandled exception** pauses the program at the statement that threw it (observed).
+  The next statement mark is there, followed by a round red mark with a white cross, and a small window points at it
+  with a tip (observed).
+- **DEBUGRUN-061** (stage 1) — **The exception window** holds (observed): the heading "Exception Unhandled", at the
+  right buttons to pin and close it; the type in bold with the message in quotation marks; and the links Show Call
+  Stack, View Details (VARIABLES-040 with `$exception`) and Copy Details. It can be made larger at its corner. Esc
+  closes it, and the red mark opens it again (inferred). A link to an assistant is left out (decision).
+- **DEBUGRUN-062** (stage 2) — **Exception Settings** in that window is a part that can be folded, closed at first
+  (observed): a check box to break whenever this type is thrown, with one per module to leave it out, and links to the
+  window of DEBUGRUN-064 and to the conditions.
+- **DEBUGRUN-063** (stage 1) — **Continue** after an unhandled exception ends the program (inferred). An exception that
+  the program handles does not pause it, unless the settings say so (inferred); it is reported in Output (observed for
+  an unhandled one).
+- **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Ctrl+Alt+E) is a tree "Break When Thrown" with a
+  column Conditions: groups of exceptions by platform, with check boxes of three states, and the types below them
+  (observed). Its toolbar has a filter, add, remove, edit the conditions, and put the defaults back, and a search box at
+  the right (observed). Rustide shows only the groups its debugger knows (decision).
+
+### Settings and automation
+
+- **DEBUGRUN-070** (stage 1) — The options of [../options/pages/debugging.md](../options/pages/debugging.md) that a
+  stage can honor are part of it (AGENTS.md rule 57).
+- **DEBUGRUN-071** (stage 1) — All commands work headless and through MCP (AGENTS.md rules 22, 61 and 62). An agent can
+  wait for the next pause or the end of the session, with a limit of time.
+- **DEBUGRUN-072** (stage 1) — **State**: stopped, running or paused with the reason (step, breakpoint, exception,
+  break); process, threads, frames with document, line and statement; the exception with type and message.
+- **DEBUGRUN-073** (stage 1) — **Permissions for agents**: starting, attaching, continuing, stepping and evaluating need
+  **Run Programs** (BUILDBASE-054). Reading the state needs none. Stopping a session the user started also needs Run
+  Programs (decision).
+- **DEBUGRUN-074** (stage 1) — The debugger is reached only as AGENTS.md rule 27 says. What it cannot do is shown as not
+  available, never as done (rule 30).
+
+## Measurements
+
+Sizes are screen pixels at 100%, measured on captures. Colors are in [../theme/dark.md](../theme/dark.md),
+THEMEDARK-308 to THEMEDARK-312.
+
+| Item | Value | How measured |
+|---|---|---|
+| Second toolbar row | 26 px tall; lists 200, 200 and 240 px wide | capture |
+| Arrow in the margin | 14 × 13 px, in the 16 px margin left of the line numbers | capture |
+| Fill of the next statement | the statement's text, 15 px tall | capture |
+| Elapsed time | 18 px after the statement, 12 px text | capture, approximate |
+| Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px | capture |
+| Rows of Call Stack | 17 px, separated by lines of 1 px | row pitch |
+
+## Edge cases
+
+- **The source changed after the build**: the product asks for the right file (OPTDEBUG-001). In stage 1 Rustide says
+  so and shows the file it has (decision).
+- **Closing Rustide or the solution during a session** asks whether to stop it (inferred).
+- **Building during a session** is not possible; the commands are dimmed (inferred).
+- **Several threads**: the frames shown are those of the thread that paused; changing it is stage 3.
+
+## Out of scope
+
+- Diagnostic tools, profiling, memory dumps, disassembly, registers and memory.
+- Debugging on another computer or in a container.
+- Parallel stacks and tasks.
+
+## Open questions
+
+1. How do title, status bar and toolbar look while the program runs and is not paused? The console window was in
+   front then, so it was not captured.
+2. What does the product show for a frame without a source?
+3. Is the exception window also shown for an exception the program handles later, and with which heading?
