@@ -73,6 +73,10 @@ The product's own labels for these kinds in its options were not recorded.
   after packages were restored (RESTORE-012), every open document gets its new colors by itself: those on screen at
   once, the others when they are shown. Until the new colors are there the old ones stay, so nothing flickers. Text,
   carets, selections, scroll position and the steps of Undo do not change. A completion list that is open stays.
+  A request that fails does not count as answered: the lines are asked for again, at the earliest one second later. After
+  three failures in a row they are asked for again only once the text, what the language host knows or the host itself has
+  changed, so that a host that always fails is not asked with every frame. A request that Rustide cancelled itself is no
+  failure and is asked again as soon as it is needed (decision, 2026-12-19).
 - **SYNTAX-084** — **What is on screen comes first** (decision, 2026-12-19). While a solution is being loaded for the
   language services, the projects of the open documents and what they need are loaded before all others, those of the
   documents on screen first. Their colors and completion come as soon as that is done, not only when the whole solution
