@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, iter, mem, sync::Arc};
 
-use crate::{OutputLimits, OutputMessage, output_block::OutputBlock};
+use crate::{OutputLimits, OutputLineKind, OutputMessage, output_block::OutputBlock};
 
 /// The lines of an output at one moment. They stay as they are while the output goes on.
 ///
@@ -17,6 +17,8 @@ pub struct OutputSnapshot {
     open: Arc<OutputBlock>,
     /// The number of the first line of `open`. Lines are numbered from 0 from the output's start, so none moves when older ones are removed.
     open_start: u64,
+    /// How often the output was emptied before these lines.
+    emptied_count: u64,
     /// How many lines were removed from the top.
     removed_line_count: u64,
     /// The bytes of text that are kept.
@@ -41,8 +43,12 @@ pub struct OutputLine<'snapshot> {
     pub text: &'snapshot str,
     /// The number of its project.
     pub project_number: Option<u32>,
+    /// What it is, if that is known from its data (OUTCOLOR-003).
+    pub kind: Option<OutputLineKind>,
     /// The message it belongs to.
     pub message: Option<&'snapshot OutputMessage>,
+    /// That message in one line and without its place, if its feature gave it that.
+    pub summary: Option<&'snapshot str>,
 }
 
 impl OutputSnapshot {
@@ -56,10 +62,29 @@ impl OutputSnapshot {
         self.removed_line_count
     }
 
+    /// Returns how often the output was emptied before these lines. Lines of snapshots with the same count belong together.
+    pub const fn emptied_count(&self) -> u64 {
+        self.emptied_count
+    }
+
+    /// Returns the number of the line at `index`. It stays the same while older lines are removed, until the output is emptied. The line that says how many are
+    /// missing has the number of the last one of them.
+    pub fn number_of(&self, index: usize) -> u64 {
+        self.removed_line_count.saturating_add(line_number(index)).saturating_sub(u64::from(self.notice.is_some()))
+    }
+
+    /// Returns the index of the line with the number `number`, or `None` when it was removed or is still to come.
+    pub fn index_of(&self, number: u64) -> Option<usize> {
+        let kept = number.checked_sub(self.removed_line_count).filter(|_| number < self.end())?;
+        usize::try_from(kept).ok()?.checked_add(usize::from(self.notice.is_some()))
+    }
+
     /// Returns the line at `index`, counted from 0 at the top, or `None` past the last one. When older lines are missing, the first line says how many.
     pub fn line(&self, index: usize) -> Option<OutputLine<'_>> {
         let index = match &self.notice {
-            Some(notice) if index == 0 => return Some(OutputLine { text: notice, project_number: None, message: None }),
+            Some(notice) if index == 0 => {
+                return Some(OutputLine { text: notice, project_number: None, kind: Some(OutputLineKind::Warning), message: None, summary: None });
+            }
             Some(_) => index.saturating_sub(1),
             None => index,
         };
@@ -71,6 +96,11 @@ impl OutputSnapshot {
             self.full.get(position).map(|full| (full.start, &full.block))?
         };
         block.line(usize::try_from(number.checked_sub(start)?).ok()?)
+    }
+
+    /// Returns the lines of the output once it is emptied: none.
+    pub(crate) fn emptied(&self) -> Self {
+        Self { emptied_count: self.emptied_count.saturating_add(1), ..Self::default() }
     }
 
     /// Adds the lines of `block`. It joins the last lines when there is room for it.

@@ -1,18 +1,25 @@
 //! The [`OutputService`] type.
 
-use std::{collections::BTreeMap, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, fmt, rc::Rc, time::Duration};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputSnapshot, OutputText};
+use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
+use rustide_text::LineEnding;
+use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputLineKind, OutputSnapshot, OutputText};
 use serde_json::{Value, json};
 
-use crate::{DocumentEdits, DocumentEditsEvent, StatePart, StateRegistry, drop_in_background, error_list_service::severity_name};
+use crate::{
+    DocumentEdits, DocumentEditsEvent, OutputPlace, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry, drop_in_background,
+    error_list_service::severity_name,
+};
 
 /// How long changes of an output are collected before the next time they are taken over: about a frame (OUTPUT-041).
 const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
 
 /// The most characters of a line that the state holds (OUTPUT-060).
 const MAXIMUM_LINE_LENGTH: usize = 10_000;
+
+/// The most bytes of selected text that are put together for the clipboard at once. More is put together in the background (AGENTS.md rule 24).
+const MAXIMUM_IMMEDIATE_COPY: usize = 1024 * 1024;
 
 /// The application's output service.
 struct MainOutput(Entity<OutputService>);
@@ -32,12 +39,32 @@ impl Global for MainOutput {}
 /// - Closing the solution empties every output and takes it off the list. The feature keeps its [`OutputText`] and can write again.
 ///
 /// The user interface thread does the same little work however much is written: at most once a frame it looks at how many lines there are.
-#[derive(Debug, Default)]
+///
+/// The service also knows how the user reads each output ([`OutputReading`]), so that the Output window shows the chosen one as it was left, and commands and
+/// agents work with it whether or not the window is open.
+#[derive(Default)]
 pub struct OutputService {
     /// The outputs, by name.
     outputs: BTreeMap<&'static str, RegisteredOutput>,
     /// The name of the chosen output.
     chosen: Option<&'static str>,
+    /// How much of an output fits in the window, once it was drawn.
+    viewport: OutputViewport,
+    /// What the window adds to the state `output.text`.
+    window_state: Option<StateReader>,
+}
+
+/// A message that names a place, found in the chosen output.
+#[derive(Debug)]
+pub(crate) struct PlacedMessage {
+    /// The place, as it is now.
+    pub(crate) place: FilePlace,
+    /// The message in one line and without its place, if its feature gave it that.
+    pub(crate) summary: Option<String>,
+    /// The index of its line in `snapshot`.
+    line: usize,
+    /// The text it was found in.
+    snapshot: OutputSnapshot,
 }
 
 /// A registered output.
@@ -49,6 +76,8 @@ struct RegisteredOutput {
     text: OutputText,
     /// Whether it was written to, or chosen by its feature, since the last solution was closed.
     is_listed: bool,
+    /// How the user reads it.
+    reading: OutputReading,
 }
 
 impl OutputService {
@@ -58,12 +87,59 @@ impl OutputService {
     ///
     /// Returns the name when an output with it is already registered.
     pub fn register(app: &mut App, name: &'static str) -> Result<OutputText, &'static str> {
-        Self::service(app).update(app, |this, context| this.add(name, context))
+        Self::global(app).update(app, |this, context| this.add(name, context))
     }
 
     /// Lists and chooses the output `name`, as a feature does when it starts work that writes there (BUILD-050). Returns whether there is such an output.
     pub fn choose(app: &mut App, name: &str) -> bool {
-        Self::service(app).update(app, |this, context| this.show(name, context))
+        Self::global(app).update(app, |this, context| this.show(name, context))
+    }
+
+    /// Returns the service of `app`, which has none until it is needed.
+    pub fn global(app: &mut App) -> Entity<Self> {
+        if let Some(main) = app.try_global::<MainOutput>() {
+            return main.0.clone();
+        }
+        let service = app.new(|_| Self::default());
+        app.set_global(MainOutput(service.clone()));
+        DocumentEdits::follow(app, Rc::new(|event, follower_app| Self::follow_edits(follower_app, event)));
+        service
+    }
+
+    /// Returns the names of the outputs to choose from, in alphabetical order.
+    pub fn listed_names(&self) -> Vec<&'static str> {
+        self.outputs.iter().filter(|(_, output)| output.is_listed).map(|(name, _)| *name).collect()
+    }
+
+    /// Returns the name of the chosen output.
+    pub const fn chosen_name(&self) -> Option<&'static str> {
+        self.chosen
+    }
+
+    /// Returns the lines of the chosen output, which are none without one, and how the user reads them.
+    pub fn chosen_text(&self) -> (OutputSnapshot, OutputReading) {
+        let chosen = self.chosen.and_then(|name| self.outputs.get(name));
+        let snapshot = chosen.map_or_else(OutputSnapshot::default, |output| output.text.snapshot());
+        let reading = chosen.map_or_else(OutputReading::default, |output| output.reading).caught_up(&snapshot, self.viewport);
+        (snapshot, reading)
+    }
+
+    /// Changes how the user reads the chosen output with `change`, which gets its lines. Nothing happens without one.
+    pub fn change_reading(&mut self, change: impl FnOnce(&mut OutputReading, &OutputSnapshot), context: &mut Context<'_, Self>) {
+        let (snapshot, mut reading) = self.chosen_text();
+        change(&mut reading, &snapshot);
+        self.keep_reading(reading, context);
+    }
+
+    /// Takes note that `viewport` is how much of an output fits in the window. The window tells it while it is drawn and goes by it at once, so nobody is
+    /// notified.
+    pub const fn set_viewport(&mut self, viewport: OutputViewport) {
+        self.viewport = viewport;
+    }
+
+    /// Adds the fields that `reader` returns, as an object, to the state `output.text`: what the Output window alone knows.
+    pub fn set_window_state(&mut self, reader: StateReader) {
+        self.window_state = Some(reader);
     }
 
     /// Empties every output and takes it off the list, as closing the solution does (OUTPUT-013).
@@ -85,7 +161,7 @@ impl OutputService {
     ///
     /// Returns why nothing happened: no output in the list has that name.
     pub(crate) fn select(app: &mut App, name: &str) -> Result<(), String> {
-        Self::service(app).update(app, |this, context| {
+        Self::global(app).update(app, |this, context| {
             if this.outputs.get(name).is_some_and(|output| output.is_listed) && this.show(name, context) {
                 return Ok(());
             }
@@ -93,13 +169,71 @@ impl OutputService {
         })
     }
 
-    /// Returns the place that the message in line `index` of the chosen output names, as it is now, or `None` when that line names none.
-    pub(crate) fn place_at(app: &App, index: usize) -> Option<FilePlace> {
+    /// Returns the index of the caret's line in the chosen output, or `None` when that has no lines.
+    pub(crate) fn caret_line(app: &App) -> Option<usize> {
+        let (snapshot, reading) = app.try_global::<MainOutput>()?.0.read(app).chosen_text();
+        (snapshot.line_count() > 0).then(|| reading.caret(&snapshot).line)
+    }
+
+    /// Returns the message in line `index` of the chosen output with the place it names, or `None` when that line names none.
+    pub(crate) fn placed_message(app: &App, index: usize) -> Option<PlacedMessage> {
         let service = app.try_global::<MainOutput>()?.0.read(app);
         let text = &service.outputs.get(service.chosen?)?.text;
-        let place = text.snapshot().line(index)?.message?.place.clone()?;
-        let position = text.current_position(&place);
-        Some(FilePlace { line: position.line, column: position.column, ..place })
+        let snapshot = text.snapshot();
+        let line = snapshot.line(index)?;
+        let (named, summary) = (line.message?.place.clone()?, line.summary.map(ToOwned::to_owned));
+        let position = text.current_position(&named);
+        Some(PlacedMessage { place: FilePlace { line: position.line, column: position.column, ..named }, summary, line: index, snapshot })
+    }
+
+    /// Returns whether the caret is on a line that names a place in a file.
+    pub(crate) fn is_caret_on_place(app: &App) -> bool {
+        Self::caret_line(app).is_some_and(|line| Self::placed_message(app, line).is_some())
+    }
+
+    /// Marks `message` of the chosen output as the one whose place was opened last (OUTPUT-053).
+    pub(crate) fn mark_opened(app: &mut App, message: &PlacedMessage) {
+        Self::global(app).update(app, |this, context| {
+            let (_, mut reading) = this.chosen_text();
+            reading.open_line(message.line, &message.snapshot);
+            this.keep_reading(reading, context);
+        });
+    }
+
+    /// Returns whether there is an output to choose.
+    pub(crate) fn has_outputs(app: &App) -> bool {
+        app.try_global::<MainOutput>().is_some_and(|main| main.0.read(app).outputs.values().any(|output| output.is_listed))
+    }
+
+    /// Returns whether text is selected in the chosen output.
+    pub(crate) fn has_selection(app: &App) -> bool {
+        app.try_global::<MainOutput>().is_some_and(|main| {
+            let (snapshot, reading) = main.0.read(app).chosen_text();
+            reading.selection(&snapshot).is_some()
+        })
+    }
+
+    /// Puts the selected text on the clipboard as it was written, without the terminal sequences it came with (OUTPUT-030). A very long one is there a moment
+    /// later.
+    pub(crate) fn copy(app: &mut App) -> Result<(), String> {
+        let (snapshot, reading) = Self::global(app).read(app).chosen_text();
+        let (start, end) = reading.selection(&snapshot).ok_or_else(|| "No text is selected in the output.".to_owned())?;
+        let mut size = 0_usize;
+        let is_short = (start.line..=end.line).filter_map(|index| snapshot.line(index)).all(|line| {
+            size = size.saturating_add(line.text.len()).saturating_add(1);
+            size <= MAXIMUM_IMMEDIATE_COPY
+        });
+        if is_short {
+            app.write_to_clipboard(ClipboardItem::new_string(text_between(&snapshot, start, end)));
+            return Ok(());
+        }
+        let copying = app.background_spawn(async move { text_between(&snapshot, start, end) });
+        app.spawn(async move |task_app| {
+            let text = copying.await;
+            task_app.update(|copied_app| copied_app.write_to_clipboard(ClipboardItem::new_string(text)));
+        })
+        .detach();
+        Ok(())
     }
 
     /// Registers the long state `output.text` (OUTPUT-060).
@@ -108,24 +242,21 @@ impl OutputService {
     ///
     /// Returns the identifier when the state is already registered.
     pub(crate) fn register_state(app: &mut App) -> Result<(), &'static str> {
-        let service = Self::service(app);
+        let service = Self::global(app);
         StateRegistry::register_long(
             app,
             "output.text",
-            "The text of the Output window: the names of the outputs that were written to, the one that is chosen, and its lines from firstLine on out of lineCount, each with its text, whether that was cut because it is very long, the number of its project, and for a message its severity and the place it names. When older lines were removed, removedLineCount says how many, and so does the first line.",
-            Rc::new(move |reader_app, part| service.read(reader_app).state(part)),
+            "The text of the Output window: the names of the outputs that were written to, the one that is chosen, and its lines from firstLine on out of lineCount, each with its text, whether that was cut because it is very long, the number of its project, its kind with where that comes from (data, or null when nothing is known and it counts as buildText), and for a message its severity and the place it names. When older lines were removed, removedLineCount says how many, and so does the first line. Then how the user reads it: isFollowing says whether new lines scroll into view, isWrapping whether long lines go on in the next row, firstVisibleLine which line is at the top, caret where the caret is, and openedLine which line's place was opened last. Lines and characters are counted from 0. While there is an Output window, toolbar and contextMenu list its controls.",
+            Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
 
-    /// Returns the service of `app`, which has none until it is needed.
-    fn service(app: &mut App) -> Entity<Self> {
-        if let Some(main) = app.try_global::<MainOutput>() {
-            return main.0.clone();
+    /// Keeps `reading` as how the user reads the chosen output.
+    fn keep_reading(&mut self, reading: OutputReading, context: &mut Context<'_, Self>) {
+        if let Some(output) = self.chosen.and_then(|name| self.outputs.get_mut(name)) {
+            output.reading = reading;
+            context.notify();
         }
-        let service = app.new(|_| Self::default());
-        app.set_global(MainOutput(service.clone()));
-        DocumentEdits::follow(app, Rc::new(|event, follower_app| Self::follow_edits(follower_app, event)));
-        service
     }
 
     /// Makes the places that messages name follow an edit of their document, or forget its edits when it was closed without saving.
@@ -160,7 +291,7 @@ impl OutputService {
                 task_context.background_executor().timer(TAKE_OVER_INTERVAL).await;
             }
         });
-        self.outputs.insert(name, RegisteredOutput { _following: following, text: text.clone(), is_listed: false });
+        self.outputs.insert(name, RegisteredOutput { _following: following, text: text.clone(), is_listed: false, reading: OutputReading::default() });
         Ok(text)
     }
 
@@ -187,20 +318,50 @@ impl OutputService {
     }
 
     /// Returns the outputs and the lines of `part` of the chosen one. The work for it depends on the number of those lines only (LONGSTATE-030).
-    fn state(&self, part: StatePart) -> Value {
-        let names: Vec<&str> = self.outputs.iter().filter(|(_, output)| output.is_listed).map(|(name, _)| *name).collect();
-        let chosen = self.chosen.and_then(|name| self.outputs.get(name));
-        let snapshot = chosen.map_or_else(OutputSnapshot::default, |output| output.text.snapshot());
+    fn state(&self, part: StatePart, app: &App) -> Value {
+        let (snapshot, reading) = self.chosen_text();
+        let caret = reading.caret(&snapshot);
+        let character = snapshot.line(caret.line).and_then(|line| line.text.get(..caret.offset)).map_or(0, |before| before.chars().count());
         let lines: Vec<Value> = (part.start()..snapshot.line_count()).take(part.count()).filter_map(|index| snapshot.line(index)).map(line_state).collect();
-        json!({
-            "outputs": names,
+        let mut state = json!({
+            "outputs": self.listed_names(),
             "selected": self.chosen,
             "lines": lines,
             "firstLine": part.start(),
             "lineCount": snapshot.line_count(),
             "removedLineCount": snapshot.removed_line_count(),
-        })
+            "isFollowing": reading.is_following(),
+            "isWrapping": false,
+            "firstVisibleLine": reading.scroll(&snapshot).line,
+            "caret": { "line": caret.line, "character": character },
+            "openedLine": reading.opened_line(&snapshot),
+        });
+        if let (Some(fields), Some(Value::Object(of_window))) = (state.as_object_mut(), self.window_state.as_ref().map(|reader| reader(app))) {
+            fields.extend(of_window);
+        }
+        state
     }
+}
+
+impl fmt::Debug for OutputService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("OutputService").field("outputs", &self.outputs).field("chosen", &self.chosen).finish_non_exhaustive()
+    }
+}
+
+/// Returns the text of `snapshot` from `start` to `end`, with the line breaks of the platform.
+fn text_between(snapshot: &OutputSnapshot, start: OutputPlace, end: OutputPlace) -> String {
+    let mut text = String::new();
+    for index in start.line..=end.line {
+        let line = snapshot.line(index).map_or("", |found| found.text);
+        let from = if index == start.line { start.offset } else { 0 };
+        let to = if index == end.line { end.offset } else { line.len() };
+        if index > start.line {
+            text.push_str(LineEnding::of_system().as_str());
+        }
+        text.push_str(line.get(from..to).unwrap_or_default());
+    }
+    text
 }
 
 /// Returns what automation shows of `line`.
@@ -219,6 +380,8 @@ fn line_state(line: OutputLine<'_>) -> Value {
         "text": cut.and_then(|end| line.text.get(..end)).unwrap_or(line.text),
         "isCut": cut.is_some(),
         "project": line.project_number,
+        "kind": line.kind.unwrap_or(OutputLineKind::BuildText).name(),
+        "kindSource": line.kind.map(|_| "data"),
         "message": message,
     })
 }

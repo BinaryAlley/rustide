@@ -278,4 +278,36 @@ pub struct ThemeColors {
     pub toolbar_box_hover_fill: ThemeColor,
     /// Its 1 px border (THEMEDARK-042).
     pub toolbar_box_border: ThemeColor,
+    /// The fill of the Output window's text area (THEMEDARK-210).
+    pub output_fill: ThemeColor,
+    /// Its text while lines are not colored by their kind (THEMEDARK-210).
+    pub output_text: ThemeColor,
+    /// The fill of the line whose place was opened last (THEMEDARK-212).
+    pub output_opened_line_fill: ThemeColor,
+    /// The 1 px border of that line (THEMEDARK-212).
+    pub output_opened_line_border: ThemeColor,
+    /// A line of the output that says what a build does (THEMEDARK-220).
+    pub output_build_message: ThemeColor,
+    /// A line that nothing gives another kind (THEMEDARK-220).
+    pub output_build_text: ThemeColor,
+    /// A line of an error (THEMEDARK-220).
+    pub output_error: ThemeColor,
+    /// A line of a warning (THEMEDARK-220).
+    pub output_warning: ThemeColor,
+    /// A line of a message (THEMEDARK-220).
+    pub output_information: ThemeColor,
+    /// A line of the kind Custom 1 (THEMEDARK-220).
+    pub output_first_custom: ThemeColor,
+    /// A line of the kind Custom 2 (THEMEDARK-220).
+    pub output_second_custom: ThemeColor,
+    /// A line of the kind Custom 3 (THEMEDARK-220).
+    pub output_third_custom: ThemeColor,
+    /// A line of the kind Custom 4 (THEMEDARK-220).
+    pub output_fourth_custom: ThemeColor,
+    /// A time stamp in the output (THEMEDARK-221).
+    pub output_time_stamp: ThemeColor,
+    /// The name of a file in find results (THEMEDARK-222).
+    pub find_result_file_name: ThemeColor,
+    /// The text that was found in find results (THEMEDARK-222).
+    pub find_result_found_text: ThemeColor,
 }

@@ -13,6 +13,7 @@ use rustide_editor_view::register_text_editor;
 use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::FindInFiles;
 use rustide_git::{GitService, GitServiceOptions};
+use rustide_output_window::OutputWindow;
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -67,6 +68,8 @@ impl Workbench {
         register_text_editor(app)?;
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
+        let output_window = OutputWindow::create(app)?;
+        OutputWindow::register_tool_window(&output_window, &docking, app)?;
         register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options))?;
         FindInFiles::create(&solution, &documents, app)?;
         let git = GitService::create(git_options, &solution, &documents, app)?;

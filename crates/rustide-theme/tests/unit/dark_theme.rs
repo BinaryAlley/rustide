@@ -510,3 +510,64 @@ fn dark_theme_when_called_should_give_the_parts_of_status_bar_items_their_colors
     assert_eq!(metrics.status_bar_triangle_gap, LogicalPixels::new(7.0));
     assert!(metrics.status_bar_warning_dot_size.get() * 2.0 <= metrics.icon_size.get(), "the dot leaves the glyph visible");
 }
+
+/// Returns how far `first` and `second` stand apart, from 1 to 21, with the formula for web pages (WCAG 2) that THEMEDARK-220 uses.
+fn contrast(first: ThemeColor, second: ThemeColor) -> f64 {
+    let luminance = |color: ThemeColor| -> f64 {
+        let [red, green, blue, _] = color.to_rgba().to_be_bytes().map(|channel| {
+            let share = f64::from(channel) / 255.0;
+            if share <= 0.040_45 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) }
+        });
+        0.2126_f64.mul_add(red, 0.7152_f64.mul_add(green, 0.0722 * blue))
+    };
+    let (first, second) = (luminance(first) + 0.05, luminance(second) + 0.05);
+    first.max(second) / first.min(second)
+}
+
+/// Covers OUTCOLOR-070, THEMEDARK-210, THEMEDARK-212 and THEMEDARK-220 to THEMEDARK-222.
+#[test]
+fn dark_theme_when_called_should_give_the_text_of_the_output_readable_colors() {
+    // Arrange
+    let texts: [(&str, ColorToken, ThemeColor); 13] = [
+        ("THEMEDARK-210 text", |colors| colors.output_text, ThemeColor::rgb(0xF1, 0xF1, 0xF1)),
+        ("THEMEDARK-220 Build Message", |colors| colors.output_build_message, ThemeColor::rgb(0x7E, 0xE0, 0x7E)),
+        ("THEMEDARK-220 Build Text", |colors| colors.output_build_text, ThemeColor::rgb(0x99, 0x99, 0x99)),
+        ("THEMEDARK-220 Error", |colors| colors.output_error, ThemeColor::rgb(0xF9, 0x73, 0x7B)),
+        ("THEMEDARK-220 Warning", |colors| colors.output_warning, ThemeColor::rgb(0xFF, 0xDE, 0x91)),
+        ("THEMEDARK-220 Information", |colors| colors.output_information, ThemeColor::rgb(0x51, 0xB4, 0xFF)),
+        ("THEMEDARK-220 Custom 1", |colors| colors.output_first_custom, ThemeColor::rgb(0xFF, 0x8C, 0x00)),
+        ("THEMEDARK-220 Custom 2", |colors| colors.output_second_custom, ThemeColor::rgb(0xE9, 0x96, 0x7A)),
+        ("THEMEDARK-220 Custom 3", |colors| colors.output_third_custom, ThemeColor::rgb(0xC7, 0x7D, 0xDB)),
+        ("THEMEDARK-220 Custom 4", |colors| colors.output_fourth_custom, ThemeColor::rgb(0xB5, 0x83, 0x5A)),
+        ("THEMEDARK-221 time stamp", |colors| colors.output_time_stamp, ThemeColor::rgb(0x64, 0x95, 0xED)),
+        ("THEMEDARK-222 file name of a find result", |colors| colors.find_result_file_name, ThemeColor::rgb(0x99, 0x99, 0x99)),
+        ("THEMEDARK-222 found text", |colors| colors.find_result_found_text, ThemeColor::rgb(0x7E, 0xE0, 0x7E)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let colors = &theme.colors;
+    assert_eq!(colors.output_fill, ThemeColor::rgb(0x25, 0x25, 0x26), "THEMEDARK-210");
+    assert_eq!(colors.output_opened_line_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-212");
+    assert_eq!(colors.output_opened_line_border, ThemeColor::rgb(0x70, 0x70, 0x70), "THEMEDARK-212");
+    for (case, token, expected) in texts {
+        let color = token(colors);
+        assert_eq!(color, expected, "case: {case}");
+        let actual = contrast(color, colors.output_fill);
+        assert!(actual >= 4.5, "case: {case}: the contrast to the text area is {actual:.2}");
+    }
+}
+
+/// Covers OUTPUT-002 and OUTPUT-004 for the sizes in the Output window.
+#[test]
+fn dark_theme_when_called_should_size_the_output_window_as_specified() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert_eq!(metrics.output_text_inset, LogicalPixels::new(13.0));
+    assert_eq!((metrics.output_source_box_width, metrics.output_source_box_minimum_width), (LogicalPixels::new(230.0), LogicalPixels::new(80.0)));
+}

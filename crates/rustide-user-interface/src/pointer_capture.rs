@@ -7,7 +7,7 @@ pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
 
 /// Returns an element that calls `on_move` each time the pointer moves and `on_up` when a mouse button is released,
 /// wherever the pointer is in the window. Drawn only while a drag is in progress.
-pub(crate) fn pointer_capture(
+pub fn pointer_capture(
     on_move: impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static,
     on_up: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {

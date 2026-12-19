@@ -6,7 +6,10 @@ use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 
 use crate::{
-    FilePlace, OutputEntry, OutputLimits, OutputSnapshot, SourcePosition, document_edit::DocumentEdit, edit_log::EditLog, output_block::OutputBlock,
+    FilePlace, OutputEntry, OutputLimits, OutputLineKind, OutputSnapshot, SourcePosition,
+    document_edit::DocumentEdit,
+    edit_log::EditLog,
+    output_block::{KnownOfLine, OutputBlock},
     output_snapshot::lines_of,
 };
 
@@ -60,28 +63,32 @@ impl OutputText {
         Self { shared: Arc::new(shared) }
     }
 
-    /// Adds `entries` at the end.
+    /// Adds `entries` at the end. The lines of a message have the kind of its severity, and others have none.
     pub fn append(&self, entries: impl IntoIterator<Item = OutputEntry>) {
-        let mut block = OutputBlock::default();
-        for OutputEntry { text, project_number, message } in entries {
-            let message = message.map(Arc::new);
-            for line in lines_of(&text) {
-                if !block.has_room_for(1, line.len(), self.shared.block_limits) {
-                    self.add(mem::take(&mut block));
-                }
-                block.add_line(line, project_number, message.clone());
-            }
-        }
-        if block.line_count() > 0 {
-            self.add(block);
-        }
+        self.append_lines(None, entries.into_iter().map(|entry| (entry, None)));
+    }
+
+    /// Adds `entries` at the end, all their lines with the kind `kind`, as a feature does that knows what it says (OUTCOLOR-004).
+    pub fn append_as(&self, kind: OutputLineKind, entries: impl IntoIterator<Item = OutputEntry>) {
+        self.append_lines(Some(kind), entries.into_iter().map(|entry| (entry, None)));
+    }
+
+    /// Adds `entries` at the end as [`Self::append`] does, each message with its summary if it has one: the message in one line and without its place, such as
+    /// "error CS0103: The name ...", which the status bar shows once the user has gone to that place (OUTPUT-050).
+    pub fn append_with_summaries(&self, entries: impl IntoIterator<Item = (OutputEntry, Option<String>)>) {
+        self.append_lines(None, entries);
     }
 
     /// Removes everything and returns what was there. When that may be much, drop it off the user interface thread.
     pub fn clear(&self) -> OutputSnapshot {
-        let cleared = mem::take(&mut *self.shared.content.lock());
+        let cleared = {
+            let mut content = self.shared.content.lock();
+            content.edits = EditLog::default();
+            let emptied = content.lines.emptied();
+            mem::replace(&mut content.lines, emptied)
+        };
         self.signal();
-        cleared.lines
+        cleared
     }
 
     /// Returns the lines as they are now.
@@ -109,6 +116,27 @@ impl OutputText {
     /// Returns where the code that a message named as `place` is after the edits made since (OUTPUT-052).
     pub fn current_position(&self, place: &FilePlace) -> SourcePosition {
         self.shared.content.lock().edits.map(&place.path, place.position(), 0)
+    }
+
+    /// Adds `entries` with their summaries at the end. Their lines have the kind `kind`, or without one that of the message they belong to.
+    fn append_lines(&self, kind: Option<OutputLineKind>, entries: impl IntoIterator<Item = (OutputEntry, Option<String>)>) {
+        let mut block = OutputBlock::default();
+        for (OutputEntry { text, project_number, message }, summary) in entries {
+            let known = KnownOfLine {
+                project_number,
+                kind: kind.or_else(|| message.as_ref().map(|reported| reported.severity.into())),
+                message: message.map(|reported| Arc::new((reported, summary))),
+            };
+            for line in lines_of(&text) {
+                if !block.has_room_for(1, line.len(), self.shared.block_limits) {
+                    self.add(mem::take(&mut block));
+                }
+                block.add_line(line, known.clone());
+            }
+        }
+        if block.line_count() > 0 {
+            self.add(block);
+        }
     }
 
     /// Adds the lines of `block`.

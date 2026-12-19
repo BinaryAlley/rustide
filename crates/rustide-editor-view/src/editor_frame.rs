@@ -2,7 +2,10 @@
 
 use std::{iter, ops::Range};
 
-use rustide_editor::{DisplayRow, EditorModel, Outlining, Selection, StructureKind, StructureRegion, VirtualSpace, visual_column};
+use rustide_editor::{
+    DisplayRow, EditorModel, Outlining, Selection, ShownCharacter, StructureKind, StructureRegion, VirtualSpace, next_column, shown_characters, text_columns,
+    visual_column,
+};
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
@@ -350,21 +353,6 @@ fn virtual_span(snapshot: &TextSnapshot, selection: Selection, space: VirtualSpa
     (end > start).then_some((start, end))
 }
 
-/// Returns the columns `text` spans, with tabs reaching the next tab stop.
-fn text_columns(text: &str, tab_size: usize) -> usize {
-    text.chars().fold(0, |column, character| next_column(column, character, tab_size))
-}
-
-/// Returns the column after `character` drawn at `column`.
-fn next_column(column: usize, character: char, tab_size: usize) -> usize {
-    if character == '\t' {
-        let size = tab_size.max(1);
-        column.saturating_add(size).saturating_sub(column % size)
-    } else {
-        column.saturating_add(1)
-    }
-}
-
 /// Which columns of a line a row shows.
 #[derive(Debug, Clone, Copy)]
 struct ShownColumns {
@@ -380,35 +368,20 @@ struct ShownColumns {
 /// replacement character, the column it starts at, and its runs classified by `spans`, the line's classified spans
 /// counted in bytes from the line's start.
 fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) -> (String, usize, Vec<ClassifiedRun>) {
-    let end = shown.first.saturating_add(shown.count);
     let mut visible = String::new();
     let mut runs: Vec<ClassifiedRun> = Vec::new();
     let mut remaining_spans = spans.iter().peekable();
     let mut start = None;
-    let mut column = 0_usize;
-    for (offset, character) in text.char_indices() {
-        if column >= end {
-            break;
+    for ShownCharacter { offset, column, glyph, count } in shown_characters(text, shown.first..shown.first.saturating_add(shown.count), shown.tab_size) {
+        start.get_or_insert(column);
+        visible.extend(iter::repeat_n(glyph, count));
+        while remaining_spans.next_if(|span| span.range.end.get() <= offset).is_some() {}
+        let classification = remaining_spans.peek().filter(|span| span.range.start.get() <= offset).map(|span| span.classification);
+        let length = glyph.len_utf8().saturating_mul(count);
+        match runs.last_mut() {
+            Some(run) if run.classification == classification => run.length = run.length.saturating_add(length),
+            Some(_) | None => runs.push(ClassifiedRun { length, classification }),
         }
-        let next = next_column(column, character, shown.tab_size);
-        if next > shown.first {
-            let shown_from = column.max(shown.first);
-            start.get_or_insert(shown_from);
-            let length_before = visible.len();
-            match character {
-                '\t' => visible.extend(iter::repeat_n(' ', next.saturating_sub(shown_from))),
-                character if character.is_control() => visible.push('\u{fffd}'),
-                character => visible.push(character),
-            }
-            while remaining_spans.next_if(|span| span.range.end.get() <= offset).is_some() {}
-            let classification = remaining_spans.peek().filter(|span| span.range.start.get() <= offset).map(|span| span.classification);
-            let length = visible.len().saturating_sub(length_before);
-            match runs.last_mut() {
-                Some(run) if run.classification == classification => run.length = run.length.saturating_add(length),
-                Some(_) | None => runs.push(ClassifiedRun { length, classification }),
-            }
-        }
-        column = next;
     }
     (visible, start.unwrap_or(shown.first), runs)
 }

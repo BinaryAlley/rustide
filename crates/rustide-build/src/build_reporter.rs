@@ -8,9 +8,9 @@ use rustide_host_protocol::{
     ProjectBuildOutcome, ProjectNumber,
 };
 use rustide_platform::plain_path_on_disk;
-use rustide_user_interface::ErrorListSource;
+use rustide_user_interface::{ErrorListSource, severity_name};
 use rustide_workspace::{
-    EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, OutputText, Severity, SourcePosition,
+    EarlierEntries, EntryPlace, EntryProject, ErrorListEntry, FilePlace, OutputEntry, OutputLineKind, OutputMessage, OutputText, Severity, SourcePosition,
 };
 
 use crate::{
@@ -69,7 +69,7 @@ impl BuildReporter {
     /// Reports that the build started.
     pub(crate) fn start(&self, record: &BuildRecord, started: &BuildStartedNotification) {
         if self.has_turn(record) && record.start(started) {
-            self.write(build_started(&project_name(&record.solution_path().to_string_lossy()), started), None, None);
+            self.write(build_started(&project_name(&record.solution_path().to_string_lossy()), started), None, OutputLineKind::BuildMessage);
         }
     }
 
@@ -77,7 +77,7 @@ impl BuildReporter {
     pub(crate) fn start_project(&mut self, record: &BuildRecord, project: &BuildProject) {
         if self.has_turn(record) && record.start_project(project) {
             self.note_project(project);
-            self.write(project_started(project), Some(project.number), None);
+            self.write(project_started(project), Some(project.number), OutputLineKind::BuildMessage);
         }
     }
 
@@ -88,7 +88,7 @@ impl BuildReporter {
         }
         self.note_project(&finished.project);
         if let Some(line) = project_finished(&finished.project, &finished.outcome) {
-            self.write(line, Some(finished.project.number), None);
+            self.write(line, Some(finished.project.number), OutputLineKind::BuildMessage);
         }
         if !matches!(finished.outcome, ProjectBuildOutcome::Skipped { .. }) {
             let earlier = if finished.is_compiled { EarlierEntries::Remove } else { EarlierEntries::KeepWarnings };
@@ -103,17 +103,17 @@ impl BuildReporter {
             return;
         }
         if batch.omitted_output_count > 0 {
-            self.write(lines_left_out(batch.omitted_output_count), None, None);
+            self.write(lines_left_out(batch.omitted_output_count), None, OutputLineKind::Warning);
         }
         record.count(batch.outputs.iter().filter_map(|output| output.diagnostic.as_ref()).map(|diagnostic| diagnostic.severity));
         let mut has_entries = false;
-        self.output.append(batch.outputs.into_iter().map(|BuildOutput { project_number, text, diagnostic }| {
-            let message = diagnostic.as_ref().map(output_message);
+        self.output.append_with_summaries(batch.outputs.into_iter().map(|BuildOutput { project_number, text, diagnostic }| {
+            let (message, summary) = diagnostic.as_ref().map(|reported| (output_message(reported), summary_of(reported))).unzip();
             if let Some(reported) = diagnostic {
                 has_entries = true;
                 self.entries.add(error_list_entry(reported, project_number.and_then(|number| self.projects.get(&number)).cloned()));
             }
-            OutputEntry { text, project_number: project_number.map(ProjectNumber::get), message }
+            (OutputEntry { text, project_number: project_number.map(ProjectNumber::get), message }, summary)
         }));
         if has_entries {
             self.publish_soon();
@@ -138,7 +138,7 @@ impl BuildReporter {
         }
         let ended = record.outcome(&actual_ending);
         if self.has_turn(record) {
-            self.write(build_ended(&ended), None, None);
+            self.write(build_ended(&ended), None, kind_of_end(ended.state));
             self.entries.finish_run();
             self.entries.publish();
         }
@@ -176,7 +176,8 @@ impl BuildReporter {
 
     /// Reports `text`, which Rustide says itself, as an error of the whole build.
     fn add_own_error(&self, text: &str) {
-        self.write(text.to_owned(), None, Some(OutputMessage { severity: Severity::Error, place: None }));
+        let message = Some(OutputMessage { severity: Severity::Error, place: None });
+        self.output.append([OutputEntry { text: text.to_owned(), project_number: None, message }]);
         self.entries.add(ErrorListEntry {
             severity: Severity::Error,
             code: None,
@@ -188,9 +189,9 @@ impl BuildReporter {
         });
     }
 
-    /// Writes `text`, which Rustide says itself, to the output.
-    fn write(&self, text: String, project_number: Option<ProjectNumber>, message: Option<OutputMessage>) {
-        self.output.append([OutputEntry { text, project_number: project_number.map(ProjectNumber::get), message }]);
+    /// Writes `text`, which Rustide says itself, to the output as lines of the kind `kind` (OUTCOLOR-003).
+    fn write(&self, text: String, project_number: Option<ProjectNumber>, kind: OutputLineKind) {
+        self.output.append_as(kind, [OutputEntry { text, project_number: project_number.map(ProjectNumber::get), message: None }]);
     }
 
     /// Tells that there are entries to publish.
@@ -205,6 +206,21 @@ fn output_message(diagnostic: &BuildDiagnostic) -> OutputMessage {
     let start = position(diagnostic.line, diagnostic.column);
     let place = file_of(diagnostic).zip(start).map(|(path, known)| FilePlace { path, line: known.line, column: known.column });
     OutputMessage { severity: severity(diagnostic.severity), place }
+}
+
+/// Returns what the status bar shows of `diagnostic`: the severity, the code if it has one, and what it says, but not where (OUTPUT-050).
+fn summary_of(diagnostic: &BuildDiagnostic) -> String {
+    let code = diagnostic.code.as_ref().map_or_default(|code| format!(" {code}"));
+    format!("{}{code}: {}", severity_name(severity(diagnostic.severity)), diagnostic.text)
+}
+
+/// Returns the kind of the last line of a build that ended in `state` (OUTCOLOR-003).
+const fn kind_of_end(state: BuildState) -> OutputLineKind {
+    match state {
+        BuildState::Failed | BuildState::NotStarted => OutputLineKind::Error,
+        BuildState::Cancelled => OutputLineKind::Warning,
+        BuildState::Running | BuildState::Cancelling | BuildState::Succeeded => OutputLineKind::BuildMessage,
+    }
 }
 
 /// Returns the entry of `diagnostic`, which belongs to `project`.

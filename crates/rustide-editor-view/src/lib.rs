@@ -6,7 +6,6 @@ mod completion_list_view;
 mod completion_popup;
 mod completion_settings;
 mod editor_commands;
-mod editor_font;
 mod editor_frame;
 mod editor_geometry;
 mod editor_input;

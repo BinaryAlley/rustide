@@ -133,7 +133,7 @@ fn choose_when_nothing_was_written_yet_should_list_and_show_the_output() {
     assert_eq!(shown(&shell), (json!(["Build", "Git"]), json!("Build"), json!(0)));
 }
 
-/// Covers OUTPUT-060 and LONGSTATE-020: a part of the lines, with what is known of each.
+/// Covers OUTPUT-060, OUTCOLOR-090 and LONGSTATE-020: a part of the lines, with what is known of each.
 #[test]
 fn output_text_when_read_in_parts_should_return_the_lines_asked_for() {
     // Arrange
@@ -154,8 +154,15 @@ fn output_text_when_read_in_parts_should_return_the_lines_asked_for() {
     // Assert
     let message = json!({ "severity": "error", "file": path.display().to_string(), "line": 3, "column": 23 });
     let expected = json!([
-        { "text": "2>broken", "isCut": false, "project": 2, "message": message },
-        { "text": "a warning", "isCut": false, "project": null, "message": { "severity": "warning", "file": null, "line": null, "column": null } },
+        { "text": "2>broken", "isCut": false, "project": 2, "message": message, "kind": "error", "kindSource": "data" },
+        {
+            "text": "a warning",
+            "isCut": false,
+            "project": null,
+            "message": { "severity": "warning", "file": null, "line": null, "column": null },
+            "kind": "warning",
+            "kindSource": "data",
+        },
     ]);
     assert_eq!(part["lines"], expected);
     assert_eq!((&part["firstLine"], &part["lineCount"], &part["removedLineCount"]), (&json!(1), &json!(5_003), &json!(0)));
@@ -270,4 +277,73 @@ fn go_to_message_when_the_file_is_gone_should_open_its_document() {
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(shell.tabs(), (vec![path.clone()], Some(path)));
+}
+
+/// Covers OUTPUT-060, OUTPUT-020 and OUTPUT-031 without the window: how the output is read, and the commands that work on it all the same.
+#[test]
+fn select_all_and_copy_when_there_is_no_window_should_work_on_the_chosen_output() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    output.append([plain("one"), plain("zwei ü")]);
+    shell.settle();
+    let nothing_selected = shell.run("output.copy", &[]);
+    let field = |name: &str| shell.state("output.text").get(name).cloned().unwrap_or_default();
+    let before = ["isFollowing", "isWrapping", "firstVisibleLine", "caret", "openedLine"].map(field);
+
+    // Act
+    let outcomes = (shell.run("output.select-all", &[]), shell.run("output.copy", &[]));
+
+    // Assert
+    assert!(matches!(nothing_selected, CommandOutcome::Failed { .. }), "{nothing_selected:?}");
+    assert_eq!(before, [json!(true), json!(false), json!(0), json!({ "line": 1, "character": 6 }), Value::Null]);
+    assert_eq!(outcomes, (CommandOutcome::Completed, CommandOutcome::Completed));
+    let copied = shell.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    assert_eq!(copied, format!("one{}zwei ü", if cfg!(windows) { "\r\n" } else { "\n" }));
+    assert_eq!((field("isFollowing"), field("caret")), (json!(false), json!({ "line": 1, "character": 6 })));
+}
+
+/// Covers OUTPUT-030 and AGENTS.md rule 24: a very long text is put together in the background, and all of it arrives.
+#[test]
+fn copy_when_the_selection_is_very_long_should_put_all_of_it_on_the_clipboard() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let output = register(&shell, "Build").expect("the name is new");
+    let line = "x".repeat(1_000);
+    output.append((0..3_000).map(|_| plain(&line)));
+    shell.settle();
+    shell.run("output.select-all", &[]);
+
+    // Act
+    let outcome = shell.run("output.copy", &[]);
+    shell.settle();
+
+    // Assert
+    let copied = shell.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    assert_eq!((outcome, copied.lines().count()), (CommandOutcome::Completed, 3_000));
+    assert!(copied.lines().all(|copied_line| copied_line == line), "a line is not as it was written");
+}
+
+/// Covers OUTPUT-050: the status bar shows the summary of the message in one line; without one it stays as it is.
+#[test]
+fn go_to_message_when_the_message_has_a_summary_should_show_it_in_the_status_bar() {
+    for (summary, expected) in [(Some("error CS0103: no\nsuch name"), "error CS0103: no such name"), (None, UNTOUCHED)] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a folder can be made");
+        let path = folder.path().join("Customer.txt");
+        fs::write(&path, "one\ntwo\n").expect("the file can be written");
+        let output = register(&shell, "Build").expect("the name is new");
+        output.append_with_summaries([(error("Customer.txt(2): broken", &path, 2, None), summary.map(str::to_owned))]);
+        shell.settle();
+        shell.set_status(UNTOUCHED);
+
+        // Act
+        let outcome = shell.run("output.go-to-message", &[]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "summary: {summary:?}");
+        assert_eq!(shell.status(), expected, "summary: {summary:?}");
+        assert_eq!(shell.state("output.text").get("openedLine"), Some(&json!(0)), "summary: {summary:?}");
+    }
 }

@@ -15,6 +15,7 @@ futures-channel.workspace = true
 gpui.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
+rustide-editor.workspace = true
 rustide-platform.workspace = true
 rustide-host-protocol.workspace = true
 rustide-text.workspace = true

@@ -198,6 +198,15 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Message**: a text in an output, or an entry of the Error List, that a tool reports with a **severity**: error,
   warning or message (`OutputMessage`, `Severity`). The third severity has the same name as the whole.
 - **Block**: some lines of an output that follow each other and are kept and removed together (`OutputBlock`).
+- **Line kind**: what a line of an output is, such as an error, a warning or a build message, which decides its color
+  (`OutputLineKind`). It comes from what wrote the line where that is known.
+- **Line number**: the number of a line among all lines written since the output was last emptied. It stays the same when
+  older lines are removed (`OutputSnapshot::number_of`, `index_of`).
+- **Summary**: what a message says without its place, such as "error CS0103: ...", for the status bar
+  (`OutputLine::summary`).
+- **Reading**: how the user reads one output: where it is scrolled to, the caret, the selection and the **opened line**,
+  whose place was opened last (`OutputReading`). It **follows** the output while new text scrolls into view by itself.
+- **Window state**: what the Output window adds to the state `output.text` because only it knows it, such as its toolbar.
 - **Entry**: an error, a warning or a message in the Error List (`ErrorListEntry`), with an id that no other entry ever
   gets (`ErrorListEntryId`).
 - **Source**: a feature that adds entries to the Error List under its own name (`ErrorListSource`). It replaces only its

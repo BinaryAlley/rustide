@@ -2,7 +2,7 @@
 
 use std::{ops::RangeInclusive, sync::Arc};
 
-use crate::{OutputLimits, OutputLine, OutputMessage};
+use crate::{OutputLimits, OutputLine, OutputLineKind, OutputMessage};
 
 /// The most lines of a block, unless the output keeps so few that blocks have to be smaller.
 const MAXIMUM_LINE_COUNT: usize = 512;
@@ -27,10 +27,19 @@ pub(crate) struct OutputBlock {
 struct StoredLine {
     /// Where its text ends in the text of the block. It starts where that of the line before ends.
     end: usize,
+    /// What is known of it.
+    known: KnownOfLine,
+}
+
+/// What is known of a line of an output besides its text.
+#[derive(Debug, Clone)]
+pub(crate) struct KnownOfLine {
     /// The number of its project, if it has one.
-    project_number: Option<u32>,
-    /// The message it belongs to, if any, shared by all lines of the message.
-    message: Option<Arc<OutputMessage>>,
+    pub(crate) project_number: Option<u32>,
+    /// What it is, if its data says so.
+    pub(crate) kind: Option<OutputLineKind>,
+    /// The message it belongs to, if any, with its summary if it has one, shared by all lines of the message.
+    pub(crate) message: Option<Arc<(OutputMessage, Option<String>)>>,
 }
 
 impl OutputBlock {
@@ -63,12 +72,15 @@ impl OutputBlock {
     pub(crate) fn line(&self, index: usize) -> Option<OutputLine<'_>> {
         let line = self.lines.get(index)?;
         let start = index.checked_sub(1).and_then(|before| self.lines.get(before)).map_or(0, |before| before.end);
-        Some(OutputLine { text: self.text.get(start..line.end)?, project_number: line.project_number, message: line.message.as_deref() })
+        let KnownOfLine { project_number, kind, message } = &line.known;
+        let (reported, summary) = message.as_deref().map(|(reported, summary)| (reported, summary.as_deref())).unzip();
+        Some(OutputLine { text: self.text.get(start..line.end)?, project_number: *project_number, kind: *kind, message: reported, summary: summary.flatten() })
     }
 
-    /// Adds the line `text` without the sequences in it that are meant for a terminal, after the number of its project when it has one (BUILD-046, OUTPUT-045).
-    pub(crate) fn add_line(&mut self, text: &str, project_number: Option<u32>, message: Option<Arc<OutputMessage>>) {
-        if let Some(number) = project_number {
+    /// Adds the line `text`, of which `known` is known, without the sequences in it that are meant for a terminal, after the number of its project when it has
+    /// one (BUILD-046, OUTPUT-045).
+    pub(crate) fn add_line(&mut self, text: &str, known: KnownOfLine) {
+        if let Some(number) = known.project_number {
             self.text.push_str(&number.to_string());
             self.text.push('>');
         }
@@ -81,7 +93,7 @@ impl OutputBlock {
             });
         }
         self.text.push_str(rest);
-        self.lines.push(StoredLine { end: self.text.len(), project_number, message });
+        self.lines.push(StoredLine { end: self.text.len(), known });
     }
 
     /// Adds the lines of `later`.

@@ -2,28 +2,10 @@
 
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
-/// What kind of character a character is, for moving and selecting by word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CharacterClass {
-    /// Letters, digits and underscores.
-    Word,
-    /// Spaces and tabs.
-    Space,
-    /// Line breaks.
-    LineBreak,
-    /// Everything else.
-    Punctuation,
-}
-
-/// Returns the class of `character`.
-fn class_of(character: char) -> CharacterClass {
-    match character {
-        '\n' | '\r' => CharacterClass::LineBreak,
-        character if character.is_whitespace() => CharacterClass::Space,
-        character if character.is_alphanumeric() || character == '_' => CharacterClass::Word,
-        _ => CharacterClass::Punctuation,
-    }
-}
+use crate::{
+    visual_columns::{offset_at_column, text_columns},
+    word_lengths::{CharacterClass, class_of, word_length_after, word_length_before, word_lengths_around},
+};
 
 /// Returns the offset one character before `offset`, treating a CRLF line break as one character.
 pub(crate) fn previous_boundary(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOffset {
@@ -52,17 +34,7 @@ pub(crate) fn word_right(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOff
     if class_of(first) == CharacterClass::LineBreak {
         return next_boundary(snapshot, offset);
     }
-    let mut position = offset.get();
-    let mut characters = snapshot.chars_after(offset).peekable();
-    if class_of(first) != CharacterClass::Space {
-        while let Some(character) = characters.next_if(|character| class_of(*character) == class_of(first)) {
-            position = position.saturating_add(character.len_utf8());
-        }
-    }
-    while let Some(character) = characters.next_if(|character| class_of(*character) == CharacterClass::Space) {
-        position = position.saturating_add(character.len_utf8());
-    }
-    ByteOffset::new(position)
+    ByteOffset::new(offset.get().saturating_add(word_length_after(snapshot.chars_after(offset))))
 }
 
 /// Returns the start of the word to the left of `offset`: back past spaces, then past the word or punctuation run. At
@@ -72,28 +44,13 @@ pub(crate) fn word_left(snapshot: &TextSnapshot, offset: ByteOffset) -> ByteOffs
     if class_of(first) == CharacterClass::LineBreak {
         return previous_boundary(snapshot, offset);
     }
-    let mut position = offset.get();
-    let mut characters = snapshot.chars_before(offset).peekable();
-    while let Some(character) = characters.next_if(|character| class_of(*character) == CharacterClass::Space) {
-        position = position.saturating_sub(character.len_utf8());
-    }
-    if let Some(run_class) = characters.peek().map(|character| class_of(*character)).filter(|class| *class != CharacterClass::LineBreak) {
-        while let Some(character) = characters.next_if(|character| class_of(*character) == run_class) {
-            position = position.saturating_sub(character.len_utf8());
-        }
-    }
-    ByteOffset::new(position)
+    ByteOffset::new(offset.get().saturating_sub(word_length_before(snapshot.chars_before(offset))))
 }
 
 /// Returns the run of word, punctuation or space characters around `offset` on its line, as double-clicking selects.
 pub(crate) fn word_around(snapshot: &TextSnapshot, offset: ByteOffset) -> (ByteOffset, ByteOffset) {
-    let after = snapshot.character_after(offset).filter(|character| class_of(*character) != CharacterClass::LineBreak);
-    let Some(class) = after.or_else(|| snapshot.character_before(offset)).map(class_of).filter(|class| *class != CharacterClass::LineBreak) else {
-        return (offset, offset);
-    };
-    let length_before: usize = snapshot.chars_before(offset).take_while(|character| class_of(*character) == class).map(char::len_utf8).sum();
-    let length_after: usize = snapshot.chars_after(offset).take_while(|character| class_of(*character) == class).map(char::len_utf8).sum();
-    (ByteOffset::new(offset.get().saturating_sub(length_before)), ByteOffset::new(offset.get().saturating_add(length_after)))
+    let (before, after) = word_lengths_around(snapshot.chars_before(offset), snapshot.chars_after(offset));
+    (ByteOffset::new(offset.get().saturating_sub(before)), ByteOffset::new(offset.get().saturating_add(after)))
 }
 
 /// Returns the first character on `line` that is not a space, or the line's end when it has none.
@@ -108,42 +65,14 @@ pub(crate) fn first_non_space(snapshot: &TextSnapshot, line: LineIndex) -> ByteO
 pub fn visual_column(snapshot: &TextSnapshot, offset: ByteOffset, tab_size: usize) -> usize {
     let line = snapshot.line_of(offset);
     let start = snapshot.line_start(line).unwrap_or_default();
-    snapshot.text_in(start..snapshot.floor_to_character(offset).max(start)).map_or(0, |before| columns_of(&before, tab_size))
+    snapshot.text_in(start..snapshot.floor_to_character(offset).max(start)).map_or(0, |before| text_columns(&before, tab_size))
 }
 
 /// Returns the offset on `line` closest to visual column `column`, not past the line's end.
 pub fn offset_at_visual_column(snapshot: &TextSnapshot, line: LineIndex, column: usize, tab_size: usize) -> ByteOffset {
     let start = snapshot.line_start(line).unwrap_or_default();
     let Some(text) = snapshot.line_text(line) else { return start };
-    let mut current = 0_usize;
-    let mut position = start.get();
-    for character in text.chars() {
-        let next = advance(current, character, tab_size);
-        if next > column {
-            if column.saturating_sub(current) > next.saturating_sub(column) {
-                position = position.saturating_add(character.len_utf8());
-            }
-            break;
-        }
-        current = next;
-        position = position.saturating_add(character.len_utf8());
-    }
-    ByteOffset::new(position)
-}
-
-/// Returns the visual columns `text` spans from a line's start.
-fn columns_of(text: &str, tab_size: usize) -> usize {
-    text.chars().fold(0, |column, character| advance(column, character, tab_size))
-}
-
-/// Returns the column after `character` drawn at `column`.
-fn advance(column: usize, character: char, tab_size: usize) -> usize {
-    if character == '\t' {
-        let size = tab_size.max(1);
-        column.saturating_add(size).saturating_sub(column % size)
-    } else {
-        column.saturating_add(1)
-    }
+    ByteOffset::new(start.get().saturating_add(offset_at_column(&text, column, tab_size)))
 }
 
 #[cfg(test)]

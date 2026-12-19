@@ -6,7 +6,7 @@ use gpui::{
 };
 use rustide_theme::Theme;
 
-use crate::{pointer_capture::pointer_capture, to_color};
+use crate::{ScrollThumb, pointer_capture, to_color};
 
 /// The width of the scroll bar's thumb.
 const THUMB_WIDTH: f32 = 9.0;
@@ -122,7 +122,6 @@ fn thumb_of(handle: &ScrollHandle) -> Option<(f32, f32)> {
     if maximum <= 0.0 || viewport <= 0.0 {
         return None;
     }
-    let length = (viewport * viewport / (viewport + maximum)).max(MINIMUM_THUMB).min(viewport);
-    let top = (-f32::from(handle.offset().y) / maximum).clamp(0.0, 1.0) * (viewport - length);
-    Some((top, length))
+    let thumb = ScrollThumb::new(-f32::from(handle.offset().y) / maximum, viewport / (viewport + maximum), viewport, MINIMUM_THUMB);
+    Some((thumb.start, thumb.length))
 }

@@ -333,4 +333,10 @@ pub struct ThemeMetrics {
     pub error_list_file_width: LogicalPixels,
     /// The Error List's column Line.
     pub error_list_line_width: LogicalPixels,
+    /// The space between the left side of the Output window's text area and the text (OUTPUT-004).
+    pub output_text_inset: LogicalPixels,
+    /// The box with the outputs in the Output window's toolbar (OUTPUT-002).
+    pub output_source_box_width: LogicalPixels,
+    /// The width down to which that box shrinks (OUTPUT-002).
+    pub output_source_box_minimum_width: LogicalPixels,
 }

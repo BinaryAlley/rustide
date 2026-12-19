@@ -160,6 +160,22 @@ const fn dark_colors() -> ThemeColors {
         toolbar_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-042
         toolbar_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-200
         toolbar_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),                  // THEMEDARK-042
+        output_fill: ThemeColor::rgb(0x25, 0x25, 0x26),                         // THEMEDARK-210
+        output_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                         // THEMEDARK-210
+        output_opened_line_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-212
+        output_opened_line_border: ThemeColor::rgb(0x70, 0x70, 0x70),           // THEMEDARK-212
+        output_build_message: ThemeColor::rgb(0x7E, 0xE0, 0x7E),                // THEMEDARK-220
+        output_build_text: ThemeColor::rgb(0x99, 0x99, 0x99),                   // THEMEDARK-220
+        output_error: ThemeColor::rgb(0xF9, 0x73, 0x7B),                        // THEMEDARK-220
+        output_warning: ThemeColor::rgb(0xFF, 0xDE, 0x91),                      // THEMEDARK-220
+        output_information: ThemeColor::rgb(0x51, 0xB4, 0xFF),                  // THEMEDARK-220
+        output_first_custom: ThemeColor::rgb(0xFF, 0x8C, 0x00),                 // THEMEDARK-220
+        output_second_custom: ThemeColor::rgb(0xE9, 0x96, 0x7A),                // THEMEDARK-220
+        output_third_custom: ThemeColor::rgb(0xC7, 0x7D, 0xDB),                 // THEMEDARK-220
+        output_fourth_custom: ThemeColor::rgb(0xB5, 0x83, 0x5A),                // THEMEDARK-220
+        output_time_stamp: ThemeColor::rgb(0x64, 0x95, 0xED),                   // THEMEDARK-221
+        find_result_file_name: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-222
+        find_result_found_text: ThemeColor::rgb(0x7E, 0xE0, 0x7E),              // THEMEDARK-222
     }
 }
 
@@ -330,6 +346,9 @@ const fn dark_metrics() -> ThemeMetrics {
         error_list_project_width: LogicalPixels::new(140.0),
         error_list_file_width: LogicalPixels::new(140.0),
         error_list_line_width: LogicalPixels::new(50.0),
+        output_text_inset: LogicalPixels::new(13.0),
+        output_source_box_width: LogicalPixels::new(230.0),
+        output_source_box_minimum_width: LogicalPixels::new(80.0),
     }
 }
 

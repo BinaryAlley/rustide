@@ -10,13 +10,12 @@ use gpui::{
 use rustide_commands::MenuItem;
 use rustide_editor::{DisplayRow, EditorModel, visual_column};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, icon, text_width, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, character_width, editor_font, icon, text_width, to_color, to_pixels};
 
 use crate::{
     EditorView,
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
-    editor_font::editor_font,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, to_count, to_float},
     editor_painter::{EditorPaint, paint_editor, text_area},
@@ -32,12 +31,9 @@ impl EditorView {
         let font = editor_font(&theme.fonts, window, context);
         let zoom = model.zoom();
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
-        let text_system = window.text_system();
-        let character_width = text_system
-            .advance(text_system.resolve_font(&font), font_size, 'm')
-            .map_or_else(|_| f32::from(font_size) * 0.6, |advance| f32::from(advance.width));
+        let cell_width = character_width(&font, font_size, window);
         let snapshot = model.snapshot();
-        let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, character_width, snapshot.line_count());
+        let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, cell_width, snapshot.line_count());
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let size_now = self
             .text_bounds

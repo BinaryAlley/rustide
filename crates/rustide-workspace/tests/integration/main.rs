@@ -5,6 +5,7 @@ mod fake_host_program;
 mod fake_solution_load;
 mod hostile_input;
 mod navigation_history;
+mod output_line_kinds;
 mod output_text;
 mod sample_solution_folder;
 mod settings_file;

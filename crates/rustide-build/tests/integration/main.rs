@@ -9,6 +9,7 @@ mod command_outcomes;
 mod exiting;
 mod hostile_input;
 mod maximum_parallel_projects;
+mod output_lines;
 mod real_host;
 mod stand_in_windows;
 mod status_bar;

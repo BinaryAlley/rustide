@@ -12,6 +12,7 @@ mod focus_after_closing;
 mod messages_and_entries;
 mod missing_files;
 mod one_document_for_a_file;
+mod output_window;
 mod undo_redo;
 mod visible_build;
 mod workbench;

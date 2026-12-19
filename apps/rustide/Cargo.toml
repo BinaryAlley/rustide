@@ -26,6 +26,7 @@ rustide-csharp.workspace = true
 rustide-editor-view.workspace = true
 rustide-error-list-window.workspace = true
 rustide-find-in-files.workspace = true
+rustide-output-window.workspace = true
 rustide-git.workspace = true
 rustide-platform.workspace = true
 rustide-solution-explorer.workspace = true

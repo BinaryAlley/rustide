@@ -4684,6 +4684,7 @@ dependencies = [
  "rustide-find-in-files",
  "rustide-git",
  "rustide-host-protocol",
+ "rustide-output-window",
  "rustide-platform",
  "rustide-solution-explorer",
  "rustide-testkit",
@@ -4907,6 +4908,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-output-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "proptest",
+ "rustide-commands",
+ "rustide-editor",
+ "rustide-editor-view",
+ "rustide-platform",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-platform"
 version = "0.0.0"
 dependencies = [
@@ -4992,6 +5011,7 @@ dependencies = [
  "gpui",
  "parking_lot",
  "rustide-commands",
+ "rustide-editor",
  "rustide-host-protocol",
  "rustide-platform",
  "rustide-text",

@@ -2,6 +2,8 @@
 
 use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::ThemeMetrics;
+use rustide_user_interface::ScrollThumb;
+pub(crate) use rustide_user_interface::{to_count, to_float};
 
 /// Where the editor draws its margins, rows and columns at a zoom, in pixels from the editor's top left corner. Every
 /// length but the scroll bar's scales with the zoom (EDITOR-043).
@@ -129,54 +131,30 @@ const MINIMUM_HORIZONTAL_THUMB: f32 = 8.0;
 /// `scroll_top` rows down showing `visible` of `rows` rows. The last row can scroll to the top (EDITOR-029), so the
 /// content is `rows + visible - 1` rows tall.
 pub(crate) fn vertical_thumb(scroll_top: f32, rows: usize, visible: usize, track: f32) -> (f32, f32) {
-    let track = track.max(0.0);
     let content = to_float(rows.saturating_add(visible).saturating_sub(1).max(1));
-    let height = (to_float(visible) / content * track).max(MINIMUM_THUMB).min(track);
-    let last = to_float(rows.saturating_sub(1));
-    let top = if last > 0.0 { (scroll_top / last).clamp(0.0, 1.0) * (track - height) } else { 0.0 };
-    (top, height)
+    let thumb = ScrollThumb::new(scroll_top / to_float(rows.saturating_sub(1).max(1)), to_float(visible) / content, track, MINIMUM_THUMB);
+    (thumb.start, thumb.length)
 }
 
 /// Returns the left edge and width of the horizontal scroll bar's thumb in a track `track` wide, for a view scrolled `scroll_left` columns right showing
 /// `visible` of `columns` columns. The thumb is never outside the track, however narrow that is, so in an editor without room for any it has no width.
 pub(crate) fn horizontal_thumb(scroll_left: f32, columns: f32, visible: f32, track: f32) -> (f32, f32) {
-    let track = track.max(0.0);
     let columns = columns.max(1.0);
-    let width = (visible / columns * track).max(MINIMUM_HORIZONTAL_THUMB).min(track);
-    let left = (scroll_left / columns * track).min(track - width).max(0.0);
-    (left, width)
+    let thumb = ScrollThumb::new(scroll_left / (columns - visible).max(1.0), visible / columns, track, MINIMUM_HORIZONTAL_THUMB);
+    (thumb.start, thumb.length)
 }
 
 /// Returns the top and height of the thumb in a track `track` tall beside a list whose first visible row is `first` and that shows `visible` of `rows` rows.
 /// The thumb is at least `minimum` tall, but never taller than the track or outside it.
 pub(crate) fn row_thumb(first: usize, rows: usize, visible: usize, track: f32, minimum: f32) -> (f32, f32) {
-    let track = track.max(0.0);
-    let height = (track * to_float(visible) / to_float(rows.max(1))).max(minimum).min(track);
-    let top = (track - height) * to_float(first) / to_float(rows.saturating_sub(visible).max(1));
-    (top.min(track - height).max(0.0), height)
+    let thumb = ScrollThumb::new(to_float(first) / to_float(rows.saturating_sub(visible).max(1)), to_float(visible) / to_float(rows.max(1)), track, minimum);
+    (thumb.start, thumb.length)
 }
 
 /// Returns the rows to scroll down so the thumb's top is at `thumb_top`, the inverse of [`vertical_thumb`].
 pub(crate) fn scroll_for_thumb(thumb_top: f32, rows: usize, visible: usize, track: f32) -> f32 {
-    let (_, height) = vertical_thumb(0.0, rows, visible, track);
-    let room = track - height;
-    if room <= 0.0 { 0.0 } else { (thumb_top / room).clamp(0.0, 1.0) * to_float(rows.saturating_sub(1)) }
-}
-
-/// Returns `value` as a count: negative and not-a-number values give 0, and values too large give the largest count.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "a float cast to an integer saturates, and negative and not-a-number values are handled before it"
-)]
-pub(crate) fn to_count(value: f32) -> usize {
-    if value.is_nan() || value <= 0.0 { 0 } else { value as usize }
-}
-
-/// Returns `count` as a float; counts of rows and columns stay far below where floats lose whole numbers.
-#[expect(clippy::cast_precision_loss, reason = "row and column counts stay far below 2^24, where floats stop being exact")]
-pub(crate) const fn to_float(count: usize) -> f32 {
-    count as f32
+    let (start, length) = vertical_thumb(0.0, rows, visible, track);
+    ScrollThumb { start, length }.position_at(thumb_top, track) * to_float(rows.saturating_sub(1))
 }
 
 #[cfg(test)]
