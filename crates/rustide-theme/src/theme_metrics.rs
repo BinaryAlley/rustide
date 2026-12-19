@@ -29,6 +29,18 @@ pub struct ThemeMetrics {
     pub status_bar_item_padding: LogicalPixels,
     /// The space between the icon and the text of a status bar item (GITBAR-002).
     pub status_bar_item_icon_gap: LogicalPixels,
+    /// The width of the triangle of a status bar item that opens something (GITBAR-002).
+    pub status_bar_triangle_width: LogicalPixels,
+    /// The height of that triangle (GITBAR-002).
+    pub status_bar_triangle_height: LogicalPixels,
+    /// The space before that triangle (GITBAR-002).
+    pub status_bar_triangle_gap: LogicalPixels,
+    /// The width of a progress bar in the status bar (BUILD-054).
+    pub status_bar_progress_width: LogicalPixels,
+    /// The height of a progress bar in the status bar (THEMEDARK-301).
+    pub status_bar_progress_height: LogicalPixels,
+    /// The diameter of the warning dot on the icon of a status bar item (THEMEDARK-301).
+    pub status_bar_warning_dot_size: LogicalPixels,
     /// A tool window's title bar, including the accent line.
     pub tool_window_title_height: LogicalPixels,
     /// The accent line at the top of the active tool window's title bar.

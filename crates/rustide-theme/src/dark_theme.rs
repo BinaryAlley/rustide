@@ -63,6 +63,10 @@ const fn dark_colors() -> ThemeColors {
         badge_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_fill: ThemeColor::rgb(0x42, 0x42, 0x42),
         status_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),
+        status_bar_item_hover_fill: ThemeColor::rgb(0x54, 0x54, 0x54), // THEMEDARK-301
+        status_bar_progress_filled: ThemeColor::rgb(0xFA, 0xFA, 0xFA), // THEMEDARK-219
+        status_bar_progress_rest: ThemeColor::rgb(0x5C, 0x5C, 0x5C),   // THEMEDARK-219
+        status_bar_warning_dot: ThemeColor::rgb(0xFF, 0xE3, 0x9E),     // THEMEDARK-247
         editor_surface: ThemeColor::rgb(0x1E, 0x1E, 0x1E),
         auto_hide_bar: ThemeColor::rgb(0x38, 0x38, 0x38),
         dock_target_fill: ThemeColor::rgb(0x20, 0x20, 0x20),
@@ -148,6 +152,12 @@ const fn dark_metrics() -> ThemeMetrics {
         status_bar_height: LogicalPixels::new(24.0),
         status_bar_item_padding: LogicalPixels::new(12.0),
         status_bar_item_icon_gap: LogicalPixels::new(8.0),
+        status_bar_triangle_width: LogicalPixels::new(8.0),
+        status_bar_triangle_height: LogicalPixels::new(4.0),
+        status_bar_triangle_gap: LogicalPixels::new(7.0),
+        status_bar_progress_width: LogicalPixels::new(100.0),
+        status_bar_progress_height: LogicalPixels::new(6.0),
+        status_bar_warning_dot_size: LogicalPixels::new(6.0),
         tool_window_title_height: LogicalPixels::new(18.0),
         accent_line_height: LogicalPixels::new(2.0),
         tool_window_toolbar_height: LogicalPixels::new(31.0),

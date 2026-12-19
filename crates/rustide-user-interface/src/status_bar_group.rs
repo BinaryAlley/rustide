@@ -3,10 +3,9 @@
 use std::{fmt, rc::Rc};
 
 use gpui::App;
-use serde_json::{Value, json};
 
 use crate::{
-    GroupPlace, RegistrationError, StatusBarItem, StatusMessage,
+    GroupPlace, RegistrationError, StatusBarItem,
     contributed_groups::{ContributedGroup, ContributedGroups},
 };
 
@@ -14,6 +13,20 @@ use crate::{
 pub type StatusBarItemsReader = Rc<dyn Fn(&App) -> Vec<StatusBarItem>>;
 
 /// Items that a feature adds to the status bar.
+///
+/// What a feature gives: an id, an end of the bar, a place among the groups there, and the function [`items`](Self::items), which says what to show right now.
+/// What an item can show and do is described at [`StatusBarItem`]. No feature needs to know which others show something.
+///
+/// What it gets in return:
+///
+/// - Its items are drawn in the order it returns them, with the spacing, the fill under the pointer, the tooltip and the marks of what is not implemented that
+///   all items share.
+/// - A click on an item runs the item's command and leaves the focus where the user works.
+/// - Agents read the items in the state `shell.status-bar`, tooltips included.
+///
+/// What it may rely on: where room is short, the message of the status bar gives way first, down to nothing. Then whole items are left out, whichever group
+/// they are of, the one with the lowest priority first ([`StatusBarItem::with_priority`]). They come back with the room, and the state marks them with
+/// `isLeftOut` until then. An item is never shown in part.
 #[derive(Clone)]
 pub struct StatusBarGroup {
     /// The group's identifier, unique among status bar groups, such as `git.branch`.
@@ -56,7 +69,7 @@ pub enum StatusBarSide {
 
 impl StatusBarSide {
     /// Returns how the state of the status bar names the side.
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Left => "left",
             Self::Right => "right",
@@ -73,17 +86,10 @@ pub fn register_status_bar_group(app: &mut App, group: StatusBarGroup) -> Result
     ContributedGroups::register(app, group)
 }
 
-/// Returns the items at `side` of the status bar as they are now, left to right.
-pub(crate) fn status_bar_items(app: &App, side: StatusBarSide) -> Vec<StatusBarItem> {
-    ContributedGroups::<StatusBarGroup>::all(app).iter().filter(|group| group.side == side).flat_map(|group| (group.items)(app)).collect()
-}
-
-/// Returns the status bar as state: its message, and, while there are any, the items that features added, left to right (NOTDONE-006).
-pub(crate) fn status_bar_state(app: &App) -> Value {
-    let items: Vec<Value> = [StatusBarSide::Left, StatusBarSide::Right]
-        .into_iter()
-        .flat_map(|side| status_bar_items(app, side).into_iter().map(move |item| item.state(side.as_str(), app)))
-        .collect();
-    let text = StatusMessage::text(app);
-    if items.is_empty() { json!({ "text": text.as_ref() }) } else { json!({ "text": text.as_ref(), "items": items }) }
+/// Returns the items of the status bar as they are now, left to right, each with the side it stands at.
+pub(crate) fn status_bar_items(app: &App) -> Vec<(StatusBarSide, StatusBarItem)> {
+    let groups = ContributedGroups::<StatusBarGroup>::all(app);
+    let at_side =
+        |side| groups.iter().filter(move |group| group.side == side).flat_map(move |group| (group.items)(app).into_iter().map(move |item| (side, item)));
+    at_side(StatusBarSide::Left).chain(at_side(StatusBarSide::Right)).collect()
 }

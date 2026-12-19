@@ -63,6 +63,7 @@ mod shell_states;
 mod solution_service;
 mod state_part;
 mod state_registry;
+mod status_bar;
 mod status_bar_group;
 mod status_bar_item;
 mod status_message;

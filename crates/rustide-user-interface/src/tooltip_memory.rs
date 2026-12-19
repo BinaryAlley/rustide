@@ -29,6 +29,12 @@ impl TooltipMemory {
 
     /// Returns a builder of the tooltip `text` below the control, for gpui's `tooltip` method, or `None` while the tooltip is kept away.
     pub fn tooltip(&self, text: impl Into<SharedString>) -> Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static> {
+        let text = text.into();
+        self.tooltip_from(move |_| text.clone())
+    }
+
+    /// Returns what [`tooltip`](Self::tooltip) does for the text that `text` returns when the tooltip shows.
+    pub(crate) fn tooltip_from(&self, text: impl Fn(&App) -> SharedString + 'static) -> Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static> {
         (!self.is_kept_away).then(|| TooltipView::builder_below(text, Rc::clone(&self.bounds)))
     }
 

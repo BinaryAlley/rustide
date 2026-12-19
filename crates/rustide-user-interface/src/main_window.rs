@@ -13,10 +13,10 @@ use rustide_theme::Theme;
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
     DockArea, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST,
-    NEW_PROJECT_LIST, NavigationService, REDO_LIST, RunCommandAction, SolutionService, StatusBarSide, StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection,
-    dot_grip, icon, menu_group::menus_with_groups, new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService,
-    shell_commands::EXIT, status_bar_group::status_bar_items, text_field_in_use::TextFieldInUse, to_color, tool_window_in_use::ToolWindowInUse,
-    toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup, undo_service::UndoService,
+    NEW_PROJECT_LIST, NavigationService, REDO_LIST, RunCommandAction, SolutionService, StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, dot_grip, icon,
+    menu_group::menus_with_groups, new_project_commands::NewProjectList, save_prompt_dialog::SavePromptDialog, save_service::SaveService, shell_commands::EXIT,
+    status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color, tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups,
+    toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup, undo_service::UndoService,
 };
 
 /// The window title when no solution is open.
@@ -331,6 +331,7 @@ impl Render for MainWindow {
         let theme = ActiveTheme::of(context);
         let colors = &theme.colors;
         let metrics = &theme.metrics;
+        let status_bar = render_status_bar(&theme, window, context);
         let toolbar_row = self.render_toolbar_row(&theme, context);
         div()
             .id("main-window")
@@ -349,29 +350,10 @@ impl Render for MainWindow {
             .child(toolbar_row)
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())
             .child(div().flex_1().min_h_0().child(self.dock_area.clone()))
-            .child(render_status_bar(&theme, context))
+            .child(status_bar)
             .children(self.history_list.popup())
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
     }
-}
-
-/// Returns the status bar: its message, which is cut off where there is no room for it, with the items that features added after it and at the right end
-/// (MAINWIN-033, MAINWIN-035).
-fn render_status_bar(theme: &Theme, app: &App) -> impl IntoElement {
-    let (colors, metrics) = (&theme.colors, &theme.metrics);
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .h(px(metrics.status_bar_height.get()))
-        .flex_none()
-        .pl(px(28.0))
-        .bg(to_color(colors.status_bar_fill))
-        .text_color(to_color(colors.status_bar_text))
-        .child(div().min_w_0().whitespace_nowrap().overflow_hidden().child(StatusMessage::text(app)))
-        .children(status_bar_items(app, StatusBarSide::Left))
-        .child(div().flex_1())
-        .children(status_bar_items(app, StatusBarSide::Right))
 }

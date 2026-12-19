@@ -1,18 +1,19 @@
 //! Integration tests for [`StatusBarGroup`]: the items features add to the status bar, read as automation does and drawn in a headless main window.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gpui::{App, AppContext as _, Modifiers, px};
+use gpui::{App, AppContext as _, Modifiers, Pixels, px};
 use rustide_commands::{Command, CommandError, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, GroupPlace, RegistrationError, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, register_status_bar_group,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     file_command_shell::{EXPLORER, FileCommandShell, UNTOUCHED},
     shell_outline::status_bar_outline,
+    status_bar_shell::StatusBarShell,
 };
 
 /// Returns a group of items that show `texts`.
@@ -233,4 +234,168 @@ fn render_when_an_entity_the_group_reads_changes_should_draw_the_item() {
     // Assert
     assert_eq!(before, None);
     assert!(window.debug_bounds("test.appears-status-bar-item").is_some());
+}
+
+/// The items of [`open_crowded_status_bar`], from left to right, each with its debug selector.
+const CROWD: [(&str, &str); 6] = [
+    ("test.busy", "test.busy-status-bar-item"),
+    ("test.outgoing", "test.outgoing-status-bar-item"),
+    ("test.changes", "test.changes-status-bar-item"),
+    ("test.branch", "test.branch-status-bar-item"),
+    ("test.repository", "test.repository-status-bar-item"),
+    ("test.agents", "test.agents-status-bar-item"),
+];
+
+/// The order in which the items of [`CROWD`] leave: the lower priority first, and of two with the same the one further left. `test.agents` always shows.
+const LEAVING_ORDER: [&str; 5] = ["test.outgoing", "test.busy", "test.changes", "test.repository", "test.branch"];
+
+/// Opens the main window with the items of [`CROWD`] in its status bar.
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up.
+fn open_crowded_status_bar() -> Result<StatusBarShell, String> {
+    let left = |_: &App| vec![StatusBarItem::new("busy").with_id("test.busy").with_priority(2)];
+    let right = |_: &App| {
+        let item = |text: &'static str, id| StatusBarItem::new(text).with_id(id).with_icon("collapse-all");
+        vec![
+            item("3 / 0", "test.outgoing").with_triangle().with_priority(1),
+            item("12", "test.changes").with_tooltip(|_| "12 changed files".into()).with_priority(2),
+            item("feature/cart-total", "test.branch").with_triangle().with_priority(4),
+            item("Shop", "test.repository").with_triangle().with_priority(3),
+            StatusBarItem::from_icon("gear").with_id("test.agents").with_warning_dot().always_shown(),
+        ]
+    };
+    StatusBarShell::new(left, right)
+}
+
+/// Returns the ids of the items of [`CROWD`] that are drawn, and of those that the state does not call left out, both from left to right.
+fn shown_in_window_and_state(status_bar: &mut StatusBarShell) -> [Vec<String>; 2] {
+    let drawn = CROWD.into_iter().filter(|(_, selector)| status_bar.window.debug_bounds(selector).is_some()).map(|(id, _)| id.to_owned()).collect();
+    let items = status_bar.state().get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+    let read = items.iter().filter(|item| item.get("isLeftOut") != Some(&json!(true))).filter_map(|item| item.get("id").and_then(Value::as_str));
+    [drawn, read.map(str::to_owned).collect()]
+}
+
+/// Covers MCPOPTIONS-016 and the edge case "A narrow window" of specs/git/status-bar.md: the message is cut off first, and then an item stays for as long as
+/// there is room for it and for those that stay longer.
+#[test]
+fn render_when_the_window_gets_narrower_should_leave_the_items_out_one_by_one_in_the_order_of_their_priorities() {
+    // Arrange
+    let mut status_bar = open_crowded_status_bar().expect("the shell can be set up");
+    let window_width = status_bar.bar().size.width;
+    let items = CROWD.map(|(id, selector)| (id, selector, status_bar.window.debug_bounds(selector).expect("every item has room at first")));
+    let message = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn");
+    let room_around = message.left() + (window_width - items[5].2.right());
+
+    for left_out in 0..=LEAVING_ORDER.len() {
+        let staying = |count: usize| items.into_iter().filter(move |(id, _, _)| !LEAVING_ORDER.iter().take(count).any(|leaving| leaving == id));
+        let ids = |count: usize| staying(count).map(|(id, _, _)| id.to_owned()).collect::<Vec<String>>();
+        let just_enough = room_around + staying(left_out).fold(px(0.0), |sum: Pixels, (_, _, item)| sum + item.size.width);
+
+        // Act
+        status_bar.resize(just_enough + px(1.0));
+
+        // Assert
+        let cut_message = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn");
+        assert_eq!(shown_in_window_and_state(&mut status_bar), [ids(left_out), ids(left_out)], "{left_out} left out");
+        assert!(cut_message.size.width < message.size.width, "{left_out} left out: the message gives way first: {cut_message:?}");
+        for (id, selector, at_first) in staying(left_out) {
+            let item = status_bar.window.debug_bounds(selector).expect("the item stays");
+            assert!(item.left() >= cut_message.right() && item.right() <= status_bar.bar().right(), "{left_out} left out: {id} is in the bar: {item:?}");
+            assert_eq!(item.size, at_first.size, "{left_out} left out: {id} is whole");
+        }
+        status_bar.resize(just_enough - px(1.0));
+        assert_eq!(shown_in_window_and_state(&mut status_bar), [ids(left_out + 1), ids(left_out + 1)], "{left_out} left out, and a pixel too few for the next");
+    }
+    status_bar.resize(window_width);
+    assert_eq!(shown_in_window_and_state(&mut status_bar)[0].len(), CROWD.len(), "they come back with the room");
+}
+
+/// What a person cannot see for lack of room an agent can still read whole, and the state says what is left out.
+#[test]
+fn render_when_texts_have_no_room_should_keep_them_whole_in_the_state() {
+    // Arrange
+    let mut status_bar = open_crowded_status_bar().expect("the shell can be set up");
+    let message = "Cart.cs could not be saved: the file is read-only";
+    status_bar.shell.set_status(message);
+    let agents = status_bar.window.debug_bounds("test.agents-status-bar-item").expect("the item is drawn");
+    let before = status_bar.state();
+
+    // Act
+    status_bar.resize(agents.size.width * 2.0);
+
+    // Assert
+    let state = status_bar.state();
+    let changes = json!({ "id": "test.changes", "side": "right", "text": "12", "tooltip": "12 changed files", "isLeftOut": true });
+    assert_eq!(state.get("text"), Some(&json!(message)));
+    assert_eq!(state.pointer("/items/2"), Some(&changes));
+    assert_eq!(state.pointer("/items/5"), before.pointer("/items/5"), "the item that always shows reads as before");
+    assert!(!before.to_string().contains("isLeftOut"), "nothing is left out while there is room: {before}");
+}
+
+/// Items without an id or a priority take part too: they leave from the left, and the state says which.
+#[test]
+fn render_when_items_have_no_priority_should_leave_them_out_from_the_left() {
+    // Arrange
+    let right = |_: &App| vec![StatusBarItem::new("first"), StatusBarItem::new("second"), StatusBarItem::new("third").with_id("test.third")];
+    let mut status_bar = StatusBarShell::new(|_| Vec::new(), right).expect("the shell can be set up");
+    let message_left = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn").left();
+    let third = status_bar.window.debug_bounds("test.third-status-bar-item").expect("the item is drawn").size.width;
+
+    // Act
+    status_bar.resize(message_left + third + px(1.0));
+
+    // Assert
+    let items = json!([
+        { "side": "right", "text": "first", "isLeftOut": true },
+        { "side": "right", "text": "second", "isLeftOut": true },
+        { "id": "test.third", "side": "right", "text": "third" },
+    ]);
+    assert_eq!(status_bar.state().get("items"), Some(&items));
+}
+
+/// Each drawing and each reading asks a group once, also when items are left out, and only a reading words the tooltips. While nothing is notified, nothing is
+/// drawn.
+#[test]
+fn render_when_the_status_bar_is_drawn_or_read_should_ask_each_group_once_and_never_while_nothing_happens() {
+    for is_narrow in [false, true] {
+        // Arrange
+        let (asked, worded) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (group_asked, group_worded) = (Rc::clone(&asked), Rc::clone(&worded));
+        let right = move |_: &App| {
+            group_asked.set(group_asked.get() + 1);
+            let item_worded = Rc::clone(&group_worded);
+            let tooltip = move |_: &App| {
+                item_worded.set(item_worded.get() + 1);
+                "a tooltip".into()
+            };
+            let branch = StatusBarItem::new("feature/cart-total").with_id("test.branch").with_tooltip(tooltip);
+            vec![branch, StatusBarItem::from_progress(3, 12), StatusBarItem::from_icon("gear").always_shown()]
+        };
+        let mut status_bar = StatusBarShell::new(|_| Vec::new(), right).expect("the shell can be set up");
+        if is_narrow {
+            status_bar.resize(px(100.0));
+        }
+        let is_branch_drawn = status_bar.window.debug_bounds("test.branch-status-bar-item").is_some();
+        let counts = || (asked.get(), worded.get());
+        let at_first = counts();
+
+        // Act
+        status_bar.window.executor().advance_clock(Duration::from_secs(60));
+        status_bar.window.run_until_parked();
+        let after_idling = counts();
+        status_bar.window.update(|window, _| window.refresh());
+        status_bar.window.run_until_parked();
+        let after_drawing = counts();
+        status_bar.state();
+        status_bar.window.run_until_parked();
+
+        // Assert
+        let (first_asked, first_worded) = at_first;
+        assert_eq!(is_branch_drawn, !is_narrow, "narrow: {is_narrow}");
+        assert_eq!(after_idling, at_first, "narrow: {is_narrow}: nothing is drawn while nothing happens");
+        assert_eq!(after_drawing, (first_asked + 1, first_worded), "narrow: {is_narrow}: one drawing");
+        assert_eq!(counts(), (first_asked + 2, first_worded + 1), "narrow: {is_narrow}: and one reading");
+    }
 }

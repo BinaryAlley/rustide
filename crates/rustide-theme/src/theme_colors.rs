@@ -81,6 +81,14 @@ pub struct ThemeColors {
     pub status_bar_fill: ThemeColor,
     /// The status bar's text.
     pub status_bar_text: ThemeColor,
+    /// The fill of a status bar item under the pointer (THEMEDARK-301).
+    pub status_bar_item_hover_fill: ThemeColor,
+    /// The completed part of a progress bar in the status bar (THEMEDARK-219).
+    pub status_bar_progress_filled: ThemeColor,
+    /// The rest of a progress bar in the status bar (THEMEDARK-219).
+    pub status_bar_progress_rest: ThemeColor,
+    /// The warning dot on the icon of a status bar item (THEMEDARK-247).
+    pub status_bar_warning_dot: ThemeColor,
     /// The surface of the document area when it shows a document.
     pub editor_surface: ThemeColor,
     /// The bar of an auto-hidden tool window tab.

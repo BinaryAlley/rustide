@@ -443,3 +443,23 @@ fn dark_theme_when_called_should_space_status_bar_items_as_measured() {
     let gap_between_items = 2.0 * metrics.status_bar_item_padding.get();
     assert!((24.0..=30.0).contains(&gap_between_items), "GITBAR-002: the gap between two items: {gap_between_items}");
 }
+
+/// Covers BUILD-054, GITBAR-002, GITBAR-007, THEMEDARK-219 and THEMEDARK-247 for the parts of a status bar item.
+#[test]
+fn dark_theme_when_called_should_give_the_parts_of_status_bar_items_their_colors_and_sizes() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    assert_eq!(colors.status_bar_progress_filled, ThemeColor::rgb(0xFA, 0xFA, 0xFA));
+    assert_eq!(colors.status_bar_progress_rest, ThemeColor::rgb(0x5C, 0x5C, 0x5C));
+    assert_eq!(colors.status_bar_warning_dot, ThemeColor::rgb(0xFF, 0xE3, 0x9E));
+    assert!(colors.status_bar_item_hover_fill.brightness() > colors.status_bar_fill.brightness(), "lighter than the bar");
+    assert!(colors.status_bar_item_hover_fill.brightness() < colors.status_bar_text.brightness(), "the text stays readable on it");
+    assert_eq!(metrics.status_bar_progress_width, LogicalPixels::new(100.0));
+    assert!(metrics.status_bar_progress_height.get() < metrics.status_bar_height.get());
+    assert_eq!((metrics.status_bar_triangle_width, metrics.status_bar_triangle_height), (LogicalPixels::new(8.0), LogicalPixels::new(4.0)));
+    assert_eq!(metrics.status_bar_triangle_gap, LogicalPixels::new(7.0));
+    assert!(metrics.status_bar_warning_dot_size.get() * 2.0 <= metrics.icon_size.get(), "the dot leaves the glyph visible");
+}

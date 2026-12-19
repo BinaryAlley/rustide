@@ -9,7 +9,7 @@ use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, ErrorListService, OutputService, SolutionService, StateRegistry, menu_group::menus_with_groups, status_bar_group::status_bar_state,
+    CommandDispatcher, ErrorListService, OutputService, SolutionService, StateRegistry, menu_group::menus_with_groups, status_bar::status_bar_state,
     toolbar_group::toolbar_with_groups, toolbar_state,
 };
 
@@ -22,7 +22,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.status-bar",
-        "The text of the status bar at the bottom of the main window, and, while there are any, its items from left to right: the side each stands at, its text and, when a click on it runs a command, that command and whether it is implemented and enabled.",
+        "The text of the status bar at the bottom of the main window, with the command that a click on it runs when it has one, and, while there are any, its items from left to right. Each has the side it stands at and what it shows of this: its id, its text, its tooltip, its progress as how many of a total are completed, and a warning dot on its icon; when a click on it runs a command, also that command and whether it is implemented and enabled. An item that the window is too narrow for is marked as left out.",
         Rc::new(status_bar_state),
     )?;
     StateRegistry::register(
