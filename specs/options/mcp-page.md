@@ -128,11 +128,13 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Discard Unsaved Work | "throw away work you have not saved or committed" |
   | Delete Files | "delete and replace files and projects" |
   | Rename and Move Files | "rename and move files and projects" |
+  | Change Closed Files | "replace text in many files that are not open" |
   | Commit | "make, change and remove commits in your name" |
   | Push | "send your work to a server, where others see it, and delete what is there" |
   | Open Solutions | "open and close solutions, which can run programs on this computer" |
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |
   | Exit Rustide | "close Rustide while you are working" |
+  | Read the Clipboard | "read what you copied, also in other programs, such as a password" |
   | Below the list | "Nothing is switched on until you choose OK in the Options window." |
   | Buttons | "Enable All" and "Cancel" |
 
