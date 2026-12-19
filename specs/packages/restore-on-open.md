@@ -60,10 +60,14 @@ both of 2026-12-19.
 
 ### Settings
 
-- **RESTORE-030** — `packages.download-missing` ("Allow NuGet to download missing packages"), on by default as captured.
-  Off, nothing is restored by itself, neither here nor before a build, and the command is disabled. If packages are
-  missing then, the status bar says once "Packages are missing, and restoring them is switched off in Tools > Options."
-  (decision; AGENTS.md rule 57).
+- **RESTORE-030** — `packages.download-missing` ("Allow NuGet to download missing packages"), on by default as captured
+  (OPTNUGET-001). Off, nothing is restored, neither by itself nor before a build, and the command is disabled. If
+  packages are missing then, the status bar says once "Packages are missing, and restoring them is switched off in
+  Tools > Options." (decision; AGENTS.md rule 57).
+- **RESTORE-031** — `packages.restore-before-build` ("Automatically check for missing packages during build in Rustide"),
+  on by default as captured. Off, a build does not restore (BUILD-023), but opening a solution still does. It is
+  disabled while the one above is off (decision).
+- **RESTORE-032** — Both decide about downloads, so only the user changes them (OPTIONS-081).
 
 ### Automation
 
