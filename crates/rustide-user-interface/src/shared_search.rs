@@ -1,7 +1,7 @@
 //! The [`SharedSearch`] type, and the settings that keep it (FINDFILES-007, QUICKFIND-005).
 
 use gpui::App;
-use rustide_commands::CommandArguments;
+use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
 use rustide_text_search::{SearchOption, TextQuery};
 
 use crate::{EarlierTexts, Setting, SettingsRegistry};
@@ -36,6 +36,34 @@ const USE_REGULAR_EXPRESSIONS: Setting<bool> = Setting {
 pub struct SharedSearch;
 
 impl SharedSearch {
+    /// What every command that searches takes: the text and the options, in the order of [`SearchOption::ALL`]. [`Self::query_with`] reads them.
+    pub const PARAMETERS: [CommandParameter; 4] = [
+        CommandParameter {
+            name: "text",
+            description: "The text to search for; when left out, the one that was searched for last, or that of the open box of Quick Find for its commands.",
+            kind: ParameterKind::Text,
+            is_required: false,
+        },
+        CommandParameter {
+            name: SearchOption::MatchCase.name(),
+            description: "Whether capitals and small letters differ: true or false; as the user chose last when left out.",
+            kind: ParameterKind::Text,
+            is_required: false,
+        },
+        CommandParameter {
+            name: SearchOption::MatchWholeWord.name(),
+            description: "Whether only whole words match: true or false; as the user chose last when left out.",
+            kind: ParameterKind::Text,
+            is_required: false,
+        },
+        CommandParameter {
+            name: SearchOption::UseRegularExpressions.name(),
+            description: "Whether the text is a regular expression: true or false; as the user chose last when left out.",
+            kind: ParameterKind::Text,
+            is_required: false,
+        },
+    ];
+
     /// Registers the settings that keep it, unless another feature did so before.
     ///
     /// # Errors

@@ -12,6 +12,7 @@ mod find_box;
 mod finding;
 mod hostile_input;
 mod keys;
+mod list_keys;
 mod lists;
 mod marks;
 mod opening;

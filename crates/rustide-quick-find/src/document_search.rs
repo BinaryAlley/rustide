@@ -126,6 +126,11 @@ impl DocumentSearch {
         self.open.as_ref().map(|open| &open.query)
     }
 
+    /// Returns what the state calls the open list of the box, or `None` when none is open.
+    pub(crate) fn open_list_name(&self, app: &App) -> Option<&'static str> {
+        self.open.as_ref()?.view.read(app).open_list_name()
+    }
+
     /// Returns how the last step went, or `None` when there was none.
     pub(crate) const fn last_step(&self) -> Option<&LastStep> {
         self.last_step.as_ref()

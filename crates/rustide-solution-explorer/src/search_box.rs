@@ -196,7 +196,7 @@ impl SolutionExplorer {
     fn render_option(&self, index: usize, command: CommandId, selector: &'static str, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let theme = ActiveTheme::of(context);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let is_highlighted = self.search.highlighted_option == Some(index);
+        let is_highlighted = self.search.highlighted_option.row() == Some(index);
         let label_color = if CommandDispatcher::is_implemented(context, command) { colors.search_option_text } else { colors.not_implemented_text };
         let box_size = (metrics.check_box_width, metrics.check_box_height);
         div()
@@ -222,22 +222,10 @@ impl SolutionExplorer {
 
     /// Highlights the option at `index` of the list (SESEARCH-014).
     fn highlight_option(&mut self, index: usize, context: &mut Context<'_, Self>) {
-        if self.search.highlighted_option != Some(index) {
-            self.search.highlighted_option = Some(index);
+        if self.search.highlighted_option.row() != Some(index) {
+            self.search.highlighted_option.point_to(index, true);
             context.notify();
         }
-    }
-
-    /// Moves the highlight of the option list down when `is_down`, or up otherwise, as far as its ends (SESEARCH-015).
-    fn move_option_highlight(&mut self, is_down: bool, context: &mut Context<'_, Self>) {
-        let last = SEARCH_OPTION_COMMANDS.len().saturating_sub(1);
-        let index = match (self.search.highlighted_option, is_down) {
-            (None, true) => 0,
-            (None, false) => last,
-            (Some(index), true) => index.saturating_add(1).min(last),
-            (Some(index), false) => index.saturating_sub(1),
-        };
-        self.highlight_option(index, context);
     }
 
     /// Focuses the text field after a press anywhere in the box but in the text field, which takes the focus itself.
@@ -258,12 +246,15 @@ impl SolutionExplorer {
         if modifiers.modified() && !opens_list && !is_shift_tab {
             return;
         }
-        let chosen = self.search.highlighted_option.and_then(|index| SEARCH_OPTION_COMMANDS.get(index)).copied();
+        let chosen = self.search.highlighted_option.row().and_then(|index| SEARCH_OPTION_COMMANDS.get(index)).copied();
         match (key, self.search.is_option_list_open, chosen) {
             ("down", false, _) if opens_list => run_later(SEARCH_OPTIONS, context),
             ("down", true, _) if opens_list => {}
             ("escape", true, _) => run_later(CLOSE_SEARCH_OPTIONS, context),
-            ("down" | "up", true, _) => self.move_option_highlight(key == "down", context),
+            ("down" | "up", true, _) => {
+                self.search.highlighted_option.press(key, SEARCH_OPTION_COMMANDS.len(), |_| true);
+                context.notify();
+            }
             ("enter" | "space", true, Some(command)) => run_later(command, context),
             ("enter", ..) => {
                 self.close_search_options(context);

@@ -17,7 +17,7 @@ use crate::{
     box_choice::BoxChoice,
     box_look::BoxLook,
     find_box::{BoxList, FindBox, run, set_choice_later},
-    find_box_lists::{render_backdrop, render_place_list},
+    find_box_lists::render_backdrop,
     find_commands::{CLOSE, FIND_NEXT},
 };
 
@@ -120,11 +120,11 @@ impl FindBox {
             .pr(to_pixels(metrics.find_box_place_right))
             .gap(to_pixels(metrics.find_box_button_gap))
             .child(options)
-            .child(self.render_place(look, theme, window, context))
+            .child(self.render_place(theme, window, context))
     }
 
     /// Returns the control that says where to search, with its list while that is open.
-    fn render_place(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn render_place(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let is_open = self.open_list == Some(BoxList::Places);
         let (fill, arrow_fill) =
@@ -157,7 +157,7 @@ impl FindBox {
             .child(label)
             .child(arrow)
             .on_click(context.listener(|this, _, _, click_context| this.toggle_list(BoxList::Places, click_context)))
-            .when(is_open, |area| area.child(render_backdrop(window, context)).child(render_place_list(look, theme, context)));
+            .when(is_open, |area| area.child(render_backdrop(window, context)).child(self.render_place_list(theme, context)));
         TooltipMemory::attach(control, "quick-find-place", |_| "Where to search".into(), false, window, context)
     }
 

@@ -3,9 +3,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{App, Modifiers, MouseButton, TestAppContext, point, px};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, MenuItem};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, StatusMessage, TopLevelMenu};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, StatusMessage, TopLevelMenu};
 
 /// Registers the commands the test menus use.
 fn register_commands(app: &mut App) -> Result<(), CommandError> {
@@ -151,4 +151,77 @@ fn of_box_when_the_labels_are_short_should_make_the_list_as_wide_as_the_box() {
     // Assert
     assert_eq!(as_wide, Some(px(400.0)));
     assert!(wider > Some(px(60.0)), "{wider:?}");
+}
+
+/// Covers QUICKFIND-056 and NAVHIST-013: in a menu the arrow keys go over the rows that do something and no others, and Enter takes the row.
+#[test]
+fn simulate_keystrokes_when_arrow_keys_are_pressed_should_go_to_the_rows_that_work() {
+    let cases = [
+        ("down enter", Some("Open is not available in Rustide yet.")),
+        ("up up up up enter", Some("Open is not available in Rustide yet.")),
+        ("down down enter down enter", Some("Open is not available in Rustide yet.")),
+        ("enter", None),
+    ];
+    for (keys, expected) in cases {
+        // Arrange
+        let mut context = TestAppContext::single();
+        context.update(register_commands).expect("the ids are new");
+        let (popup, window) = context.add_window_view(|window, popup_context| MenuPopup::new(items(), point(px(10.0), px(10.0)), window, popup_context));
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        window.update(|_, app| app.subscribe(&popup, move |_, event: &MenuPopupEvent, _| recorded.borrow_mut().push(*event)).detach());
+        window.run_until_parked();
+        let before = window.update(|_, app| StatusMessage::text(app));
+
+        // Act
+        window.simulate_keystrokes(keys);
+
+        // Assert
+        let message = window.update(|_, app| StatusMessage::text(app));
+        assert_eq!(message.as_ref(), expected.unwrap_or_else(|| before.as_ref()), "{keys}");
+        assert_eq!(events.borrow().len(), usize::from(expected.is_some()), "{keys}");
+    }
+}
+
+/// Covers QUICKFIND-056: a list of choices, as in Find in Files, begins at the row that is chosen now, and a row out of view is scrolled to.
+#[test]
+fn simulate_keystrokes_when_a_list_of_choices_is_open_should_go_on_from_the_checked_row() {
+    for (checked, keys, expected) in
+        [(None, "down enter", 0), (Some(2), "down enter", 3), (Some(2), "enter", 2), (Some(2), "up up up up enter", 0), (None, "up enter", 99)]
+    {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let noted = Rc::clone(&chosen);
+        let parameters: &[CommandParameter] = &[CommandParameter { name: "row", description: "", kind: ParameterKind::Text, is_required: true }];
+        let choose: CommandHandler = Rc::new(move |arguments, _| {
+            noted.borrow_mut().push(arguments.get("row").unwrap_or_default().to_owned());
+            Ok(())
+        });
+        context
+            .update(|app| CommandDispatcher::register(app, Command::new(CommandId::new("test.choose"), "Choose").with_parameters(parameters), Some(choose)))
+            .expect("the id is new");
+        let choices = (0..100).map(|row: usize| MenuChoice {
+            label: format!("Row {row}").into(),
+            is_checked: checked == Some(row),
+            command: CommandId::new("test.choose"),
+            arguments: CommandArguments::default().with("row", row.to_string()),
+        });
+        let choices = choices.collect();
+        let (_, window) = context.add_window_view(|window, popup_context| MenuPopup::with_choices(choices, point(px(10.0), px(10.0)), window, popup_context));
+        window.run_until_parked();
+        let (moves, _) = keys.rsplit_once(' ').unwrap_or_default();
+
+        // Act
+        if !moves.is_empty() {
+            window.simulate_keystrokes(moves);
+        }
+        let row: &'static str = Box::leak(format!("menu-choice-{expected}").into_boxed_str());
+        let is_in_view = window.debug_bounds(row).is_some();
+        window.simulate_keystrokes("enter");
+
+        // Assert
+        assert!(is_in_view, "{checked:?}, {keys}: the row is out of view");
+        assert_eq!(chosen.borrow().as_slice(), [expected.to_string()], "{checked:?}, {keys}");
+    }
 }

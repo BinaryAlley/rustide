@@ -108,6 +108,7 @@ impl QuickFind {
             "place": BoxLook::place().name(),
             "places": places,
             "width": box_width(app),
+            "openList": search.and_then(|open_search| open_search.open_list_name(app)),
             "matchCount": number.map(|known| known.count),
             "isCountComplete": number.is_some_and(|known| known.is_complete),
             "selectedMatch": number.and_then(|known| known.selected),
@@ -134,7 +135,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         BOXES_STATE,
-        "The box of Quick Find of each open document: its path, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, the place that is searched, the places to choose from, each with its name and whether it is implemented, the width of the box, the number of matches, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, and the last Find Next or Find Previous with its operation, status (running, found or not-found) and message, or null when there was none. While the box is closed, text and options are those that were used last.",
+        "The box of Quick Find of each open document: its path, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, the place that is searched, the places to choose from, each with its name and whether it is implemented, the width of the box, the list that is open (earlier-texts, find-next or places) or null, the number of matches, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, and the last Find Next or Find Previous with its operation, status (running, found or not-found) and message, or null when there was none. While the box is closed, text and options are those that were used last.",
         Rc::new(move |reader_app| quick_find.read(reader_app).boxes_state(reader_app)),
     )
     .map_err(duplicate)

@@ -53,34 +53,6 @@ const CHOICES_ARE_THE_USERS: &str = "It changes what the user has in the box of 
 /// Why no agent runs [`FIND_IN_FILES`].
 const SEARCH_IS_THE_USERS: &str = "It changes what the user has in the window Find and Replace. find-in-files.find-all takes a text and options of its own.";
 
-/// The input of the commands that go from match to match.
-const SEARCH_PARAMETERS: &[CommandParameter] = &[
-    CommandParameter {
-        name: "text",
-        description: "The text to search for; when left out, that of the open box, or the one that was searched for last.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
-        name: "matchCase",
-        description: "Whether capitals and small letters differ: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
-        name: "matchWholeWord",
-        description: "Whether only whole words match: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-    CommandParameter {
-        name: "useRegularExpressions",
-        description: "Whether the text is a regular expression: true or false; as the user chose last when left out.",
-        kind: ParameterKind::Text,
-        is_required: false,
-    },
-];
-
 /// The input of [`SET_CHOICE`].
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
@@ -115,7 +87,7 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
     for (command, direction) in steps {
         let (id, stepped) = (command.id, quick_find.clone());
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| find_match(&stepped, direction, arguments, handler_app));
-        CommandDispatcher::register_starting(app, command.with_parameters(SEARCH_PARAMETERS), step)?;
+        CommandDispatcher::register_starting(app, command.with_parameters(&SharedSearch::PARAMETERS), step)?;
         enable_while(app, id, quick_find, has_document);
     }
     let steps_of_selected = [

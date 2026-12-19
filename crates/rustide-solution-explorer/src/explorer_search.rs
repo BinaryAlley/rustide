@@ -8,8 +8,8 @@ use std::{mem, sync::Arc, time::Duration};
 use gpui::{AnyWindowHandle, App, AppContext as _, BackgroundExecutor, Context, Entity, Focusable as _, Pixels, Point, Subscription, Task, Window};
 use rustide_commands::CommandId;
 use rustide_user_interface::{
-    ActiveTheme, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButtonBounds, TooltipMemory,
-    drop_in_background, to_color, to_pixels,
+    ActiveTheme, BackgroundDrop, CommandDispatcher, RowHighlight, Setting, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButtonBounds,
+    TooltipMemory, drop_in_background, to_color, to_pixels,
 };
 use rustide_workspace::{NodeKey, SearchQuery, SearchedTree};
 use serde_json::{Value, json};
@@ -66,7 +66,7 @@ pub(crate) struct ExplorerSearch {
     /// Whether the option list is open.
     pub(crate) is_option_list_open: bool,
     /// The option highlighted in the list.
-    pub(crate) highlighted_option: Option<usize>,
+    pub(crate) highlighted_option: RowHighlight,
     /// What the search for the changed text waits for, if it was not searched for yet.
     waiting: Option<SearchWait>,
     /// The search that runs.
@@ -147,7 +147,7 @@ impl ExplorerSearch {
             focus_watch: None,
             is_focus_requested: false,
             is_option_list_open: false,
-            highlighted_option: None,
+            highlighted_option: RowHighlight::default(),
             waiting: None,
             running: None,
             results: None,
@@ -374,7 +374,7 @@ impl SolutionExplorer {
             TooltipMemory::keep_away(&self.search.tooltips, context);
         }
         self.search.is_option_list_open = !self.search.is_option_list_open;
-        self.search.highlighted_option = None;
+        self.search.highlighted_option = RowHighlight::default();
         context.notify();
     }
 
@@ -453,7 +453,7 @@ impl SolutionExplorer {
             "message": self.search_message(app),
             "options": options,
             "isOptionListOpen": self.search.is_option_list_open,
-            "highlightedOption": self.search.highlighted_option,
+            "highlightedOption": self.search.highlighted_option.row(),
             "back": self.search.history.neighbor(SearchHistoryDirection::Back).map(SearchPlace::to_json),
             "forward": self.search.history.neighbor(SearchHistoryDirection::Forward).map(SearchPlace::to_json),
         })

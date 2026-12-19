@@ -452,6 +452,35 @@ fn earlier_texts_when_one_is_chosen_should_put_it_into_the_box() {
     assert_eq!(windows.shell.results(), results, "choosing a text searches already");
 }
 
+/// Covers FINDFILES-003 and QUICKFIND-056: the arrow keys and Enter choose from the lists of the window, and Enter there searches nothing.
+#[test]
+fn lists_when_used_with_the_keyboard_should_choose_the_row_that_the_keys_went_to() {
+    // Arrange
+    let files = shop();
+    let mut windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    for text in ["one", "Total", "here"] {
+        windows.shell.find(text, &[]);
+    }
+    windows.shell.open(&files.path("Shop/App/Cart.cs"));
+    let mut find_window = windows.open_find_window();
+    let (results, place) = (windows.shell.results(), windows.find_window("lookIn"));
+
+    // Act
+    click(&mut find_window, TEXT_LIST_BUTTON);
+    for keys in ["down", "down", "enter"] {
+        press(&mut find_window, keys);
+    }
+    click(&mut find_window, LOOK_IN_BOX);
+    for keys in ["down", "enter"] {
+        press(&mut find_window, keys);
+    }
+
+    // Assert
+    assert_eq!((windows.find_window("text"), windows.find_window("openList")), (json!("Total"), Value::Null));
+    assert_ne!(windows.find_window("lookIn"), place, "the list of places begins at the present one");
+    assert_eq!(windows.shell.results(), results, "choosing searches already");
+}
+
 /// Covers FINDFILES-003 and FINDFILES-010: the list offers the places there are, and the search goes to the chosen one.
 #[test]
 fn look_in_when_a_place_is_chosen_should_search_there() {

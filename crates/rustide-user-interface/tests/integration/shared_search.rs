@@ -110,3 +110,18 @@ fn query_with_when_an_option_is_neither_on_nor_off_should_name_it() {
         }
     }
 }
+
+/// Covers QUICKFIND-042: what the commands say they take is what is read.
+#[test]
+fn parameters_when_given_should_all_be_read() {
+    // Arrange
+    let query = TextQuery { text: "cart".to_owned(), should_match_case: false, should_match_whole_word: false, should_use_expressions: false };
+    let names = SharedSearch::PARAMETERS.map(|parameter| parameter.name);
+
+    // Act
+    let changed = names.map(|name| SharedSearch::query_with(query.clone(), &CommandArguments::default().with(name, "true")));
+
+    // Assert
+    assert!(changed.iter().all(|outcome| outcome.as_ref().is_ok_and(|read| *read != query)), "{names:?}: {changed:?}");
+    assert_eq!(names[1..], SearchOption::ALL.map(SearchOption::name));
+}

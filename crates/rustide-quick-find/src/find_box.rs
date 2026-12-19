@@ -6,13 +6,16 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, TextField, TextFieldEvent, ToolbarButtonBounds, dialog_text_field_style,
+    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, RowHighlight, SharedSearch, TextField, TextFieldEvent, ToolbarButtonBounds,
+    dialog_text_field_style,
 };
 
 use crate::{
     box_choice::BoxChoice,
+    box_look::BoxLook,
+    box_place::BoxPlace,
     document_search::DocumentSearch,
-    find_commands::{CLOSE, FIND_ALL, FIND_NEXT, FIND_PREVIOUS, SET_CHOICE},
+    find_commands::{CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, SET_CHOICE, has_find_in_files},
     quick_find_settings::box_width,
 };
 
@@ -30,6 +33,8 @@ pub(crate) struct FindBox {
     known_text: String,
     /// The list that is open.
     pub(crate) open_list: Option<BoxList>,
+    /// The highlighted row of that list.
+    pub(crate) highlight: RowHighlight,
     /// The menu of Find Next while it is open, and the subscription to its events.
     pub(crate) menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The drag of the grip that is under way.
@@ -51,6 +56,27 @@ pub(crate) enum BoxList {
     EarlierTexts,
     /// The places to search.
     Places,
+}
+
+impl BoxList {
+    /// Returns what the state calls the list.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::EarlierTexts => "earlier-texts",
+            Self::Places => "places",
+        }
+    }
+}
+
+/// A row of a list that can be chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ListRow {
+    /// A text that was searched for before.
+    Text(String),
+    /// "Find In Files..." (QUICKFIND-055).
+    FindInFiles,
+    /// A place to search.
+    Place(BoxPlace),
 }
 
 /// A drag of the grip that makes the box wider or narrower (QUICKFIND-054).
@@ -78,6 +104,7 @@ impl FindBox {
             field,
             known_text: text.to_owned(),
             open_list: None,
+            highlight: RowHighlight::default(),
             menu: None,
             drag: None,
             bounds: ToolbarButtonBounds::default(),
@@ -98,9 +125,48 @@ impl FindBox {
         self.drag.map_or_else(|| box_width(app), |drag| drag.width)
     }
 
+    /// Returns what the state calls the list or the menu that is open (QUICKFIND-056).
+    pub(crate) fn open_list_name(&self) -> Option<&'static str> {
+        if self.menu.is_some() { Some("find-next") } else { self.open_list.map(BoxList::name) }
+    }
+
     /// Opens `list`, or closes it when it is open.
     pub(crate) fn toggle_list(&mut self, list: BoxList, context: &mut Context<'_, Self>) {
         self.open_list = if self.open_list == Some(list) { None } else { Some(list) };
+        self.highlight = match list {
+            BoxList::EarlierTexts => RowHighlight::default(),
+            BoxList::Places => RowHighlight::starting_at(self.rows_of(list, context).iter().position(|row| *row == ListRow::Place(BoxLook::place()))),
+        };
+        context.notify();
+    }
+
+    /// Returns the rows of `list` that can be chosen, from top to bottom.
+    pub(crate) fn rows_of(&self, list: BoxList, app: &App) -> Vec<ListRow> {
+        match list {
+            BoxList::EarlierTexts => {
+                let earlier = SharedSearch::earlier_texts(app);
+                earlier.texts().iter().cloned().map(ListRow::Text).chain(has_find_in_files(app).then_some(ListRow::FindInFiles)).collect()
+            }
+            BoxList::Places => {
+                let has_lines_selected = self.search.upgrade().is_some_and(|search| search.read(app).has_lines_selected(app));
+                BoxPlace::available(has_lines_selected, app).map(ListRow::Place).collect()
+            }
+        }
+    }
+
+    /// Takes the row `chosen` of the open list, which closes.
+    pub(crate) fn choose_row(&mut self, chosen: ListRow, context: &mut Context<'_, Self>) {
+        self.close_list(context);
+        match chosen {
+            ListRow::Text(text) => set_choice_later(BoxChoice::TEXT, text, context),
+            ListRow::FindInFiles => run_later(FIND_IN_FILES, context),
+            ListRow::Place(place) => set_choice_later(BoxChoice::PLACE, place.name().to_owned(), context),
+        }
+    }
+
+    /// Takes note that the pointer came to the row `index` of the open list, or left it when not `is_inside`.
+    pub(crate) fn point_to_row(&mut self, index: usize, is_inside: bool, context: &mut Context<'_, Self>) {
+        self.highlight.point_to(index, is_inside);
         context.notify();
     }
 
@@ -134,10 +200,13 @@ impl FindBox {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        if !modifiers.modified() && self.list_key_down(event.keystroke.key.as_str(), context) {
+            context.stop_propagation();
+            return;
+        }
         let only = |is_held: bool| is_held && modifiers.number_of_modifiers() == 1;
         let (is_plain, is_shift, is_alt) = (!modifiers.modified(), only(modifiers.shift), only(modifiers.alt));
         match event.keystroke.key.as_str() {
-            "escape" if is_plain && self.open_list.is_some() => self.close_list(context),
             "escape" if is_plain => run_later(CLOSE, context),
             "enter" if is_plain => run_later(FIND_NEXT, context),
             "enter" if is_shift => run_later(FIND_PREVIOUS, context),
@@ -147,6 +216,34 @@ impl FindBox {
             _ => return,
         }
         context.stop_propagation();
+    }
+
+    /// Handles `key` for the lists (QUICKFIND-056): Down opens that of the earlier texts. In an open list Up and Down go from row to row, Enter takes the row,
+    /// and Esc closes the list. Enter without a row closes it too and goes on as without a list. Returns whether the key has done its work.
+    fn list_key_down(&mut self, key: &str, context: &mut Context<'_, Self>) -> bool {
+        let Some(list) = self.open_list else {
+            let opens = key == "down";
+            if opens {
+                self.toggle_list(BoxList::EarlierTexts, context);
+            }
+            return opens;
+        };
+        let mut rows = self.rows_of(list, context);
+        match key {
+            "escape" => self.close_list(context),
+            "enter" => {
+                let Some(row) = self.highlight.row().filter(|row| *row < rows.len()) else {
+                    self.close_list(context);
+                    return false;
+                };
+                self.choose_row(rows.swap_remove(row), context);
+            }
+            other => {
+                context.notify();
+                return self.highlight.press(other, rows.len(), |_| true);
+            }
+        }
+        true
     }
 
     /// Gives the focus to the search text after a press on anything in the box that does not take it itself. The text below gets no press.
