@@ -235,6 +235,13 @@ All of this is decision, 2026-12-19, except where marked.
   kept over a restart. **Context menu**: Show Columns has the four columns with check marks, of which Code cannot be
   hidden; with Lock column widths they cannot be dragged; both are kept. A right click selects the row under the pointer
   without going there.
+  - List View is one setting for all results windows and has no headings. Its rows in the state have the whole line as
+    `text`. While it is on, Show Columns and Lock column widths are disabled, and a grouping that is chosen then shows
+    afterwards.
+  - The commands are `find-in-files.toggle-column` with `column` (`file`, `line` or `column`) and
+    `find-in-files.lock-column-widths`. Widths that were dragged are kept over a restart too. A right click on one of
+    several selected rows keeps them all selected, as in the Error List. The line between two headings reacts 2 px beside
+    it too.
 - **FINDFILES-075** (stage 2) — **The list of expressions** (FINDFILES-016), shown while regular expressions are on. A click
   puts the text at the caret or in place of the selection:
 
