@@ -3,7 +3,13 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; toolbar button states (MAINWIN-039 to MAINWIN-043) by an agent session,
 2026-12-18, from three captures of the toolbar's left end
-Sources: operator-provided captures of the product (not kept in the repository)
+Sources: operator-provided captures of the product (not kept in the repository). For the progress on the
+taskbar button: https://learn.microsoft.com/en-us/windows/win32/uxguide/winenv-taskbar,
+https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setprogressstate,
+https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setprogressvalue,
+https://learn.microsoft.com/en-us/windows/win32/shell/taskbar-extensions,
+https://developer.apple.com/documentation/appkit/nsdocktile and https://wiki.ubuntu.com/Unity/LauncherAPI (gone; read in
+an archive, as of 2021-02-01)
 
 ## Summary
 
@@ -219,6 +225,31 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   of a build's text with its numbers and time. Then whole items leave, the least important first, whatever part they
   stand in: what informs all the time, then the progress of what runs, then what stops it. Only when nothing more can
   leave, the text gets less than 160 px.
+- **MAINWIN-049** (Windows stage 1, others stage 2) — **Progress on the taskbar button.** What stands in the place of
+  MAINWIN-047 with a progress bar can show the same progress on the main window's button in the taskbar (operator,
+  2026-12-19, for the build), so that it is seen while the user works in another program. There is one way to do this
+  for all features. What the system can show:
+
+  | System | What it offers | Source |
+  |---|---|---|
+  | Windows | a share that fills the button from the left, in the normal, the error (red) or the paused (yellow) state; a moving band without a share; nothing | documented by Microsoft |
+  | Linux | a share from 0 to 1 that can be shown or hidden, and a mark that the program wants attention, for desktops with the launcher interface that Ubuntu published. It belongs to no common desktop specification, and its authors call the messages beneath their library not stable | the published description, now only in web archives |
+  | macOS | nothing ready-made; a program may draw the content of its icon in the Dock itself | documented by Apple |
+
+  - **The colors are the system's.** On Windows the normal state is green (observed by the operator).
+  - **Windows**: all of it. If the system's taskbar is started anew, the progress is shown again (the system says when
+    the button exists, documented).
+  - **Linux** (decision): the share only. An error ends the share and sets the mark for attention instead. Only the
+    published messages are used, not the library, which is under the LGPL and must not be linked (AGENTS.md rule 17).
+    That the messages are not stable costs at most the display.
+  - **macOS** (decision): a thin bar that Rustide draws over the lower edge of its icon, in the colors of THEMEDARK-219,
+    red for an error. No badge.
+  - **Where a system or desktop offers nothing, or refuses, nothing is shown** and nothing is reported, since the status
+    bar shows the same (decision).
+  - If several things run, the one that began first is shown (decision). Windows itself chooses between several windows
+    of Rustide that share one button: an error comes before a share, and of two shares the smaller one (documented).
+  - What was last asked of the system is in the main window's state, as nothing, without a share, or a share with normal
+    or error, so that tests and agents can read it without a taskbar (AGENTS.md rules 45 and 61).
 - **MAINWIN-035** — At its right, right-aligned, the capture shows repository items, each a 16 px glyph, a value and,
   for most, a small upward triangle that opens a menu: outgoing and incoming commit counts (shown as "99+ / 0"),
   the count of changed files (pencil glyph), the current branch name (branch glyph), and the repository name

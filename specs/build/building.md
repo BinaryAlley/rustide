@@ -238,6 +238,24 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   window, or after a failed build the Error List (decision). In a narrow window bar and cross stay longer than the items
   of other features, and the cross longest, so that a build can always be cancelled there (MAINWIN-048; decision,
   2026-12-19).
+- **BUILD-055** (stage 1) — **Progress on the taskbar button** (MAINWIN-049). A build also shows its progress there, in
+  green (operator, 2026-12-19, who sees this in the product; everything in the table is a decision, since details of the
+  product's behavior were not observed):
+
+  | While the build | The taskbar button shows |
+  |---|---|
+  | saves, restores and finds out what to do, so that the amount is not known | nothing for the first second, then the moving band without a share. So a build with nothing to do does not flicker there |
+  | builds projects | the same share as the bar of BUILD-054, at the same moment, also within the first second |
+  | is being cancelled | the share stays where it is, in the same color. The yellow state is not used: it stands for something that can be continued (documented), and a cancelled build cannot |
+  | goes on after a project has failed | the share goes on growing, in the red error state, since the result is known to be a failure (Microsoft's guide: red says that there is a problem) |
+  | has succeeded, with warnings or nothing to do too | nothing more, at once (documented: take it away when the work is done) |
+  | was cancelled | nothing more, at once |
+  | has failed, while a window of Rustide is active | nothing more, at once, as the status bar and the Error List say it |
+  | has failed, while the user works in another program | the full button in red, until a window of Rustide becomes active, the next build starts or the solution is closed |
+
+  The button never blinks, which the guide keeps for what needs an answer at once (documented). Once a share was shown,
+  the band does not come back in the same build. A build that did not start (BUILD-021) shows nothing. Rebuild, Clean
+  and builds started by an agent do the same.
 
 ### Project dependencies and build order
 
