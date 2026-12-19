@@ -1,6 +1,9 @@
 //! The [`RegionIndex`] type.
 
-use std::ops::{Range, RangeInclusive};
+use std::{
+    ops::{Range, RangeInclusive},
+    sync::Arc,
+};
 
 use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
@@ -77,6 +80,12 @@ impl RegionIndex {
             .filter(move |region| range.contains(&region.header))
     }
 
+    /// Returns the regions that are collapsed, ordered by their headers.
+    pub(crate) fn collapsed(&self) -> impl Iterator<Item = StructureRegion> {
+        let chunks = self.chunks.iter().filter(|chunk| chunk.has_collapsed);
+        chunks.flat_map(|chunk| chunk.regions.iter().filter(|indexed| indexed.is_collapsed).map(|indexed| chunk.region(indexed)))
+    }
+
     /// Returns whether any region is collapsed.
     pub(crate) fn has_collapsed(&self) -> bool {
         self.chunks.iter().any(|chunk| chunk.has_collapsed)
@@ -118,10 +127,7 @@ impl RegionIndex {
 
     /// Collapses the collapsible regions that start at the header of a region collapsed in `other`, an index of the same text, and expands the others.
     pub(crate) fn collapse_as_in(&mut self, other: &Self) {
-        let collapsed = other.chunks.iter().filter(|chunk| chunk.has_collapsed);
-        let mut headers = collapsed
-            .flat_map(|chunk| chunk.regions.iter().filter(|indexed| indexed.is_collapsed).map(|indexed| chunk.absolute(indexed.region.header)))
-            .peekable();
+        let mut headers = other.collapsed().map(|region| region.header).peekable();
         for chunk in &mut self.chunks {
             let start = chunk.start;
             chunk.collapse_where(|region, _| {
@@ -159,7 +165,7 @@ impl RegionIndex {
         let mut previous = None;
         for chunk in self.chunks.iter_mut().filter(|chunk| !chunk.regions.is_empty()) {
             if previous.is_some() && chunk.regions.first().map(|indexed| chunk.region(indexed)) == previous {
-                chunk.regions.remove(0);
+                chunk.regions = chunk.regions.iter().skip(1).copied().collect();
             }
             previous = chunk.regions.last().map(|indexed| chunk.region(indexed)).or(previous);
         }
@@ -193,8 +199,8 @@ struct RegionChunk {
     last_close: ByteOffset,
     /// Whether any of the regions is collapsed.
     has_collapsed: bool,
-    /// The regions, ordered by their headers.
-    regions: Vec<IndexedRegion>,
+    /// The regions, ordered by their headers. Copies of the index share them until one of them changes.
+    regions: Arc<[IndexedRegion]>,
 }
 
 impl RegionChunk {
@@ -247,7 +253,7 @@ impl RegionChunk {
     /// Collapses the collapsible regions for which `should_collapse`, given the region with its offsets from the chunk's start and whether it was collapsed,
     /// returns `true`, and expands the others.
     fn collapse_where(&mut self, mut should_collapse: impl FnMut(&StructureRegion, bool) -> bool) {
-        for indexed in self.regions.iter_mut().filter(|indexed| indexed.region.is_collapsible()) {
+        for indexed in Arc::make_mut(&mut self.regions).iter_mut().filter(|indexed| indexed.region.is_collapsible()) {
             indexed.is_collapsed = should_collapse(&indexed.region, indexed.is_collapsed);
         }
         self.has_collapsed = self.regions.iter().any(|indexed| indexed.is_collapsed);

@@ -8,12 +8,14 @@ use std::{
 };
 
 use gpui::{AnyView, App, Entity, FocusHandle, Global, SharedString, Subscription, Task};
-use rustide_editor::StepId;
+use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress};
+use crate::{
+    DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress, document_changer::DocumentChanger,
+};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -47,12 +49,6 @@ type DocumentStepTaker = Rc<dyn Fn(UndoDirection, usize, &mut App) -> Result<(),
 
 /// Reads which of the document's steps stand at a range of positions.
 type DocumentStepIdReader = Rc<dyn Fn(UndoDirection, Range<usize>, &App) -> Vec<StepId>>;
-
-/// Changes the document's text as one step.
-type DocumentTextChanger = Rc<dyn Fn(TextStep, &mut App) -> Result<Option<StepId>, String>>;
-
-/// Takes back a change that was made before the document was opened.
-type DocumentChangeReverser = Rc<dyn Fn(&ReversibleEdits, SharedString, &mut App) -> Result<StepId, String>>;
 
 /// The saves of all documents that are under way.
 #[derive(Debug, Default)]
@@ -109,10 +105,8 @@ pub struct DocumentEntry {
     take_steps: DocumentStepTaker,
     /// Reads which steps there are.
     step_ids: DocumentStepIdReader,
-    /// Changes the text as one step.
-    change_text: DocumentTextChanger,
-    /// Takes back a change that was made before the document was opened.
-    take_back_change: DocumentChangeReverser,
+    /// Changes the text.
+    changer: DocumentChanger,
     /// Watches the view for changes.
     observe: DocumentObserver,
 }
@@ -145,8 +139,6 @@ impl DocumentEntry {
         let versioned_view = view.clone();
         let stepped_view = view.clone();
         let listed_view = view.clone();
-        let changed_view = view.clone();
-        let reversed_view = view.clone();
         let observed_view = view.clone();
         Self {
             path: view.read(app).path().to_path_buf(),
@@ -178,10 +170,7 @@ impl DocumentEntry {
                 stepped_view.update(step_app, |stepped, context| stepped.take_steps(direction, count, context))
             }),
             step_ids: Rc::new(move |direction, range, reader_app| listed_view.read(reader_app).step_ids(direction, range)),
-            change_text: Rc::new(move |step, changer_app| changed_view.update(changer_app, |changed, context| changed.change_text(step, context))),
-            take_back_change: Rc::new(move |change, name, reverser_app| {
-                reversed_view.update(reverser_app, |reversed, context| reversed.take_back_change(change, name, context))
-            }),
+            changer: DocumentChanger::new(view),
             observe: Rc::new(move |observer_app, callback| observer_app.observe(&observed_view, move |_, changed_app| callback(changed_app))),
         }
     }
@@ -350,9 +339,10 @@ impl DocumentEntry {
         (self.step_ids)(direction, range, app)
     }
 
-    /// Changes the document's text as `step` says, as one step of its history. This is the one way in which a feature changes the text of an open document,
-    /// such as replacing in it. The carets and the selections stay at their text, and the document does not scroll. Returns which step it is, or `None` when
-    /// the text was that already. One action that changes several files also tells [`crate::GlobalActions`], so that Undo takes it back in all of them.
+    /// Changes the document's text as `step` says, as one step of its history. This is the way in which a feature changes few places in the text of an open
+    /// document; what can have very many, such as replacing all matches in it, uses [`Self::text_to_change`] and [`Self::put_change`]. The carets and the
+    /// selections stay at their text, and the document does not scroll. Returns which step it is, or `None` when the text was that already. One action that
+    /// changes several files also tells [`crate::GlobalActions`], so that Undo takes it back in all of them.
     ///
     /// # Errors
     ///
@@ -360,7 +350,29 @@ impl DocumentEntry {
     /// wants that ([`DocumentEntry::check_access`]).
     pub fn change_text(&self, step: TextStep, app: &mut App) -> Result<Option<StepId>, String> {
         self.check_access(app)?;
-        (self.change_text)(step, app)
+        (self.changer.change_text)(step, app)
+    }
+
+    /// Returns the document's text with everything that follows it, for working out a change of it in the background with [`TextToChange::change`], or `None`
+    /// when it has no text that can be changed. Taking it is quick, and the document can be edited meanwhile.
+    pub fn text_to_change(&self, app: &App) -> Option<TextToChange> {
+        (self.changer.text_to_change)(app)
+    }
+
+    /// Returns whether `change` still fits. When it does not, it has to be worked out again from [`Self::text_to_change`].
+    pub fn takes_change(&self, change: &PreparedChange, app: &App) -> bool {
+        (self.changer.takes_change)(change, app)
+    }
+
+    /// Puts `change` in place as the step called `name`, like [`Self::change_text`], without taking longer the more places it has.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed: the change does not fit any more ([`Self::takes_change`]), the document has no text, or it is closed to whoever wants
+    /// that ([`DocumentEntry::check_access`]).
+    pub fn put_change(&self, change: PreparedChange, name: SharedString, app: &mut App) -> Result<Option<StepId>, String> {
+        self.check_access(app)?;
+        (self.changer.put_change)((change, name), app)
     }
 
     /// Takes `change` back, which was made in the file before the document was opened, and has it as the step called `name` that Redo makes next.
@@ -370,7 +382,7 @@ impl DocumentEntry {
     /// Returns why nothing was changed: the document has steps to undo, or it is closed to whoever wants that ([`DocumentEntry::check_access`]).
     pub(crate) fn take_back_change(&self, change: &ReversibleEdits, name: SharedString, app: &mut App) -> Result<StepId, String> {
         self.check_access(app)?;
-        (self.take_back_change)(change, name, app)
+        (self.changer.take_back_change)(change, name, app)
     }
 
     /// Calls `callback` each time the document's view changes, while the returned subscription is kept.

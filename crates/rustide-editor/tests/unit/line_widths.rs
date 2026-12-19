@@ -3,10 +3,7 @@
 use proptest::prelude::*;
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextEdit};
 
-use crate::{
-    DisplayMap, LineWidths,
-    line_widths::{MAXIMUM_BLOCK_LENGTH, WidthChange},
-};
+use crate::{DisplayMap, LineWidths, line_blocks::MAXIMUM_BLOCK_LENGTH, line_widths::WidthChange};
 
 /// How many columns a tab goes to the next multiple of in these tests.
 const TAB_SIZE: usize = 4;

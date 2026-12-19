@@ -89,6 +89,37 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
+    /// Collapses the regions of `snapshot` with `headers`, if no region with the same header hides text for which `may_hide` does not hold, and expands all
+    /// others. Returns whether there is a region for every header; when there is none for one, nothing is worked out to its end.
+    pub(crate) fn collapse_only(
+        &mut self,
+        headers: impl IntoIterator<Item = ByteOffset>,
+        may_hide: impl Fn(&Range<ByteOffset>) -> bool,
+        snapshot: &TextSnapshot,
+    ) -> bool {
+        if self.regions.has_collapsed() {
+            self.regions.set_all_collapsed(false);
+        }
+        for header in headers {
+            let mut is_known = false;
+            let may_collapse = {
+                let mut regions = self.regions.with_header_in(header..ByteOffset::new(header.get().saturating_add(1)));
+                regions.all(|region| {
+                    is_known = true;
+                    !region.is_collapsible() || may_hide(&Self::collapsed_range(&region, snapshot))
+                })
+            };
+            if !is_known {
+                return false;
+            }
+            if may_collapse {
+                self.regions.set_collapsed(header, true);
+            }
+        }
+        self.rebuild(snapshot);
+        true
+    }
+
     /// Moves the regions from version `from` to the buffer's current version, as [`Self::map_forward`] does, but leaves collapsed regions collapsed that an
     /// edit reached into.
     pub(crate) fn map_forward_collapsed(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {

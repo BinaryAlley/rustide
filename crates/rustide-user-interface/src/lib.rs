@@ -35,6 +35,7 @@ mod dock_side;
 mod dock_target;
 mod docking_commands;
 mod docking_service;
+mod document_changer;
 mod document_commands;
 mod document_editors;
 mod document_edits;

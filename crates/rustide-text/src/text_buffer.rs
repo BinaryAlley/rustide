@@ -1,6 +1,9 @@
 //! The [`TextBuffer`] type.
 
-use crate::{Bias, ByteOffset, TextChange, TextEdit, TextError, TextSnapshot, TextVersion};
+use crate::{
+    Bias, ByteOffset, EditedText, TextChange, TextEdit, TextError, TextSnapshot, TextVersion,
+    edited_text::{TextChanges, to_signed},
+};
 
 /// A document's changing text: the current snapshot, and how each version changed from the one before, so positions
 /// computed for an older version can be mapped to the current one (AGENTS.md rule 25).
@@ -15,7 +18,12 @@ pub struct TextBuffer {
 impl TextBuffer {
     /// Creates a buffer holding `text` at the first version.
     pub fn new(text: &str) -> Self {
-        Self { snapshot: TextSnapshot::new(text, TextVersion::default()), history: Vec::new() }
+        Self::from_snapshot(TextSnapshot::new(text, TextVersion::default()))
+    }
+
+    /// Creates a buffer holding `snapshot` at its version, which knows no version before that.
+    pub const fn from_snapshot(snapshot: TextSnapshot) -> Self {
+        Self { snapshot, history: Vec::new() }
     }
 
     /// Returns the current text.
@@ -39,36 +47,21 @@ impl TextBuffer {
         if edits.is_empty() {
             return Ok(self.snapshot());
         }
-        let mut previous_end = ByteOffset::default();
-        for edit in edits {
-            self.snapshot.check_range(&edit.range)?;
-            if edit.range.start < previous_end {
-                return Err(TextError::OverlappingEdits { offset: edit.range.start });
-            }
-            previous_end = edit.range.end;
+        self.put(&EditedText::new(&self.snapshot, edits)?)
+    }
+
+    /// Makes `edited` the text, as one new version, and returns its snapshot. This takes no longer for many edits than for one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextError::OtherVersion`] when it was worked out for another version than the current one; the buffer is then unchanged.
+    pub fn put(&mut self, edited: &EditedText) -> Result<TextSnapshot, TextError> {
+        let (version, current) = (edited.before().version(), self.version());
+        if version != current {
+            return Err(TextError::OtherVersion { version, current });
         }
-        let mut rope = self.snapshot.rope().clone();
-        for edit in edits.iter().rev() {
-            let out_of_bounds = |_| TextError::OutOfBounds { end: edit.range.end, length: self.snapshot.length() };
-            let start = rope.try_byte_to_char(edit.range.start.get()).map_err(out_of_bounds)?;
-            let end = rope.try_byte_to_char(edit.range.end.get()).map_err(out_of_bounds)?;
-            rope.try_remove(start..end).map_err(out_of_bounds)?;
-            rope.try_insert(start, &edit.text).map_err(out_of_bounds)?;
-        }
-        let version = self.version().next();
-        let mut growth = 0_isize;
-        let changes = edits
-            .iter()
-            .map(|edit| {
-                let start = edit.range.start.get();
-                let removed = edit.range.end.get().saturating_sub(start);
-                let change = Change { start, removed, inserted: edit.text.len(), new_start: start.saturating_add_signed(growth) };
-                growth = growth.saturating_add(to_signed(edit.text.len())).saturating_sub(to_signed(removed));
-                change
-            })
-            .collect();
-        self.history.push(VersionChanges { version, changes });
-        self.snapshot = TextSnapshot::from_rope(rope, version);
+        self.snapshot = edited.after().clone();
+        self.history.push(VersionChanges { version: self.version(), changes: edited.changes().clone() });
         Ok(self.snapshot())
     }
 
@@ -89,9 +82,9 @@ impl TextBuffer {
         let mut unchanged_suffix = usize::MAX;
         let mut has_changes = false;
         for version in self.history.iter().rev().take_while(|changes| changes.version > from) {
-            let (Some(first), Some(last)) = (version.changes.first(), version.changes.last()) else { continue };
+            let Some((first, last)) = version.changes.ends() else { continue };
             has_changes = true;
-            let last_new_end = last.new_start.saturating_add(last.inserted);
+            let last_new_end = last.new_end();
             let growth = to_signed(last_new_end).saturating_sub(to_signed(last.end()));
             unchanged_prefix = unchanged_prefix.min(first.start);
             unchanged_suffix = unchanged_suffix.min(new_length.saturating_sub(last_new_end));
@@ -118,7 +111,7 @@ impl TextBuffer {
             return Err(TextError::UnknownVersion { version: from, current: self.version() });
         }
         let later = self.history.partition_point(|changes| changes.version <= from);
-        let mapped = self.history.iter().skip(later).fold(offset.get(), |position, changes| changes.map(position, bias));
+        let mapped = self.history.iter().skip(later).fold(offset.get(), |position, version| version.changes.map(position, bias));
         Ok(ByteOffset::new(mapped))
     }
 }
@@ -129,48 +122,7 @@ struct VersionChanges {
     /// The version they made.
     version: TextVersion,
     /// The changes, in order, in the text before them.
-    changes: Vec<Change>,
-}
-
-impl VersionChanges {
-    /// Returns where `position` in the text before these changes is after them, in time logarithmic in their number.
-    fn map(&self, position: usize, bias: Bias) -> usize {
-        let is_insertion_here = |change: &Change| change.start == position && change.removed == 0;
-        let passed = self.changes.partition_point(|change| change.end() <= position && !is_insertion_here(change));
-        if let Some(change) = self.changes.get(passed).filter(|change| change.start <= position) {
-            return match bias {
-                Bias::Left => change.new_start,
-                Bias::Right => change.new_start.saturating_add(change.inserted),
-            };
-        }
-        let last_passed = passed.checked_sub(1).and_then(|index| self.changes.get(index));
-        last_passed.map_or(position, |change| change.new_start.saturating_add(change.inserted).saturating_add(position.saturating_sub(change.end())))
-    }
-}
-
-/// One replaced range, in bytes of the text before the change.
-#[derive(Debug, Clone, Copy)]
-struct Change {
-    /// Where the replaced range starts.
-    start: usize,
-    /// How many bytes were replaced.
-    removed: usize,
-    /// How many bytes replaced them.
-    inserted: usize,
-    /// Where what replaced them starts in the text after the version's changes.
-    new_start: usize,
-}
-
-impl Change {
-    /// Returns where the replaced range ends.
-    const fn end(&self) -> usize {
-        self.start.saturating_add(self.removed)
-    }
-}
-
-/// Returns `length` as a signed length, saturating.
-fn to_signed(length: usize) -> isize {
-    isize::try_from(length).unwrap_or(isize::MAX)
+    changes: TextChanges,
 }
 
 #[cfg(test)]

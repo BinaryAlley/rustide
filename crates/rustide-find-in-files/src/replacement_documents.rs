@@ -5,9 +5,9 @@ use std::{collections::HashMap, mem, sync::Arc};
 use gpui::{App, AppContext as _, AsyncApp, SharedString, WeakEntity};
 use regex::Regex;
 use rustide_commands::CommandOrigin;
-use rustide_text::TextSnapshot;
+use rustide_editor::{PreparedChange, TextToChange};
 use rustide_text_search::PatternReplacement;
-use rustide_user_interface::{ChangedFile, CommandDispatcher, DocumentEntry, FileHold, FilesInChange, GlobalActions, OpenFiles, TextStep};
+use rustide_user_interface::{ChangedFile, CommandDispatcher, DocumentEntry, FileHold, FilesInChange, GlobalActions, OpenFiles, drop_in_background};
 
 use crate::{
     FindInFiles,
@@ -35,12 +35,12 @@ pub(crate) struct DocumentsToReplace {
     pub(crate) description: SharedString,
 }
 
-/// The new text of a document, or why there is none, worked out for one version of its text.
+/// The new text of a document, or why there is none, worked out for one state of it.
 #[derive(Debug)]
 struct NewDocument {
-    /// The text of that version.
-    before: TextSnapshot,
-    /// What becomes of it.
+    /// What is put in place in it. Without a match, or a new text, it changes nothing and is only there to tell whether the document is the same.
+    change: PreparedChange,
+    /// What becomes of the text.
     replaced: Result<ReplacedText, String>,
 }
 
@@ -57,7 +57,7 @@ enum NextTask {
     /// Replacing in these files, which were closed meanwhile and that no editor reads now.
     ReplaceClosed(Vec<(FileToReplace, FileHold)>),
     /// Working out the new texts of these documents, by the positions of their files.
-    WorkOut(Vec<(usize, TextSnapshot)>),
+    WorkOut(Vec<(usize, TextToChange)>),
 }
 
 impl DocumentsToReplace {
@@ -70,7 +70,11 @@ impl DocumentsToReplace {
             let is_last = attempt_count >= MAXIMUM_ATTEMPT_COUNT;
             let (work, texts) = (Arc::clone(&self.work), Arc::clone(&self.texts));
             match task_app.update(|app| self.go_on(&mut files, &mut new_documents, is_last, app)) {
-                NextTask::Nothing => return,
+                NextTask::Nothing => {
+                    // What is left of a replacement that was stopped is large, so it is not freed on this thread.
+                    task_app.background_spawn(async move { drop(new_documents) }).detach();
+                    return;
+                }
                 NextTask::Wait => task_app.background_executor().timer(LOADING_DELAY).await,
                 NextTask::ReplaceClosed(closed) => {
                     let replacing = async move {
@@ -108,20 +112,23 @@ impl DocumentsToReplace {
         for file in closed {
             self.work.add(file.position, file.unwritten("It was closed before it could be changed."));
         }
-        let has_no_text = |file: &mut FileToReplace| open_files.of_file(file.real_path()).is_none_or(|entry| entry.text_snapshot(app).is_none());
+        let has_no_text = |file: &mut FileToReplace| open_files.of_file(file.real_path()).is_none_or(|entry| entry.text_to_change(app).is_none());
         for file in files.extract_if(.., has_no_text) {
             self.work.add(file.position, file.unwritten("Its editor has no text."));
         }
         let mut missing = Vec::new();
         let mut ready = Vec::new();
         for file in files.iter() {
-            let Some((entry, text)) = open_files.of_file(file.real_path()).and_then(|entry| Some((entry, entry.text_snapshot(app)?))) else { continue };
+            let Some((entry, text)) = open_files.of_file(file.real_path()).and_then(|entry| Some((entry, entry.text_to_change(app)?))) else { continue };
             match new_documents.get(&file.position) {
-                Some(known) if known.before.version() == text.version() => ready.push((file.clone(), entry.clone())),
+                Some(known) if entry.takes_change(&known.change, app) => ready.push((file.clone(), entry.clone())),
                 _ if is_last => self.work.add(file.position, file.unwritten("It was edited all the time.")),
                 _ => missing.push((file.position, text)),
             }
         }
+        // Those that are outdated are large, so they are not freed here.
+        let outdated: Vec<_> = missing.iter().filter_map(|(position, _)| new_documents.remove(position)).collect();
+        drop_in_background(outdated, app);
         if !missing.is_empty() {
             return NextTask::WorkOut(missing);
         }
@@ -146,14 +153,14 @@ impl DocumentsToReplace {
 
     /// Gives the document of `entry`, which shows `file`, its new text as one step. Returns what the results show of it, and what there is to take back.
     fn change(&self, file: &FileToReplace, entry: &DocumentEntry, new_document: NewDocument, app: &mut App) -> (SearchedFile, Option<ChangedFile>) {
-        let NewDocument { before, replaced } = new_document;
+        let NewDocument { change: prepared, replaced } = new_document;
+        let before = prepared.before().clone();
         let ReplacedText { change, count, lines, .. } = match replaced {
             Ok(replaced) if replaced.count == 0 => return (SearchedFile::Searched { matching_line_count: 0, found: None }, None),
             Ok(replaced) => replaced,
             Err(reason) => return (file.unwritten(reason), None),
         };
-        let step = TextStep { name: self.description.clone(), version: before.version(), edits: change.edits().to_vec() };
-        let made = match entry.change_text(step, app) {
+        let made = match entry.put_change(prepared, self.description.clone(), app) {
             Ok(made) => made,
             Err(reason) => return (file.unwritten(reason), None),
         };
@@ -177,13 +184,20 @@ fn hold(closed: Vec<FileToReplace>, files: &mut Vec<FileToReplace>, app: &mut Ap
     if locked.is_empty() { NextTask::Wait } else { NextTask::ReplaceClosed(locked) }
 }
 
-/// Works out the new text of the document of the file at `position`, whose text is `before`, or returns `None` when the replacement is stopped.
+/// Works out the new text of the document of the file at `position`, which is `document` now, with all that follows from it, or returns `None` when the
+/// replacement is stopped.
 fn work_out(
     work: &ReplacementWork,
     (pattern, replacement): &(Regex, PatternReplacement),
     position: usize,
-    before: TextSnapshot,
+    document: TextToChange,
 ) -> Option<(usize, NewDocument)> {
-    let replaced = ReplacedText::new(&before.to_text(), (pattern, replacement), work.should_keep_results_at(position), &work.shared.is_stopped)?;
-    Some((position, NewDocument { before, replaced }))
+    let text = document.snapshot().to_text();
+    let replaced = ReplacedText::new(&text, (pattern, replacement), work.should_keep_results_at(position), &work.shared.is_stopped)?;
+    let edits = replaced.as_ref().map_or_else(|_| Vec::new(), |known| known.change.edits().to_vec());
+    let new_document = match document.clone().change(edits) {
+        Ok(change) => NewDocument { change, replaced },
+        Err(error) => NewDocument { change: document.change(Vec::new()).ok()?, replaced: Err(format!("{error}.")) },
+    };
+    Some((position, new_document))
 }

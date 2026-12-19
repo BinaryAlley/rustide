@@ -1,10 +1,10 @@
 //! The [`UndoHistory`] type.
 
-use std::ops::Range;
+use std::{mem, ops::Range, sync::Arc};
 
-use rustide_text::TextEdit;
+use rustide_text::{EditedText, TextEdit};
 
-use crate::{SavePoint, Selections, StepId};
+use crate::{SavePoint, Selections, StepId, text_followers::TextFollowers};
 
 /// The changes that can be undone and redone. Each entry is one user action, such as typing a run of characters,
 /// and may hold several steps; undoing applies their inverses in reverse order.
@@ -20,6 +20,8 @@ pub(crate) struct UndoHistory {
     next_id: u64,
     /// Whether the next typing may join the newest entry; caret movement ends a run of typing.
     can_merge: bool,
+    /// The entries that cannot be redone any more and hold so much that freeing them takes long.
+    discarded: Vec<UndoEntry>,
     /// The newest entry when the document was saved: the document is unmodified while it is the newest again.
     saved: Option<u64>,
 }
@@ -33,7 +35,7 @@ impl UndoHistory {
     /// Records `step`, made by an action of `kind`; typing that follows typing joins its entry, and so does the rest of
     /// an action (`EditKind::Continuation`).
     pub(crate) fn record(&mut self, step: UndoStep, kind: EditKind) {
-        self.redo.clear();
+        self.discarded.extend(self.redo.drain(..).filter(|entry| entry.other_side.is_some()));
         let can_join = match kind {
             EditKind::Typing => self.can_merge,
             EditKind::Continuation => true,
@@ -43,13 +45,20 @@ impl UndoHistory {
         let joins = |last: &UndoEntry| (kind == EditKind::Continuation || last.kind == EditKind::Typing) && Some(last.id) != saved;
         if let Some(last) = self.undo.last_mut().filter(|last| can_join && joins(last) && last.after == step.before) {
             last.after = step.after.clone();
-            last.steps.push(step);
+            last.steps.push(Arc::new(step));
+            last.other_side = None;
             return;
         }
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        self.undo.push(UndoEntry { id, name: self.next_name, kind, before: step.before.clone(), after: step.after.clone(), steps: vec![step] });
+        let entry = self.new_entry(step, self.next_name, kind);
+        self.undo.push(entry);
         self.can_merge = kind == EditKind::Typing;
+    }
+
+    /// Keeps `other_side` with the next action in `direction`, so that going through it takes over what is there already.
+    pub(crate) fn keep_other_side(&mut self, direction: HistoryDirection, other_side: OtherSide) {
+        if let Some(entry) = self.list_mut(direction).last_mut() {
+            entry.other_side = Some(other_side);
+        }
     }
 
     /// Ends the current run of typing, so the next typing starts a new entry.
@@ -143,9 +152,9 @@ impl UndoHistory {
     /// the text was saved, it is as it was before that. The history must hold nothing to undo, because that would not fit the text any more.
     pub(crate) fn record_undone(&mut self, step: UndoStep, name: &'static str) -> StepId {
         let was_saved = !self.is_modified();
-        let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
-        self.redo.push(UndoEntry { id, name, kind: EditKind::Other, before: step.before.clone(), after: step.after.clone(), steps: vec![step] });
+        let entry = self.new_entry(step, name, EditKind::Other);
+        let id = entry.id;
+        self.redo.push(entry);
         if was_saved {
             self.saved = Some(id);
         }
@@ -163,6 +172,44 @@ impl UndoHistory {
         newest_in(&self.redo, 0..count).flat_map(|entry| entry.steps.iter()).map(|step| step.edits.as_slice())
     }
 
+    /// Returns how many of the next `count` actions in `direction` come before one that has another side to take over.
+    pub(crate) fn count_without_other_side(&self, direction: HistoryDirection, count: usize) -> usize {
+        self.list(direction).iter().rev().take(count).take_while(|entry| entry.other_side.is_none()).count()
+    }
+
+    /// Returns the other side of the next action in `direction`, for putting the side in its place that is left now.
+    pub(crate) fn other_side_mut(&mut self, direction: HistoryDirection) -> Option<&mut OtherSide> {
+        self.list_mut(direction).last_mut()?.other_side.as_mut()
+    }
+
+    /// Takes the entries whose freeing takes long and that nothing needs any more.
+    pub(crate) fn take_discarded(&mut self) -> Vec<UndoEntry> {
+        mem::take(&mut self.discarded)
+    }
+
+    /// Returns the actions that are gone through in `direction`, the next one last.
+    fn list(&self, direction: HistoryDirection) -> &[UndoEntry] {
+        match direction {
+            HistoryDirection::Undo => &self.undo,
+            HistoryDirection::Redo => &self.redo,
+        }
+    }
+
+    /// Returns the actions of [`Self::list`] for changing them.
+    const fn list_mut(&mut self, direction: HistoryDirection) -> &mut Vec<UndoEntry> {
+        match direction {
+            HistoryDirection::Undo => &mut self.undo,
+            HistoryDirection::Redo => &mut self.redo,
+        }
+    }
+
+    /// Returns a new entry for `step`, which an action of `kind` called `name` has made.
+    fn new_entry(&mut self, step: UndoStep, name: &'static str, kind: EditKind) -> UndoEntry {
+        let id = self.next_id;
+        self.next_id = self.next_id.saturating_add(1);
+        UndoEntry { id, name, kind, before: step.before.clone(), after: step.after.clone(), steps: vec![Arc::new(step)], other_side: None }
+    }
+
     /// Takes the newest `count` actions to undo, as [`Self::take_undo`] does one, and returns the last one taken.
     pub(crate) fn take_undos(&mut self, count: usize) -> Option<UndoEntry> {
         let kept = self.undo.len().saturating_sub(count.checked_sub(1)?);
@@ -178,6 +225,25 @@ impl UndoHistory {
     }
 }
 
+/// Which way the history is gone through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HistoryDirection {
+    /// Back, from the newest action on.
+    Undo,
+    /// Forward again, from the action undone last on.
+    Redo,
+}
+
+/// The text on the other side of an action, with everything that follows it: before the action while it can be undone, and after it while it can be redone.
+/// Going there takes it over, so it takes no longer for an action with very many edits than for a small one.
+#[derive(Debug, Clone)]
+pub(crate) struct OtherSide {
+    /// The change that led from there to here.
+    pub(crate) edited: EditedText,
+    /// What follows the text there.
+    pub(crate) followers: TextFollowers,
+}
+
 /// One user action.
 #[derive(Debug, Clone)]
 pub(crate) struct UndoEntry {
@@ -191,8 +257,10 @@ pub(crate) struct UndoEntry {
     pub(crate) before: Selections,
     /// The selections after the action.
     pub(crate) after: Selections,
-    /// The changes, in the order they were made.
-    pub(crate) steps: Vec<UndoStep>,
+    /// The changes, in the order they were made. Copies share them.
+    pub(crate) steps: Vec<Arc<UndoStep>>,
+    /// The text on the other side, when it was kept.
+    other_side: Option<OtherSide>,
 }
 
 /// One change: the edits made, and the edits that undo them.
@@ -227,8 +295,6 @@ pub(crate) struct EditRecord {
     pub(crate) kind: EditKind,
     /// What its step is called in the lists of steps (UNDOREDO-030).
     pub(crate) name: &'static str,
-    /// What becomes of the collapsed regions that it reaches into.
-    pub(crate) reach: RegionReach,
 }
 
 /// What becomes of collapsed regions when an edit changes text that they hide.
@@ -242,21 +308,16 @@ pub(crate) enum RegionReach {
 
 impl EditRecord {
     /// Characters typed, which join the run of typing before them.
-    pub(crate) const TYPING: Self = Self { kind: EditKind::Typing, name: "Typing", reach: RegionReach::Expands };
+    pub(crate) const TYPING: Self = Self { kind: EditKind::Typing, name: "Typing" };
 
     /// Returns the record of a step of its own called `name`.
     pub(crate) const fn step(name: &'static str) -> Self {
-        Self { kind: EditKind::Other, name, reach: RegionReach::Expands }
-    }
-
-    /// Returns the record of a step of its own called `name`, which a feature makes in many places and which leaves collapsed regions collapsed.
-    pub(crate) const fn change(name: &'static str) -> Self {
-        Self { reach: RegionReach::StaysCollapsed, ..Self::step(name) }
+        Self { kind: EditKind::Other, name }
     }
 
     /// Returns the record of the rest of the step just recorded, called `name`.
     pub(crate) const fn rest_of(name: &'static str) -> Self {
-        Self { kind: EditKind::Continuation, name, reach: RegionReach::Expands }
+        Self { kind: EditKind::Continuation, name }
     }
 }
 

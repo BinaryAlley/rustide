@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Context, SharedString};
-use rustide_editor::{DisplayRow, EditorModel, StepId};
+use rustide_editor::{DisplayRow, EditorModel, PreparedChange, StepId};
 use rustide_text::{Bias, ByteOffset, LineIndex, ReversibleEdits, TextVersion};
 use rustide_user_interface::{TextStep, UndoDirection};
 
@@ -33,10 +33,21 @@ impl EditorView {
             return Err("The text was edited meanwhile.".to_owned());
         }
         let made = model.change_text(step.edits, FEATURE_STEP).map_err(|error| error.to_string())?;
-        if let Some(id) = made {
-            self.step_names.insert(id, step.name);
-            self.follow_change(version, top_line, context);
-        }
+        self.follow_step(made, step.name, (version, top_line), context);
+        Ok(made)
+    }
+
+    /// Puts `change` in place, which was worked out in the background, as the step called `name`, like [`Self::make_step`].
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to the agent that wants this, the file is not open, or the document has changed since.
+    pub(crate) fn make_prepared_step(&mut self, change: PreparedChange, name: SharedString, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        let top_line = self.top_line();
+        let model = self.model_to_change(context)?;
+        let version = model.version();
+        let made = model.put_change(change, FEATURE_STEP).map_err(|error| error.to_string())?;
+        self.follow_step(made, name, (version, top_line), context);
         Ok(made)
     }
 
@@ -73,6 +84,14 @@ impl EditorView {
         });
         let ids = self.steps_at(direction, range);
         ids.iter().zip(names).map(|(id, name)| self.step_names.get(id).cloned().unwrap_or_else(|| SharedString::new_static(name))).collect()
+    }
+
+    /// Keeps that the step `made` is called `name`, if there is one, and brings everything up to date after it. `before` is the version of the text before it,
+    /// and what was at the top of the view.
+    fn follow_step(&mut self, made: Option<StepId>, name: SharedString, before: (TextVersion, Option<TopLine>), context: &mut Context<'_, Self>) {
+        let Some(id) = made else { return };
+        self.step_names.insert(id, name);
+        self.follow_change(before.0, before.1, context);
     }
 
     /// Returns the line at the top of the view.

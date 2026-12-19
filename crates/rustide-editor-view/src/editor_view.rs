@@ -12,12 +12,15 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task, px};
+use gpui::{
+    App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task,
+    WeakEntity, px,
+};
 use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    RegionIndex, Selection, SelectionMode, StepId, StructureProvider, ZoomLevel, offset_at_visual_column, visual_column,
+    PreparedChange, RegionIndex, Selection, SelectionMode, StepId, StructureProvider, TextToChange, ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
@@ -25,7 +28,7 @@ use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, StatusMessage, TextField, TextFieldEvent,
-    TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, to_color,
+    TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, drop_in_background, to_color,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -54,6 +57,10 @@ const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
 /// edit or after scrolling to text it has not classified, so typing and scrolling do not send the language service a
 /// request for every key or wheel notch. The rest of the text follows each answer at once.
 const SEMANTIC_DELAY: Duration = Duration::from_millis(300);
+
+/// How many bytes of text a classification may be about for the user interface thread to work it into the document's itself. An edit changes the colors of far
+/// less, unless it is one like opening a comment, and after the next background step the colors of more text come just as soon.
+const LARGE_CLASSIFICATION: usize = 64 * 1024;
 
 /// The clipboard metadata that marks a whole line copied with nothing selected (EDITOR-071).
 pub(crate) const WHOLE_LINE_METADATA: &str = "rustide.whole-line";
@@ -399,6 +406,7 @@ impl EditorView {
         };
         self.marks = EditorMarks::default();
         self.schedule_structure(Duration::ZERO, context);
+        self.measuring_task = None;
         self.measure_lines(context);
         self.schedule_classification(context);
         if let (Some(classifier), Some(model)) = (self.language_service.take(), self.model()) {
@@ -601,11 +609,16 @@ impl EditorView {
     }
 
     /// Measures the lines of a text that was too long for it when it was opened. The horizontal scroll bar follows when that is done, and nothing scrolls.
-    fn measure_lines(&mut self, context: &mut Context<'_, Self>) {
+    /// While they are being measured nothing happens.
+    pub(crate) fn measure_lines(&mut self, context: &mut Context<'_, Self>) {
+        if self.measuring_task.is_some() {
+            return;
+        }
         self.measuring_task = self.model().and_then(EditorModel::line_measuring).map(|measuring| {
             context.spawn(async move |view, task_context| {
                 let widths = task_context.background_spawn(async move { measuring.measure() }).await;
                 let applied = view.update(task_context, |this, update_context| {
+                    this.measuring_task = None;
                     if let Ok(open) = this.model_mut() {
                         open.finish_line_measuring(widths);
                     }
@@ -634,16 +647,17 @@ impl EditorView {
         }
         let change = match classification.classified_version {
             Some(classified) if classified == version => return,
-            Some(classified) => model.changed_since(classified).ok().flatten(),
+            Some(classified) => model.change_to_classify(classified),
             None => None,
         };
         let document = Arc::clone(&classification.document);
         let executor = context.background_executor().clone();
         let task = context.spawn(async move |view, task_context| {
             let update = executor.spawn(async move { document.lock().classify(&snapshot, change) }).await;
+            let update = work_in_if_large(&view, update, version, task_context).await;
             let applied = view.update(task_context, |this, update_context| {
-                if let Ok(open) = this.model_mut() {
-                    open.apply_classification_update(update, version);
+                if let Some((open, small_update)) = this.model_mut().ok().zip(update) {
+                    open.apply_classification_update(small_update, version);
                 }
                 let should_rerun = this.classification.as_mut().is_some_and(|finished| {
                     finished.classified_version = Some(version);
@@ -741,6 +755,9 @@ impl EditorView {
     /// of `anchor` where it was, or else shows the caret.
     pub(crate) fn follow_action(&mut self, version: TextVersion, has_moved_caret: bool, anchor: Option<(LineIndex, f32)>, context: &mut Context<'_, Self>) {
         self.follow_navigation(has_moved_caret && !self.is_following_pointer, context);
+        if let Some(discarded) = self.model_mut().ok().and_then(EditorModel::take_discarded_steps) {
+            drop_in_background(discarded, context);
+        }
         if self.model().is_some_and(|current| current.version() != version) {
             self.marked = None;
             self.schedule_structure(STRUCTURE_DELAY, context);
@@ -1452,8 +1469,49 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.make_step(step, context)
     }
 
+    fn text_to_change(&self) -> Option<TextToChange> {
+        self.model().map(EditorModel::text_to_change)
+    }
+
+    fn takes_change(&self, change: &PreparedChange) -> bool {
+        self.model().is_some_and(|model| model.takes(change))
+    }
+
+    fn put_change(&mut self, change: PreparedChange, name: SharedString, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        self.make_prepared_step(change, name, context)
+    }
+
     fn take_back_change(&mut self, change: &ReversibleEdits, name: SharedString, context: &mut Context<'_, Self>) -> Result<StepId, String> {
         self.reverse_change(change, name, context)
+    }
+}
+
+/// Works `update`, worked out for the text at `version` of the document in `view`, into its classifications in the background when it is about much text, again
+/// each time that the text was edited meanwhile. Returns it when it is about little, which the user interface thread does itself.
+async fn work_in_if_large(
+    view: &WeakEntity<EditorView>,
+    update: ClassificationUpdate,
+    version: TextVersion,
+    task_context: &mut AsyncApp,
+) -> Option<ClassificationUpdate> {
+    if update.range.end.get().saturating_sub(update.range.start.get()) <= LARGE_CLASSIFICATION {
+        return Some(update);
+    }
+    let shared = Arc::new(update);
+    loop {
+        let base = view.read_with(task_context, |this, _| this.model().map(EditorModel::classification_to_update)).ok().flatten()?;
+        let taken = Arc::clone(&shared);
+        let updated = task_context.background_spawn(async move { base.update(&taken, version) }).await;
+        let is_done = view.update(task_context, |this, context| {
+            let before = this.model_mut().ok().and_then(|model| model.put_classification(updated));
+            let is_taken = before.is_some();
+            drop_in_background(before, context);
+            is_taken
+        });
+        if is_done.unwrap_or(true) {
+            task_context.background_spawn(async move { drop(shared) }).detach();
+            return None;
+        }
     }
 }
 

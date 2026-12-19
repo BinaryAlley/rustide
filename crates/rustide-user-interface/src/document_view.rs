@@ -3,7 +3,7 @@
 use std::{ops::Range, path::Path};
 
 use gpui::{App, Context, Entity, Focusable, Render, SharedString, Task};
-use rustide_editor::StepId;
+use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
@@ -28,7 +28,9 @@ use crate::{DocumentVisibility, TextStep, TextSurfaceHandle, UndoDirection};
 /// rows follow. The first two are called each time a list is drawn, so they must not cost more when the history is longer.
 ///
 /// What changes the text of several files at once, such as Replace All, does it with [`DocumentView::change_text`], and takes it back in all of them as one
-/// global action ([`crate::GlobalActions`]), for which it has to find its steps again with [`DocumentView::step_ids`].
+/// global action ([`crate::GlobalActions`]), for which it has to find its steps again with [`DocumentView::step_ids`]. A change that can have very many places
+/// is worked out in the background instead, from [`DocumentView::text_to_change`], and put in place with [`DocumentView::put_change`], which must not take
+/// longer the more places there are (AGENTS.md rule 24).
 ///
 /// Some files are closed to AI agents, and [`crate::FileAccess`] decides which (GITBASE-098, MCPOPTIONS-054). The shell asks it before it lets an agent open,
 /// save or undo in a document. The editor does what only it can:
@@ -159,6 +161,26 @@ pub trait DocumentView: Render + Focusable {
     ///
     /// Returns why nothing was changed, such as that the text has another version by now.
     fn change_text(&mut self, _step: TextStep, _context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        Err("This document has no text that can be changed.".to_owned())
+    }
+
+    /// Returns the text with everything that follows it, for working out a change of many places in the background, or `None` when there is no text that can be
+    /// changed.
+    fn text_to_change(&self) -> Option<TextToChange> {
+        None
+    }
+
+    /// Returns whether [`Self::put_change`] would take `change`, because the document has not changed since it was worked out.
+    fn takes_change(&self, _change: &PreparedChange) -> bool {
+        false
+    }
+
+    /// Puts `change` in place, as the step called `name`, like [`Self::change_text`].
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed, such as that the document was edited since the change was worked out.
+    fn put_change(&mut self, _change: PreparedChange, _name: SharedString, _context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
         Err("This document has no text that can be changed.".to_owned())
     }
 

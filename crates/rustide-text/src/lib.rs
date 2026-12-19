@@ -3,6 +3,7 @@
 mod bias;
 mod byte_offset;
 mod edit_composition;
+mod edited_text;
 mod error;
 mod line_ending;
 mod line_index;
@@ -18,6 +19,7 @@ mod text_version;
 pub use bias::Bias;
 pub use byte_offset::ByteOffset;
 pub use edit_composition::compose_edits;
+pub use edited_text::EditedText;
 pub use error::TextError;
 pub use line_ending::LineEnding;
 pub use line_index::LineIndex;

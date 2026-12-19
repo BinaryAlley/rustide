@@ -11,6 +11,9 @@ pub enum EditorError {
         /// The buffer's reason.
         source: TextError,
     },
+    /// The document was edited since the change was worked out, or its regions have changed.
+    #[error("the document has changed since the change was worked out")]
+    ChangeOutdated,
     /// The ranges are no list of marks.
     #[error("marks overlap or are out of order at {offset}")]
     MarksOutOfOrder {

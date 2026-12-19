@@ -27,6 +27,8 @@ impl EditorView {
         }
         let caret = model.selection().head;
         expand_regions_hiding(model, caret);
+        // A large step brings back the text from before it as it was kept, and that was perhaps not measured yet.
+        self.measure_lines(context);
         self.follow_action(version, true, None, context);
         Ok(())
     }

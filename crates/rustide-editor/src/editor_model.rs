@@ -2,28 +2,36 @@
 
 use std::{
     borrow::Cow,
-    collections::{BTreeSet, HashSet},
+    collections::BTreeSet,
     mem,
     ops::{Range, RangeInclusive},
     sync::Arc,
 };
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits};
+use rustide_text::{
+    Bias, ByteOffset, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits,
+};
 
 use crate::{
-    BracketPair, ClassificationMap, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider, LineMeasuring, LineWidths, Movement,
-    OpeningBraceStyle, Outlining, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, VirtualSpace,
-    ZoomLevel,
+    BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
+    LineMeasuring, LineWidths, Movement, OpeningBraceStyle, Outlining, PreparedChange, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId,
+    StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
+    classification_to_update::moved_to_current,
     indentation_provider::{block_indentation, line_indentation},
     selections::{Caret, Padding},
+    text_followers::TextFollowers,
     text_search::{matching_bracket, next_occurrence, occurrences, word_and_next},
-    undo_history::{EditRecord, RegionReach, UndoHistory, UndoStep},
-    widest_line::WidestLine,
+    text_to_change::inverse_of,
+    undo_history::{EditKind, EditRecord, HistoryDirection, OtherSide, RegionReach, UndoEntry, UndoHistory, UndoStep},
 };
+
+/// From how many edits on a step keeps the text on its other side, with what follows it, so that going there does not walk through the edits. What it costs to
+/// keep does not depend on the number of edits, so that is not worth it for few.
+const EDITS_OF_A_LARGE_CHANGE: usize = 1_000;
 
 /// A document being edited, without drawing: its text, its carets and selections, undo, outlining and zoom. Every
 /// editing action is a method here, so the editor view, commands and tests all change a document the same way. With
@@ -46,14 +54,12 @@ pub struct EditorModel {
     zoom: ZoomLevel,
     /// What can be undone and redone.
     history: UndoHistory,
-    /// The collapsible regions and the rows shown.
-    outlining: Outlining,
-    /// How wide the widest line is that is not hidden.
-    widest_line: WidestLine,
-    /// What each piece of the text is, which the editor colors it by.
-    classifications: ClassificationMap,
-    /// The classifications of the semantic pass, which color over the syntax pass's.
-    semantic_classifications: ClassificationMap,
+    /// What is worked out from the text: the regions and rows, the widest line and the colors.
+    followers: TextFollowers,
+    /// Counts the changes of the regions, of which of them are collapsed, and of how the lines are measured, that no edit made.
+    revision: u64,
+    /// The version since which the classifications can lack something that is not near an edit, so that the next update has to be about the whole text.
+    whole_to_classify_since: Option<TextVersion>,
     /// Decides the indentation a line needs (EDITOR-129); without one, a line needs that of the nearest line above it
     /// with text.
     indentation_provider: Option<Arc<dyn IndentationProvider>>,
@@ -69,9 +75,7 @@ impl EditorModel {
     /// Creates a model of `text`, whose new lines get `line_ending`, with the caret at its start.
     pub fn new(text: &str, line_ending: LineEnding, settings: EditorSettings) -> Self {
         let buffer = TextBuffer::new(text);
-        let mut outlining = Outlining::default();
-        outlining.rebuild(&buffer.snapshot());
-        let widest_line = WidestLine::new(&buffer.snapshot(), settings.tab_size, outlining.display_map());
+        let followers = TextFollowers::new(&buffer.snapshot(), settings.tab_size);
         Self {
             buffer,
             selections: Selections::default(),
@@ -81,10 +85,9 @@ impl EditorModel {
             settings,
             zoom: ZoomLevel::default(),
             history: UndoHistory::default(),
-            outlining,
-            widest_line,
-            classifications: ClassificationMap::default(),
-            semantic_classifications: ClassificationMap::default(),
+            followers,
+            revision: 0,
+            whole_to_classify_since: None,
             indentation_provider: None,
             bracket_pairs: &[],
             inserted_pairs: Vec::new(),
@@ -151,23 +154,24 @@ impl EditorModel {
 
     /// Returns the collapsible regions and the rows shown.
     pub const fn outlining(&self) -> &Outlining {
-        &self.outlining
+        &self.followers.outlining
     }
 
     /// Returns how many columns the widest line of the text spans, without the lines that are hidden in collapsed regions (EDITOR-136). Until the lines of a
     /// long text were measured ([`Self::line_measuring`]), it is the widest line known so far.
     pub const fn widest_columns(&self) -> usize {
-        self.widest_line.columns()
+        self.followers.widest_line.columns()
     }
 
     /// Returns the measuring of a text that was too long for measuring it while it was opened, until [`Self::finish_line_measuring`] gets its result.
     pub fn line_measuring(&self) -> Option<LineMeasuring> {
-        self.widest_line.measuring()
+        self.followers.widest_line.measuring()
     }
 
     /// Takes over `widths`, the result of [`Self::line_measuring`]. Every edit made since the text was opened counts all the same.
     pub fn finish_line_measuring(&mut self, widths: LineWidths) {
-        self.widest_line.finish_measuring(widths, self.outlining.display_map());
+        self.followers.widest_line.finish_measuring(widths, self.followers.outlining.display_map());
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// Returns whether the text differs from when it was opened or last saved.
@@ -643,7 +647,7 @@ impl EditorModel {
     }
 
     /// Undoes the newest `count` steps, leaving what undoing them one by one leaves (UNDOREDO-035). They change the text
-    /// together, as one new version, so what follows the text follows it once. Returns whether there were that many;
+    /// together, as one new version, except that a step with very many edits is one of its own. Returns whether there were that many;
     /// otherwise, and for a count of 0, nothing changes.
     ///
     /// # Errors
@@ -653,9 +657,7 @@ impl EditorModel {
         if count > self.history.undo_count() {
             return Ok(false);
         }
-        let edits = compose_edits(self.history.undoing(count))?;
-        self.apply_to_buffer(&edits, RegionReach::Expands)?;
-        let last = self.history.take_undos(count);
+        let last = self.go_through_history(HistoryDirection::Undo, count)?;
         Ok(self.restore_selections(last.map(|entry| entry.before)))
     }
 
@@ -670,9 +672,7 @@ impl EditorModel {
         if count > self.history.redo_count() {
             return Ok(false);
         }
-        let edits = compose_edits(self.history.redoing(count))?;
-        self.apply_to_buffer(&edits, RegionReach::Expands)?;
-        let last = self.history.take_redos(count);
+        let last = self.go_through_history(HistoryDirection::Redo, count)?;
         Ok(self.restore_selections(last.map(|entry| entry.after)))
     }
 
@@ -1005,6 +1005,7 @@ impl EditorModel {
     pub fn expand_to_containing_block(&mut self) -> bool {
         let current = self.selection().range();
         let block = self
+            .followers
             .outlining
             .regions()
             .reaching(ByteOffset::new(current.start.get().saturating_sub(1))..current.end)
@@ -1036,16 +1037,16 @@ impl EditorModel {
     pub fn set_regions(&mut self, regions: Vec<StructureRegion>, version: TextVersion) {
         let map = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Right);
         let mapped: Vec<StructureRegion> = regions.into_iter().filter_map(|region| region.mapped(|offset| map(offset).ok())).collect();
-        self.outlining.set_regions(mapped, &self.buffer.snapshot());
-        self.widest_line.follow_rows(self.outlining.display_map());
+        self.followers.outlining.set_regions(mapped, &self.buffer.snapshot());
+        self.rows_changed();
     }
 
     /// Takes the regions `regions`, already indexed, as [`Self::set_regions`] takes them. With an index of the current
     /// text, which a background thread built, this reads no text, so it is quick however many regions there are.
     pub fn set_region_index(&mut self, regions: RegionIndex) {
         if regions.version() == self.buffer.version() {
-            self.outlining.set_region_index(regions, &self.buffer.snapshot());
-            self.widest_line.follow_rows(self.outlining.display_map());
+            self.followers.outlining.set_region_index(regions, &self.buffer.snapshot());
+            self.rows_changed();
         } else {
             self.set_regions(regions.iter().collect(), regions.version());
         }
@@ -1055,57 +1056,62 @@ impl EditorModel {
     /// version first when the text changed since (AGENTS.md rule 25).
     pub fn apply_classification_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
         let snapshot = self.buffer.snapshot();
-        if let Some(update) = self.moved_to_current(update, version) {
-            self.classifications.apply_update(&update, &snapshot);
+        if let Some(update) = moved_to_current(Cow::Owned(update), version, &self.buffer) {
+            self.followers.classifications.apply_update(&update, &snapshot);
         }
+        self.note_classified(version);
     }
 
-    /// Returns `update`, worked out for the text at `version`, with its offsets moved to the current text; `None` when
-    /// the version is unknown.
-    fn moved_to_current(&self, update: ClassificationUpdate, version: TextVersion) -> Option<ClassificationUpdate> {
-        if version == self.buffer.version() {
-            return Some(update);
-        }
-        let map = |offset: ByteOffset, bias: Bias| self.buffer.map_offset(offset, version, bias);
-        let (Ok(start), Ok(end)) = (map(update.range.start, Bias::Left), map(update.range.end, Bias::Right)) else {
-            tracing::debug!(%version, "a classification update for an unknown version was dropped");
+    /// Returns how the text changed since `classified`, the version that was classified last, for an update that is only about that, or `None` when the whole
+    /// text has to be classified. That is so after the document took over classifications that were not up to date when they were left or copied: an update
+    /// that starts from `classified` would not be about what they lack.
+    pub fn change_to_classify(&self, classified: TextVersion) -> Option<TextChange> {
+        if self.whole_to_classify_since.is_some() {
             return None;
-        };
-        let spans = update
-            .spans
-            .into_iter()
-            .filter_map(|span| {
-                let (Ok(span_start), Ok(span_end)) = (map(span.range.start, Bias::Right), map(span.range.end, Bias::Left)) else { return None };
-                (span_start < span_end).then_some(ClassifiedSpan { range: span_start..span_end, classification: span.classification })
-            })
-            .collect();
-        Some(ClassificationUpdate { range: start..end, spans })
+        }
+        self.buffer.changed_since(classified).ok().flatten()
+    }
+
+    /// Returns the classifications, for working an update of very much text into them on a background thread. [`Self::apply_classification_update`] does it at
+    /// once, which takes longer the more text the update is about.
+    pub fn classification_to_update(&self) -> ClassificationToUpdate {
+        ClassificationToUpdate::new(self.followers.classifications.clone(), self.buffer.clone())
+    }
+
+    /// Takes `updated` over and returns the classifications from before, for dropping them on a background thread, or returns `None` and takes nothing when the
+    /// text was edited since [`Self::classification_to_update`].
+    pub fn put_classification(&mut self, updated: UpdatedClassification) -> Option<ClassificationMap> {
+        if updated.version != self.buffer.version() {
+            return None;
+        }
+        self.note_classified(updated.classified_version);
+        Some(mem::replace(&mut self.followers.classifications, updated.map))
     }
 
     /// Returns the classifications of the current text, which the editor colors it by.
     pub const fn classifications(&self) -> &ClassificationMap {
-        &self.classifications
+        &self.followers.classifications
     }
 
     /// Takes the semantic pass's classification update `update`, worked out for the text at `version`, moving it to the
     /// current version first when the text changed since (AGENTS.md rule 25). Its spans color over the syntax pass's.
     pub fn apply_semantic_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
         let snapshot = self.buffer.snapshot();
-        if let Some(update) = self.moved_to_current(update, version) {
-            self.semantic_classifications.apply_update(&update, &snapshot);
+        if let Some(update) = moved_to_current(Cow::Owned(update), version, &self.buffer) {
+            self.followers.semantic_classifications.apply_update(&update, &snapshot);
         }
     }
 
     /// Returns the semantic pass's classifications of the current text. An edit removes those of the lines it touches,
     /// so the syntax pass's colors show there until the next semantic update.
     pub const fn semantic_classifications(&self) -> &ClassificationMap {
-        &self.semantic_classifications
+        &self.followers.semantic_classifications
     }
 
     /// Returns the spans `line` is colored by, in order and not overlapping, with offsets counted from the line's
     /// start: the semantic pass's spans, and the syntax pass's spans, or their parts, that no semantic span covers.
     pub fn colored_spans_on_line(&self, line: LineIndex) -> Vec<ClassifiedSpan> {
-        overlay(self.classifications.spans_on_line(line), self.semantic_classifications.spans_on_line(line))
+        overlay(self.followers.classifications.spans_on_line(line), self.followers.semantic_classifications.spans_on_line(line))
     }
 
     /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since
@@ -1152,13 +1158,42 @@ impl EditorModel {
     /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when the edits overlap or are out of order;
     /// the text is then unchanged.
     pub fn change_text(&mut self, edits: Vec<TextEdit>, name: &'static str) -> Result<Option<StepId>, EditorError> {
-        let before = self.history.newest();
-        let starts: HashSet<ByteOffset> = {
-            let carets: HashSet<ByteOffset> = self.selections.all().flat_map(|selection| [selection.anchor, selection.head]).collect();
-            edits.iter().map(|edit| edit.range.start).filter(|start| carets.contains(start)).collect()
-        };
-        self.apply_edits_around_carets(edits, EditRecord::change(name), |offset| starts.contains(&offset))?;
-        Ok(self.history.newest().filter(|newest| Some(*newest) != before))
+        let change = self.text_to_change().change(edits)?;
+        self.put_change(change, name)
+    }
+
+    /// Returns the text with everything that follows it, for working out a change of many places on a background thread. This is quick for a text of any
+    /// length, and the document can be edited while the change is worked out.
+    pub fn text_to_change(&self) -> TextToChange {
+        TextToChange::new(self.buffer.snapshot(), self.followers.clone(), self.revision)
+    }
+
+    /// Returns whether `change` still fits: the text was not edited since it was worked out, and no region was collapsed or expanded.
+    pub const fn takes(&self, change: &PreparedChange) -> bool {
+        change.before().version().get() == self.buffer.version().get() && change.revision == self.revision
+    }
+
+    /// Takes `change` over as one undoable step called `name`, as [`Self::change_text`] does, in a time that does not grow with the number of its edits.
+    /// Returns which step it is, or `None` when the text was that already and there is none (UNDOREDO-016).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::ChangeOutdated`] when the document does not take it any more ([`Self::takes`]); nothing changes then.
+    pub fn put_change(&mut self, change: PreparedChange, name: &'static str) -> Result<Option<StepId>, EditorError> {
+        if !self.takes(&change) {
+            return Err(EditorError::ChangeOutdated);
+        }
+        if change.edits.is_empty() || !change.changes_text {
+            return Ok(None);
+        }
+        let begins_at = |edits: &[TextEdit], offset: ByteOffset| edits.binary_search_by_key(&offset, |edit| edit.range.start).is_ok();
+        let (step, other_side) = self.take_over(change, |edits, offset| if begins_at(edits, offset) { Bias::Left } else { Bias::Right })?;
+        self.history.name_next(name);
+        self.history.record(step, EditKind::Other);
+        if let Some(kept) = other_side {
+            self.history.keep_other_side(HistoryDirection::Undo, kept);
+        }
+        Ok(self.history.newest())
     }
 
     /// Takes `change` back, which was made in the file before it was opened, and records it as the step called `name` that Redo makes next. The document counts
@@ -1172,17 +1207,20 @@ impl EditorModel {
         if self.history.can_undo() {
             return Ok(None);
         }
-        let after = self.selections.without_goals();
-        let (version, primary) = (self.buffer.version(), self.selections.primary_index());
-        let selected: Vec<Selection> = self.selections.all().collect();
-        self.apply_to_buffer(change.inverse(), RegionReach::StaysCollapsed)?;
-        let place = |offset: ByteOffset| self.buffer.map_offset(offset, version, Bias::Left).unwrap_or(offset);
-        let moved = Selections::from_selections(selected.iter().map(|selection| Selection::new(place(selection.anchor), place(selection.head))), primary);
-        let before = moved.without_goals();
+        let back = self.text_to_change().change(change.inverse().to_vec())?;
         self.inserted_pairs.clear();
-        self.replace_selections(moved);
-        let step = UndoStep { edits: change.edits().to_vec(), inverse: change.inverse().to_vec(), before, after };
-        Ok(Some(self.history.record_undone(step, name)))
+        let (UndoStep { edits, inverse, before, after }, other_side) = self.take_over(back, |_, _| Bias::Left)?;
+        let id = self.history.record_undone(UndoStep { edits: inverse, inverse: edits, before: after, after: before }, name);
+        if let Some(kept) = other_side {
+            self.history.keep_other_side(HistoryDirection::Redo, kept);
+        }
+        Ok(Some(id))
+    }
+
+    /// Takes the steps whose freeing takes long and that cannot be made again, for dropping them on a background thread.
+    pub fn take_discarded_steps(&mut self) -> Option<DiscardedSteps> {
+        let entries = self.history.take_discarded();
+        (!entries.is_empty()).then(|| DiscardedSteps(entries))
     }
 
     /// Returns how the current text differs from the text at `version`, or `None` when it does not.
@@ -1196,37 +1234,128 @@ impl EditorModel {
 
     /// Collapses or expands the region whose glyph is on `line`, as clicking the glyph does. Returns whether there is one.
     pub fn toggle_outlining_at_line(&mut self, line: LineIndex) -> bool {
-        let toggled = self.outlining.toggle_at_header(line, &self.buffer.snapshot());
-        self.widest_line.follow_rows(self.outlining.display_map());
+        let toggled = self.followers.outlining.toggle_at_header(line, &self.buffer.snapshot());
+        self.rows_changed();
         self.keep_selections_visible();
         toggled
     }
 
     /// Collapses or expands the innermost region around the primary caret. Returns whether there is one.
     pub fn toggle_outlining_expansion(&mut self) -> bool {
-        let toggled = self.outlining.toggle_innermost(self.caret_line(), &self.buffer.snapshot());
-        self.widest_line.follow_rows(self.outlining.display_map());
+        let toggled = self.followers.outlining.toggle_innermost(self.caret_line(), &self.buffer.snapshot());
+        self.rows_changed();
         self.keep_selections_visible();
         toggled
     }
 
     /// Expands every region when any is collapsed, and otherwise collapses them all (EDITOR-074).
     pub fn toggle_all_outlining(&mut self) {
-        self.outlining.toggle_all(&self.buffer.snapshot());
-        self.widest_line.follow_rows(self.outlining.display_map());
+        self.followers.outlining.toggle_all(&self.buffer.snapshot());
+        self.rows_changed();
         self.keep_selections_visible();
     }
 
     /// Turns outlining off: every region expands and the glyphs go until outlining is turned on again.
     pub fn stop_outlining(&mut self) {
-        self.outlining.expand_all(&self.buffer.snapshot());
-        self.widest_line.follow_rows(self.outlining.display_map());
+        self.followers.outlining.expand_all(&self.buffer.snapshot());
+        self.rows_changed();
         self.settings.should_show_outlining = false;
     }
 
     /// Turns outlining back on.
     pub const fn start_outlining(&mut self) {
         self.settings.should_show_outlining = true;
+    }
+
+    /// Goes through the next `count` steps of the history in `direction`, and returns the last of them. What has another side to take over goes there, and the
+    /// steps between change the text together.
+    fn go_through_history(&mut self, direction: HistoryDirection, count: usize) -> Result<Option<UndoEntry>, EditorError> {
+        let mut last = None;
+        let mut left = count;
+        while left > 0 {
+            let small_count = self.history.count_without_other_side(direction, left);
+            let taken = small_count.max(1);
+            if small_count > 0 {
+                let edits = match direction {
+                    HistoryDirection::Undo => compose_edits(self.history.undoing(small_count)),
+                    HistoryDirection::Redo => compose_edits(self.history.redoing(small_count)),
+                }?;
+                self.apply_to_buffer(&edits)?;
+            } else {
+                self.go_to_other_side(direction)?;
+            }
+            last = match direction {
+                HistoryDirection::Undo => self.history.take_undos(taken),
+                HistoryDirection::Redo => self.history.take_redos(taken),
+            };
+            left = left.saturating_sub(taken);
+        }
+        Ok(last)
+    }
+
+    /// Goes to the other side of the next step in `direction`, and leaves this side in its place. Collapsed regions stay collapsed, except those that the step
+    /// reaches into.
+    fn go_to_other_side(&mut self, direction: HistoryDirection) -> Result<(), EditorError> {
+        let Some(other_side) = self.history.other_side_mut(direction) else { return Ok(()) };
+        let version = self.buffer.version();
+        let edited = other_side.edited.clone().reversed(version);
+        self.buffer.put(&edited)?;
+        mem::swap(&mut self.followers, &mut other_side.followers);
+        self.whole_to_classify_since = (!self.followers.is_classified).then(|| self.buffer.version());
+        self.followers.collapse_as_in(&other_side.followers, (&edited, version), &self.buffer);
+        other_side.edited = edited;
+        Ok(())
+    }
+
+    /// Makes the text of `change` the text, with every end of a selection at its text, on the side that `bias_of` says for it and the edits. Returns the step
+    /// that this was, and the side that was left when the edits are so many that it is worth keeping.
+    fn take_over(&mut self, change: PreparedChange, bias_of: impl Fn(&[TextEdit], ByteOffset) -> Bias) -> Result<(UndoStep, Option<OtherSide>), EditorError> {
+        let PreparedChange { edits, inverse, edited, followers, was_classified, .. } = change;
+        let version = self.buffer.version();
+        self.buffer.put(&edited)?;
+        let left_followers = mem::replace(&mut self.followers, followers);
+        if !was_classified {
+            self.whole_to_classify_since = Some(self.buffer.version());
+        }
+        self.move_inserted_pairs(&edits, version);
+        let before = self.selections.without_goals();
+        let place = |offset: ByteOffset| self.buffer.map_offset(offset, version, bias_of(&edits, offset)).unwrap_or(offset);
+        let moved = self.selections.all().map(|selection| Selection::new(place(selection.anchor), place(selection.head)));
+        self.replace_selections(Selections::from_selections(moved, self.selections.primary_index()));
+        let other_side = (edits.len() >= EDITS_OF_A_LARGE_CHANGE).then_some(OtherSide { edited, followers: left_followers });
+        Ok((UndoStep { edits, inverse, before, after: self.selections.without_goals() }, other_side))
+    }
+
+    /// Moves the pairs typing inserted along with `edits`, which changed the text at `version`, and forgets those of which an edit removed a character.
+    fn move_inserted_pairs(&mut self, edits: &[TextEdit], version: TextVersion) {
+        let buffer = &self.buffer;
+        let moved = |offset: ByteOffset| {
+            let next = edits.partition_point(|edit| edit.range.end <= offset);
+            let is_removed = edits.get(next).is_some_and(|edit| edit.range.start <= offset);
+            // Text inserted right at a character goes before it.
+            if is_removed { None } else { buffer.map_offset(offset, version, Bias::Right).ok() }
+        };
+        self.inserted_pairs.retain_mut(|inserted| match (moved(inserted.open), moved(inserted.close)) {
+            (Some(open), Some(close)) => {
+                (inserted.open, inserted.close) = (open, close);
+                true
+            }
+            (None, _) | (_, None) => false,
+        });
+    }
+
+    /// Takes note that an update of the classifications was worked in, which was worked out for the text at `version`.
+    fn note_classified(&mut self, version: TextVersion) {
+        self.followers.is_classified = version == self.buffer.version();
+        if self.whole_to_classify_since.is_some_and(|since| version >= since) {
+            self.whole_to_classify_since = None;
+        }
+    }
+
+    /// Takes note that other regions or rows show than before.
+    fn rows_changed(&mut self) {
+        self.followers.follow_rows();
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// Replaces the selections, ending any typing run, column selection or expansion under way.
@@ -1405,7 +1534,7 @@ impl EditorModel {
             return Caret { selection: Selection::caret(edge), goal_column: None, virtual_space: VirtualSpace::default(), padding: Padding::Spaces };
         }
         let (mut target, goal_column) = self.target_of(caret, movement, snapshot);
-        if let Some(hidden) = self.outlining.collapsed_range_containing(target, snapshot) {
+        if let Some(hidden) = self.followers.outlining.collapsed_range_containing(target, snapshot) {
             target = if target > selection.head { hidden.end } else { hidden.start };
         }
         let moved = match mode {
@@ -1435,7 +1564,7 @@ impl EditorModel {
             Movement::Down => self.vertical_target(caret, snapshot, 1),
             Movement::Row(row) => {
                 let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.tab_size));
-                let row_line = self.outlining.display_map().line_of_row(row);
+                let row_line = self.followers.outlining.display_map().line_of_row(row);
                 (offset_at_visual_column(snapshot, row_line, goal, self.settings.tab_size), Some(goal))
             }
             Movement::PageUp(rows) => self.vertical_target(caret, snapshot, -isize::try_from(rows).unwrap_or(isize::MAX)),
@@ -1445,7 +1574,7 @@ impl EditorModel {
 
     /// Returns the offset `rows` rows below `caret` (above when negative), at its goal column.
     fn vertical_target(&self, caret: Caret, snapshot: &TextSnapshot, rows: isize) -> (ByteOffset, Option<usize>) {
-        let display = self.outlining.display_map();
+        let display = self.followers.outlining.display_map();
         let past_line_end = if caret.padding == Padding::Indentation { caret.virtual_space.head } else { 0 };
         let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.tab_size).saturating_add(past_line_end));
         let row = display.row_of_line(snapshot.line_of(caret.selection.head)).get();
@@ -1518,6 +1647,7 @@ impl EditorModel {
         let current = self.selection().range();
         let around = snapshot.line_start(snapshot.line_of(current.start)).unwrap_or_default()..current.end;
         let mut regions: Vec<Range<ByteOffset>> = self
+            .followers
             .outlining
             .regions()
             .reaching(around)
@@ -1569,7 +1699,7 @@ impl EditorModel {
     /// to; `None` at the first line.
     fn unit_above(&self, snapshot: &TextSnapshot, line: LineIndex) -> Option<RangeInclusive<LineIndex>> {
         let above = LineIndex::new(line.get().checked_sub(1)?);
-        let collapsed = self.outlining.collapsed_regions_hiding(above, snapshot).map(|region| region.header_line(snapshot)).min();
+        let collapsed = self.followers.outlining.collapsed_regions_hiding(above, snapshot).map(|region| region.header_line(snapshot)).min();
         Some(collapsed.unwrap_or(above)..=above)
     }
 
@@ -1578,7 +1708,7 @@ impl EditorModel {
     fn unit_below(&self, snapshot: &TextSnapshot, line: LineIndex) -> Option<RangeInclusive<LineIndex>> {
         let below = LineIndex::new(line.get().saturating_add(1));
         snapshot.line_start(below)?;
-        let collapsed = self.outlining.region_at_header(below, snapshot).filter(|region| self.outlining.is_collapsed(region));
+        let collapsed = self.followers.outlining.region_at_header(below, snapshot).filter(|region| self.followers.outlining.is_collapsed(region));
         Some(collapsed.map_or(below..=below, |region| below..=region.close_line(snapshot)))
     }
 
@@ -1733,11 +1863,11 @@ impl EditorModel {
                 continue;
             }
             match pair {
-                Some(_) if !selection.is_empty() && wraps_selection(&snapshot, selection, &self.classifications) => {
+                Some(_) if !selection.is_empty() && wraps_selection(&snapshot, selection, &self.followers.classifications) => {
                     wrapped.push(index);
                     edits.push(CaretEdit::opening(selection, typed.clone()));
                 }
-                Some(pair) if selection.is_empty() && inserts_closer(pair, &snapshot, selection.head, &self.classifications) => {
+                Some(pair) if selection.is_empty() && inserts_closer(pair, &snapshot, selection.head, &self.followers.classifications) => {
                     opened.push(index);
                     edits.push(self.typing_edit(&snapshot, caret, &typed, length));
                 }
@@ -1868,37 +1998,21 @@ impl EditorModel {
 
     /// Applies `edits` as one undoable step recorded as `record` says, then selects what `selections_after` gives for the new text.
     fn apply_edits(&mut self, edits: Vec<TextEdit>, record: EditRecord, selections_after: impl FnOnce(&TextBuffer) -> Selections) -> Result<(), EditorError> {
-        let snapshot = self.buffer.snapshot();
-        let mut inverse = Vec::with_capacity(edits.len());
-        let mut changes_text = edits.is_empty();
-        let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
-        for edit in &edits {
-            let removed = snapshot.text_in(edit.range.clone())?.into_owned();
-            changes_text |= removed != edit.text;
-            let start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
-            inverse.push(TextEdit::new(ByteOffset::new(start)..ByteOffset::new(start.saturating_add(edit.text.len())), removed.clone()));
-            removed_before = removed_before.saturating_add(removed.len());
-            inserted_before = inserted_before.saturating_add(edit.text.len());
-        }
+        let (inverse, changes_text) = inverse_of(&edits, &self.buffer.snapshot())?;
         if !changes_text {
             // The text is what it was, so there is no step to undo (UNDOREDO-016).
             let after = selections_after(&self.buffer);
             self.replace_selections(after);
             return Ok(());
         }
-        self.apply_to_buffer(&edits, record.reach)?;
+        let version = self.buffer.version();
+        self.apply_to_buffer(&edits)?;
         let before = self.selections.without_goals();
         let after = selections_after(&self.buffer);
         self.selections = after.clone();
         self.column_selection = None;
         self.expansions.clear();
-        self.inserted_pairs.retain_mut(|inserted| match (moved_through(inserted.open, &edits), moved_through(inserted.close, &edits)) {
-            (Some(open), Some(close)) => {
-                (inserted.open, inserted.close) = (open, close);
-                true
-            }
-            (None, _) | (_, None) => false,
-        });
+        self.move_inserted_pairs(&edits, version);
         self.forget_pairs_left();
         self.history.name_next(record.name);
         self.history.record(UndoStep { edits, inverse, before, after: after.without_goals() }, record.kind);
@@ -1923,32 +2037,14 @@ impl EditorModel {
         });
     }
 
-    /// Applies `edits` to the buffer and moves the outlining along, with the collapsed regions that they change as `reach` says.
-    fn apply_to_buffer(&mut self, edits: &[TextEdit], reach: RegionReach) -> Result<(), EditorError> {
+    /// Applies `edits` to the buffer and moves what follows the text along. Collapsed regions that they change expand.
+    fn apply_to_buffer(&mut self, edits: &[TextEdit]) -> Result<(), EditorError> {
         if edits.is_empty() {
             return Ok(());
         }
-        let version = self.buffer.version();
-        let before = self.buffer.snapshot();
-        let after = self.buffer.apply(edits)?;
-        self.classifications.apply_edits(edits, &before, &after);
-        self.semantic_classifications.apply_edits_clearing_lines(edits, &before, &after);
-        let (mut removed_before, mut inserted_before) = (0_usize, 0_usize);
-        let edited: Vec<Range<ByteOffset>> = edits
-            .iter()
-            .map(|edit| {
-                let start = edit.range.start.get().saturating_sub(removed_before).saturating_add(inserted_before);
-                removed_before = removed_before.saturating_add(edit.range.end.get().saturating_sub(edit.range.start.get()));
-                inserted_before = inserted_before.saturating_add(edit.text.len());
-                ByteOffset::new(start)..ByteOffset::new(start.saturating_add(edit.text.len()).max(start.saturating_add(1)))
-            })
-            .collect();
-        match reach {
-            RegionReach::Expands => self.outlining.map_forward(&self.buffer, version, &edited),
-            RegionReach::StaysCollapsed => self.outlining.map_forward_collapsed(&self.buffer, version, &edited),
-        }
-        self.widest_line.apply_edits(edits, &before, &after);
-        self.widest_line.follow_rows(self.outlining.display_map());
+        let edited = EditedText::new(&self.buffer.snapshot(), edits)?;
+        self.buffer.put(&edited)?;
+        self.followers.follow(edits, &edited, &self.buffer, RegionReach::Expands);
         Ok(())
     }
 
@@ -1960,7 +2056,8 @@ impl EditorModel {
             .selections
             .all()
             .map(|selection| {
-                let hidden = [selection.head, selection.anchor].into_iter().find_map(|offset| self.outlining.collapsed_range_containing(offset, &snapshot));
+                let hidden =
+                    [selection.head, selection.anchor].into_iter().find_map(|offset| self.followers.outlining.collapsed_range_containing(offset, &snapshot));
                 hidden.map_or(selection, |range| Selection::caret(snapshot.line_start(snapshot.line_of(range.start)).unwrap_or(range.start)))
             })
             .collect();
@@ -1969,6 +2066,10 @@ impl EditorModel {
         }
     }
 }
+
+/// Steps that cannot be made again, which are only there to be dropped ([`EditorModel::take_discarded_steps`]).
+#[derive(Debug)]
+pub struct DiscardedSteps(#[expect(dead_code, reason = "Dropping it is all that it is for.")] Vec<UndoEntry>);
 
 /// Returns `caret`, of a column of carets, moved one column by Left or Right through the space past its line's end,
 /// collapsing its selection; `None` for other movements and for carets that leave or never reach that space
@@ -2180,19 +2281,6 @@ fn lines_text_range(snapshot: &TextSnapshot, lines: &RangeInclusive<LineIndex>) 
 fn indentation_of(snapshot: &TextSnapshot, line: LineIndex) -> String {
     let start = snapshot.line_start(line).unwrap_or_default();
     snapshot.text_in(start..first_non_space(snapshot, line)).map_or_else(|_| String::new(), Cow::into_owned)
-}
-
-/// Returns where the character at `offset` is after `edits`, ordered ranges of the text before them, or `None` when
-/// an edit removed it. Text inserted right at `offset` goes before the character.
-fn moved_through(offset: ByteOffset, edits: &[TextEdit]) -> Option<ByteOffset> {
-    let mut position = offset.get();
-    for edit in edits.iter().take_while(|edit| edit.range.start <= offset) {
-        if offset < edit.range.end {
-            return None;
-        }
-        position = position.saturating_add(edit.text.len()).saturating_sub(edit.range.end.get().saturating_sub(edit.range.start.get()));
-    }
-    Some(ByteOffset::new(position))
 }
 
 /// Returns where `offset` is after `edits`, ordered ranges of the text before them: text inserted right at `offset`

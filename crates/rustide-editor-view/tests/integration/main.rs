@@ -1,6 +1,7 @@
 //! Integration tests for `rustide-editor-view`.
 
 mod changed_knowledge;
+mod changes_put_in_place;
 mod closed_documents;
 mod completion_list_view;
 mod corner_box;
@@ -10,6 +11,7 @@ mod hostile_input;
 mod language_support;
 mod new_file_contents;
 mod opening_at_places;
+mod prepared_changes;
 mod text_editor;
 mod text_surface;
 mod text_surface_drawing;

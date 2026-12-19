@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-find-in-files`.
 
 mod agents;
+mod changing_open_documents;
 mod file_types;
 mod file_types_box;
 mod find_in_files;

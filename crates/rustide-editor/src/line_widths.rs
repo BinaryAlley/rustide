@@ -1,23 +1,21 @@
 //! The [`LineWidths`] type.
 
-use std::{iter, ops::Range};
+use std::{iter, ops::Range, sync::Arc};
 
 use rustide_text::{ByteOffset, LineIndex, TextEdit, TextSnapshot};
 
-use crate::{DisplayMap, next_column};
-
-/// The most lines of a block.
-const MAXIMUM_BLOCK_LENGTH: usize = 512;
-
-/// How many lines the blocks have at most that a full one is taken apart into, so that each has room for more.
-const SPLIT_BLOCK_LENGTH: usize = 256;
+use crate::{
+    DisplayMap,
+    line_blocks::{LineBlock, blocks_of, replace_lines},
+    next_column,
+};
 
 /// How many columns each line of a text spans, with the widest line of each block of up to 512 lines, so that finding the widest line of the text takes
 /// looking at the blocks and not at the lines, also when the widest line gets shorter or goes (EDITOR-136).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineWidths {
     /// The lines in blocks, of which none is empty.
-    blocks: Vec<WidthBlock>,
+    blocks: Vec<Arc<WidthBlock>>,
 }
 
 /// Some lines that follow each other.
@@ -41,35 +39,19 @@ pub(crate) struct WidthChange {
 impl LineWidths {
     /// Measures every line of `snapshot`. It looks at the whole text, so a long one is measured in the background.
     pub(crate) fn measured(snapshot: &TextSnapshot, tab_size: usize) -> Self {
-        Self::new(&widths_of(snapshot.chars_after(ByteOffset::default()), usize::MAX, tab_size))
+        Self { blocks: blocks_of(widths_of(snapshot.chars_after(ByteOffset::default()), usize::MAX, tab_size)) }
     }
 
     /// Measures the first `character_count` characters of `snapshot`. The lines after them count as empty until they are measured.
     pub(crate) fn measured_at_start(snapshot: &TextSnapshot, character_count: usize, tab_size: usize) -> Self {
         let mut widths = widths_of(snapshot.chars_after(ByteOffset::default()).take(character_count), usize::MAX, tab_size);
         widths.resize(snapshot.line_count(), 0);
-        Self::new(&widths)
-    }
-
-    /// Creates the widths of lines of `widths` columns.
-    fn new(widths: &[u32]) -> Self {
-        Self { blocks: widths.chunks(MAXIMUM_BLOCK_LENGTH).map(WidthBlock::new).collect() }
+        Self { blocks: blocks_of(widths) }
     }
 
     /// Takes over `changes`, which are those of one edit, in order.
     pub(crate) fn apply(&mut self, changes: &[WidthChange]) {
-        // From the end to the start, no change moves the lines of the next one, and the search for its blocks goes on where the one before ended.
-        let mut index = self.blocks.len();
-        let mut start: usize = self.blocks.iter().map(|block| block.widths.len()).sum();
-        for change in changes.iter().rev() {
-            while start > change.lines.start
-                && let Some(block) = index.checked_sub(1).and_then(|before| self.blocks.get(before))
-            {
-                index = index.saturating_sub(1);
-                start = start.saturating_sub(block.widths.len());
-            }
-            self.replace(index, start, change);
-        }
+        replace_lines(&mut self.blocks, changes.iter().map(|change| (change.lines.clone(), change.widths.iter().copied())));
     }
 
     /// Returns the columns of the widest line that `display` shows.
@@ -94,37 +76,31 @@ impl LineWidths {
         }
         usize::try_from(widest).unwrap_or(usize::MAX)
     }
-
-    /// Does `change`, whose lines begin in the block at `index`, which begins with the line `start`.
-    fn replace(&mut self, index: usize, start: usize, change: &WidthChange) {
-        let (mut last, mut last_start) = (index, start);
-        while let Some(block) = self.blocks.get(last)
-            && last_start.saturating_add(block.widths.len()) < change.lines.end
-        {
-            last = last.saturating_add(1);
-            last_start = last_start.saturating_add(block.widths.len());
-        }
-        let kept_before = self.blocks.get(index).and_then(|block| block.widths.get(..change.lines.start.saturating_sub(start))).unwrap_or_default();
-        let kept_after = self.blocks.get(last).and_then(|block| block.widths.get(change.lines.end.saturating_sub(last_start)..)).unwrap_or_default();
-        let widths = [kept_before, &change.widths, kept_after].concat();
-        let length = if widths.len() > MAXIMUM_BLOCK_LENGTH { widths.len().div_ceil(widths.len().div_ceil(SPLIT_BLOCK_LENGTH)) } else { MAXIMUM_BLOCK_LENGTH };
-        let end = last.saturating_add(1).min(self.blocks.len());
-        self.blocks.splice(index.min(end)..end, widths.chunks(length).map(WidthBlock::new));
-    }
 }
 
 impl WidthBlock {
-    /// Creates the block of lines of `widths` columns.
-    fn new(widths: &[u32]) -> Self {
-        Self { widths: widths.to_vec(), widest: widths.iter().copied().max().unwrap_or_default() }
-    }
-
     /// Returns the columns of the widest of `lines`, counted from the first one of the block.
     fn widest_in(&self, lines: Range<usize>) -> u32 {
         if lines == (0..self.widths.len()) {
             return self.widest;
         }
         self.widths.get(lines).and_then(|widths| widths.iter().copied().max()).unwrap_or_default()
+    }
+}
+
+impl LineBlock for WidthBlock {
+    type Line = u32;
+
+    fn new(widths: Vec<u32>) -> Self {
+        Self { widest: widths.iter().copied().max().unwrap_or_default(), widths }
+    }
+
+    fn line_count(&self) -> usize {
+        self.widths.len()
+    }
+
+    fn into_lines(self) -> Vec<u32> {
+        self.widths
     }
 }
 

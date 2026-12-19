@@ -1,42 +1,46 @@
 //! The [`ClassificationMap`] type.
 
-use std::{mem, ops::Range};
+use std::{
+    ops::{Range, RangeInclusive},
+    sync::Arc,
+};
 
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextEdit, TextSnapshot};
+
+use crate::line_blocks::{LineBlock, replace_lines};
 
 /// The classified spans of a document's text, which the editor colors it by.
 ///
 /// The spans are kept line by line, with offsets counted from the start of their line, so an edit only moves the
 /// spans of the lines it touches, however long the document is.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ClassificationMap {
-    /// The spans of each line, in order, with offsets from the line's start.
-    lines: Vec<Vec<ClassifiedSpan>>,
+    /// The lines in blocks, of which none is empty. There are none until the text is classified.
+    blocks: Vec<Arc<SpanBlock>>,
+    /// The first line of each block.
+    starts: Vec<usize>,
 }
 
 impl ClassificationMap {
     /// Returns the spans on `line`, in order and not overlapping, with offsets counted from the line's start; none for
     /// a line without classifications or past the last line.
     pub fn spans_on_line(&self, line: LineIndex) -> &[ClassifiedSpan] {
-        self.lines.get(line.get()).map_or(&[], Vec::as_slice)
+        self.lines_from(line.get()).next().map_or(&[], Vec::as_slice)
     }
 
     /// Replaces the classifications in `update`'s range with its spans. `snapshot` is the text the map describes, and
     /// the update's offsets count from its start. A span that runs over a line break is split into one span per line,
     /// each ending at its line's end (before the line break).
     pub fn apply_update(&mut self, update: &ClassificationUpdate, snapshot: &TextSnapshot) {
-        self.lines.resize_with(snapshot.line_count(), Vec::new);
+        self.resize(snapshot.line_count());
         let range = update.range.start.min(snapshot.length())..update.range.end.min(snapshot.length());
         let lines = snapshot.line_of(range.start).get()..snapshot.line_of(range.end).get().saturating_add(1);
-        let mut spans: Vec<ClassifiedSpan> = absolute_spans(self.lines.get(lines.clone()).unwrap_or_default(), lines.start, snapshot)
-            .into_iter()
-            .flat_map(|span| outside(&span, &range))
-            .collect();
+        let mut spans: Vec<ClassifiedSpan> = self.absolute_spans(lines.clone(), snapshot).into_iter().flat_map(|span| outside(&span, &range)).collect();
         spans.extend(update.spans.iter().filter(|span| span.range.start >= range.start && span.range.end <= range.end).cloned());
         spans.sort_by_key(|span| span.range.start);
         let rebuilt = split_by_line(&spans, lines.clone(), snapshot);
-        self.lines.splice(lines, rebuilt);
+        self.replace([(lines, rebuilt)]);
     }
 
     /// Moves the classifications along with `edits`, which turned the text `before` into the text `after`; the edits'
@@ -44,64 +48,131 @@ impl ClassificationMap {
     /// keeps the part that is left; text inserted strictly inside a span becomes part of it, and text inserted at a
     /// span's edge or replacing a whole span has no classification until the next update.
     pub fn apply_edits(&mut self, edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot) {
-        let (Some(first), Some(last)) = (edits.first(), edits.last()) else { return };
-        if self.lines.is_empty() {
-            return;
-        }
-        self.lines.resize_with(before.line_count(), Vec::new);
-        let first_line = before.line_of(first.range.start).get();
-        let old_lines = first_line..before.line_of(last.range.end).get().saturating_add(1);
-        let mut untouched = self.lines.get_mut(old_lines.clone()).unwrap_or_default().iter_mut().map(mem::take);
-        let mut rebuilt: Vec<Vec<ClassifiedSpan>> = Vec::with_capacity(old_lines.len());
-        let mut line = first_line;
-        let mut growth = 0_isize;
-        for group in edits.chunk_by(|edit, next| before.line_of(next.range.start) <= before.line_of(edit.range.end)) {
-            let (Some(group_first), Some(group_last)) = (group.first(), group.last()) else { continue };
-            let group_lines = before.line_of(group_first.range.start).get()..before.line_of(group_last.range.end).get().saturating_add(1);
-            // The lines between two groups move as they are: their spans count from their own start.
-            rebuilt.extend(untouched.by_ref().take(group_lines.start.saturating_sub(line)));
-            let old_spans: Vec<Vec<ClassifiedSpan>> = untouched.by_ref().take(group_lines.len()).collect();
-            let new_start = after.line_of(shifted(group_first.range.start, growth)).get();
-            let spans = moved_spans(absolute_spans(&old_spans, group_lines.start, before), group, &mut growth);
-            let old_end = before.line_end(LineIndex::new(group_lines.end.saturating_sub(1))).unwrap_or_else(|| before.length());
-            let new_lines = new_start..after.line_of(shifted(old_end, growth)).get().saturating_add(1);
-            rebuilt.extend(split_by_line(&spans, new_lines, after));
-            line = group_lines.end;
-        }
-        drop(untouched);
-        self.lines.splice(old_lines, rebuilt);
-        self.lines.resize_with(after.line_count(), Vec::new);
+        self.follow_edits(edits, before, after, |lines, _, _| lines);
     }
 
     /// Moves the classifications along with `edits` as [`ClassificationMap::apply_edits`] does, then removes those of
     /// every line of `after` that an edit's new text touches.
     pub(crate) fn apply_edits_clearing_lines(&mut self, edits: &[TextEdit], before: &TextSnapshot, after: &TextSnapshot) {
-        self.apply_edits(edits, before, after);
-        let mut growth = 0_isize;
-        for edit in edits {
-            let start = shifted(edit.range.start, growth);
-            let end = ByteOffset::new(start.get().saturating_add(edit.text.len()));
-            for line in after.line_of(start).get()..=after.line_of(end).get() {
-                if let Some(spans) = self.lines.get_mut(line) {
+        self.follow_edits(edits, before, after, |mut lines, first_line, touched| {
+            for line in touched.iter().flat_map(Clone::clone) {
+                if let Some(spans) = lines.get_mut(line.saturating_sub(first_line)) {
                     spans.clear();
                 }
             }
-            growth = growth.saturating_add(growth_of(edit));
+            lines
+        });
+    }
+
+    /// Moves the classifications along with `edits`, which turned `before` into `after`. The new lines of each group of edits that share lines go through
+    /// `finish`, with the number of the first of them and the lines that the new text of each edit touches.
+    fn follow_edits(
+        &mut self,
+        edits: &[TextEdit],
+        before: &TextSnapshot,
+        after: &TextSnapshot,
+        finish: impl Fn(Vec<LineSpans>, usize, &[RangeInclusive<usize>]) -> Vec<LineSpans>,
+    ) {
+        if self.blocks.is_empty() || edits.is_empty() {
+            return;
         }
+        self.resize(before.line_count());
+        let mut growth = 0_isize;
+        let mut changes = Vec::new();
+        for group in edits.chunk_by(|edit, next| before.line_of(next.range.start) <= before.line_of(edit.range.end)) {
+            let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
+            let old_lines = before.line_of(first.range.start).get()..before.line_of(last.range.end).get().saturating_add(1);
+            let new_start = after.line_of(shifted(first.range.start, growth)).get();
+            let mut moved_before = growth;
+            let touched: Vec<RangeInclusive<usize>> = group
+                .iter()
+                .map(|edit| {
+                    let start = shifted(edit.range.start, moved_before);
+                    moved_before = moved_before.saturating_add(growth_of(edit));
+                    after.line_of(start).get()..=after.line_of(ByteOffset::new(start.get().saturating_add(edit.text.len()))).get()
+                })
+                .collect();
+            let spans = moved_spans(self.absolute_spans(old_lines.clone(), before), group, &mut growth);
+            let old_end = before.line_end(LineIndex::new(old_lines.end.saturating_sub(1))).unwrap_or_else(|| before.length());
+            let new_lines = new_start..after.line_of(shifted(old_end, growth)).get().saturating_add(1);
+            changes.push((old_lines, finish(split_by_line(&spans, new_lines, after), new_start, &touched)));
+        }
+        self.replace(changes);
+        self.resize(after.line_count());
+    }
+
+    /// Puts others in the place of lines, as [`replace_lines`] does.
+    fn replace(&mut self, changes: impl IntoIterator<Item = (Range<usize>, Vec<LineSpans>)>) {
+        replace_lines(&mut self.blocks, changes);
+        let mut next_start = 0_usize;
+        self.starts.clear();
+        self.starts.extend(self.blocks.iter().map(|block| {
+            let start = next_start;
+            next_start = next_start.saturating_add(block.0.len());
+            start
+        }));
+    }
+
+    /// Makes it one of `line_count` lines: more get no spans, and of fewer the last ones go.
+    fn resize(&mut self, line_count: usize) {
+        let known_count = self.starts.last().zip(self.blocks.last()).map_or(0, |(start, block)| start.saturating_add(block.0.len()));
+        if known_count != line_count {
+            let added = vec![LineSpans::new(); line_count.saturating_sub(known_count)];
+            self.replace([(line_count.min(known_count)..known_count, added)]);
+        }
+    }
+
+    /// Returns the spans of each line from `line` on.
+    fn lines_from(&self, line: usize) -> impl Iterator<Item = &LineSpans> {
+        let index = self.starts.partition_point(|start| *start <= line).saturating_sub(1);
+        let skipped = line.saturating_sub(self.starts.get(index).copied().unwrap_or_default());
+        self.blocks.iter().skip(index).flat_map(|block| &block.0).skip(skipped)
+    }
+
+    /// Returns the spans of `lines` of `snapshot`, the text it describes, with offsets counted from the text's start.
+    fn absolute_spans(&self, lines: Range<usize>, snapshot: &TextSnapshot) -> Vec<ClassifiedSpan> {
+        let mut spans = Vec::new();
+        for (line, line_spans) in lines.clone().zip(self.lines_from(lines.start)).filter(|(_, line_spans)| !line_spans.is_empty()) {
+            let line_start = snapshot.line_start(LineIndex::new(line)).unwrap_or_default().get();
+            spans.extend(line_spans.iter().map(|span| ClassifiedSpan {
+                range: ByteOffset::new(line_start.saturating_add(span.range.start.get()))..ByteOffset::new(line_start.saturating_add(span.range.end.get())),
+                classification: span.classification,
+            }));
+        }
+        spans
     }
 }
 
-/// Returns the spans of `lines`, the lines of `snapshot` from `first_line` on, with offsets counted from the text's start.
-fn absolute_spans(lines: &[Vec<ClassifiedSpan>], first_line: usize, snapshot: &TextSnapshot) -> Vec<ClassifiedSpan> {
-    let mut spans = Vec::new();
-    for (index, line_spans) in lines.iter().enumerate().filter(|(_, line_spans)| !line_spans.is_empty()) {
-        let line_start = snapshot.line_start(LineIndex::new(first_line.saturating_add(index))).unwrap_or_default().get();
-        spans.extend(line_spans.iter().map(|span| ClassifiedSpan {
-            range: ByteOffset::new(line_start.saturating_add(span.range.start.get()))..ByteOffset::new(line_start.saturating_add(span.range.end.get())),
-            classification: span.classification,
-        }));
+impl PartialEq for ClassificationMap {
+    /// Returns whether the lines have the same spans, whatever blocks they are in.
+    fn eq(&self, other: &Self) -> bool {
+        self.lines_from(0).eq(other.lines_from(0))
     }
-    spans
+}
+
+impl Eq for ClassificationMap {}
+
+/// The spans of a line, in order, with offsets from its start.
+type LineSpans = Vec<ClassifiedSpan>;
+
+/// The spans of some lines that follow each other.
+#[derive(Debug, Clone)]
+struct SpanBlock(Vec<LineSpans>);
+
+impl LineBlock for SpanBlock {
+    type Line = LineSpans;
+
+    fn new(lines: Vec<LineSpans>) -> Self {
+        Self(lines)
+    }
+
+    fn line_count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn into_lines(self) -> Vec<LineSpans> {
+        self.0
+    }
 }
 
 /// Returns what is left of `spans`, in order, after `edits`, whose ranges refer to the text the spans were in. `growth` is how many bytes the text grew before
@@ -175,7 +246,7 @@ fn moved(span: ClassifiedSpan, replaced: Range<ByteOffset>, inserted: usize) -> 
 
 /// Returns the spans of each of `lines` of `snapshot`, from `spans` counted from the text's start, each cut at its
 /// line's end and counted from its line's start.
-fn split_by_line(spans: &[ClassifiedSpan], lines: Range<usize>, snapshot: &TextSnapshot) -> Vec<Vec<ClassifiedSpan>> {
+fn split_by_line(spans: &[ClassifiedSpan], lines: Range<usize>, snapshot: &TextSnapshot) -> Vec<LineSpans> {
     let mut remaining = spans.iter().peekable();
     lines
         .map(|line| {

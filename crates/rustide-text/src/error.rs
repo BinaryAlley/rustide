@@ -41,6 +41,14 @@ pub enum TextError {
         /// The buffer's current version.
         current: TextVersion,
     },
+    /// The change was worked out for another version of the text than the current one.
+    #[error("the change is one of version {version}, but the text is at {current}")]
+    OtherVersion {
+        /// The version that the change belongs to.
+        version: TextVersion,
+        /// The buffer's current version.
+        current: TextVersion,
+    },
     /// The bytes are not valid UTF-8 text.
     #[error("the file is not UTF-8 text: invalid bytes at {offset}")]
     InvalidUtf8 {
