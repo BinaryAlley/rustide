@@ -262,6 +262,11 @@ All of this is decision, 2026-12-19, except where marked.
   `find-in-files.results-windows` lists the windows; that of a window has `filter`, `grouping` and `searchText`. Settings:
   `find-in-files.file-types`, `find-in-files.earlier-file-types`, `find-in-files.include-miscellaneous-files`,
   `find-in-files.group-by`, `find-in-files.list-view`, `find-in-files.keep-results-by-default`.
+- **FINDFILES-079** (stage 2) — **The window with the keyboard.** Tab goes to the next control and Shift+Tab to the one before,
+  in the order in which they are shown, and from the last to the first. Controls that are disabled or not implemented are
+  passed over. Space switches a check box and presses a button, and Enter presses the button that has the focus. Arrow
+  down in the search text, the new text, Look in and File types opens the list, as QUICKFIND-056 says. The control with
+  the focus has the outline of THEMEDARK-245. A tab character is looked for with `\t` in a regular expression.
 
 ### Replacing
 
