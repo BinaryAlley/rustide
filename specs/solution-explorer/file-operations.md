@@ -155,7 +155,11 @@ operations must look and work the same.
   - only folders, ending with `/`: they are made, and no file;
   - several, separated by commas: all are made.
 
-  `..`, a drive or a `/` at the start are refused: the dialog makes files below the folder it shows (decision).
+  `..`, a drive or a `/` at the start are refused: the dialog makes files below the folder it shows (decision). The
+  message for them is "Only names and folders below this one are possible here.", and for nothing between two commas
+  "A name is missing between two commas." The same name twice in one list, without regard to case where the disk makes no
+  difference, is refused with "Customer.cs is in the list twice." Nothing of a list is made when one entry is refused
+  (decision, 2026-12-19).
 - **FILEOP-024** (stage 1) — **The message** follows the typing, and Add is disabled while there is one (decision). An
   empty box has no message, but Add is disabled. A bad name has that of FILEOP-075. For a name that exists it says
   "Customer.cs already exists here." Nothing is replaced from this dialog.
@@ -190,6 +194,10 @@ operations must look and work the same.
   every kind of type Rustide ever creates a file for: class, struct, record, enum, interface and any other, also from
   the templates of stage 10 (operator, 2026-12-18). Only in a project whose C# version does not know this form, below C#
   10, the namespace has braces, because the new file would not compile otherwise (decision).
+- **FILEOP-019** (stage 1) — **Names in a new C# file** (decision, 2026-12-19). What cannot stand in a name of C# becomes
+  "_", one that begins with a digit gets "_" before it, and a keyword gets "@", so `class.cs` holds `@class`. The same
+  holds for each part of the namespace that comes from a folder. The setting of OPTCSHARP-005 decides between
+  file-scoped and block-scoped; an `.editorconfig` of the solution will go before it once Rustide reads such files.
 - **FILEOP-027** (stage 1) — The contents come from the language that owns the extension, through an extension point, so
   that a later language brings its own (AGENTS.md rule 57).
 - **FILEOP-028** (stage 10) — **Show All Templates**: a window with a list of templates by category, a search box, a
