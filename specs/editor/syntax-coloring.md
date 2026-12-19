@@ -73,6 +73,11 @@ The product's own labels for these kinds in its options were not recorded.
   after packages were restored (RESTORE-012), every open document gets its new colors by itself: those on screen at
   once, the others when they are shown. Until the new colors are there the old ones stay, so nothing flickers. Text,
   carets, selections, scroll position and the steps of Undo do not change. A completion list that is open stays.
+- **SYNTAX-084** — **What is on screen comes first** (decision, 2026-12-19). While a solution is being loaded for the
+  language services, the projects of the open documents and what they need are loaded before all others, those of the
+  documents on screen first. Their colors and completion come as soon as that is done, not only when the whole solution
+  is there (measured with 77 small projects on a busy computer: 2 to 12 seconds against 18 to 35). A document that is
+  opened meanwhile moves its project to the front. At the end everything is as if it had been loaded at once.
 - **SYNTAX-007** — Text keeps its colors on the caret's line, inside the selection (the selection fill,
   THEMEDARK-056, is drawn behind it; EDITOR-034) and inside the highlight that marks other references to the name at
   the caret (observed: colors measured inside a selection were unchanged).
