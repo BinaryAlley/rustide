@@ -184,6 +184,49 @@ impl Home {
         values.extend(changes.as_object().cloned().unwrap_or_default());
         fs::write(self.settings_file(), Value::Object(values).to_string())
     }
+
+    /// Keeps everybody from reading the settings file in `way`, on every system, until [`Self::release`]. What it holds is kept beside it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the files could not be changed.
+    pub(crate) fn hold(&self, way: Hold) -> io::Result<()> {
+        let file = self.settings_file();
+        fs::rename(&file, self.held_file())?;
+        match way {
+            Hold::Folder => fs::create_dir_all(&file),
+            Hold::HalfWritten => fs::write(&file, "{\"mcp.enabled\": tr"),
+        }
+    }
+
+    /// Lets the settings file be read again, with what it held before [`Self::hold`].
+    ///
+    /// # Errors
+    ///
+    /// Returns why the files could not be changed.
+    pub(crate) fn release(&self) -> io::Result<()> {
+        let file = self.settings_file();
+        if file.is_dir() {
+            fs::remove_dir(&file)?;
+        } else {
+            fs::remove_file(&file)?;
+        }
+        fs::rename(self.held_file(), file)
+    }
+
+    /// Returns where the settings file is while it is held.
+    fn held_file(&self) -> PathBuf {
+        self.root.path().join("held.json")
+    }
+}
+
+/// How somebody keeps the settings file from being read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Hold {
+    /// Something stands in its place that no program can read as a file, whatever the system and the user.
+    Folder,
+    /// Another program has written only the beginning of it so far.
+    HalfWritten,
 }
 
 /// Returns settings with MCP and the permissions `names` on, and every other permission off, so that none is new.
@@ -440,6 +483,21 @@ impl McpShell {
     /// Runs the command `id` with the arguments `pairs` as `agent` and returns what it ended with, or `None` when the agent gets no answer.
     pub(crate) fn run_as(&self, agent: &Agent, id: &str, pairs: &[(&str, &str)]) -> Option<RunOutcome> {
         self.ask(agent, run_request(id, pairs)).ok().and_then(outcome_of)
+    }
+
+    /// Sends the command `id` as `agent` and returns where its answer arrives. The command has most likely reached the app then, and no time has passed for it.
+    pub(crate) fn start_as(&self, agent: &Agent, id: &str) -> async_channel::Receiver<Option<RunOutcome>> {
+        let (client, request) = (Arc::clone(&agent.client), run_request(id, &[]));
+        let (sender, receiver) = async_channel::bounded(1);
+        thread::spawn(move || {
+            let outcome = client.send(request).ok().and_then(outcome_of);
+            let _is_awaited = sender.send_blocking(outcome).is_ok();
+        });
+        for _ in 0..30 {
+            self.context.run_until_parked();
+            thread::park_timeout(Duration::from_millis(10));
+        }
+        receiver
     }
 
     /// Runs the command `id` with the arguments `pairs` as an agent that has reached the place where agents are answered, however it got there.

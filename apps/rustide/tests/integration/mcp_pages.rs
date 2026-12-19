@@ -14,6 +14,9 @@ use crate::mcp_shell::{DANGEROUS_ACTIONS, ENABLED, GENERAL, Home, McpShell, PERM
 /// The text below the main switch.
 const SWITCH_DESCRIPTION: &str = "While this is off, Rustide accepts no AI agent at all. Once it is on, programs on this computer that run under your account can connect, and an icon in the status bar shows it. Dangerous actions stay off until you allow them on the next page. Switching this off disconnects all agents and switches all dangerous actions off again.";
 
+/// What comes before the reason when agents cannot reach Rustide although MCP is switched on.
+const NOBODY_CAN_CONNECT: &str = "MCP is switched on, but no AI agent can connect, because Rustide could not open a port for it: ";
+
 /// What the page Dangerous Actions says while the main switch is not ticked.
 const SWITCH_ON_FIRST: &str = "Switch on MCP first, on the page General.";
 
@@ -606,12 +609,17 @@ fn status_bar_when_nothing_can_be_published_should_show_no_icon_and_say_so() {
     shell.settle();
     let status_bar = shell.state("shell.status-bar");
     shell.open_at(GENERAL);
+    let reason_of_the_system = fs::write(&shell.endpoint_file, "").map_err(|error| error.to_string());
 
     // Assert
     assert_eq!(usual.len(), 3, "{usual:?}");
     assert_eq!(shell.icon(), Value::Null);
-    assert!(text(&status_bar, "text").contains("MCP"), "the message bar says nothing: {status_bar}");
-    assert!(shell.texts().iter().any(|line| !usual.contains(line) && !line.trim().is_empty()), "the page says nothing");
+    let message = text(&status_bar, "text");
+    let reason = message.strip_prefix(NOBODY_CAN_CONNECT).unwrap_or_default();
+    let expected = reason_of_the_system.expect_err("nothing can be written there");
+    assert!(reason.contains(&expected), "{message}");
+    let added: Vec<String> = shell.texts().into_iter().filter(|line| !usual.contains(line)).collect();
+    assert_eq!(added, [message], "the page says the same");
 }
 
 /// Covers MCPOPTIONS-045: before the settings file was read nothing is on, and the pages show that they wait instead of boxes that would lie.

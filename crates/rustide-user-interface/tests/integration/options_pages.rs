@@ -102,6 +102,47 @@ fn register_options_entry_when_no_place_is_named_should_sort_it_in_by_name_among
     assert_eq!(names(&shell.context), [&["Text Editor"][..], &languages[..], &sections[..]].concat());
 }
 
+/// Covers OPTIONS-072: where the entries with a place are not in alphabetical order, one without a place stands before the first of them whose name comes
+/// later in the alphabet, although others after that one come earlier.
+#[test]
+fn register_options_entry_when_the_others_are_not_in_alphabetical_order_should_stand_before_the_first_later_name() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let sections = [
+        ("text-editor", "Text Editor"),
+        ("debugging", "Debugging"),
+        ("linux-debugging", "Linux Debugging"),
+        ("cloud", "Cloud"),
+        ("test", "Test"),
+        ("docks", "Docks"),
+    ];
+    let languages = [("text-editor.all-languages", "All Languages"), ("text-editor.sql", "SQL"), ("text-editor.c-sharp", "C#"), ("text-editor.xml", "XML")];
+    let in_this_order = |entries: &[(&'static str, &'static str)], parent: Option<&'static str>| -> Vec<OptionsEntry> {
+        entries.iter().zip(1..).map(|((id, name), place)| entry_of(id, name, parent, Some(place))).collect()
+    };
+    let without_a_place = [
+        entry_of("zebra", "Zebra", None, None),
+        entry_of("maps", "Maps", None, None),
+        entry_of("dogs", "Dogs", None, None),
+        entry_of("text-editor.zig", "Zig", Some("text-editor"), None),
+        entry_of("text-editor.tcl", "Tcl", Some("text-editor"), None),
+        entry_of("text-editor.ada", "Ada", Some("text-editor"), None),
+        entry_of("text-editor.rust", "Rust", Some("text-editor"), None),
+    ];
+    let entries: Vec<OptionsEntry> =
+        in_this_order(&sections, None).into_iter().chain(in_this_order(&languages, Some("text-editor"))).chain(without_a_place).collect();
+
+    // Act
+    let registered: Result<Vec<()>, RegistrationError> =
+        shell.context.update(|app| entries.into_iter().map(|entry| register_options_entry(app, entry)).collect());
+
+    // Assert
+    assert!(registered.is_ok(), "{registered:?}");
+    let in_the_editor = ["All Languages", "Ada", "Rust", "SQL", "C#", "Tcl", "XML", "Zig"];
+    let after_it = ["Debugging", "Dogs", "Linux Debugging", "Cloud", "Maps", "Test", "Docks", "Zebra"];
+    assert_eq!(names(&shell.context), [&["Text Editor"][..], &in_the_editor[..], &after_it[..]].concat());
+}
+
 /// Covers OPTIONS-071: an entry waits for the one it belongs to, however many levels are missing, and is not shown anywhere else until then.
 #[test]
 fn register_options_entry_when_the_parent_is_missing_should_show_it_as_soon_as_the_parent_is_there() {

@@ -259,3 +259,7 @@ pub(crate) fn announce_options(app: &mut App) -> Result<(), RegistrationError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/announced_options.rs"]
+mod tests;

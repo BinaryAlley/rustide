@@ -6,6 +6,8 @@ use std::{
     fs,
     net::{Ipv4Addr, TcpStream},
     rc::Rc,
+    thread,
+    time::Duration,
 };
 
 use rustide_automation::{AgentAccessDescription, AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, TcpAutomationClient};
@@ -13,7 +15,7 @@ use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_user_interface::CommandDispatcher;
 use serde_json::{Value, json};
 
-use crate::mcp_shell::{Agent, DANGEROUS_ACTIONS, ENABLED, GENERAL, Home, McpShell, refused, refused_for, settings_with, text};
+use crate::mcp_shell::{Agent, DANGEROUS_ACTIONS, ENABLED, GENERAL, Hold, Home, McpShell, refused, refused_for, settings_with, text};
 
 /// Returns whether `outcome` says that the command was done.
 const fn is_completed(outcome: Option<&RunOutcome>) -> bool {
@@ -272,6 +274,188 @@ fn run_command_when_the_file_does_not_allow_it_any_more_should_refuse_it() {
         assert_eq!(*shell.ran.borrow(), ["test.push"], "{case}: {after:?}");
         let is_disconnected = case != "off" && case != "a text" && case != "not named" && after.is_none();
         assert!(after == Some(refused_for("Push")) || is_disconnected, "{case}: {after:?}");
+    }
+}
+
+/// Covers MCPOPTIONS-046: while the settings file cannot be read, an agent's command waits, and it runs when the file can be read again within a second.
+#[test]
+fn run_command_when_the_file_cannot_be_read_for_a_moment_should_wait_and_then_run() {
+    for way in [Hold::Folder, Hold::HalfWritten] {
+        // Arrange
+        let shell = McpShell::new(&settings_with(&["Push"])).expect("the app starts");
+        shell.add_commands().expect("the ids are new");
+        let agent = shell.attach().expect("an agent can attach");
+        let on_disk = shell.home.on_disk();
+        shell.home.hold(way).expect("the file can be held");
+
+        // Act
+        let answer = shell.start_as(&agent, "test.push");
+        shell.context.executor().advance_clock(Duration::from_millis(800));
+        let while_held = (shell.ran.borrow().len(), answer.len(), shell.permissions_on(), shell.endpoint_file.exists());
+        shell.home.release().expect("the file can be released");
+        let outcome = shell.on_another_thread(move || answer.recv_blocking().ok().flatten()).flatten();
+
+        // Assert
+        assert_eq!(while_held, (0, 0, vec!["Push".to_owned()], true), "{way:?}: the command waits, and nothing is switched off yet");
+        assert!(is_completed(outcome.as_ref()), "{way:?}: {outcome:?}");
+        assert_eq!(*shell.ran.borrow(), ["test.push"], "{way:?}");
+        shell.settle();
+        assert_eq!((shell.permissions_on(), shell.icon().is_null()), (vec!["Push".to_owned()], false), "{way:?}: MCP stays on");
+        assert_eq!(shell.home.on_disk(), on_disk, "{way:?}: the file is what it was");
+    }
+}
+
+/// Covers MCPOPTIONS-046: when the settings file cannot be read for longer than a second, MCP goes off, nothing dangerous has started, and the user's file is
+/// left alone. Being readable again switches nothing on.
+#[test]
+fn run_command_when_the_file_cannot_be_read_for_longer_should_switch_mcp_off_and_run_nothing() {
+    for way in [Hold::Folder, Hold::HalfWritten] {
+        // Arrange
+        let shell = McpShell::new(&settings_with(&["Push"])).expect("the app starts");
+        shell.add_commands().expect("the ids are new");
+        let agent = shell.attach().expect("an agent can attach");
+        let on_disk = shell.home.on_disk();
+        shell.home.hold(way).expect("the file can be held");
+
+        // Act
+        let outcome = shell.run_as(&agent, "test.push", &[]);
+        let has_ended = shell.wait_until(|waiting| !waiting.endpoint_file.exists() && waiting.icon().is_null());
+        shell.home.release().expect("the file can be released");
+        shell.settle();
+
+        // Assert
+        assert!(outcome.is_none() || outcome == Some(refused_for("Push")), "{way:?}: {outcome:?}");
+        assert!(has_ended, "{way:?}: MCP is still on");
+        assert_eq!(*shell.ran.borrow(), Vec::<&str>::new(), "{way:?}");
+        assert_eq!((shell.permissions_on(), shell.icon(), shell.endpoint_file.exists()), (Vec::new(), Value::Null, false), "{way:?}: it stays off");
+        assert_eq!(shell.home.on_disk(), on_disk, "{way:?}: the file is what it was");
+    }
+}
+
+/// Covers MCPOPTIONS-044: what was switched off and on again in the file while Rustide runs stays off here, until Rustide is started again.
+#[test]
+fn run_command_when_a_permission_is_switched_off_and_on_in_the_file_should_still_refuse_it() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&["Commit", "Push"])).expect("the app starts");
+    shell.add_commands().expect("the ids are new");
+    let agent = shell.attach().expect("an agent can attach");
+
+    // Act
+    shell.home.edit(&json!({ "mcp.allow-push": false })).expect("the settings file can be written");
+    let while_off = shell.run_as(&agent, "test.push", &[]);
+    shell.home.edit(&json!({ "mcp.allow-push": true })).expect("the settings file can be written");
+    let again = shell.run_as(&agent, "test.push", &[]);
+    shell.settle();
+    let other = shell.run_as(&agent, "test.commit", &[]);
+
+    // Assert
+    assert_eq!((while_off, again), (Some(refused_for("Push")), Some(refused_for("Push"))));
+    assert!(is_completed(other.as_ref()), "{other:?}");
+    assert_eq!(shell.permissions_on(), ["Commit"]);
+    let next_start = McpShell::unread(shell.home, "next").expect("the next one starts");
+    next_start.settle();
+    assert_eq!(next_start.permissions_on(), ["Commit", "Push"]);
+}
+
+/// Covers MCPOPTIONS-044 for the main switch: the file cannot bring MCP back, but the user can, in this Rustide.
+#[test]
+fn start_desktop_when_mcp_is_switched_off_and_on_in_the_file_should_stay_off_until_the_user_switches_it_on() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&["Push"])).expect("the app starts");
+    let is_off = |waiting: &McpShell| !waiting.endpoint_file.exists() && waiting.icon().is_null();
+
+    // Act
+    shell.home.edit(&json!({ ENABLED: false })).expect("the settings file can be written");
+    let has_ended = shell.wait_until(is_off);
+    shell.home.edit(&json!({ ENABLED: true })).expect("the settings file can be written");
+    // There is nothing to wait for when nothing happens, so this gives what would happen some time.
+    for _ in 0..20 {
+        shell.settle();
+        thread::park_timeout(Duration::from_millis(10));
+    }
+    let stays_off = is_off(&shell) && shell.permissions_on().is_empty();
+    shell.switch(ENABLED, true);
+    let is_back = shell.wait_until(|waiting| waiting.endpoint_file.exists());
+
+    // Assert
+    assert!(has_ended, "switching it off in the file counts here");
+    assert!(stays_off, "published: {}, icon: {}, on: {:?}", shell.endpoint_file.exists(), shell.icon(), shell.permissions_on());
+    assert!(is_back && shell.attach().is_ok(), "the user can switch it on here");
+}
+
+/// Covers MCPOPTIONS-046: a settings file that is deleted while Rustide runs has no value for anything, so MCP is off, also when no agent does anything.
+#[test]
+fn start_desktop_when_the_settings_file_is_deleted_should_switch_mcp_off() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&["Push"])).expect("the app starts");
+    let agent = shell.attach().expect("an agent can attach");
+    let before = (shell.endpoint_file.exists(), shell.icon().is_null(), shell.permissions_on());
+
+    // Act
+    fs::remove_file(shell.home.settings_file()).expect("the file can be removed");
+    let has_ended = shell.wait_until(|waiting| !waiting.endpoint_file.exists() && waiting.icon().is_null());
+    let answer = shell.ask(&agent, AutomationRequest::ListStates);
+
+    // Assert
+    assert_eq!(before, (true, false, vec!["Push".to_owned()]));
+    assert!(has_ended, "published: {}, icon: {}", shell.endpoint_file.exists(), shell.icon());
+    assert!(answer.is_err() && shell.permissions_on().is_empty(), "{answer:?}, {:?}", shell.permissions_on());
+    assert_eq!(shell.home.on_disk(), Value::Null, "nobody writes the old values back");
+}
+
+/// Covers MCPOPTIONS-012: every time MCP is switched on it has a new token, and with an old one nobody gets in, although the port is the right one.
+#[test]
+fn start_desktop_when_mcp_is_switched_on_again_should_refuse_the_old_token() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&[])).expect("the app starts");
+    let first = AutomationEndpoint::read(&shell.endpoint_file).expect("the endpoint is published");
+    shell.switch(ENABLED, false);
+    let has_ended = shell.wait_until(|waiting| !waiting.endpoint_file.exists());
+
+    // Act
+    shell.switch(ENABLED, true);
+    let is_back = shell.wait_until(|waiting| waiting.endpoint_file.exists());
+    let second = AutomationEndpoint::read(&shell.endpoint_file).expect("the endpoint is published again");
+    let with_the_old = AutomationEndpoint { port: second.port, token: first.token.clone() };
+    let refused_agent = shell.attach_to(move || Ok(with_the_old));
+
+    // Assert
+    assert!(has_ended && is_back, "ended: {has_ended}, back: {is_back}");
+    assert_ne!(first.token, second.token);
+    assert!(refused_agent.is_err(), "the old token still lets agents in");
+    assert!(shell.attach().is_ok(), "the new one does");
+}
+
+/// Covers MCPOPTIONS-012: two Rustides publish at the same place. The one that stops accepting agents takes back only what it has published itself.
+#[test]
+fn start_desktop_when_two_rustides_publish_should_take_back_only_its_own() {
+    for does_the_first_stop in [true, false] {
+        // Arrange
+        let first = McpShell::new(&settings_with(&[])).expect("the first one starts");
+        let of_the_first = AutomationEndpoint::read(&first.endpoint_file).expect("the first one publishes");
+        let agent = first.attach().expect("an agent can attach");
+        let home = Home::new(Some(settings_with(&[]).to_string().as_bytes())).expect("the folders can be created");
+        let second = McpShell::unread(home, &first.endpoint_file.to_string_lossy()).expect("the second one starts");
+        let is_replaced = second.wait_until(|waiting| AutomationEndpoint::read(&waiting.endpoint_file).is_ok_and(|published| published != of_the_first));
+        let of_the_second = AutomationEndpoint::read(&second.endpoint_file);
+
+        // Act
+        let (stopping, port) = if does_the_first_stop { (&first, Ok(of_the_first.port)) } else { (&second, of_the_second.clone().map(|known| known.port)) };
+        stopping.switch(ENABLED, false);
+        let port = port.expect("both have published");
+        let has_stopped = stopping.wait_until(|waiting| waiting.icon().is_null() && TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
+        stopping.settle();
+
+        // Assert
+        let case = format!("the first one stops: {does_the_first_stop}");
+        assert!(is_replaced && has_stopped, "{case}, replaced: {is_replaced}, stopped: {has_stopped}");
+        if does_the_first_stop {
+            assert_eq!(AutomationEndpoint::read(&second.endpoint_file), of_the_second, "{case}: the other's is untouched");
+            assert!(second.attach().is_ok(), "{case}: agents still find the other one");
+        } else {
+            assert!(!second.endpoint_file.exists(), "{case}: its own is gone");
+            assert!(first.ask(&agent, AutomationRequest::ListStates).is_ok(), "{case}: the other one goes on");
+        }
     }
 }
 

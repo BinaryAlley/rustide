@@ -375,8 +375,13 @@ fn options_window_when_opened_should_give_every_entry_an_id_of_its_own() {
     assert_eq!((ids.len(), ids.contains("")), (TREE.lines().count(), false));
 }
 
-/// Covers OPTIONS-076: the id says where the entry stands. Names with other characters than letters, spaces and hyphens have ids that nothing prescribes, but
-/// for C#.
+/// Returns the part of an id that stands for `name` (OPTIONS-076).
+fn part_of_id(name: &str) -> String {
+    let spelled = name.to_lowercase().replace('#', "-sharp ").replace('+', "-plus ");
+    spelled.split(|character: char| !character.is_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join("-")
+}
+
+/// Covers OPTIONS-076: the id of every entry is made of the names on the way to it, also with characters that cannot stand in an id.
 #[test]
 fn options_window_when_opened_should_make_the_ids_of_the_names_on_the_way_to_the_entry() {
     // Arrange
@@ -387,17 +392,18 @@ fn options_window_when_opened_should_make_the_ids_of_the_names_on_the_way_to_the
 
     // Assert
     let entries = tree(&shell);
-    let is_plain = |path: &str| path.chars().all(|character| character.is_ascii_alphabetic() || " ->".contains(character));
-    let mut checked = 0_usize;
+    assert_eq!(["F#", "C/C++", ".NET"].map(part_of_id), ["f-sharp", "c-c-plus-plus", "net"], "the examples of the specification");
     for (path, entry) in name_paths(&entries).iter().zip(&entries) {
-        let spelled = path.replace("C#", "C Sharp");
-        if is_plain(&spelled) {
-            assert_eq!(text(entry, "id"), spelled.to_lowercase().replace(" > ", ".").replace(' ', "-"), "{path}");
-            checked += 1;
-        }
+        assert_eq!(text(entry, "id"), path.split(" > ").map(part_of_id).collect::<Vec<_>>().join("."), "{path}");
     }
-    assert!(checked > 100, "{checked} entries");
-    for id in ["mcp.dangerous-actions", "text-editor.c-sharp.tabs"] {
+    let special = [
+        "mcp.dangerous-actions",
+        "text-editor.c-sharp.tabs",
+        "text-editor.razor-asp-net-core",
+        "text-editor.javascript-typescript",
+        "debugging.net-hot-reload",
+    ];
+    for id in special {
         assert!(entries.iter().any(|entry| text(entry, "id") == id), "{id}");
     }
 }
