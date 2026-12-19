@@ -56,6 +56,12 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
   appears wherever the operating system shows a program's icon: the native title bar (MAINWIN-004), the taskbar, the
   window switcher, and both executable files: the desktop app's and the command-line app's (operator, 2026-12-18). The icon is our own drawing (AGENTS.md rule 16), made in several
   sizes so it stays legible from 16 px up.
+- **MAINWIN-050** — **The program icon on Linux** (operator, 2026-12-19: the desktop showed a placeholder). All windows of
+  Rustide, dialogs and floating ones too, name the program `rustide` to the desktop, and on X11 they bring the icon with
+  them. The archive for Linux has an entry for the application menu and the icon in all sizes, and a script that puts
+  both into the user's own folders, with the place where Rustide was unpacked, and takes them away again. Rustide never
+  writes there by itself; without the script it works all the same, and a desktop on Wayland may show a placeholder
+  (decision).
 - **MAINWIN-038** — **No console window** (operator, 2026-12-18): starting the desktop app opens only its main window.
   No console or terminal window opens with it, and none opens for the background processes it starts, such as the
   language host.
