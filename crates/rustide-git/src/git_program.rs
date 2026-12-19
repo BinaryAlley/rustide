@@ -27,9 +27,10 @@ const REPOSITORY_VARIABLES: [&str; 8] =
 const READING_VARIABLES: [(&str, &str); 4] =
     [("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0"), ("GIT_ALLOW_PROTOCOL", "none"), ("GIT_NO_LAZY_FETCH", "1")];
 
-/// The settings that count more than those of the repository: a file monitor can be any program (GITBASE-097), and without the other one Git for Windows does
-/// not read paths of more than 260 characters.
-const READING_SETTINGS: [&str; 4] = ["-c", "core.fsmonitor=false", "-c", "core.longPaths=true"];
+/// The settings that count more than those of the repository: a file monitor can be any program (GITBASE-097), and without the second one Git for Windows does
+/// not read paths of more than 260 characters. With the last one Git takes no folder for a repository only because of the files in it (GITBASE-098); versions
+/// before 2.38 do not know it and go on without.
+const READING_SETTINGS: [&str; 6] = ["-c", "core.fsmonitor=false", "-c", "core.longPaths=true", "-c", "safe.bareRepository=explicit"];
 
 /// The Git program on the user's computer (ADR 0005). Each read looks for it again, so one that is installed while Rustide runs is found.
 ///

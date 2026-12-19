@@ -3,9 +3,9 @@
 
 use std::{fs, io, path::Path};
 
-use rustide_git::{ChangeSection, fixtures::TestRepository};
+use rustide_git::{ChangeSection, RepositoryReading, fixtures::TestRepository};
 
-use crate::reading::{files, snapshot};
+use crate::reading::{files, read, snapshot};
 
 /// A command, for any place in a configuration, that leaves the file `started` in the temporary folder around the repository.
 fn marker_command(repository: &TestRepository) -> String {
@@ -206,4 +206,29 @@ fn start_read_when_git_repeats_an_address_should_not_show_its_secret() {
     let error = outcome.expect_err("there is no such folder");
     assert!(!error.contains("s3cret") && !error.contains("t0ken"), "{error}");
     assert!(error.contains("***"), "{error}");
+}
+
+/// Covers GITBASE-098, last point: Git takes a folder with these four entries for a repository, so anybody who can write ordinary files could name programs in
+/// a configuration of their own.
+#[test]
+fn start_read_when_ordinary_files_look_like_a_repository_should_find_none() {
+    // Arrange
+    let repository = TestRepository::without_repository().expect("the folder is writable");
+    for (name, text) in [
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("config", "[core]\n\trepositoryFormatVersion = 0\n\tbare = false\n\tworktree = .\n"),
+        ("objects/info/note", ""),
+        ("refs/heads/note", ""),
+        ("src/Program.cs", "text\n"),
+    ] {
+        repository.write(name, text).expect("the folder is writable");
+    }
+
+    for folder in [repository.folder(), repository.path("src")] {
+        // Act
+        let reading = read(&repository.program(), &folder);
+
+        // Assert
+        assert!(matches!(reading, Some(RepositoryReading::NoRepository)), "case: {}, {reading:?}", folder.display());
+    }
 }

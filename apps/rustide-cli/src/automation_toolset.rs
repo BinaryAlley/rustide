@@ -21,6 +21,9 @@ use crate::{
 /// folders.
 const SOLUTION_STATE_ID: &str = "workspace.solution";
 
+/// What an agent is told when a path leads to Git's data folder (GITBASE-098).
+const GIT_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot use Git's own data folder.";
+
 /// The MCP tools of a running Rustide: generated from its registered commands and states each time they are listed,
 /// and run through its automation interface (AGENTS.md rule 62).
 pub(crate) struct AutomationToolset<'client> {
@@ -116,7 +119,7 @@ impl<'client> AutomationToolset<'client> {
         }
     }
 
-    /// Returns a failed result naming the first path argument of `command` that the path policy refuses, or `None`
+    /// Returns a failed result for the first path argument of `command` that the path policy refuses, which says why, or `None`
     /// when it allows them all. The open solution's folder is read only when an argument lies outside the allowed
     /// folders.
     fn refuse_paths(&self, command: &CommandDescription, arguments: &BTreeMap<String, String>) -> Option<ToolResult> {
@@ -130,6 +133,9 @@ impl<'client> AutomationToolset<'client> {
                 continue;
             };
             let path = Path::new(argument);
+            if PathPolicy::is_in_git_folder(path) {
+                return Some(ToolResult::failure(GIT_FOLDER_REFUSAL.to_owned()));
+            }
             if self.path_policy.allows(path, None) {
                 continue;
             }

@@ -1,6 +1,7 @@
 //! Integration tests for the public API of `rustide-cli`.
 
 mod dangerous_actions_over_mcp;
+mod git_folder_over_mcp;
 mod git_over_mcp;
 mod hostile_input;
 mod mcp_server;

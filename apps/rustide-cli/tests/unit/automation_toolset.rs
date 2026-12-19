@@ -455,6 +455,62 @@ fn call_when_a_solution_outside_the_folders_is_opened_with_the_permission_on_sho
     }
 }
 
+/// Covers GITBASE-098: the refusal says what it is about, and neither a permission nor a second argument opens a way around it.
+#[test]
+fn call_when_path_is_in_gits_folder_should_say_so_without_running_the_command() {
+    // Arrange
+    let folder = TempDir::new().expect("a temporary folder can be created");
+    let ordinary = folder.path().join("Program.cs").to_string_lossy().into_owned();
+    let closed = folder.path().join(".git").join("config").to_string_lossy().into_owned();
+    let permission =
+        PermissionDescription { name: "Delete Files".to_owned(), description: "Agents may delete files.".to_owned(), is_on: true, for_argument: None };
+    let cases = [
+        ("allowed folder", true, closed.clone(), ordinary.clone()),
+        ("solution folder", false, closed.clone(), ordinary.clone()),
+        ("second path, allowed folder", true, ordinary.clone(), closed.clone()),
+        ("second path, solution folder", false, ordinary, closed),
+    ];
+
+    for (case, is_folder_allowed, source, target) in cases {
+        let client = FakeAutomationClient::default();
+        let parameter = |name: &str| ParameterDescription {
+            name: name.to_owned(),
+            description: "A file.".to_owned(),
+            parameter_type: ParameterType::Path,
+            is_required: true,
+        };
+        client.push_response(Ok(AutomationResponse::Commands {
+            commands: vec![CommandDescription {
+                id: "file.move".to_owned(),
+                label: "Move File".to_owned(),
+                shortcut: None,
+                is_implemented: true,
+                parameters: vec![parameter("source"), parameter("target")],
+                agent_access: AgentAccessDescription::NeedsPermissions { permissions: vec![permission.clone()] },
+            }],
+        }));
+        if !is_folder_allowed {
+            client.push_response(Ok(AutomationResponse::State {
+                state: "workspace.solution".to_owned(),
+                value: json!({ "folder": folder.path().to_string_lossy() }),
+            }));
+        }
+        client.push_response(Ok(AutomationResponse::CommandRun { outcome: RunOutcome::Completed { status_message: "Ready".to_owned() } }));
+        let allowed_folders = if is_folder_allowed { vec![folder.path().to_path_buf()] } else { Vec::new() };
+        let toolset = AutomationToolset::new(&client, &allowed_folders);
+        let arguments = Map::from_iter([("source".to_owned(), json!(source)), ("target".to_owned(), json!(target))]);
+
+        // Act
+        let result = toolset.call("command_file_move", &arguments).expect("the tool exists and the arguments match").to_json();
+
+        // Assert
+        let text = result.pointer("/content/0/text").and_then(Value::as_str).unwrap_or_default();
+        assert!(!client.requests().iter().any(|request| matches!(request, AutomationRequest::RunCommand { .. })), "case: {case}, it ran: {result}");
+        assert_eq!(result["isError"], true, "case: {case}");
+        assert!(text.contains("This did not run. AI agents cannot use Git's own data folder."), "case: {case}, text: {text}");
+    }
+}
+
 #[test]
 fn call_when_a_text_argument_looks_like_a_path_outside_should_not_check_it() {
     // Arrange
