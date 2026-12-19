@@ -1,0 +1,72 @@
+//! Unit tests for [`FindInFiles`]: what no text that passes the check can cause.
+
+use std::time::Duration;
+
+use gpui::{AppContext as _, Entity, TestAppContext};
+use rustide_user_interface::{DocumentWell, SolutionService, StatePart, StatusMessage};
+use rustide_workspace::HostLaunchOptions;
+
+use crate::{
+    find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, search_choices::SearchChoices, search_place::SearchPlace, text_pattern::TextPattern,
+    text_query::TextQuery,
+};
+
+/// Returns Find in Files with nothing open, what it searches for, and a pattern that the check would not let through, because it is too large.
+fn find_with_a_pattern_that_is_too_large(context: &TestAppContext) -> (Entity<FindInFiles>, SearchChoices, TextPattern) {
+    let options = HostLaunchOptions::new("this-program-does-not-exist-anywhere".into(), "Rustide.Host.dll".into());
+    let find = context.update(|app| {
+        let solution = app.new(|_| SolutionService::new(options));
+        let documents = app.new(|_| DocumentWell::new());
+        FindInFiles::create(&solution, &documents, app).expect("nothing is registered twice")
+    });
+    let expression = r"(\w{1000}){1000}".to_owned();
+    let query = TextQuery { text: expression.clone(), should_match_case: true, should_match_whole_word: false, should_use_expressions: true };
+    (find, SearchChoices { query, look_in: LookIn::AllOpenDocuments }, TextPattern { expression, should_match_case: true })
+}
+
+/// Lets everything that waits happen.
+fn settle(context: &TestAppContext) {
+    context.run_until_parked();
+    context.executor().advance_clock(Duration::from_secs(1));
+    context.run_until_parked();
+}
+
+/// Covers FINDFILES-017: a search that cannot begin after all ends and says why, instead of showing that nothing was found.
+#[test]
+fn start_search_when_the_pattern_cannot_be_used_should_stop_and_say_why() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (find, choices, pattern) = find_with_a_pattern_that_is_too_large(&context);
+
+    // Act
+    let started = context.update(|app| find.update(app, |this, find_context| this.start_search(choices, pattern, SearchPlace::OpenDocuments, find_context)));
+    settle(&context);
+
+    // Assert
+    assert!(started.is_ok(), "{started:?}");
+    let (state, status, is_running) =
+        context.read(|app| (find.read(app).results_state(StatePart::new(None, None)), StatusMessage::text(app), find.read(app).is_running()));
+    assert_eq!(state["search"]["status"], "stopped");
+    assert!(status.contains("too large"), "{status}");
+    assert!(!is_running);
+}
+
+/// Covers FINDFILES-017 and FINDFILES-023, the same for a find step.
+#[test]
+fn start_step_when_the_pattern_cannot_be_used_should_end_and_say_why() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (find, choices, pattern) = find_with_a_pattern_that_is_too_large(&context);
+
+    // Act
+    let started = context.update(|app| {
+        find.update(app, |this, find_context| this.start_step(choices, pattern, (&SearchPlace::OpenDocuments, StepDirection::Next), find_context))
+    });
+    settle(&context);
+
+    // Assert
+    assert!(started.is_ok(), "{started:?}");
+    let (state, status) = context.read(|app| (find.read(app).search_state(app), StatusMessage::text(app)));
+    assert_eq!(state["step"]["status"], "stopped");
+    assert!(status.contains("too large"), "{status}");
+}

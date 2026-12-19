@@ -1,6 +1,7 @@
 //! The [`PathDestination`] type.
 
 use std::{
+    borrow::Cow,
     ffi::OsStr,
     fs, io,
     path::{self, Component, Path, PathBuf, Prefix},
@@ -13,7 +14,7 @@ const GIT_FOLDER_NAME: &str = ".git";
 const MOST_DETOURS: usize = 40;
 
 /// Whether the disks of this operating system usually find a file by its name in other upper and lower case.
-pub(crate) const DISKS_USUALLY_IGNORE_CASE: bool = cfg!(any(windows, target_os = "macos"));
+pub const DISKS_USUALLY_IGNORE_CASE: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Where a path leads, and whether that is Git's own data folder: an entry named `.git`, or something in one or behind one.
 ///
@@ -37,6 +38,11 @@ impl PathDestination {
         // On Windows this does what the system does with a path before it looks at the disk: it takes away `..` together with the name before it, and dots and
         // spaces at the end of names.
         let Ok(mut path) = path::absolute(path) else { return destination };
+        if let Some(stored) = stored_without_links(&path) {
+            destination.is_in_git_folder = has_git_folder_name(&stored);
+            destination.path = Some(stored);
+            return destination;
+        }
         for _ in 0..MOST_DETOURS {
             match follow(&path) {
                 Step::Detour { next, is_git_folder } => {
@@ -117,6 +123,32 @@ pub fn normalize_lexically(path: &Path) -> PathBuf {
     normalized
 }
 
+/// Returns `path` as the disk has it when that is how it is written already, name for name: then no entry on the way is a link, and nothing has to be followed.
+/// This asks the disk once instead of several times for each folder on the way, which counts when a search asks for thousands of files.
+///
+/// It says nothing about a path on another computer, which follows its links itself and does not tell.
+fn stored_without_links(path: &Path) -> Option<PathBuf> {
+    let is_on_a_disk_here = path.components().next().is_some_and(|first| match first {
+        Component::Prefix(prefix) => matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)),
+        Component::RootDir => true,
+        Component::CurDir | Component::ParentDir | Component::Normal(_) => false,
+    });
+    if !is_on_a_disk_here {
+        return None;
+    }
+    let stored = fs::canonicalize(path).ok()?;
+    let is_same = path.components().map(exact_part).eq(stored.components().map(exact_part));
+    is_same.then_some(stored)
+}
+
+/// Returns a part of a path for comparing it name for name, where only the two ways in which Windows writes a drive count as the same.
+fn exact_part(component: Component<'_>) -> Cow<'_, OsStr> {
+    match component {
+        Component::Prefix(_) => Cow::Owned(part_key(component).into()),
+        Component::RootDir | Component::CurDir | Component::ParentDir | Component::Normal(_) => Cow::Borrowed(component.as_os_str()),
+    }
+}
+
 /// Follows `path` from its root to its end, to the first link, or to the first entry that does not exist.
 fn follow(path: &Path) -> Step {
     let mut reached = PathBuf::new();
@@ -183,8 +215,9 @@ const fn is_invisible(character: char) -> bool {
     matches!(character, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
-/// Returns what two parts of paths have in common when they mean the same.
-pub(crate) fn part_key(component: Component<'_>) -> String {
+/// Returns what two parts of paths have in common when they mean the same, as [`is_same_path`](crate::is_same_path) compares them, for looking up a path among
+/// many. Names that are not text can have it in common with others.
+pub fn part_key(component: Component<'_>) -> String {
     let text = match component {
         Component::Prefix(prefix) => match prefix.kind() {
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => format!("{}:", char::from(letter)),

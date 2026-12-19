@@ -1,16 +1,16 @@
 //! The [`NavigationService`] type: the navigation history of the main window, what records its places and what goes
 //! back to them (specs/shell/navigation-history.md).
 
-use std::{collections::BTreeMap, ops::Range, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
 use rustide_commands::CommandArguments;
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
-use rustide_workspace::{NavigationHistory, NavigationPlace};
+use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot};
+use rustide_workspace::{DocumentEdit, NavigationHistory, NavigationPlace};
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, DocumentEntry, DocumentWell, DocumentWellEvent, ErrorListService, OutputService, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation,
+    CommandDispatcher, DocumentEdits, DocumentEntry, DocumentWell, DocumentWellEvent, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -114,13 +114,13 @@ impl NavigationService {
         }
     }
 
-    /// Reports that the text of the document at `path` from `replaced.start` to `replaced.end` was replaced by text
-    /// ending at `new_end`, after which the main caret stands at `caret` (NAVHIST-020, NAVHIST-023). The places that the
-    /// output and the Error List name follow the edit too (OUTPUT-052, ERRORLIST-033).
-    pub fn report_edit(app: &mut App, path: &Path, replaced: Range<TextPosition>, new_end: TextPosition, caret: TextPosition) {
-        OutputService::map_through_edit(app, path, &replaced, new_end);
-        ErrorListService::map_through_edit(app, path, &replaced, new_end);
+    /// Reports that `change` made `after`, the text of the document at `path`, out of `before`, and that the main caret stands at `caret` now (NAVHIST-020,
+    /// NAVHIST-023). Everybody who follows [`DocumentEdits`] is told too.
+    pub fn report_edit(app: &mut App, path: &Path, before: &TextSnapshot, after: &TextSnapshot, change: TextChange, caret: TextPosition) {
+        DocumentEdits::report_edit(app, path, &DocumentEdit::new(before, after, change), after);
         let Some(service) = Self::global(app) else { return };
+        let replaced = before.position_of(change.start)..before.position_of(change.old_end);
+        let new_end = after.position_of(change.new_end);
         service.update(app, |this, _| this.history.map_through_edit(path, replaced, new_end));
         let this = service.read(app);
         if this.is_navigating || !this.is_active_document(path, app) {
@@ -150,10 +150,7 @@ impl NavigationService {
         let service = app.new(|context: &mut Context<'_, Self>| {
             let subscription = context.subscribe(documents, |this, _, event: &DocumentWellEvent, context| match event {
                 DocumentWellEvent::Closed(path) => this.changing(context, |changed| changed.history.remove_document(path)),
-                DocumentWellEvent::ChangesDiscarded(path) => {
-                    OutputService::forget_edits(context, path);
-                    ErrorListService::forget_edits(context, path);
-                }
+                DocumentWellEvent::ChangesDiscarded(path) => DocumentEdits::report_discarded(context, path),
                 DocumentWellEvent::Activated(_) => {}
             });
             Self {

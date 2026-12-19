@@ -1,14 +1,14 @@
 //! The [`ErrorListService`] type.
 
-use std::{collections::BTreeSet, ops::Range, path::Path, rc::Rc, time::Duration};
+use std::{collections::BTreeSet, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
-use rustide_text::TextPosition;
 use rustide_workspace::{EntryPlace, ErrorListEntryId, ListedEntry, Severity, SharedErrorList};
 use serde_json::{Value, json};
 
 use crate::{
-    ErrorListRows, ErrorListSource, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart, StateRegistry, drop_in_background,
+    DocumentEdits, DocumentEditsEvent, ErrorListRows, ErrorListSource, ListRows as _, ListSelection, SelectionChange, Setting, SettingsRegistry, StatePart,
+    StateRegistry, drop_in_background,
 };
 
 /// How long the edits of documents are collected before the entries follow them.
@@ -78,6 +78,7 @@ impl ErrorListService {
         }
         let service = app.new(Self::new);
         app.set_global(MainErrorList(service.clone()));
+        DocumentEdits::follow(app, Rc::new(|event, follower_app| Self::change(follower_app, |this, _| follow_edits(&this.list, event))));
         service
     }
 
@@ -89,16 +90,6 @@ impl ErrorListService {
     /// Returns which entries are selected (ERRORLIST-025).
     pub const fn selection(&self) -> &ListSelection<ErrorListRows> {
         &self.selection
-    }
-
-    /// Makes the entries in the document at `path` follow an edit of it, a moment later (ERRORLIST-033).
-    pub(crate) fn map_through_edit(app: &mut App, path: &Path, replaced: &Range<TextPosition>, new_end: TextPosition) {
-        Self::change(app, |this, _| this.list.map_through_edit(path, replaced.clone(), new_end));
-    }
-
-    /// Puts the entries in the document at `path` back to where they were reported, because it was closed without saving (ERRORLIST-033).
-    pub(crate) fn forget_edits(app: &mut App, path: &Path) {
-        Self::change(app, |this, _| this.list.forget_edits(path));
     }
 
     /// Empties the list, as closing the solution does (ERRORLIST-036).
@@ -245,6 +236,17 @@ impl ErrorListService {
             "helpAddress": entry.help_address,
             "isSelected": self.selection.contains(listed.id),
         })
+    }
+}
+
+/// Makes the entries of `list` follow an edit of their document, a moment later, or puts them back to where they were reported when it was closed without
+/// saving (ERRORLIST-033).
+fn follow_edits(list: &SharedErrorList, event: DocumentEditsEvent<'_>) {
+    match event {
+        DocumentEditsEvent::Edited { path, edit, .. } => list.map_through_edit(path, edit.replaced.clone(), edit.new_end),
+        // The places of a build are those of the files that it read (ERRORLIST-033).
+        DocumentEditsEvent::Saved { .. } => {}
+        DocumentEditsEvent::Discarded { path } => list.forget_edits(path),
     }
 }
 

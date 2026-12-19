@@ -1,0 +1,43 @@
+//! Unit tests for [`FolderWalk`].
+
+use std::fs;
+
+use tempfile::TempDir;
+
+use crate::{file_to_search::TextSource, folder_walk::FolderWalk};
+
+/// Covers FINDFILES-018 and FINDFILES-041: folders are gone through in the order of the paths, and without those that are left out.
+#[test]
+fn next_when_folders_and_files_mix_should_give_the_files_in_the_order_of_their_paths() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    for file in ["b.txt", "a/z.txt", "A.txt", "a b/y.txt", "a/BIN/x.txt", "a/obj/x.txt", ".git/x.txt", ".gitignore", "c/d/e.txt"] {
+        let path = root.path().join(file);
+        fs::create_dir_all(path.parent().expect("the file is in a folder")).expect("the folder can be created");
+        fs::write(path, "").expect("the file can be written");
+    }
+
+    // Act
+    let walked: Vec<String> = FolderWalk::new(root.path().to_path_buf())
+        .map(|file| file.path.strip_prefix(root.path()).map_or_default(|path| path.display().to_string().replace('\\', "/")))
+        .collect();
+
+    // Assert
+    assert_eq!(walked, [".gitignore", "a/z.txt", "a b/y.txt", "A.txt", "b.txt", "c/d/e.txt"]);
+}
+
+/// Covers FINDFILES-018: what a folder holds that cannot be read was not searched, so it is not passed over in silence.
+#[test]
+fn next_when_the_folder_cannot_be_read_should_give_it_as_unread() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    let gone = root.path().join("gone");
+
+    // Act
+    let walked: Vec<_> = FolderWalk::new(gone.clone()).collect();
+
+    // Assert
+    assert_eq!(walked.len(), 1);
+    assert_eq!(walked[0].path, gone);
+    assert!(matches!(&walked[0].source, TextSource::Closed(reason) if !reason.is_empty()));
+}

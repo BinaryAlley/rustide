@@ -2,18 +2,37 @@
 
 use std::{ops::Range, path::Path};
 
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
+use proptest::prelude::*;
+use rustide_text::{ByteOffset, TextChange, TextSnapshot, TextVersion};
 
 use crate::{SourcePosition, document_edit::DocumentEdit, edit_log::EditLog};
 
 /// Returns the edit that inserts `count` lines before the line `line`, counted from 0.
-fn lines_inserted(line: usize, count: usize) -> DocumentEdit {
+fn lines_inserted(line: u32, count: u32) -> DocumentEdit {
     DocumentEdit { replaced: start_of(line)..start_of(line), new_end: start_of(line + count) }
 }
 
 /// Returns the start of the line `line`, counted from 0.
-fn start_of(line: usize) -> TextPosition {
-    TextPosition::new(LineIndex::new(line), ByteOffset::new(0))
+fn start_of(line: u32) -> SourcePosition {
+    SourcePosition { line: line + 1, column: Some(1) }
+}
+
+/// Returns the position after `text`, which a file begins with, as a tool reports it: the column counts UTF-16 units.
+fn position_after(text: &str) -> SourcePosition {
+    let number = |index: usize| u32::try_from(index + 1).unwrap_or(u32::MAX);
+    let line = text.rsplit('\n').next().unwrap_or_default();
+    SourcePosition { line: number(text.matches('\n').count()), column: Some(number(line.encode_utf16().count())) }
+}
+
+/// Returns the edit that replaces `old` by `new` in a text that has `before` in front of it and `after` behind it.
+fn replacement(before: &str, old: &str, new: &str, after: &str) -> DocumentEdit {
+    let snapshot = |middle: &str| TextSnapshot::new(&[before, middle, after].concat(), TextVersion::default());
+    let change = TextChange {
+        start: ByteOffset::new(before.len()),
+        old_end: ByteOffset::new(before.len() + old.len()),
+        new_end: ByteOffset::new(before.len() + new.len()),
+    };
+    DocumentEdit::new(&snapshot(old), &snapshot(new), change)
 }
 
 #[test]
@@ -79,4 +98,128 @@ fn forget_before_when_called_should_drop_earlier_edits_only() {
 
     // Assert
     assert_eq!(log.map(path, SourcePosition { line: 5, column: None }, 0).line, 6);
+}
+
+#[test]
+fn map_when_the_line_has_letters_beyond_ascii_should_count_columns_in_utf16_units() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    // The code is `Total`, in line 2 at column 6: one unit for the first letter, one for the second, two for the third, one for the space.
+    let code = position_after("first\nä漢🦀 ");
+    let cases = [
+        ("a letter of two bytes before it", replacement("first\n", "", "ö", "ä漢🦀 Total"), (2, 7)),
+        ("a letter of two units before it", replacement("first\nä", "", "🦀", "漢🦀 Total"), (2, 8)),
+        ("plain letters between the others and it", replacement("first\nä漢🦀", "", "ab", " Total"), (2, 8)),
+        ("a letter of two units deleted", replacement("first\nä漢", "🦀", "", " Total"), (2, 4)),
+        ("a letter replaced by one with other numbers of bytes and units", replacement("first\nä", "漢", "🦀", "🦀 Total"), (2, 7)),
+        ("the line split between the letters and the code", replacement("first\nä漢🦀", "", "\n", " Total"), (3, 2)),
+        ("the line joined to the one above", replacement("first", "\n", "", "ä漢🦀 Total"), (1, 11)),
+        ("a line above replaced by letters beyond ASCII", replacement("", "first\nä", "漢漢", "漢🦀 Total"), (1, 7)),
+        ("letters behind it", replacement("first\nä漢🦀 Total", "", "漢漢", ""), (2, 6)),
+        ("letters inside the code", replacement("first\nä漢🦀 T", "o", "ö", "tal"), (2, 6)),
+    ];
+
+    for (case, edit, (line, column)) in cases {
+        let mut log = EditLog::default();
+        log.record(path, &[edit]);
+
+        // Act
+        let mapped = log.map(path, code, 0);
+
+        // Assert
+        assert_eq!(mapped, SourcePosition { line, column: Some(column) }, "case: {case}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn map_when_anything_before_the_code_is_replaced_should_return_where_the_code_is_then(
+        [before, old, new, between, code] in ["[aä漢🦀\n]{0,8}", "[aä漢🦀\n]{0,8}", "[aä漢🦀\n]{0,8}", "[aä漢🦀\n]{0,8}", "[aä漢🦀\n]{0,8}"],
+    ) {
+        // Arrange
+        let path = Path::new("/shop/Customer.cs");
+        let mut log = EditLog::default();
+        log.record(path, &[replacement(&before, &old, &new, &format!("{between}{code}"))]);
+
+        // Act
+        let mapped = log.map(path, position_after(&[before.as_str(), &old, &between].concat()), 0);
+
+        // Assert
+        prop_assert_eq!(mapped, position_after(&[before.as_str(), &new, &between].concat()));
+    }
+}
+
+/// Covers FINDFILES-039: what was saved is in the file, so closing the document takes back only what came after, for a place from any time before.
+#[test]
+fn take_back_unsaved_when_the_document_was_saved_should_lead_to_the_place_in_the_file() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    // How many of the four edits the last save left out, if there was one, and how far the edits that stay move the place.
+    for (unsaved_count, saved_count) in [(None, 0), (Some(4), 0), (Some(1), 3), (Some(0), 4), (Some(9), 0)] {
+        let mut log = EditLog::default();
+        log.record(Path::new("/shop/Other.cs"), &[lines_inserted(0, 1)]);
+        let first_number = log.next_number();
+        log.record(path, &[lines_inserted(0, 1), lines_inserted(0, 1), lines_inserted(0, 1), lines_inserted(0, 1)]);
+        if let Some(count) = unsaved_count {
+            log.mark_saved(path, count);
+        }
+
+        // Act
+        log.take_back_unsaved(path);
+
+        // Assert
+        for edit_count in 0..=4 {
+            // The place moves with each edit, so in each of the texts it is in another line.
+            let place = SourcePosition { line: 5 + edit_count, column: None };
+            let mapped = log.map(path, place, first_number + u64::from(edit_count));
+            assert_eq!(mapped.line, 5 + saved_count, "{unsaved_count:?} edits were not saved, and the place is from after {edit_count}");
+        }
+        assert_eq!(log.map(path, SourcePosition { line: 5, column: None }, log.next_number()).line, 5, "a place from after that stays");
+    }
+}
+
+/// Covers FINDFILES-039: a place in text that was deleted is found again once the deletion is gone.
+#[test]
+fn take_back_unsaved_when_the_text_of_a_place_was_deleted_should_bring_the_place_back() {
+    // Arrange
+    let path = Path::new("/shop/Customer.cs");
+    let start_of = |line| SourcePosition { line, column: Some(1) };
+    let deletion = DocumentEdit { replaced: start_of(2)..start_of(9), new_end: start_of(2) };
+    let mut log = EditLog::default();
+    log.record(path, &[deletion]);
+    let place = SourcePosition { line: 5, column: Some(7) };
+    let while_deleted = log.map(path, place, 0);
+
+    // Act
+    log.take_back_unsaved(path);
+
+    // Assert
+    assert_eq!(while_deleted, start_of(2));
+    assert_eq!(log.map(path, place, 0), place);
+}
+
+/// Nothing is kept that cannot be asked for any more, and nothing is forgotten that closing a document can still take back.
+#[test]
+fn forget_saved_when_called_should_keep_the_edits_that_are_not_saved() {
+    // Arrange
+    let [path, other] = ["/shop/Customer.cs", "/shop/Other.cs"].map(Path::new);
+    let log_with_saved = || {
+        let mut log = EditLog::default();
+        for known in [path, other] {
+            log.record(known, &[lines_inserted(0, 1), lines_inserted(0, 1), lines_inserted(0, 1)]);
+            log.mark_saved(known, 1);
+        }
+        log
+    };
+    let counts = |log: &EditLog| [path, other].map(|known| log.steps(known, 0..log.next_number()).count());
+    let [mut everywhere, mut in_one, mut up_to_one] = [log_with_saved(), log_with_saved(), log_with_saved()];
+
+    // Act
+    everywhere.forget_saved();
+    in_one.forget_saved_in(path, in_one.next_number());
+    up_to_one.forget_saved_in(path, 1);
+
+    // Assert
+    assert_eq!([counts(&everywhere), counts(&in_one), counts(&up_to_one)], [[1, 1], [1, 3], [2, 3]]);
+    assert_eq!((in_one.first_unsaved(path), in_one.first_unsaved(Path::new("/shop/Unknown.cs"))), (2, 0));
 }

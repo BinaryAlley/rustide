@@ -93,6 +93,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "build.status",
             "error-list.entries",
             "error-list.window",
+            "find-in-files.results",
+            "find-in-files.search",
             "git.changed-files",
             "git.repository",
             "output.text",

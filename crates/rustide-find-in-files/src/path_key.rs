@@ -1,0 +1,51 @@
+//! The [`PathKey`] type.
+
+use std::path::{Path, PathBuf};
+
+use rustide_platform::{DISKS_USUALLY_IGNORE_CASE, part_key};
+
+/// Ends each name in the folded path. It comes before every character of a name, so that a folder's files come before its neighbors whose names begin alike.
+const END_OF_NAME: char = '\0';
+
+/// The place of a file among others, and what tells whether two paths name the same one.
+///
+/// Files are ordered folder by folder without regard to capitals (FINDFILES-041). Two keys are equal when the paths are the same
+/// ([`rustide_platform::is_same_path`]), so that a search finds the open document of a file among many as the documents themselves do.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PathKey {
+    /// The names of the folders and the file in small letters, each with [`END_OF_NAME`] behind it.
+    folded: String,
+    /// The path itself, where `folded` does not tell it from others.
+    exact: Option<PathBuf>,
+}
+
+impl PathKey {
+    /// Creates the key of `path`, which is normalized.
+    pub(crate) fn new(path: &Path) -> Self {
+        let mut folded = String::new();
+        for component in path.components() {
+            folded.push_str(&part_key(component).to_lowercase());
+            folded.push(END_OF_NAME);
+        }
+        let is_told_apart = DISKS_USUALLY_IGNORE_CASE && path.to_str().is_some();
+        Self { folded, exact: (!is_told_apart).then(|| path.to_path_buf()) }
+    }
+
+    /// Returns the names of the folders in which the file lies below the folder with the key `base`, in small letters and from the outermost on, or `None` when
+    /// it does not lie in that folder.
+    pub(crate) fn folders_below(&self, base: &Self) -> Option<Vec<&str>> {
+        let below = self.folded.strip_prefix(&base.folded)?;
+        let mut names: Vec<&str> = below.split_terminator(END_OF_NAME).collect();
+        names.pop();
+        Some(names)
+    }
+
+    /// Returns the key as a path, for what is kept by path. It names no file.
+    pub(crate) fn as_path(&self) -> &Path {
+        self.exact.as_deref().unwrap_or_else(|| Path::new(&self.folded))
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/path_key.rs"]
+mod tests;

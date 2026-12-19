@@ -41,7 +41,7 @@ pub(crate) fn register_output_commands(app: &mut App, documents: &Entity<Documen
         let text = arguments.get("line").unwrap_or_default();
         let line = text.parse::<usize>().map_err(|_| format!("line must be a whole number from 0, not \"{text}\""))?;
         let place = OutputService::place_at(handler_app, line).ok_or_else(|| format!("Line {line} of the output names no place in a file."))?;
-        open_at_place(&place_documents, &place.path, Some(place.position()), handler_app)
+        open_at_place(&place_documents, &place.path, Some(place.position()..place.position()), handler_app)
     });
     CommandDispatcher::register(app, Command::new(GO_TO_MESSAGE, "Find Message in Code").with_parameters(LINE_PARAMETERS), Some(go_to_message))
 }

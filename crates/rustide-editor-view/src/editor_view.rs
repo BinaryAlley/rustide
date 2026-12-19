@@ -1229,7 +1229,21 @@ impl rustide_user_interface::DocumentView for EditorView {
     }
 
     fn go_to_position(&mut self, position: TextPosition, context: &mut Context<'_, Self>) {
-        self.go_to_navigation_place(position, context);
+        self.go_to_navigation_place(position..position, context);
+    }
+
+    fn text_snapshot(&self) -> Option<TextSnapshot> {
+        self.model().map(EditorModel::snapshot)
+    }
+
+    fn selected_range(&self) -> Option<Range<TextPosition>> {
+        let model = self.model()?;
+        let (snapshot, selected) = (model.snapshot(), model.selection().range());
+        Some(snapshot.position_of(selected.start)..snapshot.position_of(selected.end))
+    }
+
+    fn select_range(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
+        self.go_to_navigation_place(range, context);
     }
 
     fn line_text(&self, line: LineIndex) -> Option<String> {

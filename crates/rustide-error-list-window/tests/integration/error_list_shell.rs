@@ -12,7 +12,7 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_error_list_window::register_error_list_window;
 use rustide_testkit::Override;
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
+use rustide_text::{TextChange, TextSnapshot, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, ErrorListService, ErrorListSource,
@@ -301,9 +301,10 @@ impl ErrorListShell {
     /// Reports that `count` lines were inserted before the line `line`, counted from 0, of the document at `path`, as its editor does, and lets the list
     /// follow.
     pub(crate) fn insert_lines(&self, path: &str, line: usize, count: usize) {
-        let start_of = |index: usize| TextPosition::new(LineIndex::new(index), ByteOffset::new(0));
-        let path = PathBuf::from(path);
-        self.context.update(|app| NavigationService::report_edit(app, &path, start_of(line)..start_of(line), start_of(line + count), start_of(line + count)));
+        let [before, after] = [line, line + count].map(|line_count| TextSnapshot::new(&"\n".repeat(line_count), TextVersion::default()));
+        let change = TextChange { start: before.length(), old_end: before.length(), new_end: after.length() };
+        let caret = after.position_of(after.length());
+        self.context.update(|app| NavigationService::report_edit(app, &PathBuf::from(path), &before, &after, change, caret));
         self.settle();
     }
 

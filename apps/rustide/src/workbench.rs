@@ -11,6 +11,7 @@ use rustide_build::{BuildOptions, register_build};
 use rustide_csharp::register_csharp;
 use rustide_editor_view::register_text_editor;
 use rustide_error_list_window::register_error_list_window;
+use rustide_find_in_files::FindInFiles;
 use rustide_git::{GitService, GitServiceOptions};
 use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
@@ -67,6 +68,7 @@ impl Workbench {
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
         register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options))?;
+        FindInFiles::create(&solution, &documents, app)?;
         let git = GitService::create(git_options, &solution, &documents, app)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");

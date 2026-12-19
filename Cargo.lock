@@ -4681,6 +4681,7 @@ dependencies = [
  "rustide-csharp",
  "rustide-editor-view",
  "rustide-error-list-window",
+ "rustide-find-in-files",
  "rustide-git",
  "rustide-platform",
  "rustide-solution-explorer",
@@ -4831,6 +4832,29 @@ dependencies = [
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-find-in-files"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "parking_lot",
+ "regex",
+ "regex-syntax",
+ "rustide-commands",
+ "rustide-editor-view",
+ "rustide-platform",
+ "rustide-testkit",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

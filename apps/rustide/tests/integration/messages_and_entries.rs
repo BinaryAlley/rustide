@@ -5,7 +5,8 @@ use std::{fs, path::PathBuf, time::Duration};
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_user_interface::{ErrorListService, OutputService};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
@@ -71,5 +72,77 @@ fn answer_request_when_an_agent_goes_to_a_message_and_an_entry_should_put_the_ca
         assert!(matches!(outcome, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "{command}: {outcome:?}");
         let documents = read_state(&context, "shell.documents");
         assert_eq!(documents.pointer("/documents/0/state/caret"), Some(&expected), "{command}: {documents}");
+    }
+}
+
+/// Covers ERRORLIST-033 and OUTPUT-052: a place that a tool reported counts its column in UTF-16 units, and so do the places after an edit of the line.
+#[test]
+fn answer_request_when_a_line_with_letters_beyond_ascii_is_edited_should_still_lead_to_the_code() {
+    // Each edit replaces a range of bytes of the text.
+    let text = "first\nä漢🦀 Total\n";
+    let reported = SourcePosition { line: 2, column: Some(6) };
+    let cases = [
+        ("a letter of two bytes before the code", (6, 6), "ö", (2, 7)),
+        ("plain letters between the others and the code", (15, 15), "ab", (2, 8)),
+        ("a letter of two units deleted", (11, 15), "", (2, 4)),
+        ("the line split before the code", (15, 15), "\n", (3, 2)),
+        ("the line joined to the one above", (5, 6), "", (1, 11)),
+        ("letters behind the code", (21, 21), "漢漢", (2, 6)),
+    ];
+
+    for (case, (start, end), inserted, (line, column)) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Notes.txt");
+        fs::write(&path, text).expect("the file can be written");
+        let (output, source) = context
+            .update(|app| Ok::<_, &'static str>((OutputService::register(app, "Example")?, ErrorListService::source(app, "Example")?)))
+            .expect("nothing else has these names");
+        let place = FilePlace { path: path.clone(), line: reported.line, column: reported.column };
+        output.append([OutputEntry {
+            text: "broken".to_owned(),
+            project_number: Some(1),
+            message: Some(OutputMessage { severity: Severity::Error, place: Some(place) }),
+        }]);
+        source.add(ErrorListEntry {
+            severity: Severity::Error,
+            code: None,
+            description: "broken too".to_owned(),
+            project: None,
+            place: Some(EntryPlace { path: path.clone(), start: Some(reported), end: None }),
+            tool: None,
+            help_address: None,
+        });
+        source.publish();
+        let run = |command: &'static str, pairs: &[(&str, &str)]| {
+            let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+            let outcome = context.update(|app| CommandDispatcher::run(CommandId::new(command), &arguments, app));
+            context.run_until_parked();
+            context.executor().advance_clock(Duration::from_secs(1));
+            context.run_until_parked();
+            assert_eq!(outcome, CommandOutcome::Completed, "{case}: {command}");
+        };
+        let path_argument = path.to_string_lossy();
+        run("file.open-file", &[("path", &path_argument)]);
+
+        // Act
+        run("editor.set-selection", &[("path", &path_argument), ("anchor", &start.to_string()), ("head", &end.to_string())]);
+        run("editor.insert-text", &[("path", &path_argument), ("text", inserted)]);
+
+        // Assert
+        let entry = read_state(&context, "error-list.entries").pointer("/entries/0").cloned().unwrap_or_default();
+        assert_eq!((entry.get("line"), entry.get("column")), (Some(&json!(line)), Some(&json!(column))), "{case}: {entry}");
+        let id = entry.get("id").map_or_default(Value::to_string);
+        for (command, argument, value) in [("output.go-to-message", "line", "0"), ("error-list.open-entry", "entry", &id)] {
+            run("editor.set-selection", &[("path", &path_argument), ("anchor", "0"), ("head", "0")]);
+            run(command, &[(argument, value)]);
+            let document = read_state(&context, "shell.documents").pointer("/documents/0/state").cloned().unwrap_or_default();
+            let caret = document.pointer("/selection/head").and_then(Value::as_u64).and_then(|offset| usize::try_from(offset).ok()).unwrap_or_default();
+            let text_there = document.get("text").and_then(Value::as_str).and_then(|whole| whole.get(caret..)).unwrap_or_default();
+            assert!(text_there.starts_with("Total"), "{case}: {command} leads to {text_there:?}");
+        }
     }
 }

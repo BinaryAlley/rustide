@@ -49,7 +49,7 @@ pub(crate) struct EditorFixture {
     /// The application.
     pub(crate) context: TestAppContext,
     /// The open documents.
-    documents: Entity<DocumentWell>,
+    pub(crate) documents: Entity<DocumentWell>,
     /// The folder the test's files are in; removed when the fixture is dropped.
     folder: TempDir,
 }

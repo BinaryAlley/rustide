@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    iter,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -106,6 +107,25 @@ impl SolutionTree {
             .iter()
             .position(|project| project.path == file)
             .or_else(|| self.projects_by_name.iter().position(|project| self.project_files.get(&project.node_id).is_some_and(|files| files.contains(&file))))
+    }
+
+    /// Returns the node of the project that the file at `path` belongs to, the one of [`Self::project_position`].
+    pub fn project_of(&self, path: &Path) -> Option<NodeId> {
+        self.project_position(path).and_then(|position| self.projects_by_name.get(position)).map(|project| project.node_id)
+    }
+
+    /// Returns the paths of the files below the node `node_id`, as the solution and its projects write them: those of a project, or of every project and
+    /// solution folder for the root. Project and solution files are not among them, and a file that two projects hold comes twice. It walks the tree, so it is
+    /// work for the background.
+    pub fn files_below(&self, node_id: NodeId) -> impl Iterator<Item = &Path> {
+        let mut waiting = vec![node_id];
+        iter::from_fn(move || {
+            let node = self.node(waiting.pop()?)?;
+            waiting.extend(node.children());
+            Some(node)
+        })
+        .filter(|node| matches!(node.kind(), NodeKind::File(_)))
+        .filter_map(|node| node.path().map(PathBuf::as_path))
     }
 
     /// Records that the node `node_id` is the project `name`, whose file is at `path`.

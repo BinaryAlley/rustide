@@ -18,15 +18,15 @@ use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, NavigationService,
-    SHOW_TOOL_WINDOW, SelectedItems, SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings,
-    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
+    ActiveTheme, CommandDispatcher, DockSide, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, SHOW_TOOL_WINDOW, SelectedItems,
+    SolutionService, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowSaving, install_key_bindings, register_docking_commands,
+    register_document_editor, register_shell_commands, register_shell_states, register_tool_window, tool_window,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::fake_document_view::FakeDocumentView;
+use crate::fake_document_view::{FakeDocumentView, report_insertion};
 
 /// The tool window whose selected items Save Selected Items applies to, as Solution Explorer's are (FILECMD-020).
 pub(crate) const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
@@ -176,8 +176,8 @@ impl FileCommandShell {
     /// Reports that `count` lines were inserted before the line `line`, counted from 0, of the document at `path`, as its editor does, and lets
     /// everything that follows edits catch up.
     pub(crate) fn insert_lines(&self, path: &Path, line: usize, count: usize) {
-        let start_of = |index: usize| TextPosition::new(LineIndex::new(index), ByteOffset::new(0));
-        self.context.update(|app| NavigationService::report_edit(app, path, start_of(line)..start_of(line), start_of(line + count), start_of(line + count)));
+        let start = TextPosition::new(LineIndex::new(line), ByteOffset::new(0));
+        self.context.update(|app| report_insertion(app, path, start, &"\n".repeat(count)));
         self.settle();
     }
 

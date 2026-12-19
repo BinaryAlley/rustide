@@ -2,8 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
-
 use crate::{EntryPlace, ErrorListEntry, ErrorListSnapshot, Severity, SharedErrorList, SourcePosition};
 
 /// The source of the entries.
@@ -27,8 +25,8 @@ fn entry(line: u32) -> ErrorListEntry {
 }
 
 /// Tells `list` that `count` lines were inserted at the top of `file`.
-fn insert_lines(list: &SharedErrorList, file: &str, count: usize) {
-    let start_of = |line: usize| TextPosition::new(LineIndex::new(line), ByteOffset::new(0));
+fn insert_lines(list: &SharedErrorList, file: &str, count: u32) {
+    let start_of = |line: u32| SourcePosition { line: line + 1, column: Some(1) };
     list.map_through_edit(Path::new(file), start_of(0)..start_of(0), start_of(count));
 }
 

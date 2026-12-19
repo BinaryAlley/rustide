@@ -2,6 +2,7 @@
 
 mod dangerous_actions_over_mcp;
 mod error_list_over_mcp;
+mod find_in_files_over_mcp;
 mod git_folder_over_mcp;
 mod git_over_mcp;
 mod git_while_exiting;

@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{EarlierEntries, EntryPlace, EntryProject, ErrorList, ErrorListEntry, ErrorListSnapshot, Severity, SourcePosition};
 
 /// The source of the entries a build reports.
@@ -50,9 +49,9 @@ fn only_line(list: &ErrorList) -> Option<SourcePosition> {
     shown.entry.place.as_ref().and_then(|place| place.start)
 }
 
-/// Returns the position in line `line`, counted from 0, at the byte `offset`.
-fn at(line: usize, offset: usize) -> TextPosition {
-    TextPosition::new(LineIndex::new(line), ByteOffset::new(offset))
+/// Returns the position in line `line` after `offset` UTF-16 units, both counted from 0.
+fn at(line: u32, offset: u32) -> SourcePosition {
+    SourcePosition { line: line + 1, column: Some(offset + 1) }
 }
 
 /// Covers ERRORLIST-015, and the edge case of entries without a file or project: errors, warnings, messages; inside each by project, file and line as a number.

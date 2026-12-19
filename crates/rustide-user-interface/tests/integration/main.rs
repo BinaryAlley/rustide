@@ -9,6 +9,7 @@ mod dialog_key;
 mod dock_area;
 mod docking;
 mod document_commands;
+mod document_edits;
 mod document_tab;
 mod document_view;
 mod document_well;

@@ -71,7 +71,7 @@ pub(crate) fn register_error_list_commands(app: &mut App, documents: &Entity<Doc
         let id = entry_id(arguments)?;
         ErrorListService::select(handler_app, id, SelectionChange::Only)?;
         match ErrorListService::place_of(handler_app, id) {
-            Some(place) => open_at_place(&place_documents, &place.path, place.start, handler_app),
+            Some(place) => open_at_place(&place_documents, &place.path, place.start.map(|position| position..position), handler_app),
             None => Ok(()),
         }
     });

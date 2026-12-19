@@ -4,7 +4,7 @@ use std::{ops::Range, path::Path};
 
 use gpui::{App, Context, Focusable, Render, SharedString, Task};
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, TextPosition};
+use rustide_text::{LineIndex, TextPosition, TextSnapshot};
 use serde_json::Value;
 
 use crate::UndoDirection;
@@ -16,6 +16,10 @@ use crate::UndoDirection;
 /// [`DocumentView::go_to_position`]. An editor that shows no text keeps their defaults: its places are at its start
 /// and their rows show the line number. An editor that shows text also reports its caret movements and edits to
 /// [`crate::NavigationService`].
+///
+/// What searches documents and goes to what it found, such as Find in Files (specs/search/find-in-files.md), reads their text with
+/// [`DocumentView::text_snapshot`] and [`DocumentView::selected_range`] and selects it with [`DocumentView::select_range`]. A document whose editor shows no
+/// text keeps their defaults, and its file is searched instead.
 ///
 /// Undo and Redo, their keys, their lists and their states (specs/shell/undo-redo.md) reach a document's history of steps through
 /// [`DocumentView::step_count`], [`DocumentView::step_names`] and [`DocumentView::take_steps`]. A document without a history keeps
@@ -78,6 +82,23 @@ pub trait DocumentView: Render + Focusable {
     /// Returns the text of `line` without its line break, or `None` when the document has no such line or no text.
     fn line_text(&self, _line: LineIndex) -> Option<String> {
         None
+    }
+
+    /// Returns the text as it is now, with the changes that are not saved, or `None` while the document has none, such as while it loads. It costs the same
+    /// however long the text is.
+    fn text_snapshot(&self) -> Option<TextSnapshot> {
+        None
+    }
+
+    /// Returns what is selected at the main caret, which is empty when nothing is, or `None` while the document has no caret.
+    fn selected_range(&self) -> Option<Range<TextPosition>> {
+        self.caret_position().map(|position| position..position)
+    }
+
+    /// Makes `range` the only selection, with the caret at its end, and shows it, as [`Self::go_to_position`] does for a place. An editor that selects nothing
+    /// puts its caret at the start of the range.
+    fn select_range(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
+        self.go_to_position(range.start, context);
     }
 
     /// Returns how many steps can be undone, or redone.

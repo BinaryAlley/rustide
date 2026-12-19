@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
-use rustide_user_interface::DocumentView;
+use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition, TextSnapshot, TextVersion};
+use rustide_user_interface::{DocumentView, NavigationService};
 use serde_json::{Value, json};
 
 /// A document view whose dirty flag, save outcome, caret and lines a test sets, and which counts its saves.
@@ -100,4 +100,16 @@ impl DocumentView for FakeDocumentView {
     fn line_text(&self, line: LineIndex) -> Option<String> {
         self.lines.get(line.get()).cloned()
     }
+}
+
+/// Reports that `inserted` was inserted at `position` of the document at `path`, with the caret behind it, as a document editor does. The lines of the document
+/// are empty, but for what stands before `position` in its own line.
+pub(crate) fn report_insertion(app: &mut App, path: &Path, position: TextPosition, inserted: &str) {
+    let before = ["\n".repeat(position.line.get()), "x".repeat(position.offset_in_line.get())].concat();
+    let start = ByteOffset::new(before.len());
+    let end = ByteOffset::new(before.len() + inserted.len());
+    let snapshot = |text: &str| TextSnapshot::new(text, TextVersion::default());
+    let (earlier, later) = (snapshot(&before), snapshot(&[before.as_str(), inserted].concat()));
+    let change = TextChange { start, old_end: start, new_end: end };
+    NavigationService::report_edit(app, path, &earlier, &later, change, later.position_of(end));
 }

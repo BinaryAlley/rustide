@@ -27,6 +27,7 @@ mod docking_commands;
 mod docking_service;
 mod document_commands;
 mod document_editors;
+mod document_edits;
 mod document_entry;
 mod document_tab;
 mod document_view;
@@ -164,6 +165,7 @@ pub use document_commands::{
     PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents,
 };
 pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, open_document, register_document_editor};
+pub use document_edits::{DocumentEdits, DocumentEditsEvent, DocumentEditsFollower};
 pub use document_entry::DocumentEntry;
 pub use document_view::DocumentView;
 pub use document_well::{DocumentWell, DocumentWellEvent};
@@ -194,6 +196,7 @@ pub use menu_geometry::{MenuGeometry, MenuRowShape};
 pub use menu_group::{MenuGroup, register_menu_group};
 pub use menu_popup::{MenuPopup, MenuPopupEvent};
 pub use menu_strip::{MenuStrip, TopLevelMenu};
+pub use message_place::open_at_place;
 pub use middle_ellipsis::shorten_in_middle;
 pub use modal_dialog::{DialogGiveUp, ModalDialog};
 pub use navigation_commands::{CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST};

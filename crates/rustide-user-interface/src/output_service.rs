@@ -1,13 +1,12 @@
 //! The [`OutputService`] type.
 
-use std::{collections::BTreeMap, ops::Range, path::Path, rc::Rc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use rustide_text::TextPosition;
 use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputSnapshot, OutputText};
 use serde_json::{Value, json};
 
-use crate::{StatePart, StateRegistry, drop_in_background, error_list_service::severity_name};
+use crate::{DocumentEdits, DocumentEditsEvent, StatePart, StateRegistry, drop_in_background, error_list_service::severity_name};
 
 /// How long changes of an output are collected before the next time they are taken over: about a frame (OUTPUT-041).
 const TAKE_OVER_INTERVAL: Duration = Duration::from_millis(16);
@@ -65,20 +64,6 @@ impl OutputService {
     /// Lists and chooses the output `name`, as a feature does when it starts work that writes there (BUILD-050). Returns whether there is such an output.
     pub fn choose(app: &mut App, name: &str) -> bool {
         Self::service(app).update(app, |this, context| this.show(name, context))
-    }
-
-    /// Makes the places that messages name follow an edit of the document at `path`.
-    pub(crate) fn map_through_edit(app: &App, path: &Path, replaced: &Range<TextPosition>, new_end: TextPosition) {
-        for output in Self::outputs(app) {
-            output.map_through_edit(path, replaced.clone(), new_end);
-        }
-    }
-
-    /// Makes the places that messages name in the document at `path` forget its edits, because it was closed without saving.
-    pub(crate) fn forget_edits(app: &App, path: &Path) {
-        for output in Self::outputs(app) {
-            output.forget_edits(path);
-        }
     }
 
     /// Empties every output and takes it off the list, as closing the solution does (OUTPUT-013).
@@ -139,7 +124,20 @@ impl OutputService {
         }
         let service = app.new(|_| Self::default());
         app.set_global(MainOutput(service.clone()));
+        DocumentEdits::follow(app, Rc::new(|event, follower_app| Self::follow_edits(follower_app, event)));
         service
+    }
+
+    /// Makes the places that messages name follow an edit of their document, or forget its edits when it was closed without saving.
+    fn follow_edits(app: &App, event: DocumentEditsEvent<'_>) {
+        for output in Self::outputs(app) {
+            match event {
+                DocumentEditsEvent::Edited { path, edit, .. } => output.map_through_edit(path, edit.replaced.clone(), edit.new_end),
+                // The places of messages are those of the files that the build read (OUTPUT-052).
+                DocumentEditsEvent::Saved { .. } => {}
+                DocumentEditsEvent::Discarded { path } => output.forget_edits(path),
+            }
+        }
     }
 
     /// Returns the texts of all outputs.

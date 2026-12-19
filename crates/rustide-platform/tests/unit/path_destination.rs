@@ -61,6 +61,28 @@ fn of_when_links_are_on_the_way_should_lead_to_where_the_last_one_does() {
     assert!(!destination.is_in_git_folder());
 }
 
+/// A path that is written as the disk has it needs no walk, and every other one, however little it differs, still gets one.
+#[test]
+fn of_when_the_path_exists_should_lead_to_the_same_place_however_it_is_written() {
+    // Arrange
+    let (folder, stored) = folder_with_a_store().expect("a temporary folder can be filled");
+    let file = stored.join("store").join(".git").join("config");
+    fs::create_dir_all(stored.join("store").join(".git")).expect("the folder can be created");
+    fs::write(&file, "").expect("the file can be written");
+    link_folder(&folder.path().join("store").join(".git"), &folder.path().join("link")).expect("the folder can be linked");
+    let as_stored = PathDestination::of(&file);
+
+    for rest in ["store/.git/config", "store/../store/.git/config", "link/config"] {
+        // Act
+        let destination = PathDestination::of(&folder.path().join(rest));
+
+        // Assert
+        assert_eq!(destination, as_stored, "case: {rest}");
+    }
+    assert_eq!(as_stored.path(), Some(file.as_path()));
+    assert!(as_stored.is_in_git_folder());
+}
+
 /// Covers GITBASE-098, "Under another name": the folder behind the link is known as well as that it is Git's.
 #[test]
 fn of_when_a_link_is_named_like_gits_folder_should_say_so_and_still_lead_on() {

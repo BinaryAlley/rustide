@@ -9,9 +9,8 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
-use rustide_text::TextPosition;
 
-use crate::{EarlierEntries, EntryPlace, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, document_edit::DocumentEdit};
+use crate::{EarlierEntries, EntryPlace, ErrorList, ErrorListEntry, ErrorListEntryId, ErrorListSnapshot, SourcePosition, document_edit::DocumentEdit};
 
 /// An [`ErrorList`] that several threads fill while the user interface thread reads it. Clones share the list.
 ///
@@ -168,7 +167,7 @@ impl SharedErrorList {
     }
 
     /// Takes note of an edit of the document at `path`, for [`ErrorList::map_through_edit`]. It costs the same however many entries there are.
-    pub fn map_through_edit(&self, path: &Path, replaced: Range<TextPosition>, new_end: TextPosition) {
+    pub fn map_through_edit(&self, path: &Path, replaced: Range<SourcePosition>, new_end: SourcePosition) {
         self.leave(PendingChange::Edit { path: path.to_path_buf(), edit: DocumentEdit { replaced, new_end } });
     }
 

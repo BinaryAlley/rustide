@@ -16,7 +16,7 @@ use rustide_user_interface::{
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
-use crate::fake_document_view::FakeDocumentView;
+use crate::fake_document_view::{FakeDocumentView, report_insertion};
 
 /// The tool window that takes part in the history.
 const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
@@ -193,7 +193,7 @@ fn report_edit_when_lines_are_inserted_above_places_should_move_them_and_record_
     context.update(|app| NavigationService::report_caret_movement(app, &path, at(0, 0), at(30, 0)));
 
     // Act
-    context.update(|app| NavigationService::report_edit(app, &path, at(10, 0)..at(10, 0), at(15, 0), at(15, 0)));
+    context.update(|app| report_insertion(app, &path, at(10, 0), &"\n".repeat(5)));
 
     // Assert
     assert_eq!(lines(&context), [Some(16), Some(36), Some(1)], "rows: {:?}", rows(&context));
@@ -267,7 +267,7 @@ fn report_caret_movement_and_report_edit_when_the_user_was_in_a_tool_window_shou
     // Act
     context.update(|app| NavigationService::report_caret_movement(app, &path, at(0, 0), at(2, 0)));
     run(&context, CommandId::new("test.show-explorer"), &[]);
-    context.update(|app| NavigationService::report_edit(app, &path, at(2, 0)..at(2, 0), at(2, 1), at(2, 1)));
+    context.update(|app| report_insertion(app, &path, at(2, 0), "x"));
 
     // Assert
     let rows = rows(&context);
@@ -286,7 +286,7 @@ fn report_caret_movement_when_nothing_is_open_should_record_nothing() {
     // Act
     context.update(|app| {
         NavigationService::report_caret_movement(app, &path, at(0, 0), at(50, 0));
-        NavigationService::report_edit(app, &path, at(0, 0)..at(0, 0), at(30, 0), at(30, 0));
+        report_insertion(app, &path, at(0, 0), &"\n".repeat(30));
     });
 
     // Assert

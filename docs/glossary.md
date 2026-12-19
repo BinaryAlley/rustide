@@ -235,6 +235,17 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Expansion**: which nodes of a tree are expanded (`Expansion`); the full tree and the results of a search each have
   their own.
 
+## Find in Files
+
+- **Match**: a part of a file's text that the search finds. Matches do not overlap, and one can go on over several lines.
+- **Result**: a line in which at least one match begins, with all its matches **highlighted**. It is what the list shows
+  and what the number of matching lines counts.
+- **Place to look in**: the choice of files a search goes through, such as the entire solution or the current directory.
+- **Searched file** and **unread file**: a file whose text was searched, and one that should have been but could not be
+  read. Files that are left out, such as binary ones, are neither.
+- **Find step**: one Find Next, Find Previous or Skip File. It looks for the next match from the caret on and opens it; it
+  does not touch the list of results.
+
 ## Building
 
 - **Build mode**: the language host started to build one solution (`BuildSession`), in a process of its own for each build.

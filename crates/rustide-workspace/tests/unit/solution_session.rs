@@ -274,3 +274,35 @@ fn project_position_when_projects_share_files_should_give_the_first_by_name_and_
     assert_eq!(loading.project_position(&at("zoo/Zebra.csproj")), Some(3), "a project file belongs to its project before that is loaded");
     assert_eq!(loading.project_position(&at("zoo/Zebra.cs")), None, "which files a project has is not known before it is loaded");
 }
+
+/// Covers FINDFILES-010: a search knows the files of a project and of the whole solution, without the projects' own files.
+#[test]
+fn files_below_when_the_node_is_a_project_or_the_root_should_return_the_files_that_it_holds() {
+    // Arrange
+    let text =
+        r#"<Solution><Folder Name="/Docs/"><File Path="read me.txt" /></Folder><Project Path="a/Alpha.csproj" /><Project Path="b/Beta.csproj" /></Solution>"#;
+    let folder = Path::new("/solutions");
+    let at = |relative: &str| resolve_path(folder, relative);
+    let text_of = |relative: &str| at(relative).to_string_lossy().into_owned();
+    let mut session = SolutionSession::new(SolutionFile::parse(Path::new("/solutions/Order.slnx"), text).expect("the solution file is valid"));
+    for (path, file) in [("a/Alpha.csproj", "a/Models/Item.cs"), ("b/Beta.csproj", "b/Cart.cs")] {
+        session.apply_project_outcome(&at(path), ProjectEvaluationOutcome::Evaluated { project: project_with_files(&[&text_of(file)]) });
+    }
+    let tree = session.build_tree();
+    let sorted = |node_id| {
+        let mut files: Vec<PathBuf> = tree.files_below(node_id).map(Path::to_path_buf).collect();
+        files.sort();
+        files
+    };
+
+    // Act
+    let project = tree.project_of(&at("a/Models/Item.cs")).expect("the file belongs to a project");
+
+    // Assert
+    assert_eq!(tree.node(project).and_then(|node| node.path()).cloned(), Some(at("a/Alpha.csproj")));
+    assert_eq!(tree.project_of(&at("a/Other.cs")), None);
+    assert_eq!(sorted(project), [at("a/Models/Item.cs")]);
+    let mut all = ["a/Models/Item.cs", "b/Cart.cs", "read me.txt"].map(at);
+    all.sort();
+    assert_eq!(sorted(tree.root()), all);
+}

@@ -3,7 +3,9 @@
 mod background_process;
 mod break_key;
 mod caret_blink;
+mod computer_of_path;
 mod configuration_folder;
 mod folder_watch;
+mod hidden_folder;
 mod process_tree;
 mod watched_folders;

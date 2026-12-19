@@ -64,13 +64,17 @@ impl FileAccess {
     /// Returns why the file may not be used, as the sentence that the agent gets.
     pub fn follow(&self, path: &Path) -> Result<PathDestination, String> {
         let destination = PathDestination::of(path);
-        if let Some(closed_folders) = &self.closed_folders {
-            // Links can have changed since the folders were closed.
-            let followed_folders: Vec<ClosedFolder> = closed_folders.iter().cloned().map(ClosedFolder::follow).collect();
-            check_destination(&PathDestination::by_name(path), &followed_folders)?;
-            check_destination(&destination, &followed_folders)?;
-        }
+        // Links can have changed since the folders were closed.
+        self.with_followed_folders().check(path, Some(&destination))?;
         Ok(destination)
+    }
+
+    /// Returns the same access with the closed folders also where their names lead now. Whoever asks for many files at once, as a search does, follows the
+    /// folders once with this and each file with [`PathDestination::of`], and lets [`FileAccess::check`] decide. This reads the disk, so it belongs on a
+    /// background thread.
+    #[must_use]
+    pub fn with_followed_folders(&self) -> Self {
+        Self { closed_folders: self.closed_folders.as_ref().map(|folders| folders.iter().cloned().map(ClosedFolder::follow).collect()) }
     }
 
     /// Checks whether the file that `path` leads to now may be used. This reads the disk when there is something to check, so it belongs on a background

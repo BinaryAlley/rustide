@@ -4,7 +4,6 @@ use std::{fmt, mem, ops::Range, path::Path, sync::Arc};
 
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
-use rustide_text::TextPosition;
 
 use crate::{
     FilePlace, OutputEntry, OutputLimits, OutputSnapshot, SourcePosition, document_edit::DocumentEdit, edit_log::EditLog, output_block::OutputBlock,
@@ -98,7 +97,7 @@ impl OutputText {
 
     /// Takes note that the text of the document at `path` from `replaced.start` to `replaced.end` was replaced by text ending at `new_end`, whether or not a
     /// message names that document. It costs the same however many lines there are.
-    pub fn map_through_edit(&self, path: &Path, replaced: Range<TextPosition>, new_end: TextPosition) {
+    pub fn map_through_edit(&self, path: &Path, replaced: Range<SourcePosition>, new_end: SourcePosition) {
         self.shared.content.lock().edits.record(path, &[DocumentEdit { replaced, new_end }]);
     }
 

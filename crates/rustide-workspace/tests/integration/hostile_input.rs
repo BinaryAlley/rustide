@@ -300,12 +300,17 @@ fn map_through_edit_when_the_positions_are_hostile_should_keep_every_place_witho
 fn snapshot_when_entries_and_edits_have_hostile_places_should_keep_every_entry_without_panicking() {
     // Arrange
     let path = Path::new("/shop/Customer.cs");
-    let position = |line: usize, offset: usize| TextPosition::new(LineIndex::new(line), ByteOffset::new(offset));
+    let position = |line: u32, offset: u32| SourcePosition { line: line.saturating_add(1), column: Some(offset.saturating_add(1)) };
+    let nowhere = SourcePosition { line: 0, column: Some(0) };
+    let last_line = SourcePosition { line: u32::MAX, column: None };
     let edits = [
-        (position(0, 0)..position(0, 0), position(usize::MAX, usize::MAX)),
-        (position(usize::MAX, usize::MAX)..position(usize::MAX, usize::MAX), position(0, 0)),
-        (position(0, 0)..position(usize::MAX, usize::MAX), position(0, 0)),
+        (position(0, 0)..position(0, 0), position(u32::MAX, u32::MAX)),
+        (position(u32::MAX, u32::MAX)..position(u32::MAX, u32::MAX), position(0, 0)),
+        (position(0, 0)..position(u32::MAX, u32::MAX), position(0, 0)),
         (position(9, 9)..position(1, 1), position(5, 5)),
+        (nowhere..nowhere, last_line),
+        (last_line..last_line, nowhere),
+        (nowhere..last_line, nowhere),
     ];
     let lines = [0, 1, u32::MAX];
     let mut list = ErrorList::new();

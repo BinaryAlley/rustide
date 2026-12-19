@@ -1,0 +1,76 @@
+//! The [`ActiveStep`] type.
+
+use std::path::PathBuf;
+
+use gpui::Task;
+use rustide_workspace::SourcePosition;
+use serde_json::{Value, json};
+
+use crate::find_step::FindStep;
+
+/// The last find step, running or ended.
+#[derive(Debug)]
+pub(crate) struct ActiveStep {
+    /// The number of the operation.
+    pub(crate) operation: u64,
+    /// How far it is.
+    pub(crate) status: StepStatus,
+}
+
+/// How far a find step is.
+#[derive(Debug)]
+pub(crate) enum StepStatus {
+    /// It looks for the match.
+    Running {
+        /// The step itself, which ends when this is dropped.
+        step: FindStep,
+        /// Goes to the match once it is found.
+        _going: Task<()>,
+    },
+    /// It went to a match.
+    Found {
+        /// The file.
+        path: PathBuf,
+        /// Where the match begins.
+        position: SourcePosition,
+        /// Whether the search began again to get there.
+        has_begun_again: bool,
+    },
+    /// There is no match.
+    NotFound,
+    /// It was ended before it found one.
+    Stopped,
+}
+
+impl ActiveStep {
+    /// Returns whether the step runs.
+    pub(crate) const fn is_running(&self) -> bool {
+        self.running().is_some()
+    }
+
+    /// Returns the step itself while it runs.
+    pub(crate) const fn running(&self) -> Option<&FindStep> {
+        match &self.status {
+            StepStatus::Running { step, .. } => Some(step),
+            StepStatus::Found { .. } | StepStatus::NotFound | StepStatus::Stopped => None,
+        }
+    }
+
+    /// Returns the step as automation shows it (FINDFILES-062).
+    pub(crate) fn to_json(&self) -> Value {
+        let (status, found) = match &self.status {
+            StepStatus::Running { .. } => ("running", None),
+            StepStatus::Found { path, position, has_begun_again } => ("found", Some((path, position, *has_begun_again))),
+            StepStatus::NotFound => ("notFound", None),
+            StepStatus::Stopped => ("stopped", None),
+        };
+        json!({
+            "operation": self.operation,
+            "status": status,
+            "path": found.map(|(path, _, _)| path.display().to_string()),
+            "line": found.map(|(_, position, _)| position.line),
+            "column": found.and_then(|(_, position, _)| position.column),
+            "hasBegunAgain": found.is_some_and(|(_, _, has_begun_again)| has_begun_again),
+        })
+    }
+}

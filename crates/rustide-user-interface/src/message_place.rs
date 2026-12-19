@@ -1,6 +1,7 @@
-//! Going from a message of the output, or an entry of the Error List, to the place it names, and the commands of both.
+//! Going to a place in a file, such as the one that a message of the output, an entry of the Error List or a match of Find in Files names, and the commands of
+//! the first two.
 
-use std::{path::Path, rc::Rc};
+use std::{ops::Range, path::Path, rc::Rc};
 
 use gpui::{App, Entity, Global, Subscription};
 use rustide_commands::CommandError;
@@ -33,32 +34,34 @@ pub(crate) fn register_message_commands(app: &mut App, documents: &Entity<Docume
     register_error_list_commands(app, documents)
 }
 
-/// Opens the file at `path`, or brings it to the front when it is open, with the caret at `position` if there is one, and records the jump (OUTPUT-050,
-/// ERRORLIST-026, BUILDBASE-005). While the document loads, the caret follows as soon as it has.
+/// Opens the file at `path`, or brings it to the front when it is open, with `place` selected if there is one, and records the jump (OUTPUT-050, ERRORLIST-026,
+/// BUILDBASE-005, FINDFILES-034). An empty place puts the caret there. While the document loads, the selection follows as soon as it has.
+///
+/// Every feature that goes to a place in a file uses this, so that all do it in the same way.
 ///
 /// Nothing asks whether the file is there: the document of one that cannot be read opens too, says why in its place, and has no caret to move (OUTPUT-052).
 ///
 /// # Errors
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
-pub(crate) fn open_at_place(documents: &Entity<DocumentWell>, path: &Path, position: Option<SourcePosition>, app: &mut App) -> Result<(), String> {
+pub fn open_at_place(documents: &Entity<DocumentWell>, path: &Path, place: Option<Range<SourcePosition>>, app: &mut App) -> Result<(), String> {
     with_plain_path(documents, path, app, move |well, plain, path_app| {
         activating(path_app, |open_app| {
             open_or_activate(well, plain.to_path_buf(), open_app)?;
             open_app.set_global(PlaceToShow::default());
-            if let (Some(position), Some(entry)) = (position, well.read(open_app).find(plain).cloned()) {
-                show_place(well, &entry, position, open_app);
+            if let (Some(place), Some(entry)) = (place, well.read(open_app).find(plain).cloned()) {
+                show_place(well, &entry, place, open_app);
             }
             Ok(())
         })
     })
 }
 
-/// Puts the caret of the document of `entry` at `position`, now or once it has loaded. A document that could not be loaded has no caret, and the place is
+/// Selects `place` in the document of `entry`, now or once it has loaded. A document that could not be loaded has no caret, and the place is
 /// given up, so that loading it later moves nothing. So it is when the document is closed first: what waits looks for it in `documents` and does not keep it.
-fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, position: SourcePosition, app: &mut App) {
+fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, place: Range<SourcePosition>, app: &mut App) {
     if !entry.is_loading(app) {
-        move_caret(entry, position, app);
+        select_place(entry, &place, app);
         return;
     }
     let well = documents.clone();
@@ -72,7 +75,7 @@ fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, position:
                 return;
             }
             observer_app.set_global(PlaceToShow::default());
-            if let Some(reached) = still_open.and_then(|loaded| move_caret(&loaded, position, observer_app)) {
+            if let Some(reached) = still_open.and_then(|loaded| select_place(&loaded, &place, observer_app)) {
                 NavigationService::update_document_place(observer_app, &path, reached);
             }
         }),
@@ -80,12 +83,16 @@ fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, position:
     app.set_global(PlaceToShow { _subscription: Some(subscription) });
 }
 
-/// Puts the caret of the document of `entry` at `position` and returns where that is in its text, or `None` when the document has no caret.
-fn move_caret(entry: &DocumentEntry, position: SourcePosition, app: &mut App) -> Option<TextPosition> {
+/// Selects `place` in the document of `entry` and returns where its caret is then, or `None` when the document has no caret.
+fn select_place(entry: &DocumentEntry, place: &Range<SourcePosition>, app: &mut App) -> Option<TextPosition> {
     entry.caret_position(app)?;
-    let reached = text_position(entry, position, app);
-    entry.go_to_position(reached, app);
-    Some(reached)
+    let start = text_position(entry, place.start, app);
+    if place.is_empty() {
+        entry.go_to_position(start, app);
+    } else {
+        entry.select_range(start..text_position(entry, place.end, app), app);
+    }
+    entry.caret_position(app)
 }
 
 /// Returns `position`, whose column counts UTF-16 units, as a position in the text of the document of `entry`. Without a column it is the start of the line.

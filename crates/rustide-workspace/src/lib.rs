@@ -57,7 +57,9 @@ mod text_file;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use document_edit::DocumentEdit;
 pub use earlier_entries::EarlierEntries;
+pub use edit_log::EditLog;
 pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub use error::{HostMessageError, SettingsFileError, TextFileError, WorkspaceError};

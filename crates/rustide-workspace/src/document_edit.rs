@@ -2,43 +2,65 @@
 
 use std::ops::Range;
 
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
+use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
-use crate::{SourcePosition, navigation_history::mapped_position};
+use crate::SourcePosition;
 
-/// An edit of a document, as places that a tool reported follow it (ERRORLIST-033).
+/// An edit of a document, as places that were reported or found before it follow it (ERRORLIST-033, FINDFILES-039).
+///
+/// It holds what is needed to move the places, so that moving them reads no text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DocumentEdit {
-    /// The text that was replaced.
-    pub(crate) replaced: Range<TextPosition>,
+pub struct DocumentEdit {
+    /// The text that was replaced. A position without a column is the start of its line.
+    pub replaced: Range<SourcePosition>,
     /// Where the text that replaced it ends.
-    pub(crate) new_end: TextPosition,
+    pub new_end: SourcePosition,
 }
 
 impl DocumentEdit {
+    /// Creates the edit that made `after` out of `before` by `change`. However long the text and its lines are, this takes no longer.
+    pub fn new(before: &TextSnapshot, after: &TextSnapshot, change: TextChange) -> Self {
+        Self { replaced: position_of(before, change.start)..position_of(before, change.old_end), new_end: position_of(after, change.new_end) }
+    }
+
+    /// Returns the edit that takes this one back.
+    pub(crate) const fn opposite(&self) -> Self {
+        Self { replaced: self.replaced.start..self.new_end, new_end: self.replaced.end }
+    }
+
     /// Returns where the code at `position` is after the edit: code behind the edit moves with it, and code that was deleted leaves its place where it was.
     ///
-    /// Columns of a tool count UTF-16 units and those of an edit count bytes, which is the same for text in ASCII. For other text, an edit before the place in
-    /// its own line moves the column by the bytes instead of the units; the line is always right.
-    ///
     /// An edit whose text ends before it starts moves nothing.
-    pub(crate) fn map(&self, position: SourcePosition) -> SourcePosition {
-        if self.replaced.start > self.replaced.end {
+    pub fn map(&self, position: SourcePosition) -> SourcePosition {
+        let Range { start, end } = self.replaced;
+        let column = column_of(position);
+        let place = (position.line, column);
+        if (start.line, column_of(start)) > (end.line, column_of(end)) || place < (start.line, column_of(start)) {
             return position;
         }
-        let offset = position.column.map_or(0, from_number);
-        let before = TextPosition::new(LineIndex::new(from_number(position.line)), ByteOffset::new(offset));
-        let after = mapped_position(before, &self.replaced, self.new_end);
-        if after == before {
-            return position;
-        }
-        SourcePosition { line: to_number(after.line.get()), column: position.column.map(|_| to_number(after.offset_in_line.get())) }
+        let (line, new_column) = if place < (end.line, column_of(end)) {
+            (start.line, column_of(start))
+        } else if position.line == end.line {
+            (self.new_end.line, column_of(self.new_end).saturating_add(column.saturating_sub(column_of(end))))
+        } else {
+            (position.line.saturating_sub(end.line).saturating_add(self.new_end.line), column)
+        };
+        SourcePosition { line, column: position.column.map(|_| new_column) }
     }
 }
 
-/// Returns the index, counted from 0, of the line or column with the number `number`, counted from 1.
-fn from_number(number: u32) -> usize {
-    usize::try_from(number).unwrap_or(usize::MAX).saturating_sub(1)
+/// Returns the column of `position`, which is the first one when only its line is known.
+fn column_of(position: SourcePosition) -> u32 {
+    position.column.unwrap_or(1).max(1)
+}
+
+/// Returns the position of `offset` in `text`.
+fn position_of(text: &TextSnapshot, offset: ByteOffset) -> SourcePosition {
+    let line = text.line_of(offset);
+    let start = text.line_start(line).unwrap_or_default();
+    // Both are looked up in the index of the text, which does not read the line.
+    let column = text.utf16_of(offset).saturating_sub(text.utf16_of(start));
+    SourcePosition { line: to_number(line.get()), column: Some(to_number(column)) }
 }
 
 /// Returns the number, counted from 1, of the line or column at `index`, counted from 0.

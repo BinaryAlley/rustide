@@ -1,0 +1,150 @@
+//! The [`SearchedFile`] type.
+
+use std::{path::PathBuf, sync::atomic::AtomicBool};
+
+use regex::Regex;
+use rustide_platform::PathDestination;
+
+use crate::{
+    edited_files::EditedFiles,
+    file_text::FileText,
+    file_to_search::{FileToSearch, TextSource},
+    matching_lines::MatchingLines,
+    path_key::PathKey,
+    search_access::SearchAccess,
+};
+
+/// What a search found out about one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SearchedFile {
+    /// It was searched.
+    Searched {
+        /// How many lines have a match.
+        matching_line_count: u64,
+        /// The file with its results, when it has any that are kept.
+        found: Option<Box<FoundFile>>,
+    },
+    /// It could not be read (FINDFILES-018).
+    Unread(UnreadFile),
+    /// It holds no text and is left out.
+    LeftOut,
+}
+
+/// A file with its results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FoundFile {
+    /// The file's place among the others.
+    pub(crate) key: PathKey,
+    /// Its path.
+    pub(crate) path: PathBuf,
+    /// Where the path leads, which decides whether an AI agent may open the file.
+    pub(crate) destination: PathDestination,
+    /// The number of the first edit that is not in the text in which the results were found, or `None` when that is every edit since the search began.
+    pub(crate) first_edit: Option<u64>,
+    /// Its results.
+    pub(crate) lines: MatchingLines,
+}
+
+/// A file that was not searched although it should have been.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnreadFile {
+    /// Its path.
+    pub(crate) path: PathBuf,
+    /// Why, in a sentence.
+    pub(crate) reason: String,
+}
+
+impl SearchedFile {
+    /// Searches `file` for `pattern` as far as `access` allows, or returns `None` when `is_stopped` was set meanwhile. With `should_keep_results` off the
+    /// matching lines are only counted. It reads the file, so it runs off the user interface thread.
+    pub(crate) fn search(
+        file: FileToSearch,
+        pattern: &Regex,
+        (access, edited_files): (&SearchAccess, &EditedFiles),
+        should_keep_results: bool,
+        is_stopped: &AtomicBool,
+    ) -> Option<Self> {
+        let CurrentText { text: read, first_edit, destination } = text_of(&file, access, edited_files);
+        let text = match read {
+            FileText::Text(text) => text,
+            FileText::Binary => return Some(Self::LeftOut),
+            FileText::Unread(reason) => return Some(Self::Unread(UnreadFile { path: file.path, reason })),
+        };
+        let lines = MatchingLines::find(&text, pattern, should_keep_results, is_stopped)?;
+        let matching_line_count = lines.count;
+        let found = (!lines.results.is_empty()).then(|| {
+            let destination = destination.unwrap_or_else(|| PathDestination::of(&file.path));
+            Box::new(FoundFile { destination, first_edit, key: file.key, path: file.path, lines })
+        });
+        Some(Self::Searched { matching_line_count, found })
+    }
+
+    /// Returns the file with its results, when it has any.
+    pub(crate) fn found(&self) -> Option<&FoundFile> {
+        match self {
+            Self::Searched { found, .. } => found.as_deref(),
+            Self::Unread(_) | Self::LeftOut => None,
+        }
+    }
+
+    /// Returns the file with its results for changing them, when it has any.
+    pub(crate) fn found_mut(&mut self) -> Option<&mut FoundFile> {
+        match self {
+            Self::Searched { found, .. } => found.as_deref_mut(),
+            Self::Unread(_) | Self::LeftOut => None,
+        }
+    }
+
+    /// Leaves out the results. What was counted stays.
+    pub(crate) fn drop_results(&mut self) {
+        if let Self::Searched { found, .. } = self {
+            *found = None;
+        }
+    }
+}
+
+/// The text of a file at the moment when the search came to it.
+#[derive(Debug)]
+pub(crate) struct CurrentText {
+    /// The text, or why there is none.
+    pub(crate) text: FileText,
+    /// The number of the first edit that is not in it, if the file was edited since the search began.
+    pub(crate) first_edit: Option<u64>,
+    /// Where the path leads, if that had to be found out.
+    destination: Option<PathDestination>,
+}
+
+/// Returns the text of `file` as it is now, which is that of the document when it is open. Whether it may be read is asked first, also for an open document,
+/// whose text is that of its file (FINDFILES-064).
+pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: &EditedFiles) -> CurrentText {
+    let unread = |reason| CurrentText { text: FileText::Unread(reason), first_edit: None, destination: None };
+    if let TextSource::Closed(reason) = &file.source {
+        return unread(reason.clone());
+    }
+    let destination = match access.follow(&file.path) {
+        Ok(destination) => destination,
+        Err(reason) => return unread(reason),
+    };
+    let path = destination.as_ref().and_then(PathDestination::path).unwrap_or(&file.path);
+    loop {
+        let edited = edited_files.get(&file.key);
+        let first_edit = edited.as_ref().map(|known| known.first_edit);
+        let in_the_editor = match (&edited, &file.source) {
+            (Some(known), _) => known.text.as_ref(),
+            (None, TextSource::Document(text)) => Some(text),
+            (None, TextSource::Disk | TextSource::Closed(_)) => None,
+        };
+        if let Some(text) = in_the_editor {
+            return CurrentText { text: FileText::Text(text.to_text()), first_edit, destination };
+        }
+        let read = FileText::read(path);
+        // When somebody edited the file meanwhile, nobody knows whether the edit is in what was read.
+        if edited_files.get(&file.key).map(|known| known.first_edit) == first_edit {
+            return CurrentText { text: read, first_edit, destination };
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/searched_file.rs"]
+mod tests;

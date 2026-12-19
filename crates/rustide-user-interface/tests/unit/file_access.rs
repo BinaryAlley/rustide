@@ -72,6 +72,28 @@ fn check_when_an_agent_asks_should_refuse_closed_files_with_their_sentence() {
     }
 }
 
+/// Covers MCPOPTIONS-054 for whoever asks for many files: once the folders were followed, what lies in one is refused by the path that the disk has for it.
+#[test]
+fn with_followed_folders_when_a_folder_was_closed_by_another_name_should_close_it_by_its_own_too() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let path = |name: &str| shell.folder.path().join(name);
+    fs::create_dir_all(path("other")).expect("the folder can be made");
+    shell.context.update(|app| ClosedFolders::close(app, ClosedFolder::new(path("named").join("..").join("other"), REFUSAL)));
+    let access = shell.access_of(AGENT);
+    let notes = path("notes.txt");
+    let check = |asked: &FileAccess, leads_to: PathBuf| asked.check(&notes, Some(&PathDestination::of(&leads_to)));
+
+    // Act
+    let followed = access.with_followed_folders();
+
+    // Assert
+    assert_eq!(check(&access, path("other").join("new.txt")), Ok(()), "nobody knows yet where the name leads");
+    assert_eq!(check(&followed, path("other").join("new.txt")), Err(REFUSAL.to_owned()));
+    assert_eq!(check(&followed, notes.clone()), Ok(()));
+    assert!(shell.access_of(CommandOrigin::User).with_followed_folders().is_unrestricted());
+}
+
 /// Covers GITBASE-098, "People are not affected", and what Rustide does by itself, such as when nothing runs.
 #[test]
 fn check_when_no_agent_asks_should_allow_every_file() {

@@ -5,7 +5,9 @@ use std::{fs, ops::Range, sync::Arc};
 use rustide_commands::CommandOutcome;
 use rustide_language::{LanguageServiceError, fixtures::FakeLanguageService};
 use rustide_syntax::{Classification, fixtures::FakeClassifier};
-use rustide_text::{ByteOffset, TextChange};
+use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition};
+use rustide_user_interface::open_at_place;
+use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
@@ -255,6 +257,40 @@ fn outlining_commands_when_run_should_collapse_and_expand_regions() {
     assert_eq!(caret_after_collapse, (41, 41), "EDITOR-095: the caret moves out of the hidden text, to the start of the header line");
     assert_eq!(stopped, Some(Value::Bool(false)), "EDITOR-076");
     assert_eq!(fixture.state().get("isOutliningOn"), Some(&Value::Bool(true)));
+}
+
+/// Covers FINDFILES-011, FINDFILES-023 and FINDFILES-034: what searches documents reads the text as it is in the editor, and selects what it found there, also
+/// when the file is only being opened for it and when a collapsed region hides it.
+#[test]
+fn open_at_place_when_the_place_is_a_range_should_select_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let path = fixture.file("Shelf.cs", SAMPLE).expect("the file can be written");
+    let place = |line, column| SourcePosition { line, column: Some(column) };
+    let go_to = |range: Range<SourcePosition>| {
+        let outcome = fixture.context.update(|app| open_at_place(&fixture.documents, &path, Some(range), app));
+        fixture.context.run_until_parked();
+        outcome
+    };
+    let count = SAMPLE.find("Count").expect("the sample has the text");
+    let offset = |index: usize| u64::try_from(index).expect("the offset is small");
+
+    // Act
+    let while_opening = (go_to(place(7, 13)..place(7, 18)), fixture.selection());
+    fixture.run("editor.insert-text", &[("text", "Total")]);
+    fixture.run("edit.toggle-all-outlining", &[]);
+    let when_hidden = (go_to(place(7, 13)..place(7, 18)), fixture.selection());
+
+    // Assert
+    let selected = (offset(count), offset(count + 5));
+    assert_eq!(while_opening, (Ok(()), selected));
+    assert_eq!(when_hidden, (Ok(()), selected));
+    assert_eq!(regions(&fixture), [(1, false), (3, false), (5, false)]);
+    let entry = fixture.context.read(|app| fixture.documents.read(app).active().cloned()).expect("the document is open");
+    let (text, range) = fixture.context.read(|app| (entry.text_snapshot(app), entry.selected_range(app)));
+    assert_eq!(text.map(|snapshot| snapshot.to_text()), Some(SAMPLE.replace("Count", "Total")));
+    let at = |column| TextPosition::new(LineIndex::new(6), ByteOffset::new(column));
+    assert_eq!(range, Some(at(12)..at(17)));
 }
 
 #[test]

@@ -1,0 +1,160 @@
+//! Integration tests for agents that use Find in Files (FINDFILES-064) beside a person, told apart by the origin of the command.
+
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::CommandDispatcher;
+use rustide_workspace::fixtures::SolutionOnDisk;
+
+use crate::find_shell::{FIND_ALL, FindShell, GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT, REFRESH, SEARCH, file_name, found_files, ids, items, shop, value_at};
+
+/// Runs the command `id` with the arguments `pairs`, as an agent does, to its end.
+fn run_as_agent(shell: &FindShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+    let outcome = shell.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+    });
+    shell.settle();
+    outcome
+}
+
+/// Returns the name of the file of the selected result, or an empty text when none is selected.
+fn selected_file(shell: &FindShell) -> String {
+    items(&shell.results()).iter().find(|item| item["isSelected"] == true).map_or_default(file_name)
+}
+
+/// Covers FINDFILES-064: the results of a person's search lead an agent only to files in its folder.
+#[test]
+fn next_result_when_an_agent_goes_on_should_skip_the_files_outside_its_folder() {
+    // Arrange
+    let files = shop();
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    let found = shell.find("Total", &[]);
+    let names: Vec<String> = items(&found).iter().map(file_name).collect();
+    let outside = names.iter().position(|name| name == "Shared.cs").expect("the file outside is found");
+    let inside = |position: usize| names.get(position).cloned().unwrap_or_default();
+
+    // Act
+    let refused = run_as_agent(&shell, GO_TO_RESULT, &[("result", &ids(&found)[outside])]);
+    let after_refusal = (selected_file(&shell), shell.active_document());
+    let forward: Vec<String> = (0..names.len())
+        .map(|_| {
+            run_as_agent(&shell, NEXT_RESULT, &[]);
+            selected_file(&shell)
+        })
+        .collect();
+    let backward: Vec<String> = (0..names.len())
+        .map(|_| {
+            run_as_agent(&shell, PREVIOUS_RESULT, &[]);
+            selected_file(&shell)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(outside, 0, "the file outside comes first: {names:?}");
+    assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
+    assert_eq!(after_refusal, (String::new(), serde_json::Value::Null));
+    let last = names.len() - 1;
+    assert_eq!(forward, (1..=last).chain([1]).map(inside).collect::<Vec<_>>());
+    assert_eq!(backward, (1..=last).rev().chain([last]).map(inside).collect::<Vec<_>>());
+}
+
+/// Covers FINDFILES-064: where every result is closed to the agent it goes nowhere, and what a person found stays as it is.
+#[test]
+fn next_result_when_every_result_is_outside_the_agents_folder_should_refuse() {
+    // Arrange
+    let files = shop();
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.open(&files.path("Outside/Shared.cs"));
+    shell.find("Total", &[("lookIn", "current-document")]);
+
+    for command in [NEXT_RESULT, PREVIOUS_RESULT] {
+        // Act
+        let outcome = run_as_agent(&shell, command, &[]);
+
+        // Assert
+        assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{command}: {outcome:?}");
+        assert_eq!(selected_file(&shell), "", "{command}");
+    }
+}
+
+/// Covers FINDFILES-064: an agent's search reads only its folder, also when it runs a person's search again, and leaves the person's choices alone.
+#[test]
+fn find_all_when_an_agent_searches_should_leave_out_files_outside_its_folder_and_keep_no_choices() {
+    // Arrange
+    let files = shop();
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.find("one", &[("matchCase", "true")]);
+    let choices = shell.state(SEARCH);
+
+    for (command, arguments) in [(FIND_ALL, &[("text", "Total"), ("matchCase", "false")][..]), (REFRESH, &[])] {
+        // Act
+        let outcome = run_as_agent(&shell, command, arguments);
+
+        // Assert
+        let results = shell.results();
+        assert!(matches!(outcome, CommandOutcome::Started { .. }), "{command}: {outcome:?}");
+        assert!(!found_files(&results).is_empty() && !found_files(&results).contains(&"Shared.cs".to_owned()), "{command}: {results}");
+        assert_eq!(value_at(&results, "/counts/unreadFiles"), 1, "{command}");
+        assert_eq!(shell.state(SEARCH), choices, "{command}");
+    }
+}
+
+/// Covers FINDFILES-064, GITBASE-098 and MCPOPTIONS-054: Git's own data folder and the folder of Rustide's settings are closed to agents inside the solution's
+/// folder too, also when a link with another name leads there. A person's search reads them.
+#[test]
+fn find_all_when_files_are_in_closed_folders_should_count_them_as_unread_for_an_agent_only() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    for file in ["Shop/App/Cart.cs", "Shop/App/.git/description", "Shop/App/.gitignore", "Shop/App/Choices/notes.txt", "Shop/App/Choices/deeper/more.txt"] {
+        files.write(file, "Total\n");
+    }
+    files.link_folder("Shop/App/Data", "Shop/App/.git");
+    files.link_folder("Shop/App/Wishes", "Shop/App/Choices/deeper");
+    files.add_project(
+        "App",
+        &["Shop/App/Cart.cs", "Shop/App/Data/description", "Shop/App/.gitignore", "Shop/App/Choices/notes.txt", "Shop/App/Wishes/more.txt"],
+    );
+    let shell = FindShell::with_settings(Some(&files.path("Shop/App/Choices")), 0).expect("the shell can be set up");
+    shell.open_solution(&files);
+    let for_a_person = shell.find("Total", &[]);
+
+    // Act
+    let outcome = run_as_agent(&shell, FIND_ALL, &[("text", "Total"), ("lookIn", "entire-solution")]);
+
+    // Assert
+    let for_an_agent = shell.results();
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    assert_eq!(found_files(&for_a_person), [".gitignore", "Cart.cs", "description", "more.txt", "notes.txt"], "{for_a_person}");
+    assert_eq!(value_at(&for_a_person, "/counts/unreadFiles"), 0, "{for_a_person}");
+    assert_eq!(found_files(&for_an_agent), [".gitignore", "Cart.cs"], "{for_an_agent}");
+    assert_eq!(value_at(&for_an_agent, "/counts/unreadFiles"), 3, "{for_an_agent}");
+}
+
+/// Covers FINDFILES-064 and GITBASE-098: what a person found in Git's own data folder does not lead an agent there.
+#[test]
+fn go_to_result_when_the_file_is_in_a_closed_folder_should_refuse_an_agent_only() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/.git/description", "Total\n");
+    files.write("Shop/App/Choices/notes.txt", "Total\n");
+    files.link_folder("Shop/App/Data", "Shop/App/.git");
+    files.add_project("App", &["Shop/App/Choices/notes.txt", "Shop/App/Data/description"]);
+    let shell = FindShell::with_settings(Some(&files.path("Shop/App/Choices")), 0).expect("the shell can be set up");
+    shell.open_solution(&files);
+    let found = shell.find("Total", &[]);
+
+    for (id, name) in ids(&found).iter().zip(["notes.txt", "description"]) {
+        // Act
+        let outcomes = [GO_TO_RESULT, NEXT_RESULT, PREVIOUS_RESULT].map(|command| {
+            let arguments = [("result", id.as_str())];
+            run_as_agent(&shell, command, if command == GO_TO_RESULT { &arguments } else { &[] })
+        });
+
+        // Assert
+        assert!(outcomes.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{name}: {outcomes:?}");
+        assert_eq!(shell.active_document(), serde_json::Value::Null, "{name} was opened for the agent");
+    }
+    assert_eq!(items(&found).iter().map(file_name).collect::<Vec<_>>(), ["notes.txt", "description"]);
+    for id in ids(&found) {
+        assert_eq!(shell.run(GO_TO_RESULT, &[("result", &id)]), CommandOutcome::Completed, "what limits the agent limits the person too");
+    }
+}

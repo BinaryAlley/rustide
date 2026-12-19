@@ -1,6 +1,8 @@
 //! The editor's part in the navigation history (specs/shell/navigation-history.md): telling it about caret movements
 //! and edits, and going back to a place.
 
+use std::ops::Range;
+
 use gpui::Context;
 use rustide_editor::{EditorModel, Selection};
 use rustide_text::{ByteOffset, TextPosition};
@@ -21,12 +23,11 @@ impl EditorView {
             .navigation_point
             .as_ref()
             .filter(|(previous, _)| previous.version() != snapshot.version())
-            .and_then(|(previous, _)| model.changed_since(previous.version()).ok().flatten().map(|change| (previous, change)))
-            .map(|(previous, change)| (previous.position_of(change.start)..previous.position_of(change.old_end), snapshot.position_of(change.new_end)));
+            .and_then(|(previous, _)| model.changed_since(previous.version()).ok().flatten().map(|change| (previous.clone(), change)));
         let previous_caret = self.navigation_point.as_ref().filter(|(previous, _)| previous.version() == snapshot.version()).map(|(_, previous)| *previous);
-        self.navigation_point = Some((snapshot, caret));
+        self.navigation_point = Some((snapshot.clone(), caret));
         match (change, previous_caret) {
-            (Some((replaced, new_end)), _) => NavigationService::report_edit(context, self.file_path(), replaced, new_end, caret),
+            (Some((before, change)), _) => NavigationService::report_edit(context, self.file_path(), &before, &snapshot, change, caret),
             (None, Some(from)) if should_report_caret_movement && from != caret => {
                 NavigationService::report_caret_movement(context, self.file_path(), from, caret);
             }
@@ -34,16 +35,19 @@ impl EditorView {
         }
     }
 
-    /// Puts a single caret at `position` with no selection, expanding the collapsed regions that hide it, and scrolls
-    /// only as far as needed to show it (NAVHIST-030). Nothing is edited or reported (NAVHIST-022, NAVHIST-032).
-    pub(crate) fn go_to_navigation_place(&mut self, position: TextPosition, context: &mut Context<'_, Self>) {
+    /// Makes `range` the only selection, with the caret at its end, expanding the collapsed regions that hide its ends, and scrolls only as far as needed to
+    /// show the caret (NAVHIST-030, FINDFILES-023). An empty range is a caret without a selection. Nothing is edited or reported (NAVHIST-022, NAVHIST-032).
+    pub(crate) fn go_to_navigation_place(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
         let Ok(model) = self.model_mut() else {
             tracing::debug!(path = %self.file_path().display(), "a place in a document that is not open yet was not reached");
             return;
         };
-        let offset = model.snapshot().offset_of(position);
-        expand_regions_hiding(model, offset);
-        model.set_selection(Selection::caret(offset));
+        let snapshot = model.snapshot();
+        let (anchor, head) = (snapshot.offset_of(range.start), snapshot.offset_of(range.end));
+        for end in [anchor, head] {
+            expand_regions_hiding(model, end);
+        }
+        model.set_selection(Selection::new(anchor, head));
         self.reveal_place();
         self.follow_navigation(false, context);
         self.restart_caret_blink(context);

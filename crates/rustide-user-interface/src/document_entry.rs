@@ -9,10 +9,10 @@ use std::{
 
 use gpui::{AnyView, App, Entity, FocusHandle, Global, SharedString, Subscription, Task};
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, TextPosition};
+use rustide_text::{LineIndex, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentView, FileAccess, UndoDirection, WorkInProgress};
+use crate::{DocumentEdits, DocumentView, FileAccess, UndoDirection, WorkInProgress};
 
 /// Reads something from a document's view.
 type DocumentReader<T> = Rc<dyn Fn(&App) -> T>;
@@ -22,6 +22,9 @@ type DocumentSaver = Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>;
 
 /// Puts the document's caret at a position.
 type DocumentPositioner = Rc<dyn Fn(TextPosition, &mut App)>;
+
+/// Selects a range of the document's text.
+type DocumentSelector = Rc<dyn Fn(Range<TextPosition>, &mut App)>;
 
 /// Reads the text of one of the document's lines.
 type DocumentLineReader = Rc<dyn Fn(LineIndex, &App) -> Option<String>>;
@@ -73,6 +76,12 @@ pub struct DocumentEntry {
     go_to_position: DocumentPositioner,
     /// Reads a line's text.
     line_text: DocumentLineReader,
+    /// Reads the whole text.
+    text_snapshot: DocumentReader<Option<TextSnapshot>>,
+    /// Reads what is selected at the main caret.
+    selected_range: DocumentReader<Option<Range<TextPosition>>>,
+    /// Selects a range.
+    select_range: DocumentSelector,
     /// Reads how many steps can be undone or redone.
     step_count: DocumentStepReader<usize>,
     /// Reads the names of steps.
@@ -104,6 +113,9 @@ impl DocumentEntry {
         let caret_view = view.clone();
         let positioned_view = view.clone();
         let line_view = view.clone();
+        let text_view = view.clone();
+        let selection_view = view.clone();
+        let selecting_view = view.clone();
         let counted_view = view.clone();
         let named_view = view.clone();
         let versioned_view = view.clone();
@@ -125,6 +137,9 @@ impl DocumentEntry {
                 positioned_view.update(positioner_app, |positioned, context| positioned.go_to_position(position, context));
             }),
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
+            text_snapshot: Rc::new(move |reader_app| text_view.read(reader_app).text_snapshot()),
+            selected_range: Rc::new(move |reader_app| selection_view.read(reader_app).selected_range()),
+            select_range: Rc::new(move |range, selector_app| selecting_view.update(selector_app, |selecting, context| selecting.select_range(range, context))),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
             step_version: Rc::new(move |reader_app| versioned_view.read(reader_app).step_version()),
@@ -182,16 +197,21 @@ impl DocumentEntry {
     }
 
     /// Starts saving the document, unless it is closed to whoever wants that ([`DocumentEntry::check_access`]). The returned task ends with why it was not
-    /// saved. Rustide does not end while a document is being saved (EXITING-011).
+    /// saved. Once it is saved, everybody who follows [`DocumentEdits`] is told. Rustide does not end while a document is being saved (EXITING-011).
     pub fn save(&self, app: &mut App) -> Task<Result<(), String>> {
         if let Err(refusal) = self.check_access(app) {
             return Task::ready(Err(refusal));
         }
         let under_way = Self::saves(app).begin();
         let saving = (self.save)(app);
-        app.spawn(async move |_| {
+        let path = self.path().to_path_buf();
+        let saved_count = DocumentEdits::edit_count(app, &path);
+        app.spawn(async move |task_app| {
             let outcome = saving.await;
             drop(under_way);
+            if outcome.is_ok() {
+                task_app.update(|update_app| DocumentEdits::report_saved(update_app, &path, saved_count));
+            }
             outcome
         })
     }
@@ -224,6 +244,21 @@ impl DocumentEntry {
     /// Returns the text of the document's `line`, or `None` when it has no such line.
     pub fn line_text(&self, line: LineIndex, app: &App) -> Option<String> {
         (self.line_text)(line, app)
+    }
+
+    /// Returns the document's text as it is now, or `None` while it has none.
+    pub fn text_snapshot(&self, app: &App) -> Option<TextSnapshot> {
+        (self.text_snapshot)(app)
+    }
+
+    /// Returns what is selected at the document's main caret, or `None` while it has none.
+    pub fn selected_range(&self, app: &App) -> Option<Range<TextPosition>> {
+        (self.selected_range)(app)
+    }
+
+    /// Makes `range` the document's only selection, without editing it.
+    pub fn select_range(&self, range: Range<TextPosition>, app: &mut App) {
+        (self.select_range)(range, app);
     }
 
     /// Returns how many of the document's steps can be undone, or redone.
