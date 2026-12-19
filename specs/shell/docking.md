@@ -176,6 +176,8 @@ questions.
     (DOCK-028). Anywhere else the window stays where it was dropped.
   - While Ctrl is held there are no guides, and nothing docks (DOCK-027), also when it is pressed or released on the way.
     Esc ends the drag: the window goes back to where it was, and nothing docks.
+  - While another window covers the main window under the pointer, no guides show and nothing docks. A tab that was closed
+    in the floating window stays closed when the window docks.
   - A floating window is not docked into another floating one yet.
   - Where the desktop does not tell a program where its windows and the pointer are, as under Wayland, no guides show.
     The window position menu (DOCK-021) and Ctrl + double-click (DOCK-029) do the same there.
