@@ -14,6 +14,7 @@ mod hostile_input;
 mod keys;
 mod list_keys;
 mod lists;
+mod lists_with_the_keyboard;
 mod marks;
 mod opening;
 mod options_page;
