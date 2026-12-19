@@ -4,7 +4,12 @@ use std::{path::Path, sync::Arc};
 
 use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, SolutionNode, SolutionSession, SolutionTree};
 
-use crate::{expansion::Expansion, explorer_tree::ExplorerTree, shown_tree::ShownTree, visible_rows::VisibleRows};
+use crate::{
+    expansion::Expansion,
+    explorer_tree::{ArrowStep, ExplorerTree},
+    shown_tree::ShownTree,
+    visible_rows::VisibleRows,
+};
 
 /// Something a user does in the tree.
 type UserAction = fn(&mut ExplorerTree);
@@ -171,4 +176,32 @@ fn tree_rows_when_a_range_is_asked_for_should_build_only_those_rows_with_their_h
     assert_eq!(Some(some.as_slice()), all.get(2..4));
     let highlight_counts: Vec<usize> = all.iter().map(|row| row.highlights.len()).collect();
     assert_eq!(highlight_counts, [0, 0, 0, 1, 1], "parents have none");
+}
+
+/// Covers SETREE-034: what Left and Right Arrow do to each kind of selected node.
+#[test]
+fn arrow_step_when_a_node_is_selected_should_expand_collapse_or_go_to_a_relative() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let without_selection = [false, true].map(|is_right| tree.arrow_step(is_right));
+    let solution = tree.solution_tree().root();
+    let (source, tools, notes) = (node(&tree, "src"), node(&tree, "tools"), node(&tree, "notes.md"));
+    let cases = [
+        ("the solution", solution, false, None, None),
+        ("a collapsed folder", source, false, Some(ArrowStep::Select(solution)), Some(ArrowStep::Expand(source))),
+        ("an expanded folder", source, true, Some(ArrowStep::Collapse(source)), Some(ArrowStep::Select(tools))),
+        ("a file", notes, false, Some(ArrowStep::Select(tools)), None),
+    ];
+
+    for (case, selected, is_expanded, left, right) in cases {
+        tree.select(selected);
+        tree.set_expanded(source, is_expanded || selected == notes);
+
+        // Act
+        let steps = [false, true].map(|is_right| tree.arrow_step(is_right));
+
+        // Assert
+        assert_eq!(steps, [left, right], "SETREE-034: {case}");
+    }
+    assert_eq!(without_selection, [None, None], "nothing is selected");
 }

@@ -25,13 +25,26 @@ pub struct SolutionTree {
     solution_files: SharedFiles,
     /// The files of each loaded project, by the project's node.
     project_files: HashMap<NodeId, SharedFiles>,
+    /// Every project, in the order of their names.
+    projects_by_name: Vec<NamedProject>,
+}
+
+/// A project among the others of its solution. The order is that of the names, ignoring case, then of the paths.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct NamedProject {
+    /// The project's name in lower case.
+    lower_case_name: String,
+    /// The normalized path of the project file.
+    path: PathBuf,
+    /// The project's node.
+    node_id: NodeId,
 }
 
 impl SolutionTree {
     /// Creates a tree holding only its root.
     pub(crate) fn with_root(root: SolutionNode, version: u64) -> Self {
         let nodes_by_key = HashMap::from([(root.key().clone(), NodeId::new(0))]);
-        Self { nodes: vec![root], nodes_by_key, version, solution_files: SharedFiles::default(), project_files: HashMap::new() }
+        Self { nodes: vec![root], nodes_by_key, version, solution_files: SharedFiles::default(), project_files: HashMap::new(), projects_by_name: Vec::new() }
     }
 
     /// Returns the root node's identifier.
@@ -79,6 +92,25 @@ impl SolutionTree {
             | NodeKind::WebRootFolder
             | NodeKind::Folder => false,
         }
+    }
+
+    /// Returns the place of the project that the file at `path` belongs to among all projects of the solution in the order of their names, ignoring case,
+    /// counted from 0, or `None` when it belongs to none. A project file belongs to its own project, whether that is loaded or not; any other file that
+    /// belongs to several projects counts for the first of them. The answer takes a look at every project's shared set of files at most, so it does not walk
+    /// the tree.
+    pub fn project_position(&self, path: &Path) -> Option<usize> {
+        let file = normalize_path(path);
+        self.projects_by_name
+            .iter()
+            .position(|project| project.path == file)
+            .or_else(|| self.projects_by_name.iter().position(|project| self.project_files.get(&project.node_id).is_some_and(|files| files.contains(&file))))
+    }
+
+    /// Records that the node `node_id` is the project `name`, whose file is at `path`.
+    pub(crate) fn add_named_project(&mut self, node_id: NodeId, name: &str, path: &Path) {
+        let project = NamedProject { lower_case_name: name.to_lowercase(), path: normalize_path(path), node_id };
+        let index = self.projects_by_name.partition_point(|other| *other <= project);
+        self.projects_by_name.insert(index, project);
     }
 
     /// Records `files` as the files the solution file itself names.

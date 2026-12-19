@@ -9,18 +9,20 @@
 use std::{borrow::Cow, ops::Range, time::Duration};
 
 use gpui::{App, Context, Global, Task};
-use rustide_commands::CommandArguments;
+use rustide_commands::{CommandArguments, CommandError};
 use rustide_editor::{CompletionHistory, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, EditorModel, KeyDecision};
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, LanguageServiceError,
 };
 use rustide_text::{Bias, ByteOffset, TextEdit, TextSnapshot, TextVersion};
+use rustide_user_interface::SettingsRegistry;
 use serde_json::{Value, json};
 
 use crate::{
     EditorView,
     completion_commands::CompletionAction,
+    completion_settings::{DEFAULT_COMPLETION_MODE, DefaultCompletionMode, LAST_COMPLETION_MODE, register_completion_settings},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction},
     editor_view::report,
 };
@@ -35,6 +37,8 @@ const NO_LIST: &str = "No completion list is open.";
 /// committed so far, which later lists prefer (COMPLETION-033).
 #[derive(Debug, Default)]
 pub(crate) struct CompletionPreferences {
+    /// In which mode Rustide starts, as the setting said when [`Self::mode`] was last taken from it.
+    default_mode: DefaultCompletionMode,
     /// The mode lists open in unless the language requires suggestion mode.
     mode: CompletionMode,
     /// The items committed, for preferring them among equally good matches.
@@ -116,6 +120,10 @@ impl EditorView {
                     CompletionMode::Completion => CompletionMode::Suggestion,
                     CompletionMode::Suggestion => CompletionMode::Completion,
                 };
+                if preferences.default_mode == DefaultCompletionMode::LastUsed {
+                    let mode = preferences.mode;
+                    SettingsRegistry::set(context, &LAST_COMPLETION_MODE, mode);
+                }
                 context.notify();
                 return Ok(());
             }
@@ -552,9 +560,30 @@ pub(crate) fn completion_mode_name(app: &App) -> &'static str {
     mode_name(app.try_global::<CompletionPreferences>().map_or_else(CompletionMode::default, |preferences| preferences.mode))
 }
 
-/// Makes the application's completion preferences, in completion mode with nothing committed yet.
-pub(crate) fn register_completion_preferences(app: &mut App) {
+/// Makes the application's completion preferences, with nothing committed yet, and registers their settings. Lists open in the mode that the default asks for,
+/// from now on and again whenever another default is chosen (COMPLETION-080).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the settings is already registered.
+pub(crate) fn register_completion_preferences(app: &mut App) -> Result<(), CommandError> {
+    register_completion_settings(app)?;
     app.default_global::<CompletionPreferences>();
+    follow_default_mode(app);
+    app.observe_global::<SettingsRegistry>(follow_default_mode).detach();
+    Ok(())
+}
+
+/// Starts in the mode that the default asks for when that is another default than before. After a change of any other setting, the mode that the user switched
+/// to stays.
+fn follow_default_mode(app: &mut App) {
+    let default_mode = SettingsRegistry::get(app, &DEFAULT_COMPLETION_MODE);
+    let mode = default_mode.starting_mode(app);
+    let preferences = app.default_global::<CompletionPreferences>();
+    if preferences.default_mode != default_mode {
+        preferences.default_mode = default_mode;
+        preferences.mode = mode;
+    }
 }
 
 /// Runs `action` with the application's completion history.

@@ -19,6 +19,7 @@ rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 

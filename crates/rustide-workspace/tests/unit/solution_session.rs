@@ -214,3 +214,63 @@ fn contains_file_when_a_loaded_project_fails_later_should_know_only_its_project_
     assert!(!after.contains_file(failed, &library_file));
     assert!(after.contains_file(failed, &library_path()));
 }
+
+/// Returns a project that holds the files at `paths`, each relative to its folder or absolute.
+fn project_with_files(paths: &[&str]) -> EvaluatedProject {
+    EvaluatedProject {
+        is_web_project: false,
+        is_test_project: false,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: Vec::new(),
+        items: paths.iter().map(|path| ProjectItem { item_type: "Compile".to_owned(), path: (*path).to_owned(), link: None, dependent_upon: None }).collect(),
+        package_references: Vec::new(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+    }
+}
+
+/// Covers DOCWELL-013: the projects count in the order of their names whatever their case, folder, place in the file and state.
+#[test]
+fn project_position_when_projects_share_files_should_give_the_first_by_name_and_a_project_file_its_own() {
+    // Arrange
+    let text = r#"<Solution>
+  <Project Path="zoo/Zebra.csproj" /><Project Path="b/beta.csproj" />
+  <Folder Name="/zz/"><Project Path="a/Alpha.csproj" /><Project Path="c/Gamma.csproj" /></Folder>
+</Solution>"#;
+    let folder = Path::new("/solutions");
+    let at = |relative: &str| resolve_path(folder, relative);
+    let text_of = |relative: &str| at(relative).to_string_lossy().into_owned();
+    let mut session = SolutionSession::new(SolutionFile::parse(Path::new("/solutions/Order.slnx"), text).expect("the solution file is valid"));
+    let loading = session.build_tree();
+    let shared = text_of("shared/Both.cs");
+    let projects = [
+        ("zoo/Zebra.csproj", project_with_files(&[&shared, &text_of("zoo/Zebra.cs"), &text_of("b/beta.csproj")])),
+        ("b/beta.csproj", project_with_files(&[&shared])),
+    ];
+    for (path, project) in projects {
+        session.apply_project_outcome(&at(path), ProjectEvaluationOutcome::Evaluated { project });
+    }
+    session.apply_project_outcome(&at("a/Alpha.csproj"), ProjectEvaluationOutcome::Failed { message: "broken".to_owned() });
+
+    // Act
+    let tree = session.build_tree();
+
+    // Assert: Alpha failed to load and Gamma still loads, and both count.
+    let cases = [
+        ("a file of the last project", "zoo/Zebra.cs", Some(3)),
+        ("the same file, written in another way", "b/../zoo/./Zebra.cs", Some(3)),
+        ("a file of two projects", "shared/Both.cs", Some(1)),
+        ("a project file that another project holds", "b/beta.csproj", Some(1)),
+        ("the file of a project that failed", "a/Alpha.csproj", Some(0)),
+        ("the file of a project that loads", "c/Gamma.csproj", Some(2)),
+        ("a file in a project's folder that is not part of it", "zoo/Other.cs", None),
+        ("the solution file", "Order.slnx", None),
+    ];
+    for (case, path, expected) in cases {
+        assert_eq!(tree.project_position(&at(path)), expected, "{case}");
+    }
+    assert_eq!(loading.project_position(&at("zoo/Zebra.csproj")), Some(3), "a project file belongs to its project before that is loaded");
+    assert_eq!(loading.project_position(&at("zoo/Zebra.cs")), None, "which files a project has is not known before it is loaded");
+}

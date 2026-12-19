@@ -20,37 +20,52 @@ use rustide_user_interface::{
     SolutionService, StateRegistry, StatusMessage, TAB_LIST, TabLayout, register_document_editor, register_shell_commands,
 };
 use rustide_workspace::HostLaunchOptions;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::fake_document_view::FakeDocumentView;
+use crate::{
+    chosen_settings::{choose, start_with_file},
+    fake_document_view::FakeDocumentView,
+};
 
 /// The command that answers the save prompt (EDITOR-121), named by its identifier.
 const ANSWER_SAVE_PROMPT: CommandId = CommandId::new("window.answer-save-prompt");
+
+/// The setting that gives the pinned tabs a row of their own (DOCWELL-027).
+const PINNED_ROW: &str = "document-well.pinned-tabs-have-their-own-row";
 
 /// File > Exit, named by its identifier.
 const EXIT: CommandId = CommandId::new("file.exit");
 
 /// The views the fake editor created, in the order it created them.
-type CreatedViews = Rc<RefCell<Vec<Entity<FakeDocumentView>>>>;
+pub(crate) type CreatedViews = Rc<RefCell<Vec<Entity<FakeDocumentView>>>>;
+
+/// The solution, the document well the shell's commands work on, and the views its fake editor created.
+pub(crate) type Shell = (Entity<SolutionService>, Entity<DocumentWell>, CreatedViews);
 
 /// Sets up the shell's commands over a new document well, with a fake editor registered for `.txt` files.
 fn documents(context: &TestAppContext) -> Result<(Entity<DocumentWell>, CreatedViews), CommandError> {
+    let (_solution, documents, created) = shell(context, |path| path.extension().is_some_and(|extension| extension == "txt"))?;
+    Ok((documents, created))
+}
+
+/// Sets up the shell's commands over a new document well, with a fake editor registered for the files `can_open` accepts.
+pub(crate) fn shell(context: &TestAppContext, can_open: fn(&Path) -> bool) -> Result<Shell, CommandError> {
     let created: CreatedViews = Rc::default();
     let factory_created = Rc::clone(&created);
-    let documents = context.update(|app| {
+    let registered = context.update(|app| {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
         let solution = app.new(|_| SolutionService::new(HostLaunchOptions::from_environment()));
         let documents = app.new(|_| DocumentWell::new());
-        register_shell_commands(app, &solution, &documents).map(|()| documents)
+        register_shell_commands(app, &solution, &documents).map(|()| (solution, documents))
     });
-    let documents = documents?;
+    let (solution, documents) = registered?;
     context.update(|app| {
         register_document_editor(
             app,
             DocumentEditorFactory {
                 id: "fake",
-                can_open: |path| path.extension().is_some_and(|extension| extension == "txt"),
+                can_open,
                 open: Rc::new(move |path, open_app| {
                     let view = open_app.new(|view_context| FakeDocumentView::new(&path, view_context));
                     factory_created.borrow_mut().push(view.clone());
@@ -59,22 +74,22 @@ fn documents(context: &TestAppContext) -> Result<(Entity<DocumentWell>, CreatedV
             },
         );
     });
-    Ok((documents, created))
+    Ok((solution, documents, created))
 }
 
 /// Returns an absolute path to a file called `name`; the file need not exist.
-fn file(name: &str) -> PathBuf {
+pub(crate) fn file(name: &str) -> PathBuf {
     env::temp_dir().join(name)
 }
 
 /// Runs `command` with `path` as its argument, or with no argument when `path` is `None`.
-fn run(context: &TestAppContext, command: CommandId, path: Option<&Path>) -> CommandOutcome {
+pub(crate) fn run(context: &TestAppContext, command: CommandId, path: Option<&Path>) -> CommandOutcome {
     let arguments = path.map_or_else(CommandArguments::default, |path| CommandArguments::default().with("path", path.to_string_lossy()));
     context.update(|app| CommandDispatcher::run(command, &arguments, app))
 }
 
 /// Runs `command` with the arguments `pairs` of names and values.
-fn run_with(context: &TestAppContext, command: CommandId, pairs: &[(&str, &str)]) -> CommandOutcome {
+pub(crate) fn run_with(context: &TestAppContext, command: CommandId, pairs: &[(&str, &str)]) -> CommandOutcome {
     let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
     context.update(|app| CommandDispatcher::run(command, &arguments, app))
 }
@@ -87,27 +102,27 @@ fn open_all(context: &TestAppContext, names: &[String]) {
 }
 
 /// Returns the names of `count` documents, `tab00.txt` onwards.
-fn many_names(count: usize) -> Vec<String> {
+pub(crate) fn many_names(count: usize) -> Vec<String> {
     (0..count).map(|index| format!("tab{index:02}.txt")).collect()
 }
 
 /// Returns the `shell.documents` state.
-fn state(context: &TestAppContext) -> Value {
+pub(crate) fn state(context: &TestAppContext) -> Value {
     context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default()
 }
 
 /// Returns the `shell.documents` state, read in a window.
-fn window_state(window: &mut VisualTestContext) -> Value {
+pub(crate) fn window_state(window: &mut VisualTestContext) -> Value {
     window.update(|_, app| StateRegistry::read(app, "shell.documents")).unwrap_or_default()
 }
 
 /// Returns the paths listed in `value`, a JSON array of path texts.
-fn paths_in(value: &Value) -> Vec<PathBuf> {
+pub(crate) fn paths_in(value: &Value) -> Vec<PathBuf> {
     value.as_array().map_or_else(Vec::new, |paths| paths.iter().filter_map(Value::as_str).map(PathBuf::from).collect())
 }
 
 /// Opens a window showing the tab strip of `documents`, and lets it draw until it settles.
-fn open_window(context: &mut TestAppContext, documents: &Entity<DocumentWell>) -> VisualTestContext {
+pub(crate) fn open_window(context: &mut TestAppContext, documents: &Entity<DocumentWell>) -> VisualTestContext {
     let well = documents.clone();
     let (_view, window) = context.add_window_view(move |window, view_context| DocumentWellView::new(well, window, view_context));
     window.run_until_parked();
@@ -140,12 +155,12 @@ fn drag(window: &mut VisualTestContext, from: gpui::Point<Pixels>, through: gpui
 
 /// Returns where the element with the debug selector `selector` is drawn, if it is. gpui looks selectors up as
 /// static text, so the selector is leaked; a test leaks a few short strings.
-fn bounds_of(window: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+pub(crate) fn bounds_of(window: &mut VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
     window.debug_bounds(Box::leak(selector.into_boxed_str()))
 }
 
 /// Returns where the tab of the document called `name` is drawn, if it is.
-fn tab_bounds(window: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
+pub(crate) fn tab_bounds(window: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
     bounds_of(window, format!("document-tab-{name}"))
 }
 
@@ -957,6 +972,7 @@ fn render_when_the_wheel_turns_down_over_the_strip_should_show_every_tab_in_rows
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
+    choose(&context, PINNED_ROW, json!(true));
     let names = many_names(40);
     open_all(&context, &names);
     for name in ["tab30.txt", "tab10.txt"] {
@@ -984,6 +1000,169 @@ fn render_when_the_wheel_turns_down_over_the_strip_should_show_every_tab_in_rows
     let tab_list = window.debug_bounds("document-tab-list").expect("the tab list button is drawn");
     assert!(tab_list.top() > below.top(), "DOCWELL-035: the buttons sit on the last row");
     assert_eq!(state["isOverflowHintShown"], false, "DOCWELL-037: using the wheel dismisses the hint");
+}
+
+/// Returns the rows of tabs in the documents state `state`, each with the names of its files.
+fn row_names(state: &Value) -> Vec<Vec<String>> {
+    let name = |path: PathBuf| path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
+    state["rows"].as_array().map_or_else(Vec::new, |rows| rows.iter().map(|row| paths_in(row).into_iter().map(name).collect()).collect())
+}
+
+/// Opens `count` documents, pins those called `pinned` in this order, and shows them in a window.
+///
+/// # Errors
+///
+/// Returns why the shell's commands could not be registered.
+fn open_with_pinned(context: &mut TestAppContext, count: usize, pinned: &[&str]) -> Result<VisualTestContext, CommandError> {
+    let (documents, _created) = documents(context)?;
+    open_all(context, &many_names(count));
+    for name in pinned {
+        run(context, PIN_TAB, Some(&file(name)));
+    }
+    run(context, ACTIVATE_DOCUMENT, Some(&file("tab00.txt")));
+    Ok(open_window(context, &documents))
+}
+
+/// Covers DOCWELL-026, DOCWELL-027 and DOCWELL-035 with the default: the unpinned tabs follow the pinned ones in the same row, also in several rows.
+#[test]
+fn render_when_tabs_are_pinned_should_start_the_first_row_with_them_and_go_on_with_the_others() {
+    // Arrange
+    let mut context = TestAppContext::single();
+
+    // Act
+    let mut window = open_with_pinned(&mut context, 40, &["tab30.txt", "tab10.txt"]).expect("the commands are new");
+    let one_row = row_names(&window_state(&mut window));
+    let pinned = tab_bounds(&mut window, "tab30.txt").expect("the first pinned tab is drawn");
+    turn_wheel(&mut window, pinned.center(), -1.0);
+    let several_rows = row_names(&window_state(&mut window));
+
+    // Assert
+    let start = ["tab30.txt", "tab10.txt", "tab00.txt", "tab01.txt"];
+    assert_eq!(one_row.len(), 1, "DOCWELL-027: one row: {one_row:?}");
+    assert!(one_row[0].starts_with(&start.map(str::to_owned)), "DOCWELL-026, in one row: {one_row:?}");
+    assert!(several_rows.len() > 1, "DOCWELL-035: several rows: {several_rows:?}");
+    assert!(several_rows[0].starts_with(&start.map(str::to_owned)), "DOCWELL-027, in several rows: {several_rows:?}");
+    let next = tab_bounds(&mut window, "tab00.txt").expect("the first unpinned tab is drawn");
+    let last_pinned = tab_bounds(&mut window, "tab10.txt").expect("the last pinned tab is drawn");
+    assert!(next.top() == last_pinned.top() && next.left() > last_pinned.right(), "DOCWELL-027: right after the pinned ones");
+}
+
+/// Covers DOCWELL-027 with the setting on and one row: the pinned tabs stand above the unpinned ones, the buttons at the end of the lower row.
+#[test]
+fn render_when_pinned_tabs_get_their_own_row_should_show_it_at_once_above_the_single_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut window = open_with_pinned(&mut context, 40, &["tab30.txt", "tab10.txt"]).expect("the commands are new");
+    let hidden_before = paths_in(&window_state(&mut window)["hidden"]).len();
+
+    // Act
+    choose(&context, PINNED_ROW, json!(true));
+
+    // Assert
+    let state = window_state(&mut window);
+    let rows = row_names(&state);
+    assert_eq!(state["tabLayout"], "single-row", "the setting does not switch to several rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0], ["tab30.txt", "tab10.txt"], "the pinned tabs, in pin order");
+    assert!(rows[1].starts_with(&["tab00.txt".to_owned(), "tab01.txt".to_owned()]), "{rows:?}");
+    let hidden = paths_in(&state["hidden"]).len();
+    assert!(0 < hidden && hidden < hidden_before, "the unpinned tabs have the room of the pinned ones too: {hidden_before} hidden, then {hidden}");
+    let pinned = tab_bounds(&mut window, "tab30.txt").expect("the pinned tab is drawn");
+    let unpinned = tab_bounds(&mut window, "tab00.txt").expect("the unpinned tab is drawn");
+    let buttons = bounds_of(&mut window, "document-tab-list".to_owned()).expect("the tab list button is drawn");
+    assert!(pinned.bottom() <= unpinned.top() && pinned.left() == unpinned.left(), "the rows go down: {pinned:?}, {unpinned:?}");
+    assert!(buttons.top() >= unpinned.top(), "DOCWELL-015: the buttons are at the end of the last row");
+    choose(&context, PINNED_ROW, json!(false));
+    assert_eq!(row_names(&window_state(&mut window)).len(), 1, "off again, there is one row at once");
+}
+
+/// Covers DOCWELL-027 and DOCWELL-037: the second row is not an overflow, so the hint about the mouse wheel does not show, and without pinned or without
+/// unpinned tabs there is no second row.
+#[test]
+fn render_when_pinned_tabs_have_their_own_row_and_all_fit_should_hide_nothing_and_show_no_hint() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    choose(&context, PINNED_ROW, json!(true));
+
+    // Act
+    let mut window = open_with_pinned(&mut context, 3, &["tab02.txt"]).expect("the commands are new");
+    let one_pinned = window_state(&mut window);
+    run(&context, PIN_TAB, Some(&file("tab02.txt")));
+    window.run_until_parked();
+    let none_pinned = window_state(&mut window);
+    for name in ["tab01.txt", "tab02.txt", "tab00.txt"] {
+        run(&context, PIN_TAB, Some(&file(name)));
+    }
+    window.run_until_parked();
+    let all_pinned = window_state(&mut window);
+
+    // Assert
+    assert_eq!(row_names(&one_pinned), [vec!["tab02.txt"], vec!["tab00.txt", "tab01.txt"]]);
+    assert_eq!(row_names(&none_pinned), [["tab02.txt", "tab00.txt", "tab01.txt"]], "no pinned tabs, no row for them");
+    assert_eq!(row_names(&all_pinned), [["tab01.txt", "tab02.txt", "tab00.txt"]], "no unpinned tabs, no empty row");
+    for (case, state) in [("one pinned", &one_pinned), ("none pinned", &none_pinned), ("all pinned", &all_pinned)] {
+        assert_eq!(state["isOverflowHintShown"], false, "DOCWELL-037: nothing overflows, {case}");
+        assert_eq!(paths_in(&state["hidden"]), Vec::<PathBuf>::new(), "{case}");
+    }
+    assert!(window.debug_bounds("document-tab-overflow-hint").is_none(), "DOCWELL-037");
+    assert!(window.debug_bounds("document-tab-list").is_some(), "DOCWELL-015: the buttons are there when every tab is pinned");
+}
+
+/// Covers DOCWELL-027, DOCWELL-033 and DOCWELL-036: more pinned tabs than fit hide their last ones, which the tab list brings back, and a hidden unpinned tab
+/// that becomes active takes a place among the unpinned ones.
+#[test]
+fn render_when_the_pinned_row_overflows_should_hide_the_last_pinned_tabs_and_bring_back_a_chosen_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    choose(&context, PINNED_ROW, json!(true));
+    let names = many_names(80);
+    let pinned: Vec<&str> = names.iter().skip(40).map(String::as_str).collect();
+    let mut window = open_with_pinned(&mut context, 80, &pinned).expect("the commands are new");
+    let before = window_state(&mut window);
+    let hidden_before = paths_in(&before["hidden"]);
+
+    // Act
+    run(&context, CHOOSE_FROM_TAB_LIST, Some(&file("tab38.txt")));
+    window.run_until_parked();
+    let with_unpinned = window_state(&mut window);
+    run(&context, CHOOSE_FROM_TAB_LIST, Some(&file("tab79.txt")));
+    window.run_until_parked();
+    let with_pinned = window_state(&mut window);
+
+    // Assert
+    let rows = row_names(&before);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0], pinned[..rows[0].len()], "the first pinned tabs are shown");
+    assert!(hidden_before.contains(&file("tab79.txt")) && hidden_before.contains(&file("tab38.txt")), "both rows hide their last tabs: {hidden_before:?}");
+    for (case, state, chosen, row) in [("unpinned", &with_unpinned, "tab38.txt", 1), ("pinned", &with_pinned, "tab79.txt", 0)] {
+        let rows_now = row_names(state);
+        assert_eq!(rows_now.len(), 2, "{case}: {rows_now:?}");
+        assert!(rows_now[row].contains(&chosen.to_owned()), "DOCWELL-033, {case}: the chosen tab shows in its row: {rows_now:?}");
+        assert!(rows_now[0].iter().all(|name| pinned.contains(&name.as_str())), "{case}: only pinned tabs are in their row: {rows_now:?}");
+        assert!(rows_now[1].iter().all(|name| !pinned.contains(&name.as_str())), "{case}: no pinned tab is below: {rows_now:?}");
+        assert_eq!(paths_in(&state["hidden"]).len(), hidden_before.len(), "DOCWELL-033, {case}: another tab is hidden instead");
+        let are_pinned: Vec<bool> =
+            state["documents"].as_array().map_or_else(Vec::new, |all| all.iter().map(|document| document["isPinned"] == true).collect());
+        assert!(are_pinned.is_sorted_by(|left, right| left >= right), "DOCWELL-026, {case}: the pinned tabs stay before the others");
+    }
+}
+
+/// Covers DOCWELL-027 and ADR 0004: what the settings file says counts, unless it is neither on nor off.
+#[test]
+fn render_when_the_settings_file_says_whether_pinned_tabs_have_their_own_row_should_follow_it() {
+    // Arrange
+    let cases = [("on", json!(true), 2), ("off", json!(false), 1), ("a word", json!("true"), 1), ("a number", json!(1), 1), ("nothing", Value::Null, 1)];
+
+    for (case, value, row_count) in cases {
+        let mut context = TestAppContext::single();
+        let _folder = start_with_file(&context, &json!({ PINNED_ROW: value })).expect("the settings file can be written");
+
+        // Act
+        let mut window = open_with_pinned(&mut context, 4, &["tab03.txt"]).expect("the commands are new");
+
+        // Assert
+        assert_eq!(row_names(&window_state(&mut window)).len(), row_count, "case: {case}");
+    }
 }
 
 #[test]

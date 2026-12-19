@@ -3,7 +3,7 @@
 use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
-use crate::editor_geometry::{EditorArea, EditorGeometry, scroll_for_thumb, to_count, to_float, vertical_thumb};
+use crate::editor_geometry::{EditorArea, EditorGeometry, horizontal_thumb, row_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb};
 
 /// The character width the tests use at 100%.
 const CHARACTER_WIDTH: f32 = 7.6;
@@ -131,4 +131,68 @@ fn scroll_for_thumb_when_given_a_thumb_position_should_invert_vertical_thumb() {
     // Assert
     assert!((rows - 400.0).abs() < 0.5, "{rows}");
     assert!(scroll_for_thumb(50.0, 1, 30, 600.0).abs() < f32::EPSILON, "a text that fits does not scroll");
+}
+
+/// The widths and heights a scroll bar can have: none at all, less than a thumb should have, and enough.
+const TRACKS: [f32; 6] = [-5.0, 0.0, 0.5, 7.9, 8.0, 600.0];
+
+#[test]
+fn vertical_thumb_when_the_track_is_shorter_than_a_thumb_should_stay_inside_it() {
+    for track in TRACKS {
+        for (scroll_top, rows) in [(0.0, 1), (0.0, 100_000), (99_999.0, 100_000)] {
+            // Act
+            let (top, height) = vertical_thumb(scroll_top, rows, 30, track);
+
+            // Assert
+            let end = track.max(0.0);
+            assert!(height >= 0.0 && top >= 0.0 && top + height <= end + 0.01, "EDITOR-036: {top} and {height} in {track}");
+        }
+    }
+}
+
+/// Covers EDITOR-039 with the crash of an editor with less than 8 px for the bar.
+#[test]
+fn horizontal_thumb_when_the_track_is_narrower_than_a_thumb_should_stay_inside_it() {
+    for track in TRACKS {
+        for (scroll_left, columns) in [(0.0, 1.0), (0.0, 10_000.0), (9_990.0, 10_000.0), (20_000.0, 10_000.0)] {
+            // Act
+            let (left, width) = horizontal_thumb(scroll_left, columns, 10.0, track);
+
+            // Assert
+            let end = track.max(0.0);
+            assert!(width >= 0.0 && left >= 0.0 && left + width <= end + 0.01, "EDITOR-039: {left} and {width} in {track}");
+        }
+    }
+}
+
+#[test]
+fn horizontal_thumb_when_there_is_room_should_show_which_columns_are_in_view() {
+    // Act
+    let (at_start, width) = horizontal_thumb(0.0, 400.0, 100.0, 600.0);
+    let (scrolled, _) = horizontal_thumb(100.0, 400.0, 100.0, 600.0);
+    let (at_end, _) = horizontal_thumb(300.0, 400.0, 100.0, 600.0);
+    let (_, smallest) = horizontal_thumb(0.0, 100_000.0, 100.0, 600.0);
+
+    // Assert
+    assert!(at_start.abs() < f32::EPSILON);
+    assert!((width - 150.0).abs() < 0.01, "EDITOR-039: a quarter of the columns is in view: {width}");
+    assert!((scrolled - 150.0).abs() < 0.01, "{scrolled}");
+    assert!((at_end + width - 600.0).abs() < 0.01, "{at_end}");
+    assert!(smallest >= 8.0, "the thumb keeps a size that can be seen: {smallest}");
+}
+
+#[test]
+fn row_thumb_when_the_track_is_short_or_the_list_is_scrolled_to_its_ends_should_stay_inside_the_track() {
+    for track in TRACKS {
+        for first in [0, 50, 91, 200] {
+            // Act
+            let (top, height) = row_thumb(first, 100, 9, track, 10.0);
+
+            // Assert
+            let end = track.max(0.0);
+            assert!(height >= 0.0 && top >= 0.0 && top + height <= end + 0.01, "COMPLETION-106: {top} and {height} in {track}");
+        }
+    }
+    let (last_top, height) = row_thumb(91, 100, 9, 600.0, 10.0);
+    assert!((last_top + height - 600.0).abs() < 0.01, "COMPLETION-106: at the last row the thumb touches the end");
 }

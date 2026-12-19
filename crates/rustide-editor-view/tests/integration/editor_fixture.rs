@@ -14,7 +14,9 @@ use rustide_editor_view::{LanguageSupport, register_language, register_text_edit
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StateRegistry, StatusMessage, register_shell_commands};
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, DocumentWell, Setting, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, register_shell_commands,
+};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -56,8 +58,20 @@ impl EditorFixture {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
+        Self::with_settings_folder(None)
+    }
+
+    /// Creates the shell and registers the text editor, with the settings file in `settings_folder` read, or no settings file at all.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_settings_folder(settings_folder: Option<&Path>) -> Result<Self, String> {
         let context = TestAppContext::single();
         let registered = context.update(|app| {
+            if let Some(settings_folder) = settings_folder {
+                SettingsRegistry::start(app, Some(settings_folder.to_path_buf()));
+            }
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(HostLaunchOptions::from_environment()));
@@ -65,8 +79,28 @@ impl EditorFixture {
             register_shell_commands(app, &solution, &documents).and_then(|()| register_text_editor(app))
         });
         registered.map_err(|error| error.to_string())?;
+        context.run_until_parked();
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         Ok(Self { context, folder })
+    }
+
+    /// Gives the setting `name` the value `value`, as the user chose it, and lets everything happen that follows from it.
+    pub(crate) fn choose_setting(&self, name: &'static str, value: Value) {
+        let setting = Setting { name, default: Value::Null, description: "" };
+        self.context.update(|app| SettingsRegistry::set(app, &setting, value));
+        self.context.run_until_parked();
+    }
+
+    /// Returns the names of the settings that are registered, each with a description.
+    pub(crate) fn setting_names(&self) -> Vec<&'static str> {
+        let settings = self.context.read(SettingsRegistry::settings);
+        settings.into_iter().filter(|(_, description)| !description.is_empty()).map(|(name, _)| name).collect()
+    }
+
+    /// Closes Rustide, which writes what is still due to the settings file.
+    pub(crate) fn quit(self) {
+        self.context.executor().set_block_on_ticks(10_000..=10_000);
+        self.context.quit();
     }
 
     /// Writes `bytes` to the file `name` in the folder and returns its path.

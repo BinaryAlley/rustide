@@ -107,9 +107,37 @@ pub struct ThemeColors {
     pub drop_preview_fill: ThemeColor,
     /// The border of the drop preview.
     pub drop_preview_border: ThemeColor,
-    /// The document tab color: the active tab's fill, an inactive tab's stripe and the line under the tab strip
-    /// (THEMEDARK-037, DOCWELL-013).
-    pub document_tab: ThemeColor,
+    /// The document tab color Lavender (THEMEDARK-290). A tab color is the active tab's fill, an inactive tab's stripe and the line under the tab strip
+    /// (DOCWELL-013).
+    pub document_tab_lavender: ThemeColor,
+    /// The document tab color Gold (THEMEDARK-290).
+    pub document_tab_gold: ThemeColor,
+    /// The document tab color Cyan (THEMEDARK-290).
+    pub document_tab_cyan: ThemeColor,
+    /// The document tab color Burgundy (THEMEDARK-290).
+    pub document_tab_burgundy: ThemeColor,
+    /// The document tab color Green (THEMEDARK-290).
+    pub document_tab_green: ThemeColor,
+    /// The document tab color Brown (THEMEDARK-290).
+    pub document_tab_brown: ThemeColor,
+    /// The document tab color Royal Blue (THEMEDARK-290).
+    pub document_tab_royal_blue: ThemeColor,
+    /// The document tab color Pumpkin (THEMEDARK-290).
+    pub document_tab_pumpkin: ThemeColor,
+    /// The document tab color Gray (THEMEDARK-290).
+    pub document_tab_gray: ThemeColor,
+    /// The document tab color Volt (THEMEDARK-290).
+    pub document_tab_volt: ThemeColor,
+    /// The document tab color Teal (THEMEDARK-290), the color of C# files (THEMEDARK-037).
+    pub document_tab_teal: ThemeColor,
+    /// The document tab color Magenta (THEMEDARK-290).
+    pub document_tab_magenta: ThemeColor,
+    /// The document tab color Pink (THEMEDARK-290).
+    pub document_tab_pink: ThemeColor,
+    /// The fill of an active document tab without a color, and of the highlighted row of one in the tab list (THEMEDARK-182, DOCWELL-040).
+    pub document_tab_uncolored_fill: ThemeColor,
+    /// The label on [`Self::document_tab_uncolored_fill`] (THEMEDARK-182, DOCWELL-040).
+    pub document_tab_uncolored_text: ThemeColor,
     /// The fill of an inactive document tab (THEMEDARK-038).
     pub document_tab_inactive: ThemeColor,
     /// The label of an inactive document tab (THEMEDARK-038).

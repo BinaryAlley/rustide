@@ -14,7 +14,8 @@ use crate::{
 pub const COMPLETION_PAGE_ROWS: usize = 9;
 
 /// How committing works while the list is open (COMPLETION-080 to COMPLETION-083).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CompletionMode {
     /// Space and punctuation commit the fully selected item.
     #[default]

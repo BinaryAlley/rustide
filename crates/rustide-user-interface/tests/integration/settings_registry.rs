@@ -5,6 +5,7 @@ use std::{cell::RefCell, fs, io, path::Path, rc::Rc, time::Duration};
 
 use gpui::{SHUTDOWN_TIMEOUT, TestAppContext, TestDispatcher};
 use rustide_user_interface::{Setting, SettingsRegistry};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// A setting that is on or off.
@@ -15,6 +16,35 @@ const IS_LARGE: Setting<bool> = Setting { name: "explorer.is-large", default: tr
 
 /// A setting that is a whole number that is not negative.
 const SIZE: Setting<u32> = Setting { name: "editor.size", default: 10, description: "The size." };
+
+/// What a setting with a list of choices allows: the type of its value has one variant for each, and the name in the settings file comes from the variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Side {
+    /// On the left.
+    LeftSide,
+    /// On the right.
+    RightSide,
+}
+
+/// What a setting with limits allows: the type of its value refuses everything outside them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16")]
+struct Width(u16);
+
+impl TryFrom<u16> for Width {
+    type Error = String;
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if (40..=500).contains(&value) { Ok(Self(value)) } else { Err(format!("{value} is not from 40 to 500")) }
+    }
+}
+
+/// A setting with a list of choices.
+const SIDE: Setting<Side> = Setting { name: "explorer.side", default: Side::LeftSide, description: "Where it is." };
+
+/// A setting with limits.
+const WIDTH: Setting<Width> = Setting { name: "explorer.width", default: Width(60), description: "How wide it is." };
 
 /// Longer than it takes until a change is written while Rustide runs.
 const LONG_ENOUGH: Duration = Duration::from_secs(10);
@@ -237,6 +267,57 @@ fn get_when_the_value_in_the_file_has_the_wrong_type_should_give_the_default_and
         assert_eq!(values(&context), (true, true, 10), "case: {case}: the other names still count");
         assert_eq!(fs::read_to_string(folder.path().join("settings.json")).ok().as_deref(), Some(text), "case: {case}");
     }
+}
+
+/// The type of a setting's value says what it allows, so a name that is no choice and a number outside the limits count like a value of the wrong type.
+#[test]
+fn get_when_the_value_in_the_file_is_not_allowed_should_give_the_default_and_leave_the_file_alone() {
+    let cases = [
+        ("the last choice, the smallest number", json!("right-side"), json!(40), (Side::RightSide, Width(40))),
+        ("the first choice, the largest number", json!("left-side"), json!(500), (Side::LeftSide, Width(500))),
+        ("an unknown name, a number that is too small", json!("top-side"), json!(39), (Side::LeftSide, Width(60))),
+        ("another case, a number that is too large", json!("Right-Side"), json!(501), (Side::LeftSide, Width(60))),
+        ("the name in the code, a negative number", json!("RightSide"), json!(-40), (Side::LeftSide, Width(60))),
+        ("no text, no number", json!(1), json!("100"), (Side::LeftSide, Width(60))),
+        ("a choice beside a wrong number", json!("right-side"), json!(0), (Side::RightSide, Width(60))),
+    ];
+
+    for (case, side, width, expected) in cases {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let text = json!({ "explorer.side": side, "explorer.width": width }).to_string();
+        write_file(folder.path(), &text).expect("the file can be written");
+        let context = start(folder.path());
+        let registered = context.update(|app| SettingsRegistry::register(app, &SIDE).and_then(|()| SettingsRegistry::register(app, &WIDTH)));
+
+        // Act
+        settle(&context);
+
+        // Assert
+        let values = context.read(|app| (SettingsRegistry::get(app, &SIDE), SettingsRegistry::get(app, &WIDTH)));
+        assert_eq!(registered, Ok(()), "case: {case}");
+        assert_eq!(values, expected, "case: {case}");
+        assert_eq!(fs::read_to_string(folder.path().join("settings.json")).ok(), Some(text), "case: {case}");
+    }
+}
+
+/// A choice is written under its name, so that a user can read and change it in the file.
+#[test]
+fn set_when_the_setting_has_choices_or_limits_should_write_the_name_and_the_number() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let context = start(folder.path());
+    settle(&context);
+
+    // Act
+    context.update(|app| {
+        SettingsRegistry::set(app, &SIDE, Side::RightSide);
+        SettingsRegistry::set(app, &WIDTH, Width(500));
+    });
+    settle(&context);
+
+    // Assert
+    assert_eq!(file_in(folder.path()), json!({ "explorer.side": "right-side", "explorer.width": 500 }));
 }
 
 /// Nothing on the UI thread waits for the disk (AGENTS.md rule 24): the file is out of reach whenever the UI thread runs, and still it is read.

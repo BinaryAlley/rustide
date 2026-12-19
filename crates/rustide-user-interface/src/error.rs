@@ -39,6 +39,18 @@ pub enum DockingError {
     },
 }
 
+/// Why a number is no limit for the width of a document tab (DOCWELL-008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a document tab cannot be limited to {width} pixels; write a whole number from {smallest} to {largest}")]
+pub(crate) struct TabWidthError {
+    /// The number.
+    pub(crate) width: u16,
+    /// The smallest limit there is.
+    pub(crate) smallest: u16,
+    /// The largest limit there is.
+    pub(crate) largest: u16,
+}
+
 /// Why a document well change cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DocumentError {

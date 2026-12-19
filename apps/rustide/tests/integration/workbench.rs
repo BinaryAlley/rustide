@@ -965,6 +965,53 @@ fn answer_request_when_navigating_back_cleared_the_search_should_let_forward_sho
     assert_eq!(read_state(&context, "shell.navigation-history"), places_before);
 }
 
+/// Covers SETREE-034 in the application: the project file opens as text, also of a project that failed to load, and opening one that is gone says what opening
+/// any file that is gone says.
+#[test]
+fn answer_request_when_a_project_file_is_edited_should_show_its_text_or_say_why_not_as_for_any_file() {
+    // Arrange: no language host starts, so neither project can be loaded.
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (kept, gone) = (folder.path().join("Kept.csproj"), folder.path().join("Gone.csproj"));
+    let solution = folder.path().join("Sample.slnx");
+    fs::write(&kept, ORIGINAL).expect("the project file can be written");
+    fs::write(&solution, "<Solution><Project Path=\"Kept.csproj\" /><Project Path=\"Gone.csproj\" /></Solution>").expect("the solution file can be written");
+    let workbench =
+        context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
+    let opened = open_solution_as_a_person(&context, &solution);
+    wait_until_loaded(&context, &workbench);
+    let tree = read_state(&context, "solution-explorer.tree");
+    let rows = tree.get("rows").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let key = |name: &str| {
+        let row = rows.iter().find(|row| row.get("text").and_then(serde_json::Value::as_str).is_some_and(|text| text.starts_with(name)));
+        row.and_then(|row| row.get("key")).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned()
+    };
+    let document = |path: &Path| {
+        let documents = read_state(&context, "shell.documents");
+        let all = documents.get("documents").and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+        let shown = all.iter().find(|document| document.get("path") == Some(&serde_json::json!(path.to_string_lossy()))).cloned().unwrap_or_default();
+        (shown.get("state").cloned().unwrap_or_default(), context.read(StatusMessage::text))
+    };
+
+    // Act
+    let editing = run_command(&context, "solution-explorer.edit-project-file", &[("node", &key("Kept"))]);
+    let (kept_state, _) = document(&kept);
+    context.update(|app| StatusMessage::set(app, "nothing yet".to_owned()));
+    let editing_gone = run_command(&context, "solution-explorer.edit-project-file", &[("node", &key("Gone"))]);
+    let by_project = document(&gone);
+    run_command(&context, "window.close-document", &[("path", &gone.to_string_lossy())]);
+    context.update(|app| StatusMessage::set(app, "nothing yet".to_owned()));
+    let opening_gone = run_command(&context, "file.open-file", &[("path", &gone.to_string_lossy())]);
+    let by_path = document(&gone);
+
+    // Assert
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert!(matches!(editing, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "response: {editing:?}");
+    assert_eq!(kept_state.get("text"), Some(&serde_json::json!(ORIGINAL)), "state: {kept_state}");
+    assert_eq!(editing_gone, opening_gone);
+    assert_eq!(by_project, by_path, "a file that is gone looks the same and gives the same message");
+}
+
 /// Covers SESEARCH-017 and ADR 0004 in the application: an option turned on right before Rustide exits is on when it starts again.
 #[test]
 fn create_when_the_settings_were_started_should_remember_the_search_option_from_one_run_to_the_next() {

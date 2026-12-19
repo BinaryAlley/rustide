@@ -630,11 +630,13 @@ fn escape_when_pressed_in_the_searched_tree_should_clear_the_search() {
     }
 }
 
-/// Covers SESEARCH-024, SESEARCH-026 and SESEARCH-046: Down Arrow goes to the first match without moving on, the next one goes to the row below.
+/// Covers SESEARCH-024, SESEARCH-026 and SESEARCH-046: Down Arrow goes to the first match without moving on, the next one goes to the row below. With the
+/// setting of SETREE-034 off, Enter there collapses the project.
 #[test]
 fn down_when_pressed_in_the_box_should_move_the_focus_to_the_selected_result() {
     // Arrange
     let (shell, mut window) = open_shell().expect("the shell can be set up");
+    shell.choose_setting("solution-explorer.open-project-files-with-enter-or-double-click", json!(false));
     search_by_typing(&mut window, "order");
 
     // Act
@@ -649,6 +651,24 @@ fn down_when_pressed_in_the_box_should_move_the_focus_to_the_selected_result() {
     assert_eq!(first, (Focus::Tree, Some("CustomerOrder.cs".to_owned())));
     assert_eq!(second.as_deref(), Some("Sample.Library"), "the row below it");
     assert_eq!(shell.expansion("Sample.Library").as_deref(), Some("collapsed"), "Enter works as in the full tree");
+}
+
+/// Covers SESEARCH-024, SESEARCH-026 and SETREE-034 with the default: Enter on a project found by a search opens its file and leaves the results as they are.
+#[test]
+fn enter_when_pressed_on_a_project_below_the_result_should_open_the_project_file() {
+    // Arrange
+    let (shell, mut window) = open_shell().expect("the shell can be set up");
+    search_by_typing(&mut window, "order");
+    let rows = shell.rows();
+
+    // Act
+    window.simulate_keystrokes("down down enter");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(shell.opened(), ["Sample.Library.csproj"]);
+    assert_eq!(shell.focus(&mut window), Focus::Document("Sample.Library.csproj".to_owned()));
+    assert_eq!(shell.rows(), rows, "Enter works as in the full tree");
 }
 
 /// Covers SESEARCH-024: Down Arrow goes to the tree with an empty box too.

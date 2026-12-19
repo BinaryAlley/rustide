@@ -137,8 +137,6 @@ pub struct ThemeMetrics {
     pub document_tab_label_inset: LogicalPixels,
     /// The width of an inactive tab's stripe in the tab color (DOCWELL-006).
     pub document_tab_stripe: LogicalPixels,
-    /// The widest a tab's label gets before its name is shortened in the middle (DOCWELL-008).
-    pub document_tab_max_label: LogicalPixels,
     /// The gap between a tab's label and its buttons, and between the buttons (DOCWELL-005).
     pub document_tab_button_gap: LogicalPixels,
     /// The space after a tab's close button (DOCWELL-005).
@@ -171,6 +169,10 @@ pub struct ThemeMetrics {
     pub editor_text_inset: LogicalPixels,
     /// The height of the editor's bottom bar.
     pub editor_bottom_bar_height: LogicalPixels,
+    /// The gap between the items of the editor's bottom bar (EDITOR-041).
+    pub editor_bottom_bar_gap: LogicalPixels,
+    /// The space left and right of the text in a boxed item of the editor's bottom bar (EDITOR-047, EDITOR-048).
+    pub editor_bottom_bar_item_padding: LogicalPixels,
     /// The width of the bottom bar's zoom box.
     pub zoom_box_width: LogicalPixels,
     /// The length of a structure guide dash.
@@ -191,6 +193,8 @@ pub struct ThemeMetrics {
     pub editor_scroll_thumb_width: LogicalPixels,
     /// The height of the horizontal scroll bar's thumb in the bottom bar (EDITOR-039).
     pub editor_horizontal_thumb_height: LogicalPixels,
+    /// The least room the horizontal scroll bar needs to stay in the bottom bar (EDITOR-039).
+    pub editor_horizontal_scroll_bar_room: LogicalPixels,
     /// The height of the caret's mark in the vertical scroll bar (EDITOR-037).
     pub editor_scroll_caret_mark: LogicalPixels,
     /// The height of a completion list row (COMPLETION-103).

@@ -3,15 +3,16 @@
 use std::{path::Path, rc::Rc, sync::Arc};
 
 use gpui::App;
-use rustide_commands::CommandError;
+use rustide_commands::{CommandError, CommandId};
 use rustide_editor::{BraceIndentationProvider, BraceStructureProvider};
-use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, register_document_editor};
+use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegistry, register_document_editor};
 
 use crate::{
     EditorView, LanguageSupport,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     editor_commands::register_editor_commands,
+    horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     language_support::{has_slash_line_comments, is_brace_language},
     register_language,
 };
@@ -20,16 +21,17 @@ use crate::{
 pub const TEXT_EDITOR: &str = "text";
 
 /// Registers the text editor: it opens any file, so editors registered later for particular files win over it. Also
-/// registers the editor's commands, and the brace structure provider, the brace indentation provider and the `//` line
+/// registers the editor's commands and settings, and the brace structure provider, the brace indentation provider and the `//` line
 /// comments for languages written with braces; it registers no bracket pairs.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when an editor command is already registered.
+/// Returns [`CommandError::DuplicateId`] when an editor command or setting is already registered.
 pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_editor_commands(app)?;
     register_completion_commands(app)?;
-    register_completion_preferences(app);
+    register_completion_preferences(app)?;
+    SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     register_language(
         app,
         LanguageSupport {

@@ -5,11 +5,13 @@ use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
     Bounds, Context, Entity, EntityInputHandler as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px,
+    ScrollDelta, ScrollEvent, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px, size,
 };
-use rustide_editor::{BraceStructureProvider, DisplayRow};
+use rustide_editor::{BraceStructureProvider, DisplayRow, Selection};
+use rustide_text::ByteOffset;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, DocumentView as _, StatusMessage};
+use rustide_user_interface::{ActiveTheme, DocumentView as _, Setting, SettingsRegistry, StatusMessage, to_color};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::{
@@ -552,4 +554,221 @@ fn follow_focus_when_the_focus_leaves_should_stop_blinking() {
 
     // Assert
     assert!(editor.read_with(window, |view, _| view.caret_blink.is_visible()), "an editor without the focus does not blink");
+}
+
+/// Where the horizontal scroll bar can be (EDITOR-039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BarPlace {
+    /// Inside the bottom bar.
+    InBottomBar,
+    /// In a row of its own above the bottom bar.
+    AboveBottomBar,
+    /// Neither, or not drawn at all, which is wrong.
+    Elsewhere,
+}
+
+/// Gives the setting of EDITOR-039 the value `value`, as the user chose it, and draws the window again.
+fn choose_bar_location(window: &mut VisualTestContext, value: Value) {
+    let setting = Setting { name: "editor.horizontal-scroll-bar-location", default: Value::Null, description: "" };
+    window.update(|_, app| SettingsRegistry::set(app, &setting, value));
+    window.run_until_parked();
+}
+
+/// Makes the window `width` wide and draws it.
+fn resize(window: &VisualTestContext, width: f32) {
+    window.simulate_resize(size(px(width), px(400.0)));
+    window.run_until_parked();
+}
+
+/// Returns where the horizontal scroll bar and the bottom bar are drawn, if both are.
+fn bars(window: &mut VisualTestContext) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
+    Some((window.debug_bounds("editor-horizontal-scroll-bar")?, window.debug_bounds("editor-bottom-bar")?))
+}
+
+/// Returns which place the horizontal scroll bar is in.
+fn bar_place(window: &mut VisualTestContext) -> BarPlace {
+    let Some((scroll_bar, bottom_bar)) = bars(window) else { return BarPlace::Elsewhere };
+    if scroll_bar.top() >= bottom_bar.top() && scroll_bar.bottom() <= bottom_bar.bottom() {
+        BarPlace::InBottomBar
+    } else if scroll_bar.bottom() <= bottom_bar.top() {
+        BarPlace::AboveBottomBar
+    } else {
+        BarPlace::Elsewhere
+    }
+}
+
+/// Returns a text of 2,000 lines, of which the last is long.
+fn long_text() -> String {
+    format!("{}{}\n", "int count;\n".repeat(1_999), "x".repeat(1_500))
+}
+
+/// Covers EDITOR-039 with the default: the bar is in the bottom bar with room for it, and moves above it exactly once as the window gets narrower.
+#[test]
+fn render_when_the_window_gets_narrower_should_move_the_horizontal_scroll_bar_above_the_bottom_bar_once() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _path) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let widths = (10_u16..=120).rev().map(|tens| f32::from(tens) * 10.0);
+
+    // Act
+    let mut seen = Vec::new();
+    for width in widths {
+        resize(window, width);
+        let place = bar_place(window);
+        let own_width = bars(window).map_or(0.0, |(scroll_bar, _)| f32::from(scroll_bar.size.width));
+        choose_bar_location(window, json!("in-bottom-bar"));
+        let room = bars(window).map_or(0.0, |(scroll_bar, _)| f32::from(scroll_bar.size.width));
+        choose_bar_location(window, json!("adjust"));
+        seen.push((width, place, own_width, room));
+    }
+
+    // Assert
+    let changes = seen.windows(2).filter(|pair| pair[0].1 != pair[1].1).count();
+    assert_eq!(seen.first().map(|first| first.1), Some(BarPlace::InBottomBar), "a wide window: {:?}", seen.first());
+    assert_eq!(seen.last().map(|last| last.1), Some(BarPlace::AboveBottomBar), "a narrow window: {:?}", seen.last());
+    assert_eq!(changes, 1, "the bar moves once: {seen:?}");
+    for (width, place, own_width, room) in seen {
+        match place {
+            BarPlace::InBottomBar => assert!(own_width >= 120.0, "in the bottom bar it has at least 120 px, not {own_width}, in a window of {width} px"),
+            BarPlace::AboveBottomBar => assert!(room < 300.0, "in a window of {width} px the bottom bar has {room} px of room, which is plenty"),
+            BarPlace::Elsewhere => panic!("the bar is in neither place in a window of {width} px"),
+        }
+    }
+}
+
+/// Covers EDITOR-039: only the width decides, so the bar stays where it is while the user types, scrolls and moves the caret.
+#[test]
+fn render_when_the_caret_and_the_text_change_should_leave_the_horizontal_scroll_bar_in_its_place() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _path) = open(&context, &long_text()).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let mut place_at = |width: u16| {
+        resize(window, f32::from(width));
+        bar_place(window)
+    };
+    let narrowest = (100_u16..=1_200).step_by(5).find(|width| place_at(*width) == BarPlace::InBottomBar).expect("some window is wide enough");
+    let end = long_text().trim_end().len();
+
+    for (width, expected) in [(narrowest, BarPlace::InBottomBar), (narrowest - 5, BarPlace::AboveBottomBar)] {
+        resize(window, f32::from(width));
+
+        // Act
+        let mut places = vec![("at the start", bar_place(window))];
+        editor.update_in(window, |view, editor_window, view_context| view.replace_text_in_range(None, "a", editor_window, view_context));
+        window.run_until_parked();
+        places.push(("after typing", bar_place(window)));
+        let middle = cell(window, &editor, 0, 1.0);
+        for lines in [point(0.0, -1_990.0), point(-900.0, 0.0)] {
+            wheel(window, middle, lines, Modifiers::none());
+            window.run_until_parked();
+            places.push(("after scrolling", bar_place(window)));
+        }
+        editor.update_in(window, |view, _, view_context| {
+            if let Ok(model) = view.model_mut() {
+                model.set_selection(Selection::caret(ByteOffset::new(end)));
+            }
+            view_context.notify();
+        });
+        window.run_until_parked();
+        let caret = selection(window, &editor).1;
+        places.push(("with the caret at the end of the last line", bar_place(window)));
+
+        // Assert
+        assert_eq!(caret, end, "the caret is in the last line");
+        for (case, place) in places {
+            assert_eq!(place, expected, "{case}, in a window of {width} px");
+        }
+    }
+}
+
+/// Covers EDITOR-039: above the bottom bar, the scroll bar has a row across the text area, as tall as the bottom bar, whose height comes from the text area,
+/// and the first visible line stays the first; the setting takes effect at once.
+#[test]
+fn render_when_the_horizontal_scroll_bar_goes_above_should_give_it_a_row_and_keep_the_first_line() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _path) = open(&context, &long_text()).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    resize(window, 1_200.0);
+    let middle = cell(window, &editor, 0, 1.0);
+    wheel(window, middle, point(0.0, -30.0), Modifiers::none());
+    window.run_until_parked();
+    let look = |shown: &mut VisualTestContext| editor.read_with(shown, |view, _| (view.text_bounds.get().unwrap_or_default(), view.scroll_top));
+    let (text_before, top_before) = look(window);
+    let place_before = bar_place(window);
+
+    // Act
+    choose_bar_location(window, json!("above-bottom-bar"));
+
+    // Assert
+    let (scroll_bar, bottom_bar) = bars(window).expect("both bars are drawn");
+    let (text_after, top_after) = look(window);
+    let is_close = |left: Pixels, right: Pixels| (left - right).abs() < px(1.0);
+    assert_eq!(place_before, BarPlace::InBottomBar);
+    assert_eq!(bar_place(window), BarPlace::AboveBottomBar);
+    assert!(top_before > 0.0 && (top_after - top_before).abs() < f32::EPSILON, "the first visible line stays: {top_before}, then {top_after}");
+    assert!(is_close(scroll_bar.size.height, bottom_bar.size.height), "as tall as the bottom bar: {scroll_bar:?}, {bottom_bar:?}");
+    assert!(is_close(scroll_bar.bottom(), bottom_bar.top()) && is_close(scroll_bar.top(), text_after.bottom()), "between the text and the bottom bar");
+    assert!(scroll_bar.left() <= text_after.left() && scroll_bar.right() >= text_after.right(), "across the text area: {scroll_bar:?}, {text_after:?}");
+    assert!(is_close(text_before.size.height - text_after.size.height, scroll_bar.size.height), "its height comes from the text area");
+    choose_bar_location(window, json!("in-bottom-bar"));
+    assert_eq!((bar_place(window), look(window)), (BarPlace::InBottomBar, (text_before, top_before)), "back in the bottom bar at once");
+}
+
+/// Covers EDITOR-039: each choice in a wide and a narrow window; what is no choice is as if the user had chosen nothing.
+#[test]
+fn render_when_the_setting_says_where_the_horizontal_scroll_bar_is_should_put_it_there() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _path) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    let (inside, above) = (BarPlace::InBottomBar, BarPlace::AboveBottomBar);
+    let cases = [
+        (json!("above-bottom-bar"), (above, above)),
+        (json!("in-bottom-bar"), (inside, inside)),
+        (json!("adjust"), (inside, above)),
+        (json!("above"), (inside, above)),
+        (json!("In-Bottom-Bar"), (inside, above)),
+        (json!(1), (inside, above)),
+        (Value::Null, (inside, above)),
+    ];
+
+    for (value, expected) in cases {
+        // Act
+        choose_bar_location(window, value.clone());
+        let places = [1_200.0, 150.0].map(|width| {
+            resize(window, width);
+            bar_place(window)
+        });
+
+        // Assert
+        assert_eq!((places[0], places[1]), expected, "{value}: wide, then narrow");
+    }
+}
+
+/// Covers EDITOR-039: the thumb is painted inside the bar, wherever the bar is.
+#[test]
+fn render_when_the_horizontal_scroll_bar_moves_should_paint_its_thumb_inside_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (editor, _folder, _path) = open(&context, SAMPLE).expect("the file can be written");
+    let window = show(&mut context, &editor);
+    resize(window, 1_200.0);
+
+    for value in ["in-bottom-bar", "above-bottom-bar"] {
+        // Act
+        choose_bar_location(window, json!(value));
+
+        // Assert
+        let (scroll_bar, _) = bars(window).expect("both bars are drawn");
+        let thumb_color = to_color(Theme::dark().colors.scroll_bar_thumb);
+        let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+        let area = scroll_bar.scale(scale_factor);
+        let thumbs = quads.iter().filter(|quad| quad.background.as_solid() == Some(thumb_color) && area.contains(&quad.bounds.center()));
+        let widths: Vec<f32> = thumbs.map(|quad| quad.bounds.size.width.as_f32()).collect();
+        assert_eq!(widths.len(), 1, "{value}: one thumb: {widths:?}");
+        assert!(widths.iter().all(|width| *width > 0.0 && *width <= area.size.width.as_f32()), "{value}: no wider than the bar: {widths:?}");
+    }
 }

@@ -4,9 +4,9 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, BoxShadow, Context, ElementId, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
-    Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, BoxShadow, Context, ElementId, Entity, EventEmitter, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored, deferred, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use rustide_theme::Theme;
 use rustide_workspace::FileKind;
@@ -14,6 +14,7 @@ use rustide_workspace::FileKind;
 use crate::{
     ActiveTheme, DocumentWell, file_icon, icon,
     popup_layer::{PopupFocus, popup_backdrop},
+    tab_color::TabColor,
     text_measure::text_width,
     to_color,
 };
@@ -34,6 +35,8 @@ struct TabListRow {
     path: PathBuf,
     /// The name shown: the file name, with "*" when there are unsaved changes.
     name: SharedString,
+    /// The color of the document's tab, if it has one.
+    color: Option<TabColor>,
 }
 
 /// The list of every open document, sorted by name, with the highlighted row. It holds the keyboard focus while open.
@@ -73,7 +76,7 @@ impl TabListPopup {
             .read(app)
             .tab_list_entries(app)
             .into_iter()
-            .map(|entry| TabListRow { path: entry.path().to_path_buf(), name: entry.label(app) })
+            .map(|tab| TabListRow { path: tab.entry.path().to_path_buf(), name: tab.entry.label(app), color: tab.color })
             .collect()
     }
 
@@ -109,12 +112,19 @@ impl TabListPopup {
         context.notify();
     }
 
-    /// Returns the row of `row`, the `index`-th of the list.
+    /// Returns the row of `row`, the `index`-th of the list, with a stripe in the color of its tab, which fills the row when it is highlighted (DOCWELL-030,
+    /// DOCWELL-032). Without a color it has no stripe, and highlighted it has the fill and the label of an active tab without one (DOCWELL-040).
     fn render_row(&self, index: usize, row: &TabListRow, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         let is_highlighted = self.highlighted.as_ref() == Some(&row.path);
-        let text_color = if is_highlighted { colors.document_tab_active_text } else { colors.document_tab_list_text };
+        let is_uncolored_highlight = is_highlighted && row.color.is_none();
+        let stripe_color = row.color.map(|color| color.value(colors)).or_else(|| is_highlighted.then_some(colors.document_tab_uncolored_fill));
+        let text_color = match (is_highlighted, row.color) {
+            (false, _) => colors.document_tab_list_text,
+            (true, Some(_)) => colors.document_tab_active_text,
+            (true, None) => colors.document_tab_uncolored_text,
+        };
         let glyph_left = metrics.document_tab_list_glyph_gap.get();
         let name_gap = metrics.document_tab_list_name_left.get()
             - metrics.document_tab_list_inset.get()
@@ -131,7 +141,8 @@ impl TabListPopup {
             .h_full()
             .items_center()
             .mr(px(metrics.document_tab_list_inset.get()))
-            .when(is_highlighted, |highlighted| highlighted.bg(to_color(colors.document_tab)))
+            .when_some(stripe_color.filter(|_| is_highlighted), |highlighted, fill| highlighted.bg(to_color(fill)))
+            .when(is_uncolored_highlight, |highlighted| highlighted.font_weight(FontWeight(theme.fonts.active_document_tab_weight)))
             .text_color(to_color(text_color))
             .child(icon(file_icon(FileKind::of_path(&row.path)), window).ml(px(glyph_left)))
             .child(div().ml(px(name_gap - 1.0)).whitespace_nowrap().child(row.name.clone()));
@@ -143,7 +154,7 @@ impl TabListPopup {
             .flex_none()
             .h(px(metrics.document_tab_list_row_height.get()))
             .child(div().w(px(metrics.document_tab_list_inset.get())).flex_none())
-            .child(div().w(px(metrics.document_tab_stripe.get())).h_full().flex_none().bg(to_color(colors.document_tab)))
+            .child(div().w(px(metrics.document_tab_stripe.get())).h_full().flex_none().when_some(stripe_color, |stripe, color| stripe.bg(to_color(color))))
             .child(highlight_area)
             .on_hover(context.listener(move |this, hovered: &bool, _, context| {
                 if *hovered {

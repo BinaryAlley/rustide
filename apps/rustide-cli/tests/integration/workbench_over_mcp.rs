@@ -1,7 +1,7 @@
 //! The behavior tests of AGENTS.md rule 62: an agent drives the Solution Explorer with a solution that a person opened, types with
 //! the completion list, answers the save prompt, navigates backward through the navigation history, saves a changed
-//! file, searches in the Solution Explorer, reads a tree of more than 1,000 rows in parts, and uses what a feature contributed
-//! to the menus, the main toolbar and the status bar, through MCP alone, against a real workbench.
+//! file, searches in the Solution Explorer, opens a project file and reads the color of its tab, reads a tree of more than 1,000 rows in parts, and uses
+//! what a feature contributed to the menus, the main toolbar and the status bar, through MCP alone, against a real workbench.
 
 use std::{
     fs,
@@ -315,6 +315,42 @@ fn serve_mcp_when_an_agent_goes_back_forward_and_home_should_let_it_read_where_i
         assert_eq!(is_enabled("solution-explorer.home"), (step >= 2).then(|| json!(true)), "step {step}, {tool}: {tree}");
         assert_eq!(tree.pointer("/search/options/1/isOn"), Some(&json!(step >= 3)), "step {step}, {tool}: {tree}");
     }
+}
+
+/// Covers SETREE-034 and DOCWELL-041 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_edits_a_project_file_should_open_it_and_let_it_read_the_color_of_its_tab() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let (solution, project) = (folder.path().join("Sample.slnx"), folder.path().join("App.csproj"));
+    fs::write(&project, "<Project />\n").expect("the project file can be written");
+    fs::write(&solution, "<Solution><Project Path=\"App.csproj\" /></Solution>").expect("the solution file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let call = |name: &str, arguments: &Value| {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let messages = [initialize, initialized, tool_call(2, name, arguments)];
+        let result = tool_result(mcp_session(&context, &client, vec![folder.path().to_path_buf()], &messages).get(1));
+        context.run_until_parked();
+        result
+    };
+    open_solution_as_a_person(&context, &workbench, &solution).expect("the solution opens");
+    let (tree, _) = call("state_solution-explorer_tree", &json!({}));
+    let node = tree.pointer("/rows/1/key").cloned().unwrap_or_default();
+
+    // Act
+    let (editing, is_error) = call("command_solution-explorer_edit-project-file", &json!({ "node": node }));
+
+    // Assert
+    let (documents, _) = call("state_shell_documents", &json!({}));
+    assert!(!is_error, "opening a text document needs no permission: {editing}");
+    assert_eq!(documents.get("active"), Some(&json!(project.display().to_string())), "documents: {documents}");
+    assert_eq!(documents.pointer("/documents/0/state/text"), Some(&json!("<Project />\n")), "documents: {documents}");
+    assert_eq!(documents.pointer("/documents/0/tabColor"), Some(&json!("lavender")), "documents: {documents}");
 }
 
 /// Returns the state of the document at `path` in the documents state `documents`.

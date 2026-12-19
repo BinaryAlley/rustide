@@ -24,6 +24,19 @@ fn regions(fixture: &EditorFixture) -> Vec<(u64, bool)> {
         .collect()
 }
 
+/// Covers EDITOR-039, COMPLETION-080 and ADR 0004.
+#[test]
+fn register_text_editor_when_called_should_register_its_settings() {
+    // Act
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+
+    // Assert
+    let registered = fixture.setting_names();
+    for name in ["editor.horizontal-scroll-bar-location", "completion-list.default-mode", "completion-list.last-mode"] {
+        assert!(registered.contains(&name), "{name} is registered with a description: {registered:?}");
+    }
+}
+
 #[test]
 fn open_file_when_the_file_is_csharp_should_show_its_text_position_and_regions() {
     // Arrange

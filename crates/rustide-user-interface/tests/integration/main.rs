@@ -1,8 +1,10 @@
 //! Integration tests for the public API of `rustide-user-interface`.
 
+mod chosen_settings;
 mod dock_area;
 mod docking;
 mod document_commands;
+mod document_tab;
 mod document_view;
 mod document_well;
 mod error_list_commands;

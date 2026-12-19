@@ -2,6 +2,10 @@
 
 /// A choice of the user that Rustide keeps from one run to the next (ADR 0004), as the feature that owns it declares it: a constant, which it registers with
 /// [`SettingsRegistry::register`](crate::SettingsRegistry::register) and passes to everything that reads or changes the value.
+///
+/// The type of the value says what is allowed, and nothing else checks it. A choice is an enum whose serde names are in kebab-case, as the user writes them in
+/// the file. A number with limits is a type of its own that refuses, when it is deserialized, what is outside them, with `#[serde(try_from = "...")]`. What
+/// does not deserialize is as if the user had chosen nothing, so the default holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting<T> {
     /// The name in the settings file: the feature's identifier and the setting's, as in command identifiers. It never changes, because users have it in their

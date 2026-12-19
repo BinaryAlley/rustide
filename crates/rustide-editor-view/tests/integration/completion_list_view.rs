@@ -1,7 +1,7 @@
 //! Integration tests for the text editor's completion list (specs/editor/completion-list.md), driven through its
 //! commands and read through its state, as automation and agents drive and read it (AGENTS.md rules 45, 61 and 62).
 
-use std::sync::Arc;
+use std::{fs, path::Path, sync::Arc};
 
 use rustide_commands::{CommandOutcome, shortcut_keystrokes};
 use rustide_language::{
@@ -18,6 +18,12 @@ use crate::editor_fixture::EditorFixture;
 
 /// A C# file of our own with an empty line in a method body, where the tests type.
 const GARDEN: &str = "class Garden\n{\n    void Grow()\n    {\n        \n    }\n}\n";
+
+/// The setting of the mode lists open in when Rustide starts (COMPLETION-080).
+const DEFAULT_MODE: &str = "completion-list.default-mode";
+
+/// The setting that keeps the mode in use when Rustide was last closed (COMPLETION-080).
+const LAST_MODE: &str = "completion-list.last-mode";
 
 /// The key context of the commands that work only while the completion list is open.
 const LIST_CONTEXT: &str = "Editor && CompletionList";
@@ -1319,6 +1325,137 @@ fn toggle_completion_mode_when_run_twice_should_apply_to_every_document_and_retu
     // Assert
     assert_eq!(in_another_document, Some(json!("suggestion")), "the mode is the application's, not a document's");
     assert_eq!(fixture.state().get("completionMode"), Some(&json!("completion")));
+}
+
+/// Returns the mode lists open in, as the state of a document shows it; opens one first when none is open.
+fn mode_of(fixture: &EditorFixture) -> Option<String> {
+    if fixture.active_path().is_none() {
+        fixture.open("Garden.cs", GARDEN).ok()?;
+    }
+    fixture.state().get("completionMode").and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Returns what the settings file in `folder` holds, or `null` when there is none.
+fn settings_in(folder: &Path) -> Value {
+    fs::read(folder.join("settings.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// Covers COMPLETION-080: the settings file says in which mode Rustide starts, and what it does not allow is as if the user had chosen nothing.
+#[test]
+fn register_text_editor_when_the_settings_file_has_a_default_mode_should_start_in_it() {
+    // Arrange
+    let cases = [
+        ("nothing chosen", json!({}), "completion"),
+        ("automatic", json!({ DEFAULT_MODE: "automatic" }), "completion"),
+        ("automatic, whatever the last mode", json!({ DEFAULT_MODE: "automatic", LAST_MODE: "suggestion" }), "completion"),
+        ("nothing chosen, whatever the last mode", json!({ LAST_MODE: "suggestion" }), "completion"),
+        ("tab-only", json!({ DEFAULT_MODE: "tab-only" }), "suggestion"),
+        ("tab-only, whatever the last mode", json!({ DEFAULT_MODE: "tab-only", LAST_MODE: "completion" }), "suggestion"),
+        ("last used, the first time", json!({ DEFAULT_MODE: "last-used" }), "completion"),
+        ("last used", json!({ DEFAULT_MODE: "last-used", LAST_MODE: "suggestion" }), "suggestion"),
+        ("last used, the other mode", json!({ DEFAULT_MODE: "last-used", LAST_MODE: "completion" }), "completion"),
+        ("last used, an unknown mode", json!({ DEFAULT_MODE: "last-used", LAST_MODE: "sometimes" }), "completion"),
+        ("last used, no mode", json!({ DEFAULT_MODE: "last-used", LAST_MODE: 1 }), "completion"),
+        ("an unknown choice", json!({ DEFAULT_MODE: "suggestion" }), "completion"),
+        ("another case", json!({ DEFAULT_MODE: "Tab-Only" }), "completion"),
+        ("another type", json!({ DEFAULT_MODE: ["tab-only"] }), "completion"),
+    ];
+
+    for (case, values, expected) in cases {
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        fs::write(folder.path().join("settings.json"), values.to_string()).expect("the settings file can be written");
+
+        // Act
+        let fixture = EditorFixture::with_settings_folder(Some(folder.path())).expect("the shell can be set up");
+
+        // Assert
+        assert_eq!(mode_of(&fixture).as_deref(), Some(expected), "case: {case}");
+    }
+}
+
+/// Covers COMPLETION-080 and COMPLETION-081: lists open in the mode that the default asks for.
+#[test]
+fn insert_text_when_the_default_mode_is_tab_only_should_open_the_list_in_suggestion_mode() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let mut item_fixture = CompletionItemFixture::default();
+    let service = service_offering(garden_items(&mut item_fixture));
+    open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+    fixture.choose_setting(DEFAULT_MODE, json!("tab-only"));
+
+    // Act
+    fixture.type_text("pl");
+
+    // Assert
+    assert_eq!(list_text(&fixture, "mode").as_deref(), Some("suggestion"));
+    assert_eq!(list_text(&fixture, "typedTextRow").as_deref(), Some("pl"));
+}
+
+/// Covers COMPLETION-080: choosing another default takes effect at once, as if Rustide had just started, and a change of any other setting leaves the mode the
+/// user switched to alone.
+#[test]
+fn toggle_completion_mode_when_the_settings_change_should_count_until_another_default_is_chosen() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let toggle = || {
+        fixture.run("edit.toggle-completion-mode", &[]);
+        mode_of(&fixture)
+    };
+    let choose = |name: &'static str, value: Value| {
+        fixture.choose_setting(name, value);
+        mode_of(&fixture)
+    };
+
+    // Act
+    let seen = [
+        ("at the start", mode_of(&fixture), "completion"),
+        ("switched", toggle(), "suggestion"),
+        ("another setting changes", choose("editor.horizontal-scroll-bar-location", json!("in-bottom-bar")), "suggestion"),
+        ("tab-only is chosen", choose(DEFAULT_MODE, json!("tab-only")), "suggestion"),
+        ("switched", toggle(), "completion"),
+        ("another setting changes again", choose("editor.horizontal-scroll-bar-location", json!("adjust")), "completion"),
+        ("last used is chosen, with no last mode", choose(DEFAULT_MODE, json!("last-used")), "completion"),
+        ("switched", toggle(), "suggestion"),
+        ("automatic is chosen", choose(DEFAULT_MODE, json!("automatic")), "completion"),
+        ("last used is chosen again", choose(DEFAULT_MODE, json!("last-used")), "suggestion"),
+        ("switched back", toggle(), "completion"),
+        ("tab-only is chosen again", choose(DEFAULT_MODE, json!("tab-only")), "suggestion"),
+    ];
+
+    // Assert
+    for (index, (case, mode, expected)) in seen.into_iter().enumerate() {
+        assert_eq!(mode.as_deref(), Some(expected), "step {index}: {case}");
+    }
+}
+
+/// Covers COMPLETION-080: with `last-used` the mode in use when Rustide closes is the one it starts in; with the other choices the switch is forgotten.
+#[test]
+fn toggle_completion_mode_when_rustide_starts_again_should_be_kept_only_with_last_used() {
+    // Arrange
+    let cases = [("automatic", "completion", "completion"), ("tab-only", "suggestion", "suggestion"), ("last-used", "completion", "suggestion")];
+
+    for (default_mode, first, second) in cases {
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        fs::write(folder.path().join("settings.json"), json!({ DEFAULT_MODE: default_mode }).to_string()).expect("the settings file can be written");
+        let start = || EditorFixture::with_settings_folder(Some(folder.path())).expect("the shell can be set up");
+
+        // Act
+        let fixture = start();
+        let at_first = mode_of(&fixture);
+        fixture.run("edit.toggle-completion-mode", &[]);
+        let switched = mode_of(&fixture);
+        fixture.quit();
+        let saved = settings_in(folder.path());
+        let again = mode_of(&start());
+
+        // Assert
+        let kept = (default_mode == "last-used").then(|| json!("suggestion"));
+        assert_eq!(at_first.as_deref(), Some(first), "{default_mode}: the first start");
+        assert_ne!(switched, at_first, "{default_mode}: the key switches");
+        assert_eq!(again.as_deref(), Some(second), "{default_mode}: the second start");
+        assert_eq!(saved.get(LAST_MODE), kept.as_ref(), "{default_mode}: the settings file: {saved}");
+        assert_eq!(saved.get(DEFAULT_MODE), Some(&json!(default_mode)), "{default_mode}: switching does not change the default");
+    }
 }
 
 /// Covers COMPLETION-082.

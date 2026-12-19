@@ -431,6 +431,38 @@ fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_mea
     }
 }
 
+/// Covers DOCWELL-013, DOCWELL-040, THEMEDARK-182 and THEMEDARK-290.
+#[test]
+fn dark_theme_when_called_should_give_document_tabs_their_colors() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 16] = [
+        ("THEMEDARK-290 Lavender", |colors| colors.document_tab_lavender, ThemeColor::rgb(0x91, 0x83, 0xEE)),
+        ("THEMEDARK-290 Gold", |colors| colors.document_tab_gold, ThemeColor::rgb(0xD0, 0xB1, 0x32)),
+        ("THEMEDARK-290 Cyan", |colors| colors.document_tab_cyan, ThemeColor::rgb(0x31, 0xB0, 0xCD)),
+        ("THEMEDARK-290 Burgundy", |colors| colors.document_tab_burgundy, ThemeColor::rgb(0xCE, 0x64, 0x69)),
+        ("THEMEDARK-290 Green", |colors| colors.document_tab_green, ThemeColor::rgb(0x6B, 0xA0, 0x2B)),
+        ("THEMEDARK-290 Brown", |colors| colors.document_tab_brown, ThemeColor::rgb(0xBC, 0x8F, 0x6F)),
+        ("THEMEDARK-290 Royal Blue", |colors| colors.document_tab_royal_blue, ThemeColor::rgb(0x5B, 0xB2, 0xFA)),
+        ("THEMEDARK-290 Pumpkin", |colors| colors.document_tab_pumpkin, ThemeColor::rgb(0xD6, 0x75, 0x40)),
+        ("THEMEDARK-290 Gray", |colors| colors.document_tab_gray, ThemeColor::rgb(0xBD, 0xBD, 0xBD)),
+        ("THEMEDARK-290 Volt", |colors| colors.document_tab_volt, ThemeColor::rgb(0xCA, 0xCD, 0x38)),
+        ("THEMEDARK-290 Teal", |colors| colors.document_tab_teal, ThemeColor::rgb(0x2A, 0xA0, 0xA4)),
+        ("THEMEDARK-290 Magenta", |colors| colors.document_tab_magenta, ThemeColor::rgb(0xD9, 0x57, 0xA7)),
+        ("THEMEDARK-290 Pink", |colors| colors.document_tab_pink, ThemeColor::rgb(0xE0, 0xA2, 0xA4)),
+        ("THEMEDARK-182 lines of the active tab without a color", |colors| colors.accent, ThemeColor::rgb(0x71, 0x60, 0xE8)),
+        ("THEMEDARK-182 its fill", |colors| colors.document_tab_uncolored_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-182 its label", |colors| colors.document_tab_uncolored_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+}
+
 /// Covers GITBAR-002 for the space around and in a status bar item.
 #[test]
 fn dark_theme_when_called_should_space_status_bar_items_as_measured() {

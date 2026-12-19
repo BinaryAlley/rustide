@@ -10,7 +10,7 @@ use gpui::{
 use rustide_commands::MenuItem;
 use rustide_editor::{DisplayRow, EditorModel, visual_column};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, icon, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, icon, text_width, to_color, to_pixels};
 
 use crate::{
     EditorView,
@@ -18,9 +18,12 @@ use crate::{
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_font::editor_font,
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, to_count, to_float},
+    editor_geometry::{EditorGeometry, horizontal_thumb, to_count, to_float},
     editor_painter::{EditorPaint, paint_editor, text_area},
 };
+
+/// A caret position as wide as any the bottom bar makes room for, with seven digits for the line and for the column (EDITOR-039).
+const WIDEST_CARET_POSITION: &str = "Ln: 9999999   Ch: 9999999";
 
 impl EditorView {
     /// Returns the text area and its margins, painted from the model.
@@ -79,32 +82,80 @@ impl EditorView {
             .into_any_element()
     }
 
-    /// Returns the bottom bar.
-    fn render_bottom_bar(&self, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
+    /// Returns the horizontal scroll bar, which fills the width and height it is given (EDITOR-039).
+    fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme) -> AnyElement {
+        let shown_columns = self.geometry.map_or(1, |geometry| self.text_bounds.get().map_or(1, |bounds| geometry.columns_in(f32::from(bounds.size.width))));
+        let shown_columns = to_float(shown_columns);
+        let scroll_left = self.scroll_left;
+        let total_columns = to_float(self.visible_columns(model)).max(scroll_left + shown_columns).max(1.0);
+        let thumb_color = to_color(theme.colors.scroll_bar_thumb);
+        let thumb_height = to_pixels(theme.metrics.editor_horizontal_thumb_height);
+        let thumb = canvas(
+            |_, _, _| (),
+            move |bounds, (), paint_window, _| {
+                let (left, width) = horizontal_thumb(scroll_left, total_columns, shown_columns, f32::from(bounds.size.width));
+                let origin = point(bounds.origin.x + px(left), bounds.origin.y + (bounds.size.height - thumb_height) / 2.0);
+                paint_window.paint_quad(fill(Bounds::new(origin, size(px(width), thumb_height)), thumb_color));
+            },
+        );
+        div()
+            .debug_selector(|| "editor-horizontal-scroll-bar".to_owned())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(thumb.size_full())
+            .into_any_element()
+    }
+
+    /// Returns the room the bottom bar has for the horizontal scroll bar. It depends on the width of the editor only, never on the text, so that the scroll bar
+    /// does not jump while the user types: the caret position counts as wide as [`WIDEST_CARET_POSITION`] (EDITOR-039).
+    fn room_in_bottom_bar(&self, model: &EditorModel, theme: &Theme, window: &Window) -> f32 {
+        let metrics = &theme.metrics;
+        let width = self
+            .text_bounds
+            .get()
+            .map_or_else(|| f32::from(window.viewport_size().width), |bounds| f32::from(bounds.size.width) + metrics.editor_scroll_bar_width.get());
+        let text = |text: &str| f32::from(text_width(window, theme, text));
+        let boxed = |item: &str| text(item) + 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0);
+        let items =
+            metrics.zoom_box_width.get() + text(WIDEST_CARET_POSITION) + boxed(model.settings().indentation.short_name()) + boxed(model.line_ending().name());
+        width - items - 4.0 * metrics.editor_bottom_bar_gap.get()
+    }
+
+    /// Returns what is under the text: the horizontal scroll bar in a row of its own when the setting or the room says so, and the bottom bar, which has the
+    /// scroll bar in it otherwise (EDITOR-039, EDITOR-041).
+    fn render_bars(&self, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        let metrics = &theme.metrics;
+        let scroll_bar = self.render_horizontal_scroll_bar(model, theme);
+        let room = self.room_in_bottom_bar(model, theme, window);
+        if !self.horizontal_scroll_bar.is_above_bottom_bar(room, metrics.editor_horizontal_scroll_bar_room.get()) {
+            return vec![self.render_bottom_bar(scroll_bar, model, theme, window, context)];
+        }
+        let row = div()
+            .h(to_pixels(metrics.editor_bottom_bar_height))
+            .flex_none()
+            .flex()
+            .bg(to_color(theme.colors.scroll_bar_track))
+            .child(scroll_bar)
+            .child(div().flex_none().w(to_pixels(metrics.editor_scroll_bar_width)));
+        let room_left = div().flex_1().into_any_element();
+        vec![row.into_any_element(), self.render_bottom_bar(room_left, model, theme, window, context)]
+    }
+
+    /// Returns the bottom bar with `middle` between its left items and the caret position.
+    fn render_bottom_bar(&self, middle: AnyElement, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         let position = format!("Ln: {}   Ch: {}", model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
         let boxed = |text: &'static str| {
-            div().px(px(4.0)).border_1().border_color(to_color(colors.zoom_box_border)).text_color(to_color(colors.editor_bottom_bar_text)).child(text)
+            div()
+                .px(to_pixels(metrics.editor_bottom_bar_item_padding))
+                .border_1()
+                .border_color(to_color(colors.zoom_box_border))
+                .text_color(to_color(colors.editor_bottom_bar_text))
+                .child(text)
         };
-        let shown_columns = self.geometry.map_or(1, |geometry| self.text_bounds.get().map_or(1, |bounds| geometry.columns_in(f32::from(bounds.size.width))));
-        let total_columns = to_float(self.visible_columns(model)).max(self.scroll_left + to_float(shown_columns)).max(1.0);
-        let thumb_fraction = to_float(shown_columns) / total_columns;
-        let left_fraction = self.scroll_left / total_columns;
-        let thumb_color = to_color(colors.scroll_bar_thumb);
-        let thumb_height = metrics.editor_horizontal_thumb_height.get();
-        let horizontal = canvas(
-            |_, _, _| (),
-            move |bounds, (), paint_window, _| {
-                let width = f32::from(bounds.size.width);
-                let top = bounds.origin.y + (bounds.size.height - px(thumb_height)) / 2.0;
-                let left = bounds.origin.x + px((left_fraction * width).clamp(0.0, width));
-                paint_window
-                    .paint_quad(fill(Bounds::new(point(left, top), size(px((thumb_fraction * width).clamp(8.0, width)), px(thumb_height))), thumb_color));
-            },
-        )
-        .flex_1()
-        .h_full();
         let zoom_box = div()
             .id("editor-zoom-box")
             .debug_selector(|| "editor-zoom-box".to_owned())
@@ -125,17 +176,18 @@ impl EditorView {
                 context.listener(|this, zoom_event: &MouseDownEvent, zoom_window, zoom_context| this.open_zoom_menu(zoom_event, zoom_window, zoom_context)),
             );
         div()
+            .debug_selector(|| "editor-bottom-bar".to_owned())
             .h(to_pixels(metrics.editor_bottom_bar_height))
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.0))
+            .gap(to_pixels(metrics.editor_bottom_bar_gap))
             .bg(to_color(colors.editor_bottom_bar))
             .text_size(to_pixels(theme.fonts.user_interface_size))
             .font_family(theme.fonts.user_interface_family)
             .text_color(to_color(colors.editor_bottom_bar_text))
             .child(zoom_box)
-            .child(horizontal)
+            .child(middle)
             .child(position)
             .child(boxed(model.settings().indentation.short_name()))
             .child(boxed(model.line_ending().name()))
@@ -196,9 +248,9 @@ impl Render for EditorView {
             self.show_zoom(context);
         }
         let text_area = self.render_text_area(&theme, window, context);
-        let bottom_bar = self.model().map(|model| self.render_bottom_bar(model, &theme, window, context));
+        let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
         let completion_list = self.render_completion_list(&theme, window);
-        root.child(text_area).children(bottom_bar).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list)
+        root.child(text_area).children(bars).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list)
     }
 }
 
@@ -206,10 +258,15 @@ impl Render for EditorView {
 /// the text pointer over the text but not over the margins (EDITOR-059).
 fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let text_left = paint.geometry.text_left;
+    let view = paint.view.clone();
     canvas(
-        move |bounds, prepaint_window, _| {
+        move |bounds, prepaint_window, app| {
             let area = text_area(bounds, scroll_bar_width);
-            recorded.set(Some(area));
+            let before = recorded.replace(Some(area));
+            if before.is_none_or(|known| known.size.width != area.size.width) {
+                // What is drawn follows the width, such as the place of the horizontal scroll bar, but this frame was made for the width before.
+                prepaint_window.defer(app, move |_, deferred_app| view.update(deferred_app, |_, view_context| view_context.notify()));
+            }
             let margins = px(text_left).min(area.size.width);
             let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, area.size.height));
             prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal)

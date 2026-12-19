@@ -30,6 +30,7 @@ use crate::{
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_geometry::{EditorGeometry, to_count, to_float},
+    horizontal_scroll_bar::HorizontalScrollBarPlace,
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
@@ -64,6 +65,8 @@ pub struct EditorView {
     pub(crate) text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The geometry of the last frame.
     pub(crate) geometry: Option<EditorGeometry>,
+    /// Where the horizontal scroll bar is (EDITOR-039).
+    pub(crate) horizontal_scroll_bar: HorizontalScrollBarPlace,
     /// What the pointer is dragging.
     pub(crate) drag: Option<PointerDrag>,
     /// The text an input method is composing, which it may still replace.
@@ -207,6 +210,7 @@ impl EditorView {
                 scroll_left: 0.0,
                 text_bounds: Rc::new(Cell::new(None)),
                 geometry: None,
+                horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
                 drag: None,
                 marked: None,
                 structure_provider,

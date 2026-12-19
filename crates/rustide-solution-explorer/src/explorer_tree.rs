@@ -25,6 +25,17 @@ pub(crate) struct ExplorerTree {
     selected: Option<NodeKey>,
 }
 
+/// What Right Arrow or Left Arrow does in a tree (SETREE-034).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrowStep {
+    /// Expands this node.
+    Expand(NodeId),
+    /// Collapses this node.
+    Collapse(NodeId),
+    /// Selects this node.
+    Select(NodeId),
+}
+
 impl ExplorerTree {
     /// Creates the full tree `tree`, with every node collapsed and none selected.
     pub(crate) fn full(tree: Arc<SolutionTree>) -> Self {
@@ -121,6 +132,22 @@ impl ExplorerTree {
         let Some(row) = start.and_then(|node_id| self.rows.row_of(node_id)) else { return self.node_at(0) };
         let neighbor = if is_down { row.saturating_add(1) } else { row.saturating_sub(1) };
         self.node_at(neighbor).or(start)
+    }
+
+    /// Returns what Right Arrow, when `is_right`, or Left Arrow does to the selected node: Right expands it, or goes to its first child when it is expanded;
+    /// Left collapses it, or goes to its parent when it is collapsed or has no children. `None` when there is nothing to do, as always for the solution, which
+    /// stays expanded (SETREE-034).
+    pub(crate) fn arrow_step(&self, is_right: bool) -> Option<ArrowStep> {
+        let selected = self.selected()?;
+        let parent = self.rows.tree().parent(selected)?;
+        let first_child = self.rows.tree().children(selected).first().copied();
+        match (first_child, self.is_expanded(selected)) {
+            (Some(child), true) if is_right => Some(ArrowStep::Select(child)),
+            (Some(_), false) if is_right => Some(ArrowStep::Expand(selected)),
+            (None, _) if is_right => None,
+            (Some(_), true) => Some(ArrowStep::Collapse(selected)),
+            (Some(_) | None, _) => Some(ArrowStep::Select(parent)),
+        }
     }
 
     /// Selects the node `node_id`, expanding its ancestors so that it is visible.

@@ -5,10 +5,18 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{Context, EventEmitter, Subscription};
+use gpui::{Context, Entity, EventEmitter, Subscription};
 use serde_json::{Value, json};
 
-use crate::{DocumentEntry, DocumentError, TabLayout, save_prompt::SavePrompt, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse};
+use crate::{
+    DocumentEntry, DocumentError, SettingsRegistry, SolutionService, TabLayout,
+    document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
+    save_prompt::SavePrompt,
+    tab_color::TabColor,
+    tab_coloring::{ColorsByPath, TabColoring},
+    text_field_in_use::TextFieldInUse,
+    tool_window_in_use::ToolWindowInUse,
+};
 
 /// What the document well tells its view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,8 +36,21 @@ struct OpenDocument {
     entry: DocumentEntry,
     /// Whether its tab is pinned: pinned tabs stay before the others.
     is_pinned: bool,
+    /// Its tab's color, if it has one (DOCWELL-013). It is kept here because finding it can take a look at every project.
+    color: Option<TabColor>,
     /// Keeps the well redrawn when the document changes.
     _subscription: Subscription,
+}
+
+/// The tab of an open document, as whoever draws it needs it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OpenTab<'well> {
+    /// The document.
+    pub(crate) entry: &'well DocumentEntry,
+    /// Whether the tab is pinned.
+    pub(crate) is_pinned: bool,
+    /// The tab's color, if it has one.
+    pub(crate) color: Option<TabColor>,
 }
 
 /// The tabs as the tab strip last drew them.
@@ -70,9 +91,18 @@ pub struct DocumentWell {
     overflow_hint: OverflowHint,
     /// The save prompt, while it is open (EDITOR-121).
     save_prompt: Option<SavePrompt>,
+    /// What decides the colors of the tabs (DOCWELL-013).
+    coloring: TabColoring,
 }
 
 impl EventEmitter<DocumentWellEvent> for DocumentWell {}
+
+impl OpenDocument {
+    /// Returns the document's tab.
+    const fn tab(&self) -> OpenTab<'_> {
+        OpenTab { entry: &self.entry, is_pinned: self.is_pinned, color: self.color }
+    }
+}
 
 impl DocumentWell {
     /// Creates an empty document well.
@@ -83,6 +113,11 @@ impl DocumentWell {
     /// Returns the open documents in tab order.
     pub fn documents(&self) -> Vec<&DocumentEntry> {
         self.documents.iter().map(|document| &document.entry).collect()
+    }
+
+    /// Returns the tabs in tab order.
+    pub(crate) fn tabs(&self) -> impl Iterator<Item = OpenTab<'_>> + Clone {
+        self.documents.iter().map(OpenDocument::tab)
     }
 
     /// Returns the active document.
@@ -111,7 +146,8 @@ impl DocumentWell {
                 }
             });
             let subscription = entry.observe(context, redraw);
-            self.documents.push(OpenDocument { entry, is_pinned: false, _subscription: subscription });
+            let color = self.coloring.color_of(&path, context);
+            self.documents.push(OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
         }
         self.make_active(path, context);
     }
@@ -249,11 +285,10 @@ impl DocumentWell {
     }
 
     /// Returns the entries of the tab list: every open document, sorted by name ignoring case (DOCWELL-031).
-    pub fn tab_list_entries(&self, app: &gpui::App) -> Vec<&DocumentEntry> {
-        let mut entries: Vec<(String, &DocumentEntry)> =
-            self.documents.iter().map(|document| (document.entry.title(app).to_lowercase(), &document.entry)).collect();
-        entries.sort_by(|(first_name, first), (second_name, second)| first_name.cmp(second_name).then_with(|| first.path().cmp(second.path())));
-        entries.into_iter().map(|(_, entry)| entry).collect()
+    pub(crate) fn tab_list_entries(&self, app: &gpui::App) -> Vec<OpenTab<'_>> {
+        let mut entries: Vec<(String, OpenTab<'_>)> = self.tabs().map(|tab| (tab.entry.title(app).to_lowercase(), tab)).collect();
+        entries.sort_by(|(first_name, first), (second_name, second)| first_name.cmp(second_name).then_with(|| first.entry.path().cmp(second.entry.path())));
+        entries.into_iter().map(|(_, tab)| tab).collect()
     }
 
     /// Chooses the document at `path` from the tab list: closes the list, activates the document and, when its tab
@@ -297,6 +332,7 @@ impl DocumentWell {
                 "isPinned": document.is_pinned,
                 "isActive": is_active(&document.entry),
                 "isHidden": self.drawn.hidden.iter().any(|hidden| hidden == document.entry.path()),
+                "tabColor": document.color.map(TabColor::name),
                 "state": document.entry.state(app),
             })).collect::<Vec<_>>(),
             "active": active.map(|path| path.to_string_lossy()),
@@ -307,25 +343,25 @@ impl DocumentWell {
             "isOverflowHintShown": self.is_overflow_hint_shown(),
             "tabList": {
                 "isOpen": self.is_tab_list_open,
-                "entries": self.tab_list_entries(app).into_iter().map(|entry| json!({
-                    "path": entry.path().to_string_lossy(),
-                    "title": entry.title(app).as_ref(),
-                    "isDirty": entry.is_dirty(app),
-                    "isActive": is_active(entry),
+                "entries": self.tab_list_entries(app).into_iter().map(|tab| json!({
+                    "path": tab.entry.path().to_string_lossy(),
+                    "title": tab.entry.title(app).as_ref(),
+                    "isDirty": tab.entry.is_dirty(app),
+                    "isActive": is_active(tab.entry),
                 })).collect::<Vec<_>>(),
             },
         })
     }
 
     /// Records how the tab strip drew the tabs: its `rows` of paths and the `hidden` ones. The first time the tabs
-    /// do not fit in one row, the hint about the mouse wheel shows (DOCWELL-037).
+    /// do not fit in one row, the hint about the mouse wheel shows (DOCWELL-037). A second row is no sign of that: the pinned tabs can have a row of their own,
+    /// and whoever chose several rows knows about the wheel.
     pub(crate) fn set_drawn_tabs(&mut self, rows: Vec<Vec<PathBuf>>, hidden: Vec<PathBuf>, context: &mut Context<'_, Self>) {
         let drawn = DrawnTabs { rows, hidden };
         if drawn == self.drawn {
             return;
         }
-        let has_overflowed = !drawn.hidden.is_empty() || drawn.rows.len() > 1;
-        if has_overflowed && self.overflow_hint == OverflowHint::NotShown {
+        if !drawn.hidden.is_empty() && self.overflow_hint == OverflowHint::NotShown {
             self.overflow_hint = OverflowHint::Showing;
         }
         self.drawn = drawn;
@@ -334,30 +370,68 @@ impl DocumentWell {
 
     /// Brings the hidden tab of the document at `path` into the strip: it takes the place just before the overflow
     /// point, and the least recently used unpinned tab that is shown moves past that point instead (DOCWELL-033,
-    /// DOCWELL-036). A shown tab, a pinned tab, and a tab with no unpinned tab to displace stay where they are.
+    /// DOCWELL-036). With a row of their own, a hidden pinned tab does the same in that row. A shown tab, a pinned tab without such a row, and a tab with no
+    /// other of its kind to displace stay where they are.
     pub(crate) fn bring_into_view(&mut self, path: &Path, context: &mut Context<'_, Self>) {
+        let is_pinned = self.is_pinned(path);
         let is_hidden = self.drawn.hidden.iter().any(|hidden| hidden == path);
-        if !is_hidden || self.is_pinned(path) {
+        if !is_hidden || (is_pinned && !SettingsRegistry::get(context, &PINNED_TABS_HAVE_THEIR_OWN_ROW)) {
             return;
         }
-        let displaced = self
-            .recent
-            .iter()
-            .rev()
-            .find(|recent| recent.as_path() != path && !self.is_pinned(recent) && !self.drawn.hidden.contains(recent) && self.position(recent).is_some())
-            .cloned();
-        let Some(displaced) = displaced else { return };
+        let can_be_displaced = |recent: &&PathBuf| {
+            recent.as_path() != path && self.position(recent).is_some() && self.is_pinned(recent) == is_pinned && !self.drawn.hidden.contains(recent)
+        };
+        let Some(displaced) = self.recent.iter().rev().find(can_be_displaced).cloned() else { return };
+        let (pinned, unpinned): (Vec<OpenDocument>, Vec<OpenDocument>) = self.documents.drain(..).partition(|document| document.is_pinned);
+        let (kept, changed) = if is_pinned { (unpinned, pinned) } else { (pinned, unpinned) };
         let (mut shown, mut hidden): (Vec<OpenDocument>, Vec<OpenDocument>) =
-            self.documents.drain(..).partition(|document| !self.drawn.hidden.iter().any(|hidden_path| hidden_path == document.entry.path()));
+            changed.into_iter().partition(|document| !self.drawn.hidden.iter().any(|hidden_path| hidden_path == document.entry.path()));
         let take = |documents: &mut Vec<OpenDocument>, wanted: &Path| {
             documents.iter().position(|document| document.entry.path() == wanted).map(|index| documents.remove(index))
         };
         let brought = take(&mut hidden, path);
         let moved_out = take(&mut shown, &displaced);
-        self.documents = shown.into_iter().chain(brought).chain(moved_out).chain(hidden).collect();
+        let reordered = shown.into_iter().chain(brought).chain(moved_out).chain(hidden);
+        self.documents = if is_pinned { reordered.chain(kept).collect() } else { kept.into_iter().chain(reordered).collect() };
         self.drawn.hidden.retain(|hidden_path| hidden_path != path);
-        self.drawn.hidden.insert(0, displaced);
+        // It is the first hidden tab of its kind now, and the hidden pinned tabs come before the hidden unpinned ones.
+        let hidden_index = if is_pinned { 0 } else { self.drawn.hidden.iter().take_while(|hidden_path| self.is_pinned(hidden_path)).count() };
+        self.drawn.hidden.insert(hidden_index, displaced);
         context.notify();
+    }
+
+    /// Colors the tabs as the setting says from now on, by the projects of `solution` when it says so (DOCWELL-013).
+    pub(crate) fn color_tabs(&mut self, solution: &Entity<SolutionService>, context: &mut Context<'_, Self>) {
+        self.coloring = TabColoring::new(solution, context);
+        self.color_again(context);
+    }
+
+    /// Finds the color of every tab again, because what decides it changed.
+    pub(crate) fn color_again(&mut self, context: &mut Context<'_, Self>) {
+        let paths = self.documents.iter().map(|document| document.entry.path().to_path_buf()).collect();
+        if let Some(colors) = self.coloring.find_colors(paths, context) {
+            self.set_tab_colors(&colors, context);
+        }
+    }
+
+    /// Gives the tabs of the documents in `colors` the colors there; the others keep theirs.
+    pub(crate) fn set_tab_colors(&mut self, colors: &ColorsByPath, context: &mut Context<'_, Self>) {
+        for document in &mut self.documents {
+            if let Some(color) = colors.get(document.entry.path()) {
+                document.color = *color;
+            }
+        }
+        context.notify();
+    }
+
+    /// Returns what decides the colors of the tabs.
+    pub(crate) const fn coloring(&self) -> &TabColoring {
+        &self.coloring
+    }
+
+    /// Returns what decides the colors of the tabs, to change it.
+    pub(crate) const fn coloring_mut(&mut self) -> &mut TabColoring {
+        &mut self.coloring
     }
 
     /// Returns the rows of tabs as the tab strip last drew them, each with the paths of its tabs.

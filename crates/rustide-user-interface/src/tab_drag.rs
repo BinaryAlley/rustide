@@ -70,6 +70,20 @@ impl TabDrag {
     }
 }
 
+/// Returns where the other tabs than a pressed one, which is pinned when `is_pinned`, were drawn, in tab order. Each of `others` is whether that tab is pinned,
+/// and where it was drawn unless it is hidden.
+///
+/// Hidden tabs have no place, so they are left out, with one exception: with a row of their own (DOCWELL-027) pinned tabs can be hidden while unpinned ones are
+/// shown, and they come before those in tab order. For an unpinned tab they therefore count as standing where the last pinned tab that is drawn does.
+pub(crate) fn other_tab_bounds(others: impl Iterator<Item = (bool, Option<Bounds<Pixels>>)>, is_pinned: bool) -> Vec<Bounds<Pixels>> {
+    let mut bounds: Vec<Bounds<Pixels>> = Vec::new();
+    for (is_other_pinned, drawn_at) in others {
+        let hidden_before_the_unpinned = if is_other_pinned && !is_pinned { bounds.last().copied() } else { None };
+        bounds.extend(drawn_at.or(hidden_before_the_unpinned));
+    }
+    bounds
+}
+
 /// Returns where a tab dropped at `pointer` lands among the other tabs, drawn at `others` in tab order: after every tab
 /// of the rows above the pointer's row, and after the tabs of its row whose middle is left of the pointer.
 pub(crate) fn drop_index(others: &[Bounds<Pixels>], pointer: Point<Pixels>) -> usize {

@@ -1,6 +1,6 @@
 //! The [`SolutionExplorer`] type.
 
-use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use std::{iter, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
@@ -8,7 +8,7 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems,
+    ActiveTheme, CommandDispatcher, CommandHandler, DockSide, DockingService, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, SelectedItems, Setting,
     SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
     ToolbarButton, ToolbarItem, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, register_tool_window, tool_window, toolbar_state,
 };
@@ -18,14 +18,21 @@ use serde_json::{Value, json};
 use crate::{
     context_menu::context_menu,
     explorer_commands::{
-        BACK, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EXPAND_NODE, FILE_NESTING, FORWARD,
-        HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS,
-        SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
+        BACK, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE,
+        FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS,
+        SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SHOW_ALL_FILES, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
-    explorer_tree::ExplorerTree,
+    explorer_tree::{ArrowStep, ExplorerTree},
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
+};
+
+/// Whether Enter and a double click on a project open its project file, instead of expanding or collapsing the project (SETREE-034).
+const OPENS_PROJECT_FILES: Setting<bool> = Setting {
+    name: "solution-explorer.open-project-files-with-enter-or-double-click",
+    default: true,
+    description: "Whether Enter and a double click on a project in the Solution Explorer open its project file. Otherwise they expand or collapse the project.",
 };
 
 /// The Solution Explorer: toolbar, search box and the open solution's tree (SETREE-004), or the results of a search in its place.
@@ -59,8 +66,10 @@ impl SolutionExplorer {
     ///
     /// Returns [`CommandError::DuplicateId`] when one of its commands is already registered.
     pub fn create(solution: &Entity<SolutionService>, app: &mut App) -> Result<Entity<Self>, CommandError> {
-        if let Err(name) = SettingsRegistry::register(app, &SEARCHES_EXTERNAL_ITEMS) {
-            tracing::warn!(name, "the Solution Explorer's setting is already registered");
+        for registered in [SettingsRegistry::register(app, &SEARCHES_EXTERNAL_ITEMS), SettingsRegistry::register(app, &OPENS_PROJECT_FILES)] {
+            if let Err(name) = registered {
+                tracing::warn!(name, "the Solution Explorer's setting is already registered");
+            }
         }
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
@@ -183,11 +192,10 @@ impl SolutionExplorer {
         | TreeViewEvent::ContextMenuRequested { index, .. }) = event;
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.node_at(index).map(|node_id| (tree, node_id))) else { return };
         let toggle = if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE };
-        let is_file = tree.node(node_id).is_some_and(|node| matches!(node.kind(), NodeKind::File(_)));
         let commands = match event {
             TreeViewEvent::Selected(_) => vec![SELECT_NODE],
-            TreeViewEvent::Activated(_) if is_file => vec![SELECT_NODE, OPEN],
-            TreeViewEvent::Toggled(_) | TreeViewEvent::Activated(_) => vec![SELECT_NODE, toggle],
+            TreeViewEvent::Activated(_) => iter::once(SELECT_NODE).chain(activation_of(tree, node_id, context)).collect(),
+            TreeViewEvent::Toggled(_) => vec![SELECT_NODE, toggle],
             TreeViewEvent::ContextMenuRequested { position, .. } => {
                 self.pending_context_menu = Some((index, position));
                 context.notify();
@@ -197,18 +205,12 @@ impl SolutionExplorer {
         self.run_on_node(commands, node_id, context);
     }
 
-    /// Does what Enter does in the tree: opens the selected file, or expands or collapses any other node that has children (SETREE-033).
+    /// Does what Enter does in the tree to the selected node, the same as a double click on it (SETREE-033).
     pub(crate) fn activate_selected(&self, context: &mut Context<'_, Self>) {
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.selected().map(|node_id| (tree, node_id))) else { return };
-        let Some(node) = tree.node(node_id) else { return };
-        let command = match (node.kind(), tree.is_expanded(node_id)) {
-            (NodeKind::File(_), _) => OPEN,
-            (NodeKind::Solution, _) => return,
-            (_, _) if !tree.has_children(node_id) => return,
-            (_, true) => COLLAPSE_NODE,
-            (_, false) => EXPAND_NODE,
-        };
-        self.run_on_node(vec![command], node_id, context);
+        if let Some(command) = activation_of(tree, node_id, context) {
+            self.run_on_node(vec![command], node_id, context);
+        }
     }
 
     /// Runs `commands` on the node `node_id` of the tree shown. They run after the current update, because their handlers update the explorer themselves.
@@ -223,8 +225,8 @@ impl SolutionExplorer {
         });
     }
 
-    /// Handles a key pressed in the tree: Up and Down Arrow, Enter (SETREE-033) and Esc (SESEARCH-023). The search box is inside the tree's focus, but handles
-    /// these keys itself.
+    /// Handles a key pressed in the tree: the arrow keys, Enter (SETREE-033, SETREE-034) and Esc (SESEARCH-023). The search box is inside the tree's focus, but
+    /// handles these keys itself.
     fn tree_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if event.keystroke.modifiers.modified() || !self.focus_handle.is_focused(window) {
             return;
@@ -234,6 +236,16 @@ impl SolutionExplorer {
             key @ ("up" | "down") => {
                 if let Some(neighbor) = self.shown_tree().and_then(|tree| tree.neighbor_of_selected(key == "down")) {
                     self.run_on_node(vec![SELECT_NODE], neighbor, context);
+                }
+            }
+            key @ ("left" | "right") => {
+                if let Some(step) = self.shown_tree().and_then(|tree| tree.arrow_step(key == "right")) {
+                    let (command, node_id) = match step {
+                        ArrowStep::Expand(node_id) => (EXPAND_NODE, node_id),
+                        ArrowStep::Collapse(node_id) => (COLLAPSE_NODE, node_id),
+                        ArrowStep::Select(node_id) => (SELECT_NODE, node_id),
+                    };
+                    self.run_on_node(vec![command], node_id, context);
                 }
             }
             "escape" if self.escape_from_tree(window, context) => {}
@@ -330,18 +342,21 @@ impl SolutionExplorer {
         Ok(())
     }
 
-    /// Returns the file of the node whose key is `key`, or of the selected node when `key` is `None`, or why it is not
-    /// a file that can be opened.
-    fn file_path(&self, key: Option<&str>) -> Result<PathBuf, String> {
+    /// Returns the path of the node whose key is `key`, or of the selected node when `key` is `None`, or why there is none: no such node, or one that stands
+    /// for something else than `wanted`.
+    fn path_to_open(&self, key: Option<&str>, wanted: OpenedNode) -> Result<PathBuf, String> {
         let tree = self.shown_tree().ok_or_else(no_solution)?;
         let node_id = match key {
             Some(key) => self.find_node(key)?,
             None => tree.selected().ok_or_else(no_selection)?,
         };
         let node = tree.node(node_id).ok_or_else(no_selection)?;
-        match (node.kind(), node.path()) {
-            (NodeKind::File(_), Some(path)) => Ok(path.clone()),
-            _ => Err(format!("{} is not a file", node.text())),
+        match (node.kind(), node.path(), wanted) {
+            (NodeKind::File(_), Some(path), OpenedNode::File) | (NodeKind::Project(_) | NodeKind::FailedProject, Some(path), OpenedNode::Project) => {
+                Ok(path.clone())
+            }
+            (_, _, OpenedNode::File) => Err(format!("{} is not a file", node.text())),
+            (_, _, OpenedNode::Project) => Err(format!("{} is not a project", node.text())),
         }
     }
 
@@ -382,6 +397,42 @@ impl SolutionExplorer {
     }
 }
 
+/// What a command opens the file of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenedNode {
+    /// A file.
+    File,
+    /// A project, loaded or not: its project file.
+    Project,
+}
+
+/// Returns the command that Enter and a double click on the node `node_id` of `tree` run (SETREE-033, SETREE-034), or `None` when they do nothing: a file
+/// opens, a project opens its project file when the setting says so, and any other node with children expands or collapses, but not the solution.
+fn activation_of(tree: &ExplorerTree, node_id: NodeId, app: &App) -> Option<CommandId> {
+    let kind = tree.node(node_id)?.kind();
+    if matches!(kind, NodeKind::File(_)) {
+        return Some(OPEN);
+    }
+    if matches!(kind, NodeKind::Project(_) | NodeKind::FailedProject) && SettingsRegistry::get(app, &OPENS_PROJECT_FILES) {
+        return Some(EDIT_PROJECT_FILE);
+    }
+    if kind == NodeKind::Solution || !tree.has_children(node_id) {
+        return None;
+    }
+    Some(if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE })
+}
+
+/// Opens the file of the node that `arguments` name, or of the selected one, in `explorer`, and records the jump from there (NAVHIST-024).
+fn open_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, wanted: OpenedNode, app: &mut App) -> Result<(), String> {
+    let path = explorer.read(app).path_to_open(arguments.get("node"), wanted)?;
+    NavigationService::record_tool_window_activation(app, SOLUTION_EXPLORER_WINDOW);
+    match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app) {
+        CommandOutcome::Completed | CommandOutcome::Started { .. } => Ok(()),
+        CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+        CommandOutcome::Unknown => Err("no editor is installed to open files".to_owned()),
+    }
+}
+
 /// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005).
 fn usual_toolbar_items() -> [ToolbarItem; 11] {
     [
@@ -410,15 +461,8 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         }),
         COLLAPSE_ALL_DESCENDANTS => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::collapse_selected_descendants)),
         COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
-        OPEN => Rc::new(move |arguments, app| {
-            let path = explorer.read(app).file_path(arguments.get("node"))?;
-            NavigationService::record_tool_window_activation(app, SOLUTION_EXPLORER_WINDOW);
-            match CommandDispatcher::run(OPEN_FILE, &CommandArguments::default().with("path", path.to_string_lossy()), app) {
-                CommandOutcome::Completed | CommandOutcome::Started { .. } => Ok(()),
-                CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
-                CommandOutcome::Unknown => Err("no editor is installed to open files".to_owned()),
-            }
-        }),
+        OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
+        EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
         SELECT_NODE => {
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context)))
         }

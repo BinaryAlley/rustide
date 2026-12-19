@@ -1,7 +1,7 @@
 //! The [`TabStripLayout`] type: which document tabs go in which row of the tab strip, and which are hidden
 //! (DOCWELL-017, DOCWELL-026, DOCWELL-027, DOCWELL-035).
 
-use std::ops::Range;
+use std::{ops::Range, slice};
 
 use crate::TabLayout;
 
@@ -35,43 +35,63 @@ pub(crate) struct TabStripLayout {
 }
 
 impl TabStripLayout {
-    /// Lays out `tabs`, given in tab order, in `room`, as `layout` says.
+    /// Lays out `tabs`, given in tab order, in `room`, as `layout` says. The unpinned tabs follow right after the pinned ones, in the same row.
     ///
     /// In one row, the tabs that fit before the buttons at the right end are shown, in order, and the rest are
-    /// hidden; the first tab is always shown. In several rows, the pinned tabs take rows of their own, then the
-    /// unpinned ones fill the rows left to right; a tab that does not fit in the rest of a row starts the next one,
-    /// and the last row keeps room for the buttons.
+    /// hidden; the first tab is always shown. In several rows, the tabs fill the rows left to right; a tab that does not
+    /// fit in the rest of a row starts the next one, and the last row keeps room for the buttons.
     pub(crate) fn new(tabs: &[TabSlot], room: StripRoom, layout: TabLayout) -> Self {
         if tabs.is_empty() {
             return Self::default();
         }
         match layout {
-            TabLayout::SingleRow => Self::single_row(tabs, room),
-            TabLayout::MultipleRows => Self::multiple_rows(tabs, room),
+            TabLayout::SingleRow => Self::single_rows(tabs, slice::from_ref(&(0..tabs.len())), room),
+            TabLayout::MultipleRows => Self::multiple_rows(tabs, slice::from_ref(&(0..tabs.len())), room),
         }
     }
 
-    /// Lays out `tabs` in one row.
-    fn single_row(tabs: &[TabSlot], room: StripRoom) -> Self {
-        let available = room.row_width - room.end_buttons;
-        let mut used = 0.0;
-        let mut shown = 0;
-        for tab in tabs {
-            let needed = if shown == 0 { tab.width } else { used + room.gap + tab.width };
-            if shown > 0 && needed > available {
-                break;
-            }
-            used = needed;
-            shown += 1;
-        }
-        Self { rows: vec![(0..shown).collect()], hidden: (shown..tabs.len()).collect() }
-    }
-
-    /// Lays out `tabs` in as many rows as they need.
-    fn multiple_rows(tabs: &[TabSlot], room: StripRoom) -> Self {
+    /// Lays out `tabs` as [`Self::new`] does, but with the pinned ones in a row of their own above the others, which they take also when the others have only
+    /// one row (DOCWELL-027). In one row each, the last pinned tabs that do not fit are hidden like the last unpinned ones. There is no row without tabs.
+    pub(crate) fn with_pinned_row(tabs: &[TabSlot], room: StripRoom, layout: TabLayout) -> Self {
         let pinned_count = tabs.iter().take_while(|tab| tab.is_pinned).count();
-        let mut rows = Self::fill_rows(tabs, 0..pinned_count, room);
-        rows.extend(Self::fill_rows(tabs, pinned_count..tabs.len(), room));
+        if pinned_count == 0 || pinned_count == tabs.len() {
+            return Self::new(tabs, room, layout);
+        }
+        let groups = [0..pinned_count, pinned_count..tabs.len()];
+        match layout {
+            TabLayout::SingleRow => Self::single_rows(tabs, &groups, room),
+            TabLayout::MultipleRows => Self::multiple_rows(tabs, &groups, room),
+        }
+    }
+
+    /// Lays out each of the `groups` of `tabs` in one row. Only the last row has the buttons at its end.
+    fn single_rows(tabs: &[TabSlot], groups: &[Range<usize>], room: StripRoom) -> Self {
+        let mut layout = Self::default();
+        for (index, group) in groups.iter().enumerate() {
+            let buttons = if index + 1 == groups.len() { room.end_buttons } else { 0.0 };
+            let shown_end = Self::end_of_row(tabs, group.clone(), room.row_width - buttons, room.gap);
+            layout.rows.push((group.start..shown_end).collect());
+            layout.hidden.extend(shown_end..group.end);
+        }
+        layout
+    }
+
+    /// Returns the index after the last of the tabs at `indexes` that fit in one row with `available` room; the first one always does.
+    fn end_of_row(tabs: &[TabSlot], indexes: Range<usize>, available: f32, gap: f32) -> usize {
+        let mut used = 0.0;
+        for index in indexes.clone() {
+            let width = tabs.get(index).map_or(0.0, |tab| tab.width);
+            used += if index == indexes.start { width } else { gap + width };
+            if index > indexes.start && used > available {
+                return index;
+            }
+        }
+        indexes.end
+    }
+
+    /// Lays out the `groups` of `tabs` in as many rows as they need, each group starting a new row.
+    fn multiple_rows(tabs: &[TabSlot], groups: &[Range<usize>], room: StripRoom) -> Self {
+        let mut rows: Vec<Vec<usize>> = groups.iter().flat_map(|group| Self::fill_rows(tabs, group.clone(), room)).collect();
         let last_row_overflows = rows.last().is_some_and(|row| row.len() > 1 && Self::row_width(tabs, row, room) + room.end_buttons > room.row_width);
         if last_row_overflows && let Some(moved) = rows.last_mut().and_then(Vec::pop) {
             rows.push(vec![moved]);

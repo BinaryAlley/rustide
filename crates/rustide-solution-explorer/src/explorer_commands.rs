@@ -47,6 +47,8 @@ pub(crate) const COPY_FULL_PATH: CommandId = CommandId::new("solution-explorer.c
 pub(crate) const SELECT_NODE: CommandId = CommandId::new("solution-explorer.select-node");
 /// Context menus, double-click and Enter on a file: opens it in its editor.
 pub(crate) const OPEN: CommandId = CommandId::new("solution-explorer.open");
+/// The context menu of a project, and with the setting on double-click and Enter: opens the project file as text (SECTX-012, SETREE-034).
+pub(crate) const EDIT_PROJECT_FILE: CommandId = CommandId::new("solution-explorer.edit-project-file");
 /// Clicking a collapsed row's chevron: expands a node.
 pub(crate) const EXPAND_NODE: CommandId = CommandId::new("solution-explorer.expand-node");
 /// Clicking an expanded row's chevron: collapses a node.
@@ -98,7 +100,7 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 64] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.pending-changes-filter", "Pending Changes Filter", Some("Ctrl+[, P"), Some("pending-changes-filter")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
@@ -142,7 +144,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.pack", "Pack", None, None),
     ("solution-explorer.publish", "Publish...", None, Some("publish")),
     ("solution-explorer.show-in-test-explorer", "Show in Test Explorer", None, None),
-    ("solution-explorer.edit-project-file", "Edit Project File", None, Some("go-to")),
     ("solution-explorer.manage-packages", "Manage NuGet Packages...", None, Some("packages")),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
@@ -171,7 +172,7 @@ const UNKNOWN: CommandId = CommandId::new("solution-explorer.unknown");
 
 /// Returns the identifier of the Solution Explorer command `solution-explorer.<suffix>`.
 pub(crate) fn command_id(suffix: &str) -> CommandId {
-    let known = [COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COPY_FULL_PATH, OPEN, SELECT_NODE, EXPAND_NODE, COLLAPSE_NODE]
+    let known = [COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COPY_FULL_PATH, OPEN, EDIT_PROJECT_FILE, SELECT_NODE, EXPAND_NODE, COLLAPSE_NODE]
         .into_iter()
         .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
     known.into_iter().find(|id| id.as_str().strip_prefix("solution-explorer.") == Some(suffix)).unwrap_or(UNKNOWN)
@@ -184,6 +185,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),
         Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"),
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),

@@ -13,16 +13,19 @@ use gpui::{
     canvas, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
-use rustide_theme::Theme;
+use rustide_theme::{Theme, ThemeColor};
 
 use crate::{
-    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentWell, DocumentWellEvent,
-    MOVE_TAB, SET_TAB_LAYOUT, TAB_LIST, TabLayout, TooltipView,
+    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentEntry, DocumentWell,
+    DocumentWellEvent, MOVE_TAB, SET_TAB_LAYOUT, SettingsRegistry, TAB_LIST, TabLayout, TooltipView,
     document_tab::{DocumentTab, TabBounds, TabPress, TabState, run_with_path},
+    document_well::OpenTab,
+    document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
     icon,
     pointer_capture::pointer_capture,
-    tab_drag::{TabDrag, TabDragStep},
+    tab_drag::{TabDrag, TabDragStep, other_tab_bounds},
     tab_list_popup::{TabListEvent, TabListPopup},
+    tab_measurer::TabMeasurer,
     tab_strip_layout::{StripRoom, TabSlot, TabStripLayout},
     text_field_in_use::TextFieldInUse,
     to_color,
@@ -39,6 +42,8 @@ const OVERFLOW_HINT: &str = "Not every tab fits. Turn the mouse wheel down over 
 pub struct DocumentWellView {
     /// The open documents.
     documents: Entity<DocumentWell>,
+    /// How wide each tab is.
+    measurer: TabMeasurer,
     /// Where each tab was drawn in the last frame.
     tab_bounds: TabBounds,
     /// The width of a row of tabs in the last frame, from the first tab's left edge to the strip's right end.
@@ -77,6 +82,7 @@ impl DocumentWellView {
                 this.sync_tab_list(window, context);
                 context.notify();
             }),
+            context.observe_global::<SettingsRegistry>(|_, context| context.notify()),
             context.subscribe_in(&documents, window, |this, _, event: &DocumentWellEvent, window, context| {
                 let DocumentWellEvent::Activated(path) = event else { return };
                 if let Some(entry) = this.documents.read(context).find(path) {
@@ -87,6 +93,7 @@ impl DocumentWellView {
         ];
         Self {
             documents,
+            measurer: TabMeasurer::default(),
             tab_bounds: Rc::default(),
             row_width: Rc::default(),
             tab_list_button: Rc::default(),
@@ -126,12 +133,12 @@ impl DocumentWellView {
     /// Starts watching a press at `position` on the tab of `path`, which may become a drag along the strip.
     fn press_tab(&mut self, path: &Path, position: Point<Pixels>, context: &mut Context<'_, Self>) {
         let well = self.documents.read(context);
-        let order: Vec<PathBuf> = well.documents().iter().map(|entry| entry.path().to_path_buf()).collect();
-        let Some(original_index) = order.iter().position(|other| other == path) else { return };
+        let Some((original_index, pressed)) = well.tabs().enumerate().find(|(_, tab)| tab.entry.path() == path) else { return };
         let drawn = self.tab_bounds.borrow();
-        let others: Vec<Bounds<Pixels>> = order.iter().filter(|other| other.as_path() != path).filter_map(|other| drawn.get(other).copied()).collect();
-        let pinned_others = order.iter().filter(|other| other.as_path() != path && well.is_pinned(other)).count();
-        let allowed = if well.is_pinned(path) { 0..=pinned_others } else { pinned_others..=others.len().max(pinned_others) };
+        let others = well.tabs().filter(|tab| tab.entry.path() != path).map(|tab| (tab.is_pinned, drawn.get(tab.entry.path()).copied()));
+        let pinned_others = others.clone().filter(|(is_pinned, _)| *is_pinned).count();
+        let others = other_tab_bounds(others, pressed.is_pinned);
+        let allowed = if pressed.is_pinned { 0..=pinned_others } else { pinned_others..=others.len().max(pinned_others) };
         drop(drawn);
         self.drag = Some(TabDrag::new(path.to_path_buf(), position, original_index, others, allowed));
         context.notify();
@@ -170,21 +177,20 @@ impl DocumentWellView {
     }
 
     /// Returns the tabs in the order the strip shows them: tab order, with a dragged tab at the place it would land.
-    fn measure_tabs(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Vec<DocumentTab> {
+    fn measure_tabs(&mut self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Vec<DocumentTab> {
         let well = self.documents.read(context);
-        let active_path = well.active().map(|entry| entry.path().to_path_buf());
+        let active_path = well.active().map(DocumentEntry::path);
+        self.measurer.begin_frame(theme, context);
         let mut tabs: Vec<DocumentTab> = well
-            .documents()
-            .into_iter()
-            .map(|entry| {
-                let state = TabState {
-                    is_active: active_path.as_deref() == Some(entry.path()),
-                    is_dirty: entry.is_dirty(context),
-                    is_pinned: well.is_pinned(entry.path()),
-                };
-                DocumentTab::measure(entry, state, theme, window, context)
+            .tabs()
+            .map(|OpenTab { entry, is_pinned, color }| {
+                let path = entry.path();
+                let state = TabState { is_active: active_path == Some(path), is_pinned, color };
+                let measure = self.measurer.measure(path, entry.label(context), state.is_active, theme, window);
+                DocumentTab::new(path.to_path_buf(), entry.title(context), measure, state)
             })
             .collect();
+        self.measurer.end_frame(tabs.len(), |path| well.find(path).is_some());
         if let Some(drag) = &self.drag
             && let Some(target) = drag.target()
             && let Some(current) = tabs.iter().position(|tab| tab.path() == drag.path().as_path())
@@ -201,14 +207,17 @@ impl DocumentWellView {
         if self.drag.is_some() || self.row_width.get().is_none() {
             return;
         }
-        let paths = |indexes: &[usize]| indexes.iter().filter_map(|index| tabs.get(*index)).map(|tab| tab.path().to_path_buf()).collect::<Vec<_>>();
-        let rows: Vec<Vec<PathBuf>> = layout.rows.iter().map(|row| paths(row)).collect();
-        let hidden = paths(&layout.hidden);
+        let paths_at = |indexes: &[usize]| indexes.iter().filter_map(|index| tabs.get(*index)).map(DocumentTab::path).collect::<Vec<_>>();
         let hidden_active = layout.hidden.iter().filter_map(|index| tabs.get(*index)).find(|tab| tab.state().is_active).map(|tab| tab.path().to_path_buf());
         let well = self.documents.read(context);
-        if well.drawn_rows() == rows.as_slice() && well.hidden() == hidden.as_slice() && hidden_active.is_none() {
+        let is_known = |indexes: &[usize], known: &[PathBuf]| paths_at(indexes).into_iter().eq(known.iter().map(PathBuf::as_path));
+        let are_rows_known = layout.rows.len() == well.drawn_rows().len() && layout.rows.iter().zip(well.drawn_rows()).all(|(row, known)| is_known(row, known));
+        if are_rows_known && is_known(&layout.hidden, well.hidden()) && hidden_active.is_none() {
             return;
         }
+        let paths = |indexes: &[usize]| paths_at(indexes).into_iter().map(Path::to_path_buf).collect::<Vec<_>>();
+        let rows: Vec<Vec<PathBuf>> = layout.rows.iter().map(|row| paths(row)).collect();
+        let hidden = paths(&layout.hidden);
         let documents = self.documents.clone();
         window.defer(context, move |_, app| {
             documents.update(app, |deferred_well, well_context| {
@@ -342,12 +351,12 @@ impl DocumentWellView {
         )
     }
 
-    /// Returns the tab strip: the rows of tabs, the line under them, and what records the strip's width. Turning the
+    /// Returns the tab strip: the rows of tabs, the line in `line_color` under them, if there is one, and what records the strip's width. Turning the
     /// mouse wheel over it switches between one row and several (DOCWELL-034).
     fn render_strip(
         &mut self,
         rows: Vec<AnyElement>,
-        has_documents: bool,
+        line_color: Option<ThemeColor>,
         layout: TabLayout,
         window: &mut Window,
         context: &mut Context<'_, Self>,
@@ -355,7 +364,7 @@ impl DocumentWellView {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let strip_height = metrics.document_tab_height.get() * f32::from(u16::try_from(rows.len()).unwrap_or(u16::MAX));
-        let line = div().flex_none().h(px(metrics.document_tab_line.get())).when(has_documents, |line| line.bg(to_color(theme.colors.document_tab)));
+        let line = div().flex_none().h(px(metrics.document_tab_line.get())).when_some(line_color, |line, color| line.bg(to_color(color)));
         let row_width = Rc::clone(&self.row_width);
         let view = context.entity().downgrade();
         let width_recorder = canvas(
@@ -420,13 +429,15 @@ impl Render for DocumentWellView {
         let gap = metrics.document_tab_gap.get();
         let end_buttons_width = gap + metrics.tab_strip_pressed_button.get() + metrics.document_tab_button_gap.get() + metrics.icon_size.get() + 1.0;
         let room = StripRoom { row_width: self.row_width.get().unwrap_or(f32::MAX), end_buttons: end_buttons_width, gap };
-        let layout = TabStripLayout::new(&slots, room, layout_mode);
+        let has_pinned_row = SettingsRegistry::get(context, &PINNED_TABS_HAVE_THEIR_OWN_ROW);
+        let layout = if has_pinned_row { TabStripLayout::with_pinned_row(&slots, room, layout_mode) } else { TabStripLayout::new(&slots, room, layout_mode) };
         self.report_layout(&tabs, &layout, window, context);
         self.tab_bounds.borrow_mut().clear();
-        let has_documents = !tabs.is_empty();
-        let end_buttons = has_documents.then(|| self.render_end_buttons(is_tab_list_open, &theme, window));
+        let line_color =
+            tabs.iter().find(|tab| tab.state().is_active).map(|tab| tab.state().color.map_or(theme.colors.accent, |color| color.value(&theme.colors)));
+        let end_buttons = (!tabs.is_empty()).then(|| self.render_end_buttons(is_tab_list_open, &theme, window));
         let rows = self.render_rows(&tabs, &layout, end_buttons, window, context);
-        let strip = self.render_strip(rows, has_documents, layout_mode, window, context);
+        let strip = self.render_strip(rows, line_color, layout_mode, window, context);
         let is_dragging = self.drag.is_some();
         let listener = is_dragging.then(|| Self::render_drag_listener(context));
         let popup = self.tab_list.as_ref().map(|(popup, _)| popup.clone());

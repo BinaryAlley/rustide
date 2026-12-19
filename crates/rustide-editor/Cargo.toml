@@ -17,6 +17,7 @@ rustide-language.workspace = true
 rustide-syntax.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 rustide-text.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

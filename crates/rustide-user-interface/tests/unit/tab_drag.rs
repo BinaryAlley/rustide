@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{Bounds, Pixels, point, px, size};
 
-use crate::tab_drag::{TabDrag, TabDragStep, drop_index};
+use crate::tab_drag::{TabDrag, TabDragStep, drop_index, other_tab_bounds};
 
 /// Returns the bounds of a 100 px wide, 22 px tall tab whose left edge is at `left` and top at `top`.
 fn tab_at(left: f32, top: f32) -> Bounds<Pixels> {
@@ -115,4 +115,31 @@ fn landing_when_the_tab_is_dropped_where_it_was_should_be_none() {
     // Assert
     assert_eq!(drag.target(), Some(1));
     assert_eq!(landing, None);
+}
+
+/// Covers DOCWELL-025 with DOCWELL-027: pinned tabs that do not fit in their own row still come before an unpinned tab.
+#[test]
+fn other_tab_bounds_when_pinned_tabs_are_hidden_should_count_them_before_the_unpinned_ones_only() {
+    // Arrange: two pinned tabs of four are drawn, and under them two unpinned ones of three.
+    let pinned = [Some(tab_at(0.0, 0.0)), Some(tab_at(104.0, 0.0)), None, None];
+    let unpinned = [Some(tab_at(0.0, 22.0)), Some(tab_at(104.0, 22.0)), None];
+    let others = pinned.map(|drawn_at| (true, drawn_at)).into_iter().chain(unpinned.map(|drawn_at| (false, drawn_at)));
+
+    // Act
+    let around_unpinned = other_tab_bounds(others.clone(), false);
+    let around_pinned = other_tab_bounds(others, true);
+
+    // Assert
+    assert_eq!(drop_index(&around_unpinned, point(px(80.0), px(30.0))), 5, "after the four pinned tabs and the first unpinned one");
+    assert_eq!(drop_index(&around_unpinned, point(px(10.0), px(30.0))), 4, "before the first unpinned tab");
+    assert_eq!(drop_index(&around_pinned, point(px(400.0), px(10.0))), 2, "after the pinned tabs that are drawn, so that the tab stays in view");
+}
+
+#[test]
+fn other_tab_bounds_when_no_tab_is_drawn_should_be_empty() {
+    // Act
+    let bounds = other_tab_bounds([(true, None), (false, None)].into_iter(), false);
+
+    // Assert
+    assert_eq!(bounds, Vec::new());
 }

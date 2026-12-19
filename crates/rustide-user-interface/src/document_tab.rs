@@ -1,5 +1,5 @@
-//! The [`DocumentTab`] type: one tab of the document tab strip, measured and drawn (DOCWELL-005 to DOCWELL-011,
-//! DOCWELL-024).
+//! The [`DocumentTab`] type: one tab of the document tab strip, as it is drawn (DOCWELL-005 to DOCWELL-011, DOCWELL-024,
+//! DOCWELL-040).
 
 use std::{
     cell::RefCell,
@@ -15,10 +15,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
-use crate::{
-    CLOSE_DOCUMENT, CommandDispatcher, DocumentEntry, PIN_TAB, TooltipView, icon, middle_ellipsis::shorten_in_middle, text_measure::text_width_in_weight,
-    to_color,
-};
+use crate::{CLOSE_DOCUMENT, CommandDispatcher, PIN_TAB, TooltipView, icon, tab_color::TabColor, tab_measurer::TabMeasure, to_color};
 
 /// What pressing a tab does: it gets the tab's path and where the pointer is.
 pub(crate) type TabPress = Rc<dyn Fn(&Path, Point<Pixels>, &mut Window, &mut App)>;
@@ -31,44 +28,29 @@ pub(crate) type TabBounds = Rc<RefCell<HashMap<PathBuf, Bounds<Pixels>>>>;
 pub(crate) struct TabState {
     /// The document is the active one.
     pub is_active: bool,
-    /// The document has unsaved changes.
-    pub is_dirty: bool,
     /// The tab is pinned.
     pub is_pinned: bool,
+    /// The tab's color, if it has one.
+    pub color: Option<TabColor>,
 }
 
-/// One document tab, with its label shortened to fit and its width measured.
+/// One document tab, with its label and its width measured.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DocumentTab {
     /// The document's path.
     path: PathBuf,
     /// The document's file name.
     title: SharedString,
-    /// The label drawn: the name with "*" when there are unsaved changes, shortened in the middle when too long.
-    label: String,
-    /// The tab's width, in logical pixels.
-    width: f32,
+    /// Its label, its width and which buttons it has room for.
+    measure: TabMeasure,
     /// How the tab is drawn.
     state: TabState,
 }
 
 impl DocumentTab {
-    /// Measures the tab of `entry` in `state`: the label in the bold weight for the active tab, in the regular weight
-    /// otherwise (DOCWELL-008, DOCWELL-024), then the room for the label, the two buttons and the padding.
-    pub(crate) fn measure(entry: &DocumentEntry, state: TabState, theme: &Theme, window: &Window, app: &App) -> Self {
-        let metrics = &theme.metrics;
-        let title = entry.title(app);
-        let marked = if state.is_dirty { format!("{title}*") } else { title.to_string() };
-        let weight = if state.is_active { FontWeight(theme.fonts.active_document_tab_weight) } else { FontWeight::NORMAL };
-        let measure = |text: &str| f32::from(text_width_in_weight(window, theme, text, weight));
-        let label = shorten_in_middle(&marked, metrics.document_tab_max_label.get(), measure);
-        let button_gap = metrics.document_tab_button_gap.get();
-        let width = metrics.document_tab_label_inset.get()
-            + measure(&label)
-            + 3.0 * button_gap
-            + 2.0 * metrics.icon_size.get()
-            + metrics.document_tab_end_padding.get();
-        Self { path: entry.path().to_path_buf(), title, label, width: width.ceil(), state }
+    /// Creates the tab of the document called `title` at `path`.
+    pub(crate) const fn new(path: PathBuf, title: SharedString, measure: TabMeasure, state: TabState) -> Self {
+        Self { path, title, measure, state }
     }
 
     /// Returns the document's path.
@@ -78,7 +60,7 @@ impl DocumentTab {
 
     /// Returns the tab's width, in logical pixels.
     pub(crate) const fn width(&self) -> f32 {
-        self.width
+        self.measure.width
     }
 
     /// Returns how the tab is drawn.
@@ -87,8 +69,8 @@ impl DocumentTab {
     }
 
     /// Returns the tab, `height` tall: the active tab is filled with the tab color and shows its pin and close
-    /// buttons; an inactive tab is a stripe in the tab color and a dark fill. Pressing it calls `on_press`, and where it
-    /// is drawn goes into `drawn`.
+    /// buttons; an inactive tab is a stripe in the tab color and a dark fill. Without a color, the active tab has a gray fill under a line in the accent color,
+    /// and an inactive one has no stripe; nothing in them moves (DOCWELL-040). Pressing the tab calls `on_press`, and where it is drawn goes into `drawn`.
     pub(crate) fn render(&self, height: f32, theme: &Theme, window: &Window, on_press: &TabPress, drawn: &TabBounds) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -108,7 +90,7 @@ impl DocumentTab {
             .flex()
             .flex_row()
             .flex_none()
-            .w(px(self.width))
+            .w(px(self.measure.width))
             .h(px(height))
             .child(recorder)
             .tooltip(TooltipView::builder(path_text.clone()))
@@ -117,32 +99,39 @@ impl DocumentTab {
         let content = self.render_content(&path_text, theme, window);
         let label_inset = metrics.document_tab_label_inset.get();
         if self.state.is_active {
+            let (fill, text) = self.state.color.map_or((colors.document_tab_uncolored_fill, colors.document_tab_uncolored_text), |color| {
+                (color.value(colors), colors.document_tab_active_text)
+            });
+            let line = div().absolute().top_0().left_0().right_0().h(px(metrics.document_tab_line.get())).bg(to_color(colors.accent));
             return tab
-                .bg(to_color(colors.document_tab))
-                .text_color(to_color(colors.document_tab_active_text))
+                .bg(to_color(fill))
+                .text_color(to_color(text))
                 .pl(px(label_inset))
                 .child(content)
+                .children(self.state.color.is_none().then_some(line))
                 .into_any_element();
         }
-        let stripe = metrics.document_tab_stripe.get();
+        // Without a color the fill starts at the tab's edge, where the stripe would be.
+        let before_fill = if self.state.color.is_some() { metrics.document_tab_stripe.get() + 1.0 } else { 0.0 };
         let fill_height = metrics.document_tab_height.get() - metrics.document_tab_line.get() - 1.0;
-        tab.child(div().w(px(stripe)).h_full().flex_none().bg(to_color(colors.document_tab)))
-            .child(div().w(px(1.0)).flex_none())
+        let stripe = self.state.color.map(|color| div().w(px(metrics.document_tab_stripe.get())).h_full().flex_none().bg(to_color(color.value(colors))));
+        tab.children(stripe.map(|colored| colored.mr(px(1.0))))
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .mt(px(1.0))
                     .h(px(fill_height))
                     .bg(to_color(colors.document_tab_inactive))
                     .text_color(to_color(colors.document_tab_inactive_text))
-                    .pl(px(label_inset - stripe - 1.0))
+                    .pl(px(label_inset - before_fill))
                     .child(content),
             )
             .into_any_element()
     }
 
     /// Returns the tab's label followed by its pin and close buttons, which only the active tab shows (DOCWELL-005,
-    /// DOCWELL-006, DOCWELL-010, DOCWELL-011).
+    /// DOCWELL-006, DOCWELL-010, DOCWELL-011). A tab too narrow for both has no pin button (DOCWELL-008).
     fn render_content(&self, path_text: &str, theme: &Theme, window: &Window) -> Div {
         let metrics = &theme.metrics;
         let is_active = self.state.is_active;
@@ -163,24 +152,29 @@ impl DocumentTab {
                 .tooltip(TooltipView::builder(tooltip))
                 .on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation())
         };
+        let pin = button("document-tab-pin", pin_selector, "pin", "Pin Tab").on_click(move |_, _, app| run_with_path(PIN_TAB, &pin_path, app));
+        let close = button("document-tab-close", close_selector, "close", "Close").on_click(move |_, _, app| run_with_path(CLOSE_DOCUMENT, &close_path, app));
         div()
             .flex()
             .flex_1()
             .flex_row()
             .items_center()
+            .min_w_0()
             .h_full()
             .pr(px(metrics.document_tab_end_padding.get()))
             .gap(px(metrics.document_tab_button_gap.get()))
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .whitespace_nowrap()
                     .pr(px(metrics.document_tab_button_gap.get()))
                     .when(is_active, |active| active.font_weight(FontWeight(theme.fonts.active_document_tab_weight)))
-                    .child(self.label.clone()),
+                    .child(self.measure.label.clone()),
             )
-            .child(button("document-tab-pin", pin_selector, "pin", "Pin Tab").on_click(move |_, _, app| run_with_path(PIN_TAB, &pin_path, app)))
-            .child(button("document-tab-close", close_selector, "close", "Close").on_click(move |_, _, app| run_with_path(CLOSE_DOCUMENT, &close_path, app)))
+            .children(self.measure.has_pin_button.then_some(pin))
+            .child(close)
     }
 }
 

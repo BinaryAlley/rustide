@@ -17,7 +17,7 @@ use rustide_user_interface::{CommandDispatcher, icon, to_color, to_pixels};
 use crate::{
     EditorView,
     completion_commands::{CompletionAction, completion_commands},
-    editor_geometry::to_float,
+    editor_geometry::{row_thumb, to_float},
 };
 
 /// The rows one notch of the wheel scrolls the list (COMPLETION-064).
@@ -97,13 +97,11 @@ fn rows(session: &CompletionSession, theme: &Theme, window: &Window) -> AnyEleme
         .flex_col()
         .children(visible.filter_map(|(index, shown_item)| session.item(shown_item).map(|item| row(index, item, shown_item, selected, theme, window))));
     let scroll_bar = (shown.len() > COMPLETION_PAGE_ROWS).then(|| {
-        let track = height;
-        let thumb_height = (track * to_float(COMPLETION_PAGE_ROWS) / to_float(shown.len())).max(row_height / 2.0);
-        let thumb_top = (track - thumb_height) * to_float(first) / to_float(shown.len().saturating_sub(COMPLETION_PAGE_ROWS).max(1));
+        let (thumb_top, thumb_height) = row_thumb(first, shown.len(), COMPLETION_PAGE_ROWS, height, row_height / 2.0);
         div().w(to_pixels(metrics.completion_scroll_bar_width)).h_full().relative().child(
             div()
                 .absolute()
-                .top(px(thumb_top.clamp(0.0, track - thumb_height)))
+                .top(px(thumb_top))
                 .left(px((metrics.completion_scroll_bar_width.get() - metrics.completion_scroll_thumb_width.get()) / 2.0))
                 .w(to_pixels(metrics.completion_scroll_thumb_width))
                 .h(px(thumb_height))

@@ -134,7 +134,7 @@ impl SolutionSession {
     /// Adds the project `name` at `path` under `parent`, with its contents once it is loaded.
     fn add_project(&self, tree: &mut SolutionTree, parent: NodeId, name: &str, path: &Path) {
         let key = NodeKey::new(format!("project|{}", path.to_string_lossy()));
-        match self.project_states.get(path) {
+        let node = match self.project_states.get(path) {
             Some(ProjectState::Loaded(project)) => {
                 let node = tree.add_child(
                     parent,
@@ -145,14 +145,16 @@ impl SolutionSession {
                 );
                 add_project_contents(tree, node, &key, path, project);
                 tree.set_project_files(node, SharedFiles::clone(project.files()));
+                node
             }
             Some(ProjectState::Failed { .. }) => {
-                tree.add_child(parent, key, NodeKind::FailedProject, format!("{name} (failed to load)"), Some(path.to_path_buf()));
+                tree.add_child(parent, key, NodeKind::FailedProject, format!("{name} (failed to load)"), Some(path.to_path_buf()))
             }
             Some(ProjectState::Loading) | None => {
-                tree.add_child(parent, key, NodeKind::Project(ProjectKind::of_project(path, None)), name.to_owned(), Some(path.to_path_buf()));
+                tree.add_child(parent, key, NodeKind::Project(ProjectKind::of_project(path, None)), name.to_owned(), Some(path.to_path_buf()))
             }
-        }
+        };
+        tree.add_named_project(node, name, path);
     }
 }
 

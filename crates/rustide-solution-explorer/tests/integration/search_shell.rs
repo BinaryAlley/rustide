@@ -14,8 +14,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_user_interface::{
-    CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry,
-    StatusMessage, ToolWindowSaving, install_key_bindings, register_docking_commands, register_document_editor, register_shell_commands,
+    CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, MainWindow, Setting, SettingsRegistry,
+    SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowSaving, install_key_bindings, register_docking_commands, register_document_editor,
+    register_shell_commands,
 };
 use rustide_workspace::{HostLaunchOptions, fixtures::SampleSolutionLoad};
 use serde_json::{Value, json};
@@ -230,6 +231,13 @@ impl SearchShell {
     pub(crate) fn run_on(&self, id: &'static str, text: &str) -> CommandOutcome {
         let key = self.key(text);
         self.run(id, &[("node", &key)])
+    }
+
+    /// Gives the setting `name` the value `value`, as the user chose it, and lets everything happen that follows from it.
+    pub(crate) fn choose_setting(&self, name: &'static str, value: Value) {
+        let setting = Setting { name, default: Value::Null, description: "" };
+        self.context.update(|app| SettingsRegistry::set(app, &setting, value));
+        self.context.run_until_parked();
     }
 
     /// Searches for `text` by command, and lets the search finish.

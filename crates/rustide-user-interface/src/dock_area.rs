@@ -18,8 +18,9 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockGuide, DockNode, DockSide, DockingEvent, DockingService, DocumentWell, DocumentWellView, FLOAT,
-    FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SplitAxis, ToolWindowId, cross_guides, drop_preview,
-    edge_guides, guide_at,
+    FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, cross_guides,
+    docking_commands::SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER,
+    drop_preview, edge_guides, guide_at,
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
@@ -458,7 +459,7 @@ impl DockArea {
                 if side == DockSide::Bottom { tab.flex_col().child(label).child(bar_element) } else { tab.flex_col().child(bar_element).child(label) }
             };
             tab.on_click(move |_, _, click_app| run_for(SHOW_TOOL_WINDOW, id, click_app)).on_hover(move |is_hovered, _, hover_app| {
-                if *is_hovered {
+                if *is_hovered && SettingsRegistry::get(hover_app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER) {
                     run_for(SHOW_TOOL_WINDOW, id, hover_app);
                 }
             })

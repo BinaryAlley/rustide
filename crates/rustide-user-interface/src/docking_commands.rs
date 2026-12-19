@@ -7,8 +7,8 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, StateRegistry,
-    ToolWindowEntry, ToolWindowId, save_service::SaveService,
+    CommandDispatcher, CommandHandler, DockSide, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, Setting,
+    SettingsRegistry, StateRegistry, ToolWindowEntry, ToolWindowId, save_service::SaveService,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -108,12 +108,20 @@ const RESIZE_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
-/// Registers the docking commands acting on `docking`, and the `shell.docking` state.
+/// Whether the pointer on the tab of an auto-hidden tool window shows the window, as a click does (DOCK-033).
+pub(crate) const SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER: Setting<bool> = Setting {
+    name: "docking.show-auto-hidden-windows-on-hover",
+    default: false,
+    description: "Whether moving the pointer onto the tab of an auto-hidden tool window shows the window, as a click does.",
+};
+
+/// Registers the docking commands acting on `docking`, the setting of the auto-hidden tool windows, and the `shell.docking` state.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when a command is already registered, and the same error for the state.
+/// Returns [`CommandError::DuplicateId`] when a command is already registered, and the same error for the setting and the state.
 pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     let on_window = |action: fn(&mut DockingService, ToolWindowId, &mut gpui::Context<'_, DockingService>) -> Result<(), crate::DockingError>| {
         let docking = docking.clone();
         let handler: CommandHandler = Rc::new(move |arguments, handler_app| {

@@ -78,6 +78,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
 ## Shell
 
 - **Document well**: the area holding the open documents, with a tab for each.
+- **Tab color**: the color that marks a document's tab (`TabColor`), by the kind of its file or by its project, as the
+  user chose (`ColorTabsBy`). A tab can be **uncolored**.
+- **Pinned row**: the row of their own that pinned tabs have above the others when the user chose so
+  (`TabStripLayout::with_pinned_row`).
 - **Save prompt**: the modal dialog that asks whether to save documents with unsaved changes before they close or
   Rustide quits (`SavePrompt`); headless, it is state that a command answers.
 - **Document editor**: a kind of view that opens documents, chosen by the file a person opens.

@@ -1,14 +1,24 @@
 //! Integration tests for [`DockArea`] and the floating tool windows it opens, drawn in headless windows and used with
 //! the mouse.
 
+use std::time::Duration;
+
 use gpui::{App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext, VisualTestContext, point, px};
-use rustide_commands::{CommandArguments, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandError, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockingService, DocumentWell, POSITION_MENU, SHOW_TOOL_WINDOW,
+    AUTO_HIDE, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockingService, DocumentWell, POSITION_MENU, SHOW_TOOL_WINDOW, SLIDE_IN,
+    ToolWindowId,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    chosen_settings::{choose, not_registered, start_with_file},
+    docking::{EXPLORER, OUTPUT, docked_tool_windows, run_for},
 };
 
-use crate::docking::{EXPLORER, OUTPUT, docked_tool_windows};
+/// The setting that shows an auto-hidden window as soon as the pointer is on its tab (DOCK-033).
+const SHOW_ON_HOVER: &str = "docking.show-auto-hidden-windows-on-hover";
 
 /// Where the parts of the test layout are: the explorer docked on the right above the output, which is docked along
 /// the bottom, each taking a quarter of its split.
@@ -278,4 +288,128 @@ fn render_when_a_title_bar_is_pressed_should_focus_the_tool_window() {
     // Assert
     assert!(!is_focused_before);
     assert!(is_focused(window));
+}
+
+/// The docking service, the window that shows it, and where the pointer is on the tabs of the explorer and the output.
+type AutoHiddenArea = (Entity<DockingService>, VisualTestContext, [Point<Pixels>; 2]);
+
+/// Opens a dock area with the explorer auto-hidden to the right edge and the output to the bottom one. Returns the service, the window, and where the pointer
+/// is on the tab of each.
+///
+/// # Errors
+///
+/// Returns why the docking commands could not be registered.
+fn auto_hidden(context: &mut TestAppContext) -> Result<AutoHiddenArea, CommandError> {
+    let docking = docked_tool_windows(context)?;
+    for id in [EXPLORER, OUTPUT] {
+        run_for(context, AUTO_HIDE, id);
+    }
+    let (docking, window, _layout) = dock_area(context, docking);
+    let size = window.update(|drawn, _| drawn.viewport_size());
+    let into_strip = px(Theme::dark().metrics.auto_hide_strip.get() / 2.0);
+    let tabs = [point(size.width - into_strip, px(12.0)), point(px(24.0), size.height - into_strip)];
+    Ok((docking, window.clone(), tabs))
+}
+
+/// Moves the pointer to the middle of the window, where no tab is, and then to `position`.
+fn move_onto(window: &mut VisualTestContext, position: Point<Pixels>) {
+    let middle = window.update(|drawn, _| point(drawn.viewport_size().width / 2.0, drawn.viewport_size().height / 2.0));
+    for next in [middle, position] {
+        window.simulate_mouse_move(next, None, Modifiers::none());
+        window.run_until_parked();
+    }
+}
+
+/// Returns the auto-hidden window that is out, and whether it has the focus.
+fn slid_out(window: &mut VisualTestContext, docking: &Entity<DockingService>) -> Option<(ToolWindowId, bool)> {
+    window.update(|drawn, app| {
+        let service = docking.read(app);
+        let id = service.slid_out()?;
+        Some((id, service.tool_window(id).is_some_and(|registered| registered.entry.focus_handle().is_focused(drawn))))
+    })
+}
+
+/// Covers DOCK-033 and ADR 0004.
+#[test]
+fn register_docking_commands_when_called_should_register_the_setting_of_the_auto_hidden_windows() {
+    // Arrange
+    let context = TestAppContext::single();
+
+    // Act
+    docked_tool_windows(&context).expect("the commands are new");
+
+    // Assert
+    assert_eq!(not_registered(&context, &[SHOW_ON_HOVER]), Vec::<&str>::new());
+}
+
+/// Covers DOCK-033 with the default: the pointer on a tab shows nothing, however long it rests there, and a click shows the window with the focus.
+#[test]
+fn render_when_the_pointer_rests_on_an_auto_hide_tab_should_show_nothing_until_a_click() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (docking, mut window, tabs) = auto_hidden(&mut context).expect("the commands are new");
+
+    for (id, tab) in [EXPLORER, OUTPUT].into_iter().zip(tabs) {
+        // Act
+        move_onto(&mut window, tab);
+        let moved_onto = slid_out(&mut window, &docking);
+        window.executor().advance_clock(Duration::from_secs(10));
+        window.run_until_parked();
+        let rested = slid_out(&mut window, &docking);
+        window.simulate_click(tab, Modifiers::none());
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!((moved_onto, rested), (None, None), "{id}: the pointer alone shows nothing");
+        assert_eq!(slid_out(&mut window, &docking), Some((id, true)), "{id}: a click slides it out and focuses it");
+        window.update(|_, app| CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), app));
+        window.run_until_parked();
+    }
+}
+
+/// Covers DOCK-033 with the setting on: the pointer on a tab does what a click does, and the setting takes effect at once.
+#[test]
+fn render_when_auto_hidden_windows_show_on_hover_should_slide_out_the_one_under_the_pointer_with_the_focus() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (docking, mut window, tabs) = auto_hidden(&mut context).expect("the commands are new");
+    choose(&context, SHOW_ON_HOVER, json!(true));
+
+    for (id, tab) in [EXPLORER, OUTPUT].into_iter().zip(tabs) {
+        // Act
+        move_onto(&mut window, tab);
+
+        // Assert
+        assert_eq!(slid_out(&mut window, &docking), Some((id, true)), "{id}");
+        window.update(|_, app| CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), app));
+        window.run_until_parked();
+    }
+    choose(&context, SHOW_ON_HOVER, json!(false));
+    move_onto(&mut window, tabs[0]);
+    assert_eq!(slid_out(&mut window, &docking), None, "off again, the pointer shows nothing");
+}
+
+/// Covers DOCK-033 and ADR 0004: what the settings file says counts, unless it is neither on nor off.
+#[test]
+fn render_when_the_settings_file_says_whether_windows_show_on_hover_should_follow_it() {
+    // Arrange
+    let cases = [
+        ("on", json!(true), true),
+        ("off", json!(false), false),
+        ("a word", json!("true"), false),
+        ("a number", json!(1), false),
+        ("nothing", Value::Null, false),
+    ];
+
+    for (case, value, shows) in cases {
+        let mut context = TestAppContext::single();
+        let _folder = start_with_file(&context, &json!({ SHOW_ON_HOVER: value })).expect("the settings file can be written");
+        let (docking, mut window, tabs) = auto_hidden(&mut context).expect("the commands are new");
+
+        // Act
+        move_onto(&mut window, tabs[0]);
+
+        // Assert
+        assert_eq!(slid_out(&mut window, &docking).is_some(), shows, "case: {case}");
+    }
 }

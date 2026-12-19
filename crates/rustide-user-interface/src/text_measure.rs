@@ -6,7 +6,7 @@ use rustide_theme::Theme;
 use crate::to_color;
 
 /// Returns how wide `text` is in `theme`'s user interface font.
-pub(crate) fn text_width(window: &Window, theme: &Theme, text: &str) -> Pixels {
+pub fn text_width(window: &Window, theme: &Theme, text: &str) -> Pixels {
     text_width_in_weight(window, theme, text, FontWeight::NORMAL)
 }
 
