@@ -150,7 +150,6 @@ pub struct LastCommit {
     pub message: String,
 }
 
-
 /// The branch on the server that a branch follows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedBranch {

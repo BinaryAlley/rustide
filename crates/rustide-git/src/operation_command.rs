@@ -198,7 +198,7 @@ impl OperationCommand {
             Ok(snapshot) => snapshot,
             Err(sentence) => return Some(OperationProblem::other(sentence)),
         };
-        let Some(counts) = state.counts() else { return None };
+        let counts = state.counts()?;
         let is_amend = is_amend_ticked && snapshot.commit.is_some() && snapshot.ongoing_operation.is_none();
         let is_commit = matches!(self, Self::CommitAll | Self::CommitStaged);
         if is_commit && is_in_progress(snapshot, OngoingOperationKind::Rebase) {
@@ -227,7 +227,19 @@ impl OperationCommand {
         match self {
             Self::StageAll if counts.changes == 0 => Some(OperationProblem::other("There are no changes to stage.")),
             Self::UnstageAll if counts.staged == 0 => Some(OperationProblem::other("Nothing is staged.")),
-            _ => None,
+            Self::Stage
+            | Self::StageAll
+            | Self::Unstage
+            | Self::UnstageAll
+            | Self::SetIdentity
+            | Self::UndoChanges
+            | Self::IgnoreAndUntrack
+            | Self::IgnoreFile
+            | Self::IgnoreExtension
+            | Self::DeleteChangedFile
+            | Self::StageRename
+            | Self::CommitAll
+            | Self::CommitStaged => None,
         }
     }
 

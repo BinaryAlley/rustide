@@ -1413,10 +1413,6 @@ impl GitService {
         self.state.snapshot().and_then(|snapshot| snapshot.ongoing_operation.as_ref()).filter(|operation| operation.kind == OngoingOperationKind::Rebase)
     }
 
-    /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), unless the user closed
-    /// that notice for this rebase, and takes it away when the rebase is over. A newer message replaces an older one; a warning stays until it is
-    /// closed (GITBASE-034).
-
     /// Shows in the message bar that a file was renamed and offers to stage the rename, while both names are changes, and takes the offer away once the
     /// rename is staged or is no change any more (GITCHANGES-066).
     fn update_rename_offer(&mut self, context: &mut Context<'_, Self>) {
@@ -1476,7 +1472,9 @@ impl GitService {
         }
     }
 
-
+    /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), unless the user closed
+    /// that notice for this rebase, and takes it away when the rebase is over. A newer message replaces an older one; a warning stays until it is
+    /// closed (GITBASE-034).
     fn show_rebase_notice(&mut self, context: &mut Context<'_, Self>) {
         let rebase = self.rebase_in_progress().map(RebaseIdentity::of);
         let Some(rebase) = rebase else {

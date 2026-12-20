@@ -614,11 +614,8 @@ fn section_options_when_a_row_of_its_menu_is_implemented_should_no_longer_be_mar
 
     // Act
     let buttons = changes.section("changes", "buttons").unwrap_or_default();
-    let options = buttons
-        .as_array()
-        .and_then(|all| all.iter().find(|button| button.get("command") == Some(&json!("git.section-options"))))
-        .cloned()
-        .unwrap_or_default();
+    let options =
+        buttons.as_array().and_then(|all| all.iter().find(|entry| entry.get("command") == Some(&json!("git.section-options")))).cloned().unwrap_or_default();
     let rows = options.pointer("/dropDown/rows").and_then(Value::as_array).cloned().unwrap_or_default();
     let works = |id: &str| rows.iter().any(|row| row.get("command") == Some(&json!(id)) && row.get("isImplemented") == Some(&json!(true)));
     let state = (options.get("isImplemented").cloned(), is_marked(&mut changes));

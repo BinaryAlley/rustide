@@ -1,5 +1,6 @@
-//! Integration tests for the dock guides, [`cross_guides`](rustide_user_interface::cross_guides) and [`edge_guides`](rustide_user_interface::edge_guides), as they
-//! are drawn and dropped on while the title bar of a docked tool window is dragged (DOCK-013 to DOCK-016, DOCK-026, DOCK-027, DOCK-043, DOCK-056, DOCK-057).
+//! Integration tests for the dock guides, [`cross_guides`](rustide_user_interface::cross_guides) and [`edge_guides`](rustide_user_interface::edge_guides), as
+//! they are drawn and dropped on while the title bar of a docked tool window is dragged (DOCK-013 to DOCK-016, DOCK-026, DOCK-027, DOCK-043, DOCK-056,
+//! DOCK-057).
 
 use gpui::{Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use rustide_commands::{CommandArguments, CommandError, CommandOutcome};

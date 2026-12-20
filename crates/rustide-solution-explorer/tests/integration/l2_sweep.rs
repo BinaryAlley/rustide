@@ -266,9 +266,9 @@ fn change_when_the_provider_changes_while_the_pending_changes_filter_shows_a_sea
     let before = shell.shell.rows();
 
     // Act
-    shell.change_source(|source| {
-        source.changed = vec![program.clone()];
-        source.statuses.insert(program.clone(), TreeStatus::New);
+    shell.change_source(|changed| {
+        changed.changed = vec![program.clone()];
+        changed.statuses.insert(program.clone(), TreeStatus::New);
     });
     let after = shell.shell.rows();
     let message = shell.shell.state().pointer("/search/message").cloned().unwrap_or(Value::Null);

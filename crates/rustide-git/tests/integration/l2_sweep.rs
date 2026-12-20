@@ -148,7 +148,7 @@ fn context_menu_rows_when_no_repository_is_usable_should_be_empty() {
         (NodeKind::Project(ProjectKind::CSharp), work_path("App/App.csproj")),
         (NodeKind::Solution, work_path("Shop.slnx")),
     ];
-    let counts = |shell: &GitShell| -> Vec<usize> { nodes.iter().map(|(kind, path)| menu_of(shell, &provider, *kind, Some(path.as_path())).len()).collect() };
+    let counts = |git: &GitShell| -> Vec<usize> { nodes.iter().map(|(kind, path)| menu_of(git, &provider, *kind, Some(path.as_path())).len()).collect() };
     let without_solution = counts(&shell);
     shell.open_solution(&work_folder());
     let while_reading = counts(&shell);

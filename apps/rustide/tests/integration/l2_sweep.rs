@@ -53,7 +53,7 @@ impl GitLinksShell {
         let reader = FakeRepositoryReader::default();
         let operations = FakeOperationRunner::default();
         let (watch, events, _) = FolderWatch::with_reporter();
-        let options = GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events).with_operation_runner(Arc::new(operations.clone()));
+        let options = GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events).with_operation_runner(Arc::new(operations));
         let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, host, options))?;
         let folder = tempfile::tempdir()?;
