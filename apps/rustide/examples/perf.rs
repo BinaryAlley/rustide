@@ -526,6 +526,10 @@ impl RepositoryReader for StartRecordingReader {
         self.is_started.store(true, Ordering::SeqCst);
         self.inner.start_read(folder)
     }
+
+    fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
+        self.inner.read_committed_file(top_folder, commit, path)
+    }
 }
 
 /// Measures the first Git state after opening the reference solution and the time from saving one file to its row, with the installed Git and the reference
