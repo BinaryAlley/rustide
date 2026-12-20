@@ -1,9 +1,9 @@
 //! The [`TextSurfaceHandle`] type.
 
-use std::{fmt, ops::Range, rc::Rc};
+use std::{fmt, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{App, Context, Entity, EntityId, Subscription, WeakEntity};
-use rustide_editor::{TextMarks, ZoomLevel};
+use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
 use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
@@ -58,6 +58,26 @@ impl TextSurfaceHandle {
         self.surface.selected_range(app)
     }
 
+    /// Returns what is selected in each line of a selected rectangle ([`TextSurface::selected_rectangle`]).
+    pub fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>> {
+        self.surface.selected_rectangle(app)
+    }
+
+    /// Returns how many carets there are ([`TextSurface::caret_count`]).
+    pub fn caret_count(&self, app: &App) -> Option<usize> {
+        self.surface.caret_count(app)
+    }
+
+    /// Returns how often the user has clicked into the text ([`TextSurface::click_count`]).
+    pub fn click_count(&self, app: &App) -> Option<u64> {
+        self.surface.click_count(app)
+    }
+
+    /// Returns what knows the structure of the text ([`TextSurface::structure_provider`]).
+    pub fn structure_provider(&self, app: &App) -> Option<Arc<dyn StructureProvider>> {
+        self.surface.structure_provider(app)
+    }
+
     /// Returns the part of the text whose lines are in view ([`TextSurface::visible_range`]).
     pub fn visible_range(&self, app: &App) -> Option<Range<ByteOffset>> {
         self.surface.visible_range(app)
@@ -93,6 +113,11 @@ impl TextSurfaceHandle {
         self.surface.set_marks(kind, marks, app);
     }
 
+    /// Draws `area` as the part that a search is limited to, or takes the one there away ([`TextSurface::set_searched_area`]).
+    pub fn set_searched_area(&self, area: Option<TextMarks>, app: &mut App) {
+        self.surface.set_searched_area(area, app);
+    }
+
     /// Puts `corner_box` over the corner, or takes the one there away ([`TextSurface::set_corner_box`]).
     pub fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App) {
         self.surface.set_corner_box(corner_box, app);
@@ -124,6 +149,18 @@ trait AnySurface {
     /// [`TextSurface::selected_range`].
     fn selected_range(&self, app: &App) -> Option<Range<ByteOffset>>;
 
+    /// [`TextSurface::selected_rectangle`].
+    fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>>;
+
+    /// [`TextSurface::caret_count`].
+    fn caret_count(&self, app: &App) -> Option<usize>;
+
+    /// [`TextSurface::click_count`].
+    fn click_count(&self, app: &App) -> Option<u64>;
+
+    /// [`TextSurface::structure_provider`].
+    fn structure_provider(&self, app: &App) -> Option<Arc<dyn StructureProvider>>;
+
     /// [`TextSurface::visible_range`].
     fn visible_range(&self, app: &App) -> Option<Range<ByteOffset>>;
 
@@ -144,6 +181,9 @@ trait AnySurface {
 
     /// [`TextSurface::set_marks`].
     fn set_marks(&self, kind: &'static TextMarkKind, marks: Option<TextMarks>, app: &mut App);
+
+    /// [`TextSurface::set_searched_area`].
+    fn set_searched_area(&self, area: Option<TextMarks>, app: &mut App);
 
     /// [`TextSurface::set_corner_box`].
     fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App);
@@ -177,6 +217,22 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
         self.upgrade()?.read(app).selected_range()
     }
 
+    fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>> {
+        self.upgrade()?.read(app).selected_rectangle()
+    }
+
+    fn caret_count(&self, app: &App) -> Option<usize> {
+        Some(self.upgrade()?.read(app).caret_count())
+    }
+
+    fn click_count(&self, app: &App) -> Option<u64> {
+        Some(self.upgrade()?.read(app).click_count())
+    }
+
+    fn structure_provider(&self, app: &App) -> Option<Arc<dyn StructureProvider>> {
+        self.upgrade()?.read(app).structure_provider()
+    }
+
     fn visible_range(&self, app: &App) -> Option<Range<ByteOffset>> {
         self.upgrade()?.read(app).visible_range()
     }
@@ -203,6 +259,10 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
 
     fn set_marks(&self, kind: &'static TextMarkKind, marks: Option<TextMarks>, app: &mut App) {
         change(self, app, |surface, context| surface.set_marks(kind, marks, context));
+    }
+
+    fn set_searched_area(&self, area: Option<TextMarks>, app: &mut App) {
+        change(self, app, |surface, context| surface.set_searched_area(area, context));
     }
 
     fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App) {

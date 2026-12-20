@@ -1,9 +1,9 @@
 //! The [`TextSurface`] trait.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{Context, Focusable, Render};
-use rustide_editor::{TextMarks, ZoomLevel};
+use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
 use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus};
@@ -44,6 +44,26 @@ pub trait TextSurface: Render + Focusable {
     /// Returns what is selected at the main caret, which is empty when nothing is.
     fn selected_range(&self) -> Option<Range<ByteOffset>>;
 
+    /// Returns what is selected in each line of the rectangle that is selected, or `None` when the selection is none, as in a view that cannot select one.
+    fn selected_rectangle(&self) -> Option<Vec<Range<ByteOffset>>> {
+        None
+    }
+
+    /// Returns how many carets there are, also in a selected rectangle, which has one in each line. A view without several has one.
+    fn caret_count(&self) -> usize {
+        1
+    }
+
+    /// Returns how often the user has pressed a button of the pointer in the text, which tells a click from a movement of the caret with the keys.
+    fn click_count(&self) -> u64 {
+        0
+    }
+
+    /// Returns what knows the structure of the text, such as its declarations, or `None` when nothing does, as in plain text.
+    fn structure_provider(&self) -> Option<Arc<dyn StructureProvider>> {
+        None
+    }
+
     /// Returns the part of the text whose lines are in view, or `None` before the first drawing.
     fn visible_range(&self) -> Option<Range<ByteOffset>>;
 
@@ -66,6 +86,11 @@ pub trait TextSurface: Render + Focusable {
 
     /// Shows `marks` as those of `kind`, in place of the ones before; `None` takes them away. This costs the same however many there are.
     fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>);
+
+    /// Draws the part of the text that a search is limited to (QUICKFIND-034, QUICKFIND-038) as `area`, in place of the one before; `None` takes it away. It
+    /// moves with edits as marks do. Every line of it has a rectangle with a border, below the selection and all marks, and it has nothing in the scroll bar. A
+    /// view that cannot limit a search has none.
+    fn set_searched_area(&mut self, _area: Option<TextMarks>, _context: &mut Context<'_, Self>) {}
 
     /// Returns how large the text is drawn, which is as it is at first for a view without a zoom. The box over it may draw itself as large, and may ask for
     /// this while it is drawn itself, as the view is done by then. When the zoom changes, the box is drawn again with the text.

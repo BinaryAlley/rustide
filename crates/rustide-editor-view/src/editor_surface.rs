@@ -1,9 +1,9 @@
 //! The editor as a [`TextSurface`]: what features such as Quick Find read, mark and show in it.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use gpui::{Context, Window};
-use rustide_editor::{EditorModel, Selection, TextMarks, ZoomLevel};
+use rustide_editor::{EditorModel, Selection, StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
 
@@ -48,6 +48,22 @@ impl TextSurface for EditorView {
         Some(self.model()?.selection().range())
     }
 
+    fn selected_rectangle(&self) -> Option<Vec<Range<ByteOffset>>> {
+        self.model()?.selected_rectangle()
+    }
+
+    fn caret_count(&self) -> usize {
+        self.model().map_or(1, |model| model.selections().all().count())
+    }
+
+    fn click_count(&self) -> u64 {
+        self.click_count
+    }
+
+    fn structure_provider(&self) -> Option<Arc<dyn StructureProvider>> {
+        self.structure_provider.clone()
+    }
+
     fn visible_range(&self) -> Option<Range<ByteOffset>> {
         let model = self.model()?;
         (self.geometry.is_some() && self.text_bounds.get().is_some()).then(|| self.lines_in_view(model, &model.snapshot()))
@@ -85,6 +101,11 @@ impl TextSurface for EditorView {
 
     fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>) {
         self.marks.set(kind, marks);
+        context.notify();
+    }
+
+    fn set_searched_area(&mut self, area: Option<TextMarks>, context: &mut Context<'_, Self>) {
+        self.marks.set_area(area);
         context.notify();
     }
 

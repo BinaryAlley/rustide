@@ -16,7 +16,7 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
 /// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).
-const QUICK_FIND_SETTINGS: [&str; 3] = ["find.fill-from-editor", "find.show-informational-messages", "find.show-warning-messages"];
+const QUICK_FIND_SETTINGS: [&str; 4] = ["find.fill-from-editor", "find.limit-to-selection", "find.show-informational-messages", "find.show-warning-messages"];
 
 /// The entries of the tree in their order, one on each line and two spaces further in for each level (OPTIONS-030 and OPTIONS-034).
 const TREE: &str = "\
@@ -447,7 +447,7 @@ fn options_window_when_the_external_items_are_switched_on_should_do_the_same_as_
     assert_eq!(after_the_search_box, (Some(false), Some(false)));
 }
 
-/// Covers QUICKFIND-040, OPTENV-006 and OPTIONS-033: the page has its settings in the order of the specification. Three work, and the others are there in red
+/// Covers QUICKFIND-040, OPTENV-006 and OPTIONS-033: the page has its settings in the order of the specification. Four work, and the others are there in red
 /// and cannot be changed.
 #[test]
 fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_what_does_not_yet() {
@@ -467,7 +467,7 @@ fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_w
         ("Display informational messages", works),
         ("Display warning messages", works),
         ("Automatically populate Find What with text from the editor", works),
-        ("Automatically limit search to selection", is_planned),
+        ("Automatically limit search to selection", works),
         ("Use editor background in the Find All References tool window", is_planned),
         ("Keep search results by default", is_planned),
     ];

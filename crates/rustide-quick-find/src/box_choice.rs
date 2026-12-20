@@ -48,10 +48,7 @@ impl BoxChoice {
             Self::NEW_TEXT => Ok(Self::NewText(value.to_owned())),
             Self::PRESERVE_CASE => Ok(Self::PreserveCase(flag(name, value)?)),
             Self::IS_REPLACE_SHOWN => Ok(Self::ReplaceShown(flag(name, value)?)),
-            Self::PLACE => {
-                let place = BoxPlace::from_name(value).ok_or_else(|| format!("There is no place called \"{value}\"."))?;
-                if place.is_implemented() { Ok(Self::Place(place)) } else { Err(format!("Searching in \"{}\" is not implemented yet.", place.label())) }
-            }
+            Self::PLACE => BoxPlace::from_name(value).map(Self::Place).ok_or_else(|| format!("There is no place called \"{value}\".")),
             Self::WIDTH => {
                 let width = value.parse().ok().filter(|width: &f32| width.is_finite()).ok_or("The width is a number of pixels.")?;
                 Ok(Self::Width(width))

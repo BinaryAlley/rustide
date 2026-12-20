@@ -14,8 +14,6 @@ pub(crate) struct BoxLook {
     pub(crate) error: Option<String>,
     /// How many matches there are, or `None` while they are counted or there is nothing to look for.
     pub(crate) number: Option<MatchNumber>,
-    /// Whether something is selected, so that the selection is offered as a place.
-    pub(crate) has_selection: bool,
     /// Where it is looked for.
     pub(crate) place: BoxPlace,
     /// Whether a command has found nothing in all of that place, which can be wider than the document.

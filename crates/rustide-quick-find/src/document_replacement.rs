@@ -3,13 +3,14 @@
 
 use std::{
     ops::Range,
+    slice,
     sync::{Arc, atomic::AtomicBool},
 };
 
 use gpui::{App, AppContext as _, Context};
 use rustide_editor::{PreparedChange, TextToChange};
 use rustide_text::{ByteOffset, TextEdit, TextVersion};
-use rustide_text_search::{ReplacementText, TextPattern};
+use rustide_text_search::{ReplacementText, SearchedParts, TextPattern};
 use rustide_user_interface::{CommandDispatcher, DocumentEntry, NewText, SharedSearch, StatusMessage, TextStep, drop_in_background};
 
 use crate::{
@@ -32,11 +33,21 @@ struct DocumentToReplace {
     new_text: ReplacementText,
     /// Which matches are replaced.
     scope: ReplacementScope,
+    /// The parts of the text in which they are, or `None` for the whole text.
+    parts: Option<SearchedParts>,
+}
+
+/// Where an area is after a replacement in it.
+struct AreaAfter {
+    /// The number of the area.
+    number: u64,
+    /// Where it is.
+    parts: SearchedParts,
 }
 
 /// What a replacement comes to.
 enum PreparedReplacement {
-    /// What becomes of the selection in the text at this version, or `None` when it is no match.
+    /// What becomes of the selection in the text at this version, or `None` when it is no match, or not in the area that is searched.
     Selected {
         /// The version.
         version: TextVersion,
@@ -44,6 +55,8 @@ enum PreparedReplacement {
         selected: Range<ByteOffset>,
         /// What becomes of it.
         edit: Option<TextEdit>,
+        /// Where the area is afterwards, if one is searched.
+        parts_after: Option<SearchedParts>,
     },
     /// What becomes of the whole text.
     All {
@@ -51,13 +64,15 @@ enum PreparedReplacement {
         change: Box<PreparedChange>,
         /// How many matches it replaces.
         count: usize,
+        /// Where the area is afterwards, if one is searched.
+        parts_after: Option<SearchedParts>,
     },
 }
 
 impl DocumentToReplace {
     /// Works out the replacement, off the user interface thread. It returns `None` when `is_stopped` was set meanwhile.
     fn prepare(self, is_stopped: &AtomicBool) -> Option<Result<PreparedReplacement, String>> {
-        let Self { document, selected, pattern, new_text, scope } = self;
+        let Self { document, selected, pattern, new_text, scope, parts } = self;
         let text = document.snapshot().to_text();
         let pattern = match pattern.compile() {
             Ok(compiled) => compiled,
@@ -66,13 +81,16 @@ impl DocumentToReplace {
         let replacement = new_text.for_pattern(&pattern);
         match scope {
             ReplacementScope::Selected => {
-                let edit = replacement.edit_at(&text, &pattern, &(selected.start.get()..selected.end.get()));
-                Some(Ok(PreparedReplacement::Selected { version: document.snapshot().version(), selected, edit }))
+                let is_inside = parts.as_ref().is_none_or(|searched| searched.contains(&selected));
+                let edit = is_inside.then(|| replacement.edit_at(&text, &pattern, &(selected.start.get()..selected.end.get()))).flatten();
+                let parts_after = parts.zip(edit.as_ref()).map(|(searched, made)| searched.after_edits(slice::from_ref(made)));
+                Some(Ok(PreparedReplacement::Selected { version: document.snapshot().version(), selected, edit, parts_after }))
             }
-            ReplacementScope::All => Some(replacement.edits(&text, &pattern, is_stopped)?.and_then(|edits| {
+            ReplacementScope::All => Some(replacement.edits_within(&text, &pattern, parts.as_ref(), is_stopped)?.and_then(|edits| {
                 let count = edits.len();
+                let parts_after = parts.map(|searched| searched.after_edits(&edits));
                 let change = document.change(edits).map_err(|error| format!("{error}."))?;
-                Ok(PreparedReplacement::All { change: Box::new(change), count })
+                Ok(PreparedReplacement::All { change: Box::new(change), count, parts_after })
             })),
         }
     }
@@ -106,40 +124,46 @@ impl DocumentSearch {
     pub(crate) fn start_replacement(&mut self, step: &SearchStep, replacement: &Replacement, context: &mut Context<'_, Self>) {
         let document = self.document(context).ok().and_then(|entry| entry.text_to_change(context));
         let Some((document, seen)) = document.zip(self.text_now(context)) else { return };
+        let area = self.area_of(step);
         let work = DocumentToReplace {
             document,
             selected: seen.selected,
             pattern: step.pattern.clone(),
             new_text: replacement.new_text.clone(),
             scope: replacement.scope,
+            parts: self.parts_of(area, seen.version),
         };
         let is_stopped = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&is_stopped);
         let following = context.spawn(async move |search, task_context| {
             let prepared = task_context.background_spawn(async move { work.prepare(&stops) }).await;
-            if search.update(task_context, |this, update_context| this.end_replacement(prepared, update_context)).is_err() {
+            if search.update(task_context, |this, update_context| this.end_replacement(prepared, area, update_context)).is_err() {
                 tracing::debug!("a replacement ended after its document was closed");
             }
         });
-        self.running = Some(RunningSearch::for_replacement(step.query.clone(), is_stopped, following));
+        self.running = Some(RunningSearch::for_replacement((step.query.clone(), area), is_stopped, following));
     }
 
-    /// Puts `prepared` in place, the replacement of the first step, and goes on. When the document has changed since, the step begins again.
-    fn end_replacement(&mut self, prepared: Option<Result<PreparedReplacement, String>>, context: &mut Context<'_, Self>) {
+    /// Puts `prepared` in place, the replacement of the first step in the area with the number `area`, and goes on. When the document has changed since, the
+    /// step begins again.
+    fn end_replacement(&mut self, prepared: Option<Result<PreparedReplacement, String>>, area: u64, context: &mut Context<'_, Self>) {
         self.running = None;
         let first = self.steps.front().cloned();
+        let area_after = |parts_after: Option<SearchedParts>| parts_after.map(|parts| AreaAfter { number: area, parts });
         if let Some(step) = first
             && let Some(replacement) = step.replacement()
             && let Some(outcome) = prepared
         {
             match outcome {
-                Ok(PreparedReplacement::Selected { version, selected, edit }) => {
+                Ok(PreparedReplacement::Selected { version, selected, edit, parts_after }) => {
                     if self.text_now(context).is_some_and(|now| now.version == version && now.selected == selected) {
                         self.steps.pop_front();
-                        self.replace_selected(&step, replacement, (edit, version), context);
+                        self.replace_selected(&step, replacement, (edit, version, area_after(parts_after)), context);
                     }
                 }
-                Ok(PreparedReplacement::All { change, count }) => self.replace_all(&step, replacement, (*change, count), context),
+                Ok(PreparedReplacement::All { change, count, parts_after }) => {
+                    self.replace_all(&step, replacement, (*change, count, area_after(parts_after)), context);
+                }
                 Err(reason) => {
                     self.steps.pop_front();
                     refuse(&step, reason.clone(), context);
@@ -151,12 +175,13 @@ impl DocumentSearch {
         context.notify();
     }
 
-    /// Makes `edit` of the selected match in the text at `version`, if it is one, and then goes to the next match (QUICKFIND-020).
+    /// Makes `edit` of the selected match in the text at `version`, if it is one, after which the area is where `area_after` says, and then goes to the next
+    /// match (QUICKFIND-020).
     fn replace_selected(
         &mut self,
         step: &SearchStep,
         replacement: &Replacement,
-        (edit, version): (Option<TextEdit>, TextVersion),
+        (edit, version, area_after): (Option<TextEdit>, TextVersion, Option<AreaAfter>),
         context: &mut Context<'_, Self>,
     ) {
         let Replacement { operation, origin, .. } = *replacement;
@@ -175,6 +200,9 @@ impl DocumentSearch {
                 }
             }
         };
+        if let Some(after) = area_after {
+            self.note_replacement_in_area(after.number, after.parts, context);
+        }
         if has_replaced && step.is_of_the_user() {
             NewText::keep_text(context, &replacement.new_text.text);
         }
@@ -206,9 +234,15 @@ impl DocumentSearch {
         Ok(StepStart::Beside(end..end, version_after))
     }
 
-    /// Puts `change` in place, which replaces `count` matches, and says how many it were (QUICKFIND-021). When the document has changed since, the step
-    /// stays and begins again.
-    fn replace_all(&mut self, step: &SearchStep, replacement: &Replacement, (change, count): (PreparedChange, usize), context: &mut Context<'_, Self>) {
+    /// Puts `change` in place, which replaces `count` matches and after which the area is where `area_after` says, and says how many it were (QUICKFIND-021).
+    /// When the document has changed since, the step stays and begins again.
+    fn replace_all(
+        &mut self,
+        step: &SearchStep,
+        replacement: &Replacement,
+        (change, count, area_after): (PreparedChange, usize, Option<AreaAfter>),
+        context: &mut Context<'_, Self>,
+    ) {
         let Replacement { operation, origin, .. } = *replacement;
         let Ok(entry) = self.document(context) else { return };
         if !entry.takes_change(&change, context) {
@@ -229,6 +263,9 @@ impl DocumentSearch {
             Ok(_) => (LastStepStatus::Found, count),
             Err(reason) => (LastStepStatus::NotFound(reason), 0),
         };
+        if let Some(after) = area_after.filter(|_| replacement_count > 0) {
+            self.note_replacement_in_area(after.number, after.parts, context);
+        }
         if replacement_count > 0 && step.is_of_the_user() {
             NewText::keep_text(context, &replacement.new_text.text);
             let message = if count == 1 { "1 match was replaced.".to_owned() } else { format!("{count} matches were replaced.") };

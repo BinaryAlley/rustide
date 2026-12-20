@@ -150,7 +150,9 @@ impl ReplacementWork {
         let FileToSearch { key, path, source } = file;
         let followed = match source {
             TextSource::Closed(reason) => Err(reason),
-            TextSource::Disk | TextSource::Document(_) => self.access.follow(&path).map(|known| known.unwrap_or_else(|| PathDestination::of(&path))),
+            TextSource::Disk | TextSource::Document(_) | TextSource::Part(..) => {
+                self.access.follow(&path).map(|known| known.unwrap_or_else(|| PathDestination::of(&path)))
+            }
         };
         let destination = match followed {
             Ok(destination) => destination,

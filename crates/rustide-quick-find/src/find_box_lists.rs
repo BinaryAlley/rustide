@@ -69,7 +69,7 @@ impl FindBox {
         deferred(list).with_priority(2).into_any_element()
     }
 
-    /// Returns the row `row`, the `index`-th that can be chosen in its list. A place that cannot be searched yet is red (AGENTS.md rule 30).
+    /// Returns the row `row`, the `index`-th that can be chosen in its list.
     fn render_list_row(&self, index: usize, row: ListRow, theme: &Theme, context: &Context<'_, Self>) -> Stateful<Div> {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let highlight_fill = to_color(colors.highlight_fill);
@@ -80,21 +80,18 @@ impl FindBox {
             ListRow::NewText(text) => (format!("{NEW_TEXT_LIST}-row-{index}"), text.chars().take(MOST_DRAWN).collect(), text_size),
             ListRow::FindInFiles => (format!("{FIND_IN_FILES}-row"), "Find In Files...".to_owned(), text_size),
             ListRow::ReplaceInFiles => (format!("{REPLACE_IN_FILES}-row"), "Replace In Files...".to_owned(), text_size),
-            ListRow::Place(place) => (format!("quick-find-place-list-row-{index}"), place.label().to_owned(), place_size),
+            ListRow::Place(place) => (format!("quick-find-place-list-row-{index}"), self.place_label(*place, context).to_string(), place_size),
         };
-        let (is_red, is_chosen) = match row {
-            ListRow::Text(_) | ListRow::FindInFiles | ListRow::NewText(_) | ListRow::ReplaceInFiles => (false, false),
-            ListRow::Place(place) => (!place.is_implemented(), place == self.place(context)),
-        };
-        let (selector, red_selector) = (name.clone(), format!("{name}-not-implemented"));
+        let is_chosen = row == ListRow::Place(self.place(context));
+        let selector = name.clone();
         row_shape(height, inset)
             .id(name)
             .debug_selector(move || selector)
-            .text_color(to_color(if is_red { colors.not_implemented_text } else { colors.find_box_text }))
+            .text_color(to_color(colors.find_box_text))
             .when(is_chosen, |element| element.bg(to_color(colors.find_box_chosen_place_fill)))
             .when(self.highlight.is_of_keys(index), |element| element.bg(highlight_fill))
             .when(self.highlight.follows_pointer(), |element| element.hover(move |style| style.bg(highlight_fill)))
-            .child(div().child(label).when(is_red, |element| element.debug_selector(move || red_selector)))
+            .child(label)
             .on_hover(context.listener(move |this, is_inside: &bool, _, hover_context| this.point_to_row(index, *is_inside, hover_context)))
             .on_click(context.listener(move |this, _, _, click_context| this.choose_row(row.clone(), click_context)))
     }

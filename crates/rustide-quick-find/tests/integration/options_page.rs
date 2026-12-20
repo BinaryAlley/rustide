@@ -18,7 +18,7 @@ fn register_quick_find_options_when_called_should_put_the_settings_on_the_page()
     assert!(matches!(results, [Ok(()), Err(_)]), "{results:?}");
     let settings = shell.state("options.settings");
     let page_of = |name: &str| settings.as_array().and_then(|all| all.iter().find(|setting| setting["name"] == name)).map(|setting| setting["page"].clone());
-    for name in ["find.fill-from-editor", "find.show-informational-messages", "find.show-warning-messages"] {
+    for name in ["find.fill-from-editor", "find.limit-to-selection", "find.show-informational-messages", "find.show-warning-messages"] {
         assert_eq!(page_of(name), Some(json!("environment.find-and-replace")), "{name}");
     }
     assert_eq!(page_of("find.box-width"), Some(Value::Null), "the grip sets the width, not the page");

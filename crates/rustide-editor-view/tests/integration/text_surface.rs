@@ -311,3 +311,22 @@ fn text_snapshot_when_the_file_is_still_loading_should_be_none() {
     fixture.settle();
     assert_eq!(fixture.context.read(|app| surface.text_snapshot(app)).map(|snapshot| snapshot.to_text()), Some("one".to_owned()));
 }
+
+/// Covers QUICKFIND-034 and QUICKFIND-038: what a feature needs to know to limit a search: the carets, a selected rectangle and the structure of the text.
+#[test]
+fn reading_when_a_rectangle_is_selected_should_give_what_it_has_in_each_line() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Cart.cs", "cart\n\ncarts\n").expect("the document opens");
+    let before = shell.read(|surface, app| (surface.caret_count(app), surface.selected_rectangle(app)));
+
+    // Act
+    for command in ["editor.column-extend-down", "editor.column-extend-down", "editor.column-extend-right"] {
+        shell.run(command, &[]);
+    }
+
+    // Assert
+    let (carets, rectangle, structure) =
+        shell.read(|surface, app| (surface.caret_count(app), surface.selected_rectangle(app), surface.structure_provider(app).is_some()));
+    assert_eq!(before, (Some(1), None));
+    assert_eq!((carets, rectangle, structure), (Some(3), Some(vec![offsets(0..1), offsets(6..7)]), true));
+}

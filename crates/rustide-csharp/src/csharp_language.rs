@@ -11,7 +11,7 @@ use rustide_user_interface::{LanguageHost, SettingsRegistry};
 
 use crate::{
     CSharpClassifier, CSharpLanguageService, csharp_indentation::CSharpIndentationProvider, csharp_new_file::csharp_new_file,
-    namespace_declarations::NAMESPACE_DECLARATIONS,
+    csharp_structure::CSharpStructureProvider, namespace_declarations::NAMESPACE_DECLARATIONS,
 };
 
 /// The file extensions of C# files.
@@ -31,7 +31,7 @@ const CSHARP_BRACKET_PAIRS: &[BracketPair] = &[
 /// [`crate::CSharpLanguageService`] over it. Their empty lines are indented by C#'s block and `switch` section rules
 /// (EDITOR-129), typing `(`, `[`, `{`, `"` or `'` inserts its closer (EDITOR-124), and Enter between braces puts the
 /// `{` on a line of its own (EDITOR-127). A new file ending in `.cs` gets its namespace and a type named after it (FILEOP-026), in the form that the setting
-/// `csharp.namespace-declarations` chooses.
+/// `csharp.namespace-declarations` chooses. Its declarations are the blocks that a search can be limited to (QUICKFIND-038).
 ///
 /// # Errors
 ///
@@ -45,7 +45,7 @@ pub fn register_csharp(app: &mut App) -> Result<(), SyntaxError> {
         app,
         LanguageSupport {
             can_handle: is_csharp_file,
-            structure_provider: None,
+            structure_provider: Some(Arc::new(CSharpStructureProvider)),
             line_comment: None,
             classifier: Some(Arc::new(classifier)),
             language_service: LanguageHost::client(app).map(|host| -> Arc<dyn LanguageService> { Arc::new(CSharpLanguageService::new(host)) }),

@@ -35,7 +35,10 @@ impl EditorView {
                 self.drag = Some(PointerDrag::Lines(line));
                 self.select_lines(line, line, context)
             }
-            EditorArea::Text => self.click_text(event, context),
+            EditorArea::Text => {
+                self.click_count = self.click_count.saturating_add(1);
+                self.click_text(event, context)
+            }
         };
         if let Err(message) = result {
             report(context, message);

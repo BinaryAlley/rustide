@@ -89,7 +89,10 @@ impl SearchedFile {
             FileText::Binary => return Some(Self::LeftOut),
             FileText::Unread(reason) => return Some(Self::Unread(UnreadFile { path: file.path, reason })),
         };
-        let lines = MatchingLines::find(&text, pattern, should_keep_results, is_stopped)?;
+        let lines = match &file.source {
+            TextSource::Part(_, parts) => MatchingLines::find_within(&text, (pattern, parts), should_keep_results, is_stopped)?,
+            TextSource::Document(_) | TextSource::Disk | TextSource::Closed(_) => MatchingLines::find(&text, pattern, should_keep_results, is_stopped)?,
+        };
         let matching_line_count = lines.count;
         let found = (!lines.results.is_empty()).then(|| {
             let destination = destination.unwrap_or_else(|| PathDestination::of(&file.path));
@@ -144,6 +147,9 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
         Ok(destination) => destination,
         Err(reason) => return unread(reason),
     };
+    if let TextSource::Part(text, _) = &file.source {
+        return CurrentText { text: FileText::Text(text.to_text()), first_edit: None, destination };
+    }
     let path = destination.as_ref().and_then(PathDestination::path).unwrap_or(&file.path);
     loop {
         let edited = edited_files.get(&file.key);
@@ -151,7 +157,7 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
         let in_the_editor = match (&edited, &file.source) {
             (Some(known), _) => known.text.as_ref(),
             (None, TextSource::Document(text)) => Some(text),
-            (None, TextSource::Disk | TextSource::Closed(_)) => None,
+            (None, TextSource::Disk | TextSource::Part(..) | TextSource::Closed(_)) => None,
         };
         if let Some(text) = in_the_editor {
             return CurrentText { text: FileText::Text(text.to_text()), first_edit, destination };

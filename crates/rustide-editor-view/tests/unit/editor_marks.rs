@@ -64,6 +64,21 @@ fn behind_text(marks: &EditorMarks, model: &EditorModel, scroll_left: f32) -> Ve
     colored.iter().flat_map(|each| &each.places).map(in_cells).collect()
 }
 
+/// Returns the rectangles of the area at `places` in a view of `model` that is scrolled `scroll_left` columns to the right, as [`behind_text`] does.
+fn searched_area(model: &EditorModel, places: &[(usize, usize)], scroll_left: f32) -> Vec<(f32, f32, f32)> {
+    let theme = Theme::dark();
+    let geometry = EditorGeometry::new(&theme.metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER, model.snapshot().line_count());
+    let viewport = Viewport { scroll_top: 0.0, scroll_left, width: 800.0, height: 600.0 };
+    let frame = EditorFrame::build(model, &geometry, viewport);
+    let ranges: Arc<[Range<ByteOffset>]> = places.iter().map(|(start, end)| ByteOffset::new(*start)..ByteOffset::new(*end)).collect();
+    let mut marks = EditorMarks::default();
+    marks.set_area(TextMarks::new(ranges, model.version()).ok());
+    let in_cells = |place: &FrameRectangle| {
+        ((place.top / geometry.line_height).round(), ((place.left - geometry.text_left) / CHARACTER).round(), (place.width / CHARACTER).round())
+    };
+    marks.searched_area(model, &frame, (&geometry, viewport)).iter().map(in_cells).collect()
+}
+
 /// Returns the places of `marks` in the scroll bar beside `model`.
 fn in_scroll_bar(marks: &mut EditorMarks, model: &EditorModel) -> Vec<Range<f32>> {
     marks.follow_scroll_bar(model, BAR, MARK);
@@ -92,6 +107,25 @@ fn behind_text_when_lines_have_marks_should_cover_their_columns() {
 
         // Assert
         assert_eq!(found, expected, "{case}");
+    }
+}
+
+/// Covers QUICKFIND-038: each line of the area has a rectangle up to one letter behind its text, and an empty place none. Where a line goes on to the left of
+/// the view, the left border is out of view too.
+#[test]
+fn searched_area_when_lines_are_searched_should_have_a_rectangle_for_each() {
+    for (text, places, scroll_left, expected) in [
+        ("one\n\ntwo three", &[(1, 8)][..], 0.0, vec![(0.0, 1.0, 3.0), (1.0, 0.0, 1.0), (2.0, 0.0, 3.0)]),
+        ("one two\none two", &[(0, 3), (8, 11)], 0.0, vec![(0.0, 0.0, 3.0), (1.0, 0.0, 3.0)]),
+        ("one two", &[(3, 3)], 0.0, vec![]),
+        ("one two three", &[(0, 13)], 4.0, vec![(0.0, -1.0, 10.0)]),
+        ("one two three", &[(8, 13)], 4.0, vec![(0.0, 4.0, 5.0)]),
+    ] {
+        // Act
+        let found = searched_area(&model(text), places, scroll_left);
+
+        // Assert
+        assert_eq!(found, expected, "{places:?} of {text:?}, scrolled by {scroll_left}");
     }
 }
 

@@ -82,7 +82,8 @@ pub(crate) fn replace_all_in_place(
     start_step(quick_find, search, (REPLACE_ALL_IN_FILES, &arguments), ((query, place), |step| FileGoal::Replace { step }), app)
 }
 
-/// Lists every match of `query` in `place` in the results of Find in Files (QUICKFIND-017), for the box of `search`, and returns the number of that operation
+/// Lists every match of `query` in `place` in the results of Find in Files (QUICKFIND-017), for the box of `search`, of which it lists only the area when that
+/// is the place, and returns the number of that operation
 /// if there is one.
 ///
 /// # Errors
@@ -94,7 +95,18 @@ pub(crate) fn list_in_place(
     (query, place): (TextQuery, BoxPlace),
     app: &mut App,
 ) -> Result<Option<u64>, String> {
-    let operation = run_in_files(FIND_ALL_IN_FILES, &search_arguments(&query, place), app)?;
+    let known = search.read(app);
+    let parts = known.area().filter(|_| known.place() == Some(place)).map(|area| area.parts().cloned().ok_or("The block at the caret is not known yet."));
+    let arguments = match parts.transpose()? {
+        // Nothing is left of it, which is no text that names parts.
+        Some(gone) if gone.is_empty() => return Err(not_found(&query)),
+        Some(searched) => {
+            let of_document = search_arguments(&query, BoxPlace::CurrentDocument);
+            of_document.with("searchedParts", searched.to_string()).with("partLabel", known.place_label(place, app).to_string())
+        }
+        None => search_arguments(&query, place),
+    };
+    let operation = run_in_files(FIND_ALL_IN_FILES, &arguments, app)?;
     if let Some(started) = operation.filter(|_| place.is_wider()) {
         let path = search.read(app).path.clone();
         quick_find.update(app, |this, _| this.file_operations.push(FileOperation { operation: started, path, query, place, goal: FileGoal::List }));

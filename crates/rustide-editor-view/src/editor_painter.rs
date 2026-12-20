@@ -21,6 +21,8 @@ use crate::{
 pub(crate) struct EditorPaint {
     /// What to paint.
     pub(crate) frame: EditorFrame,
+    /// The lines of the part that a search is limited to (QUICKFIND-038).
+    pub(crate) searched_area: Vec<FrameRectangle>,
     /// The marks behind the text, in the order in which they are painted.
     pub(crate) marks: Vec<ColoredMarks<FrameRectangle>>,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
@@ -94,11 +96,13 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
                 BorderStyle::Solid,
             ));
         }
+        let text_bounds = rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height));
+        window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_searched_area(paint, &at, window));
         paint_fills(&paint.frame.selection, to_color(colors.selection_fill), &at, geometry.text_left, window);
         for marks in &paint.marks {
             paint_fills(&marks.places, to_color(marks.color), &at, geometry.text_left, window);
         }
-        window.with_content_mask(Some(ContentMask { bounds: rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height)) }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             for row in &paint.frame.rows {
                 paint_classified_text(&row.text, &row.runs, at(row.text_left, row.top), paint, window, app);
                 if let Some(collapsed) = &row.collapsed_box {
@@ -130,6 +134,20 @@ fn paint_fills(rectangles: &[FrameRectangle], color: Hsla, at: &impl Fn(f32, f32
     for rectangle in rectangles {
         let left = rectangle.left.max(text_left);
         window.paint_quad(fill(Bounds::new(at(left, rectangle.top), size(px(rectangle.left + rectangle.width - left), px(rectangle.height))), color));
+    }
+}
+
+/// Paints the part of the text that a search is limited to: a rectangle with a border of its own for each line (THEMEDARK-328).
+fn paint_searched_area(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    for line in &paint.searched_area {
+        window.paint_quad(quad(
+            Bounds::new(at(line.left, line.top), size(px(line.width), px(line.height))),
+            px(0.0),
+            to_color(paint.colors.searched_area),
+            px(1.0),
+            to_color(paint.colors.searched_area_border),
+            BorderStyle::Solid,
+        ));
     }
 }
 

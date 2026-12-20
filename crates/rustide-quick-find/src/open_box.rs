@@ -1,13 +1,15 @@
 //! The [`OpenBox`] type.
 
-use gpui::Entity;
+use gpui::{Entity, Task};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_text_search::{TextPattern, TextQuery};
 
 use crate::{
     box_place::BoxPlace,
+    document_area::WHOLE_DOCUMENT,
     find_box::FindBox,
     found::{Found, Matches},
+    searched_area::{KnownBlocks, SearchedArea},
 };
 
 /// The open box of a document.
@@ -23,6 +25,14 @@ pub(crate) struct OpenBox {
     pub(crate) is_replace_shown: bool,
     /// Where it looks (QUICKFIND-030).
     pub(crate) place: BoxPlace,
+    /// The part of the document that is the place, when it is one.
+    pub(crate) area: Option<SearchedArea>,
+    /// The blocks of the document, which can be those of an older text.
+    pub(crate) blocks: Option<KnownBlocks>,
+    /// Looks for the blocks, while it does.
+    pub(crate) finding_blocks: Option<Task<()>>,
+    /// Whether the block at the caret becomes the place as soon as the blocks are known.
+    pub(crate) waits_for_block: bool,
     /// Whether a command has found nothing in all of that place, since what the box looks for changed last (QUICKFIND-035).
     pub(crate) is_nowhere: bool,
     /// Where the search begins (QUICKFIND-010, QUICKFIND-018), in the text as the search saw it last.
@@ -45,7 +55,7 @@ impl OpenBox {
 
     /// Returns the matches in the text at `version`, or `None` when it was not searched yet for what the box looks for.
     pub(crate) fn matches_at(&self, version: TextVersion) -> Option<&Matches> {
-        self.found.as_ref().filter(|found| found.answers(&self.query, version))?.matches.as_ref().ok()
+        self.found.as_ref().filter(|found| found.answers(&self.query, self.area_number(), version))?.matches.as_ref().ok()
     }
 
     /// Returns whether a search for what the box looks for has ended, also in an older text.
@@ -53,8 +63,13 @@ impl OpenBox {
         self.found_for_query().is_some()
     }
 
-    /// Returns what the last search found, if it looked for the same.
+    /// Returns what the last search found, if it looked for the same in the same area.
     fn found_for_query(&self) -> Option<&Found> {
-        self.found.as_ref().filter(|found| found.query == self.query)
+        self.found.as_ref().filter(|found| found.query == self.query && found.area == self.area_number())
+    }
+
+    /// Returns the number of the area that is searched, or [`WHOLE_DOCUMENT`].
+    fn area_number(&self) -> u64 {
+        self.area.as_ref().map_or(WHOLE_DOCUMENT, |area| area.number)
     }
 }

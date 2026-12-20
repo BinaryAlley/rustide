@@ -6,6 +6,8 @@ use std::{
 };
 
 use regex::Regex;
+use rustide_text::ByteOffset;
+use rustide_text_search::SearchedParts;
 
 use crate::{line_cursor::LineCursor, search_result::SearchResult};
 
@@ -33,6 +35,16 @@ impl MatchingLines {
     /// Finding all matches of a text can take time that grows with the square of its length, so whether to go on is asked for each match.
     pub(crate) fn find(text: &str, pattern: &Regex, should_keep_results: bool, is_stopped: &AtomicBool) -> Option<Self> {
         Self::at(text, pattern.find_iter(text).map(|found| found.range()), should_keep_results, is_stopped)
+    }
+
+    /// Returns those lines in which matches begin that are wholly inside `parts` of the text, as [`Self::find`] does. The pattern still sees the whole text.
+    pub(crate) fn find_within(text: &str, (pattern, parts): (&Regex, &SearchedParts), should_keep_results: bool, is_stopped: &AtomicBool) -> Option<Self> {
+        let last_end = parts.extent().map_or(0, |extent| extent.end.get());
+        let places = pattern.find_iter(text).map(|found| found.range()).take_while(|place| place.start <= last_end);
+        // One that counts only because the search was stopped is not looked at any more.
+        let is_searched =
+            |place: &Range<usize>| parts.contains(&(ByteOffset::new(place.start)..ByteOffset::new(place.end))) || is_stopped.load(Ordering::Relaxed);
+        Self::at(text, places.filter(is_searched), should_keep_results, is_stopped)
     }
 
     /// Returns the lines of `text` in which the parts `matches` begin, which are in order, as [`Self::find`] does.

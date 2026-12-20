@@ -4,6 +4,7 @@ mod active_search;
 mod active_step;
 mod block_list;
 mod chosen_folders;
+mod document_part;
 mod edited_files;
 mod file_filter;
 mod file_text;

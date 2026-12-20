@@ -94,7 +94,7 @@ pub struct EditorView {
     /// The text an input method is composing, which it may still replace.
     pub(crate) marked: Option<Range<ByteOffset>>,
     /// Finds the text's regions; `None` for files no provider serves.
-    structure_provider: Option<Arc<dyn StructureProvider>>,
+    pub(crate) structure_provider: Option<Arc<dyn StructureProvider>>,
     /// The marker that starts a line comment in the file's language, for the comment commands; `None` when it has none.
     line_comment: Option<&'static str>,
     /// Decides the indentation of the file's lines, given to the model when the file is open; `None` for files no
@@ -141,6 +141,8 @@ pub struct EditorView {
     pub(crate) is_following_pointer: bool,
     /// The marks that features have put on the text.
     pub(crate) marks: EditorMarks,
+    /// How often the user has clicked into the text.
+    pub(crate) click_count: u64,
     /// The upper right corner, with the box that a feature puts there.
     pub(crate) corner: EditorCorner,
     /// What gets the focus with the next drawing.
@@ -292,6 +294,7 @@ impl EditorView {
                 navigation_point: None,
                 is_following_pointer: false,
                 marks: EditorMarks::default(),
+                click_count: 0,
                 corner: EditorCorner::default(),
                 wanted_focus: None,
                 step_names: HashMap::new(),

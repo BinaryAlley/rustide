@@ -45,6 +45,7 @@ impl EditorView {
         let caret_row = display.row_of_line(snapshot.line_of(model.selection().head)).get();
         let metrics = &theme.metrics;
         let paint = EditorPaint {
+            searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),

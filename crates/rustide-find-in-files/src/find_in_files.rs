@@ -22,6 +22,7 @@ use crate::{
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, OtherStart, StepCourse, StepDirection, StepStart},
     grouping::{GROUP_BY_SETTING, LIST_VIEW_SETTING},
+    look_in::LookIn,
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
     replacement::{ReplacementRequest, start_replacing},
@@ -275,7 +276,12 @@ impl FindInFiles {
     fn checked(&self, request: &SearchRequest, app: &App) -> Result<(TextPattern, SearchPlace), String> {
         let pattern = TextPattern::new(&request.choices.query)?;
         request.choices.file_types.check()?;
-        Ok((pattern, self.places.place(&request.choices.look_in, app)?))
+        let place = match &request.part {
+            Some((parts, label)) if request.choices.look_in == LookIn::CurrentDocument => self.places.part_of_document(parts.clone(), label, app)?,
+            Some(_) => return Err("Only the current document can be searched in parts.".to_owned()),
+            None => self.places.place(&request.choices.look_in, app)?,
+        };
+        Ok((pattern, place))
     }
 
     /// Looks for the match of `request` that `direction` leads to, goes there once it is found, and returns the number of the operation (FINDFILES-023).

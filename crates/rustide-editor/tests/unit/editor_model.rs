@@ -1,6 +1,6 @@
 //! Unit tests for [`EditorModel`].
 
-use std::fmt::Debug;
+use std::{fmt::Debug, ops::Range};
 
 use proptest::prelude::*;
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
@@ -773,6 +773,26 @@ fn insert_carets_at_all_matching_when_called_should_select_every_occurrence() {
     assert_eq!(carets_of(&editor), [(0, 3), (8, 11), (12, 15)], "EDITOR-099");
     assert_eq!(editor.selection(), Selection::new(ByteOffset::new(8), ByteOffset::new(11)), "the primary caret stays primary");
     assert!(!model("").insert_carets_at_all_matching(), "an empty text has nothing to match");
+}
+
+/// A search can be limited to a rectangle (QUICKFIND-034): what counts are its lines that reach its columns.
+#[test]
+fn selected_rectangle_when_the_selection_is_one_should_return_its_lines() {
+    // Arrange
+    let mut editor = model("abc\n\nabcdef\n");
+    let before = editor.selected_rectangle();
+
+    // Act
+    for movement in [Movement::Down, Movement::Down, Movement::Right, Movement::Right] {
+        editor.extend_column_selection(movement);
+    }
+
+    // Assert
+    let places =
+        |selected: Option<Vec<Range<ByteOffset>>>| selected.map(|all| all.iter().map(|range| (range.start.get(), range.end.get())).collect::<Vec<_>>());
+    assert_eq!((places(before), places(editor.selected_rectangle())), (None, Some(vec![(0, 2), (5, 7)])));
+    editor.select_all();
+    assert_eq!(editor.selected_rectangle(), None);
 }
 
 #[test]

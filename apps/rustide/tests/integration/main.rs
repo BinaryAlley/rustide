@@ -23,6 +23,7 @@ mod options_and_agents;
 mod options_tree;
 mod output_window;
 mod quick_find;
+mod quick_find_block;
 mod quick_find_places;
 mod start_or_exit;
 mod undo_redo;

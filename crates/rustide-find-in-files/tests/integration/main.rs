@@ -22,6 +22,7 @@ mod messages;
 mod miscellaneous_files;
 mod new_text;
 mod open_lists;
+mod part_of_document;
 mod refused_search;
 mod replace_all;
 mod replace_next;

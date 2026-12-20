@@ -8,18 +8,20 @@ use rustide_theme::{ThemeColor, ThemeColors};
 use rustide_user_interface::TextMarkKind;
 
 use crate::{
-    editor_frame::{EditorFrame, FrameRectangle, Viewport},
+    editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
     editor_geometry::{EditorGeometry, to_count, to_float},
     scroll_bar_marks::ScrollBarMarks,
 };
 
-/// The marks that features have put on the text (QUICKFIND-014), and where those of the scroll bar are.
+/// The marks that features have put on the text (QUICKFIND-014), where those of the scroll bar are, and the area that a search is limited to (QUICKFIND-038).
 #[derive(Debug, Default)]
 pub(crate) struct EditorMarks {
     /// The marks of each kind that has some, in the order in which they are drawn.
     kinds: Vec<(&'static TextMarkKind, TextMarks)>,
     /// Where the marks in the scroll bar are; `None` after the marks have changed.
     scroll_bar: Option<ScrollBarMarks>,
+    /// The part of the text that a search is limited to, if one is.
+    area: Option<TextMarks>,
 }
 
 /// Marks of one color.
@@ -42,6 +44,28 @@ impl EditorMarks {
         self.scroll_bar = None;
     }
 
+    /// Makes `area` the part of the text that a search is limited to, or none.
+    pub(crate) fn set_area(&mut self, area: Option<TextMarks>) {
+        self.area = area;
+    }
+
+    /// Returns the rectangle of each line of that part in `frame`, which shows `model` in `viewport`. A line that goes on to the left of the view has its left
+    /// edge, where a border is, out of view too.
+    pub(crate) fn searched_area(&self, model: &EditorModel, frame: &EditorFrame, (geometry, viewport): (&EditorGeometry, Viewport)) -> Vec<FrameRectangle> {
+        let Some(area) = self.area.as_ref().filter(|marks| is_known(marks, model)) else { return Vec::new() };
+        let map = map_to(model, area);
+        let mut rectangles = Vec::new();
+        for (row, shown) in shown_lines(model, frame, (geometry, viewport)) {
+            rectangles.extend(area.touching(shown.range.clone(), &map).into_iter().filter(|part| !part.is_empty()).filter_map(|part| {
+                let covered = shown.rectangle_of(&part, row.top, (geometry, viewport))?;
+                let is_cut = shown.range.start.get() > shown.line_start && part.start < shown.range.start;
+                let beyond = if is_cut { geometry.character_width } else { 0.0 };
+                Some(FrameRectangle { left: covered.left - beyond, width: covered.width + beyond, ..covered })
+            }));
+        }
+        rectangles
+    }
+
     /// Returns the marks behind the text of `frame`, which shows `model` in `viewport`, in the order in which they are drawn. An empty mark is `line_width`
     /// wide.
     pub(crate) fn behind_text(
@@ -58,18 +82,11 @@ impl EditorMarks {
         if known.is_empty() {
             return drawn;
         }
-        // The name of a collapsed region stands in place of its line, whose marks would be behind other letters.
-        for row in frame.rows.iter().filter(|row| row.collapsed_box.is_none() || !row.text.is_empty()) {
-            let Some(shown) = ShownLine::new(model, LineIndex::new(row.number.saturating_sub(1)), geometry, viewport) else { continue };
+        for (row, shown) in shown_lines(model, frame, (geometry, viewport)) {
             for ((_, marks, map), colored) in known.iter().zip(&mut drawn) {
                 colored.places.extend(marks.touching(shown.range.clone(), map).into_iter().filter_map(|mark| {
-                    let (start, width) = shown.columns_of(&mark)?;
-                    Some(FrameRectangle {
-                        left: geometry.x_of_column(to_float(start), viewport.scroll_left),
-                        top: row.top,
-                        width: if width == 0 { line_width } else { to_float(width) * geometry.character_width },
-                        height: geometry.line_height,
-                    })
+                    let covered = shown.rectangle_of(&mark, row.top, (geometry, viewport))?;
+                    Some(if covered.width > 0.0 { covered } else { FrameRectangle { width: line_width, ..covered } })
                 }));
             }
         }
@@ -89,6 +106,17 @@ impl EditorMarks {
         let kinds = self.scroll_bar.iter().flat_map(ScrollBarMarks::places);
         kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), places })).collect()
     }
+}
+
+/// Returns the rows of `frame` with what `viewport` shows of their lines of `model`. The name of a collapsed region stands in place of its line, whose marks
+/// would be behind other letters, so such a row is left out.
+fn shown_lines<'frame>(
+    model: &EditorModel,
+    frame: &'frame EditorFrame,
+    (geometry, viewport): (&EditorGeometry, Viewport),
+) -> impl Iterator<Item = (&'frame FrameRow, ShownLine)> {
+    let rows = frame.rows.iter().filter(|row| row.collapsed_box.is_none() || !row.text.is_empty());
+    rows.filter_map(move |row| Some((row, ShownLine::new(model, LineIndex::new(row.number.saturating_sub(1)), geometry, viewport)?)))
 }
 
 /// Returns whether `model` knows the version of `marks`.
@@ -144,6 +172,17 @@ impl ShownLine {
         };
         let at = |offset: usize| ByteOffset::new(line_start.saturating_add(offset));
         Some(Self { line_start, line_end: line_start.saturating_add(text.len()), range: at(start)..at(end), characters, end_column })
+    }
+
+    /// Returns what `mark` covers of the line, which is drawn at `top`, or `None` when that is nothing. An empty mark has no width.
+    fn rectangle_of(&self, mark: &Range<ByteOffset>, top: f32, (geometry, viewport): (&EditorGeometry, Viewport)) -> Option<FrameRectangle> {
+        let (start, width) = self.columns_of(mark)?;
+        Some(FrameRectangle {
+            left: geometry.x_of_column(to_float(start), viewport.scroll_left),
+            top,
+            width: to_float(width) * geometry.character_width,
+            height: geometry.line_height,
+        })
     }
 
     /// Returns the first column in view that `mark` covers and how many, none for an empty one, or `None` when it covers nothing here. One that goes on in the

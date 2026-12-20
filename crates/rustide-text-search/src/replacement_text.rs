@@ -10,6 +10,8 @@ use std::{
 use regex::{Captures, Regex};
 use rustide_text::{ByteOffset, LineEnding, TextEdit};
 
+use crate::SearchedParts;
+
 /// The most bytes that a text has after its matches were replaced: 64 MB (FINDFILES-057).
 pub const MAXIMUM_REPLACED_LENGTH: usize = 64_000_000;
 
@@ -65,21 +67,35 @@ impl PatternReplacement {
     ///
     /// Returns in a sentence that the text would be too large afterwards.
     pub fn edits(&self, text: &str, pattern: &Regex, is_stopped: &AtomicBool) -> Option<Result<Vec<TextEdit>, String>> {
+        self.edits_within(text, pattern, None, is_stopped)
+    }
+
+    /// Returns the same for the matches that count in a search limited to `parts` of the text, or for every match without them.
+    ///
+    /// # Errors
+    ///
+    /// Returns in a sentence that the text would be too large afterwards.
+    pub fn edits_within(&self, text: &str, pattern: &Regex, parts: Option<&SearchedParts>, is_stopped: &AtomicBool) -> Option<Result<Vec<TextEdit>, String>> {
         let line_break = line_break_of(text);
         let mut edits: Vec<TextEdit> = Vec::new();
         let (mut inserted_length, mut removed_length) = (0_usize, 0_usize);
-        for found in pattern.captures_iter(text) {
+        let last_end = parts.map_or(text.len(), |searched| searched.extent().map_or(0, |extent| extent.end.get()));
+        for found in pattern.captures_iter(text).take_while(|found| found.get_match().start() <= last_end) {
             if is_stopped.load(Ordering::Relaxed) {
                 return None;
             }
             let place = found.get_match().range();
+            let range = ByteOffset::new(place.start)..ByteOffset::new(place.end);
+            if parts.is_some_and(|searched| !searched.contains(&range)) {
+                continue;
+            }
             let new_text = self.for_match(&found, line_break);
             inserted_length = inserted_length.saturating_add(new_text.len());
             removed_length = removed_length.saturating_add(place.len());
             if inserted_length > MAXIMUM_REPLACED_LENGTH {
                 return Some(Err(TOO_LARGE.to_owned()));
             }
-            edits.push(TextEdit::new(ByteOffset::new(place.start)..ByteOffset::new(place.end), new_text));
+            edits.push(TextEdit::new(range, new_text));
         }
         let length = text.len().saturating_sub(removed_length).saturating_add(inserted_length);
         Some(if !edits.is_empty() && length > MAXIMUM_REPLACED_LENGTH { Err(TOO_LARGE.to_owned()) } else { Ok(edits) })

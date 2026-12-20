@@ -39,10 +39,7 @@ impl TreeSitterDocumentClassifier {
             tracing::warn!(%error, "a syntax tree grammar could not be loaded");
             return None;
         }
-        let mut read = |byte: usize, _: Point| -> &[u8] {
-            snapshot.chunk_at(ByteOffset::new(byte)).and_then(|(chunk, start)| chunk.as_bytes().get(byte.saturating_sub(start.get())..)).unwrap_or_default()
-        };
-        self.parser.parse_with_options(&mut read, old_tree, None)
+        parse_with(&mut self.parser, snapshot, old_tree)
     }
 
     /// Parses `snapshot` incrementally from `old_tree`, the tree of `previous_text`, which `change` turned into
@@ -262,9 +259,17 @@ impl<'snapshot> Iterator for NodeChunks<'snapshot> {
     }
 }
 
+/// Parses `snapshot` with `parser`, reusing `old_tree` when given, or returns `None` when the parser gave up.
+pub(crate) fn parse_with(parser: &mut Parser, snapshot: &TextSnapshot, old_tree: Option<&Tree>) -> Option<Tree> {
+    let mut read = |byte: usize, _: Point| -> &[u8] {
+        snapshot.chunk_at(ByteOffset::new(byte)).and_then(|(chunk, start)| chunk.as_bytes().get(byte.saturating_sub(start.get())..)).unwrap_or_default()
+    };
+    parser.parse_with_options(&mut read, old_tree, None)
+}
+
 /// Returns the parser's included ranges for `parsed`: the whole text when it is empty, and otherwise its ranges, or one
 /// empty range when every range is empty, so that nothing is parsed.
-fn included_ranges(snapshot: &TextSnapshot, parsed: &[Range<ByteOffset>]) -> Vec<tree_sitter::Range> {
+pub(crate) fn included_ranges(snapshot: &TextSnapshot, parsed: &[Range<ByteOffset>]) -> Vec<tree_sitter::Range> {
     if parsed.is_empty() {
         return Vec::new();
     }

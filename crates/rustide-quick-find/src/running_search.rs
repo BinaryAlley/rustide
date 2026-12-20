@@ -14,6 +14,8 @@ use rustide_text_search::TextQuery;
 pub(crate) struct RunningSearch {
     /// What it looks for.
     pub(crate) query: TextQuery,
+    /// The number of the area that it looks in, or [`crate::document_area::WHOLE_DOCUMENT`].
+    pub(crate) area: u64,
     /// Whether it works out a replacement. One that was started is always carried out (QUICKFIND-024).
     pub(crate) is_replacement: bool,
     /// Stops it when set.
@@ -23,14 +25,15 @@ pub(crate) struct RunningSearch {
 }
 
 impl RunningSearch {
-    /// Creates the search for `query` whose end `following` waits for, and that ends early once `is_stopped` is set.
-    pub(crate) const fn new(query: TextQuery, is_stopped: Arc<AtomicBool>, following: Task<()>) -> Self {
-        Self { query, is_replacement: false, is_stopped, _following: following }
+    /// Creates the search for `query` in the area with the number `area`, whose end `following` waits for, and that ends early once `is_stopped` is set.
+    pub(crate) fn new((query, area): (TextQuery, u64), is_stopped: Arc<AtomicBool>, following: Task<()>) -> Self {
+        Self { query, area, is_replacement: false, is_stopped, _following: following }
     }
 
-    /// Creates the work on a replacement of the matches of `query`, whose end `following` waits for, and that ends early once `is_stopped` is set.
-    pub(crate) const fn for_replacement(query: TextQuery, is_stopped: Arc<AtomicBool>, following: Task<()>) -> Self {
-        Self { query, is_replacement: true, is_stopped, _following: following }
+    /// Creates the work on a replacement of the matches of `query` in the area with the number `area`, whose end `following` waits for, and that ends early
+    /// once `is_stopped` is set.
+    pub(crate) fn for_replacement((query, area): (TextQuery, u64), is_stopped: Arc<AtomicBool>, following: Task<()>) -> Self {
+        Self { query, area, is_replacement: true, is_stopped, _following: following }
     }
 
     /// Makes the search end as soon as it can.

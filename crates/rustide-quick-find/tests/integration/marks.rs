@@ -13,9 +13,9 @@ type Ending = fn(&QuickFindShell);
 /// How many marks are painted. A color that the theme also uses for something else, such as the selection, counts there too, so tests compare with a text
 /// that has no box over it ([`Marks::without_a_box`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Marks {
+pub(crate) struct Marks {
     /// Behind the text, for all matches but the selected one.
-    matches: usize,
+    pub(crate) matches: usize,
     /// Behind the text, for the selected match.
     selected: usize,
     /// In the scroll bar.
@@ -36,7 +36,7 @@ impl Marks {
     }
 
     /// Counts the marks that the window of `shell` shows now. The text of the tests is in its left half, and the scroll bar at its right edge.
-    fn of(shell: &mut QuickFindShell) -> Self {
+    pub(crate) fn of(shell: &mut QuickFindShell) -> Self {
         let Some(window) = &mut shell.window else { return Self { matches: 0, selected: 0, in_scroll_bar: 0 } };
         let quads = window.update(|drawn, _| drawn.painted_quads());
         let middle = quads.iter().map(|quad| quad.bounds.right().as_f32()).fold(0.0, f32::max) / 2.0;

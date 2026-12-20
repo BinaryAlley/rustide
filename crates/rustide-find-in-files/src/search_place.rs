@@ -4,9 +4,11 @@ use std::{path::PathBuf, slice};
 
 use rustide_workspace::NodeKey;
 
+use crate::document_part::DocumentPart;
+
 /// Where a search looks, once it is known which project, folder or document the current one is. Searching again looks in the same place, whatever is active by
 /// then (FINDFILES-041).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) enum SearchPlace {
     /// The files of the whole solution.
     Solution,
@@ -20,6 +22,8 @@ pub(crate) enum SearchPlace {
     OpenDocuments,
     /// The document of this file, or the file when it is closed.
     Document(PathBuf),
+    /// This part of an open document.
+    Part(DocumentPart),
 }
 
 impl SearchPlace {
@@ -28,7 +32,7 @@ impl SearchPlace {
         match self {
             Self::Folder(folder) => slice::from_ref(folder),
             Self::Folders(folders) => folders,
-            Self::Solution | Self::Project(_) | Self::OpenDocuments | Self::Document(_) => &[],
+            Self::Solution | Self::Project(_) | Self::OpenDocuments | Self::Document(_) | Self::Part(_) => &[],
         }
     }
 }

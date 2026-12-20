@@ -1,7 +1,8 @@
 //! The [`FindBox`] type: the box over the editor (QUICKFIND-001, QUICKFIND-002).
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Subscription, WeakEntity, Window, point,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, SharedString, Subscription, WeakEntity,
+    Window, point,
 };
 use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_editor::ZoomLevel;
@@ -228,6 +229,11 @@ impl FindBox {
                 places.into_iter().map(ListRow::Place).collect()
             }
         }
+    }
+
+    /// Returns what the box calls `place`.
+    pub(crate) fn place_label(&self, place: BoxPlace, app: &App) -> SharedString {
+        self.search.upgrade().map_or_else(|| place.label().into(), |search| search.read(app).place_label(place, app))
     }
 
     /// Takes the row `chosen` of the open list, which closes.

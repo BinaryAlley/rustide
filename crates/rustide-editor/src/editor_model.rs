@@ -115,6 +115,12 @@ impl EditorModel {
         &self.selections
     }
 
+    /// Returns what is selected in each line of the rectangle that is selected, from top to bottom, without the lines where that is nothing; or `None` when the
+    /// selection is no rectangle.
+    pub fn selected_rectangle(&self) -> Option<Vec<Range<ByteOffset>>> {
+        self.column_selection.map(|_| self.selections.all().map(|selection| selection.range()).filter(|range| !range.is_empty()).collect())
+    }
+
     /// Returns the line ending new lines get.
     pub const fn line_ending(&self) -> LineEnding {
         self.line_ending

@@ -185,7 +185,7 @@ impl FindBox {
             .pl(to_pixels(metrics.find_box_place_inset))
             .bg(to_color(fill))
             .text_color(to_color(colors.find_box_text))
-            .child(place.label());
+            .child(self.place_label(place, context));
         let arrow = centered("quick-find-place-arrow", metrics.find_box_arrow_width)
             .debug_selector(|| "quick-find-place-arrow".to_owned())
             .bg(to_color(arrow_fill))

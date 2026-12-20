@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rustide_platform::normalize_lexically;
 use rustide_text::TextSnapshot;
+use rustide_text_search::SearchedParts;
 
 use crate::path_key::PathKey;
 
@@ -26,6 +27,8 @@ pub(crate) struct FileToSearch {
 pub(crate) enum TextSource {
     /// From the document that is open, as it was when the search began (FINDFILES-011).
     Document(TextSnapshot),
+    /// The same, but only matches in these parts count. They are in this text, so it is searched as it was even when it was edited since.
+    Part(TextSnapshot, SearchedParts),
     /// From the disk.
     Disk,
     /// From nowhere, for this reason: the file counts as unread.

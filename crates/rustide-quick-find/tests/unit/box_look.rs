@@ -12,7 +12,7 @@ fn query_for(text: &str) -> TextQuery {
 
 /// Returns the look of a box with a text and the number `number`.
 fn look_with(number: Option<MatchNumber>) -> BoxLook {
-    BoxLook { query: query_for("cart"), error: None, number, has_selection: false, place: BoxPlace::CurrentDocument, is_nowhere: false }
+    BoxLook { query: query_for("cart"), error: None, number, place: BoxPlace::CurrentDocument, is_nowhere: false }
 }
 
 #[test]

@@ -9,11 +9,13 @@ use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextQuery};
 
-/// What a search of a whole document has ended with.
+/// What a search of a document, or of an area of it, has ended with.
 #[derive(Debug)]
 pub(crate) struct Found {
     /// What was looked for.
     pub(crate) query: TextQuery,
+    /// The number of the area that was searched, or [`crate::document_area::WHOLE_DOCUMENT`].
+    pub(crate) area: u64,
     /// The version of the text that was searched.
     pub(crate) version: TextVersion,
     /// The matches, or why nothing could be looked for.
@@ -32,9 +34,9 @@ pub(crate) struct Matches {
 }
 
 impl Found {
-    /// Returns whether this is what a search for `query` in the text at `version` finds.
-    pub(crate) fn answers(&self, query: &TextQuery, version: TextVersion) -> bool {
-        self.version == version && self.query == *query
+    /// Returns whether this is what a search for `query` in the area with the number `area` of the text at `version` finds.
+    pub(crate) fn answers(&self, query: &TextQuery, area: u64, version: TextVersion) -> bool {
+        self.version == version && self.area == area && self.query == *query
     }
 }
 

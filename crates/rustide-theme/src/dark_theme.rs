@@ -129,6 +129,8 @@ const fn dark_colors() -> ThemeColors {
         find_match: ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC),                   // THEMEDARK-324, 80% of 255
         find_match_scroll_bar: ThemeColor::rgb(0x77, 0x38, 0x00),               // THEMEDARK-325
         find_match_selected: ThemeColor::rgb(0x26, 0x4F, 0x78),                 // THEMEDARK-326
+        searched_area: ThemeColor::rgba(0x0F, 0x20, 0x2D, 0xCC),                // THEMEDARK-328, 80% of 255
+        searched_area_border: ThemeColor::rgb(0x81, 0x85, 0x8D),                // THEMEDARK-328
         find_box_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                       // THEMEDARK-320
         find_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),                     // THEMEDARK-320
         find_box_focus_line: ThemeColor::rgb(0x71, 0x60, 0xE8),                 // THEMEDARK-320

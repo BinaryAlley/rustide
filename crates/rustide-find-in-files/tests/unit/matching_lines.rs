@@ -3,6 +3,8 @@
 use std::sync::atomic::AtomicBool;
 
 use regex::Regex;
+use rustide_text::ByteOffset;
+use rustide_text_search::SearchedParts;
 
 use crate::{matching_lines::MatchingLines, search_result::SearchResult};
 
@@ -21,6 +23,24 @@ fn find_when_results_are_not_kept_should_still_count_them() {
     assert_eq!((kept.count, kept.results.len()), (2, 2));
     assert_eq!(kept.size, kept.results.iter().map(SearchResult::size).sum::<usize>());
     assert_eq!((counted.count, counted.results.len(), counted.size), (2, 0, 0));
+}
+
+/// Covers QUICKFIND-017: of a part of a text, only the matches wholly inside count, and what they look at around them is the whole text.
+#[test]
+fn find_within_when_matches_reach_out_of_the_parts_should_leave_them_out() {
+    let parts = SearchedParts::new([1..6, 9..13].map(|place| ByteOffset::new(place.start)..ByteOffset::new(place.end)));
+    for (expression, expected) in [("ab", vec![2, 3]), ("^ab", vec![2, 3]), ("ab$", vec![3]), ("ab\\nab", vec![])] {
+        // Arrange
+        let pattern = Regex::new(&format!("(?m){expression}")).expect("the expression is valid");
+
+        // Act
+        let found = MatchingLines::find_within("ab\nab ab\nab\nab", (&pattern, &parts), true, &AtomicBool::new(false)).expect("it goes to its end");
+        let stopped = MatchingLines::find_within("ab\nab ab\nab\nab", (&pattern, &parts), true, &AtomicBool::new(true));
+
+        // Assert
+        assert_eq!(found.results.iter().map(|result| result.position.line).collect::<Vec<_>>(), expected, "{expression}");
+        assert_eq!(stopped, None, "{expression}");
+    }
 }
 
 /// Covers FINDFILES-021: one file can have so many matches that Stop has to work inside it.

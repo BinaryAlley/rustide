@@ -8,12 +8,14 @@ use std::{
 use gpui::{App, Entity};
 use rustide_platform::{PathDestination, is_same_path, normalize_lexically};
 use rustide_text::TextSnapshot;
+use rustide_text_search::SearchedParts;
 use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, SolutionService};
 use rustide_workspace::{NodeId, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
     chosen_folders::ChosenFolders,
+    document_part::DocumentPart,
     file_types::FileTypes,
     files_to_search::{FileListing, FilesToSearch},
     find_step::StepStart,
@@ -80,6 +82,25 @@ impl PlacesToLookIn {
         }
     }
 
+    /// Returns the place for `parts` of the active document, which the results call `label`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is none.
+    pub(crate) fn part_of_document(&self, parts: SearchedParts, label: &str, app: &App) -> Result<SearchPlace, String> {
+        let entry = self.documents.read(app).active().ok_or("No document is open.")?;
+        DocumentPart::new(entry, parts, label, app).map(SearchPlace::Part)
+    }
+
+    /// Returns where `place` is now: a part of a document has moved with the edits there (QUICKFIND-017).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nobody knows.
+    pub(crate) fn moved(place: &SearchPlace, app: &App) -> Result<SearchPlace, String> {
+        if let SearchPlace::Part(part) = place { part.moved(app).map(SearchPlace::Part) } else { Ok(place.clone()) }
+    }
+
     /// Returns what a search in `place` that starts now looks at, with the file types and the miscellaneous files as `choices` say.
     ///
     /// # Errors
@@ -103,10 +124,14 @@ impl PlacesToLookIn {
             SearchPlace::Folders(folders) => FileListing::Folders(folders.clone()),
             SearchPlace::OpenDocuments => FileListing::Files(well.documents().into_iter().map(|entry| entry.path().to_path_buf()).collect()),
             SearchPlace::Document(path) => FileListing::Files(vec![path.clone()]),
+            SearchPlace::Part(part) => {
+                let (text, parts) = part.text(app)?;
+                FileListing::Part { path: part.path().to_path_buf(), text, parts }
+            }
         };
         let documents = well.documents().into_iter().map(|entry| (entry.path().to_path_buf(), entry.text_snapshot(app))).collect();
         // Whoever searches the document in front of them means it, whatever its type is.
-        let file_types = if matches!(place, SearchPlace::Document(_)) { FileTypes::ALL_FILES } else { choices.file_types.clone() };
+        let file_types = if matches!(place, SearchPlace::Document(_) | SearchPlace::Part(_)) { FileTypes::ALL_FILES } else { choices.file_types.clone() };
         Ok(FilesToSearch { listing, file_types, solution_folder: self.solution_folder(app), documents })
     }
 

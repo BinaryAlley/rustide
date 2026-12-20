@@ -4,6 +4,7 @@ use std::{rc::Rc, str::FromStr};
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_text_search::SearchedParts;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandAgentNeeds, CommandDispatcher, CommandHandler, DocumentFocus, NewText, SelectionChange, SharedSearch, StartingCommandHandler,
     ToolWindowCommandEnablement,
@@ -93,6 +94,19 @@ const FEATURE_STEP_PARAMETERS: [CommandParameter; 3] = {
         is_required: false,
     };
     [is_apart, start_at, move_focus]
+};
+
+/// What they say besides to list the matches in only a part of the active document (QUICKFIND-017).
+const FEATURE_LIST_PARAMETERS: [CommandParameter; 3] = {
+    let [is_apart] = FEATURE_PARAMETERS;
+    let searched_parts = CommandParameter {
+        name: "searchedParts",
+        description: "The only parts of the active document that are searched, with current-document: the start and the end of each in bytes, such as 7-27,30-35; all of it when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    let part_label = CommandParameter { name: "partLabel", description: "What the results call these parts.", kind: ParameterKind::Text, is_required: false };
+    [is_apart, searched_parts, part_label]
 };
 
 /// What other features say to [`STOP`].
@@ -215,7 +229,7 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
     });
     CommandDispatcher::register_starting(
         app,
-        Command::new(FIND_ALL, "Find All in Files").with_parameters(&FIND_ALL_PARAMETERS).with_feature_parameters(&FEATURE_PARAMETERS),
+        Command::new(FIND_ALL, "Find All in Files").with_parameters(&FIND_ALL_PARAMETERS).with_feature_parameters(&FEATURE_LIST_PARAMETERS),
         find_all,
     )?;
     for (id, label, direction) in steps {
@@ -310,7 +324,9 @@ fn request_of(arguments: &CommandArguments, app: &App) -> Result<SearchRequest, 
     let is_apart = flag_of(arguments, "isApart")?.unwrap_or_default();
     let chosen_last = SearchChoices::chosen_last(app);
     let base = if is_apart { chosen_last.with_first_files() } else { chosen_last };
-    Ok(SearchRequest { choices: choices_of(arguments, base)?, is_apart, start_at: number_of(arguments, "startAt")?, focus: document_focus(arguments)? })
+    let parts: Option<SearchedParts> = arguments.get("searchedParts").map(str::parse).transpose()?;
+    let part = parts.map(|searched| (searched, arguments.get("partLabel").unwrap_or_default().to_owned()));
+    Ok(SearchRequest { choices: choices_of(arguments, base)?, is_apart, part, start_at: number_of(arguments, "startAt")?, focus: document_focus(arguments)? })
 }
 
 /// Returns what `arguments` choose, and for the rest what is in `choices`.

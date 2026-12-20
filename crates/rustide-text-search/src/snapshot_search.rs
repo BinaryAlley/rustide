@@ -8,7 +8,7 @@ use std::{
 use regex::Regex;
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{FoundMatches, MAXIMUM_MATCH_COUNT, TextPattern};
+use crate::{FoundMatches, MAXIMUM_MATCH_COUNT, SearchedParts, TextPattern};
 
 /// How many bytes before and after a part of the text [`SnapshotSearch::matches_near`] searches too, for matches that begin before the part or end after it.
 const NEAR_MARGIN: usize = 4_096;
@@ -24,6 +24,8 @@ pub struct SnapshotSearch {
     regex: Regex,
     /// The whole text in one piece, which the search needs.
     text: String,
+    /// The parts in which matches count, or `None` for the whole text.
+    parts: Option<SearchedParts>,
 }
 
 impl SnapshotSearch {
@@ -34,7 +36,13 @@ impl SnapshotSearch {
     /// Returns that the pattern is too large.
     #[expect(clippy::needless_pass_by_value, reason = "the caller is on another thread than the document and has no use for the snapshot afterwards")]
     pub fn new(pattern: &TextPattern, snapshot: TextSnapshot) -> Result<Self, String> {
-        Ok(Self { regex: pattern.compile()?, text: snapshot.to_text() })
+        Ok(Self { regex: pattern.compile()?, text: snapshot.to_text(), parts: None })
+    }
+
+    /// Returns the search limited to `parts` of the text, or not limited without them.
+    #[must_use]
+    pub fn within(self, parts: Option<SearchedParts>) -> Self {
+        Self { parts, ..self }
     }
 
     /// Returns the matches from the start of the text, as many as are kept, or `None` when `is_stopped` was set meanwhile.
@@ -68,28 +76,38 @@ impl SnapshotSearch {
                 return Some(found);
             };
             (start, previous_end) = (place.end, Some(place.end));
-            if place.end >= visible.start.get() {
-                found.push(offsets(place));
-            }
+            let is_visible = place.end >= visible.start.get();
+            found.extend(Some(offsets(place)).filter(|counted| is_visible && self.counts(counted)));
         }
     }
 
     /// Returns the matches after the one that ends at `previous_end`, or from the start of the text, as many as are kept; `None` when `is_stopped` was set.
     fn collect_after(&self, mut previous_end: Option<usize>, is_stopped: &AtomicBool) -> Option<FoundMatches> {
         let mut ranges = Vec::new();
+        let last_end = self.parts.as_ref().map_or(self.text.len(), |parts| parts.extent().map_or(0, |extent| extent.end.get()));
         loop {
             if is_stopped.load(Ordering::Relaxed) {
                 return None;
             }
-            let Some(place) = self.next_match(&self.text, previous_end.unwrap_or_default(), previous_end) else {
+            let found = self.next_match(&self.text, previous_end.unwrap_or_default(), previous_end);
+            let Some(place) = found.filter(|place| place.start <= last_end) else {
                 return Some(FoundMatches { ranges, has_more: false });
             };
+            previous_end = Some(place.end);
+            let place = offsets(place);
+            if !self.counts(&place) {
+                continue;
+            }
             if ranges.len() == MAXIMUM_MATCH_COUNT {
                 return Some(FoundMatches { ranges, has_more: true });
             }
-            previous_end = Some(place.end);
-            ranges.push(offsets(place));
+            ranges.push(place);
         }
+    }
+
+    /// Returns whether the match at `place` counts.
+    fn counts(&self, place: &Range<ByteOffset>) -> bool {
+        self.parts.as_ref().is_none_or(|parts| parts.contains(place))
     }
 
     /// Returns the first match in `text` at or after `start`, but no empty one at `previous_end`, where the match before it ends. What stands before `start`

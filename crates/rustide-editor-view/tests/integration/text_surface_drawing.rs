@@ -294,3 +294,28 @@ fn set_corner_box_when_there_is_one_already_should_replace_it() {
     shell.run("window.close-document", &[]);
     assert_eq!(shell.window.debug_bounds(BOX), None);
 }
+
+/// Covers QUICKFIND-038 and AGENTS.md rule 25: the area that a search is limited to has a rectangle in each line, below every mark, moves with its text, and
+/// goes away when the feature takes it back.
+#[test]
+fn set_searched_area_when_lines_are_searched_should_paint_one_rectangle_in_each_below_the_marks() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Marks.txt", "one\n\ncart two\n").expect("the document opens");
+    let area = shell.marks(slice::from_ref(&(0..9)));
+    let fill: ColorOf = |colors| colors.searched_area;
+
+    // Act
+    shell.update(|surface, app| surface.set_searched_area(Some(area), app));
+    shell.mark(&LOWER, slice::from_ref(&(5..9)));
+
+    // Assert
+    let painted = bounds_of(&shell.painted(fill));
+    assert_eq!(painted.len(), 3, "{painted:?}");
+    assert!(shell.place_in_painting(fill) < shell.place_in_painting(lower_fill));
+    shell.run("editor.set-selection", &[("anchor", "0")]);
+    shell.run("editor.insert-text", &[("text", "\n")]);
+    let moved = bounds_of(&shell.painted(fill));
+    assert!(moved.len() == 3 && moved[0].top() > painted[0].top(), "{painted:?}, {moved:?}");
+    shell.update(|surface, app| surface.set_searched_area(None, app));
+    assert!(shell.painted(fill).is_empty());
+}

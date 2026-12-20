@@ -190,14 +190,15 @@ impl ResultSet {
     ///
     /// Returns why nothing was started.
     pub(crate) fn refresh(&mut self, operation: u64, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let last = self.searches.last().cloned().ok_or_else(|| "There is no search to run again.".to_owned())?;
+        let moved = |planned: &PlannedSearch| Ok(PlannedSearch { choices: planned.choices.clone(), place: PlacesToLookIn::moved(&planned.place, context)? });
+        let searches: Vec<PlannedSearch> = self.searches.iter().map(moved).collect::<Result<_, String>>()?;
+        let last = searches.last().cloned().ok_or_else(|| "There is no search to run again.".to_owned())?;
         let with_access = |planned: PlannedSearch| {
             // Places that are gone are noticed before anything is.
             self.places.files_in(&planned.place, &planned.choices, context)?;
             let access = self.places.access(&planned.place, context)?;
             Ok((planned, access))
         };
-        let searches = self.searches.clone();
         let mut waiting: VecDeque<(PlannedSearch, Arc<SearchAccess>)> = searches.iter().cloned().map(with_access).collect::<Result<_, String>>()?;
         let Some((first, access)) = waiting.pop_front() else { return Ok(()) };
         let run = self.begin_run(&first, TextPattern::new(&first.choices.query)?, access, context)?;

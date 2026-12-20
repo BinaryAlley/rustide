@@ -14,9 +14,10 @@ use rustide_user_interface::{
 use crate::{
     box_choice::BoxChoice,
     box_place::{BoxPlace, FIND_ALL_IN_FILES},
+    document_area::without_line_break,
     document_search::DocumentSearch,
     quick_find::QuickFind,
-    quick_find_settings::keep_box_width,
+    quick_find_settings::{keep_box_width, limits_to_selection},
     search_step::{Replacement, ReplacementScope, StepDirection, StepGoal, StepStart},
     wider_search::{find_in_place, list_in_place, replace_all_in_place, replace_next_in_place, stop_outdated_steps},
 };
@@ -201,10 +202,12 @@ fn is_for_an_agent(app: &App) -> bool {
     matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_))
 }
 
-/// Returns the text that is selected in the document of `entry` or the word at its caret, and where that begins and ends.
+/// Returns the text that is selected in the document of `entry` or the word at its caret, and where that begins and ends. Of one whole line it is that without
+/// the line break (QUICKFIND-034).
 fn text_at_caret(entry: &DocumentEntry, app: &App) -> Option<(String, (ByteOffset, ByteOffset))> {
     let (text, selected) = (entry.text_snapshot(app)?, entry.selected_range(app)?);
-    let place = place_at_hand(&text, (selected.start, selected.end), MAXIMUM_TEXT_LENGTH)?;
+    let in_line = without_line_break(&text, &(text.offset_of(selected.start)..text.offset_of(selected.end)));
+    let place = place_at_hand(&text, (text.position_of(in_line.start), text.position_of(in_line.end)), MAXIMUM_TEXT_LENGTH)?;
     let ends = (place.start, place.end);
     Some((text.text_in(place).ok()?.into_owned(), ends))
 }
@@ -217,22 +220,22 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
     if !is_user && search.read(app).box_query().is_some() {
         return Ok(());
     }
-    let at_caret = if is_user && SharedSearch::fills_from_editor(app) { text_at_caret(&entry, app) } else { None };
-    let last = SharedSearch::last_query(app);
+    let begins_with_selection = is_user && limits_to_selection(app) && search.read(app).has_selected_lines(app);
+    let fills = is_user && !begins_with_selection && SharedSearch::fills_from_editor(app);
+    let at_caret = if fills { text_at_caret(&entry, app) } else { None };
+    // An open box keeps its own text where the editor has none for it (QUICKFIND-006).
+    let last = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     let (query, start) = match at_caret {
         Some((text, (start, _))) => (TextQuery { text, ..last }, Some(start)),
         None => (last, None),
     };
-    let was_open = search.read(app).box_query().is_some();
-    let last_place = quick_find.read(app).last_place;
-    // An open box keeps its own place. Where the last one is not offered, a box begins with the document.
-    let place = Some(last_place).filter(|place| !was_open && search.read(app).offered_places(app).contains(place));
+    let place = search.read(app).place_to_open(begins_with_selection, quick_find.read(app).last_place(), app);
+    if begins_with_selection {
+        quick_find.update(app, |this, _| this.keep_place(place));
+    }
     search.update(app, |this, context| {
-        this.open(query, start, is_user, context);
+        this.open_in(place, (query, start), is_user, context);
         this.show_replace(shows_replace, context);
-        if let Some(chosen) = place {
-            this.set_place(chosen, context);
-        }
     });
     stop_outdated_steps(quick_find, app);
     Ok(())
@@ -263,7 +266,10 @@ fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, argument
     }
     SharedSearch::keep_text(app, &query.text);
     SharedSearch::keep_options(app, &query);
-    search.update(app, |this, context| this.look_for(query.clone(), false, context));
+    search.update(app, |this, context| {
+        this.renew_lost_block(context);
+        this.look_for(query.clone(), false, context);
+    });
     if let Some(place) = search.read(app).place().filter(|place| place.is_wider()) {
         return find_in_place(quick_find, &search, direction, (query, place), app);
     }
@@ -291,6 +297,7 @@ fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, argu
         SharedSearch::keep_options(app, &query);
         NewText::keep_preserve_case(app, new_text.should_preserve_case);
         search.update(app, |this, context| {
+            this.renew_lost_block(context);
             this.look_for(query.clone(), false, context);
             this.set_new_text(new_text.text.clone(), context);
         });
@@ -349,6 +356,9 @@ fn find_all_matches(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<Opt
     let (_, search) = QuickFind::search_active_document(quick_find, app)?;
     let query = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     TextPattern::new(&query)?;
+    if !is_for_an_agent(app) {
+        search.update(app, DocumentSearch::renew_lost_block);
+    }
     let of_box = if is_for_an_agent(app) { None } else { search.read(app).place() };
     let operation = list_in_place(quick_find, &search, (query.clone(), of_box.unwrap_or(BoxPlace::CurrentDocument)), app)?;
     if !is_for_an_agent(app) {
@@ -408,7 +418,7 @@ fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut Ap
             if !search.read(app).offered_places(app).contains(&place) {
                 return Err(format!("\"{}\" is not there to search in.", place.label()));
             }
-            quick_find.update(app, |this, _| this.last_place = place);
+            quick_find.update(app, |this, _| this.keep_place(place));
             search.update(app, |this, context| this.set_place(place, context));
         }
         BoxChoice::Width(width) => keep_box_width(app, width),
