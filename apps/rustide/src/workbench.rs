@@ -15,11 +15,12 @@ use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions};
 use rustide_output_window::OutputWindow;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
-use rustide_solution_explorer::SolutionExplorer;
+use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, exit_rustide, install_key_bindings,
-    register_docking_commands, register_documents_page, register_mcp, register_shell_commands, register_shell_states, register_unfinished_saves,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout, exit_progress,
+    exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_mcp, register_shell_commands, register_shell_states,
+    register_unfinished_saves,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
@@ -90,10 +91,10 @@ impl Workbench {
     }
 }
 
-/// Starts the desktop Rustide in `app`: creates the workbench, opens the main window at `bounds`, listens for agents
-/// attaching while the user has MCP on (publishing where in `endpoint_file`), and opens `solution_path` when given. Its Git repository is read as
-/// `git_options` say. An agent that cannot attach does not stop the start; the status bar says why. Closing the last window does not end the process any more;
-/// only [`exit_rustide`] does, once every feature has finished.
+/// Starts the desktop Rustide in `app`: creates the workbench, listens for agents attaching while the user has MCP on (publishing where in `endpoint_file`),
+/// and, once the tool windows are where they were when Rustide ran last ([`WindowLayout::loaded`]), opens the main window at `bounds` and `solution_path` when
+/// given. Its Git repository is read as `git_options` say. An agent that cannot attach does not stop the start; the status bar says why. Closing the last
+/// window does not end the process any more; only [`exit_rustide`] does, once every feature has finished.
 ///
 /// # Errors
 ///
@@ -107,13 +108,25 @@ pub fn start_desktop(
 ) -> anyhow::Result<Workbench> {
     let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options)?;
     app.set_quit_mode(QuitMode::Explicit);
-    open_main_window(app, &workbench, bounds);
+    WindowLayout::follow(app, &workbench.docking);
+    let layout_loaded = WindowLayout::loaded(app);
+    let opened_workbench = workbench.clone();
+    app.spawn(async move |task_app| {
+        layout_loaded.await;
+        task_app.update(|loaded_app| {
+            if exit_progress(loaded_app) != ExitProgress::Running {
+                return;
+            }
+            open_main_window(loaded_app, &opened_workbench, bounds);
+            if let Some(path) = solution_path {
+                opened_workbench.solution.update(loaded_app, |service, context| service.open(path, context));
+            }
+        });
+    })
+    .detach();
     let (client, answering) = start_automation(app);
     answering.detach();
     follow_mcp_switch(app, client, endpoint_file.to_path_buf());
-    if let Some(path) = solution_path {
-        workbench.solution.update(app, |service, context| service.open(path, context));
-    }
     Ok(workbench)
 }
 
@@ -134,19 +147,20 @@ pub fn main_window_bounds(app: &App, is_maximized: bool) -> WindowBounds {
     if is_maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }
 }
 
-/// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus. Each time it becomes active, the state of the Git
-/// repository is read again (GITBASE-011). Rustide exits when the window cannot be opened or is gone, however that came about, so that no process is left
-/// that nobody sees.
+/// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus if it is docked there. Each time it becomes active, the state
+/// of the Git repository is read again (GITBASE-011). Rustide exits when the window cannot be opened or is gone, however that came about, so that no process is
+/// left that nobody sees.
 pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBounds) {
     let options = WindowOptions { window_bounds: Some(bounds), ..WindowOptions::default() };
     let solution = workbench.solution.clone();
     let docking = workbench.docking.clone();
     let documents = workbench.documents.clone();
     let git = workbench.git.clone();
-    let explorer_focus = workbench.explorer.read(app).focus_handle(app);
+    let layout = workbench.docking.read(app).layout();
+    let is_explorer_docked = workbench.docking.read(app).is_shown(SOLUTION_EXPLORER_WINDOW) && !layout.is_floating(SOLUTION_EXPLORER_WINDOW);
+    let explorer_focus = is_explorer_docked.then(|| workbench.explorer.read(app).focus_handle(app));
     let opening = app.open_window(options, move |window, window_app| {
-        window.focus(&explorer_focus, window_app);
-        window_app.new(|context: &mut Context<'_, MainWindow>| {
+        let main_window = window_app.new(|context: &mut Context<'_, MainWindow>| {
             let activation = context.observe_window_activation(window, move |_, changed_window, window_context| {
                 if changed_window.is_window_active() {
                     git.update(window_context, GitService::window_activated);
@@ -154,7 +168,10 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
             });
             activation.detach();
             MainWindow::new(solution, docking, documents, window, context)
-        })
+        });
+        let focus = explorer_focus.unwrap_or_else(|| main_window.focus_handle(window_app));
+        window.focus(&focus, window_app);
+        main_window
     });
     app.spawn(async move |task_app| {
         let opened = opening.await;

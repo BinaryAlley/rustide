@@ -33,7 +33,7 @@ const PAUSE: Duration = Duration::from_millis(20);
 const ENDPOINT_FILE: &str = "rustide-automation-endpoint.json";
 
 /// The folder of Rustide in the folder that `XDG_CONFIG_HOME` names (ADR 0004).
-const RUSTIDE_FOLDER: &str = if cfg!(any(windows, target_os = "macos")) { "Rustide" } else { "rustide" };
+pub(crate) const RUSTIDE_FOLDER: &str = if cfg!(any(windows, target_os = "macos")) { "Rustide" } else { "rustide" };
 
 /// Writes `settings` as the settings of a Rustide whose `XDG_CONFIG_HOME` is `configuration`.
 ///

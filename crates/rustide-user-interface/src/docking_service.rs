@@ -1,6 +1,10 @@
 //! The [`DockingService`] type: the tool windows features registered, and where each one is.
 
-use std::{collections::BTreeMap, fmt, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    rc::Rc,
+};
 
 use gpui::{App, Context, EventEmitter, SharedString};
 use rustide_commands::CommandId;
@@ -124,6 +128,8 @@ pub enum DockingEvent {
     /// Bring the main window to the front and let the user go on working there: a floating window that had the keyboard closed, or lost what had its focus
     /// (DOCK-044).
     WorkGoesOnInMainWindow,
+    /// The user moved or resized the window of this floating group. Nothing has to be drawn for that, so the observers of the service are not told.
+    FloatingWindowMoved(GroupId),
 }
 
 /// The registered tool windows and their [`DockLayout`]. Every change comes from a command, so agents can make
@@ -147,6 +153,8 @@ pub struct DockingService {
     active: Option<ToolWindowId>,
     /// The auto-hidden tool window slid out over the main window, if any.
     slid_out: Option<ToolWindowId>,
+    /// How often the windows were put back at their default places.
+    reset_count: usize,
 }
 
 impl EventEmitter<DockingEvent> for DockingService {}
@@ -154,7 +162,7 @@ impl EventEmitter<DockingEvent> for DockingService {}
 impl DockingService {
     /// Creates a service with no tool windows. A window docked along an edge takes `edge_share` of the main window.
     pub fn new(edge_share: f32) -> Self {
-        Self { layout: DockLayout::new(edge_share), edge_share, tool_windows: BTreeMap::new(), active: None, slid_out: None }
+        Self { layout: DockLayout::new(edge_share), edge_share, tool_windows: BTreeMap::new(), active: None, slid_out: None, reset_count: 0 }
     }
 
     /// Returns the layout.
@@ -185,6 +193,11 @@ impl DockingService {
     /// Returns the auto-hidden tool window slid out over the main window.
     pub const fn slid_out(&self) -> Option<ToolWindowId> {
         self.slid_out
+    }
+
+    /// Returns how often the windows were put back at their default places.
+    pub(crate) const fn reset_count(&self) -> usize {
+        self.reset_count
     }
 
     /// Returns whether the content of the tool window `id` can be seen in a main window: it is open, the selected tab of its group, and slid out when that is
@@ -443,6 +456,33 @@ impl DockingService {
         for (id, tool_window) in &self.tool_windows {
             add_to_layout(&mut self.layout, *id, tool_window);
         }
+        self.reset_count = self.reset_count.saturating_add(1);
+        self.go_on_with_other_layout(context);
+    }
+
+    /// Puts every registered tool window where it is in `stored`, a layout of an earlier run. One that `stored` does not know takes no room away from the
+    /// others (DOCK-050), and one that nobody has registered keeps its place in it until somebody does.
+    pub(crate) fn restore(&mut self, stored: DockLayout, context: &mut Context<'_, Self>) {
+        self.layout = stored;
+        self.layout.set_edge_share(self.edge_share);
+        let is_placed = |id: ToolWindowId, tool_window: &RegisteredToolWindow| !tool_window.is_closed_at_first || self.layout.is_absent(id);
+        let placed = self.tool_windows.iter().filter(|(id, tool_window)| is_placed(**id, tool_window));
+        let mut waiting: Vec<(ToolWindowId, DefaultPlace)> = placed.map(|(id, tool_window)| (*id, tool_window.default_place)).collect();
+        while !waiting.is_empty() {
+            let ids: BTreeSet<ToolWindowId> = waiting.iter().map(|(id, _)| *id).collect();
+            // A window that belongs beside another one comes after that, unless they belong beside each other.
+            let (behind, ready): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(_, place)| matches!(place, DefaultPlace::TabAfter(id) if ids.contains(id)));
+            let (ready, behind) = if ready.is_empty() { (behind, ready) } else { (ready, behind) };
+            for (id, place) in ready {
+                self.layout.add_to_restored(id, place);
+            }
+            waiting = behind;
+        }
+        self.go_on_with_other_layout(context);
+    }
+
+    /// Takes note that the layout is another one now: no window is slid out, and nobody works in a window that is closed.
+    fn go_on_with_other_layout(&mut self, context: &mut Context<'_, Self>) {
         self.slid_out = None;
         self.active = self.active.filter(|id| self.layout.is_open(*id));
         for id in self.tool_windows.keys().filter(|id| !self.layout.is_open(**id)) {

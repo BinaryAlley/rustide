@@ -178,6 +178,18 @@ impl NativeWindow {
         Err(io::ErrorKind::Unsupported.into())
     }
 
+    /// Returns whether the window is minimized. A window that is gone is not.
+    #[cfg(windows)]
+    pub fn is_minimized(self) -> bool {
+        self.information().is_ok_and(|information| information.dwStyle & WS_MINIMIZE != 0)
+    }
+
+    /// Returns that the window is not minimized: this system has no native window.
+    #[cfg(not(windows))]
+    pub const fn is_minimized(self) -> bool {
+        false
+    }
+
     /// Moves and sizes the window so that its content is at `x`, `y` and `width` by `height` large, in physical pixels of the screen. It is neither shown nor
     /// activated by that.
     ///

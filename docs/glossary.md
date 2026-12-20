@@ -109,6 +109,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Default place**: where a tool window is until the user moves it, and again after Reset Window Layout
   (`DefaultPlace`): docked at an edge of the main window or **below the documents**, or floating, and then closed until
   it is shown.
+- **Window layout**: where the tool windows and the main window are, kept from one run to the next (`WindowLayout`) in a file
+  beside the settings (`WindowLayoutFile`). It has a **section** for each kind of thing it keeps. A tool window that stands in
+  it and that nobody has registered is **absent**: it takes no room and comes back to its place when it exists again.
+- **Monitor**: a screen of the desktop with the part of it that windows can use (`Monitor`). Each counts in logical pixels of its
+  own scaling, so a place is only known together with its monitor (`MonitorId`). A window is **reachable** when enough of its
+  title bar can be seen to move it.
 - **List with columns**: the control for tool windows that list things with several properties (`ColumnList`): **headings**
   over the **columns** (`ListColumn`), and under them rows of one **cell** for each (`ListCell`). Its rows are known by
   their **keys** (`ListRows`), so that the selection and the place on the screen stay while rows come and go.
@@ -190,7 +196,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   some of them in groups (`OptionsItem`). A **dependent** setting is disabled while the one it depends on is off.
 - **Harmless for agents**: a setting that AI agents may change by themselves, because it protects nobody from anything
   (`OptionsSetting::harmless_for_agents`). All others are for the user only.
-- **Configuration folder**: the folder of the user's account that holds the settings file (`configuration_folder`).
+- **Configuration folder**: the folder of the user's account that holds the settings file and the window layout
+  (`configuration_folder`).
 - **Folder watch**: what reports changes on disk to all of Rustide, whichever program makes them (`FolderWatch`). The
   folders it watches are **followed**, each as deep as its **depth** says (`FolderDepth`): alone or with its subfolders.
 - **Lost changes**: changes on disk that could not be reported one by one, because there were too many at once

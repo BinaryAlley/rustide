@@ -30,10 +30,11 @@ use crate::{
     guide_window::GuideWindow,
     place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
-    to_color,
+    reachable_place, to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
     vertical_label::{LabelTurn, VerticalLabel},
+    window_placing::put_at,
 };
 
 /// Where the parts of the dock area were drawn in the last frame, in window coordinates.
@@ -187,12 +188,12 @@ impl DockArea {
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
                 DockingEvent::FocusRequested(id) => this.focus(id, window, context),
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
-                DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow => {}
+                DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow | DockingEvent::FloatingWindowMoved(_) => {}
             }),
         ];
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
-        Self {
+        let mut area = Self {
             main_window: window.window_handle(),
             docking,
             document_well,
@@ -203,7 +204,10 @@ impl DockArea {
             opening: BTreeSet::new(),
             focus_watch,
             _subscriptions: subscriptions,
-        }
+        };
+        // In a layout that was kept, some windows float from the start (DOCK-049).
+        area.sync_floating_windows(context);
+        area
     }
 
     /// Gives the focus to `id` when it is drawn in this window.
@@ -272,11 +276,18 @@ impl DockArea {
         }
     }
 
-    /// Opens the window of the `floating` group at its place. It closes again when the main window is gone before it is there.
+    /// Opens the window of the `floating` group at its place, or where its title bar can be reached when that is not so there. The layout keeps the place then,
+    /// so that the window is back at it once its monitor is (DOCK-051). It closes again when the main window is gone before it is there.
     fn open_floating_window(&mut self, floating: &FloatingGroup, context: &mut Context<'_, Self>) {
         let docking = self.docking.clone();
         let group = floating.group.id;
-        let options = floating_window_options(floating, docking.read(context).takes_focus_when_opened(group), &Monitor::all(context));
+        let monitors = Monitor::all(context);
+        let title_height = ActiveTheme::of(context).metrics.tool_window_title_height.get();
+        let reachable = reachable_place(floating.bounds, floating.monitor.as_ref(), title_height, &monitors);
+        let (monitor, bounds) = reachable.map_or_else(|| (None, floating.bounds), |(monitor, bounds)| (Some(monitor), bounds));
+        let scale_factor = monitors.iter().find(|known| Some(&known.id) == monitor.as_ref()).map_or(1.0, |known| known.scale_factor);
+        let shown = FloatingGroup { bounds, monitor, ..floating.clone() };
+        let options = floating_window_options(&shown, docking.read(context).takes_focus_when_opened(group), &monitors);
         let opening = context.open_window(options, move |window, window_context| {
             window_context.new(|view_context| FloatingToolWindow::new(docking, group, window, view_context))
         });
@@ -285,6 +296,9 @@ impl DockArea {
             .spawn(async move |this, task_context| {
                 let opened = opening.await;
                 let window = opened.as_ref().ok().copied();
+                if let Some(window) = window {
+                    put_at(window, bounds, scale_factor, task_context, FloatingToolWindow::placed);
+                }
                 let recorded = this.update(task_context, |this, this_context| {
                     this.opening.remove(&group);
                     match opened {

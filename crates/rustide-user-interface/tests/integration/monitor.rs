@@ -1,4 +1,5 @@
-//! Integration tests for [`Monitor`] and for the monitor on which a floating tool window opens: the one where it was dropped (DOCK-043).
+//! Integration tests for [`Monitor`] and for the monitor on which a floating tool window opens: the one where it was dropped (DOCK-043), or the nearest one
+//! when its title bar could not be reached there (DOCK-051).
 //!
 //! The monitors of gpui's headless windows are all at the same place, so what depends on their places is tested with lists of monitors.
 
@@ -6,7 +7,7 @@ use gpui::{App, AppContext as _, Bounds, DisplayId, TestAppContext, WindowBounds
 use rustide_commands::{CommandArguments, CommandOutcome};
 use rustide_user_interface::{
     CommandDispatcher, DockArea, DockLayout, DockSide, DocumentWell, FLOAT, FloatingBounds, FloatingGroup, Monitor, MonitorId, floating_window_options,
-    place_on_monitor,
+    place_on_monitor, reachable_place,
 };
 use serde_json::json;
 
@@ -17,6 +18,9 @@ fn monitor(number: u64, name: &str, (x, y, width, height): (f32, f32, f32, f32),
     let usable = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
     Monitor { id: MonitorId::new(name), display: DisplayId::new(number), usable, scale_factor }
 }
+
+/// How high the title bar of a floating window is in these tests.
+const TITLE_HEIGHT: f32 = 24.0;
 
 /// Returns a monitor without scaling, and one of the same size at its right.
 fn side_by_side() -> Vec<Monitor> {
@@ -218,4 +222,67 @@ fn render_when_a_floating_window_is_resized_should_take_note_of_its_monitor() {
     assert!(known.is_some());
     assert_eq!(shown, known.as_ref().map(|id| json!(id.as_str())), "agents see it, too");
     assert_eq!(kept, Some((known, 700.0)));
+}
+
+/// Covers DOCK-051: the whole height of the title bar and 64 pixels of its width are enough on one monitor, and the place stays as it is then.
+#[test]
+fn reachable_place_when_the_title_bar_can_be_reached_should_keep_the_place() {
+    // Arrange
+    let below_a_bar = vec![monitor(1, "first", (0.0, 40.0, 1920.0, 1000.0), 1.0)];
+    let cases = [
+        ("in the middle", side_by_side(), "first", place(200.0, 150.0, 538.0, 569.0), "first"),
+        ("in a corner", side_by_side(), "first", place(0.0, 0.0, 538.0, 569.0), "first"),
+        ("over the left edge, with 64 pixels left", side_by_side(), "first", place(-474.0, 150.0, 538.0, 569.0), "first"),
+        ("over the right edge, with 64 pixels left", side_by_side(), "second", place(3776.0, 150.0, 538.0, 569.0), "second"),
+        ("over the lower edge, with the title bar left", side_by_side(), "first", place(200.0, 1056.0, 538.0, 569.0), "first"),
+        ("just below what the system uses", below_a_bar, "first", place(200.0, 40.0, 538.0, 569.0), "first"),
+        ("larger than the monitor", side_by_side(), "first", place(-10.0, 0.0, 2500.0, 2000.0), "first"),
+        ("where both monitors have the numbers", differently_scaled(), "second", place(1300.0, 100.0, 500.0, 400.0), "second"),
+        ("on a monitor that is gone, where another one is", side_by_side(), "third", place(2100.0, 140.0, 538.0, 569.0), "second"),
+    ];
+
+    for (case, monitors, on_monitor, stored, expected) in cases {
+        // Act
+        let reached = reachable_place(stored, Some(&MonitorId::new(on_monitor)), TITLE_HEIGHT, &monitors);
+
+        // Assert
+        assert_eq!(reached, Some((MonitorId::new(expected), stored)), "case: {case}");
+    }
+}
+
+/// Covers DOCK-051: otherwise the window moves the shortest way until it is wholly inside the part of the nearest monitor that windows can use, and shrinks
+/// when it does not fit there.
+#[test]
+fn reachable_place_when_the_title_bar_cannot_be_reached_should_move_the_window_inside_the_nearest_monitor() {
+    // Arrange
+    let below_a_bar = vec![monitor(1, "first", (0.0, 40.0, 1920.0, 1000.0), 1.0)];
+    let cases = [
+        ("over the left edge, with 63 pixels left", side_by_side(), place(-475.0, 150.0, 538.0, 569.0), "first", place(0.0, 150.0, 538.0, 569.0)),
+        ("over the right edge, with 63 pixels left", side_by_side(), place(3777.0, 150.0, 538.0, 569.0), "second", place(3302.0, 150.0, 538.0, 569.0)),
+        ("with a part of the title bar over the upper edge", side_by_side(), place(200.0, -1.0, 538.0, 569.0), "first", place(200.0, 0.0, 538.0, 569.0)),
+        ("with a part of the title bar over the lower edge", side_by_side(), place(200.0, 1057.0, 538.0, 569.0), "first", place(200.0, 511.0, 538.0, 569.0)),
+        ("under a bar of the system", below_a_bar, place(200.0, 20.0, 538.0, 569.0), "first", place(200.0, 40.0, 538.0, 569.0)),
+        ("far at the right", side_by_side(), place(9000.0, 150.0, 538.0, 569.0), "second", place(3302.0, 150.0, 538.0, 569.0)),
+        ("far at the left and below", side_by_side(), place(-9000.0, 5000.0, 538.0, 569.0), "first", place(0.0, 511.0, 538.0, 569.0)),
+        ("too large", side_by_side(), place(-9000.0, 150.0, 2500.0, 2000.0), "first", place(0.0, 0.0, 1920.0, 1080.0)),
+        ("too wide", side_by_side(), place(-9000.0, 150.0, 2500.0, 300.0), "first", place(0.0, 150.0, 1920.0, 300.0)),
+    ];
+
+    for (case, monitors, stored, name, expected) in cases {
+        // Act
+        let reached = reachable_place(stored, None, TITLE_HEIGHT, &monitors);
+
+        // Assert
+        assert_eq!(reached, Some((MonitorId::new(name), expected)), "case: {case}");
+    }
+}
+
+/// Covers DOCK-051: without a monitor, as where programs cannot choose places, there is nothing to move a window to.
+#[test]
+fn reachable_place_when_no_monitor_is_known_should_give_none() {
+    // Act
+    let reached = reachable_place(place(200.0, 150.0, 538.0, 569.0), Some(&MonitorId::new("first")), TITLE_HEIGHT, &[]);
+
+    // Assert
+    assert_eq!(reached, None);
 }

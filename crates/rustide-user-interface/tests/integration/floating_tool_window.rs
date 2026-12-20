@@ -1,7 +1,10 @@
-//! Integration tests for [`rustide_user_interface::FloatingToolWindow`]: where the keys go when its group or its focus changes (DOCK-044, DOCK-045).
+//! Integration tests for [`rustide_user_interface::FloatingToolWindow`]: where the keys go when its group or its focus changes (DOCK-044, DOCK-045), and
+//! when its place is taken note of (DOCK-051).
 
-use gpui::{AnyWindowHandle, VisualTestContext, Window};
-use rustide_user_interface::{CLOSE_TOOL_WINDOW, DOCK, DOCK_TOOL_WINDOW, FLOAT, ToolWindowId};
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+use gpui::{AnyWindowHandle, DisplayId, VisualContext as _, VisualTestContext, Window, px, size};
+use rustide_user_interface::{CLOSE_TOOL_WINDOW, DOCK, DOCK_TOOL_WINDOW, DockingEvent, FLOAT, ToolWindowId};
 
 use crate::file_command_shell::{EXPLORER, FileCommandShell, OUTPUT};
 
@@ -124,4 +127,38 @@ fn dock_when_the_window_floats_should_activate_the_main_window_and_keep_the_focu
     assert_eq!((explorer.active_window(), explorer.shell.context.windows()), (Some(main_window), vec![main_window]));
     let mut main = explorer.main.clone();
     assert!(explorer.is_explorer_focused(&mut main));
+}
+
+/// Covers DOCK-051: gpui says that a window is on another monitor only after the step that brought it there, so its place is taken note of then, too. While the
+/// user has not moved the window, it keeps the place that it had, whatever happens to the monitors.
+#[test]
+fn simulate_display_refresh_interval_change_when_the_window_was_moved_or_not_should_take_note_of_its_place_only_if_it_was() {
+    // Arrange
+    let explorer = FloatingExplorer::new().expect("the explorer floats");
+    let context = &explorer.shell.context;
+    let moves = Rc::new(Cell::new(0_usize));
+    let counted = Rc::clone(&moves);
+    let subscription = context.update(|app| {
+        app.subscribe(&explorer.shell.docking, move |_, event, _| {
+            if matches!(event, DockingEvent::FloatingWindowMoved(_)) {
+                counted.set(counted.get() + 1);
+            }
+        })
+    });
+    let change_monitor = |milliseconds| {
+        context.simulate_display_refresh_interval_change(DisplayId::new(1), Some(Duration::from_millis(milliseconds)));
+        context.run_until_parked();
+        moves.replace(0)
+    };
+
+    // Act
+    let before = change_monitor(7);
+    context.simulate_window_resize(explorer.floating.window_handle(), size(px(500.0), px(400.0)));
+    context.run_until_parked();
+    let resized = moves.replace(0);
+    let after = change_monitor(9);
+
+    // Assert
+    drop(subscription);
+    assert_eq!((before, resized, after), (0, 1, 1));
 }

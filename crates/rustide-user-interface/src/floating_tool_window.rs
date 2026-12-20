@@ -3,18 +3,19 @@
 use std::fmt;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
-    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+    App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window,
+    WindowBounds, WindowKind, WindowOptions, div, point, px,
 };
 
 use crate::{
-    ActiveTheme, DockingEvent, DockingService, FloatingBounds, FloatingGroup, GroupId, MenuPopup, MenuPopupEvent, Monitor, ToolWindowId, WindowActivation,
+    ActiveTheme, DockingEvent, DockingService, FloatingGroup, GroupId, MenuPopup, MenuPopupEvent, Monitor, MonitorId, ToolWindowId, WindowActivation,
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
     to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
     tool_window_in_use::ToolWindowFocusWatch,
+    window_placing::{Placing, own_place, to_bounds, to_place},
 };
 
 /// A floating tool window group, drawn in its own window. The window moves by its title bar; where it ends up is
@@ -30,6 +31,12 @@ pub struct FloatingToolWindow {
     focus_watch: ToolWindowFocusWatch,
     /// What held the focus of this window last.
     focus_holder: FocusHolder,
+    /// Where the window was when its place was last taken note of, or when it opened; `None` while Rustide itself moves it.
+    last_bounds: Option<Bounds<Pixels>>,
+    /// The monitor that the window is on. It is looked up only when that changes, not at every step of a move.
+    monitor: Option<MonitorId>,
+    /// Whether the place in the layout is that of the window, because the user has moved or resized it.
+    is_moved: bool,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -52,7 +59,7 @@ impl FloatingToolWindow {
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
                 DockingEvent::FocusRequested(id) => this.focus(id, window, context),
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
-                DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow => {}
+                DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow | DockingEvent::FloatingWindowMoved(_) => {}
             }),
             context.observe_window_activation(window, |this, window, context| {
                 if window.is_window_active() && window.focused(context).is_none() {
@@ -64,37 +71,66 @@ impl FloatingToolWindow {
                     this.docking.update(context, |_, docking_context| docking_context.emit(DockingEvent::WorkGoesOnInMainWindow));
                 }
             }),
-            // The window manager has already moved the window, so its new bounds go straight into the layout: running
-            // a command for it would move the window a second time.
-            context.observe_window_bounds(window, |this, window, context| {
-                let bounds = window.bounds();
-                let floating = FloatingBounds {
-                    x: f32::from(bounds.origin.x),
-                    y: f32::from(bounds.origin.y),
-                    width: f32::from(bounds.size.width),
-                    height: f32::from(bounds.size.height),
-                };
-                let monitors = Monitor::all(context);
-                let monitor = Monitor::of(window, &monitors, context).map(|found| found.id.clone());
-                let moved_group = this.group;
-                let recorded = this.docking.update(context, |service, _| {
-                    service.move_floating(moved_group, floating)?;
-                    monitor.map_or(Ok(()), |id| service.set_monitor(moved_group, id))
-                });
-                if let Err(error) = recorded {
-                    tracing::debug!(%error, "a floating window moved after its group docked");
-                }
-            }),
+            context.observe_window_bounds(window, Self::bounds_changed),
+            context.observe_window_display(window, Self::monitor_changed),
         ];
         WindowActivation::report(window, context);
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
         let opens_in_front = docking.read(context).takes_focus_when_opened(group);
-        let floating = Self { docking, group, position_menu: None, focus_watch, focus_holder: FocusHolder::default(), _subscriptions: subscriptions };
+        let floating = Self {
+            docking,
+            group,
+            position_menu: None,
+            focus_watch,
+            focus_holder: FocusHolder::default(),
+            last_bounds: Some(window.bounds()),
+            monitor: monitor_of(window, context),
+            is_moved: false,
+            _subscriptions: subscriptions,
+        };
         if opens_in_front {
             floating.focus_shown(window, context);
         }
         floating
+    }
+
+    /// Takes note that Rustide itself moves the window, which is no change of its place in the layout (DOCK-051).
+    pub(crate) fn placed(&mut self, step: Placing, window: &Window) {
+        self.last_bounds = match step {
+            Placing::Begins => None,
+            Placing::Ended => Some(window.bounds()),
+        };
+    }
+
+    /// Records in the layout where the user has moved or resized the window. The window manager has already done it, so this is no command: that would move the
+    /// window a second time.
+    fn bounds_changed(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(bounds) = own_place(window).filter(|bounds| self.last_bounds.is_some_and(|last| last != *bounds)) else { return };
+        self.last_bounds = Some(bounds);
+        self.is_moved = true;
+        self.record(bounds, context);
+    }
+
+    /// Takes note that the window is on another monitor, which gpui says only after the step that brought it there.
+    fn monitor_changed(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.monitor = monitor_of(window, context);
+        if let Some(bounds) = own_place(window).filter(|_| self.is_moved) {
+            self.record(bounds, context);
+        }
+    }
+
+    /// Records in the layout that the window is at `bounds` of its monitor.
+    fn record(&self, bounds: Bounds<Pixels>, context: &mut Context<'_, Self>) {
+        let (group, monitor) = (self.group, self.monitor.clone());
+        let recorded = self.docking.update(context, |service, docking_context| {
+            service.move_floating(group, to_place(bounds))?;
+            docking_context.emit(DockingEvent::FloatingWindowMoved(group));
+            monitor.map_or(Ok(()), |id| service.set_monitor(group, id))
+        });
+        if let Err(error) = recorded {
+            tracing::debug!(%error, "a floating window moved after its group docked");
+        }
     }
 
     /// Returns whether the tool window `id` is in this window's group.
@@ -165,13 +201,17 @@ impl Render for FloatingToolWindow {
 /// Returns how to open the window of the floating `group`: at its place, on the monitor of `monitors` that the place is on, and with the keys when
 /// `is_in_front`. gpui opens a window on the first monitor unless it is told the monitor, also when the place is on another one (DOCK-043).
 pub fn floating_window_options(group: &FloatingGroup, is_in_front: bool, monitors: &[Monitor]) -> WindowOptions {
-    let FloatingBounds { x, y, width, height } = group.bounds;
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(width), px(height))))),
+        window_bounds: Some(WindowBounds::Windowed(to_bounds(group.bounds))),
         titlebar: None,
         focus: is_in_front,
         kind: WindowKind::Floating,
         display_id: Monitor::at(group.bounds, group.monitor.as_ref(), monitors).map(|monitor| monitor.display),
         ..WindowOptions::default()
     }
+}
+
+/// Returns the name of the monitor that `window` is on, if it is known.
+fn monitor_of(window: &Window, app: &App) -> Option<MonitorId> {
+    Monitor::of(window, &Monitor::all(app), app).map(|found| found.id.clone())
 }

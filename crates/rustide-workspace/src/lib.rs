@@ -1,6 +1,7 @@
 //! The session: the open solution, its projects as MSBuild evaluates them, and the language host that evaluates them and
 //! answers the language services' requests.
 
+mod configuration_file;
 mod created_item;
 mod document_edit;
 mod earlier_entries;
@@ -65,6 +66,7 @@ mod solution_session;
 mod solution_tree;
 mod source_position;
 mod text_file;
+mod window_layout_file;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
@@ -76,7 +78,8 @@ pub use earlier_entries::EarlierEntries;
 pub use edit_log::EditLog;
 pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
-pub use error::{FileOperationError, HostMessageError, NewItemNameError, SettingsFileError, TextFileError, WorkspaceError};
+pub(crate) use error::ConfigurationFileError;
+pub use error::{FileOperationError, HostMessageError, NewItemNameError, SettingsFileError, TextFileError, WindowLayoutFileError, WorkspaceError};
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
 pub use error_list_entry_id::ErrorListEntryId;
@@ -125,3 +128,4 @@ pub use solution_session::{ProjectState, SolutionSession};
 pub use solution_tree::SolutionTree;
 pub use source_position::SourcePosition;
 pub use text_file::{FileChange, TextFile};
+pub use window_layout_file::WindowLayoutFile;

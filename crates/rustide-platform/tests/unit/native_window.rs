@@ -286,3 +286,23 @@ fn remove_frame_and_show_inactive_when_the_window_is_gone_should_fail() {
     // Assert
     assert!(results.iter().all(Result::is_err), "{results:?}");
 }
+
+/// Covers DOCK-049 and DOCK-051: Windows puts a minimized window far outside of every monitor, which is no place to keep.
+#[test]
+fn is_minimized_when_the_window_is_minimized_or_not_should_say_so() {
+    // Arrange
+    let place = square(3_000);
+    let (usual, minimized) = (HiddenWindow::in_front(0, place), HiddenWindow::in_front(0, place));
+    // SAFETY: the window belongs to this thread, and the call takes numbers only. It activates nothing.
+    unsafe {
+        ShowWindow(minimized.0, SW_SHOWMINNOACTIVE);
+    }
+    let closed = HiddenWindow::new(WS_POPUP, place).native().expect("the window was one of Windows");
+
+    // Act
+    let are_minimized = [&usual, &minimized].map(|window| window.native().is_some_and(NativeWindow::is_minimized));
+
+    // Assert
+    assert_eq!(are_minimized, [false, true]);
+    assert!(!closed.is_minimized(), "a window that is gone is not minimized");
+}

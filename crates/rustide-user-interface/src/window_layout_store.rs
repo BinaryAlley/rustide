@@ -1,0 +1,371 @@
+//! The [`WindowLayoutStore`] type.
+
+use std::{collections::BTreeMap, mem, time::Duration};
+
+use async_channel::{Receiver, Sender};
+use futures_channel::oneshot;
+use gpui::{App, AppContext as _, Context, Entity, FutureExt as _, Subscription, Task};
+use rustide_workspace::{WindowLayoutFile, WindowLayoutFileError};
+use serde_json::{Map, Value};
+
+use crate::{DockLayout, DockingEvent, DockingService, Monitor, stored_tool_windows::StoredToolWindows};
+
+/// How long after the last change the layout is written (DOCK-049).
+const WRITE_DELAY: Duration = Duration::from_millis(500);
+
+/// How long the main window waits for the stored layout (DOCK-054).
+const READING_PATIENCE: Duration = Duration::from_millis(500);
+
+/// The name of the section with the tool windows (ADR 0008).
+const TOOL_WINDOWS: &str = "toolWindows";
+
+/// What is behind [`crate::WindowLayout`]: what the file holds as far as this Rustide knows, and what it should hold.
+///
+/// One task on the background executor does everything with the file, in the order it is told to, so a later write never ends before an earlier one. It needs
+/// nothing from the user interface thread, which may be busy ending Rustide.
+pub(crate) struct WindowLayoutStore {
+    /// What reads and writes the file. It comes before `orders`, so that it is dropped first: closing the channel wakes a task that waits for it while the
+    /// channel is locked, and a task that cannot run any more is dropped right there, which needs the lock too.
+    _file_task: Task<()>,
+    /// Where writes are ordered.
+    orders: Sender<WriteOrder>,
+    /// What takes over what was read, until it has.
+    reading: Option<Task<()>>,
+    /// Who waits until the file was read.
+    waiting: Vec<oneshot::Sender<()>>,
+    /// Whether there are monitors whose places a program can choose. The system is asked only when the monitors change, not at every step of a moved window.
+    can_choose_places: bool,
+    /// What tells of other monitors.
+    _monitor_subscription: Subscription,
+    /// Whether the main window did not wait any longer, so that what is read changes nothing any more.
+    is_too_late: bool,
+    /// What was read and waits for the tool windows.
+    stored: Option<StoredLayout>,
+    /// The tool windows, once they are followed.
+    docking: Option<FollowedDocking>,
+    /// What is kept, by the name of its section.
+    sections: BTreeMap<&'static str, KeptSection>,
+    /// What writes the changes once nothing has changed for a while.
+    writing: Option<Task<()>>,
+    /// Whether Rustide is exiting. What the windows do from then on, such as closing, is no change.
+    is_finished: bool,
+}
+
+/// What was read from the file.
+#[derive(Default)]
+struct StoredLayout {
+    /// Where the tool windows were, if that was kept.
+    tool_windows: Option<DockLayout>,
+}
+
+/// The tool windows that are followed.
+struct FollowedDocking {
+    /// The tool windows.
+    service: Entity<DockingService>,
+    /// What would have been kept of them when they began to be followed: the default layout.
+    at_first: Value,
+    /// How often they had been put back at their default places by then.
+    reset_count: usize,
+    /// What tells of changes.
+    _subscriptions: [Subscription; 2],
+}
+
+impl FollowedDocking {
+    /// Returns whether the tool windows were put back at their default places since they are followed.
+    fn was_reset(&self, app: &App) -> bool {
+        self.service.read(app).reset_count() != self.reset_count
+    }
+}
+
+/// A section of the file.
+struct KeptSection {
+    /// What the file holds, or will once everything ordered is written; `None` when it must be written anyhow. While nothing was read and nothing has changed,
+    /// it is what this Rustide has.
+    written: Option<Value>,
+    /// What it should hold.
+    current: Value,
+}
+
+impl KeptSection {
+    /// Returns a section in which nothing has changed yet.
+    fn unchanged(current: Value) -> Self {
+        Self { written: Some(current.clone()), current }
+    }
+
+    /// Returns whether it has to be written.
+    fn is_due(&self) -> bool {
+        self.written.as_ref() != Some(&self.current)
+    }
+}
+
+/// Sections to write to the file.
+struct WriteOrder {
+    /// The sections.
+    sections: Map<String, Value>,
+    /// Who is told whether they were written.
+    finished: oneshot::Sender<bool>,
+}
+
+impl WindowLayoutStore {
+    /// Creates a store that begins to read `file`.
+    pub(crate) fn new(file: WindowLayoutFile, context: &mut Context<'_, Self>) -> Self {
+        let (orders, received_orders) = async_channel::unbounded();
+        let (read, stored) = oneshot::channel();
+        let file_task = context.background_spawn(serve_file(file, read, received_orders));
+        let reading = context.spawn(async move |store, task_context| {
+            let Ok(stored) = stored.await else { return };
+            if store.update(task_context, |this, update_context| this.take_over(stored, update_context)).is_err() {
+                tracing::debug!("the window layout was gone before its file was read");
+            }
+        });
+        let store = context.weak_entity();
+        let monitor_subscription = context.observe_displays(move |_, app| {
+            let can_choose_places = !Monitor::all(app).is_empty();
+            if store.update(app, |this, _| this.can_choose_places = can_choose_places).is_err() {
+                tracing::debug!("the monitors have changed after the window layout was gone");
+            }
+        });
+        Self {
+            _file_task: file_task,
+            orders,
+            reading: Some(reading),
+            waiting: Vec::new(),
+            can_choose_places: !Monitor::all(context).is_empty(),
+            _monitor_subscription: monitor_subscription,
+            is_too_late: false,
+            stored: None,
+            docking: None,
+            sections: BTreeMap::new(),
+            writing: None,
+            is_finished: false,
+        }
+    }
+
+    /// Follows the tool windows of `docking`.
+    pub(crate) fn follow(&mut self, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) {
+        let at_first = tool_windows_section(docking, self.can_choose_places, context);
+        self.sections.insert(TOOL_WINDOWS, KeptSection::unchanged(at_first.clone()));
+        let subscriptions = [
+            context.observe(docking, |this, _, update_context| this.tool_windows_changed(update_context)),
+            context.subscribe(docking, |this, _, event: &DockingEvent, update_context| match event {
+                DockingEvent::FloatingWindowMoved(_) => this.tool_windows_changed(update_context),
+                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) | DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow => {}
+            }),
+        ];
+        let reset_count = docking.read(context).reset_count();
+        self.docking = Some(FollowedDocking { service: docking.clone(), at_first, reset_count, _subscriptions: subscriptions });
+        self.place_tool_windows(context);
+    }
+
+    /// Returns a task that ends when what the file holds is in force, or after [`READING_PATIENCE`]. What is read later changes nothing any more.
+    pub(crate) fn loaded(&mut self, context: &mut Context<'_, Self>) -> Task<()> {
+        if self.reading.is_none() {
+            return Task::ready(());
+        }
+        let (sender, loaded) = oneshot::channel();
+        self.waiting.push(sender);
+        let executor = context.background_executor().clone();
+        context.spawn(async move |store, task_context| {
+            if loaded.with_timeout(READING_PATIENCE, &executor).await.is_ok() {
+                return;
+            }
+            tracing::warn!("reading the window layout takes too long, so the default one is shown");
+            if store.update(task_context, |this, _| this.is_too_late = this.reading.is_some()).is_err() {
+                tracing::debug!("the window layout was gone before its file was read");
+            }
+        })
+    }
+
+    /// Orders the write of everything that the file does not have yet, also while it is still being read, and takes note of nothing more. The returned task
+    /// ends when that is done. Why something could not be written is in the log already, so it does not say it again.
+    pub(crate) fn finish(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        self.is_finished = true;
+        self.writing = None;
+        let Some((_, finished)) = self.order_write() else { return Task::ready(Ok(())) };
+        context.background_spawn(async move {
+            if finished.await.is_err() {
+                tracing::debug!("Rustide exits without having written the window layout");
+            }
+            Ok(())
+        })
+    }
+
+    /// Takes over `stored`, which was read from the file.
+    fn take_over(&mut self, stored: StoredLayout, context: &mut Context<'_, Self>) {
+        self.reading = None;
+        self.stored = Some(stored);
+        self.place_tool_windows(context);
+        for waiting in mem::take(&mut self.waiting) {
+            if waiting.send(()).is_err() {
+                tracing::debug!("nobody waits for the window layout any more");
+            }
+        }
+    }
+
+    /// Puts the tool windows where they were, once the file was read and they are followed. When the user has changed something meanwhile, that replaces what
+    /// is in the file instead (DOCK-054).
+    fn place_tool_windows(&mut self, context: &mut Context<'_, Self>) {
+        let Some(docking) = &self.docking else { return };
+        let Some(layout) = self.stored.as_mut().and_then(|stored| stored.tool_windows.take()) else { return };
+        let Some(section) = self.sections.get_mut(TOOL_WINDOWS) else { return };
+        let has_file_the_default = section.written.as_ref() == Some(&docking.at_first);
+        section.current = tool_windows_section(&docking.service, self.can_choose_places, context);
+        let is_untouched = section.current == docking.at_first && !docking.was_reset(context);
+        if is_untouched && !self.is_too_late && !self.is_finished {
+            docking.service.update(context, |service, service_context| service.restore(layout, service_context));
+            section.current = tool_windows_section(&docking.service, self.can_choose_places, context);
+            if has_file_the_default {
+                section.written = Some(section.current.clone());
+            }
+        }
+        self.write_later(context);
+    }
+
+    /// Takes note of where the tool windows are now. The default layout that the user has asked for replaces the one in the file, also when that was not read
+    /// yet and nobody can say whether it is another one.
+    fn tool_windows_changed(&mut self, context: &mut Context<'_, Self>) {
+        let Some(docking) = &self.docking else { return };
+        let current = tool_windows_section(&docking.service, self.can_choose_places, context);
+        if self.reading.is_some()
+            && docking.was_reset(context)
+            && let Some(section) = self.sections.get_mut(TOOL_WINDOWS)
+        {
+            section.written = None;
+            self.write_later(context);
+        }
+        self.note(TOOL_WINDOWS, current, context);
+    }
+
+    /// Takes note that the section `name` should hold `current`, and writes it later if that is a change.
+    fn note(&mut self, name: &'static str, current: Value, context: &mut Context<'_, Self>) {
+        let Some(section) = self.sections.get_mut(name).filter(|section| section.current != current && !self.is_finished) else { return };
+        section.current = current;
+        self.write_later(context);
+    }
+
+    /// Writes what the file does not have yet once nothing has changed for [`WRITE_DELAY`].
+    fn write_later(&mut self, context: &mut Context<'_, Self>) {
+        if self.is_finished || !self.sections.values().any(KeptSection::is_due) {
+            self.writing = None;
+            return;
+        }
+        let delay = context.background_executor().timer(WRITE_DELAY);
+        self.writing = Some(context.spawn(async move |store, task_context| {
+            delay.await;
+            if store.update(task_context, Self::write).is_err() {
+                tracing::debug!("the window layout was gone before it was written");
+            }
+        }));
+    }
+
+    /// Orders the write of everything that the file does not have yet, and takes note when it fails: it is tried again with the next change and when Rustide
+    /// exits.
+    fn write(&mut self, context: &mut Context<'_, Self>) {
+        let Some((sections, finished)) = self.order_write() else { return };
+        let followed = context.spawn(async move |store, task_context| {
+            if finished.await.unwrap_or_default() {
+                return;
+            }
+            let noted = store.update(task_context, |this, _| {
+                for (name, section) in &mut this.sections {
+                    if section.written.as_ref() == sections.get(*name) {
+                        section.written = None;
+                    }
+                }
+            });
+            if noted.is_err() {
+                tracing::debug!("the window layout was gone before it was written");
+            }
+        });
+        followed.detach();
+    }
+
+    /// Orders the write of everything that the file does not have yet. Returns what is written and what tells whether it was, or `None` when nothing is due.
+    fn order_write(&mut self) -> Option<(Map<String, Value>, oneshot::Receiver<bool>)> {
+        let mut sections = Map::new();
+        for (name, section) in self.sections.iter_mut().filter(|(_, section)| section.is_due()) {
+            section.written = Some(section.current.clone());
+            sections.insert((*name).to_owned(), section.current.clone());
+        }
+        if sections.is_empty() {
+            return None;
+        }
+        let (finished, receiver) = oneshot::channel();
+        if self.orders.try_send(WriteOrder { sections: sections.clone(), finished }).is_err() {
+            tracing::warn!("nothing writes the window layout any more");
+        }
+        Some((sections, receiver))
+    }
+}
+
+impl StoredLayout {
+    /// Returns what `sections` of the file say.
+    ///
+    /// # Errors
+    ///
+    /// Returns what in them cannot be (DOCK-052).
+    fn read(sections: &Map<String, Value>) -> Result<Self, String> {
+        Ok(Self { tool_windows: sections.get(TOOL_WINDOWS).map(StoredToolWindows::read).transpose()? })
+    }
+}
+
+/// Returns what is kept of the tool windows of `docking`. A place without a monitor is only kept when `can_choose_places`.
+fn tool_windows_section(docking: &Entity<DockingService>, can_choose_places: bool, app: &App) -> Value {
+    let stored = StoredToolWindows::of(docking.read(app).layout(), can_choose_places);
+    serde_json::to_value(stored).unwrap_or_else(|error| {
+        tracing::error!(%error, "the window layout cannot be written as JSON");
+        Value::Null
+    })
+}
+
+/// Reads `file` and sends what it holds to `read`, then writes what each of `orders` says until no more can come. Of several failures in a row only the first
+/// one is logged as a warning (DOCK-052).
+async fn serve_file(file: WindowLayoutFile, read: oneshot::Sender<StoredLayout>, orders: Receiver<WriteOrder>) {
+    let stored = read_layout(&file);
+    let mut is_failing = stored.is_none();
+    if read.send(stored.unwrap_or_default()).is_err() {
+        tracing::debug!("nobody waits for the window layout any more");
+    }
+    while let Ok(WriteOrder { sections, finished }) = orders.recv().await {
+        let written = file.write(&sections);
+        match &written {
+            Err(error) if is_failing => tracing::debug!(%error, "the window layout was not written again"),
+            Err(error) => tracing::warn!(%error, "the window layout was not written"),
+            Ok(()) => {}
+        }
+        is_failing = written.is_err();
+        if finished.send(written.is_ok()).is_err() {
+            tracing::debug!("nobody waits for the window layout to be written any more");
+        }
+    }
+}
+
+/// Returns what `file` holds. A file that holds something impossible gets another name, as a damaged one does. The result is `None` when the file can be
+/// neither used nor replaced.
+fn read_layout(file: &WindowLayoutFile) -> Option<StoredLayout> {
+    let sections = match file.read() {
+        Ok(sections) => sections,
+        Err(error) => {
+            tracing::warn!(%error, "the window layout is the default one");
+            return matches!(error, WindowLayoutFileError::Broken { .. }).then(StoredLayout::default);
+        }
+    };
+    let reason = match StoredLayout::read(&sections) {
+        Ok(stored) => return Some(stored),
+        Err(reason) => reason,
+    };
+    match file.set_aside(&sections) {
+        Ok(kept_as) => {
+            tracing::warn!(reason, ?kept_as, "the window layout is the default one, because the kept one cannot be");
+            Some(StoredLayout::default())
+        }
+        Err(error) => {
+            tracing::warn!(reason, %error, "the window layout is the default one, because the kept one cannot be");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/window_layout_store.rs"]
+mod tests;

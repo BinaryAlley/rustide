@@ -1,7 +1,7 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
     NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
@@ -163,7 +163,7 @@ impl MainWindow {
                         this.focus_where_work_goes_on(window, context);
                     }
                 }
-                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) | DockingEvent::Closed(_) => {}
+                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) | DockingEvent::Closed(_) | DockingEvent::FloatingWindowMoved(_) => {}
             }),
         ]
     }
@@ -316,6 +316,13 @@ impl MainWindow {
                     .on_click(move |_, _, click_app| run_command(search_command, click_app)),
             )
             .children(badge)
+    }
+}
+
+impl Focusable for MainWindow {
+    /// Returns the focus of the window itself, for when neither a document nor a tool window can have it.
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 

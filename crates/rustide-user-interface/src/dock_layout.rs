@@ -24,7 +24,8 @@ pub(crate) const BESIDE_DOCUMENTS_SHARE: f32 = 0.3;
 /// Where every tool window is: docked in the tree around the document well, auto-hidden, floating, or closed.
 ///
 /// A closed window keeps its place in its group, so showing it again puts it back where it was. A window not in the
-/// layout at all has never been shown.
+/// layout at all has never been shown. One that a stored layout names and that nobody has registered keeps its place, too, but counts as not there
+/// (DOCK-050).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DockLayout {
     /// The docked panes and the document well.
@@ -33,12 +34,16 @@ pub struct DockLayout {
     floating: Vec<FloatingGroup>,
     /// The closed windows.
     closed: BTreeSet<ToolWindowId>,
+    /// The windows of a stored layout that nobody has registered. They take no room, and only the stored layout names them.
+    absent: BTreeSet<ToolWindowId>,
     /// For each floating window, the docked group it left, to dock it back into.
     previous_group: BTreeMap<ToolWindowId, GroupId>,
     /// The windows that were docked below the documents by default, with what orders them there.
     below_documents: BTreeMap<ToolWindowId, GroupPlace>,
     /// The windows that are where [`DefaultPlace::TabAfter`] put them, each with the window that it goes after. The user has not moved them yet.
     tabs_after: BTreeMap<ToolWindowId, ToolWindowId>,
+    /// The hidden group of the windows that are new and belong below the documents (DOCK-050).
+    new_below_documents: Option<GroupId>,
     /// The share of the main window a window takes when docked along one of its edges.
     edge_share: f32,
     /// The number the next new group gets.
@@ -53,17 +58,46 @@ impl DockLayout {
             root: DockNode::DocumentWell,
             floating: Vec::new(),
             closed: BTreeSet::new(),
+            absent: BTreeSet::new(),
             previous_group: BTreeMap::new(),
             below_documents: BTreeMap::new(),
             tabs_after: BTreeMap::new(),
+            new_below_documents: None,
             edge_share: edge_share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE),
             next_group: 1,
         }
     }
 
+    /// Creates a layout out of the parts of a stored one, in which no window is there yet: each one comes back to its place with [`Self::add_to_restored`].
+    /// `last_docked` has the groups that floating windows were docked in last. [`Self::set_edge_share`] completes it.
+    pub(crate) fn restored(root: DockNode, floating: Vec<FloatingGroup>, closed: BTreeSet<ToolWindowId>, last_docked: BTreeMap<ToolWindowId, GroupId>) -> Self {
+        let mut layout = Self { root, floating, closed, ..Self::new(0.0) };
+        layout.absent = layout.all_groups().iter().flat_map(|group| &group.windows).copied().collect();
+        layout.next_group = layout.all_groups().iter().map(|group| group.id.0).max().unwrap_or_default().saturating_add(1);
+        layout.previous_group = last_docked.into_iter().filter(|(id, _)| layout.is_floating(*id)).collect();
+        // An empty pane that no window comes back to is of no use.
+        layout.prune_empty_groups(None);
+        layout
+    }
+
     /// Returns the docked tree.
     pub const fn root(&self) -> &DockNode {
         &self.root
+    }
+
+    /// Makes a window that is docked along an edge of the main window from now on take `edge_share` of the width or height, as in [`Self::new`].
+    pub(crate) const fn set_edge_share(&mut self, edge_share: f32) {
+        self.edge_share = edge_share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE);
+    }
+
+    /// Returns the closed windows, also those that nobody has registered.
+    pub(crate) const fn closed(&self) -> &BTreeSet<ToolWindowId> {
+        &self.closed
+    }
+
+    /// Returns the floating windows that Dock puts back into the docked `group`, also those that nobody has registered.
+    pub(crate) fn last_docked_in(&self, group: GroupId) -> Vec<ToolWindowId> {
+        self.previous_group.iter().filter(|(id, left)| **left == group && self.is_floating(**id)).map(|(id, _)| *id).collect()
     }
 
     /// Returns the floating groups.
@@ -76,6 +110,11 @@ impl DockLayout {
         self.group_of(id).is_some()
     }
 
+    /// Returns whether `id` has a place in the layout but is not there, because only a stored layout has named it so far.
+    pub(crate) fn is_absent(&self, id: ToolWindowId) -> bool {
+        self.absent.contains(&id)
+    }
+
     /// Returns whether `id` is in the layout and not closed.
     pub fn is_open(&self, id: ToolWindowId) -> bool {
         self.contains(id) && !self.closed.contains(&id)
@@ -83,7 +122,7 @@ impl DockLayout {
 
     /// Returns the group holding `id`, docked or floating.
     pub fn group_of(&self, id: ToolWindowId) -> Option<&ToolWindowGroup> {
-        self.all_groups().into_iter().find(|group| group.windows.contains(&id))
+        self.all_groups().into_iter().find(|group| group.windows.contains(&id)).filter(|_| !self.absent.contains(&id))
     }
 
     /// Returns the group numbered `group`, docked or floating.
@@ -98,12 +137,12 @@ impl DockLayout {
 
     /// Returns the open windows of `group`, in tab order.
     pub fn open_windows(&self, group: &ToolWindowGroup) -> Vec<ToolWindowId> {
-        group.windows.iter().copied().filter(|id| !self.closed.contains(id)).collect()
+        group.windows.iter().copied().filter(|id| self.can_be_seen(*id)).collect()
     }
 
     /// Returns the window `group` shows: its selected window if open, otherwise its first open window.
     pub fn shown_window(&self, group: &ToolWindowGroup) -> Option<ToolWindowId> {
-        group.selected.filter(|id| !self.closed.contains(id)).or_else(|| self.open_windows(group).first().copied())
+        group.selected.filter(|id| self.can_be_seen(*id)).or_else(|| self.open_windows(group).first().copied())
     }
 
     /// Returns whether `node` takes space in the docked area: the document well, a split with such a child, or a
@@ -150,7 +189,7 @@ impl DockLayout {
     /// Puts `id` at `default_place`, unless the layout has it already. It is open there, unless it floats. Below the documents the first tab is selected,
     /// whichever window came last. The windows that go after `id` and came before it join it.
     pub fn add(&mut self, id: ToolWindowId, default_place: impl Into<DefaultPlace>) {
-        if self.contains(id) {
+        if self.absent.remove(&id) || self.contains(id) {
             return;
         }
         // They leave first, so that the panes are shared out as if they had come later.
@@ -169,6 +208,34 @@ impl DockLayout {
         }
         for (follower, neighbor) in followers {
             self.insert_tab_after(follower, neighbor);
+        }
+    }
+
+    /// Puts `id` back at its place in a layout that was stored. Nothing that is open gives way to a window that the layout does not know (DOCK-050): it becomes
+    /// the tab behind another one when `default_place` says so and that one can be seen, stays closed when it floats there, and is otherwise hidden at the edge
+    /// where it would be.
+    pub(crate) fn add_to_restored(&mut self, id: ToolWindowId, default_place: DefaultPlace) {
+        if let DefaultPlace::BelowDocuments(place) = default_place {
+            self.below_documents.insert(id, place);
+        }
+        if self.absent.remove(&id) || self.contains(id) {
+            return;
+        }
+        match default_place {
+            DefaultPlace::Edge(side) => self.hide_at_edge(id, side),
+            DefaultPlace::BelowDocuments(place) => self.hide_below_documents(id, place),
+            DefaultPlace::TabAfter(neighbor) => {
+                let docked = self.docked_group_of(neighbor).map(|group| group.id);
+                match docked {
+                    Some(_) if self.is_open(neighbor) => {
+                        self.tabs_after.insert(id, neighbor);
+                        self.insert_tab_after(id, neighbor);
+                    }
+                    Some(group) => self.hide_at_edge(id, self.auto_hide_side(group)),
+                    None => self.hide_at_edge(id, DockSide::Right),
+                }
+            }
+            DefaultPlace::Floating { width, height, .. } => self.insert_floating(id, width, height),
         }
     }
 
@@ -233,7 +300,7 @@ impl DockLayout {
     /// not exist yet. The layout stays as it is then.
     pub fn dock(&mut self, id: ToolWindowId, target: DockTarget) -> Result<(), DockingError> {
         if let DockTarget::Group { group, position } = target
-            && self.group(group).is_some_and(|found| !found.windows.is_empty() && found.windows.iter().all(|window| *window == id))
+            && self.group(group).is_some_and(|found| self.present_windows(found).eq([id]))
         {
             if position == GroupPosition::Center {
                 self.closed.remove(&id);
@@ -403,13 +470,13 @@ impl DockLayout {
     pub fn to_json(&self) -> Value {
         json!({
             "docked": self.node_json(&self.root),
-            "floating": self.floating.iter().map(|floating| json!({
+            "floating": self.floating.iter().filter(|floating| self.present_windows(&floating.group).next().is_some()).map(|floating| json!({
                 "group": self.group_json(&floating.group),
                 "bounds": { "x": floating.bounds.x, "y": floating.bounds.y, "width": floating.bounds.width, "height": floating.bounds.height },
                 "monitor": floating.monitor.as_ref().map(MonitorId::as_str),
             })).collect::<Vec<_>>(),
             "autoHidden": self.auto_hidden().into_iter().map(|(side, windows)| (side.name().to_owned(), json!(windows.iter().map(|id| id.as_str()).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>(),
-            "closed": self.closed.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            "closed": self.closed.difference(&self.absent).map(|id| id.as_str()).collect::<Vec<_>>(),
         })
     }
 
@@ -437,7 +504,7 @@ impl DockLayout {
         json!({
             "kind": "group",
             "id": group.id.0,
-            "windows": group.windows.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
+            "windows": self.present_windows(group).map(ToolWindowId::as_str).collect::<Vec<_>>(),
             "openWindows": self.open_windows(group).iter().map(|id| id.as_str()).collect::<Vec<_>>(),
             "shownWindow": self.shown_window(group).map(ToolWindowId::as_str),
             "isAutoHidden": group.is_auto_hidden,
@@ -447,6 +514,21 @@ impl DockLayout {
     /// Returns an error unless `id` is in the layout.
     fn require(&self, id: ToolWindowId) -> Result<(), DockingError> {
         if self.contains(id) { Ok(()) } else { Err(DockingError::UnknownToolWindow { id: id.to_string() }) }
+    }
+
+    /// Returns whether `id` is neither closed nor a window that nobody has registered.
+    fn can_be_seen(&self, id: ToolWindowId) -> bool {
+        !self.closed.contains(&id) && !self.absent.contains(&id)
+    }
+
+    /// Returns the windows of `group` that somebody has registered, in tab order.
+    fn present_windows(&self, group: &ToolWindowGroup) -> impl Iterator<Item = ToolWindowId> {
+        group.windows.iter().copied().filter(|id| !self.absent.contains(id))
+    }
+
+    /// Returns the docked group that holds `id`, unless that is hidden or `id` is not there. This is where a window goes that belongs beside `id` (DOCK-046).
+    fn docked_group_of(&self, id: ToolWindowId) -> Option<&ToolWindowGroup> {
+        self.group_of(id).filter(|group| !group.is_auto_hidden && !self.is_floating(id))
     }
 
     /// Returns every group, docked first, then floating.
@@ -525,9 +607,7 @@ impl DockLayout {
     /// Adds `id` as the last tab of the docked group that holds `neighbor`, which goes on showing what it shows (DOCK-046). When `neighbor` is docked nowhere,
     /// `id` gets a pane of its own at the right, where Solution Explorer is by default.
     fn insert_tab_after(&mut self, id: ToolWindowId, neighbor: ToolWindowId) {
-        let groups = self.root.groups();
-        let group = groups.into_iter().find(|group| !group.is_auto_hidden && group.windows.contains(&neighbor));
-        let Some((docked, shown)) = group.map(|found| (found.id, self.shown_window(found))) else {
+        let Some((docked, shown)) = self.docked_group_of(neighbor).map(|found| (found.id, self.shown_window(found))) else {
             self.insert_at_edge(id, DockSide::Right);
             return;
         };
@@ -572,19 +652,44 @@ impl DockLayout {
     fn insert_below_documents(&mut self, id: ToolWindowId, place: GroupPlace) {
         self.below_documents.insert(id, place);
         let is_below = |group: &ToolWindowGroup| group.windows.iter().any(|window| *window != id && self.below_documents.contains_key(window));
-        let existing =
-            self.root.groups().into_iter().filter(|group| is_below(group)).map(|group| group.id).find(|group| self.auto_hide_side(*group) == DockSide::Bottom);
-        let Some(path) = existing.and_then(|group| self.group_path(group)) else {
+        let groups = self.root.groups();
+        let candidates = groups.into_iter().filter(|group| is_below(group) && self.auto_hide_side(group.id) == DockSide::Bottom);
+        // New windows can be hidden there beside the group that the user sees.
+        let Some(existing) = candidates.min_by_key(|group| group.is_auto_hidden).map(|group| group.id) else {
             let group = self.new_group(id);
             self.insert_beside_documents(group, DockSide::Bottom);
             return;
         };
-        if let Some(DockNode::Group(group)) = self.root.at_mut(&path) {
+        self.insert_in_order(id, place, existing);
+    }
+
+    /// Adds `id` to the docked `group` at the tab that `place` gives it among the windows that belong below the documents, and selects the first tab.
+    fn insert_in_order(&mut self, id: ToolWindowId, place: GroupPlace, group: GroupId) {
+        let Some(path) = self.group_path(group) else { return };
+        if let Some(DockNode::Group(existing)) = self.root.at_mut(&path) {
             let comes_later = |window: &ToolWindowId| self.below_documents.get(window).is_some_and(|other| *other > place);
-            let position = group.windows.iter().position(comes_later).unwrap_or(group.windows.len());
-            group.windows.insert(position, id);
-            group.selected = group.windows.first().copied();
+            let position = existing.windows.iter().position(comes_later).unwrap_or(existing.windows.len());
+            existing.windows.insert(position, id);
+            existing.selected = existing.windows.first().copied();
         }
+    }
+
+    /// Adds `id`, which is new, in a hidden group of its own at the `side` edge of the main window. What can be seen keeps its room.
+    fn hide_at_edge(&mut self, id: ToolWindowId, side: DockSide) {
+        let group = ToolWindowGroup { is_auto_hidden: true, ..self.new_group(id) };
+        self.insert_at_root_edge(group, side, self.edge_share);
+    }
+
+    /// Adds `id`, which is new, to the hidden group below the documents that all new windows share which belong there, at the tab that `place` gives it. What
+    /// can be seen keeps its room.
+    fn hide_below_documents(&mut self, id: ToolWindowId, place: GroupPlace) {
+        if let Some(group) = self.new_below_documents.filter(|group| self.group_path(*group).is_some()) {
+            self.insert_in_order(id, place, group);
+            return;
+        }
+        let group = ToolWindowGroup { is_auto_hidden: true, ..self.new_group(id) };
+        self.new_below_documents = Some(group.id);
+        self.insert_beside_documents(group, DockSide::Bottom);
     }
 
     /// Puts `group` on the `side` of the documents, where it gets a part of their space.
@@ -614,18 +719,22 @@ impl DockLayout {
         }
     }
 
-    /// Puts `group` on the `side` of the node at `path` (not the root), taking `share` of that node's space.
+    /// Puts `group` on the `side` of the node at `path` (not the root), taking `share` of that node's space. A hidden group takes nothing: it gets this share
+    /// of the space of both once it is docked.
     fn insert_beside(&mut self, path: &[usize], side: DockSide, group: ToolWindowGroup, share: f32) {
         let Some((index, parent_path)) = path.split_last() else {
             self.insert_at_root_edge(group, side, share);
             return;
         };
         let Some(DockNode::Split(parent)) = self.root.at_mut(parent_path) else { return };
+        let is_hidden = group.is_auto_hidden;
         let new_node = DockNode::Group(group);
         if parent.axis == side.axis() {
             let Some(existing) = parent.children.get_mut(*index) else { return };
-            let weight = existing.weight * share;
-            existing.weight -= weight;
+            let weight = if is_hidden { existing.weight * share / (1.0 - share) } else { existing.weight * share };
+            if !is_hidden {
+                existing.weight -= weight;
+            }
             let position = if side.comes_first() { *index } else { index.saturating_add(1) };
             parent.children.insert(position, SplitChild { node: new_node, weight });
             return;

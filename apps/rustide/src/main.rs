@@ -15,12 +15,13 @@ use rustide::{assets_folder, main_window_bounds, start_desktop_or_exit};
 use rustide_automation::AutomationEndpoint;
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
-use rustide_user_interface::{AssetFolderSource, SettingsRegistry};
+use rustide_user_interface::{AssetFolderSource, SettingsRegistry, WindowLayout};
 
 fn main() {
     let solution_path = env::args_os().nth(1).map(PathBuf::from);
     gpui_platform::application().with_assets(AssetFolderSource::new(assets_folder())).run(move |app: &mut App| {
         SettingsRegistry::start(app, configuration_folder());
+        WindowLayout::start(app, configuration_folder());
         let bounds = main_window_bounds(app, true);
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);

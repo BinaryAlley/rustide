@@ -40,7 +40,8 @@ pub struct SplitChild {
 pub struct ToolWindowGroup {
     /// The group's number.
     pub id: GroupId,
-    /// The tool windows, in tab order, including closed ones, which keep their place for when they are shown again.
+    /// The tool windows, in tab order, including closed ones, which keep their place for when they are shown again, and those of a stored layout that nobody
+    /// has registered, which keep it for when they exist again. [`crate::DockLayout::open_windows`] leaves both out.
     pub windows: Vec<ToolWindowId>,
     /// The tool window last selected.
     pub selected: Option<ToolWindowId>,

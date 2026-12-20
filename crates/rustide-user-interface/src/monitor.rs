@@ -8,6 +8,9 @@ use crate::{FloatingBounds, MonitorId};
 /// What gpui calls the kind of desktop that keeps the places of windows to itself.
 const WAYLAND: &str = "Wayland";
 
+/// How much of the width of a title bar must be seen so that the user can take hold of it, in logical pixels (DOCK-051).
+const REACHABLE_WIDTH: f32 = 64.0;
+
 /// A monitor of the desktop, and what of it windows can use.
 ///
 /// Every monitor counts in logical pixels of its own size, so two monitors with different scaling can give the same numbers to different places. A place is
@@ -58,6 +61,17 @@ impl Monitor {
         monitors.iter().find(is_named).or_else(|| nearest(monitors, |monitor| middle_on_desktop(bounds, monitor.scale_factor)))
     }
 
+    /// Returns whether a title bar at `title`, whose logical pixels each have `scale_factor` pixels of the desktop, can be reached on this monitor: its whole
+    /// height can be seen, and enough of its width.
+    fn shows_enough_of(&self, title: FloatingBounds, scale_factor: f32) -> bool {
+        let on_desktop = |edge: Pixels| f32::from(edge) * self.scale_factor;
+        let (left, right) = (title.x * scale_factor, (title.x + title.width) * scale_factor);
+        let (top, bottom) = (title.y * scale_factor, (title.y + title.height) * scale_factor);
+        let width_seen = right.min(on_desktop(self.usable.right())) - left.max(on_desktop(self.usable.left()));
+        let is_whole_height_seen = top >= on_desktop(self.usable.top()) && bottom <= on_desktop(self.usable.bottom());
+        is_whole_height_seen && width_seen >= REACHABLE_WIDTH.min(title.width) * scale_factor
+    }
+
     /// Returns the square of how far `(x, y)`, in pixels of the desktop, is from what windows can use of this monitor: zero inside of it.
     fn distance_squared(&self, (x, y): (f32, f32)) -> f32 {
         let beside = |position: f32, start: Pixels, end: Pixels| {
@@ -77,6 +91,27 @@ pub fn place_on_monitor(dropped: FloatingBounds, scale_factor: f32, monitors: &[
     let monitor = nearest(monitors, |_| middle_on_desktop(dropped, scale_factor))?;
     let rescaled = |position: f32| position * scale_factor / monitor.scale_factor;
     Some((monitor.id.clone(), FloatingBounds { x: rescaled(dropped.x), y: rescaled(dropped.y), ..dropped }))
+}
+
+/// Returns where a window opens that was at `stored`, and on which of `monitors`: where it was, if its title bar, the upper `title_height` of it, can be
+/// reached there, and otherwise wholly inside of the nearest monitor, smaller if it does not fit (DOCK-051). `stored` counts in the logical pixels of the
+/// monitor called `named`, if that is there. There is no place without monitors.
+pub fn reachable_place(stored: FloatingBounds, named: Option<&MonitorId>, title_height: f32, monitors: &[Monitor]) -> Option<(MonitorId, FloatingBounds)> {
+    let counted_on = Monitor::at(stored, named, monitors)?;
+    let title = FloatingBounds { height: title_height, ..stored };
+    if monitors.iter().any(|monitor| monitor.shows_enough_of(title, counted_on.scale_factor)) {
+        return Some((counted_on.id.clone(), stored));
+    }
+    let (nearest, place) = place_on_monitor(stored, counted_on.scale_factor, monitors)?;
+    let usable = monitors.iter().find(|monitor| monitor.id == nearest)?.usable;
+    let inside = |position: f32, length: f32, start: Pixels, end: Pixels| {
+        let (start, end) = (f32::from(start), f32::from(end));
+        let length = length.min(end - start);
+        (position.min(end - length).max(start), length)
+    };
+    let (x, width) = inside(place.x, place.width, usable.left(), usable.right());
+    let (y, height) = inside(place.y, place.height, usable.top(), usable.bottom());
+    Some((nearest, FloatingBounds { x, y, width, height }))
 }
 
 /// Returns the one of `monitors` that is nearest to the point which `point` gives for it, in pixels of the desktop.

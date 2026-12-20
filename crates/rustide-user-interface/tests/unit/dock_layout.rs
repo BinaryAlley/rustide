@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, MonitorId, SplitAxis,
-    ToolWindowId,
+    ToolWindowId, stored_tool_windows::StoredToolWindows,
 };
 
 /// A tool window the tests dock.
@@ -981,4 +981,81 @@ fn set_monitor_when_called_should_name_the_monitor_of_a_floating_group_only() {
     assert_eq!(layout.move_floating(floating_group, FloatingBounds { x: 5.0, ..BOUNDS }), Ok(()));
     assert_eq!(monitor_of(&layout), Some(MonitorId::new("second")));
     assert_eq!(layout.set_monitor(docked_group, MonitorId::new("first")), Err(DockingError::UnknownGroup { group: docked_group.0 }));
+}
+
+/// Returns `layout` as it is after a restart, in which every one of its `windows` is there again.
+fn restarted(layout: &DockLayout, windows: &[ToolWindowId]) -> Option<DockLayout> {
+    let section = serde_json::to_value(StoredToolWindows::of(layout, true)).ok()?;
+    let mut restored = StoredToolWindows::read(&section).ok()?;
+    restored.set_edge_share(0.25);
+    for id in windows {
+        restored.add_to_restored(*id, DefaultPlace::Edge(DockSide::Right));
+    }
+    Some(restored)
+}
+
+/// Covers DOCK-050: a new window that belongs beside one that is docked but closed is hidden at the edge of that group, and not in it.
+#[test]
+fn add_to_restored_when_the_window_belongs_beside_a_closed_one_should_hide_it_at_the_edge_of_that_group() {
+    for side in [DockSide::Left, DockSide::Bottom] {
+        // Arrange
+        let mut layout = DockLayout::new(0.25);
+        layout.add(EXPLORER, side);
+        layout.close(EXPLORER).expect("the window is there");
+        let mut restored = restarted(&layout, &[EXPLORER]).expect("the layout can be");
+
+        // Act
+        restored.add_to_restored(PROPERTIES, DefaultPlace::TabAfter(EXPLORER));
+
+        // Assert
+        let group = restored.group_of(PROPERTIES).expect("the new window is somewhere");
+        assert!(restored.is_open(PROPERTIES) && restored.is_auto_hidden(PROPERTIES), "{side:?}");
+        assert_eq!((restored.auto_hide_side(group.id), group.windows.as_slice()), (side, [PROPERTIES].as_slice()));
+        assert!(!restored.is_open(EXPLORER) && !restored.is_auto_hidden(EXPLORER), "{side:?}: the closed one stays as it was");
+    }
+}
+
+/// Covers DOCK-050: what was hidden because it was new gets its share of the room once the user docks it.
+#[test]
+fn toggle_auto_hide_when_a_new_window_was_hidden_should_give_it_the_usual_share() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(EXPLORER, DockSide::Right);
+    let mut restored = restarted(&layout, &[EXPLORER]).expect("the layout can be");
+    restored.add_to_restored(PROPERTIES, DefaultPlace::Edge(DockSide::Left));
+
+    // Act
+    let pinned = restored.toggle_auto_hide(PROPERTIES);
+
+    // Assert
+    let DockNode::Split(split) = restored.root() else { panic!("the root is a split") };
+    let total: f32 = split.children.iter().map(|child| child.weight).sum();
+    let share = split.children.first().map(|child| child.weight / total);
+    assert_eq!(pinned, Ok(()));
+    assert!(share.is_some_and(|part| (part - 0.25).abs() < 0.001), "{share:?}");
+}
+
+/// Covers DOCK-050: the tabs of windows that do not exist go where their group goes, and do not count as tabs meanwhile. The
+/// one that was selected is again.
+#[test]
+fn dock_group_when_a_window_of_it_does_not_exist_should_take_its_place_along() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(EXPLORER, DockSide::Right);
+    layout.float(EXPLORER, BOUNDS).expect("the window is there");
+    let floating_group = group_number(&layout, EXPLORER).expect("the window floats");
+    layout.dock(OUTPUT, DockTarget::Group { group: floating_group, position: GroupPosition::Center }).expect("the group exists");
+    let mut restored = restarted(&layout, &[EXPLORER]).expect("the layout can be");
+    let group = group_number(&restored, EXPLORER).expect("the window floats");
+    let onto_itself = restored.dock(EXPLORER, DockTarget::Group { group, position: GroupPosition::Inside(DockSide::Left) });
+
+    // Act
+    let docked = restored.dock_group(group, DockTarget::MainWindowEdge(DockSide::Left));
+
+    // Assert
+    let shown_before = restored.group_of(EXPLORER).map(|found| restored.open_windows(found));
+    restored.add(OUTPUT, DockSide::Bottom);
+    assert_eq!((onto_itself, docked), (Ok(()), Ok(())));
+    assert_eq!(shown_before, Some(vec![EXPLORER]));
+    assert_eq!(restored.group_of(OUTPUT).map(|found| (found.windows.clone(), restored.shown_window(found))), Some((vec![EXPLORER, OUTPUT], Some(OUTPUT))));
 }

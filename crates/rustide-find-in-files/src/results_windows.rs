@@ -109,7 +109,10 @@ impl ResultsWindows {
             context.observe(service, |this: &mut Self, _, observer_context| this.follow_searches(observer_context)),
             context.subscribe(docking, |this, _, event: &DockingEvent, docking_context| match event {
                 DockingEvent::Closed(id) => this.give_up(*id, docking_context),
-                DockingEvent::FocusRequested(_) | DockingEvent::PositionMenuRequested(_) | DockingEvent::WorkGoesOnInMainWindow => {}
+                DockingEvent::FocusRequested(_)
+                | DockingEvent::PositionMenuRequested(_)
+                | DockingEvent::WorkGoesOnInMainWindow
+                | DockingEvent::FloatingWindowMoved(_) => {}
             }),
             context.observe_global::<ToolWindowInUse>(Self::follow_use),
         ];

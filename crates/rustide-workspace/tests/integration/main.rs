@@ -14,3 +14,4 @@ mod solution_file_fixture;
 mod solution_load;
 mod solution_saves;
 mod unfinished_saves;
+mod window_layout_file;

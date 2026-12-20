@@ -11,7 +11,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    mcp_switch::write_settings,
+    mcp_switch::{RUSTIDE_FOLDER, write_settings},
     workbench_over_mcp::{tool_call, tool_result},
 };
 
@@ -102,4 +102,27 @@ fn rustide_cli_when_its_input_ends_with_unsaved_changes_should_name_the_document
     assert_eq!(files.each_ref().map(|file| errors.contains(&file.display().to_string())), [true, false], "errors: {errors}");
     assert_eq!(fs::read_to_string(changed).ok().as_deref(), Some("one\n"), "what is unsaved is not written");
     assert_eq!(fs::read_to_string(saved).ok().as_deref(), Some("new one\n"), "what was asked to be written is");
+}
+
+/// Covers DOCK-053: a Rustide without a window neither reads nor writes the layout of the user's windows, whatever its agent does.
+#[test]
+fn rustide_cli_when_its_agent_moves_a_tool_window_should_leave_the_layout_of_the_user_alone() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let layout_file = folder.path().join("configuration").join(RUSTIDE_FOLDER).join("window-layout.json");
+    let mut session = Session::start(folder.path()).expect("the program starts");
+    let text = r#"{ "format": 1, "toolWindows": { "docked": { "kind": "documents" } } }"#;
+    fs::write(&layout_file, text).expect("the file can be written");
+    let move_explorer = json!({ "toolWindow": "solution-explorer", "target": "edge:left" });
+    let moved = session.request(&tool_call(1, "command_window_dock-tool-window", &move_explorer)).expect("the program answers");
+    let Session { process, input, output } = session;
+
+    // Act
+    drop((input, output));
+    let ended = process.wait_with_output().expect("the program ends");
+
+    // Assert
+    assert!(!tool_result(Some(&moved)).1, "{moved}");
+    assert!(ended.status.success(), "{:?}", ended.status);
+    assert_eq!(fs::read_to_string(&layout_file).ok().as_deref(), Some(text));
 }

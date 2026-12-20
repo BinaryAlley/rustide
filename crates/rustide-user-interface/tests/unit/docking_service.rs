@@ -4,10 +4,11 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, TestAppContext, Window, div};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
+use serde_json::json;
 
 use crate::{
     CommandDispatcher, DefaultPlace, DockSide, DockingError, DockingService, FloatingBounds, RegisteredToolWindow, ToolWindowEntry, ToolWindowId,
-    register_tool_window, show_tool_window, tool_window, tool_window_in_use::ToolWindowInUse,
+    register_tool_window, show_tool_window, stored_tool_windows::StoredToolWindows, tool_window, tool_window_in_use::ToolWindowInUse,
 };
 
 /// The tool window that floats.
@@ -159,4 +160,34 @@ fn register_tool_window_when_there_is_a_preparation_should_prepare_before_the_co
     assert_eq!((outcome, shown), (CommandOutcome::Completed, Ok(())));
     assert_eq!(*seen.borrow(), [false], "the window was open already, or was prepared without its command");
     assert!(context.read(|app| docking.read(app).layout().is_open(OUTPUT)));
+}
+
+/// Covers DOCK-050 with DOCK-046: of several new windows, one that belongs beside another one finds it, whatever they are called. Windows that belong beside
+/// each other are there all the same.
+#[test]
+fn restore_when_new_windows_belong_beside_each_other_should_place_all_of_them() {
+    // Arrange
+    let [first, second, third, fourth] = ["a", "b", "c", "d"].map(ToolWindowId::new);
+    let context = TestAppContext::single();
+    let docking = context.update(|app| {
+        let docking = app.new(|_| DockingService::new(0.25));
+        register(&docking, FILES, DockSide::Left, app);
+        for (id, neighbor) in [(first, second), (second, FILES), (third, fourth), (fourth, third)] {
+            register(&docking, id, DefaultPlace::TabAfter(neighbor), app);
+        }
+        docking
+    });
+    let group = json!({ "kind": "group", "windows": ["files"] });
+    let children = json!([{ "share": 1, "node": { "kind": "documents" } }, { "share": 1, "node": group }]);
+    let stored = StoredToolWindows::read(&json!({ "docked": { "kind": "split", "axis": "row", "children": children } })).expect("the layout can be");
+
+    // Act
+    context.update(|app| docking.update(app, |service, docking_context| service.restore(stored, docking_context)));
+
+    // Assert
+    context.read(|app| {
+        let layout = docking.read(app).layout();
+        assert_eq!(layout.group_of(FILES).map(|found| found.windows.clone()), Some(vec![FILES, second, first]));
+        assert!(layout.is_auto_hidden(third) && layout.is_auto_hidden(fourth));
+    });
 }

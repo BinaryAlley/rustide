@@ -11,6 +11,7 @@ mod error_list_window;
 mod exiting;
 mod floating_window_shortcuts;
 mod focus_after_closing;
+mod kept_tool_windows;
 mod mcp_and_agents;
 mod mcp_connections;
 mod mcp_pages;

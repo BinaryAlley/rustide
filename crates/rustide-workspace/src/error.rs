@@ -1,4 +1,5 @@
-//! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`SettingsFileError`], [`NewItemNameError`] and [`FileOperationError`] types.
+//! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
+//! [`NewItemNameError`] and [`FileOperationError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -133,6 +134,37 @@ impl TextFileError {
     }
 }
 
+/// Why reading or writing a file in the folder of the user's configuration failed, whichever file it is.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum ConfigurationFileError {
+    /// The file exists and could not be read from disk.
+    #[error("cannot read {path:?}: {reason}")]
+    Unreadable {
+        /// The file.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The file makes no sense, and was kept under another name.
+    #[error("{path:?} makes no sense and was kept as {kept_as:?}: {reason}")]
+    Broken {
+        /// The file, which no longer exists.
+        path: PathBuf,
+        /// What the file is called now.
+        kept_as: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The file, or what is needed to write it, could not be written.
+    #[error("cannot write {path:?}: {reason}")]
+    Unwritable {
+        /// The file or folder that could not be written.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+}
+
 /// Why reading or writing the settings file failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsFileError {
@@ -162,6 +194,65 @@ pub enum SettingsFileError {
         /// The operating system's reason.
         reason: String,
     },
+}
+
+impl From<ConfigurationFileError> for SettingsFileError {
+    fn from(error: ConfigurationFileError) -> Self {
+        match error {
+            ConfigurationFileError::Unreadable { path, reason } => Self::Unreadable { path, reason },
+            ConfigurationFileError::Broken { path, kept_as, reason } => Self::Broken { path, kept_as, reason },
+            ConfigurationFileError::Unwritable { path, reason } => Self::Unwritable { path, reason },
+        }
+    }
+}
+
+/// Why reading or writing the file of the window layout failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WindowLayoutFileError {
+    /// The file exists and could not be read from disk.
+    #[error("cannot read {path:?}: {reason}")]
+    Unreadable {
+        /// The file of the window layout.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+    /// The file is no window layout, and was kept under another name.
+    #[error("{path:?} does not hold a window layout and was kept as {kept_as:?}: {reason}")]
+    Broken {
+        /// The file of the window layout, which no longer exists.
+        path: PathBuf,
+        /// What the file is called now.
+        kept_as: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// A newer Rustide wrote the file, in a way that this one would misread. It stays as it is (DOCK-052).
+    #[error("{path:?} has the format {format} of a newer Rustide")]
+    Newer {
+        /// The file of the window layout.
+        path: PathBuf,
+        /// The number of its format.
+        format: u64,
+    },
+    /// The file, or what is needed to write it, could not be written.
+    #[error("cannot write {path:?}: {reason}")]
+    Unwritable {
+        /// The file or folder that could not be written.
+        path: PathBuf,
+        /// The operating system's reason.
+        reason: String,
+    },
+}
+
+impl From<ConfigurationFileError> for WindowLayoutFileError {
+    fn from(error: ConfigurationFileError) -> Self {
+        match error {
+            ConfigurationFileError::Unreadable { path, reason } => Self::Unreadable { path, reason },
+            ConfigurationFileError::Broken { path, kept_as, reason } => Self::Broken { path, kept_as, reason },
+            ConfigurationFileError::Unwritable { path, reason } => Self::Unwritable { path, reason },
+        }
+    }
 }
 
 /// Why a name cannot be used for a new file or folder (FILEOP-023, FILEOP-075). The texts are the ones the user sees.
