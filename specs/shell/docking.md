@@ -156,6 +156,9 @@ questions.
 - **DOCK-027** — Holding Ctrl while dragging moves the window without docking it at a guide (public documentation).
 - **DOCK-043** — A tool window dropped away from every dock target floats where it was dropped, in its own window, at
   the size its pane had (operator, 2026-12-17).
+  On a computer with several monitors that is the monitor on which it was dropped. The state `shell.docking` names the
+  monitor of a floating group, and `window.float` takes a `monitor` and refuses one that is not there (decision,
+  2026-12-20).
 - **DOCK-028** — A floating window can hold a whole tab group: the floating window then shows the group's tab strip
   along its bottom, as when docked (DOCK-005), and its title bar names the selected window (capture: a floating group
   of Solution Explorer, Git Changes and Notifications).
@@ -234,7 +237,8 @@ questions.
   back to its place if it exists again. One that the stored layout does not know stays closed if it is closed by
   default, becomes a tab behind another one where DOCK-046 says so, and is otherwise auto-hidden at its default edge, so
   that something new never takes room away (BUILDBASE-002). That holds too where DOCK-046 would give it a pane of its own,
-  because the window that it belongs beside is docked nowhere. Several new ones for the bottom share one hidden group, in
+  because the window that it belongs beside is docked nowhere. Where that one is docked but closed, the new one is hidden
+  at the edge of its group. Several new ones for the bottom share one hidden group, in
   the order of their places, also when the user has docked others there (decision, 2026-12-20).
 - **DOCK-051** — **Monitors** (decision). A floating window whose title bar cannot be reached, because a monitor is gone
   or smaller, opens on the nearest monitor and shrinks to fit. Its stored place stays until the user moves it, so it is
