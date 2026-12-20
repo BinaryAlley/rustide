@@ -111,6 +111,8 @@ pub struct TreeView {
     rows: RowSource,
     /// The name that tells the tree, its rows, their parts and its scroll bar apart in debug selectors; `tree` unless [`Self::with_name`] changed it.
     name: SharedString,
+    /// The name of the tree's scroll bar in debug selectors, when it is not `{name}-scroll-bar`.
+    scroll_bar_name: Option<SharedString>,
     /// The selected row.
     selected: Option<usize>,
     /// The row a context menu is open on.
@@ -147,6 +149,7 @@ impl TreeView {
         Self {
             rows: RowSource { row_count: 0, build_rows: Rc::new(|_, _| Vec::new()) },
             name: SharedString::new_static("tree"),
+            scroll_bar_name: None,
             selected: None,
             context_row: None,
             not_implemented: Rc::default(),
@@ -173,6 +176,13 @@ impl TreeView {
     #[must_use]
     pub fn with_names_only(mut self) -> Self {
         self.has_names_only = true;
+        self
+    }
+
+    /// Returns the view whose scroll bar is called `name` in debug selectors, instead of `{name}-scroll-bar` (AGENTS.md rule 45).
+    #[must_use]
+    pub fn with_scroll_bar_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.scroll_bar_name = Some(name.into());
         self
     }
 
@@ -397,7 +407,7 @@ impl Render for TreeView {
         let list_theme = theme.clone();
         let name = self.name.clone();
         let rows_name = name.clone();
-        let scroll_bar_selector = format!("{name}-scroll-bar");
+        let scroll_bar_selector = self.scroll_bar_name.clone().unwrap_or_else(|| format!("{name}-scroll-bar").into());
         let scroll_bar = self
             .scroll_bar
             .is_needed(&self.scroll.0.borrow().base_handle)

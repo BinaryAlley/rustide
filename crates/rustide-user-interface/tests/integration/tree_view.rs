@@ -240,6 +240,24 @@ fn set_rows_when_the_rows_stop_fitting_should_show_the_scroll_bar_at_once() {
     assert_eq!(shown, [false, true, false]);
 }
 
+/// Covers AGENTS.md rule 45 and GITCHANGES-004: a tree's scroll bar can have its own debug selector, apart from the tree's name and rows.
+#[test]
+fn set_rows_when_the_scroll_bar_has_its_own_name_should_show_it_under_that_name_when_the_rows_do_not_fit() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new().with_name("changes-rows").with_scroll_bar_name("changes-tree-scroll-bar"));
+
+    // Act
+    let shown = [3, 500].map(|count| {
+        window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(rows(count), None, view_context)));
+        window.run_until_parked();
+        (window.debug_bounds("changes-rows-scroll-bar").is_some(), window.debug_bounds("changes-tree-scroll-bar").is_some())
+    });
+
+    // Assert
+    assert_eq!(shown, [(false, false), (false, true)]);
+}
+
 /// Covers GITCHANGES-053 and SETREE-034: Left and Right expand and collapse the selected row, go to its first child and to its parent, and do nothing on a leaf
 /// towards its children.
 #[test]

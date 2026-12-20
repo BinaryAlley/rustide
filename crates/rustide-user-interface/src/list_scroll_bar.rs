@@ -19,7 +19,7 @@ const MINIMUM_THUMB: f32 = 20.0;
 /// A scroll bar of a list, with the drag of its thumb that is under way. The list's view keeps it and draws it at the list's right edge, or at its bottom for
 /// scrolling to the side. A page that scrolls as a whole has the same one. The default one scrolls up and down.
 #[derive(Debug)]
-pub(crate) struct ListScrollBar {
+pub struct ListScrollBar {
     /// The direction in which it scrolls.
     axis: Axis,
     /// While the thumb is dragged: the pointer's position and the scroll offset in that direction when the drag started.
@@ -34,7 +34,7 @@ impl Default for ListScrollBar {
 
 impl ListScrollBar {
     /// The width of the scroll bar, or its height when it scrolls to the side.
-    pub(crate) const WIDTH: f32 = 17.0;
+    pub const WIDTH: f32 = 17.0;
 
     /// Creates the scroll bar that scrolls to the side.
     pub(crate) const fn horizontal() -> Self {
@@ -42,13 +42,13 @@ impl ListScrollBar {
     }
 
     /// Returns whether what `scroll` scrolls did not all fit in the direction of the scroll bar when it was last laid out.
-    pub(crate) fn is_needed(&self, scroll: &ScrollHandle) -> bool {
+    pub fn is_needed(&self, scroll: &ScrollHandle) -> bool {
         thumb_of(scroll, self.axis).is_some()
     }
 
     /// Returns an element without a size that draws the view of `context` again when the scroll bar, which is drawn now when `is_drawn`, turns out to be needed
     /// or not needed any more. It comes after what `scroll` scrolls, because that is known only once it was laid out.
-    pub(crate) fn keep_in_step<V: 'static>(&self, scroll: &ScrollHandle, is_drawn: bool, context: &Context<'_, V>) -> impl IntoElement + use<V> {
+    pub fn keep_in_step<V: 'static>(&self, scroll: &ScrollHandle, is_drawn: bool, context: &Context<'_, V>) -> impl IntoElement + use<V> {
         let (axis, scroll, view) = (self.axis, scroll.clone(), context.weak_entity());
         let check = move |_: Bounds<Pixels>, _: &mut Window, app: &mut App| {
             if thumb_of(&scroll, axis).is_some() != is_drawn {
@@ -65,7 +65,7 @@ impl ListScrollBar {
     /// Returns the scroll bar of the list that `scroll` scrolls, for the right edge of the element around it, as tall as that element, or for its bottom edge
     /// and as wide. `bar_of` returns the scroll bar of the view it is drawn in, and `selector` is its debug selector. The thumb is placed when it is painted,
     /// after the list has been laid out, so it does not lag behind the rows. While it is dragged, the pointer is followed anywhere in the window.
-    pub(crate) fn render<V: 'static>(
+    pub fn render<V: 'static>(
         &self,
         scroll: &ScrollHandle,
         selector: impl Into<SharedString>,

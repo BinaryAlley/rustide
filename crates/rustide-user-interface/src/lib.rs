@@ -332,6 +332,7 @@ pub use language_knowledge::LanguageKnowledge;
 pub use list_cell::ListCell;
 pub use list_column::{ColumnWidth, ListColumn};
 pub use list_rows::ListRows;
+pub use list_scroll_bar::ListScrollBar;
 pub use list_selection::{ListSelection, SelectionChange};
 pub use main_window::MainWindow;
 pub use main_window_place::MainWindowPlace;
