@@ -350,7 +350,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - The small form keeps the arrow of the earlier texts; its cross, which ends the search and leaves the match selected,
     as every command does; and the switch in front, which opens Quick Replace (decision, 2026-12-20).
   - The focus going to another tool window does not end it, and what is typed there goes there. Back in the text, typing
-    goes on with it (decision, 2026-12-20).
+    goes on with it, also when a command leads back that does nothing else: Esc in the tool window (DOCK-059) or a click on
+    the tab of the same document (decision, 2026-12-20).
   - Enter while the match of the last letter is not known yet, as in a very large file, ends it too and leaves the caret
     and the selection as they are, so that nothing is selected later under what the user types next (decision,
     2026-12-20).
