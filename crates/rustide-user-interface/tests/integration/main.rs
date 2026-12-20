@@ -42,6 +42,7 @@ mod focus_after_closing;
 mod global_actions;
 mod global_shell;
 mod grouped_column_list;
+mod l3_sweep;
 mod language_host;
 mod language_knowledge;
 mod layout_shell;

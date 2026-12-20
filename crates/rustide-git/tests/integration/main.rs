@@ -25,6 +25,7 @@ mod git_shell;
 mod git_window;
 mod identity_dialog;
 mod l2_sweep;
+mod l3_sweep;
 mod ongoing_operations;
 mod open_programs;
 mod operation_commands;

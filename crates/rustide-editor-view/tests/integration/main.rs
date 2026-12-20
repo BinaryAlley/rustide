@@ -10,6 +10,7 @@ mod editor_fixture;
 mod failed_classification;
 mod go_to_line;
 mod hostile_input;
+mod l3_sweep;
 mod language_support;
 mod new_file_contents;
 mod opening_at_places;
