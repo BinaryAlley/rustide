@@ -11,7 +11,8 @@ use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry,
     OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry,
     StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeView, TreeViewEvent,
-    drop_in_background, menu_rows_state, register_exit_work, register_options_page, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    drop_in_background, menu_rows_state, moving_line, register_exit_work, register_options_page, register_tool_window, tool_window, tool_window_toolbar,
+    toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -29,7 +30,7 @@ use crate::{
     file_operations::FileOperations,
     item_adding::NewSelection,
     new_item_form::NewItemForm,
-    search_box::{render_progress_line, run_later},
+    search_box::run_later,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
 };
@@ -725,7 +726,7 @@ impl Render for SolutionExplorer {
         let progress_line = self
             .operations
             .takes_long()
-            .then(|| div().absolute().top_0().left_0().right_0().child(render_progress_line("solution-explorer-operation-progress", context)));
+            .then(|| div().absolute().top_0().left_0().right_0().child(moving_line("solution-explorer-operation-progress", context)));
         let tree = self.render_search_message(context).unwrap_or_else(|| self.tree_view.clone().into_any_element());
         div()
             .id("solution-explorer")

@@ -15,28 +15,31 @@ use rustide_user_interface::ListRows;
 use rustide_workspace::SourcePosition;
 
 use crate::{
+    arranged_rows::{ArrangedRow, ArrangedRows},
     block_list::BlockList,
-    grouping::Grouping,
+    group_tree::{GroupId, GroupTree, GroupValue, ResultPlace},
+    grouping::{GroupLevel, Grouping},
     path_key::PathKey,
     result_filters::{ResultFilters, ShownResults},
     result_list::{FollowedPlaces, to_number},
     result_row_key::ResultRowKey,
-    search_result::SearchResult,
+    row_order::RowOrder,
+    search_result::{SearchResult, width_of},
     searched_file::FoundFile,
     shown_rows::{RowPlace, ShownFile, ShownRows},
 };
 
-/// The most results that are looked at on the user interface thread for a text, before they are shown.
+/// The most results that are looked at one by one on the user interface thread before they are shown, for a text or to put them into an order.
 const MOST_SEARCHED_AT_ONCE: usize = 1_000;
 
 /// The most files that are looked at there for anything else.
 const MOST_FILES_AT_ONCE: usize = 5_000;
 
 /// The results of a search at one moment, and the rows that show those of them that fit the filters (FINDFILES-033, FINDFILES-072): the folder that all files
-/// share, the folders below it and the files, each with the results in it under it.
+/// share, the folders below it and the files, each with the results in it under it, or other groups (FINDFILES-088).
 ///
 /// A clone shares the results. Adding a file costs the same however many there are, and so does finding a row, but for a search that grows with the logarithm
-/// of their number.
+/// of their number. Only rows that do not stand in the order of the search are all made anew when results come ([`RowOrder::is_of_the_search`]).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ResultRows {
     /// The files that have results, in their order. Those of a search whose results were added to others come behind these, in an order of their own.
@@ -53,8 +56,34 @@ pub(crate) struct ResultRows {
     count: usize,
     /// The id of the first result. The others count on from it.
     first_id: u64,
+    /// The line that repeats the search, once there is one.
+    description: Option<Arc<str>>,
     /// The rows that are shown.
-    shown: ShownRows,
+    shown: ShownResultRows,
+}
+
+/// The rows that show results.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ShownResultRows {
+    /// How they are put together.
+    order: RowOrder,
+    /// The results that fit the filters, in the order of the search.
+    files: ShownRows,
+    /// Their rows when these stand in another order.
+    arranged: Option<Arc<ArrangedRows>>,
+    /// The result whose line is the widest, while they are text.
+    widest: Option<WidestLine>,
+}
+
+/// A wide line of text.
+#[derive(Debug, Clone, Copy)]
+struct WidestLine {
+    /// About how wide it is, in letters.
+    width: usize,
+    /// The index of its file.
+    file: usize,
+    /// The index of the result in the file.
+    index: usize,
 }
 
 /// A file with its results in the list.
@@ -96,9 +125,11 @@ pub(crate) struct ResultRow<'rows> {
 /// What stands in a row.
 #[derive(Debug, Clone)]
 pub(crate) enum ResultRowContent<'rows> {
-    /// A folder or a file.
+    /// The line that repeats the search.
+    Search(&'rows str),
+    /// A folder, a file or an extension.
     Group {
-        /// Its name, or the whole path of the folder that all files share.
+        /// Its name, or the whole path of a folder that does not stand below the one that it is in.
         name: String,
         /// How many results are in it.
         count: usize,
@@ -127,7 +158,7 @@ impl ResultRows {
 
     /// Returns how many results are shown.
     pub(crate) const fn shown_count(&self) -> usize {
-        self.shown.count()
+        self.shown.files.count()
     }
 
     /// Returns the keys of the shown results, in their order.
@@ -196,33 +227,43 @@ impl ResultRows {
         self.files.push(file);
     }
 
-    /// Returns the groups that the rows stand in.
-    pub(crate) const fn grouping(&self) -> Grouping {
-        self.shown.grouping()
+    /// Makes `description` the line that repeats the search.
+    pub(crate) fn describe(&mut self, description: &str) {
+        self.description = Some(description.into());
     }
 
-    /// Returns the same results in the groups of `grouping`, of which none is shown before [`Self::show_rest`].
-    pub(crate) fn with_nothing_shown(&self, grouping: Grouping) -> Self {
-        Self { shown: ShownRows::new(grouping), ..self.clone() }
+    /// Returns how the rows are put together.
+    pub(crate) const fn order(&self) -> RowOrder {
+        self.shown.order
+    }
+
+    /// Returns the same results in the order `order`, of which none is shown before [`Self::show_rest`].
+    pub(crate) fn with_nothing_shown(&self, order: RowOrder) -> Self {
+        let grouping = if order.is_of_the_search() { order.grouping } else { Grouping::NONE };
+        Self { shown: ShownResultRows { order, files: ShownRows::new(grouping), arranged: None, widest: None }, ..self.clone() }
     }
 
     /// Returns whether files were added that were not looked at yet.
     pub(crate) const fn has_rest(&self) -> bool {
-        self.shown.seen_count() < self.files.length()
+        self.shown.files.seen_count() < self.files.length()
     }
 
     /// Returns whether [`Self::show_rest`] with `filters` takes so little time that the user interface can wait for it.
     pub(crate) fn is_rest_small(&self, filters: &ResultFilters) -> bool {
-        let seen_count = self.shown.seen_count();
-        let first_result = self.files.get(seen_count).map_or(self.count, |file| file.start);
-        let is_soon_searched = !filters.has_text() || self.count.saturating_sub(first_result) <= MOST_SEARCHED_AT_ONCE;
-        is_soon_searched && self.files.length().saturating_sub(seen_count) <= MOST_FILES_AT_ONCE
+        let is_arranged = !self.shown.order.is_of_the_search();
+        // Rows in another order are all made anew.
+        let first_file = if is_arranged { 0 } else { self.shown.files.seen_count() };
+        let first_result = self.files.get(first_file).map_or(self.count, |file| file.start);
+        let looks_at_each = is_arranged || self.shown.order.is_text || filters.has_text();
+        let is_soon_seen = !looks_at_each || self.count.saturating_sub(first_result) <= MOST_SEARCHED_AT_ONCE;
+        is_soon_seen && self.files.length().saturating_sub(first_file) <= MOST_FILES_AT_ONCE
     }
 
-    /// Shows those results that fit `filters` of the files that were not looked at yet, behind the others. When `is_stopped` is set meanwhile it ends early,
-    /// and the rows are of no use.
+    /// Shows those results that fit `filters` of the files that were not looked at yet, behind the others or in their places. When `is_stopped` is set
+    /// meanwhile it ends early, and the rows are of no use.
     pub(crate) fn show_rest(&mut self, filters: &ResultFilters, is_stopped: &AtomicBool) {
-        for index in self.shown.seen_count()..self.files.length() {
+        let has_folders = self.shown.order.is_of_the_search() && self.shown.order.grouping.has_folders();
+        for index in self.shown.files.seen_count()..self.files.length() {
             if is_stopped.load(Ordering::Relaxed) {
                 return;
             }
@@ -232,15 +273,67 @@ impl ResultRows {
                 ShownResults::All => file.found.lines.results.len(),
                 ShownResults::Only(indexes) => indexes.len(),
             };
-            let folders = if self.shown.grouping().has_folders() { self.folders_of(file) } else { Vec::new() };
-            self.shown.add(index, (results, count), &folders);
+            if self.shown.order.is_text {
+                let widest = WidestLine::of(index, &file.found, &results);
+                self.shown.widest = self.shown.widest.into_iter().chain(widest).max_by_key(|line| line.width);
+            }
+            let folders = if has_folders { self.folders_of(file) } else { Vec::new() };
+            self.shown.files.add(index, (results, count), &folders);
         }
-        self.shown.set_seen(self.files.length(), self.shared_depth);
+        self.shown.files.set_seen(self.files.length(), self.shared_depth);
+        if !self.shown.order.is_of_the_search() {
+            self.shown.arranged = self.arrange(is_stopped).map(Arc::new);
+        }
+    }
+
+    /// Returns the rows of the shown results in their groups, or `None` when `is_stopped` was set meanwhile.
+    fn arrange(&self, is_stopped: &AtomicBool) -> Option<ArrangedRows> {
+        let mut tree = GroupTree::default();
+        for index in 0..self.files.length() {
+            if is_stopped.load(Ordering::Relaxed) {
+                return None;
+            }
+            let file = self.files.get(index)?;
+            let group = self.enter_groups(&mut tree, index, file);
+            if let Some(shown) = self.shown.files.find_file(index) {
+                let in_file = (0..shown.count).filter_map(|position| shown.result_index(position));
+                tree.add(group, in_file.map(|result| ResultPlace { file: index, index: result, position: file.start.saturating_add(result) }));
+            }
+        }
+        Some(ArrangedRows::new(tree, self.count))
+    }
+
+    /// Returns the innermost group of `tree` that the results of `file` are in, which has the index `index`. Those that are not there yet are added.
+    fn enter_groups(&self, tree: &mut GroupTree, index: usize, file: &ListedFile) -> usize {
+        let has_folder_tree = self.shown.order.grouping.levels().next() == Some(GroupLevel::Path);
+        let mut group = GroupTree::ROOT;
+        for level in self.shown.order.grouping.levels() {
+            let value = match level {
+                GroupLevel::Path if has_folder_tree => {
+                    for folder in self.folders_of(file).into_iter().skip(self.shown.files.first_shown_folder()) {
+                        group = tree.enter(group, GroupValue::Folder(folder), index);
+                    }
+                    continue;
+                }
+                GroupLevel::Path => GroupValue::WholeFolder(file.found.key.folder()),
+                // Below the folders a file has its row for each search, as without other levels.
+                GroupLevel::File if has_folder_tree => GroupValue::File(index),
+                GroupLevel::File => GroupValue::WholeFile(file.found.key.clone()),
+                GroupLevel::Extension => GroupValue::Extension(file.found.extension().to_lowercase()),
+            };
+            group = tree.enter(group, value, index);
+        }
+        group
     }
 
     /// Shows what `other` shows, which has the same results or a first part of them. Returns what was shown before.
-    pub(crate) fn show_as(&mut self, other: Self) -> ShownRows {
+    pub(crate) fn show_as(&mut self, other: Self) -> ShownResultRows {
         mem::replace(&mut self.shown, other.shown)
+    }
+
+    /// Returns how many rows stand above those of the results and their groups: the one that repeats the search.
+    fn rows_above(&self) -> usize {
+        usize::from(self.shown.order.is_text && self.description.is_some())
     }
 
     /// Returns the indexes of the folders that `file` lies in, the outermost first.
@@ -252,49 +345,102 @@ impl ResultRows {
 
     /// Returns the row at `position`, or `None` past the last one.
     pub(crate) fn row(&self, position: usize) -> Option<ResultRow<'_>> {
-        let (level, content) = match self.shown.place(position)? {
-            RowPlace::Folder(shown) => {
-                let folder = self.folders.get(shown.index)?;
+        let Some(below) = position.checked_sub(self.rows_above()) else {
+            return Some(ResultRow { level: 0, content: ResultRowContent::Search(self.description.as_deref()?) });
+        };
+        if let Some(arranged) = &self.shown.arranged {
+            return match arranged.at(below)? {
+                ArrangedRow::Group(group) => Some(ResultRow { level: group.level, content: self.group_content(group.id, group.count)? }),
+                ArrangedRow::Result(result, level) => Some(ResultRow { level, content: self.result_content(result.file, result.index)? }),
+            };
+        }
+        let shown = &self.shown.files;
+        Some(match shown.place(below)? {
+            RowPlace::Folder(folder) => {
+                ResultRow { level: shown.level_of(folder.depth), content: self.group_content(GroupId::Folder(folder.index), folder.count)? }
+            }
+            RowPlace::File(file) => ResultRow { level: shown.level_in(file, 1), content: self.group_content(GroupId::File(file.index), file.count)? },
+            RowPlace::Result(file, index) => {
+                let levels = if self.shown.order.grouping.has_files() { 2 } else { 1 };
+                ResultRow { level: shown.level_in(file, levels), content: self.result_content(file.index, file.result_index(index)?)? }
+            }
+        })
+    }
+
+    /// Returns what stands in the row of the group `id`, in which `count` results are shown.
+    fn group_content(&self, id: GroupId, count: usize) -> Option<ResultRowContent<'_>> {
+        let name = match id {
+            GroupId::Folder(index) => {
+                let folder = self.folders.get(index)?;
                 let path = self.folder_path(folder)?;
                 // The folder that all share has its whole path, and so has a drive.
-                let name = path.file_name().filter(|_| !self.shown.is_outermost(shown.depth)).map(|name| name.to_string_lossy().into_owned());
-                let name = name.unwrap_or_else(|| path.display().to_string());
-                (self.shown.level_of(shown.depth), ResultRowContent::Group { name, count: shown.count })
+                let name = path.file_name().filter(|_| !self.shown.files.is_outermost(folder.depth)).map(|name| name.to_string_lossy().into_owned());
+                name.unwrap_or_else(|| path.display().to_string())
             }
-            RowPlace::File(shown) => {
-                let name = self.files.get(shown.index)?.found.name();
-                (self.shown.level_in(shown, 1), ResultRowContent::Group { name, count: shown.count })
-            }
-            RowPlace::Result(shown, index_in_shown) => {
-                let (file, index) = (self.files.get(shown.index)?, shown.result_index(index_in_shown)?);
-                let content = ResultRowContent::Result { file: &file.found, result: file.found.lines.results.get(index)?, position: file.position_of(index)? };
-                let levels = if self.shown.grouping().has_files() { 2 } else { 1 };
-                (self.shown.level_in(shown, levels), content)
-            }
+            GroupId::File(index) => self.files.get(index)?.found.name(),
+            GroupId::WholeFolder(index) => self.files.get(index)?.found.folder(),
+            GroupId::Extension(index) => self.files.get(index)?.found.extension(),
         };
-        Some(ResultRow { level, content })
+        Some(ResultRowContent::Group { name, count })
+    }
+
+    /// Returns what stands in the row of the result at `index` in the file at `file_index`.
+    fn result_content(&self, file_index: usize, index: usize) -> Option<ResultRowContent<'_>> {
+        let file = self.files.get(file_index)?;
+        Some(ResultRowContent::Result { file: &file.found, result: file.found.lines.results.get(index)?, position: file.position_of(index)? })
     }
 
     /// Returns the position among the shown results of the first one in or behind the row at `row`, or how many are shown when there is none.
     pub(crate) fn result_in_or_behind(&self, row: usize) -> usize {
-        match self.shown.place(row) {
+        let below = row.saturating_sub(self.rows_above());
+        if let Some(arranged) = &self.shown.arranged {
+            return arranged.result_in_or_behind(below);
+        }
+        match self.shown.files.place(below) {
             Some(RowPlace::Folder(folder)) => folder.start,
             Some(RowPlace::File(file)) => file.start,
             Some(RowPlace::Result(file, index)) => file.start.saturating_add(index),
-            None => self.shown.count(),
+            None => self.shown.files.count(),
         }
     }
 
     /// Returns the position among all results of the one at `position` among the shown ones.
     pub(crate) fn position_of_shown(&self, position: usize) -> Option<usize> {
-        let shown = self.shown.file_with(position)?;
+        if let Some(arranged) = &self.shown.arranged {
+            return arranged.result_at(position).map(|result| result.position);
+        }
+        let shown = self.shown.files.file_with(position)?;
         let index = shown.result_index(position.checked_sub(shown.start)?)?;
         Some(self.files.get(shown.index)?.start.saturating_add(index))
     }
 
-    /// Returns the positions among the shown results of those in the file of the one at `position`.
+    /// Returns the positions among the shown results of those in the file of the one at `position`, as far as they stand together.
     pub(crate) fn shown_in_same_file(&self, position: usize) -> Range<usize> {
-        self.shown.file_with(position).map_or(position..position, |file| file.start..file.end())
+        match &self.shown.arranged {
+            Some(arranged) => arranged.same_file_around(position),
+            None => self.shown.files.file_with(position).map_or(position..position, |file| file.start..file.end()),
+        }
+    }
+
+    /// Returns the key of the row of the group `id`.
+    fn key_of(&self, id: GroupId) -> ResultRowKey {
+        let (first_id, grouping) = (self.first_id, self.shown.order.grouping);
+        match id {
+            GroupId::Folder(index) => ResultRowKey::Folder { first_id, index },
+            GroupId::File(index) => ResultRowKey::File { first_id, index },
+            GroupId::WholeFolder(index) => ResultRowKey::Group { first_id, index, level: GroupLevel::Path, grouping },
+            GroupId::Extension(index) => ResultRowKey::Group { first_id, index, level: GroupLevel::Extension, grouping },
+        }
+    }
+
+    /// Returns the position of the row of the group `id` below those above all, if it has one.
+    fn group_row(&self, id: GroupId) -> Option<usize> {
+        match (&self.shown.arranged, id) {
+            (Some(arranged), _) => arranged.group_row(id),
+            (None, GroupId::Folder(index)) => self.shown.files.folder_row(index),
+            (None, GroupId::File(index)) => self.shown.files.file_row(index),
+            (None, GroupId::WholeFolder(_) | GroupId::Extension(_)) => None,
+        }
     }
 
     /// Returns the path of `folder`.
@@ -317,28 +463,73 @@ impl ListRows for ResultRows {
     type Key = ResultRowKey;
 
     fn row_count(&self) -> usize {
-        self.shown.row_count()
+        let below = self.shown.arranged.as_ref().map_or_else(|| self.shown.files.row_count(), |arranged| arranged.row_count());
+        below.saturating_add(self.rows_above())
     }
 
     fn key_at(&self, position: usize) -> Option<ResultRowKey> {
-        let first_id = self.first_id;
-        Some(match self.shown.place(position)? {
-            RowPlace::Folder(folder) => ResultRowKey::Folder { first_id, index: folder.index },
-            RowPlace::File(file) => ResultRowKey::File { first_id, index: file.index },
+        let Some(below) = position.checked_sub(self.rows_above()) else { return Some(ResultRowKey::Search) };
+        if let Some(arranged) = &self.shown.arranged {
+            return Some(match arranged.at(below)? {
+                ArrangedRow::Group(group) => self.key_of(group.id),
+                ArrangedRow::Result(result, _) => ResultRowKey::Result(self.first_id.saturating_add(to_number(result.position))),
+            });
+        }
+        Some(match self.shown.files.place(below)? {
+            RowPlace::Folder(folder) => self.key_of(GroupId::Folder(folder.index)),
+            RowPlace::File(file) => self.key_of(GroupId::File(file.index)),
             RowPlace::Result(file, index) => ResultRowKey::Result(self.id_of(file, index)?),
         })
     }
 
     fn position(&self, key: ResultRowKey) -> Option<usize> {
-        match key {
-            ResultRowKey::Folder { first_id, index } => self.shown.folder_row(index).filter(|_| first_id == self.first_id),
-            ResultRowKey::File { first_id, index } => self.shown.file_row(index).filter(|_| first_id == self.first_id),
+        let below = match key {
+            ResultRowKey::Search => return (self.rows_above() > 0).then_some(0),
+            ResultRowKey::Folder { first_id, index } => self.group_row(GroupId::Folder(index)).filter(|_| first_id == self.first_id),
+            ResultRowKey::File { first_id, index } => self.group_row(GroupId::File(index)).filter(|_| first_id == self.first_id),
+            ResultRowKey::Group { first_id, index, level, grouping } => {
+                let id = match level {
+                    GroupLevel::Path => GroupId::WholeFolder(index),
+                    GroupLevel::File => GroupId::File(index),
+                    GroupLevel::Extension => GroupId::Extension(index),
+                };
+                self.group_row(id).filter(|_| first_id == self.first_id && grouping == self.shown.order.grouping)
+            }
             ResultRowKey::Result(id) => {
                 let position = usize::try_from(id.checked_sub(self.first_id)?).ok().filter(|position| *position < self.count)?;
-                let file_index = self.file_index(position);
-                self.shown.result_row(file_index, position.checked_sub(self.files.get(file_index)?.start)?)
+                if let Some(arranged) = &self.shown.arranged {
+                    arranged.result_row(position)
+                } else {
+                    let file_index = self.file_index(position);
+                    self.shown.files.result_row(file_index, position.checked_sub(self.files.get(file_index)?.start)?)
+                }
             }
-        }
+        };
+        Some(below?.saturating_add(self.rows_above()))
+    }
+
+    fn can_be_selected(&self, key: ResultRowKey) -> bool {
+        key != ResultRowKey::Search
+    }
+
+    fn widest_row(&self) -> Option<usize> {
+        let result =
+            self.shown.widest.and_then(|line| Some((line.width, self.shown.files.result_row(line.file, line.index)?.saturating_add(self.rows_above()))));
+        let search = self.description.as_deref().filter(|_| self.rows_above() > 0).map(|text| (width_of(text), 0));
+        result.into_iter().chain(search).max_by_key(|(width, _)| *width).map(|(_, row)| row)
+    }
+}
+
+impl WidestLine {
+    /// Returns the widest line of the `results` that are shown of `found`, which is the file at `file`.
+    fn of(file: usize, found: &FoundFile, results: &ShownResults) -> Option<Self> {
+        let all = &found.lines.results;
+        let index = match results {
+            ShownResults::All => (0..all.len()).max_by_key(|index| all.get(*index).map(|result| result.width))?,
+            ShownResults::Only(indexes) => indexes.iter().copied().max_by_key(|index| all.get(*index).map(|result| result.width))?,
+        };
+        let width = all.get(index)?.width.saturating_add(width_of(&found.path.to_string_lossy()));
+        Some(Self { width, file, index })
     }
 }
 

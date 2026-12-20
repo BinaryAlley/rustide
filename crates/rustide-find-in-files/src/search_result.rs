@@ -18,6 +18,9 @@ const SIZE_OF_A_RESULT: usize = 100;
 /// The bytes of memory that a highlight takes.
 const SIZE_OF_A_HIGHLIGHT: usize = 16;
 
+/// The first of the characters that are about twice as wide as others in a font for source code: Hangul, and behind it those of the other East Asian scripts.
+const FIRST_WIDE: char = '\u{1100}';
+
 /// A line in which at least one match begins, as the list shows it (FINDFILES-033, FINDFILES-041).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SearchResult {
@@ -29,6 +32,8 @@ pub(crate) struct SearchResult {
     pub(crate) is_cut: bool,
     /// The parts of `text` that match, in bytes.
     pub(crate) highlights: Vec<Range<usize>>,
+    /// About how wide `text` is, in letters of a font whose letters are all as wide.
+    pub(crate) width: usize,
     /// The offset at which `text` begins in the text of the file.
     start: usize,
 }
@@ -44,9 +49,11 @@ impl SearchResult {
         let trimmed = whole.get(trimmed_start..).unwrap_or_default();
         let cut = cut_around(trimmed, first.saturating_sub(trimmed_start));
         let part = cut.clone().unwrap_or(0..trimmed.len());
+        let text = trimmed.get(part.clone()).unwrap_or_default();
         let mut result = Self {
             position: line.position_of(found.start),
-            text: trimmed.get(part.clone()).unwrap_or_default().into(),
+            width: width_of(text),
+            text: text.into(),
             is_cut: cut.is_some(),
             highlights: Vec::new(),
             start: line.start().saturating_add(trimmed_start).saturating_add(part.start),
@@ -80,6 +87,11 @@ impl SearchResult {
         let in_text = |offset: usize| offset.saturating_sub(self.start).min(self.text.len());
         in_text(found.start)..in_text(found.end)
     }
+}
+
+/// Returns about how wide `text` is, in letters of a font whose letters are all as wide. Those of East Asian scripts take the room of two.
+pub(crate) fn width_of(text: &str) -> usize {
+    if text.is_ascii() { text.len() } else { text.chars().map(|character| if character < FIRST_WIDE { 1 } else { 2 }).sum() }
 }
 
 /// Returns the range of `line` that is shown for a first match at `first`, or `None` when it is short enough to be shown whole.

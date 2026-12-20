@@ -109,10 +109,10 @@ fn drag(window: &mut VisualTestContext, start: Point<Pixels>, distance: f32) {
     window.run_until_parked();
 }
 
-/// Covers FINDFILES-074: the line between two columns goes with the pointer, on it and up to 2 px beside it, only the columns beside it change, and the owner
-/// is told once.
+/// Covers FINDFILES-074: the line between two columns goes with the pointer, on it and up to 2 px beside it. Only the column at its left changes, the one at
+/// its right moves along with its width, and the owner is told once.
 #[test]
-fn line_when_dragged_should_change_the_two_columns_beside_it() {
+fn line_when_dragged_should_change_only_the_column_at_its_left() {
     for beside in [-3.0, -1.0, 1.0] {
         // Arrange
         let mut context = TestAppContext::single();
@@ -130,13 +130,13 @@ fn line_when_dragged_should_change_the_two_columns_beside_it() {
         drag(window, point(px(320.0 + beside), px(10.0)), 30.0);
 
         // Assert
-        assert_eq!(headings(window), [Some(at(0.0, 240.0)), Some(at(240.0, 110.0)), Some(at(350.0, 50.0))], "{beside}");
+        assert_eq!(headings(window), [Some(at(0.0, 240.0)), Some(at(240.0, 110.0)), Some(at(350.0, 80.0))], "{beside}");
         assert_eq!((told.try_recv(), told.try_recv().is_err()), (Ok(ColumnListEvent::WidthsChanged), true), "{beside}");
         let kept = window.update(|_, app| list.read(app).arrangement().cloned()).expect("the list has an arrangement");
         arrange(&list, ColumnArrangement::DEFAULT, window);
         assert_eq!(headings(window), before);
         arrange(&list, kept, window);
-        assert_eq!(headings(window), [Some(at(0.0, 240.0)), Some(at(240.0, 110.0)), Some(at(350.0, 50.0))]);
+        assert_eq!(headings(window), [Some(at(0.0, 240.0)), Some(at(240.0, 110.0)), Some(at(350.0, 80.0))]);
     }
 }
 
@@ -177,5 +177,5 @@ fn set_arrangement_when_a_column_is_hidden_should_leave_it_out_everywhere() {
     assert_eq!(columns, json!([{ "column": "name", "heading": "name" }, { "column": "age", "heading": "age" }]));
     assert_eq!(rows, json!([{ "name": "Cart.cs", "age": "3" }, { "name": "Price.cs", "age": "3" }]));
     drag(window, point(px(319.0), px(10.0)), -20.0);
-    assert_eq!(headings(window), [Some(at(0.0, 300.0)), None, Some(at(300.0, 100.0))]);
+    assert_eq!(headings(window), [Some(at(0.0, 300.0)), None, Some(at(300.0, 80.0))]);
 }

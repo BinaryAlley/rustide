@@ -69,3 +69,14 @@ fn folders_below_when_the_file_is_in_the_folder_should_return_the_names_between(
         assert_eq!(folders, expected, "{case}");
     }
 }
+
+/// Covers FINDFILES-088: files in the same folder have the same folder, and it is found as the folder itself is.
+#[test]
+fn folder_when_called_should_return_the_key_of_the_folder() {
+    // Act
+    let folders = [key(&["Shop", "App", "a.cs"]), key(&["Shop", "App", "b.cs"]), key(&["Shop", "Apps", "a.cs"])].map(|file| file.folder());
+
+    // Assert
+    assert_eq!((&folders[0], &folders[0]), (&folders[1], &key(&["Shop", "App"])));
+    assert_ne!(folders[0], folders[2]);
+}

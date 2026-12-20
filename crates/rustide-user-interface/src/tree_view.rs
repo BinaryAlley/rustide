@@ -268,7 +268,9 @@ impl Render for TreeView {
         };
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
-        let scroll_bar = ListScrollBar::is_needed(&self.scroll.0.borrow().base_handle)
+        let scroll_bar = self
+            .scroll_bar
+            .is_needed(&self.scroll.0.borrow().base_handle)
             .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, "tree-scroll-bar", |view: &mut Self| &mut view.scroll_bar, &theme, context));
         let list = uniform_list("tree-rows", self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
@@ -276,7 +278,7 @@ impl Render for TreeView {
         })
         .track_scroll(&self.scroll)
         .size_full();
-        let in_step = ListScrollBar::keep_in_step(&self.scroll.0.borrow().base_handle, scroll_bar.is_some(), context);
+        let in_step = self.scroll_bar.keep_in_step(&self.scroll.0.borrow().base_handle, scroll_bar.is_some(), context);
         let list_area = div().size_full().pr(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 })).child(list);
         div()
             .id("tree-view")

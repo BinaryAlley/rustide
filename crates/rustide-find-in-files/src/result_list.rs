@@ -10,16 +10,15 @@ use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
-    grouping::Grouping,
     matching_lines::{MAXIMUM_RESULT_COUNT, MAXIMUM_RESULT_SIZE},
     path_key::PathKey,
     replaced_files::ReplacedFiles,
     result_row_key::ResultRowKey,
-    result_rows::{ListedFile, ResultRows},
+    result_rows::{ListedFile, ResultRows, ShownResultRows},
+    row_order::RowOrder,
     search_progress::{SearchBatch, SearchCounts},
     search_result::SearchResult,
     searched_file::{FoundFile, UnreadFile},
-    shown_rows::ShownRows,
 };
 
 /// The most bytes that the results in one answer take as JSON: 8 MiB. An answer can have 16, and the rest of it needs some too.
@@ -111,10 +110,15 @@ impl ResultList {
         Self { rows: ResultRows::new(first_id), first_edit, ..Self::default() }
     }
 
-    /// Returns the same list in the groups of `grouping`.
+    /// Returns the same list in the order `order`.
     #[must_use]
-    pub(crate) fn grouped(self, grouping: Grouping) -> Self {
-        Self { rows: self.rows.with_nothing_shown(grouping), ..self }
+    pub(crate) fn ordered(self, order: RowOrder) -> Self {
+        Self { rows: self.rows.with_nothing_shown(order), ..self }
+    }
+
+    /// Makes `description` the line that repeats the search, which List View shows above the results.
+    pub(crate) fn describe(&mut self, description: &str) {
+        self.rows.describe(description);
     }
 
     /// Returns the same list for a replacement, whose results are the new lines.
@@ -141,7 +145,7 @@ impl ResultList {
     }
 
     /// Shows what `rows` show, which have the same results or a first part of them. Returns what was shown before.
-    pub(crate) fn show_as(&mut self, rows: ResultRows) -> ShownRows {
+    pub(crate) fn show_as(&mut self, rows: ResultRows) -> ShownResultRows {
         self.rows.show_as(rows)
     }
 

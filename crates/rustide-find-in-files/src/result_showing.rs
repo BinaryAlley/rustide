@@ -14,6 +14,7 @@ use crate::{
     result_filters::ResultFilters,
     result_rows::ResultRows,
     result_set::ResultSet,
+    row_order::RowOrder,
 };
 
 /// The work that finds out which results are shown, while it goes on in the background. It ends when this is dropped.
@@ -90,10 +91,15 @@ impl ResultSet {
 
     /// Follows the settings with the groups and with List View.
     pub(crate) fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
-        let before = (self.grouping, self.is_list_view, self.shown_grouping());
+        let before = (self.grouping, self.is_list_view, self.order());
         self.grouping = SettingsRegistry::get(context, &GROUP_BY_SETTING);
         self.is_list_view = SettingsRegistry::get(context, &LIST_VIEW_SETTING);
-        if before.2 != self.shown_grouping() {
+        for grouping in [before.0, self.grouping] {
+            if self.is_open && !self.offered_groupings().contains(&grouping) {
+                self.used_groupings.push(grouping);
+            }
+        }
+        if before.2 != self.order() {
             self.show_anew(context);
         } else if before != (self.grouping, self.is_list_view, before.2) {
             context.notify();
@@ -105,28 +111,40 @@ impl ResultSet {
         self.grouping
     }
 
-    /// Returns which groups the results stand in: those that the user chose, or none in List View (FINDFILES-036) and while some are from a tool window, which
-    /// lie in no file (QUICKFIND-036).
-    pub(crate) fn shown_grouping(&self) -> Grouping {
-        if self.is_list_view || self.searched_tool_windows().next().is_some() { Grouping::None } else { self.grouping }
+    /// Returns the groupings that the box in the toolbar offers: those that are always there, and the others that were used in this window, once each
+    /// (FINDFILES-088).
+    pub(crate) fn offered_groupings(&self) -> Vec<Grouping> {
+        Grouping::ALWAYS_OFFERED.into_iter().chain(self.used_groupings.iter().copied()).collect()
     }
 
     /// Puts the results in the groups that are right for the places that are searched now.
     pub(crate) fn follow_places(&mut self, context: &mut Context<'_, Self>) {
-        if self.results.rows().grouping() != self.shown_grouping() {
+        if self.results.rows().order() != self.order() {
             self.show_anew(context);
         }
     }
 
+    /// Returns how the rows are to be put together: as text in List View (FINDFILES-036), without groups while some results are from a tool window, which lie
+    /// in no file (QUICKFIND-036), and otherwise in the groups that the user chose.
+    pub(crate) fn order(&self) -> RowOrder {
+        if self.is_list_view {
+            RowOrder::TEXT
+        } else if self.searched_tool_windows().next().is_some() {
+            RowOrder::table(Grouping::NONE)
+        } else {
+            RowOrder::table(self.grouping)
+        }
+    }
+
     /// Returns whether the rows that are shown are plain text. While very many results are taken out of their groups, the list stays as it was.
-    pub(crate) fn is_shown_as_text(&self) -> bool {
-        self.is_list_view && self.results.rows().grouping() == Grouping::None
+    pub(crate) const fn is_shown_as_text(&self) -> bool {
+        self.results.rows().order().is_text
     }
 
     /// Shows those of the results that fit the filters, in the groups that the user chose. What is shown stays until that is known.
     fn show_anew(&mut self, context: &mut Context<'_, Self>) {
         self.showing = None;
-        self.show(self.results.rows().with_nothing_shown(self.shown_grouping()), context);
+        self.show(self.results.rows().with_nothing_shown(self.order()), context);
         context.notify();
     }
 

@@ -40,6 +40,13 @@ impl PathKey {
         Some(names)
     }
 
+    /// Returns the key of the folder that the file lies in.
+    pub(crate) fn folder(&self) -> Self {
+        let name_length = self.name().len().saturating_add(END_OF_NAME.len_utf8());
+        let folded = self.folded.get(..self.folded.len().saturating_sub(name_length)).unwrap_or_default().to_owned();
+        Self { folded, exact: self.exact.as_deref().map(|path| path.parent().unwrap_or(path).to_path_buf()) }
+    }
+
     /// Returns the name of the file, in small letters.
     pub(crate) fn name(&self) -> &str {
         self.folded.trim_end_matches(END_OF_NAME).rsplit(END_OF_NAME).next().unwrap_or_default()

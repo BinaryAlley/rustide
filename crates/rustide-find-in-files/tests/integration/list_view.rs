@@ -1,7 +1,8 @@
 //! Integration tests for List View, which shows the results as plain text (FINDFILES-036, FINDFILES-074, FINDFILES-078).
 //!
-//! What the tests had to settle: in List View the rows of the state `find-in-files.results-window` are all of the kind `result`, and have the whole line as
-//! `text`, beside their `id` and whether they are selected, `isSelected`. The button in the toolbar says whether List View is on, `isChecked`.
+//! What the tests had to settle: in List View the rows of the results in the state `find-in-files.results-window` have the whole line as `text`, beside their
+//! `id` and whether they are selected, `isSelected`. The button in the toolbar says whether List View is on, `isChecked`. The first line is tested in
+//! `list_view_text.rs`.
 
 use std::{fs, path::Path};
 
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     find_shell::{NEXT_RESULT, value_at},
-    results_window::{COPY, painted_matches, place, searched, selected, three_lines, toolbar_control},
+    results_window::{COPY, painted_matches, place, results_of, searched, selected, three_lines, toolbar_control},
     window_shell::{
         FILTER_RESULTS, GROUP_BY, KEEP_RESULTS, ROWS, SEARCH_RESULTS, WindowShell, bounds_of, button, choice_row, click, click_to_add, double_click, press,
     },
@@ -32,9 +33,9 @@ fn as_text() -> Result<(WindowShell, SolutionOnDisk), String> {
     if outcome == CommandOutcome::Completed { Ok((windows, files)) } else { Err(format!("{LIST_VIEW}: {outcome:?}")) }
 }
 
-/// Returns the whole text of each row on the screen.
+/// Returns the whole text of each result on the screen.
 fn texts(windows: &WindowShell) -> Vec<String> {
-    windows.rows().iter().map(|row| value_at(row, "/text").as_str().unwrap_or_default().to_owned()).collect()
+    results_of(windows).iter().map(|row| value_at(row, "/text").as_str().unwrap_or_default().to_owned()).collect()
 }
 
 /// Returns the line that stands for the line `line` with the text `code` of the file at `path`.
@@ -69,7 +70,7 @@ fn list_view_when_clicked_should_show_the_lines_that_copy_writes() {
     // Assert
     assert_eq!((at_first, is_on(&windows)), (json!(false), json!(true)));
     assert_eq!(texts(&windows), expected_texts(&files));
-    assert!(windows.rows().iter().all(|row| row["kind"] == "result" && row["id"].is_string()), "{:?}", windows.rows());
+    assert!(windows.rows().iter().skip(1).all(|row| row["kind"] == "result" && row["id"].is_string()), "{:?}", windows.rows());
     assert_eq!(around(), before);
     for position in 0..3 {
         let row = windows.result_row(position);
@@ -138,7 +139,7 @@ fn list_view_when_a_result_is_selected_should_keep_it_selected() {
 
     // Act
     windows.shell.run(LIST_VIEW, &[]);
-    let in_list_view = (is_on(&windows), windows.rows().len(), selected(&windows));
+    let in_list_view = (is_on(&windows), results_of(&windows).len(), selected(&windows));
     windows.shell.run(NEXT_RESULT, &[]);
     let after_next = (place(&windows), selected(&windows));
     windows.shell.run(LIST_VIEW, &[]);

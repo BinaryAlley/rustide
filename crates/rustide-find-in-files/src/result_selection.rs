@@ -1,5 +1,7 @@
 //! What the user selects among the results, and going to them (FINDFILES-034, FINDFILES-035).
 
+use std::collections::HashSet;
+
 use gpui::{App, ClipboardItem, Entity};
 use rustide_commands::{CommandArguments, CommandOutcome};
 use rustide_text::ByteOffset;
@@ -61,14 +63,20 @@ impl ResultSet {
         let rows = this.results.rows();
         let count = rows.shown_count();
         let (mut position, mut remaining) = (this.position_to_go_on_from(is_forward), count);
+        // In another order than that of the search the results of a file can stand far apart.
+        let mut closed_files = HashSet::new();
         while remaining > 0 {
             position = if is_forward {
                 position.saturating_add(1).checked_rem(count).unwrap_or_default()
             } else {
                 position.checked_sub(1).unwrap_or_else(|| count.saturating_sub(1))
             };
-            if let Some(found) = rows.position_of_shown(position).filter(|found| this.check_result(*found, app).is_ok()) {
-                return Self::go_to_position(service, found, DocumentFocus::Moves, app);
+            let found = rows.position_of_shown(position).map(|found| (found, rows.file_index(found)));
+            if let Some((found, file)) = found.filter(|(_, file)| !closed_files.contains(file)) {
+                if this.check_result(found, app).is_ok() {
+                    return Self::go_to_position(service, found, DocumentFocus::Moves, app);
+                }
+                closed_files.insert(file);
             }
             // The other results in the file are as closed as this one.
             let closed = rows.shown_in_same_file(position);
@@ -86,9 +94,11 @@ impl ResultSet {
     /// Returns that there is none.
     pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
         let rows = self.results.rows();
-        let mut positions: Vec<usize> = self.selection.keys().filter(|key| rows.is_shown_result(*key)).filter_map(|key| self.position_of_result(key)).collect();
+        let shown = self.selection.keys().filter(|key| rows.is_shown_result(*key));
+        // They are copied as they stand in the list.
+        let mut positions: Vec<(usize, usize)> = shown.filter_map(|key| rows.position(key).zip(self.position_of_result(key))).collect();
         positions.sort_unstable();
-        let line = |position| {
+        let line = |(_, position)| {
             let listed = self.results.at(position)?;
             Some(result_line(&listed.file.path, listed.place(&self.edits).line, &listed.result.text))
         };
@@ -104,7 +114,7 @@ impl ResultSet {
     fn position_of_result(&self, key: ResultRowKey) -> Option<usize> {
         match key {
             ResultRowKey::Result(id) => self.results.position_of(id),
-            ResultRowKey::Folder { .. } | ResultRowKey::File { .. } => None,
+            ResultRowKey::Folder { .. } | ResultRowKey::File { .. } | ResultRowKey::Group { .. } | ResultRowKey::Search => None,
         }
     }
 

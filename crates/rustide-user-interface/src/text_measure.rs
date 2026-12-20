@@ -1,6 +1,6 @@
 //! Measuring text.
 
-use gpui::{FontWeight, Pixels, SharedString, TextRun, Window, font, px};
+use gpui::{Font, FontWeight, Pixels, SharedString, TextRun, Window, font, px};
 use rustide_theme::Theme;
 
 use crate::to_color;
@@ -8,6 +8,12 @@ use crate::to_color;
 /// Returns how wide `text` is in `theme`'s user interface font.
 pub fn text_width(window: &Window, theme: &Theme, text: &str) -> Pixels {
     text_width_in_weight(window, theme, text, FontWeight::NORMAL)
+}
+
+/// Returns how wide `text` is in `font`, the font of the editor, at `theme`'s size for it.
+pub(crate) fn text_width_in_editor_font(text: SharedString, font: Font, theme: &Theme, window: &Window) -> Pixels {
+    let run = TextRun { len: text.len(), font, color: to_color(theme.colors.text_primary), background_color: None, underline: None, strikethrough: None };
+    window.text_system().shape_line(text, px(theme.fonts.editor_size.get()), &[run], None).width()
 }
 
 /// Returns how wide `text` is in `theme`'s user interface font at `weight`.

@@ -19,19 +19,34 @@ pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
 };
 
 /// The columns from left to right, each with its heading.
-pub(crate) const COLUMNS: [(&str, &str); 4] = [(CODE, "Code"), (FILE, "File"), ("line", "Line"), ("column", "Col")];
+pub(crate) const COLUMNS: [(&str, &str); 6] = [(CODE, "Code"), (FILE, "File"), (LINE, "Line"), (COLUMN, "Col"), (PATH, "Path"), (EXTENSION, "Extension")];
+
+/// The columns that are hidden until the user shows them (FINDFILES-074).
+pub(crate) const HIDDEN_AT_FIRST: [&str; 2] = [PATH, EXTENSION];
 
 /// The column with the line of the file.
-pub(crate) const CODE: &str = "code";
+const CODE: &str = "code";
 
 /// The column with the file's name.
-const FILE: &str = "file";
+pub(crate) const FILE: &str = "file";
+
+/// The column with the number of the line.
+const LINE: &str = "line";
+
+/// The column with the column in the line.
+pub(crate) const COLUMN: &str = "column";
+
+/// The column with the folder of the file.
+const PATH: &str = "path";
+
+/// The column with what the name of the file ends in.
+const EXTENSION: &str = "extension";
 
 /// The only column of List View, with the whole line of a result.
 const TEXT: &str = "text";
 
 /// The columns in which a group has nothing.
-const COLUMNS_BEHIND_CODE: usize = 3;
+const COLUMNS_BEHIND_CODE: usize = COLUMNS.len() - 1;
 
 /// The most characters before the first match of a line that the list shows from its beginning. About as many fit in a wide window.
 const MOST_BEFORE_MATCH: usize = 120;
@@ -42,6 +57,16 @@ const SHOWN_BEFORE_MATCH: usize = 40;
 /// What stands at the beginning of a line that is not shown from its beginning.
 const LEFT_OUT_MARK: &str = "...";
 
+/// Returns whether `arrangement` hides the column `id`.
+pub(crate) fn is_hidden(arrangement: &ColumnArrangement, id: &str) -> bool {
+    if HIDDEN_AT_FIRST.contains(&id) { arrangement.is_still_hidden(id) } else { arrangement.is_hidden(id) }
+}
+
+/// Returns `arrangement` with the column `id` hidden if it is shown, and shown if it is hidden.
+pub(crate) fn with_toggled(arrangement: ColumnArrangement, id: &str) -> ColumnArrangement {
+    if HIDDEN_AT_FIRST.contains(&id) { arrangement.with_toggled_of_hidden(id) } else { arrangement.with_toggled(id) }
+}
+
 /// Returns the columns, as wide as `metrics` say, and what the list shows in them.
 pub(crate) fn result_content(metrics: &ThemeMetrics) -> ColumnListContent<ResultRows> {
     let widths = [
@@ -49,14 +74,16 @@ pub(crate) fn result_content(metrics: &ThemeMetrics) -> ColumnListContent<Result
         ColumnWidth::Fixed(metrics.find_results_file_width),
         ColumnWidth::Fixed(metrics.find_results_number_width),
         ColumnWidth::Fixed(metrics.find_results_number_width),
+        ColumnWidth::Fixed(metrics.find_results_path_width),
+        ColumnWidth::Fixed(metrics.find_results_extension_width),
     ];
-    let column = |((id, heading), width)| ListColumn { id, heading, width, has_tooltip: [CODE, FILE].contains(&id) };
+    let column = |((id, heading), width)| ListColumn { id, heading, width, has_tooltip: [CODE, FILE, PATH].contains(&id) };
     ColumnListContent { columns: COLUMNS.into_iter().zip(widths).map(column).collect(), cells, full_text }
 }
 
 /// Returns what List View shows: one line for each result, as Copy writes it (FINDFILES-036).
 pub(crate) fn text_content() -> ColumnListContent<ResultRows> {
-    ColumnListContent { columns: vec![ListColumn { id: TEXT, heading: "", width: ColumnWidth::Rest, has_tooltip: true }], cells: text_cells, full_text }
+    ColumnListContent { columns: vec![ListColumn { id: TEXT, heading: "", width: ColumnWidth::Rest, has_tooltip: false }], cells: text_cells, full_text }
 }
 
 /// Returns the line that stands for a result in the line `line` of the file at `path`, which has the text `code` (FINDFILES-036).
@@ -79,13 +106,15 @@ pub(crate) fn shown_code(result: &SearchResult) -> (String, Vec<Range<usize>>) {
 
 /// Returns the text of the row of a group: its name and how many matching lines are in it.
 pub(crate) fn group_text(name: &str, count: usize) -> String {
-    format!("{name} ({count})")
+    // Files without an extension have a group without a name.
+    if name.is_empty() { format!("({count})") } else { format!("{name} ({count})") }
 }
 
 /// Returns the cells of the row at `position`, in the order of the columns. A group has only a text.
 fn cells(rows: &ResultRows, position: usize) -> Vec<ListCell> {
     let Some(row) = rows.row(position) else { return Vec::new() };
     match row.content {
+        ResultRowContent::Search(text) => vec![ListCell::text(text)],
         ResultRowContent::Group { name, count } => {
             let group = ListCell::text(&group_text(&name, count)).at_level(row.level).bold();
             iter::once(group).chain(iter::repeat_n(ListCell::text(""), COLUMNS_BEHIND_CODE)).collect()
@@ -97,20 +126,23 @@ fn cells(rows: &ResultRows, position: usize) -> Vec<ListCell> {
                 ListCell::text(&file.name()),
                 ListCell::text(&place.line.to_string()),
                 ListCell::text(&place.column.map_or_else(String::new, |column| column.to_string())),
+                ListCell::text(&file.folder()),
+                ListCell::text(&file.extension()),
             ]
         }
     }
 }
 
-/// Returns the cell of List View of the row at `position`. A group has a row there only until the results are taken out of their groups.
+/// Returns the cell of List View of the row at `position`. It has no groups.
 fn text_cells(rows: &ResultRows, position: usize) -> Vec<ListCell> {
     let Some(row) = rows.row(position) else { return Vec::new() };
     match row.content {
+        ResultRowContent::Search(text) => vec![ListCell::long_text(text)],
         ResultRowContent::Group { name, count } => vec![ListCell::text(&group_text(&name, count))],
         ResultRowContent::Result { file, result, position: place } => {
             let before = result_line(&file.path, place.line, "");
             let matches = result.highlights.iter().map(|found| found.start.saturating_add(before.len())..found.end.saturating_add(before.len()));
-            vec![ListCell::text(&format!("{before}{}", with_wide_breaks(&result.text))).with_matches(matches)]
+            vec![ListCell::long_text(&format!("{before}{}", with_wide_breaks(&result.text))).with_matches(matches)]
         }
     }
 }
@@ -124,11 +156,11 @@ fn with_wide_breaks(text: &str) -> String {
 /// Returns the whole line of the result at `position`, or the path of its file, for their columns, and the whole name of a group.
 fn full_text(rows: &ResultRows, position: usize, column: &'static str) -> Option<SharedString> {
     match (rows.row(position)?.content, column) {
-        (ResultRowContent::Result { file, result, position: place }, TEXT) => Some(result_line(&file.path, place.line, &result.text).into()),
         (ResultRowContent::Group { name, count }, CODE) => Some(group_text(&name, count).into()),
         (ResultRowContent::Result { result, .. }, CODE) => Some(result.text.to_string().into()),
         (ResultRowContent::Result { file, .. }, FILE) => Some(file.path.display().to_string().into()),
-        (ResultRowContent::Group { .. } | ResultRowContent::Result { .. }, _) => None,
+        (ResultRowContent::Result { file, .. }, PATH) => Some(file.folder().into()),
+        (ResultRowContent::Search(_) | ResultRowContent::Group { .. } | ResultRowContent::Result { .. }, _) => None,
     }
 }
 

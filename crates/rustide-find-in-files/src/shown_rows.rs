@@ -80,11 +80,6 @@ impl ShownRows {
         Self { grouping, ..Self::default() }
     }
 
-    /// Returns which groups have rows.
-    pub(crate) const fn grouping(&self) -> Grouping {
-        self.grouping
-    }
-
     /// Returns how many files of the search were looked at.
     pub(crate) const fn seen_count(&self) -> usize {
         self.seen_count
@@ -198,7 +193,7 @@ impl ShownRows {
     }
 
     /// Returns the file at `index` among those of the search, if any of its results is shown.
-    fn find_file(&self, index: usize) -> Option<&ShownFile> {
+    pub(crate) fn find_file(&self, index: usize) -> Option<&ShownFile> {
         self.files.get(self.files.partition_point(|file| file.index < index)).filter(|file| file.index == index)
     }
 
@@ -213,7 +208,7 @@ impl ShownRows {
     }
 
     /// Returns the position of the first folder that has a row: the shared one, or the outermost one when the files share none.
-    const fn first_shown_folder(&self) -> usize {
+    pub(crate) const fn first_shown_folder(&self) -> usize {
         self.shared_depth.saturating_sub(1)
     }
 

@@ -13,6 +13,7 @@ use crate::{
     result_filters::ResultFilters,
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
+    row_order::RowOrder,
     searched_file::FoundFile,
 };
 
@@ -44,6 +45,7 @@ fn written(rows: &ResultRows) -> Vec<String> {
     let text = |position: usize| {
         let row = rows.row(position)?;
         let content = match row.content {
+            ResultRowContent::Search(text) => text.to_owned(),
             ResultRowContent::Group { name, count } => format!("{name} ({count})"),
             ResultRowContent::Result { position: place, .. } => place.line.to_string(),
         };
@@ -185,16 +187,16 @@ fn show_rest_when_results_are_hidden_should_keep_the_keys_of_the_others() {
     let [shared_row, app_row, deep_row] = groups.each_ref().map(String::as_str);
     let cases = [
         (
-            Grouping::PathThenFile,
+            Grouping::PATH_THEN_FILE,
             vec![shared_row, app_row, deep_row, "      B.cs (2)", "        1", "        2", "  Library (2)", "    B.cs (2)", "      1", "      2"],
         ),
-        (Grouping::Path, vec![shared_row, app_row, deep_row, "      1", "      2", "  Library (2)", "    1", "    2"]),
-        (Grouping::None, vec!["1", "2", "1", "2"]),
+        (Grouping::PATH, vec![shared_row, app_row, deep_row, "      1", "      2", "  Library (2)", "    1", "    2"]),
+        (Grouping::NONE, vec!["1", "2", "1", "2"]),
     ];
 
     for (grouping, expected) in cases {
         // Act
-        let mut rows = all.with_nothing_shown(grouping);
+        let mut rows = all.with_nothing_shown(RowOrder::table(grouping));
         rows.show_rest(&filters, &AtomicBool::new(false));
 
         // Assert
@@ -209,6 +211,112 @@ fn show_rest_when_results_are_hidden_should_keep_the_keys_of_the_others() {
     }
 }
 
+/// Returns `rows` in the order `order`, with the results that have `text` in their line or path.
+fn in_order(rows: &ResultRows, order: RowOrder, text: &str) -> ResultRows {
+    let mut filters = ResultFilters::default();
+    filters.set_text(text).expect("the text is short");
+    let mut ordered = rows.with_nothing_shown(order);
+    ordered.show_rest(&filters, &AtomicBool::new(false));
+    ordered
+}
+
+/// Covers FINDFILES-088: each level stands inside of the one before it. Folders have their tree only as the outermost level, where what is directly in a folder
+/// stands before the folders in it. Extensions unite what differs in capitals only, and those without one stand first.
+#[test]
+fn row_when_the_levels_have_another_order_should_stand_inside_each_other_so() {
+    // Arrange
+    let all = rows_of(&["code/App/b.cs", "code/App/Deep/c.CS", "code/App/LICENSE", "code/Lib/a.txt"], 1);
+    let [code, app, deep, lib] = ["code", "code/App", "code/App/Deep", "code/Lib"].map(|folder| {
+        let path: PathBuf = root().components().chain(PathBuf::from(folder).components()).collect();
+        path.display().to_string()
+    });
+    let cases = [
+        ("extension", " (1)|  1|.cs (2)|  1|  1|.txt (1)|  1".to_owned()),
+        ("file", "b.cs (1)|  1|c.CS (1)|  1|LICENSE (1)|  1|a.txt (1)|  1".to_owned()),
+        ("extension-then-path", format!(" (1)|  {app} (1)|    1|.cs (2)|  {app} (1)|    1|  {deep} (1)|    1|.txt (1)|  {lib} (1)|    1")),
+        (
+            "path-then-extension",
+            format!("{code} (4)|  App (3)|     (1)|      1|    .cs (1)|      1|    Deep (1)|      .CS (1)|        1|  Lib (1)|    .txt (1)|      1"),
+        ),
+        ("file-then-path", format!("b.cs (1)|  {app} (1)|    1|c.CS (1)|  {deep} (1)|    1|LICENSE (1)|  {app} (1)|    1|a.txt (1)|  {lib} (1)|    1")),
+    ];
+
+    for (name, expected) in cases {
+        // Act
+        let rows = in_order(&all, RowOrder::table(Grouping::from_name(name).expect("it is a grouping")), "");
+
+        // Assert
+        assert_eq!(written(&rows).join("|"), expected, "{name}");
+    }
+}
+
+/// Covers the contract of [`ListRows`] and FINDFILES-088: in any grouping each row is found by its key, also that of a group whose first file is hidden, and a
+/// key is never that of a row in another grouping that means something else.
+#[test]
+fn position_when_the_groups_unite_files_from_everywhere_should_find_each_row_by_its_key() {
+    // Arrange
+    let mut all = rows_of(&["code/App/b.cs", "code/App/c.txt", "code/Lib/a.cs"], 2);
+    all.begin_part();
+    all.add(found_in("code/App/b.cs", 1), 0);
+    for name in ["extension", "extension-then-file", "file", "path-then-extension", "path-then-extension-then-file", "extension-then-path-then-file"] {
+        let grouping = Grouping::from_name(name).expect("it is a grouping");
+
+        // Act
+        let (whole, part) = (in_order(&all, RowOrder::table(grouping), ""), in_order(&all, RowOrder::table(grouping), "a.cs"));
+
+        // Assert
+        for rows in [&whole, &part] {
+            let positions: Vec<Option<usize>> = (0..rows.row_count()).map(|position| rows.key_at(position).and_then(|key| rows.position(key))).collect();
+            assert_eq!(positions, (0..rows.row_count()).map(Some).collect::<Vec<_>>(), "{name}");
+            assert_eq!((rows.key_at(rows.row_count()), rows.row(rows.row_count()).is_none()), (None, true), "{name}");
+        }
+        assert_eq!((whole.shown_count(), part.shown_count()), (7, 2), "{name}");
+        assert!((0..part.row_count()).filter_map(|position| part.key_at(position)).all(|key| whole.position(key).is_some()), "{name}");
+        let is_group = |key: &ResultRowKey| matches!(key, ResultRowKey::Group { .. });
+        let other = in_order(&all, RowOrder::table(Grouping::from_name("file-then-extension").expect("it is a grouping")), "");
+        assert!((0..whole.row_count()).filter_map(|position| whole.key_at(position)).filter(is_group).all(|key| other.position(key).is_none()), "{name}");
+    }
+}
+
+/// Covers FINDFILES-035 and FINDFILES-088: F8 goes by the order that is shown, from a group to the first result in it.
+#[test]
+fn position_of_shown_when_the_groups_unite_files_from_everywhere_should_go_by_the_rows() {
+    // Arrange
+    let all = rows_of(&["code/b.cs", "code/c.txt", "code/d.cs"], 1);
+
+    // Act
+    let rows = in_order(&all, RowOrder::table(Grouping::from_name("extension").expect("it is a grouping")), "");
+
+    // Assert
+    assert_eq!(written(&rows), [".cs (2)", "  1", "  1", ".txt (1)", "  1"]);
+    assert_eq!([0, 1, 2, 3].map(|position| rows.position_of_shown(position)), [Some(0), Some(2), Some(1), None]);
+    assert_eq!([0, 1, 2, 3, 4, 5].map(|row| rows.result_in_or_behind(row)), [0, 0, 1, 2, 2, 3]);
+    assert_eq!([rows.shown_in_same_file(1), rows.shown_in_same_file(9)], [1..2, 9..9]);
+}
+
+/// Covers FINDFILES-088: as text the line that repeats the search stands first, and cannot be selected. The widest line decides how far one can scroll.
+#[test]
+fn row_when_the_rows_are_text_should_begin_with_the_search() {
+    // Arrange
+    let mut all = rows_of(&["code/b.cs", "code/with a long name.cs"], 2);
+    let without_search = in_order(&all, RowOrder::TEXT, "").row_count();
+    all.describe("Find all");
+
+    // Act
+    let (whole, none) = (in_order(&all, RowOrder::TEXT, ""), in_order(&all, RowOrder::TEXT, "nowhere"));
+
+    // Assert
+    assert_eq!(
+        (without_search, written(&whole), written(&none)),
+        (4, ["Find all", "1", "2", "1", "2"].map(str::to_owned).to_vec(), vec!["Find all".to_owned()])
+    );
+    assert_eq!((whole.key_at(0), whole.position(ResultRowKey::Search)), (Some(ResultRowKey::Search), Some(0)));
+    assert!(!whole.can_be_selected(ResultRowKey::Search) && whole.can_be_selected(ResultRowKey::Result(50)));
+    assert_eq!(whole.position(ResultRowKey::Result(53)), Some(4));
+    assert!(matches!(whole.widest_row(), Some(3 | 4)), "{:?}", whole.widest_row());
+    assert_eq!((none.widest_row(), in_order(&all, RowOrder::default(), "").widest_row()), (Some(0), None));
+}
+
 /// Covers AGENTS.md rule 24: many files, or many results with a text, are not looked at while the user interface waits.
 #[test]
 fn is_rest_small_when_there_is_much_to_look_at_should_return_false() {
@@ -217,12 +325,15 @@ fn is_rest_small_when_there_is_much_to_look_at_should_return_false() {
     let mut filters = ResultFilters::default();
 
     // Act
-    let without_text = rows.with_nothing_shown(Grouping::None).is_rest_small(&filters);
+    let without_text = rows.with_nothing_shown(RowOrder::table(Grouping::NONE)).is_rest_small(&filters);
     filters.set_text("Total").expect("the text is short");
-    let with_text = rows.with_nothing_shown(Grouping::None).is_rest_small(&filters);
+    let with_text = rows.with_nothing_shown(RowOrder::table(Grouping::NONE)).is_rest_small(&filters);
 
     // Assert
     assert_eq!((without_text, with_text, rows.is_rest_small(&filters), rows.has_rest()), (true, false, true, false));
+    // In an order of their own all rows are made anew, and for text the widest line is looked for.
+    let by_extension = RowOrder::table(Grouping::from_name("extension").expect("it is a grouping"));
+    assert_eq!([by_extension, RowOrder::TEXT].map(|order| rows.with_nothing_shown(order).is_rest_small(&ResultFilters::default())), [false, false]);
 }
 
 /// Covers FINDFILES-073: each search has an order of its own, so a file that two of them found something in is there twice.

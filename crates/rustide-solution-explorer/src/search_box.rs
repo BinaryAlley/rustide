@@ -1,15 +1,12 @@
 //! The Solution Explorer's search box: how it is drawn, its option list, and what the keys and the mouse do in it.
 
-use std::time::Duration;
-
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, AnyView, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, StatefulInteractiveElement, Styled as _, Window, deferred, div, prelude::FluentBuilder as _, relative,
-    transparent_black,
+    AnyElement, AnyView, App, ClickEvent, Context, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, StatefulInteractiveElement, Styled as _, Window, deferred, div, prelude::FluentBuilder as _, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, TooltipMemory, active_document, check_box, icon, popup_backdrop, popup_panel, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, TooltipMemory, active_document, check_box, icon, moving_line, popup_backdrop, popup_panel, to_color, to_pixels,
 };
 
 use crate::{
@@ -23,9 +20,6 @@ const PLACEHOLDER: &str = "Search Solution Explorer (Ctrl+;)";
 
 /// The heading of the option list (SESEARCH-012).
 const OPTIONS_HEADING: &str = "Search options";
-
-/// How long the progress line takes to run from the left end of the box to the right one.
-const PROGRESS_RUN: Duration = Duration::from_millis(1_500);
 
 /// The debug selectors of the options, in their order.
 const OPTION_SELECTORS: [&str; SEARCH_OPTION_COMMANDS.len()] = ["solution-explorer-search-option-0", "solution-explorer-search-option-1"];
@@ -65,10 +59,8 @@ impl SolutionExplorer {
             .child(self.render_options_button(window, context))
             .child(TooltipMemory::render_recorder(&self.search.tooltips, context));
         // The line goes over the box's border, which is painted over the box's own children.
-        let progress_line = self
-            .search
-            .takes_long()
-            .then(|| div().absolute().bottom_0().left_0().right_0().child(render_progress_line("solution-explorer-search-progress", context)));
+        let progress_line =
+            self.search.takes_long().then(|| div().absolute().bottom_0().left_0().right_0().child(moving_line("solution-explorer-search-progress", context)));
         div().relative().flex_none().mx(to_pixels(metrics.search_box_inset)).child(search_box).children(progress_line).when(is_open, |area| {
             let backdrop = popup_backdrop(window, |_, _, app| run(CLOSE_SEARCH_OPTIONS, app));
             area.child(backdrop).child(self.render_option_list(window, context))
@@ -303,19 +295,6 @@ impl SolutionExplorer {
         let focus_handle = active_document(context).map_or_else(|| self.focus_handle.clone(), |document| document.focus_handle().clone());
         window.focus(&focus_handle, context);
     }
-}
-
-/// Returns the line that runs across the element it is in while something takes long: a search (SESEARCH-068) or an operation on files (FILEOP-004). `name`
-/// tells it apart from others.
-pub(crate) fn render_progress_line(name: &'static str, context: &App) -> AnyElement {
-    let theme = ActiveTheme::of(context);
-    let width = theme.metrics.search_progress_width_fraction;
-    let line = div().debug_selector(move || name.to_owned()).absolute().h_full().w(relative(width)).bg(to_color(theme.colors.accent)).with_animation(
-        name,
-        Animation::new(PROGRESS_RUN).repeat(),
-        move |line, progress| line.left(relative(progress.mul_add(1.0 + width, -width))),
-    );
-    div().relative().w_full().h(to_pixels(theme.metrics.search_progress_height)).overflow_hidden().child(line).into_any_element()
 }
 
 /// Runs `command`, as the user's click stands for it (AGENTS.md rule 22).

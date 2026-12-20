@@ -11,7 +11,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup, MenuPopupEvent,
     NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds,
-    menu_rows_state, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    menu_rows_state, moving_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -21,12 +21,13 @@ use crate::{
     find_commands::{FIND_KEY_CONTEXT, GO_TO_RESULT},
     grouping::Grouping,
     replaced_files::{ReplacedFiles, UnwrittenFile},
-    result_columns::{COLUMNS_SETTING, group_text, result_content, result_line, shown_code, text_content},
+    result_columns::{COLUMNS_SETTING, FILE, HIDDEN_AT_FIRST, group_text, result_content, result_line, shown_code, text_content},
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
     result_set::ResultSet,
+    results_menu::results_menu,
     results_toolbar::{description, summary, toolbar_items},
-    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS, results_menu},
+    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS},
 };
 
 /// The most files that a replacement could not change that show at once. One scrolls to the others.
@@ -83,8 +84,12 @@ impl ResultsWindow {
         let (columns, row_height) = (result_content(&theme.metrics), theme.metrics.find_results_row_height);
         let rows = set.read(context).results.rows().clone();
         let (selecting, list_focus) = (set.clone(), focus_handle.clone());
-        let list =
-            context.new(|_| ColumnList::new("find-results", columns, rows, move |app| &selecting.read(app).selection, list_focus).with_row_height(row_height));
+        let list = context.new(|_| {
+            ColumnList::new("find-results", columns, rows, move |app| &selecting.read(app).selection, list_focus)
+                .with_row_height(row_height)
+                .with_hidden_at_first(&HIDDEN_AT_FIRST)
+                .with_minimum_width(FILE, theme.metrics.find_results_file_minimum_width)
+        });
         let style = TextFieldStyle {
             caret: to_color(theme.colors.search_box_caret),
             caret_width: to_pixels(theme.metrics.editor_caret_width),
@@ -273,7 +278,7 @@ impl ResultsWindow {
     /// Opens the list of the box that runs `command` below it.
     fn open_list(&mut self, command: CommandId, window: &mut Window, context: &mut Context<'_, Self>) {
         let set = self.set.read(context);
-        let choice = |label: &'static str, is_checked: bool, argument: (&'static str, &'static str)| MenuChoice {
+        let choice = |label: String, is_checked: bool, argument: (&'static str, String)| MenuChoice {
             label: label.into(),
             is_checked,
             command,
@@ -281,10 +286,11 @@ impl ResultsWindow {
         };
         let choices = if command == GROUP_BY {
             let chosen = set.grouping();
-            Grouping::ALL.map(|grouping| choice(grouping.label(), grouping == chosen, ("grouping", grouping.name()))).to_vec()
+            let row = |grouping: Grouping| choice(grouping.label(), grouping == chosen, ("grouping", grouping.name()));
+            set.offered_groupings().into_iter().map(row).collect()
         } else {
             let chosen = set.filters.files();
-            FileFilter::ALL.map(|filter| choice(filter.label(), filter == chosen, ("filter", filter.name()))).to_vec()
+            FileFilter::ALL.map(|filter| choice(filter.label().to_owned(), filter == chosen, ("filter", filter.name().to_owned()))).to_vec()
         };
         let bounds = self.list_boxes.iter().find(|(known, _)| *known == command).and_then(|(_, drawn)| drawn.get());
         let origin = bounds.map_or_else(Point::default, |drawn| point(drawn.left() + px(1.0), drawn.bottom() - px(1.0)));
@@ -384,7 +390,14 @@ impl Render for ResultsWindow {
                 .text_color(to_color(theme.colors.text_secondary))
                 .children(text)
         };
-        let repeated = line("find-results-description", set.search.as_ref().map(description));
+        // As text the list has it as its first line (FINDFILES-088).
+        let repeated = (!self.is_text).then(|| line("find-results-description", set.search.as_ref().map(description)));
+        // It takes no room, so that the list stays where it is.
+        let progress = set.is_running().then(|| {
+            let moving = moving_line("find-results-progress-part", context);
+            let around = div().debug_selector(|| "find-results-progress".to_owned()).absolute().bottom_0().left_0().right_0();
+            div().relative().flex_none().h_0().child(around.bg(to_color(theme.colors.find_results_progress_rest)).child(moving))
+        });
         let numbers = line("find-results-summary", set.search.as_ref().map(|search| summary(search, &set.results)));
         // The window is one of Find in Files, and has shortcuts of its own for the list. In the search box the same keys belong to its text.
         let is_searching = self.search_field.focus_handle(context).is_focused(window);
@@ -399,7 +412,8 @@ impl Render for ResultsWindow {
             .capture_any_mouse_down(context.listener(|this, _, _, press_context| this.become_used(press_context)))
             .on_key_down(context.listener(Self::key_down))
             .child(self.render_toolbar(context))
-            .child(repeated)
+            .children(repeated)
+            .children(progress)
             .child(div().flex_1().min_h_0().child(self.list.clone()))
             .children(self.render_unwritten_files(&theme, context))
             .child(numbers)
@@ -420,6 +434,7 @@ fn row_state(set: &ResultSet, (rows, position): (&ResultRows, usize), is_text: b
     let (key, row) = (rows.key_at(position)?, rows.row(position)?);
     let is_selected = set.selection.contains(key);
     Some(match row.content {
+        ResultRowContent::Search(text) => json!({ "kind": "search", "level": row.level, "text": text, "isSelected": false }),
         ResultRowContent::Group { name, count } => json!({
             "kind": "group",
             "id": key.to_string(),
@@ -443,6 +458,8 @@ fn row_state(set: &ResultSet, (rows, position): (&ResultRows, usize), is_text: b
             "file": file.name(),
             "line": place.line.to_string(),
             "column": place.column.map(|column| column.to_string()),
+            "path": file.folder(),
+            "extension": file.extension(),
             "isSelected": is_selected,
         }),
     })

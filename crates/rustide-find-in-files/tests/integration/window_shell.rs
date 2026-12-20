@@ -36,7 +36,8 @@ pub(crate) const SEARCH_RESULTS: &str = "find-in-files.search-results";
 /// Takes back both of them (FINDFILES-072).
 pub(crate) const CLEAR_ALL_FILTERS: &str = "find-in-files.clear-all-filters";
 
-/// Groups the results as the argument `grouping` says: `path`, `path-then-file` or `none`. The setting that keeps it has the same name (FINDFILES-078).
+/// Groups the results as the argument `grouping` says: the levels `path`, `file` and `extension` joined by `-then-`, or `none`. The setting that keeps it has
+/// the same name (FINDFILES-078, FINDFILES-088).
 pub(crate) const GROUP_BY: &str = "find-in-files.group-by";
 
 /// Keeps the results of the window that was used last, or gives them free again (FINDFILES-073).
@@ -59,7 +60,7 @@ pub(crate) const WINDOW: &str = "find-in-files.window";
 /// The state of the window with the results: its `toolbar`, the `description` of the search above the list, its `columns` from left to right, each with its
 /// `heading`, the `rows` on the screen, the `summary` below the list, and the `filter`, the `grouping` and the `searchText` that decide what is shown. A row
 /// has a `kind`: a `group` has its `text` and its number of matching lines as `count`, a `result` has its `id` and the text of each column, `code`, `file`,
-/// `line` and `column`, and both have their `level`, counted from 0, and whether they are selected, `isSelected`.
+/// `line`, `column`, `path` and `extension`, and both have their `level`, counted from 0, and whether they are selected, `isSelected`.
 pub(crate) const RESULTS_WINDOW: &str = "find-in-files.results-window";
 
 /// The debug selector of the box with the search text.

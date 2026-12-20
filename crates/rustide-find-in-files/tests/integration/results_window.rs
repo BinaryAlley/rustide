@@ -179,13 +179,15 @@ fn window_when_a_search_has_ended_should_repeat_it_and_show_the_numbers() {
     }
 }
 
-/// Covers FINDFILES-031: while a search runs, the last line says so and its numbers grow.
+/// Covers FINDFILES-031 and FINDFILES-088: while a search runs, the last line is empty, since nobody knows how long it takes. The numbers come at the end.
 #[test]
-fn last_line_when_a_search_runs_should_begin_with_searching_and_count_on() {
+fn last_line_when_a_search_runs_should_be_empty_until_the_numbers_come() {
     // Arrange
     let files = many_files(200);
     let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    windows.shell.find("Price", &[]);
     windows.shell.start_finding("Total", &[]);
+    let at_the_start = windows.results_window("summary");
 
     // Act
     let first_count = windows.shell.run_until_something_is_found()["counts"]["matchingLines"].clone();
@@ -193,14 +195,11 @@ fn last_line_when_a_search_runs_should_begin_with_searching_and_count_on() {
     // The results come at most once a frame, so nothing but the time may be left to wait for.
     while windows.shell.results()["counts"]["matchingLines"] == first_count && (windows.shell.step() || windows.shell.waits_for_a_time()) {}
     let results = windows.shell.results();
-    let second = windows.results_window("summary");
 
     // Assert
     assert_eq!(results["search"]["status"], "running", "{}", results["search"]);
     assert_ne!(results["counts"]["matchingLines"], first_count);
-    for (line, count) in [(first, &first_count), (second, &results["counts"]["matchingLines"])] {
-        assert!(line.as_str().is_some_and(|text| text.starts_with("Searching...") && text.contains(&format!("Matching lines: {count} "))), "{line}");
-    }
+    assert_eq!([at_the_start, first, windows.results_window("summary")], [""; 3]);
     windows.shell.settle();
     assert_eq!(windows.results_window("summary"), "Matching lines: 400  Matching files: 200  Total files searched: 200");
 }

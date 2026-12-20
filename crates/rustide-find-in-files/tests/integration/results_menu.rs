@@ -1,4 +1,4 @@
-//! Integration tests for the context menu of the results and for what it changes of their columns (FINDFILES-040, FINDFILES-074).
+//! Integration tests for the context menu of the results and for what it changes of their columns (FINDFILES-040, FINDFILES-074, FINDFILES-088).
 //!
 //! What the tests had to settle:
 //!
@@ -16,20 +16,20 @@ use crate::{
     window_shell::{GROUP_BY, WindowShell, bounds_of, click, press, selector},
 };
 
-/// Shows or hides the column that the argument `column` names: `file`, `line` or `column`. The column `code` is always there.
-const TOGGLE_COLUMN: &str = "find-in-files.toggle-column";
+/// Shows or hides the column that the argument `column` names: `code`, `file`, `line`, `column`, `path` or `extension`.
+pub(crate) const TOGGLE_COLUMN: &str = "find-in-files.toggle-column";
 
 /// Switches Lock column widths on and off.
 const LOCK_WIDTHS: &str = "find-in-files.lock-column-widths";
 
-/// The columns from left to right, as the state names them.
+/// The columns that are there at first, from left to right, as the state names them.
 const COLUMNS: [&str; 4] = ["code", "file", "line", "column"];
 
 /// The menu and its submenu.
-const MENUS: [&str; 2] = ["menu-0", "menu-1"];
+pub(crate) const MENUS: [&str; 2] = ["menu-0", "menu-1"];
 
 /// Presses the right mouse button on the middle of the element with the debug selector `selector`.
-fn right_click(window: &mut VisualTestContext, selector: &'static str) {
+pub(crate) fn right_click(window: &mut VisualTestContext, selector: &'static str) {
     let position = bounds_of(window, selector).center();
     window.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
     window.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
@@ -37,24 +37,24 @@ fn right_click(window: &mut VisualTestContext, selector: &'static str) {
 }
 
 /// Returns the debug selector of the heading of `column`.
-fn heading(column: &str) -> &'static str {
+pub(crate) fn heading(column: &str) -> &'static str {
     selector(format!("find-results-heading-{column}"))
 }
 
 /// Returns the rows of the context menu.
-fn menu_rows(windows: &WindowShell) -> Vec<Value> {
+pub(crate) fn menu_rows(windows: &WindowShell) -> Vec<Value> {
     windows.results_window("contextMenu").as_array().cloned().unwrap_or_default()
 }
 
 /// Returns the rows of the submenu `label`.
-fn submenu_rows(windows: &WindowShell, label: &str) -> Vec<Value> {
+pub(crate) fn submenu_rows(windows: &WindowShell, label: &str) -> Vec<Value> {
     let rows = menu_rows(windows);
     let submenu = rows.iter().find(|row| value_at(row, "/label") == label);
     submenu.and_then(|row| value_at(row, "/rows").as_array()).cloned().unwrap_or_default()
 }
 
 /// Returns the labels of the rows of the submenu `label` that have a check mark.
-fn checked(windows: &WindowShell, label: &str) -> Vec<String> {
+pub(crate) fn checked(windows: &WindowShell, label: &str) -> Vec<String> {
     let rows = submenu_rows(windows, label);
     rows.iter().filter(|row| value_at(row, "/isChecked") == true).map(|row| value_at(row, "/label").as_str().unwrap_or_default().to_owned()).collect()
 }
@@ -65,7 +65,7 @@ fn is_locked(windows: &WindowShell) -> Value {
 }
 
 /// Returns the columns that the list has, as the state names them.
-fn columns(windows: &WindowShell) -> Vec<String> {
+pub(crate) fn columns(windows: &WindowShell) -> Vec<String> {
     let listed = windows.results_window("columns");
     listed.as_array().into_iter().flatten().map(|column| value_at(column, "/column").as_str().unwrap_or_default().to_owned()).collect()
 }
@@ -81,6 +81,11 @@ fn menu_row(rows: &[Value], depth: usize, label: &str) -> &'static str {
     selector(format!("menu-{depth}-row-{index}"))
 }
 
+/// Returns `labels` as [`checked`] returns them.
+pub(crate) fn names(labels: &[&str]) -> Vec<String> {
+    labels.iter().map(|label| (*label).to_owned()).collect()
+}
+
 /// Opens the menu on the first result and clicks its row `label`.
 fn choose(windows: &WindowShell, label: &str) {
     let mut main = windows.main.clone();
@@ -90,7 +95,7 @@ fn choose(windows: &WindowShell, label: &str) {
 }
 
 /// Opens the menu on the first result, then its submenu `submenu`, and clicks the row `label` there.
-fn choose_in(windows: &WindowShell, submenu: &str, label: &str) {
+pub(crate) fn choose_in(windows: &WindowShell, submenu: &str, label: &str) {
     choose(windows, submenu);
     click(&mut windows.main.clone(), menu_row(&submenu_rows(windows, submenu), 1, label));
     windows.shell.settle();
@@ -136,9 +141,9 @@ fn context_menu_when_read_should_list_the_rows_of_the_spec() {
     ];
     assert_eq!(listed, expected);
     let labels = |submenu: &str| submenu_rows(&windows, submenu).iter().map(|row| row["label"].clone()).collect::<Vec<_>>();
-    assert_eq!(labels("Show Columns"), ["Code", "File", "Line", "Col"]);
-    assert_eq!(labels("Grouping"), ["Path only", "Path then File", "No Grouping"]);
-    assert_eq!((checked(&windows, "Show Columns").len(), checked(&windows, "Grouping")), (4, vec!["Path then File".to_owned()]));
+    assert_eq!(labels("Show Columns"), ["Code", "File", "Line", "Column", "Path", "Extension"]);
+    assert_eq!(labels("Grouping"), ["Path", "File", "Extension"]);
+    assert_eq!((checked(&windows, "Show Columns"), checked(&windows, "Grouping")), (names(&["Code", "File", "Line", "Column"]), names(&["Path", "File"])));
     assert_eq!(is_locked(&windows), false);
 }
 
@@ -199,29 +204,54 @@ fn location_rows_when_clicked_should_go_on_from_the_selected_result() {
     }
 }
 
-/// Covers FINDFILES-032 and FINDFILES-040: Grouping does what the box in the toolbar does, has the check mark at the present one, and cannot be used in List
-/// View (FINDFILES-036).
+/// Covers FINDFILES-032, FINDFILES-040 and FINDFILES-088: Grouping has the check marks of the levels that are on, also when the box in the toolbar chose them,
+/// and a click on a row switches its level.
 #[test]
-fn grouping_when_a_row_is_clicked_should_group_the_results_so() {
+fn grouping_when_a_row_is_clicked_should_switch_that_level() {
     // Arrange
     let (windows, _files) = searched().expect("the shell can be set up");
 
     // Act
-    choose_in(&windows, "Grouping", "No Grouping");
+    for level in ["Path", "File"] {
+        choose_in(&windows, "Grouping", level);
+    }
 
     // Assert
     assert_eq!((windows.results_window("grouping"), windows.rows().len()), (json!("none"), 3));
-    assert_eq!(checked(&windows, "Grouping"), ["No Grouping"]);
+    assert_eq!(checked(&windows, "Grouping"), Vec::<String>::new());
     windows.shell.run(GROUP_BY, &[("grouping", "path")]);
-    assert_eq!(checked(&windows, "Grouping"), ["Path only"]);
+    assert_eq!(checked(&windows, "Grouping"), ["Path"]);
+}
+
+/// Covers FINDFILES-040 and FINDFILES-074: in List View the menu has neither Show Columns nor Grouping, and Copy only while a row is selected. No separator is
+/// left over.
+#[test]
+fn context_menu_when_list_view_is_on_should_leave_out_what_it_has_not() {
+    // Arrange
+    let (windows, _files) = searched().expect("the shell can be set up");
+    let mut main = windows.main.clone();
     windows.shell.run("find-in-files.list-view", &[]);
-    assert!(submenu_rows(&windows, "Grouping").iter().all(|row| row["isEnabled"] == false), "{:?}", submenu_rows(&windows, "Grouping"));
+    let labels = || -> Vec<Value> { menu_rows(&windows).iter().map(|row| row["label"].clone()).collect() };
+
+    // Act
+    let without_selection = labels();
+    click(&mut main, windows.result_row(1));
+    let with_selection = labels();
+
+    // Assert
+    let shown = |rows: &[Value]| rows.iter().filter(|label| !label.is_null()).cloned().collect::<Vec<_>>();
+    assert_eq!(shown(&without_selection), ["Lock column widths", "Go To Previous Location", "Go To Next Location"]);
+    assert_eq!(shown(&with_selection), ["Lock column widths", "Copy", "Go To Previous Location", "Go To Next Location"]);
+    for rows in [without_selection, with_selection] {
+        let is_tidy = rows.windows(2).all(|pair| !(pair[0].is_null() && pair[1].is_null()));
+        assert!(is_tidy && rows.first().is_some_and(Value::is_string) && rows.last().is_some_and(Value::is_string), "{rows:?}");
+    }
 }
 
 /// Covers FINDFILES-040 and FINDFILES-074: a column without its check mark is gone from the list, and a second click brings it back to its place.
 #[test]
 fn show_columns_when_a_row_is_clicked_should_hide_the_column_and_show_it_again() {
-    for (column, label) in [("file", "File"), ("line", "Line"), ("column", "Col")] {
+    for (column, label) in [("code", "Code"), ("file", "File"), ("line", "Line"), ("column", "Column")] {
         // Arrange
         let (windows, _files) = searched().expect("the shell can be set up");
         let mut main = windows.main.clone();
@@ -264,13 +294,13 @@ fn toggle_column_when_only_code_is_left_should_give_it_the_whole_width() {
     assert_eq!((place(&windows), results_of(&windows).len()), (("Cart.cs".to_owned(), json!(4)), 3));
 }
 
-/// Covers FINDFILES-074: Code cannot be hidden: its row is disabled, and its command refuses, as for a column that does not exist.
+/// Covers FINDFILES-074: the command refuses a column that does not exist. All rows can be used, that of Code too.
 #[test]
-fn toggle_column_when_it_is_code_or_unknown_should_refuse_and_change_nothing() {
+fn toggle_column_when_it_is_unknown_should_refuse_and_change_nothing() {
     // Arrange
     let (windows, _files) = searched().expect("the shell can be set up");
 
-    for arguments in [&[("column", "code")][..], &[("column", "project")], &[("column", "")], &[]] {
+    for arguments in [&[("column", "project")][..], &[("column", "")], &[]] {
         // Act
         let outcome = windows.shell.run(TOGGLE_COLUMN, arguments);
 
@@ -279,7 +309,7 @@ fn toggle_column_when_it_is_code_or_unknown_should_refuse_and_change_nothing() {
         assert_eq!(columns(&windows), COLUMNS, "{arguments:?}");
     }
     let enabled: Vec<Value> = submenu_rows(&windows, "Show Columns").iter().map(|row| row["isEnabled"].clone()).collect();
-    assert_eq!(enabled, [false, true, true, true]);
+    assert_eq!(enabled, [true; 6]);
 }
 
 /// Covers FINDFILES-040 and FINDFILES-074: the line between two headings can be dragged, and with Lock column widths it cannot.
@@ -302,25 +332,25 @@ fn lock_column_widths_when_clicked_should_keep_the_columns_from_being_dragged() 
     assert!((free_again - px(40.0)).abs() < px(3.0), "the line went {free_again:?}");
 }
 
-/// Covers FINDFILES-074: a column that is dragged far is still there with all the others, whatever the direction.
+/// Covers FINDFILES-074 and FINDFILES-088: a column that is dragged far is still there with all the others, whatever the direction. The others keep their
+/// widths.
 #[test]
 fn column_when_dragged_far_should_stay_in_the_list_with_the_others() {
     for distance in [-5_000.0, 5_000.0] {
         // Arrange
         let (windows, _files) = searched().expect("the shell can be set up");
         let mut main = windows.main.clone();
+        let others = ["file", "line", "column"];
+        let before = others.map(|column| bounds_of(&mut main, heading(column)).size.width);
 
         // Act
         let moved = drag_line(&windows, distance);
 
         // Assert
         assert!(moved.abs() > px(10.0) && (f32::from(moved) > 0.0) == (distance > 0.0), "{distance} moved the line by {moved:?}");
-        let list = bounds_of(&mut main, "find-results-rows");
-        for column in COLUMNS {
-            let shown = bounds_of(&mut main, heading(column));
-            assert!(shown.size.width > px(0.0), "{column} has no width after {distance}");
-            assert!(shown.left() >= list.left() && shown.right() <= list.right() + px(1.0), "{column} is outside after {distance}: {shown:?} in {list:?}");
-        }
+        assert!(bounds_of(&mut main, heading("code")).size.width > px(0.0), "Code has no width after {distance}");
+        assert_eq!(others.map(|column| bounds_of(&mut main, heading(column)).size.width), before, "{distance}");
+        assert_eq!(columns(&windows), COLUMNS, "{distance}");
     }
 }
 

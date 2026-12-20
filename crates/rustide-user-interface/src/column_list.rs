@@ -3,17 +3,17 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point, prelude::FluentBuilder as _,
-    px, uniform_list,
+    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, ScrollStrategy,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
     ActiveTheme, ColumnArrangement, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, TooltipView, drop_in_background, editor_font,
-    icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture, single_line::CUT_OFF_MARK, to_color,
+    icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture, single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color,
 };
 
 /// Returns the selection that a list draws.
@@ -54,7 +54,7 @@ pub enum ColumnListEvent<K> {
     Activated(K),
     /// The user right-clicked at `position` in the window.
     ContextMenuRequested {
-        /// The row, or `None` for a heading.
+        /// The row, or `None` for a heading or a row that cannot be selected.
         key: Option<K>,
         /// Where the pointer was.
         position: Point<Pixels>,
@@ -63,11 +63,13 @@ pub enum ColumnListEvent<K> {
     WidthsChanged,
 }
 
-/// The line between two headings while the user drags it.
+/// The line behind a heading while the user drags it.
 #[derive(Debug, Clone, Copy)]
 struct LineDrag {
-    /// The columns on both sides of it, each with its width when the drag began.
-    columns: [(&'static str, f32); 2],
+    /// The column at its left.
+    column: &'static str,
+    /// How wide that was when the drag began.
+    width: f32,
     /// Where the pointer was then.
     start: Pixels,
 }
@@ -85,8 +87,10 @@ struct LineDrag {
 ///   (AGENTS.md rule 22).
 /// - The owner's focus handle is around the list. The owner passes the keys pressed there on to [`Self::key_down`]: Up, Down, Page Up, Page Down, Home and End,
 ///   with Shift for a range, and Enter. Selecting all is a command of the owner, with Ctrl+A in its key context.
-/// - The user can hide columns and drag the lines between the headings once the owner gives the list an arrangement ([`Self::set_arrangement`]), which the
-///   owner keeps. Dragging a line changes the widths of the two columns beside it, so that nothing else moves.
+/// - The user can hide columns and drag the lines behind the headings once the owner gives the list an arrangement ([`Self::set_arrangement`]), which the owner
+///   keeps. Dragging a line changes the width of the column at its left and of no other. When the columns need more room than there is, the list scrolls to the
+///   side, and when they need less, the rest stays free.
+/// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
     /// What the list is called in element ids and debug selectors, such as `error-list`.
@@ -97,6 +101,10 @@ pub struct ColumnList<R: ListRows> {
     look: ColumnListLook,
     /// How the user arranged the columns, or `None` when that is not for the user to do.
     arrangement: Option<ColumnArrangement>,
+    /// The ids of the columns that are hidden until the user shows them.
+    hidden_at_first: &'static [&'static str],
+    /// The narrowest widths of the columns that cannot get as narrow as the others, by their ids.
+    own_minimum_widths: BTreeMap<&'static str, LogicalPixels>,
     /// The line that the user drags.
     drag: Option<LineDrag>,
     /// How wide the headings were drawn last, by the ids of their columns.
@@ -117,6 +125,10 @@ pub struct ColumnList<R: ListRows> {
     scroll: UniformListScrollHandle,
     /// The scroll bar.
     scroll_bar: ListScrollBar,
+    /// The scroll position to the side.
+    side_scroll: ScrollHandle,
+    /// The scroll bar for scrolling to the side.
+    side_scroll_bar: ListScrollBar,
 }
 
 impl<R: ListRows> fmt::Debug for ColumnListContent<R> {
@@ -153,6 +165,8 @@ impl<R: ListRows> ColumnList<R> {
             content,
             look: ColumnListLook::default(),
             arrangement: None,
+            hidden_at_first: &[],
+            own_minimum_widths: BTreeMap::new(),
             drag: None,
             heading_widths: Rc::default(),
             rows,
@@ -163,6 +177,8 @@ impl<R: ListRows> ColumnList<R> {
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
+            side_scroll: ScrollHandle::new(),
+            side_scroll_bar: ListScrollBar::horizontal(),
         }
     }
 
@@ -170,6 +186,20 @@ impl<R: ListRows> ColumnList<R> {
     #[must_use]
     pub const fn with_row_height(mut self, height: LogicalPixels) -> Self {
         self.own_row_height = Some(height);
+        self
+    }
+
+    /// Returns the list with the columns `ids` hidden until the user shows them ([`ColumnArrangement::with_toggled_of_hidden`]).
+    #[must_use]
+    pub const fn with_hidden_at_first(mut self, ids: &'static [&'static str]) -> Self {
+        self.hidden_at_first = ids;
+        self
+    }
+
+    /// Returns the list with a column `id` that the user cannot drag to less than `width`, in place of what every column can have.
+    #[must_use]
+    pub fn with_minimum_width(mut self, id: &'static str, width: LogicalPixels) -> Self {
+        self.own_minimum_widths.insert(id, width);
         self
     }
 
@@ -258,7 +288,8 @@ impl<R: ListRows> ColumnList<R> {
             }
             _ => return false,
         };
-        if let Some(key) = self.rows.key_at(target) {
+        let selectable = (target..=last).find_map(|position| self.rows.key_at(position).filter(|key| self.rows.can_be_selected(*key)));
+        if let Some(key) = selectable {
             self.scroll_to(key, context);
             context.emit(ColumnListEvent::Selected { key, change: if modifiers.shift { SelectionChange::Range } else { SelectionChange::Only } });
         }
@@ -304,55 +335,91 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns whether the user has hidden `column`.
     fn is_hidden(&self, column: &ListColumn) -> bool {
-        self.arrangement.as_ref().is_some_and(|arrangement| arrangement.is_hidden(column.id))
+        let is_hidden_at_first = self.hidden_at_first.contains(&column.id);
+        let is_hidden = |arrangement: &ColumnArrangement| {
+            if is_hidden_at_first { arrangement.is_still_hidden(column.id) } else { arrangement.is_hidden(column.id) }
+        };
+        self.arrangement.as_ref().map_or(is_hidden_at_first, is_hidden)
     }
 
-    /// Returns an empty box as wide as `column`. Columns that the user can drag get narrower before one of them has no room left in a narrow window.
-    fn column_box(&self, column: &ListColumn, theme: &Theme) -> Div {
-        let place = div().h_full().flex().items_center();
-        let narrowest = px(theme.metrics.column_minimum_width.get());
-        match (column.width, &self.arrangement) {
-            (ColumnWidth::Fixed(width), None) => place.w(px(width.get())).flex_none(),
-            (ColumnWidth::Fixed(width), Some(arrangement)) => {
-                place.w(px(arrangement.width_of(column.id).unwrap_or_else(|| width.get()))).flex_shrink(1.0).min_w(narrowest)
-            }
-            (ColumnWidth::Rest, None) => place.flex_1().min_w_0(),
-            (ColumnWidth::Rest, Some(_)) => place.flex_1().min_w(narrowest),
+    /// Returns how wide `column` is, or `None` when it has what the others leave.
+    fn width_of(&self, column: &ListColumn, theme: &Theme) -> Option<f32> {
+        let dragged = self.arrangement.as_ref().and_then(|arrangement| arrangement.width_of(column.id));
+        match (dragged, column.width) {
+            (Some(width), _) => Some(width.max(self.narrowest(column.id, theme))),
+            (None, ColumnWidth::Fixed(width)) => Some(width.get()),
+            (None, ColumnWidth::Rest) => None,
         }
     }
 
-    /// Returns the part of the line between the columns `left` and `right` that is in the heading of one of them: the line and what is beside it.
-    fn render_line_handle(left: &'static str, right: &'static str, context: &Context<'_, Self>) -> Stateful<Div> {
-        div().id(ElementId::Name(format!("line-{left}-{right}").into())).absolute().top_0().h_full().cursor_col_resize().on_mouse_down(
+    /// Returns how narrow the user can make the column `id`.
+    fn narrowest(&self, id: &str, theme: &Theme) -> f32 {
+        self.own_minimum_widths.get(id).copied().unwrap_or(theme.metrics.column_minimum_width).get()
+    }
+
+    /// Returns an empty box as wide as `column`.
+    fn column_box(&self, column: &ListColumn, theme: &Theme) -> Div {
+        let place = div().h_full().flex().items_center();
+        match self.width_of(column, theme) {
+            Some(width) => place.w(px(width)).flex_none(),
+            None if self.arrangement.is_none() => place.flex_1().min_w_0(),
+            None => place.flex_1().min_w(px(self.narrowest(column.id, theme))),
+        }
+    }
+
+    /// Returns how much room everything in a row needs, or 0 for a list that always fits. Text is in the font `text_font`.
+    fn needed_width(&self, text_font: Option<&Font>, theme: &Theme, window: &Window) -> Pixels {
+        if let Some(font) = text_font {
+            let widest = self.rows.widest_row().and_then(|position| (self.content.cells)(&self.rows, position).into_iter().next());
+            let text = widest.map(|cell| cell.shown_text().clone()).filter(|text| !text.is_empty());
+            let inset = px(theme.metrics.list_cell_inset.get() * 2.0);
+            return text.map_or(px(0.0), |text| text_width_in_editor_font(text, font.clone(), theme, window) + inset);
+        }
+        if self.arrangement.is_none() {
+            return px(0.0);
+        }
+        px(self.shown_columns().map(|column| self.width_of(column, theme).unwrap_or_else(|| self.narrowest(column.id, theme))).sum())
+    }
+
+    /// Returns the part of a row that holds `cells`, or the headings. It is as wide as they need, at least as wide as the list, and moved as far as the list
+    /// is scrolled to the side.
+    fn scrolled_to_the_side(&self, needed_width: Pixels, cells: impl IntoIterator<Item = AnyElement>) -> Div {
+        div().relative().left(self.side_scroll.offset().x).flex_none().min_w_full().w(needed_width).h_full().flex().flex_row().children(cells)
+    }
+
+    /// Returns the part of the line behind the column `column` that is in the heading `heading`, its own or the next one: the line and what is beside it.
+    fn render_line_handle(column: &'static str, heading: &'static str, context: &Context<'_, Self>) -> Stateful<Div> {
+        div().id(ElementId::Name(format!("line-{column}-{heading}").into())).absolute().top_0().h_full().cursor_col_resize().on_mouse_down(
             MouseButton::Left,
             context.listener(move |this, event: &MouseDownEvent, _, drag_context| {
-                let widths = this.heading_widths.borrow();
-                let columns = [left, right].map(|id| (id, widths.get(id).copied().unwrap_or_default()));
-                drop(widths);
-                this.drag = Some(LineDrag { columns, start: event.position.x });
+                let width = this.heading_widths.borrow().get(column).copied().unwrap_or_default();
+                this.drag = Some(LineDrag { column, width, start: event.position.x });
                 drag_context.stop_propagation();
                 drag_context.notify();
             }),
         )
     }
 
-    /// Moves the line that the user drags to the pointer, as far as the columns beside it keep their narrowest width.
+    /// Moves the line that the user drags to the pointer, as far as the column at its left keeps its narrowest width. The others keep their widths, also the
+    /// one that had what they left.
     fn drag_to(&mut self, event: &MouseMoveEvent, context: &mut Context<'_, Self>) {
         if event.pressed_button != Some(MouseButton::Left) {
             self.stop_dragging(context);
             return;
         }
-        let narrowest = ActiveTheme::of(context).metrics.column_minimum_width.get();
-        let (Some(LineDrag { columns: [(left, left_width), (right, right_width)], start }), Some(arrangement)) = (self.drag, &mut self.arrangement) else {
-            return;
-        };
-        let distance = f32::from(event.position.x - start).min((right_width - narrowest).max(0.0)).max((narrowest - left_width).min(0.0));
-        let is_fixed = |id: &str| self.content.columns.iter().any(|column| column.id == id && matches!(column.width, ColumnWidth::Fixed(_)));
-        for (id, width) in [(left, left_width + distance), (right, right_width - distance)] {
-            if is_fixed(id) {
-                arrangement.set_width(id, width);
+        let Some(LineDrag { column, width, start }) = self.drag else { return };
+        let narrowest = self.narrowest(column, &ActiveTheme::of(context));
+        let has_the_rest = |other: &&ListColumn| other.id != column && other.width == ColumnWidth::Rest;
+        let others: Vec<&'static str> = self.shown_columns().filter(has_the_rest).map(|other| other.id).collect();
+        let Some(arrangement) = &mut self.arrangement else { return };
+        let drawn = self.heading_widths.borrow();
+        for other in others {
+            if let Some(present) = drawn.get(other).copied().filter(|_| arrangement.width_of(other).is_none()) {
+                arrangement.set_width(other, present);
             }
         }
+        drop(drawn);
+        arrangement.set_width(column, (width + f32::from(event.position.x - start)).max(narrowest));
         context.notify();
     }
 
@@ -361,6 +428,17 @@ impl<R: ListRows> ColumnList<R> {
         if self.drag.take().is_some() {
             context.emit(ColumnListEvent::WidthsChanged);
             context.notify();
+        }
+    }
+
+    /// Scrolls back to where there is something, where `needed_width` is what the widest row needs now: there can be less to scroll to than before, and a wheel
+    /// goes too far at first. The headings and the rows are drawn where the list is scrolled to, before anybody else looks at that.
+    fn stay_inside(&self, needed_width: Pixels) {
+        let offset = self.side_scroll.offset();
+        let most = (needed_width - self.side_scroll.bounds().size.width).max(px(0.0));
+        let inside = offset.x.clamp(-most, px(0.0));
+        if offset.x != inside {
+            self.side_scroll.set_offset(point(inside, offset.y));
         }
     }
 
@@ -408,8 +486,8 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Returns the headings, with a line below them and one after each.
-    fn render_headings(&self, right_inset: f32, theme: &Theme, context: &Context<'_, Self>) -> Div {
+    /// Returns the headings, with a line below them and one after each. Together they need the room `needed_width`.
+    fn render_headings(&self, right_inset: f32, needed_width: Pixels, theme: &Theme, context: &Context<'_, Self>) -> Div {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let line = to_color(colors.column_heading_line);
         let columns: Vec<&ListColumn> = self.shown_columns().collect();
@@ -418,7 +496,6 @@ impl<R: ListRows> ColumnList<R> {
         let headings = columns.iter().enumerate().map(|(index, column)| {
             let (name, id) = (self.name, column.id);
             let before = index.checked_sub(1).and_then(|position| columns.get(position)).filter(|_| is_draggable);
-            let behind = columns.get(index.saturating_add(1)).filter(|_| is_draggable);
             let drawn = Rc::clone(&self.heading_widths);
             let recorder = canvas(
                 move |bounds, _, _| {
@@ -436,7 +513,8 @@ impl<R: ListRows> ColumnList<R> {
                 // Around the line on the right, which belongs to the heading.
                 .child(recorder.absolute().top_0().left_0().right(px(-1.0)).h_full())
                 .children(before.map(|other| Self::render_line_handle(other.id, id, context).left_0().w(reach)))
-                .children(behind.map(|other| Self::render_line_handle(id, other.id, context).right(px(-1.0)).w(reach + px(1.0))))
+                .children(is_draggable.then(|| Self::render_line_handle(id, id, context).right(px(-1.0)).w(reach + px(1.0))))
+                .into_any_element()
         });
         div()
             .h(px(metrics.column_heading_height.get()))
@@ -453,11 +531,11 @@ impl<R: ListRows> ColumnList<R> {
                     menu_context.emit(ColumnListEvent::ContextMenuRequested { key: None, position: event.position });
                 }),
             )
-            .children(headings)
+            .child(div().size_full().overflow_hidden().flex().child(self.scrolled_to_the_side(needed_width, headings)))
     }
 
-    /// Returns the rows at `range`, drawn.
-    fn render_rows(entity: &Entity<Self>, range: Range<usize>, theme: &Theme, window: &Window, app: &App) -> Vec<AnyElement> {
+    /// Returns the rows at `range`, drawn. The widest of all needs the room `needed_width`.
+    fn render_rows(entity: &Entity<Self>, (range, needed_width): (Range<usize>, Pixels), theme: &Theme, window: &Window, app: &App) -> Vec<AnyElement> {
         let list = entity.read(app);
         let selection = (list.selection)(app);
         let row_height = list.row_height(app);
@@ -466,15 +544,20 @@ impl<R: ListRows> ColumnList<R> {
         let with_keys = range.filter_map(|position| list.rows.key_at(position).map(|key| (position, key)));
         with_keys
             .map(|(position, key)| {
-                let is_selected = selection.contains(key);
-                list.render_row(entity, (position, key), theme, window).h(row_height).when(is_selected, |row| row.bg(selected_fill)).into_any_element()
+                let fill = selection.contains(key).then_some(selected_fill);
+                let (cells, row_fill) = match list.look {
+                    ColumnListLook::Table => (list.render_cells(entity, (position, key), theme, window), fill),
+                    ColumnListLook::Text => (list.render_line(position, fill, theme), None),
+                };
+                let contents = list.scrolled_to_the_side(needed_width, cells);
+                list.render_row(entity, (position, key)).h(row_height).when_some(row_fill, Styled::bg).child(contents).into_any_element()
             })
             .collect()
     }
 
-    /// Returns the row `key` at `position`, drawn as one that is not selected. Its height is up to the caller.
-    fn render_row(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), theme: &Theme, window: &Window) -> Stateful<Div> {
-        let (name, clicked, menu) = (self.name, entity.clone(), entity.clone());
+    /// Returns the cells of the row `key` at `position`, drawn.
+    fn render_cells(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), theme: &Theme, window: &Window) -> Vec<AnyElement> {
+        let name = self.name;
         let cells = self.with_cells((self.content.cells)(&self.rows, position)).map(|(column, cell)| {
             let id = column.id;
             let place = self.column_box(column, theme).overflow_hidden().px(px(theme.metrics.list_cell_inset.get()));
@@ -482,8 +565,27 @@ impl<R: ListRows> ColumnList<R> {
                 Some(icon_name) => div().flex_1().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
                 None => self.render_text(entity, key, column, &cell, theme),
             };
-            place.child(div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().child(shown))
+            let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().child(shown);
+            place.child(contents).into_any_element()
         });
+        cells.collect()
+    }
+
+    /// Returns the whole text of the row at `position`, with `fill` behind its letters.
+    fn render_line(&self, position: usize, fill: Option<Hsla>, theme: &Theme) -> Vec<AnyElement> {
+        let name = self.name;
+        let line = |cell: ListCell| {
+            let text = div().debug_selector(move || format!("{name}-row-{position}-text")).whitespace_nowrap().when_some(fill, Styled::bg);
+            let place = div().h_full().flex_none().flex().items_center().px(px(theme.metrics.list_cell_inset.get()));
+            place.child(text.child(with_matches(&cell, theme))).into_any_element()
+        };
+        (self.content.cells)(&self.rows, position).into_iter().take(1).map(line).collect()
+    }
+
+    /// Returns the empty row `key` at `position`, which tells the owner what the mouse does on it. Its height is up to the caller.
+    fn render_row(&self, entity: &Entity<Self>, (position, key): (usize, R::Key)) -> Stateful<Div> {
+        let (name, clicked, menu) = (self.name, entity.clone(), entity.clone());
+        let can_be_selected = self.rows.can_be_selected(key);
         div()
             .id(ElementId::Integer(u64::try_from(position).unwrap_or(u64::MAX)))
             .debug_selector(move || format!("{name}-row-{position}"))
@@ -492,6 +594,9 @@ impl<R: ListRows> ColumnList<R> {
             .flex_row()
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, app| {
+                if !can_be_selected {
+                    return;
+                }
                 let change = match (event.modifiers.shift, event.modifiers.secondary(app)) {
                     (true, _) => SelectionChange::Range,
                     (false, true) => SelectionChange::Toggle,
@@ -502,17 +607,16 @@ impl<R: ListRows> ColumnList<R> {
                 clicked.update(app, |_, context| context.emit(told));
             })
             .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, app| {
-                menu.update(app, |_, context| context.emit(ColumnListEvent::ContextMenuRequested { key: Some(key), position: event.position }));
+                let on = can_be_selected.then_some(key);
+                menu.update(app, |_, context| context.emit(ColumnListEvent::ContextMenuRequested { key: on, position: event.position }));
             })
-            .children(cells)
     }
 
     /// Returns the text of `cell` of the row `key` in `column`, with a fill behind the parts that a search found, cut off where it does not fit, with a tooltip
     /// that shows all of it then if the column has one. An open context menu is at the pointer, where the tooltip would cover it, so there is none then.
     fn render_text(&self, entity: &Entity<Self>, key: R::Key, column: &ListColumn, cell: &ListCell, theme: &Theme) -> AnyElement {
         let (id, text) = (column.id, cell.shown_text().clone());
-        let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
-        let styled = StyledText::new(text.clone()).with_highlights(cell.matches().iter().map(|range| (range.clone(), fill)));
+        let styled = with_matches(cell, theme);
         let layout = styled.layout().clone();
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
         let indent = px(theme.metrics.list_level_indent.get()) * cell.level();
@@ -537,23 +641,69 @@ impl<R: ListRows> ColumnList<R> {
     }
 }
 
-impl<R: ListRows> Render for ColumnList<R> {
-    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
-        let name = self.name;
-        let entity = context.entity();
-        let list_theme = theme.clone();
-        let scroll_bar = ListScrollBar::is_needed(&self.scroll.0.borrow().base_handle).then(|| {
-            self.scroll_bar.render(&self.scroll.0.borrow().base_handle, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, &theme, context)
-        });
-        let right_inset = if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 };
-        let rows = uniform_list(SharedString::from(format!("{name}-row-list")), self.rows.row_count(), move |range, row_window, app| {
-            Self::render_rows(&entity, range, &list_theme, row_window, app)
+impl<R: ListRows> ColumnList<R> {
+    /// Returns the rows with what is drawn over them, and the part that takes the wheel to the side. The widest row needs the room `needed_width`, and
+    /// `right_inset` is that of the scroll bar.
+    fn render_area(&self, (needed_width, right_inset): (Pixels, f32), theme: &Theme, context: &Context<'_, Self>) -> Stateful<Div> {
+        let (name, entity, list_theme) = (self.name, context.entity(), theme.clone());
+        let mut rows = uniform_list(SharedString::from(format!("{name}-row-list")), self.rows.row_count(), move |range, row_window, app| {
+            Self::render_rows(&entity, (range, needed_width), &list_theme, row_window, app)
         })
         .track_scroll(&self.scroll)
         .size_full();
+        // Otherwise a wheel that turns to the side scrolls up and down.
+        rows.style().restrict_scroll_to_axis = Some(true);
+        let vertical = self.scroll.0.borrow().base_handle.clone();
+        let has_scroll_bar = right_inset > 0.0;
+        let scroll_bar =
+            has_scroll_bar.then(|| self.scroll_bar.render(&vertical, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, theme, context));
+        // It only knows how far one can scroll to the side. The rows and the headings read its offset.
+        let to_the_side = div()
+            .id("to-the-side")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right(px(right_inset))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.side_scroll)
+            .child(div().flex_none().h(px(1.0)).w(needed_width));
+        div()
+            .id("area")
+            .debug_selector(move || format!("{name}-rows"))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(to_the_side)
+            .child(div().size_full().pr(px(right_inset)).child(rows))
+            .child(self.scroll_bar.keep_in_step(&vertical, has_scroll_bar, context))
+            .child(self.side_scroll_bar.keep_in_step(&self.side_scroll, self.side_scroll_bar.is_needed(&self.side_scroll), context))
+            .children(self.render_message(theme))
+            .children(scroll_bar)
+    }
+
+    /// Returns the scroll bar for scrolling to the side, if there is anything to scroll to, in a row of its own that ends where the other one begins.
+    fn render_side_scroll_bar(&self, right_inset: f32, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
+        let name = self.name;
+        self.side_scroll_bar.is_needed(&self.side_scroll).then(|| {
+            let selector = format!("{name}-horizontal-scroll-bar");
+            let bar = self.side_scroll_bar.render(&self.side_scroll, selector, |list: &mut Self| &mut list.side_scroll_bar, theme, context);
+            div().relative().flex_none().h(px(ListScrollBar::WIDTH)).mr(px(right_inset)).child(bar)
+        })
+    }
+}
+
+impl<R: ListRows> Render for ColumnList<R> {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        let theme = ActiveTheme::of(context);
+        let text_font = (self.look == ColumnListLook::Text).then(|| editor_font(&theme.fonts, window, context));
+        let needed_width = self.needed_width(text_font.as_ref(), &theme, window);
+        let has_scroll_bar = self.scroll_bar.is_needed(&self.scroll.0.borrow().base_handle);
+        let right_inset = if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
+        self.stay_inside(needed_width);
         let headings = match self.look {
-            ColumnListLook::Table => Some(self.render_headings(right_inset, &theme, context)),
+            ColumnListLook::Table => Some(self.render_headings(right_inset, needed_width, &theme, context)),
             ColumnListLook::Text => None,
         };
         let dragging = self.drag.map(|_| {
@@ -562,25 +712,25 @@ impl<R: ListRows> Render for ColumnList<R> {
                 context.listener(|this, _: &MouseUpEvent, _, drag_context| this.stop_dragging(drag_context)),
             )
         });
-        let text_font = (self.look == ColumnListLook::Text).then(|| editor_font(&theme.fonts, window, context));
-        let area = div()
-            .debug_selector(move || format!("{name}-rows"))
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get())))
-            .child(div().size_full().pr(px(right_inset)).child(rows))
-            .children(self.render_message(&theme))
-            .children(scroll_bar);
         div()
-            .id(name)
+            .id(self.name)
             .flex()
             .flex_col()
             .size_full()
             .bg(to_color(theme.colors.tool_window_background))
             .text_color(to_color(theme.colors.text_primary))
             .children(headings)
-            .child(area)
+            .child(
+                self.render_area((needed_width, right_inset), &theme, context)
+                    .when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get()))),
+            )
+            .children(self.render_side_scroll_bar(right_inset, &theme, context))
             .children(dragging)
     }
+}
+
+/// Returns the text of `cell` with a fill behind the parts that a search found.
+fn with_matches(cell: &ListCell, theme: &Theme) -> StyledText {
+    let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
+    StyledText::new(cell.shown_text().clone()).with_highlights(cell.matches().iter().map(|range| (range.clone(), fill)))
 }

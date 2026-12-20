@@ -42,5 +42,5 @@ fn shown_code_when_the_match_is_far_to_the_right_should_begin_shortly_before_it(
 /// Covers FINDFILES-033: the number of matching lines stands behind the name.
 #[test]
 fn group_text_when_called_should_have_the_number_in_parentheses() {
-    assert_eq!(group_text("Cart.cs", 3), "Cart.cs (3)");
+    assert_eq!([group_text("Cart.cs", 3), group_text("", 2)], ["Cart.cs (3)", "(2)"]);
 }

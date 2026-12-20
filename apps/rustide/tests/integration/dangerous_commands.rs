@@ -246,6 +246,7 @@ const HARMLESS: &[&str] = &[
     "find-in-files.skip-file",
     "find-in-files.stop",
     "find-in-files.toggle-column",
+    "find-in-files.toggle-grouping",
     "git.close-message",
     "git.refresh",
     "git.set-commit-message",

@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use gpui::SharedString;
 
-use crate::single_line;
+use crate::{single_line, single_line::long_line};
 
 /// What a row of a [`crate::ColumnList`] shows in one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +25,11 @@ impl ListCell {
     /// Creates a cell that shows `text` in one line, cut off at its end when it does not fit.
     pub fn text(text: &str) -> Self {
         Self { text: single_line(text), icon: None, matches: Vec::new(), level: 0, is_bold: false }
+    }
+
+    /// Creates a cell that shows `text` in one line to its end, for a list of plain text that scrolls to the side ([`crate::ColumnListLook::Text`]).
+    pub fn long_text(text: &str) -> Self {
+        Self { text: long_line(text), ..Self::text("") }
     }
 
     /// Creates a cell that shows the icon `icon`, which automation reads as `meaning`.

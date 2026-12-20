@@ -167,14 +167,29 @@ fn group_by_when_its_setting_is_changed_should_follow_it() {
     assert_eq!((windows.results_window("grouping"), windows.rows().len()), (json!("none"), 3));
 }
 
-/// Covers FINDFILES-078: a grouping that does not exist, or none at all, is refused with the reason.
+/// Covers FINDFILES-078 and FINDFILES-088: the command takes every combination of the levels, in the order that is named.
+#[test]
+fn group_by_when_another_combination_is_named_should_group_the_results_so() {
+    // Arrange
+    let (windows, _files) = searched().expect("the shell can be set up");
+
+    for grouping in ["extension", "file-then-path", "extension-then-path-then-file"] {
+        // Act
+        let outcome = windows.shell.run(GROUP_BY, &[("grouping", grouping)]);
+
+        // Assert
+        assert_eq!((outcome, windows.results_window("grouping")), (CommandOutcome::Completed, json!(grouping)));
+    }
+}
+
+/// Covers FINDFILES-078 and FINDFILES-088: a grouping with a level that does not exist or is there twice, or none at all, is refused with the reason.
 #[test]
 fn group_by_when_there_is_no_such_grouping_should_refuse_and_change_nothing() {
     // Arrange
     let (windows, _files) = searched().expect("the shell can be set up");
     let before = (windows.results_window("grouping"), windows.rows());
 
-    for arguments in [&[("grouping", "file")][..], &[("grouping", "")], &[]] {
+    for arguments in [&[("grouping", "color")][..], &[("grouping", "file-then-file")], &[("grouping", "")], &[]] {
         // Act
         let outcome = windows.shell.run(GROUP_BY, arguments);
 

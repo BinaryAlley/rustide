@@ -15,8 +15,12 @@ use crate::{
     searched_text_part::SearchedTextPart,
 };
 
-/// How long nobody looks for the blocks again after they were found, so that typing in a long document does not keep a thread busy.
-const PAUSE: Duration = Duration::from_millis(100);
+/// The shortest time for which nobody looks for the blocks again after they were found.
+const SHORTEST_PAUSE: Duration = Duration::from_millis(100);
+
+/// How many times as long as a look at the text nobody looks again after it. A look at a C# file of 100,000 lines takes more than a second, so that typing in
+/// it would keep a thread busy all the time otherwise. This way it takes at most a fifth of one, and in a file of ordinary length nobody notices.
+const PAUSE_PER_LOOK: u32 = 4;
 
 /// The parts of the active document to which a search can be limited, as they are now (FINDFILES-087): what is selected, and the block around the caret, which
 /// is worked out in the background whenever the text has changed, but only while somebody needs it ([`Self::is_needed`]). Its observers hear of it when other
@@ -33,6 +37,8 @@ pub(crate) struct CurrentParts {
     blocks: Option<KnownBlocks>,
     /// Looks for the blocks, or waits for a moment after that.
     finding: Option<Task<()>>,
+    /// Whether it waits.
+    is_pausing: bool,
     /// Where the last find step looked.
     used: Option<UsedPart>,
     /// What was there when the observers heard of it last.
@@ -122,6 +128,7 @@ impl CurrentParts {
             is_asked: false,
             blocks: None,
             finding: None,
+            is_pausing: false,
             used: None,
             offered: OfferedParts::default(),
             _subscriptions: subscriptions,
@@ -244,28 +251,34 @@ impl CurrentParts {
         self.blocks.as_ref().filter(|known| known.surface_id == surface.id() && known.version == version).map(|known| &*known.blocks)
     }
 
-    /// Looks for the blocks of the active document on another thread if somebody needs them and they are not known, unless that goes on already.
+    /// Looks for the blocks of the active document on another thread if somebody needs them and they are not known, unless that goes on already. Between two
+    /// looks is a pause, which only a question ends early.
     fn find_blocks(&mut self, context: &mut Context<'_, Self>) {
         let Some((_, surface)) = active_text(&self.documents, context).filter(|(_, surface)| self.blocks_of(surface, context).is_none()) else {
             self.is_asked = false;
             return;
         };
-        if self.finding.is_some() || !self.is_needed(context) {
+        let is_busy = self.finding.is_some() && !(self.is_pausing && self.is_asked);
+        if is_busy || !self.is_needed(context) {
             return;
         }
         let Some(text) = surface.text_snapshot(context) else { return };
         let (surface_id, version, provider) = (surface.id(), text.version(), surface.structure_provider(context));
         let searching = context.background_executor().spawn_with_priority(Priority::Low, async move { TextBlock::all_in(&text, provider.as_deref()).into() });
+        (self.is_asked, self.is_pausing) = (false, false);
         self.finding = Some(context.spawn(async move |parts, task_context| {
+            let begun = task_context.background_executor().now();
             let blocks = searching.await;
+            let pause = pause_after(task_context.background_executor().now().saturating_duration_since(begun));
             let taken = parts.update(task_context, |this, update_context| {
+                this.is_pausing = true;
                 this.blocks = Some(KnownBlocks { surface_id, version, blocks });
                 this.follow(update_context);
             });
             if taken.is_err() {
                 return;
             }
-            task_context.background_executor().timer(PAUSE).await;
+            task_context.background_executor().timer(pause).await;
             let gone_on = parts.update(task_context, |this, update_context| {
                 this.finding = None;
                 this.follow(update_context);
@@ -298,6 +311,11 @@ fn active_text<'app>(documents: &'app Entity<DocumentWell>, app: &'app App) -> O
 fn block_at_caret<'blocks>(blocks: &'blocks [TextBlock], entry: &DocumentEntry, app: &App) -> Option<&'blocks TextBlock> {
     let caret = entry.text_snapshot(app)?.offset_of(entry.caret_position(app)?);
     TextBlock::at(blocks, caret)
+}
+
+/// Returns for how long nobody looks for the blocks again after a look that took `look`.
+fn pause_after(look: Duration) -> Duration {
+    look.saturating_mul(PAUSE_PER_LOOK).max(SHORTEST_PAUSE)
 }
 
 /// Returns what the window and the results call the block with the name `name`.

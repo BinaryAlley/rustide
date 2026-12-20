@@ -19,4 +19,15 @@ pub trait ListRows: Clone + Send + 'static {
 
     /// Returns where the row `key` is, or `None` when it is not among the rows.
     fn position(&self, key: Self::Key) -> Option<usize>;
+
+    /// Returns whether the row `key` can be selected. Clicks leave one alone that cannot, and the keys go on to the next one below it.
+    fn can_be_selected(&self, _key: Self::Key) -> bool {
+        true
+    }
+
+    /// Returns the position of the row whose text is the widest, about, for a list that shows its rows as text ([`crate::ColumnListLook::Text`]), or `None`
+    /// when none may be wider than the list.
+    fn widest_row(&self) -> Option<usize> {
+        None
+    }
 }

@@ -328,12 +328,13 @@ fn description_when_subfolders_are_included_should_say_so_before_the_place() {
     windows.shell.open(&files.path("Shop/App/Cart.cs"));
     let [outside, library] = ["Outside", "Shop/Library"].map(|name| look_in(&files, &[name]));
     let both = format!("{outside};{library}");
+    let directory = files.path("Shop/App").display().to_string();
     let cases = [
         (both.as_str(), "true", format!("Find all \"Total\", Subfolders, \"{outside}\";\"{library}\"")),
         (&both, "false", format!("Find all \"Total\", \"{outside}\";\"{library}\"")),
         (&outside, "true", format!("Find all \"Total\", Subfolders, \"{outside}\"")),
-        ("current-directory", "true", "Find all \"Total\", Subfolders, Current directory".to_owned()),
-        ("current-directory", "false", "Find all \"Total\", Current directory".to_owned()),
+        ("current-directory", "true", format!("Find all \"Total\", Subfolders, Current directory ({directory})")),
+        ("current-directory", "false", format!("Find all \"Total\", Current directory ({directory})")),
         ("entire-solution", "true", "Find all \"Total\", Entire solution".to_owned()),
         ("current-document", "true", "Find all \"Total\", Current document".to_owned()),
     ];
@@ -343,10 +344,6 @@ fn description_when_subfolders_are_included_should_say_so_before_the_place() {
         windows.shell.find("Total", &[("lookIn", place), (INCLUDE_SUBFOLDERS, includes)]);
 
         // Assert
-        let description = windows.results_window("description");
-        let line = description.as_str().unwrap_or_default();
-        // Whether the path stands behind the name of the current directory is left open.
-        let is_right = if place == "current-directory" { line.starts_with(&expected) } else { line == expected };
-        assert!(is_right, "{place}, {includes}: {line} instead of {expected}");
+        assert_eq!(windows.results_window("description"), expected, "{place}, {includes}");
     }
 }

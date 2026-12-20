@@ -9,7 +9,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StatusMessage, register_shell_commands};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 
-use super::active_text;
+use super::{active_text, pause_after};
 use crate::{chosen_part::ChosenPart, current_parts::CurrentParts, look_in::LookIn, search_choices::SearchChoices};
 
 /// Runs the command `id` with `arguments`, and lets what it starts come to its end.
@@ -134,4 +134,42 @@ fn find_once_when_nobody_needs_the_blocks_should_look_for_those_of_the_text_as_i
 
     // Assert
     assert_eq!((after_asking, after_an_edit), (true, false));
+}
+
+/// Covers FINDFILES-087: who asks in the pause after a look need not wait for its end.
+#[test]
+fn find_once_when_a_look_has_just_ended_should_look_again_at_once() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (parts, _files) = parts_of_an_open_file(&context);
+    let ask = || {
+        context.update(|app| parts.update(app, CurrentParts::find_once));
+        context.run_until_parked();
+    };
+    ask();
+    context.update(|app| CommandDispatcher::run(CommandId::new("editor.insert-text"), &CommandArguments::default().with("text", "x"), app));
+    context.run_until_parked();
+    let after_an_edit = context.read(|app| (knows_blocks(&parts, app), parts.read(app).is_pausing));
+
+    // Act
+    ask();
+
+    // Assert
+    assert_eq!(after_an_edit, (false, true), "the pause is over already");
+    assert!(context.read(|app| knows_blocks(&parts, app)));
+}
+
+/// A look at a very long document takes at most a fifth of a thread, however fast somebody types (AGENTS.md rule 46), and one at an ordinary document is
+/// followed by the shortest pause.
+#[test]
+fn pause_after_when_a_look_takes_long_should_be_a_multiple_of_it() {
+    // Arrange
+    let [short, long] = [1, 1_200].map(Duration::from_millis);
+
+    // Act
+    let [after_short, after_long] = [short, long].map(pause_after);
+
+    // Assert
+    assert!(after_short > short * 4, "{after_short:?}");
+    assert_eq!(after_long, long * 4);
 }

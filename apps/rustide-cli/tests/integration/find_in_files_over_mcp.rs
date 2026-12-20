@@ -4,7 +4,7 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use gpui::TestAppContext;
-use rustide::Workbench;
+use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, StateRegistry};
@@ -25,6 +25,8 @@ pub(crate) struct SharedWorkbench {
     context: TestAppContext,
     /// The agent's connection.
     client: ChannelAutomationClient,
+    /// What is in the application.
+    workbench: Workbench,
     /// The folders the agent's server was given, besides the folder of the open solution.
     allowed_folders: Vec<PathBuf>,
 }
@@ -43,9 +45,18 @@ impl SharedWorkbench {
         answering.detach();
         let load = files.load();
         context.update(|app| workbench.solution.update(app, |service, update_context| service.open_load(load, update_context)));
-        let shared = Self { context, client, allowed_folders };
+        let shared = Self { context, client, workbench, allowed_folders };
         shared.settle();
         Ok(shared)
+    }
+
+    /// Opens the main window, for what a state says of what is on the screen.
+    pub(crate) fn open_window(&self) {
+        self.context.update(|app| {
+            let bounds = main_window_bounds(app, false);
+            open_main_window(app, &self.workbench, bounds);
+        });
+        self.settle();
     }
 
     /// Lets everything that waits happen.

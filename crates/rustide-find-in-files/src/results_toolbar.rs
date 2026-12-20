@@ -85,18 +85,21 @@ pub(crate) fn description(search: &ActiveSearch) -> String {
     parts.join(", ")
 }
 
-/// Returns the last line: the numbers of `results`, how far `search` is, and whether results are left out (FINDFILES-021, FINDFILES-041).
+/// Returns the last line: the numbers of `results`, how `search` ended, and whether results are left out (FINDFILES-021, FINDFILES-041). While the search runs
+/// it is empty, or stays as it was when the results join others (FINDFILES-031).
 pub(crate) fn summary(search: &ActiveSearch, results: &ResultList) -> String {
+    if search.is_running() {
+        return search.summary_before.clone().unwrap_or_default();
+    }
     let counts = results.counts();
     let found =
         format!("Matching lines: {}  Matching files: {}  Total files searched: {}", counts.matching_lines, counts.matching_files, counts.searched_files);
-    let (numbers, doing, action) = match results.replaced() {
-        Some(replaced) => (format!("{found}  Replacements: {}", replaced.replacement_count), "Replacing", "replacement"),
-        None => (found, "Searching", "search"),
+    let (numbers, action) = match results.replaced() {
+        Some(replaced) => (format!("{found}  Replacements: {}", replaced.replacement_count), "replacement"),
+        None => (found, "search"),
     };
     let with_status = match search.status {
-        SearchStatus::Running { .. } => format!("{doing}...  {numbers}"),
-        SearchStatus::Finished => numbers,
+        SearchStatus::Running { .. } | SearchStatus::Finished => numbers,
         SearchStatus::Stopped => format!("{numbers}  The {action} was stopped."),
         SearchStatus::Refused => format!("{numbers}  Nothing was searched."),
     };

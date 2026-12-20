@@ -15,6 +15,18 @@ fn with_toggled_when_called_twice_should_show_the_column_again() {
     assert_eq!(shown, ColumnArrangement::default());
 }
 
+/// Covers FINDFILES-074: a column that the list hides at first is hidden until it is chosen, also in settings that do not name it.
+#[test]
+fn with_toggled_of_hidden_when_called_twice_should_hide_the_column_again() {
+    // Act
+    let shown = ColumnArrangement::DEFAULT.with_toggled_of_hidden("path");
+    let hidden = shown.clone().with_toggled_of_hidden("path");
+
+    // Assert
+    assert_eq!((shown.is_still_hidden("path"), shown.is_still_hidden("extension"), shown.is_hidden("path")), (false, true, false));
+    assert_eq!(hidden, ColumnArrangement::DEFAULT);
+}
+
 #[test]
 fn with_toggled_lock_when_called_twice_should_free_the_widths_again() {
     // Act

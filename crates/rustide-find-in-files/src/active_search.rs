@@ -19,6 +19,8 @@ pub(crate) struct ActiveSearch {
     pub(crate) new_text: Option<NewText>,
     /// Where it looks.
     pub(crate) place: SearchPlace,
+    /// The last line as it was before, while the results of the search join earlier ones. It stays until the search ends (FINDFILES-031).
+    pub(crate) summary_before: Option<String>,
     /// Whether another search went before it as part of the same operation, which Refresh does (FINDFILES-073).
     pub(crate) is_continued: bool,
     /// Whether the user started it, and no agent.

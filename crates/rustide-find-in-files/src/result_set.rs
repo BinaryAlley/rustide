@@ -24,10 +24,13 @@ use crate::{
     grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
+    refusal::Refusal,
     result_filters::ResultFilters,
     result_list::{MovedPlaces, PlacesToMove, ResultList},
     result_rows::ResultRows,
     result_showing::ShowingResults,
+    results_toolbar::{description, summary},
+    row_order::RowOrder,
     search_access::SearchAccess,
     search_choices::SearchChoices,
     search_place::SearchPlace,
@@ -72,6 +75,8 @@ pub(crate) struct ResultSet {
     pub(crate) filters: ResultFilters,
     /// Which groups they stand in.
     pub(crate) grouping: Grouping,
+    /// The groupings that were used since the window opened beside those that are always offered, in the order in which they were (FINDFILES-088).
+    pub(crate) used_groupings: Vec<Grouping>,
     /// Whether they are shown as plain text, in no groups then (FINDFILES-036).
     pub(crate) is_list_view: bool,
     /// Finds out in the background which results are shown, while that takes long.
@@ -111,7 +116,7 @@ impl ResultSet {
         let documents = places.documents().clone();
         let first_id = u64::try_from(number.saturating_sub(1)).unwrap_or_default().saturating_mul(ID_COUNT);
         let (grouping, is_list_view) = (SettingsRegistry::get(context, &GROUP_BY_SETTING), SettingsRegistry::get(context, &LIST_VIEW_SETTING));
-        let shown_grouping = if is_list_view { Grouping::None } else { grouping };
+        let order = if is_list_view { RowOrder::TEXT } else { RowOrder::table(grouping) };
         Self {
             number,
             is_open: false,
@@ -120,10 +125,11 @@ impl ResultSet {
             search: None,
             searches: Vec::new(),
             waiting: VecDeque::new(),
-            results: ResultList::new(first_id, edits.next_number()).grouped(shown_grouping),
+            results: ResultList::new(first_id, edits.next_number()).ordered(order),
             selection: ListSelection::default(),
             filters: ResultFilters::default(),
             grouping,
+            used_groupings: Vec::new(),
             is_list_view,
             showing: None,
             edits,
@@ -171,9 +177,11 @@ impl ResultSet {
     ) -> Result<(), String> {
         let access = self.places.access(&planned.place, context)?;
         let run = self.begin_run(&planned, pattern, access, context)?;
+        let mut summary_before = None;
         match earlier {
             EarlierResults::Replaced => self.empty_results(context),
             EarlierResults::Kept => {
+                summary_before = self.search.as_ref().map(|search| summary(search, &self.results));
                 self.end_search(SearchStatus::Stopped, context);
                 self.waiting.clear();
                 self.results.begin_part(self.edits.next_number());
@@ -182,6 +190,9 @@ impl ResultSet {
         self.searches.push(planned.clone());
         self.follow_places(context);
         self.follow_run(run, operation, (planned, None), context);
+        if let Some(search) = &mut self.search {
+            search.summary_before = summary_before;
+        }
         Ok(())
     }
 
@@ -261,6 +272,7 @@ impl ResultSet {
     pub(crate) fn give_up(&mut self, context: &mut Context<'_, Self>) {
         self.is_open = false;
         self.is_kept = false;
+        self.used_groupings.clear();
         self.empty_results(context);
         context.notify();
     }
@@ -276,7 +288,9 @@ impl ResultSet {
         let is_of_the_user = !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
         let status = Self::running(run, context);
         let PlannedSearch { choices, place } = planned;
-        self.search = Some(ActiveSearch { operation, status, choices, new_text, place, is_continued: false, is_of_the_user });
+        let search = ActiveSearch { operation, status, choices, new_text, place, summary_before: None, is_continued: false, is_of_the_user };
+        self.results.describe(&description(&search));
+        self.search = Some(search);
         context.notify();
     }
 
@@ -331,7 +345,7 @@ impl ResultSet {
                 if was_stopped { SearchStatus::Stopped } else { SearchStatus::Finished }
             }
             Err(message) => {
-                StatusMessage::set(context, message);
+                Refusal::show(context, message);
                 if self.search.as_ref().is_some_and(|search| search.is_continued) { SearchStatus::Stopped } else { SearchStatus::Refused }
             }
         };
@@ -389,7 +403,7 @@ impl ResultSet {
         self.catching_up = None;
         self.showing = None;
         self.filters = ResultFilters::default();
-        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).grouped(self.shown_grouping());
+        let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).ordered(self.order());
         drop_in_background(mem::replace(&mut self.results, emptied), context);
         self.edits.forget_saved();
         self.edited.clear();

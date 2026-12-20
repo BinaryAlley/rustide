@@ -93,3 +93,35 @@ fn find_all_when_an_agent_leaves_subfolders_out_should_search_only_the_folder() 
     assert_eq!(calls, [vec!["Cart.cs".to_owned()], vec!["Cart.cs".to_owned(), "Item.cs".to_owned()]]);
     assert_eq!(state(&shared, "search")["includeSubfolders"], true);
 }
+
+/// Covers FINDFILES-040, FINDFILES-074 and FINDFILES-088: an agent shows Path, hides Code and groups by Extension too, and reads the rows as a person sees
+/// them. While the search has ended, the last line has its numbers.
+#[test]
+fn toggle_column_when_an_agent_runs_it_should_change_the_list_that_it_reads() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Cart.cs", "int Total;\n");
+    let folder = files.path("Shop/App").display().to_string();
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.open_window();
+    shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "entire-solution" }));
+
+    // Act
+    let calls = [
+        ("command_find-in-files_toggle-column", json!({ "column": "path" })),
+        ("command_find-in-files_toggle-column", json!({ "column": "code" })),
+        ("command_find-in-files_toggle-grouping", json!({ "level": "extension" })),
+    ]
+    .map(|(command, arguments)| shared.agent_call(command, arguments).1);
+
+    // Assert
+    assert_eq!(calls, [false; 3], "a command is refused or not there");
+    let window = state(&shared, "results-window");
+    let columns: Vec<&Value> = window["columns"].as_array().into_iter().flatten().map(|column| &column["column"]).collect();
+    assert_eq!(columns, ["file", "line", "column", "path"]);
+    assert_eq!(window["grouping"], "path-then-file-then-extension");
+    let result = window["rows"].as_array().and_then(|rows| rows.iter().find(|row| row["kind"] == "result")).cloned().unwrap_or_default();
+    assert_eq!((&result["path"], &result["extension"]), (&json!(folder), &json!(".cs")), "{window}");
+    assert!(window["summary"].as_str().is_some_and(|line| line.starts_with("Matching lines: 1 ")), "{window}");
+}

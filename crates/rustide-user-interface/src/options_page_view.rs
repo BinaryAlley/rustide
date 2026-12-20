@@ -76,7 +76,7 @@ impl OptionsPageView {
         window: &Window,
         context: &Context<'_, OptionsDialog>,
     ) -> AnyElement {
-        let is_scrolling = ListScrollBar::is_needed(&self.scroll);
+        let is_scrolling = self.scroll_bar.is_needed(&self.scroll);
         let scroll_bar = is_scrolling.then(|| self.scroll_bar.render(&self.scroll, "options-page-scroll-bar", scroll_bar_of, theme, context));
         let right = if is_scrolling { ListScrollBar::WIDTH + theme.metrics.options_item_gap.get() } else { 0.0 };
         let contents = match page.and_then(|shown| Some((shown.name, OptionsWindow::notice(shown)?))) {
@@ -90,7 +90,7 @@ impl OptionsPageView {
             .flex_1()
             .min_w_0()
             .child(scrolled)
-            .child(ListScrollBar::keep_in_step(&self.scroll, is_scrolling, context))
+            .child(self.scroll_bar.keep_in_step(&self.scroll, is_scrolling, context))
             .children(scroll_bar)
             .into_any_element()
     }

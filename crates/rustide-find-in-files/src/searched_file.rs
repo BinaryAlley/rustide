@@ -76,6 +76,17 @@ impl FoundFile {
     pub(crate) fn name(&self) -> String {
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |name| name.to_string_lossy().into_owned())
     }
+
+    /// Returns the path of the folder that the file lies in, without a separator at its end.
+    pub(crate) fn folder(&self) -> String {
+        self.path.parent().unwrap_or(&self.path).display().to_string()
+    }
+
+    /// Returns what the name of the file ends in, from its last dot on, as the file has it. It is empty when there is none.
+    pub(crate) fn extension(&self) -> String {
+        let name = self.name();
+        name.rfind('.').and_then(|dot| name.get(dot..)).filter(|extension| extension.len() > 1).unwrap_or_default().to_owned()
+    }
 }
 
 impl SearchedFile {

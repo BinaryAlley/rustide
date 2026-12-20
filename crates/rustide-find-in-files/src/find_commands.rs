@@ -11,8 +11,8 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    FindInFiles, chosen_part::ChosenPart, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, result_set::ResultSet, results_windows::results_in,
-    search_choices::SearchChoices, search_request::SearchRequest,
+    FindInFiles, chosen_part::ChosenPart, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, refusal::Refusal, result_set::ResultSet,
+    results_windows::results_in, search_choices::SearchChoices, search_request::SearchRequest,
 };
 
 /// Lists every match (FINDFILES-020).
@@ -258,6 +258,20 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
     Ok(())
 }
 
+/// Registers `command`, which begins a search, a step or a replacement as `begin` does. When it begins, the reason why an earlier one was refused goes from the
+/// status bar, and when it is refused itself, its own reason stands there in place of that (FINDFILES-083).
+fn register_beginning(app: &mut App, command: Command, begin: StartingCommandHandler) -> Result<(), CommandError> {
+    let begins: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
+        let outcome = begin(arguments, handler_app);
+        match &outcome {
+            Ok(_) => Refusal::take_back(handler_app),
+            Err(reason) => Refusal::note(handler_app, reason.clone()),
+        }
+        outcome
+    });
+    CommandDispatcher::register_starting(app, command, begins)
+}
+
 /// Registers the commands that start a search.
 fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(), CommandError> {
     let steps = [
@@ -271,7 +285,7 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
         let append_to = window_to_append_to(&searched, (arguments, request.is_apart), handler_app)?;
         searched.update(handler_app, |find, context| find.find_all(&request, append_to.as_ref(), context))
     });
-    CommandDispatcher::register_starting(
+    register_beginning(
         app,
         Command::new(FIND_ALL, "Find All in Files").with_parameters(&FIND_ALL_PARAMETERS).with_feature_parameters(&FEATURE_LIST_PARAMETERS),
         find_all,
@@ -282,15 +296,11 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
             let request = request_of(&stepping, arguments, handler_app)?;
             stepping.update(handler_app, |find, context| find.find_match(&request, direction, context))
         });
-        CommandDispatcher::register_starting(
-            app,
-            Command::new(id, label).with_parameters(&SEARCH_PARAMETERS).with_feature_parameters(&FEATURE_STEP_PARAMETERS),
-            step,
-        )?;
+        register_beginning(app, Command::new(id, label).with_parameters(&SEARCH_PARAMETERS).with_feature_parameters(&FEATURE_STEP_PARAMETERS), step)?;
     }
     let refreshed = service.clone();
     let refresh: StartingCommandHandler = Rc::new(move |_, handler_app| refreshed.update(handler_app, FindInFiles::refresh));
-    CommandDispatcher::register_starting(app, Command::new(REFRESH, "Refresh Find Results"), refresh)?;
+    register_beginning(app, Command::new(REFRESH, "Refresh Find Results"), refresh)?;
     enable_while(app, REFRESH, service, |_, set, _| set.has_searched());
     Ok(())
 }
@@ -312,13 +322,13 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
         .with_parameters(&REPLACE_PARAMETERS)
         .with_feature_parameters(&FEATURE_PARAMETERS)
         .with_agent_access(REPLACE_ACCESS);
-    CommandDispatcher::register_starting(app, all_command, replace_all)?;
+    register_beginning(app, all_command, replace_all)?;
     let stepping = service.clone();
     let replace_next: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
         let (request, new_text) = (request_of(&stepping, arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
         stepping.update(handler_app, |find, context| find.replace_next(&request, &new_text, context))
     });
-    CommandDispatcher::register_starting(
+    register_beginning(
         app,
         Command::new(REPLACE_NEXT, "Replace Next in Files").with_parameters(&REPLACE_PARAMETERS).with_feature_parameters(&FEATURE_STEP_PARAMETERS),
         replace_next,

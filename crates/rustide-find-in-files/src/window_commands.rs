@@ -3,7 +3,7 @@
 use std::{path::Path, rc::Rc};
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_user_interface::{CommandDispatcher, CommandHandler, PathDialog, SettingsRegistry};
 
 use crate::{
@@ -11,10 +11,10 @@ use crate::{
     chosen_folders::ChosenFolders,
     file_filter::FileFilter,
     find_choice::FindChoice,
-    find_commands::{NEXT_RESULT, PREVIOUS_RESULT, enable_while},
-    grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
+    find_commands::enable_while,
+    grouping::{GROUP_BY_SETTING, GroupLevel, Grouping, LIST_VIEW_SETTING},
     look_in::LookIn,
-    result_columns::{CODE, COLUMNS, COLUMNS_SETTING},
+    result_columns::{COLUMNS, COLUMNS_SETTING, with_toggled},
     result_set::ResultSet,
 };
 
@@ -36,6 +36,8 @@ pub(crate) const FILTER_RESULTS: CommandId = CommandId::new("find-in-files.filte
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("find-in-files.clear-all-filters");
 /// Toolbar: how the results are grouped (FINDFILES-032).
 pub(crate) const GROUP_BY: CommandId = CommandId::new("find-in-files.group-by");
+/// Context menu: switches a level of the groups on or off (FINDFILES-074, FINDFILES-088).
+pub(crate) const TOGGLE_GROUPING: CommandId = CommandId::new("find-in-files.toggle-grouping");
 /// Toolbar: Keep Results (FINDFILES-037).
 pub(crate) const KEEP_RESULTS: CommandId = CommandId::new("find-in-files.keep-results");
 /// Shows one of the windows with results, on which the commands act then (FINDFILES-073).
@@ -88,7 +90,7 @@ const FILTER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 /// The input of [`TOGGLE_COLUMN`].
 const COLUMN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "column",
-    description: "The column that is hidden if it is shown, and shown if it is hidden: file, line or column. The column code is always there.",
+    description: "The column that is hidden if it is shown, and shown if it is hidden: code, file, line, column, path or extension.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -96,7 +98,15 @@ const COLUMN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 /// The input of [`GROUP_BY`].
 const GROUPING_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "grouping",
-    description: "The groups that the results stand in: path (folders), path-then-file (folders and files) or none.",
+    description: "The groups that the results stand in: path (folders), file and extension, one or several of them from the outermost on and joined by -then-, such as path-then-file, or none.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`TOGGLE_GROUPING`].
+const LEVEL_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "level",
+    description: "The level of the groups that is taken away if it is there, and becomes the innermost one if it is not: path, extension or file.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -210,12 +220,22 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
     let search = changing("text", ResultSet::filter_by_text);
     CommandDispatcher::register(app, Command::new(SEARCH_RESULTS, "Search Find Results").with_parameters(RESULT_TEXT_PARAMETERS), Some(search))?;
     let group: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let grouping = Grouping::from_argument(arguments.get("grouping").unwrap_or_default())?;
+        let grouping = Grouping::from_name(arguments.get("grouping").unwrap_or_default())?;
         SettingsRegistry::set(handler_app, &GROUP_BY_SETTING, grouping);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Find Results").with_parameters(GROUPING_PARAMETERS), Some(group))?;
-    enable_while(app, GROUP_BY, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
+    let toggle_level: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let level = GroupLevel::from_name(arguments.get("level").unwrap_or_default())?;
+        let grouping = SettingsRegistry::get(handler_app, &GROUP_BY_SETTING).with_toggled(level);
+        SettingsRegistry::set(handler_app, &GROUP_BY_SETTING, grouping);
+        Ok(())
+    });
+    let toggle_command = Command::new(TOGGLE_GROUPING, "Switch Group Level of Find Results").with_parameters(LEVEL_PARAMETERS);
+    CommandDispatcher::register(app, toggle_command, Some(toggle_level))?;
+    for command in [GROUP_BY, TOGGLE_GROUPING] {
+        enable_while(app, command, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
+    }
     let list_view: CommandHandler = Rc::new(move |_, handler_app| {
         let is_on = SettingsRegistry::get(handler_app, &LIST_VIEW_SETTING);
         SettingsRegistry::set(handler_app, &LIST_VIEW_SETTING, !is_on);
@@ -242,13 +262,10 @@ fn register_column_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
     let toggle: CommandHandler = Rc::new(move |arguments, handler_app| {
         let name = arguments.get("column").unwrap_or_default();
         let is_known = COLUMNS.iter().any(|(id, _)| *id == name);
-        if name == CODE {
-            return Err("The column code is always there.".to_owned());
-        }
         if !is_known {
             return Err(format!("There is no column called \"{name}\"."));
         }
-        let arrangement = SettingsRegistry::get(handler_app, &COLUMNS_SETTING).with_toggled(name);
+        let arrangement = with_toggled(SettingsRegistry::get(handler_app, &COLUMNS_SETTING), name);
         SettingsRegistry::set(handler_app, &COLUMNS_SETTING, arrangement);
         Ok(())
     });
@@ -263,28 +280,4 @@ fn register_column_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
         enable_while(app, command, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
     }
     Ok(())
-}
-
-/// Returns the context menu of the results as it is now (FINDFILES-040).
-pub(crate) fn results_menu(app: &App) -> Vec<MenuItem> {
-    let arrangement = SettingsRegistry::get(app, &COLUMNS_SETTING);
-    let chosen = SettingsRegistry::get(app, &GROUP_BY_SETTING);
-    let column = |(id, heading): (&'static str, &'static str)| {
-        let row = MenuCommandRow::new(TOGGLE_COLUMN).with_argument("column", id).with_label(heading);
-        MenuItem::CommandRow(row.with_check_mark(!arrangement.is_hidden(id)).available_when(id != CODE))
-    };
-    let grouping = |one: Grouping| {
-        let row = MenuCommandRow::new(GROUP_BY).with_argument("grouping", one.name()).with_label(one.label());
-        MenuItem::CommandRow(row.with_check_mark(one == chosen))
-    };
-    vec![
-        MenuItem::Submenu { label: "Show Columns", items: COLUMNS.map(column).to_vec() },
-        MenuItem::Submenu { label: "Grouping", items: Grouping::ALL.map(grouping).to_vec() },
-        MenuItem::CommandRow(MenuCommandRow::new(LOCK_COLUMN_WIDTHS).with_check_mark(arrangement.are_widths_locked())),
-        MenuItem::Separator,
-        MenuItem::Command(COPY),
-        MenuItem::Separator,
-        MenuItem::CommandRow(MenuCommandRow::new(PREVIOUS_RESULT).with_label("Go To Previous Location")),
-        MenuItem::CommandRow(MenuCommandRow::new(NEXT_RESULT).with_label("Go To Next Location")),
-    ]
 }

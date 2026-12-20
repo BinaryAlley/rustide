@@ -461,8 +461,14 @@ pub struct ThemeMetrics {
     pub find_results_row_height: LogicalPixels,
     /// The column File of the results.
     pub find_results_file_width: LogicalPixels,
+    /// The narrowest that the user can make it (FINDFILES-074).
+    pub find_results_file_minimum_width: LogicalPixels,
     /// The columns Line and Col of the results.
     pub find_results_number_width: LogicalPixels,
+    /// The column Path of the results.
+    pub find_results_path_width: LogicalPixels,
+    /// The column Extension of the results.
+    pub find_results_extension_width: LogicalPixels,
     /// The box over the editor that finds text, with its borders: as narrow as it can be, which it is at first (specs/search/quick-find.md, as the ones
     /// below).
     pub find_box_width: LogicalPixels,

@@ -9,7 +9,7 @@ use rustide_text::{TextEdit, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, NewText, Setting, SettingsRegistry,
-    SharedSearch, SolutionService, StatePart, StateRegistry, StatusMessage, TextStep, go_to_place,
+    SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ use crate::{
     look_in::LookIn,
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
+    refusal::Refusal,
     replacement::{ReplacementRequest, start_replacing},
     result_columns::COLUMNS_SETTING,
     result_set::{EarlierResults, PlannedSearch, ResultSet},
@@ -714,7 +715,7 @@ impl FindInFiles {
         };
         let outcome = if opened.is_ok() { FileSearchOutcome::WentTo(&path) } else { FileSearchOutcome::Stopped };
         if let Err(message) = opened {
-            StatusMessage::set(app, message);
+            Refusal::show(app, message);
         } else if found.has_begun_again {
             SharedSearch::inform(app, begun_again);
         }
@@ -724,7 +725,7 @@ impl FindInFiles {
 
     /// Ends the find step, which could not look everywhere, and says why with `message` in the status bar.
     fn stop_step(service: &Entity<Self>, message: String, app: &mut App) {
-        StatusMessage::set(app, message);
+        Refusal::show(app, message);
         Self::finish_step(service, (StepStatus::Stopped, FileSearchOutcome::Stopped), app);
     }
 
