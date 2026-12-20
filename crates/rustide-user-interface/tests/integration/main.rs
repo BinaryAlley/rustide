@@ -45,6 +45,7 @@ mod list_scroll_bar;
 mod loading_document_view;
 mod log_lines;
 mod main_window;
+mod main_window_place;
 mod menu_groups;
 mod menu_places;
 mod menu_popup;

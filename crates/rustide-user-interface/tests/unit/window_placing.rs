@@ -47,7 +47,7 @@ fn put_at_when_there_is_no_native_window_should_leave_it_where_it_is() {
     let steps = Cell::new(0_usize);
 
     // Act
-    put_at(window, PLACE, 1.5, &mut context.to_async(), |_, _, _| steps.set(steps.get() + 1));
+    put_at(window, PLACE, 1.5, &mut context.to_async(), |_, _, _, _| steps.set(steps.get() + 1));
 
     // Assert
     assert_eq!(window.update(&mut context, |_, opened, _| opened.bounds()).ok(), Some(before));

@@ -147,11 +147,12 @@ pub fn main_window_bounds(app: &App, is_maximized: bool) -> WindowBounds {
     if is_maximized { WindowBounds::Maximized(bounds) } else { WindowBounds::Windowed(bounds) }
 }
 
-/// Opens the main window of `workbench` at `bounds`, with the Solution Explorer holding the focus if it is docked there. Each time it becomes active, the state
-/// of the Git repository is read again (GITBASE-011). Rustide exits when the window cannot be opened or is gone, however that came about, so that no process is
-/// left that nobody sees.
+/// Opens the main window of `workbench` where it was when Rustide ran last ([`WindowLayout::main_window_bounds`]), or at `bounds`, with the Solution Explorer
+/// holding the focus if it is docked there. Each time it becomes active, the state of the Git repository is read again (GITBASE-011). Rustide exits when the
+/// window cannot be opened or is gone, however that came about, so that no process is left that nobody sees.
 pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBounds) {
-    let options = WindowOptions { window_bounds: Some(bounds), ..WindowOptions::default() };
+    let (kept_bounds, display_id) = WindowLayout::main_window_bounds(app, bounds);
+    let options = WindowOptions { window_bounds: Some(kept_bounds), display_id, ..WindowOptions::default() };
     let solution = workbench.solution.clone();
     let docking = workbench.docking.clone();
     let documents = workbench.documents.clone();
@@ -167,6 +168,7 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
                 }
             });
             activation.detach();
+            WindowLayout::follow_main_window(window, kept_bounds, context);
             MainWindow::new(solution, docking, documents, window, context)
         });
         let focus = explorer_focus.unwrap_or_else(|| main_window.focus_handle(window_app));
@@ -175,6 +177,9 @@ pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBoun
     });
     app.spawn(async move |task_app| {
         let opened = opening.await;
+        if let Ok(main_window) = &opened {
+            WindowLayout::place_main_window(*main_window, task_app);
+        }
         task_app.update(|opened_app| match opened {
             Ok(main_window) => {
                 let main_window_id = main_window.window_id();

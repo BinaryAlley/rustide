@@ -8,15 +8,15 @@ use windows_sys::{
     Win32::{
         Foundation::{HWND, RECT},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, GetClientRect, GetForegroundWindow, HWND_TOP, IsWindowVisible, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TRANSPARENT, WS_POPUP, WS_THICKFRAME,
+            CreateWindowExW, DestroyWindow, GetClientRect, GetForegroundWindow, GetWindowPlacement, HWND_TOP, IsWindowVisible, SW_SHOWMINNOACTIVE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWPLACEMENT, WS_CAPTION,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
         },
     },
     w,
 };
 
-use crate::NativeWindow;
+use super::{NativeWindow, taskbar_offset};
 
 /// A window of Windows that is never shown, which goes when it is dropped.
 struct HiddenWindow(HWND);
@@ -305,4 +305,49 @@ fn is_minimized_when_the_window_is_minimized_or_not_should_say_so() {
     // Assert
     assert_eq!(are_minimized, [false, true]);
     assert!(!closed.is_minimized(), "a window that is gone is not minimized");
+}
+
+/// Covers MAINWIN-051: a maximized window knows the place that it has when it no longer is. Exactly that one, so that it does not wander from start to start.
+#[test]
+fn place_restored_content_when_the_window_is_maximized_should_put_the_content_there_once_it_no_longer_is() {
+    // Arrange
+    let start = RECT { left: 10, top: 20, right: 700, bottom: 500 };
+    let usual = HiddenWindow::new(WS_OVERLAPPEDWINDOW, start);
+    let maximized = HiddenWindow::new(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE, start);
+    let [usual_window, maximized_window] = [&usual, &maximized].map(|hidden| hidden.native().expect("the window is one of Windows"));
+    usual_window.place_content(120, 90, 640, 480).expect("the window is there");
+    let (expected, _) = usual_window.rectangles().expect("the window is there");
+
+    // Act
+    let result = maximized_window.place_restored_content(120, 90, 640, 480);
+
+    // Assert
+    let mut placement = WINDOWPLACEMENT { length: u32::try_from(size_of::<WINDOWPLACEMENT>()).expect("it is small"), ..WINDOWPLACEMENT::default() };
+    // SAFETY: the structure lives until the call returns and says how large it is.
+    unsafe {
+        GetWindowPlacement(maximized.0, &raw mut placement);
+    }
+    // SAFETY: the call takes the handle only.
+    let is_shown = unsafe { IsWindowVisible(maximized.0) } != 0;
+    let restored = placement.rcNormalPosition;
+    let (left, top) = taskbar_offset(expected).expect("there is a monitor");
+    let edges = (restored.left + left, restored.top + top, restored.right + left, restored.bottom + top);
+    assert!(result.is_ok(), "{result:?}");
+    assert!(!is_shown);
+    assert_eq!(edges, (expected.left, expected.top, expected.right, expected.bottom));
+}
+
+#[test]
+fn place_restored_content_when_the_window_is_gone_should_fail() {
+    // Arrange
+    let window = {
+        let closed = HiddenWindow::new(WS_OVERLAPPEDWINDOW, RECT { left: 0, top: 0, right: 100, bottom: 100 });
+        closed.native().expect("the window is one of Windows")
+    };
+
+    // Act
+    let result = window.place_restored_content(0, 0, 100, 100);
+
+    // Assert
+    assert!(result.is_err());
 }

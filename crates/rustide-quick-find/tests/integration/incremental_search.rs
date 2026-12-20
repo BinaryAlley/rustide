@@ -6,16 +6,19 @@
 
 use std::ops::Range;
 
-use gpui::{Modifiers, Pixels, Point, point, px};
+use gpui::{Keystroke, Modifiers, Pixels, Point, point, px};
 use rustide_commands::{AgentAccess, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, to_color};
 use serde_json::{Value, json};
 
 use crate::{
-    find_box::{BOX, CLOSE_BUTTON, FIND_NEXT_BUTTON, FOCUS_LINE, OPTION_BUTTONS, PLACE, REPLACE_SWITCH, TEXT, bounds_of, is_drawn, window},
+    find_box::{
+        BOX, CLOSE_BUTTON, FIND_NEXT_BUTTON, FOCUS_LINE, OPTION_BUTTONS, PLACE, REPLACE_SWITCH, TEXT, TEXT_LIST, TEXT_LIST_BUTTON, bounds_of, click, is_drawn,
+        text_row, window,
+    },
     nothing_found::is_red,
-    quick_find_shell::{CLOSE, QUICK_FIND, QuickFindShell, places_of},
+    quick_find_shell::{CLOSE, QUICK_FIND, QuickFindShell, lines_with, places_of},
     replace_shell::{NEW_TEXT, QUICK_REPLACE, REPLACE_ALL, undo_steps},
 };
 
@@ -61,6 +64,19 @@ fn type_letters(shell: &mut QuickFindShell, text: &str) -> Vec<Range<usize>> {
         selected.push(shell.selection());
     }
     selected
+}
+
+/// Presses `key` in the window of `shell` without letting anything come to its end that runs in the background.
+///
+/// # Panics
+///
+/// Panics when there is no such key, which makes the test fail.
+#[expect(clippy::expect_used, reason = "a test that presses a key that does not exist must fail")]
+fn press_at_once(shell: &mut QuickFindShell, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("there is such a key");
+    let opened = window(shell);
+    let handle = opened.update(|drawn, _| drawn.window_handle());
+    opened.dispatch_keystroke(handle, keystroke);
 }
 
 /// Returns the middles of the marks of matches that are not selected, from left to right.
@@ -361,6 +377,105 @@ fn ctrl_i_when_the_box_is_open_should_make_it_small_only_from_the_text() {
     assert_eq!([PLACE, NEW_TEXT].map(|part| is_drawn(&mut shell, part)), [false; 2]);
     shell.press("enter");
     assert_eq!((shell.active_box()["isOpen"].clone(), is_drawn(&mut shell, BOX)), (json!(false), false));
+}
+
+/// Covers QUICKFIND-037: the arrow of the small form opens the list of the earlier texts below it, the latest first.
+#[test]
+fn arrow_of_the_small_form_when_clicked_should_open_the_earlier_texts() {
+    // Arrange
+    let mut shell = opened(CARTS, 0..0).expect("the shell can be set up");
+    for text in ["cart ", "cart"] {
+        shell.find(text);
+        shell.run(CLOSE, &[]);
+    }
+    let earlier = shell.earlier_texts();
+    shell.focus_document();
+    shell.press("ctrl-i");
+    let before = is_drawn(&mut shell, TEXT_LIST);
+
+    // Act
+    click(&mut shell, TEXT_LIST_BUTTON);
+
+    // Assert
+    assert_eq!((earlier, before), (vec!["cart".to_owned(), "cart ".to_owned()], false));
+    let (list, text) = (bounds_of(&mut shell, TEXT_LIST), bounds_of(&mut shell, TEXT));
+    assert!(list.top() >= text.center().y, "{list:?} below {text:?}");
+    assert_eq!([0, 1, 2].map(|row| is_drawn(&mut shell, text_row(row))), [true, true, false]);
+    assert_eq!([PLACE, NEW_TEXT].map(|part| is_drawn(&mut shell, part)), [false; 2], "the box is not the small form any more");
+}
+
+/// Covers QUICKFIND-037: the cross of the small form ends the search, leaves the match selected and gives the keys back to the text.
+#[test]
+fn cross_of_the_small_form_when_clicked_should_end_the_search_and_leave_the_match_selected() {
+    // Arrange
+    let mut shell = opened(CARTS, 2..2).expect("the shell can be set up");
+    shell.press("ctrl-i");
+    type_letters(&mut shell, "cart");
+    let before = (running(&shell)[0].clone(), shell.selection());
+
+    // Act
+    click(&mut shell, CLOSE_BUTTON);
+
+    // Assert
+    assert_eq!(before, (json!("cart"), 5..9));
+    assert_eq!((shell.state(STATE), is_drawn(&mut shell, BOX), shell.selection()), (Value::Null, false, 5..9));
+    shell.type_text("x");
+    assert_eq!(shell.text(), "cart x cart cart\n", "the next letter goes into the text");
+}
+
+/// Covers QUICKFIND-037: the switch in front of the small form ends the search and opens Quick Replace, the whole box with the row for the new text.
+#[test]
+fn switch_of_the_small_form_when_clicked_should_open_quick_replace() {
+    // Arrange
+    let mut shell = opened(CARTS, 2..2).expect("the shell can be set up");
+    shell.press("ctrl-i");
+    type_letters(&mut shell, "cart");
+    let before = [PLACE, NEW_TEXT].map(|part| is_drawn(&mut shell, part));
+
+    // Act
+    click(&mut shell, REPLACE_SWITCH);
+
+    // Assert
+    assert_eq!(before, [false; 2]);
+    let shown = shell.active_box();
+    assert_eq!((shell.state(STATE), [&shown["isOpen"], &shown["isReplaceShown"]]), (Value::Null, [&json!(true); 2]));
+    assert_eq!([PLACE, NEW_TEXT].map(|part| is_drawn(&mut shell, part)), [true; 2]);
+    assert_eq!((shell.selection(), shell.text().as_str()), (5..9, CARTS));
+}
+
+/// Covers QUICKFIND-037: Enter before the match of the last letter is known ends the search and leaves the caret and the selection as they are, however far the
+/// searching has come, also once it would have ended. What is typed next goes there.
+#[test]
+fn enter_when_the_match_is_not_known_yet_should_leave_the_selection_as_it_is() {
+    let text = lines_with(5_000, "hay", &[(1, "car"), (5_000, "cart needle")]);
+    for (letters, last_letter, selected) in [("", "n", 0..0), ("car", "t", 0..3)] {
+        for step_count in 0..4 {
+            // Arrange
+            let case = format!("{letters:?}, then {last_letter}, after {step_count} steps");
+            let mut shell = opened(&text, 0..0).expect("the shell can be set up");
+            shell.press("ctrl-i");
+            type_letters(&mut shell, letters);
+            press_at_once(&mut shell, last_letter);
+            let at_once = (running(&shell)[0].clone(), shell.selection());
+            for _ in 0..step_count {
+                shell.context.executor().tick();
+            }
+            let before = shell.selection();
+
+            // Act
+            press_at_once(&mut shell, "enter");
+
+            // Assert
+            assert_eq!(at_once, (json!(format!("{letters}{last_letter}")), selected.clone()), "{case}: the match is known at once");
+            assert_eq!((shell.state(STATE), shell.selection()), (Value::Null, before.clone()), "{case}");
+            shell.settle();
+            assert_eq!((shell.selection(), is_drawn(&mut shell, BOX)), (before.clone(), false), "{case}: once the searching would have ended");
+            shell.type_text("x");
+            let mut expected = text.clone();
+            expected.replace_range(before, "x");
+            assert!(shell.text() == expected, "{case}: the next letter went to another place");
+        }
+    }
 }
 
 /// Covers QUICKFIND-014 and QUICKFIND-037: all other matches are marked while the search runs.

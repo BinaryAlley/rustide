@@ -30,7 +30,7 @@ use crate::{
     guide_window::GuideWindow,
     place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
-    reachable_place, to_color,
+    to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
     vertical_label::{LabelTurn, VerticalLabel},
@@ -283,9 +283,9 @@ impl DockArea {
         let group = floating.group.id;
         let monitors = Monitor::all(context);
         let title_height = ActiveTheme::of(context).metrics.tool_window_title_height.get();
-        let reachable = reachable_place(floating.bounds, floating.monitor.as_ref(), title_height, &monitors);
-        let (monitor, bounds) = reachable.map_or_else(|| (None, floating.bounds), |(monitor, bounds)| (Some(monitor), bounds));
-        let scale_factor = monitors.iter().find(|known| Some(&known.id) == monitor.as_ref()).map_or(1.0, |known| known.scale_factor);
+        let reachable = Monitor::reachable(floating.bounds, floating.monitor.as_ref(), title_height, &monitors);
+        let (bounds, scale_factor) = reachable.as_ref().map_or((floating.bounds, 1.0), |(monitor, bounds)| (*bounds, monitor.scale_factor));
+        let monitor = reachable.map(|(monitor, _)| monitor.id.clone());
         let shown = FloatingGroup { bounds, monitor, ..floating.clone() };
         let options = floating_window_options(&shown, docking.read(context).takes_focus_when_opened(group), &monitors);
         let opening = context.open_window(options, move |window, window_context| {

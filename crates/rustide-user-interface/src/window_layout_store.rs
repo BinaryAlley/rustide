@@ -4,17 +4,26 @@ use std::{collections::BTreeMap, mem, time::Duration};
 
 use async_channel::{Receiver, Sender};
 use futures_channel::oneshot;
-use gpui::{App, AppContext as _, Context, Entity, FutureExt as _, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, FutureExt as _, Subscription, Task, Window, WindowBounds};
 use rustide_workspace::{WindowLayoutFile, WindowLayoutFileError};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{DockLayout, DockingEvent, DockingService, Monitor, stored_tool_windows::StoredToolWindows};
+use crate::{
+    DockLayout, DockingEvent, DockingService, MainWindowPlace, Monitor, MonitorId,
+    stored_main_window::{MainWindowOpening, StoredMainWindow},
+    stored_tool_windows::StoredToolWindows,
+    window_placing::{Placing, own_place},
+};
 
 /// How long after the last change the layout is written (DOCK-049).
 const WRITE_DELAY: Duration = Duration::from_millis(500);
 
 /// How long the main window waits for the stored layout (DOCK-054).
 const READING_PATIENCE: Duration = Duration::from_millis(500);
+
+/// The name of the section with the main window (ADR 0008).
+const MAIN_WINDOW: &str = "mainWindow";
 
 /// The name of the section with the tool windows (ADR 0008).
 const TOOL_WINDOWS: &str = "toolWindows";
@@ -43,6 +52,10 @@ pub(crate) struct WindowLayoutStore {
     stored: Option<StoredLayout>,
     /// The tool windows, once they are followed.
     docking: Option<FollowedDocking>,
+    /// Where the main window was, if that was kept and read in time.
+    stored_main_window: Option<StoredMainWindow>,
+    /// The main window, once it is followed.
+    main_window: Option<FollowedMainWindow>,
     /// What is kept, by the name of its section.
     sections: BTreeMap<&'static str, KeptSection>,
     /// What writes the changes once nothing has changed for a while.
@@ -54,6 +67,8 @@ pub(crate) struct WindowLayoutStore {
 /// What was read from the file.
 #[derive(Default)]
 struct StoredLayout {
+    /// Where the main window was, if that was kept.
+    main_window: Option<StoredMainWindow>,
     /// Where the tool windows were, if that was kept.
     tool_windows: Option<DockLayout>,
 }
@@ -75,6 +90,22 @@ impl FollowedDocking {
     fn was_reset(&self, app: &App) -> bool {
         self.service.read(app).reset_count() != self.reset_count
     }
+}
+
+/// The main window, which is followed.
+struct FollowedMainWindow {
+    /// What is kept of it.
+    place: MainWindowPlace,
+    /// How it was when that was last looked at, unless it was minimized.
+    last_seen: Option<WindowBounds>,
+    /// The monitor that it is on. It is looked up only when that changes, not at every step of a move.
+    monitor: Option<MonitorId>,
+    /// Whether Rustide itself moves it now, which is no change.
+    is_being_placed: bool,
+    /// Whether `place` is where the window is, because the user has moved or resized it.
+    is_moved: bool,
+    /// What tells of changes.
+    _subscriptions: [Subscription; 2],
 }
 
 /// A section of the file.
@@ -135,6 +166,8 @@ impl WindowLayoutStore {
             is_too_late: false,
             stored: None,
             docking: None,
+            stored_main_window: None,
+            main_window: None,
             sections: BTreeMap::new(),
             writing: None,
             is_finished: false,
@@ -155,6 +188,61 @@ impl WindowLayoutStore {
         let reset_count = docking.read(context).reset_count();
         self.docking = Some(FollowedDocking { service: docking.clone(), at_first, reset_count, _subscriptions: subscriptions });
         self.place_tool_windows(context);
+    }
+
+    /// Returns where the main window opens, if that was kept.
+    pub(crate) fn main_window_opening(&self, app: &App) -> Option<MainWindowOpening> {
+        self.stored_main_window.as_ref().map(|stored| stored.opening(app))
+    }
+
+    /// Follows the main window `window`, which opens with the bounds `opened_with`.
+    pub(crate) fn follow_main_window(&mut self, window: &mut Window, opened_with: WindowBounds, context: &mut Context<'_, Self>) {
+        let monitor = Monitor::id_of(window, context);
+        let place = self
+            .stored_main_window
+            .as_ref()
+            .map_or_else(|| MainWindowPlace::after(None, opened_with, monitor.clone()), |stored| stored.main_window_place(opened_with.get_bounds()));
+        self.sections.insert(MAIN_WINDOW, KeptSection::unchanged(main_window_section(&place, self.can_choose_places)));
+        let subscriptions =
+            [context.observe_window_bounds(window, Self::main_window_changed), context.observe_window_display(window, Self::main_window_monitor_changed)];
+        let last_seen = seen_bounds(window);
+        self.main_window = Some(FollowedMainWindow { place, last_seen, monitor, is_being_placed: false, is_moved: false, _subscriptions: subscriptions });
+    }
+
+    /// Takes note that Rustide itself moves the main window `window`, which is no change.
+    pub(crate) fn main_window_placed(&mut self, step: Placing, window: &Window) {
+        let Some(main_window) = &mut self.main_window else { return };
+        main_window.is_being_placed = step == Placing::Begins;
+        main_window.last_seen = seen_bounds(window);
+    }
+
+    /// Takes note that the main window is somewhere else, or maximized, or no longer so (MAINWIN-051).
+    fn main_window_changed(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(main_window) = self.main_window.as_mut().filter(|main_window| !main_window.is_being_placed) else { return };
+        let Some(seen) = seen_bounds(window).filter(|seen| Some(*seen) != main_window.last_seen) else { return };
+        main_window.last_seen = Some(seen);
+        main_window.is_moved |= matches!(seen, WindowBounds::Windowed(_));
+        self.note_main_window(seen, context);
+    }
+
+    /// Takes note that the main window is on another monitor, which gpui says only after the step that brought it there.
+    fn main_window_monitor_changed(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(main_window) = &mut self.main_window else { return };
+        main_window.monitor = Monitor::id_of(window, context);
+        if let Some(bounds) = own_place(window).filter(|_| main_window.is_moved) {
+            self.note_main_window(WindowBounds::Windowed(bounds), context);
+        }
+    }
+
+    /// Takes note that the main window was `seen`.
+    fn note_main_window(&mut self, seen: WindowBounds, context: &mut Context<'_, Self>) {
+        let Some(main_window) = &mut self.main_window else { return };
+        let place = MainWindowPlace::after(Some(&main_window.place), seen, main_window.monitor.clone());
+        if place != main_window.place {
+            let section = main_window_section(&place, self.can_choose_places);
+            main_window.place = place;
+            self.note(MAIN_WINDOW, section, context);
+        }
     }
 
     /// Returns a task that ends when what the file holds is in force, or after [`READING_PATIENCE`]. What is read later changes nothing any more.
@@ -191,8 +279,9 @@ impl WindowLayoutStore {
     }
 
     /// Takes over `stored`, which was read from the file.
-    fn take_over(&mut self, stored: StoredLayout, context: &mut Context<'_, Self>) {
+    fn take_over(&mut self, mut stored: StoredLayout, context: &mut Context<'_, Self>) {
         self.reading = None;
+        self.stored_main_window = stored.main_window.take().filter(|_| !self.is_too_late);
         self.stored = Some(stored);
         self.place_tool_windows(context);
         for waiting in mem::take(&mut self.waiting) {
@@ -305,13 +394,33 @@ impl StoredLayout {
     ///
     /// Returns what in them cannot be (DOCK-052).
     fn read(sections: &Map<String, Value>) -> Result<Self, String> {
-        Ok(Self { tool_windows: sections.get(TOOL_WINDOWS).map(StoredToolWindows::read).transpose()? })
+        let main_window = sections.get(MAIN_WINDOW).map(StoredMainWindow::read).transpose()?;
+        let tool_windows = sections.get(TOOL_WINDOWS).map(StoredToolWindows::read).transpose()?;
+        Ok(Self { main_window, tool_windows })
     }
+}
+
+/// Returns how `window` is, with the place where it really is while it has one of its own; `None` while it is minimized.
+fn seen_bounds(window: &Window) -> Option<WindowBounds> {
+    match window.window_bounds() {
+        WindowBounds::Windowed(_) => own_place(window).map(WindowBounds::Windowed),
+        other @ (WindowBounds::Maximized(_) | WindowBounds::Fullscreen(_)) => Some(other),
+    }
+}
+
+/// Returns what is kept of the main window at `place`, whose monitor need not be known when `can_choose_places`.
+fn main_window_section(place: &MainWindowPlace, can_choose_places: bool) -> Value {
+    to_section(&StoredMainWindow::new(place, can_choose_places))
 }
 
 /// Returns what is kept of the tool windows of `docking`. A place without a monitor is only kept when `can_choose_places`.
 fn tool_windows_section(docking: &Entity<DockingService>, can_choose_places: bool, app: &App) -> Value {
     let stored = StoredToolWindows::of(docking.read(app).layout(), can_choose_places);
+    to_section(&stored)
+}
+
+/// Returns `stored` as a section of the file.
+fn to_section(stored: &impl Serialize) -> Value {
     serde_json::to_value(stored).unwrap_or_else(|error| {
         tracing::error!(%error, "the window layout cannot be written as JSON");
         Value::Null

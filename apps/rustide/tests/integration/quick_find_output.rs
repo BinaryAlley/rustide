@@ -26,6 +26,9 @@ const BOX: &str = "quick-find-box";
 /// The area of the text of the output.
 const OUTPUT_AREA: &str = "output-text";
 
+/// The search box of Solution Explorer.
+const EXPLORER_SEARCH_BOX: &str = "solution-explorer-search-box";
+
 /// The box for the new text.
 const NEW_TEXT: &str = "quick-find-new-text";
 
@@ -517,4 +520,38 @@ fn copy_when_an_incremental_search_runs_should_end_it_and_copy_the_match() {
         assert_eq!((before, shell.shell.state("quick-find.incremental-search")), (Some(json!(true)), Value::Null), "{command}");
         assert_eq!(shell.shell.clipboard().as_deref(), Some("cart"), "{command}");
     }
+}
+
+/// Covers QUICKFIND-037: clicks into other tool windows do not end the search in the document, and what is typed there goes there, Backspace too. Back in the
+/// text, typing goes on with the search. The way back is Esc in the empty search box (SESEARCH-022), which is no command: one would end the search.
+#[test]
+fn letters_when_the_focus_was_in_other_tool_windows_should_go_on_with_the_search() {
+    // Arrange
+    let mut shell = OutputShell::new(&LINES).expect("the workbench opens");
+    shell.shell.focus(Place::Document);
+    shell.press("ctrl-i");
+    shell.type_text("ca");
+    let before = (shell.shell.state("quick-find.incremental-search"), shell.document_selection());
+
+    // Act
+    let mut meanwhile = Vec::new();
+    for (window_part, typed_there) in [(OUTPUT_AREA, ""), (EXPLORER_SEARCH_BOX, "box")] {
+        assert!(shell.shell.click(window_part), "{window_part} is not drawn");
+        shell.type_text("box");
+        assert_eq!(shell.shell.search_text(), typed_there, "{window_part}");
+        meanwhile.push((shell.shell.state("quick-find.incremental-search"), shell.document_selection()));
+    }
+    shell.press("backspace backspace backspace");
+    meanwhile.push((shell.shell.state("quick-find.incremental-search"), shell.document_selection()));
+    shell.press("escape");
+    shell.type_text("r");
+
+    // Assert
+    assert_eq!((before.0.get("text"), &before.1), (Some(&json!("ca")), &[json!(0), json!(2)]));
+    assert_eq!(meanwhile, [before.clone(), before.clone(), before]);
+    let state = shell.shell.state("quick-find.incremental-search");
+    assert_eq!((state.get("text"), shell.document_selection()), (Some(&json!("car")), [json!(0), json!(3)]), "back in the text");
+    assert_eq!((shell.shell.search_text().as_str(), shell.shell.text().as_str()), ("", SHOP));
+    shell.press("ctrl-i");
+    assert_eq!(shell.document_selection(), [json!(9), json!(12)], "the next match");
 }

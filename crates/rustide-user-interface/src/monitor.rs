@@ -54,11 +54,27 @@ impl Monitor {
         monitors.iter().find(|monitor| monitor.display == display)
     }
 
+    /// Returns the name of the monitor that `window` is on, if it is known. The system is asked for all monitors, so this is not for every step of a move.
+    pub(crate) fn id_of(window: &Window, app: &App) -> Option<MonitorId> {
+        Self::of(window, &Self::all(app), app).map(|found| found.id.clone())
+    }
+
     /// Returns the one of `monitors` that `bounds` is on: the one called `named`, and when that is not there, or no name is known, the one that the middle is
     /// on or nearest to.
     pub(crate) fn at<'monitors>(bounds: FloatingBounds, named: Option<&MonitorId>, monitors: &'monitors [Self]) -> Option<&'monitors Self> {
         let is_named = |monitor: &&Self| Some(&monitor.id) == named;
         monitors.iter().find(is_named).or_else(|| nearest(monitors, |monitor| middle_on_desktop(bounds, monitor.scale_factor)))
+    }
+
+    /// Returns where a window opens that was at `stored`, as [`reachable_place`] says it, with the monitor itself.
+    pub(crate) fn reachable<'monitors>(
+        stored: FloatingBounds,
+        named: Option<&MonitorId>,
+        title_height: f32,
+        monitors: &'monitors [Self],
+    ) -> Option<(&'monitors Self, FloatingBounds)> {
+        let (id, place) = reachable_place(stored, named, title_height, monitors)?;
+        Some((monitors.iter().find(|monitor| monitor.id == id)?, place))
     }
 
     /// Returns whether a title bar at `title`, whose logical pixels each have `scale_factor` pixels of the desktop, can be reached on this monitor: its whole

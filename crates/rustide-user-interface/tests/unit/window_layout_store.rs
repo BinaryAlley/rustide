@@ -1,13 +1,16 @@
 //! Unit tests for [`WindowLayoutStore`], for what depends on how long reading the file takes.
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Task, TestAppContext, Window, div};
+use gpui::{App, AppContext as _, Context, DisplayId, Entity, FocusHandle, Focusable, IntoElement, Render, Task, TestAppContext, Window, div, px, size};
 use rustide_workspace::WindowLayoutFile;
 use serde_json::{Value, json};
 
-use super::{READING_PATIENCE, StoredLayout, WRITE_DELAY, WindowLayoutStore};
-use crate::{DockSide, DockingService, ToolWindowEntry, ToolWindowId, stored_tool_windows::StoredToolWindows, tool_window};
+use super::{MAIN_WINDOW, READING_PATIENCE, StoredLayout, WRITE_DELAY, WindowLayoutStore};
+use crate::{
+    DockSide, DockingService, ToolWindowEntry, ToolWindowId, stored_main_window::StoredMainWindow, stored_tool_windows::StoredToolWindows, tool_window,
+    window_placing::Placing,
+};
 
 /// The tool window of the tests.
 const EXPLORER: ToolWindowId = ToolWindowId::new("explorer");
@@ -52,7 +55,7 @@ fn at_the_left() -> Result<StoredLayout, String> {
     let group = json!({ "kind": "group", "windows": ["explorer"] });
     let children = json!([{ "share": 0.5, "node": group }, { "share": 0.5, "node": { "kind": "documents" } }]);
     let tool_windows = StoredToolWindows::read(&json!({ "docked": { "kind": "split", "axis": "row", "children": children } }))?;
-    Ok(StoredLayout { tool_windows: Some(tool_windows) })
+    Ok(StoredLayout { tool_windows: Some(tool_windows), ..StoredLayout::default() })
 }
 
 /// Returns the side that the explorer is docked at.
@@ -117,4 +120,70 @@ fn take_over_when_a_change_was_written_and_taken_back_should_use_and_write_the_s
     assert_eq!((toggled.0, toggled.3), (Ok(()), Ok(())));
     assert_eq!(side(&docking, &context), Some(DockSide::Left));
     assert_eq!(file.pointer("/toolWindows/docked/children/0/node/windows"), Some(&json!(["explorer"])));
+}
+
+/// Covers MAINWIN-051 with DOCK-054: the main window opens where it was if that was read in time, and as at the first start otherwise.
+#[test]
+fn main_window_opening_when_the_file_is_read_in_time_or_not_should_be_known_only_in_time() {
+    for is_in_time in [true, false] {
+        // Arrange
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let context = TestAppContext::single();
+        let (_docking, store) = endlessly_reading(folder.path(), &context);
+        let loaded = context.update(|app| store.update(app, WindowLayoutStore::loaded));
+        if !is_in_time {
+            context.executor().advance_clock(READING_PATIENCE);
+        }
+        context.run_until_parked();
+        let main_window = StoredMainWindow::read(&json!({ "x": 100, "y": 60, "width": 900, "height": 700 })).expect("the place can be");
+
+        // Act
+        let stored = StoredLayout { main_window: Some(main_window), ..StoredLayout::default() };
+        context.update(|app| store.update(app, |layout, store_context| layout.take_over(stored, store_context)));
+
+        // Assert
+        context.run_until_parked();
+        assert!(loaded.is_ready());
+        assert_eq!(context.read(|app| store.read(app).main_window_opening(app)).is_some(), is_in_time);
+    }
+}
+
+/// Covers MAINWIN-051 with DOCK-051: while the user has not moved the main window, it keeps the place that it had, whatever happens to the monitors or while it
+/// is put at its place.
+#[test]
+fn follow_main_window_when_the_user_has_not_moved_it_should_keep_the_stored_place() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let mut context = TestAppContext::single();
+    let (_docking, store) = endlessly_reading(folder.path(), &context);
+    let stored_place = json!({ "x": 9000, "y": 60, "width": 900, "height": 700, "monitor": "gone", "isMaximized": false });
+    let stored = StoredLayout { main_window: StoredMainWindow::read(&stored_place).ok(), ..StoredLayout::default() };
+    context.update(|app| store.update(app, |layout, store_context| layout.take_over(stored, store_context)));
+    let window = context.add_window(|_, view_context| BlankToolWindow { focus_handle: view_context.focus_handle() });
+    let with_window = |step: &dyn Fn(&mut WindowLayoutStore, &mut Window, &mut Context<'_, WindowLayoutStore>)| {
+        let done = window.update(&mut context.clone(), |_, shown, app| store.update(app, |layout, store_context| step(layout, shown, store_context)));
+        done.expect("the window is open");
+        context.run_until_parked();
+    };
+    let kept = || context.read(|app| store.read(app).sections.get(MAIN_WINDOW).map(|section| section.current.clone())).unwrap_or_default();
+    with_window(&|layout, shown, store_context| layout.follow_main_window(shown, shown.window_bounds(), store_context));
+    let change_monitor = |milliseconds| {
+        context.simulate_display_refresh_interval_change(DisplayId::new(1), Some(Duration::from_millis(milliseconds)));
+        context.run_until_parked();
+    };
+
+    // Act
+    change_monitor(7);
+    with_window(&|layout, shown, _| layout.main_window_placed(Placing::Begins, shown));
+    context.simulate_window_resize(window.into(), size(px(800.0), px(600.0)));
+    with_window(&|layout, shown, _| layout.main_window_placed(Placing::Ended, shown));
+    change_monitor(9);
+    let untouched = kept();
+    context.simulate_window_resize(window.into(), size(px(810.0), px(610.0)));
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(untouched, stored_place);
+    assert_eq!((&kept()["width"], &kept()["height"]), (&json!(810), &json!(610)));
+    assert_ne!(kept()["monitor"], json!("gone"));
 }

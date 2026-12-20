@@ -9,11 +9,15 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT},
-        Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect},
+        },
+        UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow},
         UI::WindowsAndMessaging::{
-            EnumWindows, GWL_STYLE, GetWindowInfo, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-            SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, WINDOWINFO, WS_CAPTION, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_MINIMIZE, WS_POPUP, WS_THICKFRAME,
-            WS_VISIBLE,
+            EnumWindows, GWL_STYLE, GetWindowInfo, GetWindowPlacement, SET_WINDOW_POS_FLAGS, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPlacement, SetWindowPos, WINDOW_EX_STYLE, WINDOW_STYLE, WINDOWINFO, WINDOWPLACEMENT,
+            WS_CAPTION, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_MAXIMIZE, WS_MINIMIZE, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
         },
     },
     core::BOOL,
@@ -186,6 +190,7 @@ impl NativeWindow {
 
     /// Returns that the window is not minimized: this system has no native window.
     #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "the function has the same form on every system, and only Windows has something to call")]
     pub const fn is_minimized(self) -> bool {
         false
     }
@@ -207,6 +212,51 @@ impl NativeWindow {
         }
         // The window came to a monitor with another scaling and took the size and the frame that go with that.
         self.move_content(x, y, width, height)
+    }
+
+    /// Says where the content of the window, which is maximized, is once it no longer is: at `x`, `y` and `width` by `height` large, in physical pixels of the
+    /// screen. The window stays maximized, and hidden if it is.
+    ///
+    /// The window is told at once that it has changed, so this must be called while nothing that handles that is borrowed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the operating system's error when the window is gone or its place cannot be changed.
+    #[cfg(windows)]
+    pub fn place_restored_content(self, x: i32, y: i32, width: i32, height: i32) -> io::Result<()> {
+        let information = self.information()?;
+        let content = RECT { left: x, top: y, right: x + width, bottom: y + height };
+        #[expect(unsafe_code, reason = "asking how a window is scaled is a call into user32, which Rust can only make as unsafe code")]
+        // SAFETY: the call takes a number only and returns zero for a handle that is no window any more.
+        let dpi = unsafe { GetDpiForWindow(self.pointer()) };
+        let around = window_frame(content, information.dwStyle & !WS_MAXIMIZE, information.dwExStyle, dpi)?;
+        let (left, top) = taskbar_offset(around)?;
+        let mut placement = WINDOWPLACEMENT { length: u32::try_from(size_of::<WINDOWPLACEMENT>()).map_err(io::Error::other)?, ..WINDOWPLACEMENT::default() };
+        #[expect(unsafe_code, reason = "asking where a window is is a call into user32, which Rust can only make as unsafe code")]
+        // SAFETY: `placement` lives until the call returns and says how large it is; a handle that is no window any more makes the call fail.
+        let is_known = unsafe { GetWindowPlacement(self.pointer(), &raw mut placement) };
+        if is_known == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        placement.rcNormalPosition = RECT { left: around.left - left, top: around.top - top, right: around.right - left, bottom: around.bottom - top };
+        if information.dwStyle & WS_VISIBLE == 0 {
+            placement.showCmd = SW_HIDE.cast_unsigned();
+        }
+        #[expect(unsafe_code, reason = "changing where a window is is a call into user32, which Rust can only make as unsafe code")]
+        // SAFETY: `placement` lives until the call returns and says how large it is; a handle that is no window any more makes the call fail.
+        let is_changed = unsafe { SetWindowPlacement(self.pointer(), &raw const placement) };
+        if is_changed == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+    }
+
+    /// Changes nothing: Rustide does not know on this system where windows are.
+    ///
+    /// # Errors
+    ///
+    /// Always returns an error of the kind [`io::ErrorKind::Unsupported`].
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "the function has the same form on every system, and only Windows has something to call")]
+    pub fn place_restored_content(self, _x: i32, _y: i32, _width: i32, _height: i32) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     /// Moves nothing: Rustide does not know on this system where windows are.
@@ -376,6 +426,37 @@ unsafe extern "system" fn note_window(window: HWND, address: LPARAM) -> BOOL {
     let found = unsafe { &mut *ptr::with_exposed_provenance_mut::<Vec<NativeWindow>>(address.cast_unsigned()) };
     found.push(NativeWindow { handle: window.expose_provenance().cast_signed() });
     1
+}
+
+/// Returns where a window is whose content is at `content` when it has the frame of `style` and `extended_style` and is drawn with `dpi` pixels per inch.
+///
+/// # Errors
+///
+/// Returns the operating system's error when it knows no such frame.
+#[cfg(windows)]
+pub(crate) fn window_frame(content: RECT, style: WINDOW_STYLE, extended_style: WINDOW_EX_STYLE, dpi: u32) -> io::Result<RECT> {
+    let mut around = content;
+    #[expect(unsafe_code, reason = "asking how large a frame is is a call into user32, which Rust can only make as unsafe code")]
+    // SAFETY: the rectangle lives until the call returns, and everything else is a number.
+    let is_known = unsafe { AdjustWindowRectExForDpi(&raw mut around, style, 0, extended_style, dpi) };
+    if is_known == 0 { Err(io::Error::last_os_error()) } else { Ok(around) }
+}
+
+/// Returns how far a taskbar at the left or at the top moves the point from which the system counts the place of a window that is maximized, on the monitor
+/// that `window` is nearest to.
+#[cfg(windows)]
+fn taskbar_offset(window: RECT) -> io::Result<(i32, i32)> {
+    #[expect(unsafe_code, reason = "asking for a monitor is a call into user32, which Rust can only make as unsafe code")]
+    // SAFETY: the rectangle lives until the call returns.
+    let monitor = unsafe { MonitorFromRect(&raw const window, MONITOR_DEFAULTTONEAREST) };
+    let mut information = MONITORINFO { cbSize: u32::try_from(size_of::<MONITORINFO>()).map_err(io::Error::other)?, ..MONITORINFO::default() };
+    #[expect(unsafe_code, reason = "asking about a monitor is a call into user32, which Rust can only make as unsafe code")]
+    // SAFETY: `information` lives until the call returns and says how large it is; a handle that is no monitor any more makes the call fail.
+    let is_known = unsafe { GetMonitorInfoW(monitor, &raw mut information) };
+    if is_known == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((information.rcWork.left - information.rcMonitor.left, information.rcWork.top - information.rcMonitor.top))
 }
 
 /// Returns whether `x`, `y` is in `rectangle`.

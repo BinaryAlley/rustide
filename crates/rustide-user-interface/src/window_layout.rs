@@ -2,18 +2,24 @@
 
 use std::{path::PathBuf, rc::Rc, time::Duration};
 
-use gpui::{App, AppContext as _, Entity, Global, Task};
+use gpui::{App, AppContext as _, AsyncApp, DisplayId, Entity, Global, Render, Task, Window, WindowBounds, WindowHandle};
 use rustide_workspace::WindowLayoutFile;
 
-use crate::{DockingService, ExitWork, register_exit_work, window_layout_store::WindowLayoutStore};
+use crate::{
+    DockingService, ExitWork, register_exit_work,
+    stored_main_window::MainWindowOpening,
+    window_layout_store::WindowLayoutStore,
+    window_placing::{put_at, to_place},
+};
 
 /// How long Rustide waits for the file when it exits (EXITING-011).
 const WRITING_PATIENCE: Duration = Duration::from_secs(10);
 
-/// Where the windows are, kept from one run to the next in a file of its own (DOCK-035, DOCK-049 to DOCK-054, ADR 0008).
+/// Where the windows are, kept from one run to the next in a file of its own (DOCK-035, DOCK-049 to DOCK-054, MAINWIN-051, ADR 0008).
 ///
 /// Only a Rustide with a window keeps it. The application calls [`Self::start`] as early as it can, [`Self::follow`] once the features have registered their
-/// tool windows, and opens its window when [`Self::loaded`] has ended. Features do nothing for it: the place of a tool window is kept under its
+/// tool windows, and opens its window when [`Self::loaded`] has ended, with [`Self::main_window_bounds`], [`Self::follow_main_window`] and
+/// [`Self::place_main_window`]. Features do nothing for it: the place of a tool window is kept under its
 /// [`crate::ToolWindowId`], which therefore never changes.
 #[derive(Debug)]
 pub struct WindowLayout {
@@ -52,6 +58,34 @@ impl WindowLayout {
     /// (DOCK-054).
     pub fn loaded(app: &mut App) -> Task<()> {
         Self::store(app).map_or_else(|| Task::ready(()), |store| store.update(app, WindowLayoutStore::loaded))
+    }
+
+    /// Returns where the main window opens, and on which monitor: where it was when Rustide ran last, or where that can be reached now (DOCK-051), and at
+    /// `first_start` when nothing was kept (MAINWIN-051).
+    pub fn main_window_bounds(app: &App, first_start: WindowBounds) -> (WindowBounds, Option<DisplayId>) {
+        Self::opening(app).map_or((first_start, None), |opening| (opening.bounds, opening.monitor.map(|monitor| monitor.display)))
+    }
+
+    /// Keeps from now on where the main window `window` is, which opens with the bounds `opened_with`.
+    pub fn follow_main_window(window: &mut Window, opened_with: WindowBounds, app: &mut App) {
+        if let Some(store) = Self::store(app) {
+            store.update(app, |layout, context| layout.follow_main_window(window, opened_with, context));
+        }
+    }
+
+    /// Puts the main window `window`, which has just opened, exactly where it was. gpui does not do that for every place: the title bar that Windows draws
+    /// makes it a little lower each time. The window is told of the move at once, so nothing may be borrowed here.
+    pub fn place_main_window<View: Render>(window: WindowHandle<View>, app: &mut AsyncApp) {
+        let Some((store, opening)) = app.update(|opened_app| Some((Self::store(opened_app)?, Self::opening(opened_app)?))) else { return };
+        let Some(monitor) = opening.monitor else { return };
+        put_at(window, to_place(opening.bounds.get_bounds()), monitor.scale_factor, app, |_, step, placed, context| {
+            store.update(context, |layout, _| layout.main_window_placed(step, placed));
+        });
+    }
+
+    /// Returns where the main window opens, if that was kept.
+    fn opening(app: &App) -> Option<MainWindowOpening> {
+        Self::store(app)?.read(app).main_window_opening(app)
     }
 
     /// Returns what keeps the layout, if anything does.

@@ -85,7 +85,7 @@ impl FloatingToolWindow {
             focus_watch,
             focus_holder: FocusHolder::default(),
             last_bounds: Some(window.bounds()),
-            monitor: monitor_of(window, context),
+            monitor: Monitor::id_of(window, context),
             is_moved: false,
             _subscriptions: subscriptions,
         };
@@ -96,7 +96,7 @@ impl FloatingToolWindow {
     }
 
     /// Takes note that Rustide itself moves the window, which is no change of its place in the layout (DOCK-051).
-    pub(crate) fn placed(&mut self, step: Placing, window: &Window) {
+    pub(crate) fn placed(&mut self, step: Placing, window: &Window, _context: &mut Context<'_, Self>) {
         self.last_bounds = match step {
             Placing::Begins => None,
             Placing::Ended => Some(window.bounds()),
@@ -114,7 +114,7 @@ impl FloatingToolWindow {
 
     /// Takes note that the window is on another monitor, which gpui says only after the step that brought it there.
     fn monitor_changed(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        self.monitor = monitor_of(window, context);
+        self.monitor = Monitor::id_of(window, context);
         if let Some(bounds) = own_place(window).filter(|_| self.is_moved) {
             self.record(bounds, context);
         }
@@ -209,9 +209,4 @@ pub fn floating_window_options(group: &FloatingGroup, is_in_front: bool, monitor
         display_id: Monitor::at(group.bounds, group.monitor.as_ref(), monitors).map(|monitor| monitor.display),
         ..WindowOptions::default()
     }
-}
-
-/// Returns the name of the monitor that `window` is on, if it is known.
-fn monitor_of(window: &Window, app: &App) -> Option<MonitorId> {
-    Monitor::of(window, &Monitor::all(app), app).map(|found| found.id.clone())
 }
