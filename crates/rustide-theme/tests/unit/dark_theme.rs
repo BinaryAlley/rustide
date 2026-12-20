@@ -691,3 +691,48 @@ fn dark_theme_when_called_should_size_the_box_of_quick_find_as_measured() {
     assert!((rows + 3.0 * metrics.find_box_gap.get() - 58.0).abs() < f32::EPSILON, "the box is 58 px high inside");
     assert!(metrics.find_box_grip_area > metrics.find_box_grip_size && metrics.find_box_grip_area < metrics.find_box_text_left, "the grip is beside the text");
 }
+
+/// Covers THEMEDARK-160 to THEMEDARK-171 and THEMEDARK-184: the colors of the Git Changes window and the boxes it shares with the other Git windows.
+#[test]
+fn dark_theme_when_called_should_color_the_git_windows_with_their_measured_values() {
+    // Arrange
+    let theme = dark_theme();
+    let colors = &theme.colors;
+    let rgb = ThemeColor::rgb;
+
+    // Assert
+    assert_eq!(colors.git_box_border, rgb(0x6A, 0x6A, 0x75), "THEMEDARK-160");
+    assert_eq!(colors.git_box_fill, rgb(0x33, 0x33, 0x33), "THEMEDARK-160");
+    assert_eq!(colors.git_message_box_line, rgb(0x6A, 0x6A, 0x75), "THEMEDARK-160");
+    assert_eq!(colors.git_box_placeholder, rgb(0x99, 0x99, 0x99), "THEMEDARK-161");
+    assert_eq!(colors.git_box_text, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-161");
+    assert_eq!(colors.git_button_fill, rgb(0x3F, 0x3F, 0x46), "THEMEDARK-162");
+    assert_eq!(colors.git_button_border, rgb(0x54, 0x54, 0x5C), "THEMEDARK-162");
+    assert_eq!(colors.git_button_text, rgb(0xF1, 0xF1, 0xF1), "THEMEDARK-162");
+    assert_eq!(colors.git_button_disabled_fill, rgb(0x25, 0x25, 0x26), "THEMEDARK-162");
+    assert_eq!(colors.git_button_disabled_border, rgb(0x3F, 0x3F, 0x42), "THEMEDARK-162");
+    assert_eq!(colors.git_branch_box_fill, rgb(0x38, 0x38, 0x38), "THEMEDARK-163");
+    assert_eq!(colors.git_branch_box_border, rgb(0x42, 0x42, 0x42), "THEMEDARK-163");
+    assert_eq!(colors.git_branch_box_text, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-163");
+    assert_eq!(colors.git_branch_box_open_fill, rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-163");
+    assert_eq!(colors.git_operation_glyph, rgb(0xE2, 0xE2, 0xE2), "THEMEDARK-164");
+    assert_eq!(colors.git_operation_glyph_highlighted, rgb(0xE6, 0xE6, 0xE6), "THEMEDARK-164");
+    assert_eq!(colors.git_operation_glyph_disabled, rgb(0x4F, 0x4F, 0x4F), "THEMEDARK-164");
+    assert_eq!(colors.git_section_name, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-165");
+    assert_eq!(colors.git_commits_text, rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-165");
+    assert_eq!(colors.git_commits_link, rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-165");
+    assert_eq!(colors.git_empty_section_text, rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-165");
+    assert_eq!(colors.git_tree_file_text, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-166");
+    assert_eq!(colors.git_tree_dim_text, rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-166");
+    assert_eq!(colors.git_tree_row_hover_fill, rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-167");
+    assert_eq!(colors.git_header_button_hover_fill, rgb(0x54, 0x54, 0x5C), "THEMEDARK-168");
+    assert_eq!(colors.git_header_button_hover_border, rgb(0x6A, 0x6A, 0x75), "THEMEDARK-168");
+    assert_eq!(colors.git_header_button_hover_glyph, rgb(0xE9, 0xE9, 0xE9), "THEMEDARK-168");
+    assert_eq!(colors.git_amend_box_outline, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-169");
+    assert_eq!(colors.git_amend_label, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-169");
+    assert_eq!(colors.git_section_hover_line, rgb(0x83, 0xBE, 0xEB), "THEMEDARK-170");
+    assert_eq!(colors.git_message_bar_fill, rgb(0x43, 0x35, 0x19), "THEMEDARK-184");
+    assert_eq!(colors.git_message_bar_text, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-184");
+    assert!(colors.git_box_fill.brightness() > colors.tool_window_background.brightness(), "the message box stands on the window");
+    assert!(colors.git_button_text.brightness() > colors.git_button_fill.brightness(), "the label is readable on the button");
+}

@@ -408,4 +408,69 @@ pub struct ThemeColors {
     pub find_result_file_name: ThemeColor,
     /// The text that was found in find results (THEMEDARK-222).
     pub find_result_found_text: ThemeColor,
+    /// The 1 px border of the boxes of the Git windows: the message box, the trees of the Git Changes and Git
+    /// Repository windows and the filter boxes for branches (THEMEDARK-160).
+    pub git_box_border: ThemeColor,
+    /// The fill of the message box and the filter boxes of the Git windows (THEMEDARK-160).
+    pub git_box_fill: ThemeColor,
+    /// The 1 px line inside the message box of the Git Changes window, above the "#" strip (THEMEDARK-160).
+    pub git_message_box_line: ThemeColor,
+    /// The placeholder text in the boxes of the Git windows (THEMEDARK-161).
+    pub git_box_placeholder: ThemeColor,
+    /// The text typed into the boxes of the Git windows (THEMEDARK-161).
+    pub git_box_text: ThemeColor,
+    /// The fill of a button with a label in the Git windows, such as Commit or New Branch (THEMEDARK-162).
+    pub git_button_fill: ThemeColor,
+    /// The 1 px border and the divider of a button with a label in the Git windows (THEMEDARK-162).
+    pub git_button_border: ThemeColor,
+    /// The label and the arrow of a button with a label in the Git windows (THEMEDARK-162).
+    pub git_button_text: ThemeColor,
+    /// The fill of a button with a label in the Git windows that does nothing now (THEMEDARK-162).
+    pub git_button_disabled_fill: ThemeColor,
+    /// The border of a button with a label in the Git windows that does nothing now (THEMEDARK-162).
+    pub git_button_disabled_border: ThemeColor,
+    /// The fill of the branch box of the Git Changes window (THEMEDARK-163).
+    pub git_branch_box_fill: ThemeColor,
+    /// The 1 px border and the divider of the branch box (THEMEDARK-163).
+    pub git_branch_box_border: ThemeColor,
+    /// The name and the arrow of the branch box (THEMEDARK-163).
+    pub git_branch_box_text: ThemeColor,
+    /// The fill of the branch box while its picker is open (THEMEDARK-163).
+    pub git_branch_box_open_fill: ThemeColor,
+    /// The operation glyphs of the Git windows (Fetch, Pull, Push, Sync, "...") and the plus and minus (THEMEDARK-164).
+    pub git_operation_glyph: ThemeColor,
+    /// An operation glyph on a highlighted row (THEMEDARK-164).
+    pub git_operation_glyph_highlighted: ThemeColor,
+    /// An operation glyph that cannot be used now (THEMEDARK-164, THEMEDARK-043).
+    pub git_operation_glyph_disabled: ThemeColor,
+    /// The name of a section of the Git Changes window (THEMEDARK-165).
+    pub git_section_name: ThemeColor,
+    /// The outgoing and incoming numbers below the branch box (THEMEDARK-165).
+    pub git_commits_text: ThemeColor,
+    /// The link under the branch box and its underline (THEMEDARK-165).
+    pub git_commits_link: ThemeColor,
+    /// The text of an empty section of the Git Changes window (THEMEDARK-165).
+    pub git_empty_section_text: ThemeColor,
+    /// A file name and the letter at the right of a row in the trees of changes (THEMEDARK-166).
+    pub git_tree_file_text: ThemeColor,
+    /// A folder row, the repository row and a deleted file in the trees of changes (THEMEDARK-166).
+    pub git_tree_dim_text: ThemeColor,
+    /// The fill of a tree row of changes under the pointer (THEMEDARK-167).
+    pub git_tree_row_hover_fill: ThemeColor,
+    /// The fill of a header button of the Git Changes window under the pointer (THEMEDARK-168).
+    pub git_header_button_hover_fill: ThemeColor,
+    /// The 1 px border of a header button of the Git Changes window under the pointer (THEMEDARK-168).
+    pub git_header_button_hover_border: ThemeColor,
+    /// The glyph of a header button of the Git Changes window under the pointer (THEMEDARK-168).
+    pub git_header_button_hover_glyph: ThemeColor,
+    /// The 1 px outline of the Amend check box, not ticked (THEMEDARK-169).
+    pub git_amend_box_outline: ThemeColor,
+    /// The label of the Amend check box (THEMEDARK-169).
+    pub git_amend_label: ThemeColor,
+    /// The 1 px line along the top of a section's header while the pointer is on the header (THEMEDARK-170).
+    pub git_section_hover_line: ThemeColor,
+    /// The fill of the message bar of the Git Changes window (THEMEDARK-184).
+    pub git_message_bar_fill: ThemeColor,
+    /// The text of the message bar of the Git Changes window (THEMEDARK-184).
+    pub git_message_bar_text: ThemeColor,
 }

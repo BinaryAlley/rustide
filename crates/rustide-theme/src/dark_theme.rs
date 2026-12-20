@@ -227,6 +227,38 @@ const fn dark_colors() -> ThemeColors {
         output_time_stamp: ThemeColor::rgb(0x64, 0x95, 0xED),                   // THEMEDARK-221
         find_result_file_name: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-222
         find_result_found_text: ThemeColor::rgb(0x7E, 0xE0, 0x7E),              // THEMEDARK-222
+        git_box_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                      // THEMEDARK-160
+        git_box_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                        // THEMEDARK-160
+        git_message_box_line: ThemeColor::rgb(0x6A, 0x6A, 0x75),                // THEMEDARK-160
+        git_box_placeholder: ThemeColor::rgb(0x99, 0x99, 0x99),                 // THEMEDARK-161
+        git_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                        // THEMEDARK-161
+        git_button_fill: ThemeColor::rgb(0x3F, 0x3F, 0x46),                     // THEMEDARK-162
+        git_button_border: ThemeColor::rgb(0x54, 0x54, 0x5C),                   // THEMEDARK-162
+        git_button_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                     // THEMEDARK-162
+        git_button_disabled_fill: ThemeColor::rgb(0x25, 0x25, 0x26),            // THEMEDARK-162
+        git_button_disabled_border: ThemeColor::rgb(0x3F, 0x3F, 0x42),          // THEMEDARK-162
+        git_branch_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                 // THEMEDARK-163
+        git_branch_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),               // THEMEDARK-163
+        git_branch_box_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                 // THEMEDARK-163
+        git_branch_box_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),            // THEMEDARK-163
+        git_operation_glyph: ThemeColor::rgb(0xE2, 0xE2, 0xE2),                 // THEMEDARK-164
+        git_operation_glyph_highlighted: ThemeColor::rgb(0xE6, 0xE6, 0xE6),     // THEMEDARK-164
+        git_operation_glyph_disabled: ThemeColor::rgb(0x4F, 0x4F, 0x4F),        // THEMEDARK-164
+        git_section_name: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                    // THEMEDARK-165
+        git_commits_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                    // THEMEDARK-165
+        git_commits_link: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                    // THEMEDARK-165
+        git_empty_section_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),              // THEMEDARK-165
+        git_tree_file_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                  // THEMEDARK-166
+        git_tree_dim_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                   // THEMEDARK-166
+        git_tree_row_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-167
+        git_header_button_hover_fill: ThemeColor::rgb(0x54, 0x54, 0x5C),        // THEMEDARK-168
+        git_header_button_hover_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),      // THEMEDARK-168
+        git_header_button_hover_glyph: ThemeColor::rgb(0xE9, 0xE9, 0xE9),       // THEMEDARK-168
+        git_amend_box_outline: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-169
+        git_amend_label: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                     // THEMEDARK-169
+        git_section_hover_line: ThemeColor::rgb(0x83, 0xBE, 0xEB),              // THEMEDARK-170
+        git_message_bar_fill: ThemeColor::rgb(0x43, 0x35, 0x19),                // THEMEDARK-184
+        git_message_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                // THEMEDARK-184
     }
 }
 
