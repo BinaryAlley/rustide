@@ -352,7 +352,9 @@ All of this is decision, 2026-12-19, except where marked.
   - The typed part takes the capitals of the row as well. Enter with the list open and no row marked searches, as without
     the list (decision, 2026-12-20).
 - **FINDFILES-083** (stage 2) — **A search that was refused before it began** says "Nothing was searched." behind the numbers,
-  not that it was stopped; the status bar has the reason (decision, 2026-12-20).
+  not that it was stopped; the status bar has the reason. The reason goes with the next search, step or replacement that
+  begins, and the status bar is as it was before any message. What somebody else has written there since stays (decision,
+  2026-12-20).
 - **FINDFILES-084** (stage 2) — **Tab in an open list.** In the list of a box of the window Find and Replace, Tab takes the
   present row, closes the list and goes to the next control (observed for Look in, 2026-12-20). Shift+Tab does the same
   backwards (inferred). In a menu, in the list of expressions and in the lists of Quick Find both do nothing while it is
