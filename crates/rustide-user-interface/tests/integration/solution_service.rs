@@ -7,11 +7,13 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::Arc,
+    thread,
+    time::{Duration, Instant},
 };
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
-use rustide_host_protocol::{MessageToHost, WorkspaceClosedNotification};
-use rustide_user_interface::{LanguageHost, SolutionService, StatusMessage};
+use rustide_host_protocol::{EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceResponse, WorkspaceClosedNotification};
+use rustide_user_interface::{LanguageHost, LanguageKnowledge, SolutionService, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
     fixtures::{FakeLanguageHost, FakeSolutionLoad},
@@ -715,4 +717,61 @@ fn tree_when_it_is_replaced_or_its_solution_closes_should_be_freed_by_background
         context.run_until_parked();
         assert!(replaced.upgrade().is_none(), "case: {case}: nothing freed the tree");
     }
+}
+
+/// Covers REFHINT-015: the language services are loading from the moment the solution is opened until the host has answered, or the solution is closed.
+#[test]
+fn open_when_a_language_host_is_set_should_say_that_it_is_loading_until_the_host_has_answered() {
+    for is_closed in [false, true] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let fake_host = FakeLanguageHost::default();
+        context.update(|app| LanguageHost::set(app, fake_host.client()));
+        let service = service(&context);
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        let path = folder.path().join("Empty.slnx");
+        fs::write(&path, "<Solution />").expect("the solution file can be written");
+
+        // Act
+        service.update(&mut context, |opening, opening_context| opening.open(path.clone(), opening_context));
+
+        // Assert
+        assert!(context.read(LanguageKnowledge::is_loading), "right after opening");
+        open_and_wait(&mut context, &service, path, |service| service.session().is_some() && !service.is_loading());
+        let mut host = fake_host.next_start().expect("opening the solution sends the host its first message");
+        host.send_ready().expect("the client reads the host's messages");
+        let Some(MessageToHost::OpenWorkspaceRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_))) else {
+            panic!("the service opens the workspace");
+        };
+        assert!(context.read(LanguageKnowledge::is_loading), "the host has not answered");
+        if is_closed {
+            service.update(&mut context, SolutionService::close);
+        } else {
+            let response = OpenWorkspaceResponse { request_id: request.request_id, completion: EvaluationCompletion::Completed };
+            host.send(&MessageFromHost::OpenWorkspaceResponse(response)).expect("the client reads the host's messages");
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while context.read(LanguageKnowledge::is_loading) && Instant::now() < deadline {
+            context.run_until_parked();
+            thread::park_timeout(Duration::from_millis(5));
+        }
+        assert!(!context.read(LanguageKnowledge::is_loading), "closed: {is_closed}");
+    }
+}
+
+/// Covers REFHINT-015: a solution that cannot be read is not being loaded for ever.
+#[test]
+fn open_when_the_solution_cannot_be_read_should_not_stay_loading() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service(&context);
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+
+    // Act
+    open_and_wait(&mut context, &service, folder.path().join("Missing.slnx"), |service| !service.is_loading());
+
+    // Assert
+    assert!(!context.read(LanguageKnowledge::is_loading));
 }

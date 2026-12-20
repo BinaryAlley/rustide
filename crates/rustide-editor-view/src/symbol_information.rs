@@ -58,7 +58,7 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
 pub(crate) const OPEN_INFORMATION_KEY_CONTEXT: &str = "SymbolInformation";
 
 /// How long the pointer must rest before the box opens (SYMINFO-001).
-const REST_TIME: Duration = Duration::from_millis(400);
+const REST_TIME: Duration = Duration::from_millis(100);
 
 /// The box about a symbol of an editor and the request for it.
 #[derive(Debug, Default)]
@@ -163,7 +163,7 @@ pub(crate) fn watch_pointer(view: &Entity<EditorView>, text: &Hitbox, window: &m
     let (moved_view, text_hitbox) = (view.clone(), text.clone());
     window.on_mouse_event(move |event: &MouseMoveEvent, phase, event_window, app| {
         if phase == DispatchPhase::Capture {
-            let is_on_text = text_hitbox.is_hovered(event_window) && event_window.is_window_active();
+            let is_on_text = text_hitbox.is_hovered(event_window);
             moved_view.update(app, |editor, context| editor.hover(event, is_on_text, context));
         }
     });
@@ -301,7 +301,7 @@ impl EditorView {
     }
 
     /// Follows the pointer: keeps the box while it is on the name, in the box or on the way between them, takes it away otherwise, and waits for the pointer to
-    /// rest on another name. `is_on_text` says whether the text of the active window is under the pointer.
+    /// rest on another name. `is_on_text` says whether the text is under the pointer.
     fn hover(&mut self, event: &MouseMoveEvent, is_on_text: bool, context: &mut Context<'_, Self>) {
         if self.is_information_of_command() {
             return;

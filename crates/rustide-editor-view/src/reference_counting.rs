@@ -72,6 +72,11 @@ impl ReferenceCounting {
 
     /// Gives up a request that nobody needs any more, and makes the next one when none is under way. Costs next to nothing when there is none to make.
     pub(crate) fn go_on(app: &mut App) {
+        if LanguageKnowledge::is_loading(app) {
+            // The numbers would be those of each file alone. What is under way is given up, and whoever observes the knowledge comes here again afterwards.
+            app.default_global::<Self>().running = None;
+            return;
+        }
         let knowledge = LanguageKnowledge::change_count(app);
         let counting = app.default_global::<Self>();
         if counting.knowledge != knowledge {

@@ -48,7 +48,8 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   A request whose answer nobody needs any more is cancelled (rule 26). An answer for an older text is mapped or dropped
   (rule 25).
 - **REFHINT-015** (stage 1) — When counting fails, or the language host is not there, the line shows "- references" or the
-  last number, and says nothing else. When the host is back, or the solution has finished loading, the numbers in view are
+  last number, and says nothing else. From the moment a solution is opened until the language host has loaded it, nothing is
+  counted, because each file would be counted alone (2026-12-20). When the host is back, or the solution has finished loading, the numbers in view are
   asked for again (decision).
 
 ### What counts

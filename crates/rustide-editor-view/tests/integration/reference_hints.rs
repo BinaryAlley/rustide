@@ -258,3 +258,22 @@ fn collapse_when_declarations_are_hidden_should_hide_their_hints() {
     assert_eq!(hints(&fixture), expected([1], ["1 reference"]));
     assert_eq!(fixture.text(), SAMPLE);
 }
+
+/// Covers REFHINT-015: while the solution is being loaded, each document is known only by itself, so no number is asked for that would be wrong.
+#[test]
+fn open_file_when_the_solution_is_being_loaded_should_count_only_afterwards() {
+    // Arrange
+    let (fixture, service) = editor_that_counts().expect("the shell can be set up");
+    fixture.context.update(|app| LanguageKnowledge::set_loading(app, true));
+
+    // Act
+    fixture.open("Shelf.cs", SAMPLE).expect("the file opens");
+    fixture.wait_for_whole_semantic_classification(&service);
+    fixture.settle();
+
+    // Assert
+    assert_eq!((hints(&fixture), service.count_calls().len()), (expected([1, 3, 4], ["- references"; 3]), 0));
+    fixture.context.update(|app| LanguageKnowledge::set_loading(app, false));
+    fixture.settle();
+    assert_eq!(hints(&fixture), expected([1, 3, 4], ["1 reference", "65 references", "- references"]));
+}

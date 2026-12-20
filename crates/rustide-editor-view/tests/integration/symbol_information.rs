@@ -28,7 +28,7 @@ const SHOW_REMARKS: &str = "editor.show-remarks-in-symbol-information";
 const BOX: &str = "symbol-information";
 
 /// How long the pointer rests before the box opens, in milliseconds.
-const REST: u64 = 400;
+const REST: u64 = 100;
 
 /// A file of our own with the type `Cart` at 7, 18 and 33, `cart` at 23 and `other` at 38.
 const SAMPLE: &str = "\nclass Cart\n{\n    Cart cart;\n    Cart other;\n}\n";
@@ -178,7 +178,7 @@ impl PointerShell {
 
 /// Covers SYMINFO-001 and SYMINFO-032: nothing is asked before the pointer has rested, and the caret does not move.
 #[test]
-fn pointer_move_when_it_rests_on_a_name_should_open_the_box_after_400_milliseconds() {
+fn pointer_move_when_it_rests_on_a_name_should_open_the_box_after_a_tenth_of_a_second() {
     // Arrange
     let mut shell = PointerShell::with_sample();
     let selection = shell.shell.fixture.selection();
@@ -203,18 +203,34 @@ fn pointer_move_when_it_goes_on_in_the_name_should_wait_until_it_rests() {
     // Arrange
     let mut shell = PointerShell::with_sample();
     shell.hover(19);
-    shell.wait(300);
+    shell.wait(REST * 3 / 4);
 
     // Act
     shell.hover(20);
-    shell.wait(300);
+    shell.wait(REST * 3 / 4);
     let while_moving = shell.shown();
-    shell.wait(100);
+    shell.wait(REST / 4);
 
     // Assert
     assert_eq!(while_moving, Value::Null);
     assert_eq!(shell.shown(), open_box(CART, "class Cart"));
     assert_eq!(shell.asked().len(), 1);
+}
+
+/// Covers SYMINFO-001: the window needs no focus, so that one can read in it while working in another program.
+#[test]
+fn pointer_move_when_another_window_has_the_focus_should_open_the_box() {
+    // Arrange
+    let mut shell = PointerShell::with_sample();
+    shell.shell.window.deactivate_window();
+    shell.shell.draw();
+
+    // Act
+    shell.rest_on(20);
+
+    // Assert
+    assert_eq!(shell.shown(), open_box(CART, "class Cart"));
+    assert!(shell.drawn(BOX).is_some());
 }
 
 /// Covers SYMINFO-001: a name that is marked and selected has its box too.
@@ -375,7 +391,7 @@ fn pointer_move_when_no_box_may_open_should_ask_nothing() {
         }),
         ("a press while it rests", |shell| {
             shell.hover(20);
-            shell.wait(100);
+            shell.wait(REST / 2);
             shell.press(20, MouseButton::Left);
         }),
     ];

@@ -15,9 +15,10 @@ Each requirement names its source: **observed**, **documented**, or **decision**
 
 ### When it shows
 
-- **SYMINFO-001** — When the pointer has rested for 400 ms on a name, or on anything else the language host can describe, the box opens
-  (the delay is a decision). It needs no click, works whether the name is marked or selected (observed), and does not move
-  the caret or take the focus.
+- **SYMINFO-001** — When the pointer has rested for 100 ms on a name, or on anything else the language host can describe, the box opens
+  (operator, 2026-12-20: it comes 0.1 to 0.2 s after the pointer stops, and never while it moves). That works also while
+  another window has the focus (operator, 2026-12-20). It needs no click, works whether the name is marked or selected
+  (observed), and does not move the caret or take the focus.
 - **SYMINFO-002** — The box stays while the pointer is on the same name or in the box, and on the way between them. It closes when the
   pointer goes elsewhere, on typing, a click, scrolling, Escape, when the text changes and when the window or the document
   is left (decision). Escape closes only the box then.

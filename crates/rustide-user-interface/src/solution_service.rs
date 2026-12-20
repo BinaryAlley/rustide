@@ -16,8 +16,8 @@ use rustide_workspace::{
 };
 
 use crate::{
-    AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, NavigationService, OpenSolutionSaves, OutputService, StatusMessage, UnfinishedSaves,
-    drop_in_background,
+    AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService, OpenSolutionSaves, OutputService,
+    StatusMessage, UnfinishedSaves, drop_in_background,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -145,6 +145,8 @@ impl SolutionService {
         self.close(context);
         StatusMessage::set(context, opening_message(&path));
         self.unread_workspace = Some(path.clone());
+        let is_loading = LanguageHost::client(context).is_some();
+        LanguageKnowledge::set_loading(context, is_loading);
         self.follow(SolutionLoad::start(path, self.host_options.clone()), context);
     }
 
@@ -152,9 +154,12 @@ impl SolutionService {
     fn open_workspace(&mut self, context: &mut Context<'_, Self>) {
         let Some((path, client)) = self.unread_workspace.take().zip(LanguageHost::client(context)) else { return };
         let opened = client.open_workspace(&path);
-        self.workspace_task = Some(context.spawn(async move |_, _| match opened.await {
-            Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
-            Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
+        self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
+            match opened.await {
+                Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
+                Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
+            }
+            task_context.update(|app| LanguageKnowledge::set_loading(app, false));
         }));
     }
 
@@ -186,6 +191,7 @@ impl SolutionService {
         self.load = None;
         self.outcome = None;
         self.unread_workspace = None;
+        LanguageKnowledge::set_loading(context, false);
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
@@ -304,6 +310,9 @@ impl SolutionService {
                 }
                 SolutionLoadEvent::Finished => self.outcome = Some(StatusMessage::READY.into()),
                 SolutionLoadEvent::Failed(error) => {
+                    if self.unread_workspace.take().is_some() {
+                        LanguageKnowledge::set_loading(context, false);
+                    }
                     if let Some(session) = &mut self.session {
                         session.fail_loading_projects(&error.to_string());
                     }
