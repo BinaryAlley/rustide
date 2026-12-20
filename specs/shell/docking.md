@@ -227,26 +227,38 @@ questions.
   main window, places and sizes of floating ones in logical pixels. Which window is active and which one is slid into
   view is not kept. The layout belongs to the user, not to a solution. A change is written half a second after the last
   one, and before the exit if it is still due (EXITING-013).
+  - The file is `window-layout.json` (ADR 0008). Only a different content is a change: the focus, a window that slides in
+    or out, and what is taken back within the half second write nothing (decision, 2026-12-20).
+  - Floating windows that close together with Rustide count as open (decision, 2026-12-20).
 - **DOCK-050** — **Windows that came or went** (decision). A tool window that no longer exists is left out, and comes
   back to its place if it exists again. One that the stored layout does not know stays closed if it is closed by
   default, becomes a tab behind another one where DOCK-046 says so, and is otherwise auto-hidden at its default edge, so
-  that something new never takes room away (BUILDBASE-002).
+  that something new never takes room away (BUILDBASE-002). That holds too where DOCK-046 would give it a pane of its own,
+  because the window that it belongs beside is docked nowhere. Several new ones for the bottom share one hidden group, in
+  the order of their places, also when the user has docked others there (decision, 2026-12-20).
 - **DOCK-051** — **Monitors** (decision). A floating window whose title bar cannot be reached, because a monitor is gone
   or smaller, opens on the nearest monitor and shrinks to fit. Its stored place stays until the user moves it, so it is
-  back once the monitor is. Where the desktop does not let a program choose places, as on Wayland, only sizes are kept.
+  back once the monitor is. A title bar can be reached when its whole height and at least 64 px of its width are in the
+  part of one monitor that windows can use; otherwise the window moves the shortest way until it is wholly inside the
+  nearest monitor (decision, 2026-12-20). Where the desktop does not let a program choose places, as on Wayland, only sizes are kept.
 - **DOCK-052** — **Files that do not fit** (decision). A damaged or impossible layout is set aside, and Rustide starts
   with the default one. A file of a newer version of Rustide is neither used nor changed nor set aside. If the layout
-  cannot be read or written, Rustide goes on with the one in memory. Each of these is logged once.
+  cannot be read or written, Rustide goes on with the one in memory. Each of these is logged once. Impossible is a window
+  in two places, no document area or two, a share or size that is missing or not above zero, a split with fewer than two
+  children, an unknown kind of node, and a floating group without windows. One such part sets the whole file aside. A
+  selected window that is not in its group is no such case: the first one is shown (decision, 2026-12-20).
 - **DOCK-053** — **Several Rustides** (decision). The layout that was changed last counts. One in which nothing was
   changed writes nothing, also not when it closes. A Rustide without a window neither reads nor writes the layout.
 - **DOCK-054** — **Start and agents** (decision). The layout is read while Rustide starts and never holds up the window
   by more than half a second; if it takes longer, the default one is shown, and the stored one stays for the next start
   unless the user changes something. What an agent does to the windows is kept like what the user does; that needs no
-  permission, since Reset Window Layout takes it back. Agents cannot open the file itself (MCPOPTIONS-054).
+  permission, since Reset Window Layout takes it back. Where the user changes something before the file was read, only
+  that section of it is replaced (ADR 0008; decision, 2026-12-20). Agents cannot open the file itself (MCPOPTIONS-054).
 - **DOCK-036** — **Window > Reset Window Layout** returns every window to the default layout: each window moves to
   its default place, windows that are closed in the default layout close, and windows that are open in the default
   layout open (public documentation). Rustide's default layout has Solution Explorer docked on the right
-  (MAINWIN-019). It is kept like any other change, does not ask first, and leaves the main window and dialogs as they are
+  (MAINWIN-019). It also forgets the last docked places and the places of windows that no longer exist, and no window is
+  hidden afterwards because it is new (decision, 2026-12-20). It is kept like any other change, does not ask first, and leaves the main window and dialogs as they are
   (decision).
 - **DOCK-037** — The Window menu holds window management commands that act on the active window: Float, Dock, Dock
   as Tabbed Document, Auto Hide, Hide, Pin Tab, then Auto Hide All, Close All Documents and Reset Window Layout

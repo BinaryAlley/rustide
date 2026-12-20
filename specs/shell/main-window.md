@@ -58,7 +58,9 @@ Example names below (SampleSolution, Customer.cs) stand in for whatever is open.
   sizes so it stays legible from 16 px up.
 - **MAINWIN-051** — **Size and place of the main window** are kept over a restart, and whether it was maximized
   (decision, 2026-12-19). The first start opens it maximized. A window that was minimized at the end opens as it was
-  before that. DOCK-051 to DOCK-054 hold for it too, and Reset Window Layout does not change it.
+  before that. DOCK-051 to DOCK-054 hold for it too, and Reset Window Layout does not change it. Full screen is not kept:
+  the window opens as it was before. Its place is taken note of only while it is neither maximized nor full screen
+  (decision, 2026-12-20).
 - **MAINWIN-050** — **The program icon on Linux** (operator, 2026-12-19: the desktop showed a placeholder). All windows of
   Rustide, dialogs and floating ones too, name the program `rustide` to the desktop, and on X11 they bring the icon with
   them. The archive for Linux has an entry for the application menu and the icon in all sizes, and a script that puts
