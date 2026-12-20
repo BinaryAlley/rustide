@@ -12,7 +12,10 @@ use rustide_editor::ZoomLevel;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, icon, icon_of_size, menu_rows_state, to_color};
+use crate::{
+    ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, TooltipShape, icon, icon_of_size, menu_rows_state,
+    to_color,
+};
 
 /// The width the drop-down arrow of a button takes.
 const DROP_DOWN_WIDTH: f32 = 8.0;
@@ -152,7 +155,7 @@ impl ToolbarButton {
         self
     }
 
-    /// Returns the button as large as a text at `zoom`, for a box that lies over it ([`Theme::over_text_at`]). Its tooltip keeps its size.
+    /// Returns the button as large as a text at `zoom`, for a box that lies over it ([`Theme::over_text_at`]). So is its tooltip.
     #[must_use]
     pub const fn at_zoom(mut self, zoom: ZoomLevel) -> Self {
         self.zoom = zoom;
@@ -317,7 +320,8 @@ impl RenderOnce for ToolbarButton {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();
         } else {
             // The tooltip would cover the open list, and a press takes it away (MAINWIN-042).
-            if let Some(tooltip) = memory.read(app).tooltip(self.tooltip.clone()) {
+            let (text, shape) = (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor() });
+            if let Some(tooltip) = memory.read(app).tooltip_from(move |_| text.clone(), shape) {
                 button = button.tooltip(tooltip);
             }
             if is_enabled {

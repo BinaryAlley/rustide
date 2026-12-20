@@ -266,6 +266,8 @@ impl FindBox {
         let row = |command| if CommandDispatcher::is_enabled(context, command) { MenuItem::Command(command) } else { MenuItem::DisabledCommand(command) };
         let rows = [FIND_NEXT, FIND_PREVIOUS, FIND_ALL].map(row).to_vec();
         let popup = context.new(|menu_context| MenuPopup::new(rows, point(button.left(), text.bottom()), window, menu_context));
+        let zoom = self.zoom(context);
+        popup.update(context, |menu, menu_context| menu.set_zoom(zoom, menu_context));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, menu_context| match event {
             MenuPopupEvent::Dismissed => {
                 this.menu = None;

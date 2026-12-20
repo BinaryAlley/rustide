@@ -9,15 +9,16 @@ use gpui::{
     point, px, size, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, MenuItem};
+use rustide_editor::ZoomLevel;
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, icon,
+    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, icon_of_size,
     menu_group::visible_rows,
     menu_place::{menu_place, submenu_place},
     popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
     text_measure::text_width,
-    to_color,
+    to_color, to_pixels,
     triangle::triangle,
 };
 
@@ -29,9 +30,6 @@ const ARROW_RIGHT: f32 = 11.0;
 
 /// The icon's left edge from the menu's left border.
 const ICON_LEFT: f32 = 7.0;
-
-/// The size of a row's icon and of the submenu arrow's square.
-const ICON_SIZE: f32 = 16.0;
 
 /// The left edge, top edge, width and height of the triangle the submenu arrow icon draws inside its 16 px square.
 /// Icons cannot be tinted, so a not-implemented row draws a triangle of its own in this box.
@@ -80,6 +78,8 @@ pub struct MenuPopup {
     scroll: UniformListScrollHandle,
     /// Whether the user types in a box while the menu is open, which keeps the focus.
     is_beside_text: bool,
+    /// The zoom of the text that the menu lies over, when it belongs to something that has that zoom (QUICKFIND-039).
+    zoom: ZoomLevel,
 }
 
 /// What a menu popup shows.
@@ -151,6 +151,15 @@ impl MenuPopup {
             focus,
             scroll: UniformListScrollHandle::new(),
             is_beside_text: false,
+            zoom: ZoomLevel::default(),
+        }
+    }
+
+    /// Draws the menu as large as a text at `zoom`, for the menu of a box that lies over it.
+    pub fn set_zoom(&mut self, zoom: ZoomLevel, context: &mut Context<'_, Self>) {
+        if self.zoom != zoom {
+            self.zoom = zoom;
+            context.notify();
         }
     }
 
@@ -185,7 +194,16 @@ impl MenuPopup {
             scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
         let rows = MenuContent::Choices { choices: choices.into(), longest_label, minimum_width: 0.0, name: CHOICE_NAME };
-        Self { content: rows, origin, open_path: Vec::new(), highlight: RowHighlight::starting_at(checked), focus, scroll, is_beside_text }
+        Self {
+            content: rows,
+            origin,
+            open_path: Vec::new(),
+            highlight: RowHighlight::starting_at(checked),
+            focus,
+            scroll,
+            is_beside_text,
+            zoom: ZoomLevel::default(),
+        }
     }
 
     /// Returns the list of choices as the one of a box that is `width` wide: the list is at least as wide. Tests find its rows as `name` with the row's index
@@ -553,13 +571,16 @@ enum RowLook {
 
 /// Returns what `row` shows, for its highlight box, which starts at `inner_left`: its icon, its label, its shortcut and the arrow of a submenu.
 fn render_row_content(row: &ResolvedRow, inner_left: f32, geometry: &MenuGeometry, theme: &Theme, window: &Window) -> Vec<Div> {
-    let text_at = |left: f32, text: SharedString| div().absolute().left(px(left - inner_left - 2.0)).top(px(2.0)).whitespace_nowrap().child(text);
+    let factor = theme.metrics.zoom_factor;
+    let top = px(2.0 * factor);
+    let text_at = |left: f32, text: SharedString| div().absolute().left(px(left - inner_left - 2.0)).top(top).whitespace_nowrap().child(text);
     let is_enabled = row.action != RowAction::Disabled;
-    let icon =
-        row.icon.map(|name| render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT - inner_left - 1.0 - 1.0)).top(px(2.0)));
+    let icon = row
+        .icon
+        .map(|name| render_row_icon(name, is_enabled, row.is_implemented, theme, window).left(px(ICON_LEFT * factor - inner_left - 1.0 - 1.0)).top(top));
     let shortcut = row.shortcut.clone().map(|shortcut| text_at(geometry.shortcut_left, shortcut));
     let arrow = (row.action == RowAction::OpenSubmenu)
-        .then(|| render_submenu_arrow(row.is_implemented, theme, window).right(px(ARROW_RIGHT - HIGHLIGHT_INSET - 8.0)).top(px(2.0)));
+        .then(|| render_submenu_arrow(row.is_implemented, theme, window).right(px((ARROW_RIGHT - 8.0) * factor - HIGHLIGHT_INSET)).top(top));
     icon.into_iter().chain([text_at(geometry.label_left, row.label.clone())]).chain(shortcut).chain(arrow).collect()
 }
 
@@ -584,11 +605,11 @@ fn render_separator(top: f32, geometry: &MenuGeometry, theme: &Theme) -> AnyElem
 /// Returns the icon `name` of a row, for its caller to place: dimmed when the row is not `is_enabled`, and under the
 /// icon wash when the row is not `is_implemented` (NOTDONE-001, NOTDONE-003).
 fn render_row_icon(name: &str, is_enabled: bool, is_implemented: bool, theme: &Theme, window: &Window) -> Div {
-    let mut icon_element = icon(name, window);
+    let mut icon_element = icon_of_size(name, theme.metrics.icon_size, window);
     if !is_enabled {
         icon_element = icon_element.opacity(DISABLED_ICON_OPACITY);
     }
-    let mut square = div().absolute().size(px(ICON_SIZE)).child(icon_element);
+    let mut square = div().absolute().size(to_pixels(theme.metrics.icon_size)).child(icon_element);
     if !is_implemented {
         square = square.child(div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)));
     }
@@ -598,11 +619,12 @@ fn render_row_icon(name: &str, is_enabled: bool, is_implemented: bool, theme: &T
 /// Returns the arrow of a submenu row, for its caller to place. When the row is not `is_implemented`, the arrow
 /// has the red of the label (NOTDONE-002).
 fn render_submenu_arrow(is_implemented: bool, theme: &Theme, window: &Window) -> Div {
-    let square = div().absolute().size(px(ICON_SIZE));
+    let square = div().absolute().size(to_pixels(theme.metrics.icon_size));
     if is_implemented {
-        return square.child(icon("submenu-arrow", window));
+        return square.child(icon_of_size("submenu-arrow", theme.metrics.icon_size, window));
     }
     let (left, top, width, height) = ARROW_GLYPH_BOX;
+    let [left, top, width, height] = [left, top, width, height].map(|length| length * theme.metrics.zoom_factor);
     let shape = triangle(|bounds| [bounds.origin, point(bounds.right(), bounds.center().y), bounds.bottom_left()], to_color(theme.colors.not_implemented_text));
     let glyph = div().debug_selector(|| "submenu-arrow-not-implemented".to_owned()).absolute().left(px(left)).top(px(top)).w(px(width)).h(px(height));
     square.child(glyph.child(shape.size_full()))
@@ -639,7 +661,7 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
 
 impl Render for MenuPopup {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
+        let theme = ActiveTheme::of(context).over_text_at(self.zoom.factor());
         let entity = context.entity().downgrade();
         let backdrop = popup_backdrop(window, move |_, mouse_window, app| {
             if entity.update(app, |this, mouse_context| this.dismiss(mouse_window, mouse_context)).is_err() {

@@ -7,7 +7,7 @@ use std::{
 
 use gpui::{App, Entity};
 use rustide_platform::{PathDestination, is_same_path, normalize_lexically};
-use rustide_text::TextSnapshot;
+use rustide_text::{Bias, ByteOffset, TextSnapshot};
 use rustide_text_search::SearchedParts;
 use rustide_user_interface::{DocumentEntry, DocumentWell, FileAccess, SolutionService};
 use rustide_workspace::{NodeId, SolutionTree};
@@ -23,6 +23,7 @@ use crate::{
     search_access::{FOLDER_REFUSAL, SearchAccess},
     search_choices::SearchChoices,
     search_place::SearchPlace,
+    search_round::{DocumentCaret, FileStand, RoundCourse, RoundOrigin, RoundStand},
     searched_text_part::SearchedTextPart,
 };
 
@@ -170,11 +171,25 @@ impl PlacesToLookIn {
         )
     }
 
+    /// Returns what a step of a round has to know that is as far as `stand` says, or that begins without it.
+    pub(crate) fn round_course(&self, stand: Option<RoundStand>, app: &App) -> RoundCourse {
+        let well = self.documents.read(app);
+        let going = stand.and_then(|known| {
+            let Some(origin) = known.in_file.origin else { return Some(known) };
+            // A step goes on only in the document in which the round is, which is the active one. When nobody knows the place any more, a new round begins.
+            let surface = well.active()?.text_surface(app).ok()??;
+            let version = surface.text_snapshot(app)?.version();
+            let offset = surface.map_offset(ByteOffset::new(origin.offset), origin.version, Bias::Left, app)?.get();
+            Some(RoundStand { in_file: FileStand { origin: Some(RoundOrigin { offset, version }), ..known.in_file }, ..known })
+        });
+        let carets = well.documents().into_iter().filter_map(|entry| Some((key_of(entry.path()), caret_of(entry, app)?)));
+        RoundCourse { going, carets: carets.collect() }
+    }
+
     /// Returns where a find step starts: at the caret of the active document.
     pub(crate) fn step_start(&self, app: &App) -> Option<StepStart> {
         let entry = self.documents.read(app).active()?;
-        let (text, selected) = (entry.text_snapshot(app)?, entry.selected_range(app)?);
-        Some(StepStart { key: key_of(entry.path()), selection: text.offset_of(selected.start).get()..text.offset_of(selected.end).get() })
+        Some(StepStart { key: key_of(entry.path()), selection: caret_of(entry, app)?.selection })
     }
 
     /// Returns the path and the text of the active document.
@@ -240,6 +255,12 @@ impl PlacesToLookIn {
     fn solution_folder(&self, app: &App) -> Option<PathBuf> {
         self.solution.read(app).session().map(|session| session.solution().folder().to_path_buf())
     }
+}
+
+/// Returns what is selected in the document of `entry`, or `None` while that has no text.
+fn caret_of(entry: &DocumentEntry, app: &App) -> Option<DocumentCaret> {
+    let (text, selected) = (entry.text_snapshot(app)?, entry.selected_range(app)?);
+    Some(DocumentCaret { selection: text.offset_of(selected.start).get()..text.offset_of(selected.end).get(), version: text.version() })
 }
 
 /// Returns the key of the file at `path`.

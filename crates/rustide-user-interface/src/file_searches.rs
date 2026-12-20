@@ -27,6 +27,9 @@ pub struct FileSearchEnd<'event> {
     pub operation: u64,
     /// What came of it.
     pub outcome: FileSearchOutcome<'event>,
+    /// Whether there is only no other match, because a round of steps that visits each match once has come to its end (QUICKFIND-035). The outcome is
+    /// [`FileSearchOutcome::NotFound`] then.
+    pub is_end_of_round: bool,
 }
 
 /// What came of a search in many files.
@@ -48,6 +51,9 @@ pub type FileSearchFollower = Rc<dyn Fn(FileSearchEnd<'_>, &mut App)>;
 impl Global for FileSearches {}
 
 impl FileSearches {
+    /// What the user is told at the end of a round of steps.
+    pub const NO_MORE_MATCHES: &'static str = "There are no more matches in the documents that were searched.";
+
     /// Tells `follower` of the end of every search from now on.
     pub fn follow(app: &mut App, follower: FileSearchFollower) {
         app.default_global::<Self>().followers.push(follower);
@@ -55,9 +61,19 @@ impl FileSearches {
 
     /// Tells everybody who follows the searches that the one with the number `operation` ended with `outcome`. The feature that searches calls it.
     pub fn report(app: &mut App, operation: u64, outcome: FileSearchOutcome<'_>) {
+        Self::tell(app, FileSearchEnd { operation, outcome, is_end_of_round: false });
+    }
+
+    /// Tells them that the one with the number `operation` found no other match, as the round that it belongs to has visited them all.
+    pub fn report_end_of_round(app: &mut App, operation: u64) {
+        Self::tell(app, FileSearchEnd { operation, outcome: FileSearchOutcome::NotFound, is_end_of_round: true });
+    }
+
+    /// Tells everybody who follows the searches of `end`.
+    fn tell(app: &mut App, end: FileSearchEnd<'_>) {
         let followers = app.try_global::<Self>().map_or_default(|searches| searches.followers.clone());
         for follower in followers {
-            follower(FileSearchEnd { operation, outcome }, app);
+            follower(end, app);
         }
     }
 }

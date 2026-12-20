@@ -9,7 +9,7 @@ use rustide_text::{TextEdit, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, NewText, Setting, SettingsRegistry,
-    SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place,
+    SharedSearch, SolutionService, StatePart, StateRegistry, TextStep, go_to_place, place_in_document,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -35,6 +35,7 @@ use crate::{
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_request::SearchRequest,
+    search_round::{RoundStand, SearchRound},
     selected_match::SelectedMatch,
 };
 
@@ -112,6 +113,8 @@ pub struct FindInFiles {
     pub(crate) append_window: Option<usize>,
     /// The last find step, running or ended.
     step: Option<ActiveStep>,
+    /// The round that the last step went on with, until it ends (QUICKFIND-035).
+    round: Option<SearchRound>,
     /// What is closed when the last replacement has ended, which can go on after something else is searched for.
     replacing: Option<Receiver<()>>,
     /// The edits that a find step which runs has to know, and those that were not saved, which closing a document can take back; by the keys of the documents.
@@ -154,6 +157,7 @@ impl FindInFiles {
                 should_append: false,
                 append_window: None,
                 step: None,
+                round: None,
                 replacing: None,
                 edits: EditLog::default(),
                 _subscription: context.observe(solution, |this: &mut Self, _, observer_context| this.follow_solution(observer_context)),
@@ -365,8 +369,20 @@ impl FindInFiles {
         self.keep(request, &place, context);
         self.use_part(&choices, &place, context);
         let operation = self.next_operation();
-        let course = StepCourse { direction, start: self.places.step_start(context), other_start: self.other_start(start, direction, context) };
+        let stand = self.round_to_go_on((request, &choices), direction, context);
+        let round = request.goes_in_rounds.then(|| self.places.round_course(stand, context));
+        let course = StepCourse { direction, start: self.places.step_start(context), other_start: self.other_start(start, direction, context), round };
         self.begin_step(operation, (choices, pattern), &place, (course, request.focus), context)
+    }
+
+    /// Returns how far the round is that a step of `request` for `choices` in `direction` goes on with. It is `None` when it begins a new one, because it looks
+    /// for something else, or because the caret is not at the match any more to which the last step went.
+    fn round_to_go_on(&self, (request, choices): (&SearchRequest, &SearchChoices), direction: StepDirection, app: &App) -> Option<RoundStand> {
+        let round = self.round.as_ref().filter(|_| request.goes_in_rounds)?;
+        let entry = self.places.documents().read(app).active()?;
+        let is_same = round.query == choices.query && round.look_in == choices.look_in && round.direction == direction;
+        let is_there = key_of(entry.path()) == round.key && entry.selected_range(app) == Some(place_in_document(entry, &round.last, app));
+        (is_same && is_there).then(|| round.stand.clone())
     }
 
     /// Takes note that a step looks in `place`, so that the next one knows that the selection is the work of this one.
@@ -437,11 +453,17 @@ impl FindInFiles {
         self.keep_new_text(request, new_text, context);
         self.use_part(&choices, &place, context);
         let operation = self.next_operation();
+        let stand = self.round_to_go_on((request, &choices), StepDirection::Next, context);
+        let goes_in_rounds = request.goes_in_rounds;
         let (other_start, focus) = (self.other_start(beginning, StepDirection::Next, context), request.focus);
-        let course = |start, instead| StepCourse { direction: StepDirection::Next, start, other_start: instead };
-        let Some(selected_match) = selected else {
-            return self.begin_step(operation, (choices, pattern), &place, (course(None, None), focus), context);
+        let course = move |places: &PlacesToLookIn, (start, instead): (Option<StepStart>, Option<OtherStart>), known: Option<RoundStand>, app: &App| {
+            StepCourse { direction: StepDirection::Next, start, other_start: instead, round: goes_in_rounds.then(|| places.round_course(known, app)) }
         };
+        let Some(selected_match) = selected else {
+            let of_all = course(&self.places, (None, None), None, context);
+            return self.begin_step(operation, (choices, pattern), &place, (of_all, focus), context);
+        };
+        let after_replacing = stand.clone().unwrap_or_else(|| selected_match.round_stand());
         let origin = CommandDispatcher::origin(context);
         let (key, version) = (selected_match.start.key.clone(), selected_match.text.version());
         let replacing = context.background_spawn(async move { selected_match.replace() });
@@ -453,8 +475,8 @@ impl FindInFiles {
                     let start = edit.and_then(|made| replace_selected(&this, made, (&key, version), description, step_app));
                     let outcome = this.update(step_app, |updated, update_context| {
                         let taken = match start {
-                            Some(behind) => course(Some(behind), None),
-                            None => course(updated.places.step_start(update_context), other_start),
+                            Some(behind) => course(&updated.places, (Some(behind), None), Some(after_replacing), update_context),
+                            None => course(&updated.places, (updated.places.step_start(update_context), other_start), stand, update_context),
                         };
                         updated.begin_step(operation, (choices, pattern), &place, (taken, focus), update_context)
                     });
@@ -527,7 +549,7 @@ impl FindInFiles {
         StateRegistry::register(
             app,
             SEARCH_STATE,
-            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, where it looks, and which part of the current document; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
+            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, where it looks, and which part of the current document; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound, roundEnded when there is no other match in a round that visits each once, or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
             Rc::new(move |reader_app| shown.read(reader_app).search_state(reader_app)),
         )
     }
@@ -624,6 +646,7 @@ impl FindInFiles {
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
         let direction = course.direction;
+        let goes_on = course.round.as_ref().is_some_and(|round| round.going.is_some());
         let files = self.places.files_in(place, &choices, context)?;
         let origin = CommandDispatcher::origin(context);
         let access = self.places.access(place, context)?;
@@ -635,7 +658,11 @@ impl FindInFiles {
             // Opening the file is still what was asked for then, by whoever asked.
             task_context.update(|app| {
                 CommandDispatcher::run_for(app, origin, |step_app| match outcome {
-                    Ok(Some(found)) => Self::go_to_match(&this, &found, (first_edit, direction, focus), step_app),
+                    Ok(Some(found)) => Self::go_to_match(&this, &found, &choices, (first_edit, direction, focus), step_app),
+                    Ok(None) if goes_on => {
+                        SharedSearch::inform(step_app, FileSearches::NO_MORE_MATCHES);
+                        Self::finish_step(&this, (StepStatus::RoundEnded, FileSearchOutcome::NotFound), step_app);
+                    }
                     Ok(None) => {
                         SharedSearch::warn(step_app, format!("\"{}\" was not found.", choices.query.quoted()));
                         Self::finish_step(&this, (StepStatus::NotFound, FileSearchOutcome::NotFound), step_app);
@@ -700,24 +727,37 @@ impl FindInFiles {
         }
     }
 
-    /// Ends the find step, which went in `direction` and began when `first_edit` was the number of the next edit, by going to the match that it found, with
-    /// the focus as `focus` says.
-    fn go_to_match(service: &Entity<Self>, found: &FoundMatch, (first_edit, direction, focus): (u64, StepDirection, DocumentFocus), app: &mut App) {
+    /// Ends the find step, which looked for what `choices` say in `direction` and began when `first_edit` was the number of the next edit, by going to the
+    /// match that it found, with the focus as `focus` says.
+    fn go_to_match(
+        service: &Entity<Self>,
+        found: &FoundMatch,
+        choices: &SearchChoices,
+        (first_edit, direction, focus): (u64, StepDirection, DocumentFocus),
+        app: &mut App,
+    ) {
         let this = service.read(app);
         let [start, end] =
             [found.place.start, found.place.end].map(|position| this.edits.map(found.key.as_path(), position, found.first_edit.unwrap_or(first_edit)));
         let path = this.places.open_path(&found.path, app).unwrap_or_else(|| found.path.clone());
         let documents = this.places.documents().clone();
         let opened = go_to_place(&documents, &path, Some(start..end), focus, app);
-        let begun_again = match direction {
-            StepDirection::Next | StepDirection::SkipFile => "The search went on from the first file, because it had reached the end.",
-            StepDirection::Previous => "The search went on from the last file, because it had reached the beginning.",
+        let begun_again = match (direction, &found.stand) {
+            (StepDirection::Next | StepDirection::SkipFile, None) => "The search went on from the first file, because it had reached the end.",
+            (StepDirection::Previous, None) => "The search went on from the last file, because it had reached the beginning.",
+            (StepDirection::Next | StepDirection::SkipFile, Some(_)) => "The search began again at the start of the document.",
+            (StepDirection::Previous, Some(_)) => "The search began again at the end of the document.",
         };
         let outcome = if opened.is_ok() { FileSearchOutcome::WentTo(&path) } else { FileSearchOutcome::Stopped };
         if let Err(message) = opened {
             Refusal::show(app, message);
         } else if found.has_begun_again {
             SharedSearch::inform(app, begun_again);
+        }
+        if let Some(stand) = found.stand.clone() {
+            let SearchChoices { query, look_in, .. } = choices.clone();
+            let round = SearchRound { query, look_in, direction, key: found.key.clone(), last: start..end, stand };
+            service.update(app, |updated, _| updated.round = Some(round));
         }
         let status = StepStatus::Found { path: path.clone(), position: start, has_begun_again: found.has_begun_again };
         Self::finish_step(service, (status, outcome), app);
@@ -731,16 +771,22 @@ impl FindInFiles {
 
     /// Ends the find step with `status`, and tells whoever started it what came of it.
     fn finish_step(service: &Entity<Self>, (status, outcome): (StepStatus, FileSearchOutcome<'_>), app: &mut App) {
+        let is_end_of_round = matches!(status, StepStatus::RoundEnded);
         let operation = service.update(app, |updated, context| {
             updated.parts.update(context, CurrentParts::note_end_of_step);
             updated.edits.forget_saved();
+            if is_end_of_round {
+                updated.round = None;
+            }
             context.notify();
             let step = updated.step.as_mut()?;
             step.status = status;
             Some(step.operation)
         });
-        if let Some(ended) = operation {
-            FileSearches::report(app, ended, outcome);
+        match operation {
+            Some(ended) if is_end_of_round => FileSearches::report_end_of_round(app, ended),
+            Some(ended) => FileSearches::report(app, ended, outcome),
+            None => {}
         }
     }
 

@@ -5,7 +5,13 @@ use std::{path::PathBuf, sync::Arc};
 use rustide_text::{TextEdit, TextSnapshot};
 use rustide_text_search::{ReplacementText, TextPattern};
 
-use crate::{file_to_search::TextSource, files_to_search::FilesToSearch, find_step::StepStart, search_access::SearchAccess};
+use crate::{
+    file_to_search::TextSource,
+    files_to_search::FilesToSearch,
+    find_step::StepStart,
+    search_access::SearchAccess,
+    search_round::{FileStand, RoundOrigin, RoundStand},
+};
 
 /// What is selected in the active document when Replace Next is run, and what it would be replaced with (FINDFILES-050).
 #[derive(Debug)]
@@ -27,6 +33,12 @@ pub(crate) struct SelectedMatch {
 }
 
 impl SelectedMatch {
+    /// Returns how far a round is that begins with replacing this: it ends before the new text, which is not searched.
+    pub(crate) fn round_stand(&self) -> RoundStand {
+        let origin = RoundOrigin { offset: self.start.selection.start, version: self.text.version() };
+        RoundStand { first: self.start.key.clone(), in_file: FileStand { origin: Some(origin), has_passed_end: false } }
+    }
+
     /// Returns the edit that replaces what is selected, or `None` when that is no match of this search: it has to be one as a whole and where it stands, in a
     /// document that is searched. It reads the text and can read folders, so it runs off the user interface thread.
     pub(crate) fn replace(self) -> Option<TextEdit> {

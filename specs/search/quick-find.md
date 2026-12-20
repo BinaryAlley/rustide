@@ -288,6 +288,12 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     bar says when the end of a document was passed. After the last one it says that there are no more matches in the
     documents that are searched, and the next step begins a new round in the document that is active then. The message
     about the end of a document comes only when the match is in that document too (decision, 2026-12-20).
+  - **What belongs to one round** (decision, 2026-12-20): another text, option, place or direction begins a new round, and so
+    does a caret that is no longer at the match to which the last step went. When the text is edited meanwhile, the place
+    where the round began moves along with it. Replace Next goes on with the round that is under way, and one that begins
+    with it ends before the new text. The message that there are no more matches is an informational one (QUICKFIND-040).
+  - The commands of Find in Files do this only when they are run with `goesInRounds`, also for agents. The step then ends
+    with the status `roundEnded` in place of `notFound`.
   - A file that was closed opens in an ordinary tab, not in the preview tab (observed, 2026-12-20).
   - The number says "No matches in this document" as soon as this document has none, and "No matches" only after a step, Find
     All or Replace All found nothing anywhere, until the text, the options or the place change. Nothing is searched in

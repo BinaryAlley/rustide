@@ -9,7 +9,7 @@ use crate::{
     box_control::BoxControl,
     box_look::BoxLook,
     find_box::FindBox,
-    find_box_parts::{centered, recorder},
+    find_box_parts::{centered, recorder, tooltip_shape},
 };
 
 /// What the button is known as.
@@ -49,7 +49,7 @@ impl FindBox {
             .child(recorder(&self.expressions_button_bounds))
             .on_click(context.listener(|this, _, click_window, click_context| this.open_expressions(click_window, click_context)));
         let tooltip = BoxControl::Expressions.tooltip(look);
-        let with_tooltip = TooltipMemory::attach(button, BUTTON, move |_| tooltip.clone(), false, window, context);
+        let with_tooltip = TooltipMemory::attach(button, BUTTON, move |_| tooltip.clone(), tooltip_shape(false, theme), window, context);
         Some(div().flex_none().h_full().child(with_tooltip).children(self.expressions.as_ref().map(|(list, _)| list.clone())))
     }
 

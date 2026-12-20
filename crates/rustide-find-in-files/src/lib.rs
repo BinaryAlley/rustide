@@ -62,6 +62,7 @@ mod search_place;
 mod search_progress;
 mod search_request;
 mod search_result;
+mod search_round;
 mod search_run;
 mod searched_file;
 mod searched_text_part;

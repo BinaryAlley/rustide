@@ -28,6 +28,7 @@ mod path_dialogs;
 mod quick_find;
 mod quick_find_block;
 mod quick_find_border;
+mod quick_find_order;
 mod quick_find_output;
 mod quick_find_places;
 mod start_or_exit;

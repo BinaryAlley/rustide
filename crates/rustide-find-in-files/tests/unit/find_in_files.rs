@@ -77,7 +77,7 @@ fn begin_step_when_the_pattern_cannot_be_used_should_end_and_say_why() {
 
     // Act
     let started = context.update(|app| {
-        let course = StepCourse { direction: StepDirection::Next, start: None, other_start: None };
+        let course = StepCourse { direction: StepDirection::Next, start: None, other_start: None, round: None };
         find.update(app, |this, find_context| this.begin_step(1, (choices, pattern), &SearchPlace::OpenDocuments, (course, DocumentFocus::Moves), find_context))
     });
     settle(&context);

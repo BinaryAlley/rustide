@@ -11,6 +11,22 @@ use crate::{ActiveTheme, ToolbarButtonBounds, to_color};
 /// The most characters of a cut-off text that its tooltip shows, which is more than fits a screen.
 const MOST_CHARACTERS: usize = 10_000;
 
+/// How a tooltip is laid out, besides where it opens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipShape {
+    /// Whether a line that is too long goes on in the next one, instead of making the tooltip wider.
+    pub is_wrapped: bool,
+    /// How many times as large as usual it is, for a control that lies over a zoomed text and grows with it (QUICKFIND-039).
+    pub zoom_factor: f32,
+}
+
+impl From<bool> for TooltipShape {
+    /// Returns the shape of the usual size that is wrapped or not.
+    fn from(is_wrapped: bool) -> Self {
+        Self { is_wrapped, zoom_factor: 1.0 }
+    }
+}
+
 /// A tooltip: dark text, one line or more below each other, in a light box with a gray border (MAINWIN-042, THEMEDARK-105).
 #[derive(Debug, Clone)]
 pub struct TooltipView {
@@ -18,30 +34,31 @@ pub struct TooltipView {
     text: SharedString,
     /// What the tooltip opens below; `None` when it opens at the pointer.
     target: Option<Bounds<Pixels>>,
-    /// Whether a line that is too long goes on in the next one, instead of making the tooltip wider.
-    is_wrapped: bool,
+    /// How it is laid out.
+    shape: TooltipShape,
 }
 
 impl TooltipView {
     /// Returns a tooltip builder that shows `text` at the pointer, for gpui's `tooltip` method.
     pub fn builder(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         let text = text.into();
-        move |_, app| app.new(|_| Self { text: text.clone(), target: None, is_wrapped: false }).into()
+        move |_, app| app.new(|_| Self { text: text.clone(), target: None, shape: false.into() }).into()
     }
 
     /// Returns a tooltip builder that shows what `text` returns then below the toolbar button, or another control, drawn at
     /// `button`, with its left edge at the pointer (MAINWIN-042), for gpui's `tooltip` method. Where there is no room below
-    /// the button it opens above it, and it never leaves the window. When `is_wrapped`, a line wider than the theme's width for that goes on in the next one.
+    /// the button it opens above it, and it never leaves the window. It is laid out as `shape` says.
     pub fn builder_below(
         text: impl Fn(&App) -> SharedString + 'static,
         button: ToolbarButtonBounds,
-        is_wrapped: bool,
+        shape: impl Into<TooltipShape>,
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        let shape = shape.into();
         move |window, app| {
             let left = window.mouse_position().x;
             let target = button.get().map(|bounds| Bounds::new(point(left, bounds.top()), size(px(0.0), bounds.size.height)));
-            let text = if is_wrapped { described_text(&text(app)) } else { text(app) };
-            app.new(|_| Self { text, target, is_wrapped }).into()
+            let text = if shape.is_wrapped { described_text(&text(app)) } else { text(app) };
+            app.new(|_| Self { text, target, shape }).into()
         }
     }
 
@@ -54,7 +71,7 @@ impl TooltipView {
         full_text: impl Fn(&App) -> Option<SharedString> + 'static,
     ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
         move |_, app| match full_text(app).filter(|_| layout.text() != shown) {
-            Some(text) => app.new(|_| Self { text: described_text(&text), target: None, is_wrapped: true }).into(),
+            Some(text) => app.new(|_| Self { text: described_text(&text), target: None, shape: true.into() }).into(),
             None => app.new(|_| EmptyView).into(),
         }
     }
@@ -75,9 +92,9 @@ impl TooltipView {
 
 impl Render for TooltipView {
     fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        let theme = ActiveTheme::of(context);
+        let theme = ActiveTheme::of(context).over_text_at(self.shape.zoom_factor);
         let metrics = &theme.metrics;
-        let tooltip = if self.is_wrapped {
+        let tooltip = if self.shape.is_wrapped {
             let text = div().max_w(px(metrics.tooltip_wrap_width.get())).whitespace_normal().child(self.text.clone());
             Self::render_box(&theme).py(px(metrics.tooltip_text_inset.get())).child(text)
         } else {

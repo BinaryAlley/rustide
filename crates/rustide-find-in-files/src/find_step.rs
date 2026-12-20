@@ -25,6 +25,7 @@ use crate::{
     line_cursor::LineCursor,
     path_key::PathKey,
     search_access::SearchAccess,
+    search_round::{FileStand, RoundCourse, RoundStand},
     search_run::worker_count,
     searched_file::{CurrentText, text_of},
 };
@@ -58,6 +59,8 @@ pub(crate) struct StepCourse {
     pub(crate) start: Option<StepStart>,
     /// Where it starts instead, unless a match is selected.
     pub(crate) other_start: Option<OtherStart>,
+    /// What it has to know as a step of a round, which ends where it began, or `None` when it goes through all files again and again.
+    pub(crate) round: Option<RoundCourse>,
 }
 
 /// A place in the active document where a find step starts although the caret is elsewhere, as the box of Quick Find wants it (QUICKFIND-011): from there it
@@ -81,8 +84,10 @@ pub(crate) struct FoundMatch {
     pub(crate) place: Range<SourcePosition>,
     /// The number of the first edit that is not in the text in which it was found, or `None` when that is every edit since the step began.
     pub(crate) first_edit: Option<u64>,
-    /// Whether the search went over the end of the last file, or the beginning of the first, to get there.
+    /// Whether the search went over the end of the last file, or the beginning of the first, to get there. In a round that is the end of this file.
     pub(crate) has_begun_again: bool,
+    /// How far the round is with it, if it is one.
+    pub(crate) stand: Option<RoundStand>,
 }
 
 /// A search for one match, on threads of its own. Dropping it ends the search.
@@ -102,6 +107,8 @@ struct SharedStep {
     files: Vec<FileToSearch>,
     /// The looks at files, in the order in which their matches count.
     looks: Vec<Look>,
+    /// The key of the file in which the round began, if the step is one of a round.
+    first: Option<PathKey>,
     /// The index of the look that the next thread takes.
     next_look: AtomicUsize,
     /// What is found so far that counts first, with the index of its look.
@@ -114,18 +121,20 @@ struct SharedStep {
 
 /// A look at one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Look {
+pub(crate) struct Look {
     /// The index of the file.
-    file_index: usize,
+    pub(crate) file_index: usize,
     /// Which match in it counts.
-    wanted: WantedMatch,
+    pub(crate) wanted: WantedMatch,
     /// Whether the search has begun again before it.
-    has_begun_again: bool,
+    pub(crate) has_begun_again: bool,
+    /// How far a round is in the file with a match that this finds, or `None` when the step is not one of a round.
+    pub(crate) stand: Option<FileStand>,
 }
 
 /// Which match in a file a find step is after.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum WantedMatch {
+pub(crate) enum WantedMatch {
     /// The first one.
     First,
     /// The last one.
@@ -134,6 +143,10 @@ enum WantedMatch {
     FirstAfter(Range<usize>),
     /// The last one that begins before this offset.
     LastBefore(usize),
+    /// The first one behind this selection, or of all without one, if it begins before this offset.
+    FirstUpTo(Option<Range<usize>>, usize),
+    /// The last one that begins before the second offset, or of all without one, if it does not begin before the first.
+    LastFrom(usize, Option<usize>),
 }
 
 impl FindStep {
@@ -142,7 +155,7 @@ impl FindStep {
     pub(crate) fn begin(
         pattern: TextPattern,
         files: FilesToSearch,
-        course: StepCourse,
+        mut course: StepCourse,
         access: Arc<SearchAccess>,
         executor: &BackgroundExecutor,
     ) -> (Self, Task<Result<Option<FoundMatch>, String>>) {
@@ -155,12 +168,17 @@ impl FindStep {
             access.prepare();
             files.check(&access)?;
             let ordered: Vec<FileToSearch> = files.into_ordered(&stopping).collect();
-            let direction = course.direction;
-            let looks = looks(&ordered, direction, course.start_of(&ready_pattern));
+            let (direction, round) = (course.direction, course.round.take());
+            let start = course.start_of(&ready_pattern);
+            let (looks, first) = match round {
+                Some(known) => known.looks(&ordered, direction, start),
+                None => (looks(&ordered, direction, start), None),
+            };
             let shared = Arc::new(SharedStep {
                 is_stopped: stopping,
                 files: ordered,
                 looks,
+                first,
                 next_look: AtomicUsize::new(0),
                 best: Mutex::default(),
                 access,
@@ -221,7 +239,9 @@ impl SharedStep {
         let current = match look.wanted {
             WantedMatch::First | WantedMatch::Last => text_of(file, &self.access, &self.edited_files),
             // The caret is a place in the text of the document when the step began.
-            WantedMatch::FirstAfter(_) | WantedMatch::LastBefore(_) => text_of(file, &self.access, &EditedFiles::default()),
+            WantedMatch::FirstAfter(_) | WantedMatch::LastBefore(_) | WantedMatch::FirstUpTo(..) | WantedMatch::LastFrom(..) => {
+                text_of(file, &self.access, &EditedFiles::default())
+            }
         };
         let CurrentText { text: FileText::Text(text), first_edit, .. } = current else { return None };
         let parts = if let TextSource::Part(_, parts) = &file.source { Some(parts) } else { None };
@@ -231,14 +251,15 @@ impl SharedStep {
         let start = line.position_of(found.start);
         line.advance_to(found.end);
         let place = start..line.position_of(found.end);
-        Some(FoundMatch { path: file.path.clone(), key: file.key.clone(), place, first_edit, has_begun_again: look.has_begun_again })
+        let stand = self.first.clone().zip(look.stand).map(|(first, in_file)| RoundStand { first, in_file });
+        Some(FoundMatch { path: file.path.clone(), key: file.key.clone(), place, first_edit, has_begun_again: look.has_begun_again, stand })
     }
 }
 
 impl WantedMatch {
     /// Returns the range of the match of `pattern` in `text`, or `None` when there is none or `is_stopped` was set meanwhile. With `parts` only those matches
     /// count that are wholly inside one of them.
-    fn find(&self, text: &str, (pattern, parts): (&Regex, Option<&SearchedParts>), is_stopped: &AtomicBool) -> Option<Range<usize>> {
+    pub(crate) fn find(&self, text: &str, (pattern, parts): (&Regex, Option<&SearchedParts>), is_stopped: &AtomicBool) -> Option<Range<usize>> {
         let has_stopped = || is_stopped.load(Ordering::Relaxed);
         let counts = |found: &Range<usize>| parts.is_none_or(|known| known.contains(&(ByteOffset::new(found.start)..ByteOffset::new(found.end))));
         let behind = |found: &Range<usize>| {
@@ -251,6 +272,12 @@ impl WantedMatch {
             }
             Some(found).filter(counts)
         };
+        let first_behind = |selection: &Range<usize>| {
+            let found = first_from(text.floor_char_boundary(selection.end))?;
+            // The caret is at an empty match once the search has gone there, so that one is not the next.
+            let is_here = found.is_empty() && selection.is_empty() && found.start == selection.end;
+            if is_here { first_from(behind(&found)?) } else { Some(found) }
+        };
         let last_before = |limit: Option<usize>| {
             let goes_on = |start: usize| limit.is_none_or(|end| start < end) && !has_stopped();
             pattern.find_iter(text).map(|found| found.range()).take_while(|found| goes_on(found.start)).filter(counts).last()
@@ -259,25 +286,25 @@ impl WantedMatch {
             Self::First => first_from(0),
             Self::Last => last_before(None),
             Self::LastBefore(limit) => last_before(Some(*limit)),
-            Self::FirstAfter(selection) => {
-                let found = first_from(text.floor_char_boundary(selection.end))?;
-                // The caret is at an empty match once the search has gone there, so that one is not the next.
-                let is_here = found.is_empty() && selection.is_empty() && found.start == selection.end;
-                if is_here { first_from(behind(&found)?) } else { Some(found) }
+            Self::FirstAfter(selection) => first_behind(selection),
+            Self::FirstUpTo(selection, end) => {
+                let first = selection.as_ref().map_or_else(|| first_from(0), first_behind);
+                first.filter(|found| found.start < *end)
             }
+            Self::LastFrom(start, limit) => last_before(*limit).filter(|found| found.start >= *start),
         }
     }
 }
 
 /// Returns the looks that a step in `direction` from `start` takes at `files`, in the order in which their matches count. An active document that is not among
-/// the files is no start: then the search takes all files from one end to the other.
+/// the files is no start: then the search takes all files from one end to the other. Those of a step in a round are in another order ([`RoundCourse::looks`]).
 fn looks(files: &[FileToSearch], direction: StepDirection, start: Option<StepStart>) -> Vec<Look> {
     let start_index = start.as_ref().and_then(|known| files.binary_search_by(|file| file.key.cmp(&known.key)).ok());
     let is_backward = direction == StepDirection::Previous;
     let whole = if is_backward { WantedMatch::Last } else { WantedMatch::First };
     let look = |has_begun_again: bool| {
         let wanted = whole.clone();
-        move |file_index: usize| Look { file_index, wanted: wanted.clone(), has_begun_again }
+        move |file_index: usize| Look { file_index, wanted: wanted.clone(), has_begun_again, stand: None }
     };
     let Some((index, known)) = start_index.zip(start) else {
         let in_order = (0..files.len()).map(look(false));
@@ -288,7 +315,7 @@ fn looks(files: &[FileToSearch], direction: StepDirection, start: Option<StepSta
         StepDirection::Previous => Some(WantedMatch::LastBefore(known.selection.start)),
         StepDirection::SkipFile => None,
     };
-    let here = rest_of_the_file.map(|wanted| Look { file_index: index, wanted, has_begun_again: false });
+    let here = rest_of_the_file.map(|wanted| Look { file_index: index, wanted, has_begun_again: false, stand: None });
     let behind = index.saturating_add(1)..files.len();
     if is_backward {
         // The file where the step starts comes last once more, whole, for what it has on the other side of the caret.

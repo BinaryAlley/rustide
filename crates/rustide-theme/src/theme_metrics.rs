@@ -522,11 +522,14 @@ pub struct ThemeMetrics {
     pub find_box_text_row_height: LogicalPixels,
     /// A row in the list of places.
     pub find_box_place_row_height: LogicalPixels,
+    /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
+    /// are part of a drawing and no size of the theme.
+    pub zoom_factor: f32,
 }
 
 impl ThemeMetrics {
-    /// Returns the metrics with everything `factor` times as large that the box over the editor and its lists are drawn with (QUICKFIND-039). How wide the box
-    /// is stays the width at 100%.
+    /// Returns the metrics with everything `factor` times as large that the box over the editor, its lists, its menu and its tooltips are drawn with
+    /// (QUICKFIND-039). How wide the box is stays the width at 100%.
     pub(crate) fn over_text_at(mut self, factor: f32) -> Self {
         for size in [
             &mut self.find_box_gap,
@@ -555,10 +558,17 @@ impl ThemeMetrics {
             &mut self.icon_size,
             &mut self.menu_row_height,
             &mut self.menu_shortcut_gap,
+            &mut self.menu_icon_column,
+            &mut self.menu_trailing_space,
+            &mut self.menu_separator_height,
+            &mut self.tooltip_height,
+            &mut self.tooltip_text_inset,
+            &mut self.tooltip_wrap_width,
             &mut self.dialog_text_box_text_inset,
         ] {
             *size = LogicalPixels::new(size.get() * factor);
         }
+        self.zoom_factor *= factor;
         self
     }
 }

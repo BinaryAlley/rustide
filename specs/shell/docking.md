@@ -277,7 +277,9 @@ questions.
   first, one thing with each press: a menu or list, a drag, a running operation, the text of a search box, a box such as
   that of Quick Find, and whatever else the spec of that window says. Only then Esc goes to the active document, with its
   caret and selection as they were. From a floating window the main window becomes the active one, and a window that has
-  slid out slides back (DOCK-033). The tool window stays open and keeps its selection. Without a document nothing happens.
+  slid out slides back (DOCK-033). The tool window stays open and keeps its selection. Without a document Esc does nothing, and the
+  command refuses and says why. Esc in the window with results does not stop a search that still runs, which has a command
+  of its own. Esc during a drag ends it, and the tool window stays where it was, docked or floating.
   Every tool window has this from the shell and does nothing for it. The command is `window.go-to-active-document`; agents
   can run it too, as it changes nothing but the focus.
 - **DOCK-044** — **When what has the focus goes away** (decision, 2026-12-19): a tool window that is closed, slides back or whose

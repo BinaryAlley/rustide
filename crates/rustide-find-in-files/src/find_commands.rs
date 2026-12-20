@@ -91,7 +91,7 @@ const FEATURE_PARAMETERS: [CommandParameter; 1] = [CommandParameter {
 }];
 
 /// What they say besides to go from match to match.
-const FEATURE_STEP_PARAMETERS: [CommandParameter; 3] = {
+const FEATURE_STEP_PARAMETERS: [CommandParameter; 4] = {
     let [is_apart] = FEATURE_PARAMETERS;
     let start_at = CommandParameter {
         name: "startAt",
@@ -105,7 +105,13 @@ const FEATURE_STEP_PARAMETERS: [CommandParameter; 3] = {
         kind: ParameterKind::Text,
         is_required: false,
     };
-    [is_apart, start_at, move_focus]
+    let goes_in_rounds = CommandParameter {
+        name: "goesInRounds",
+        description: "Whether the search visits each match once: true or false; false when left out. With true, it goes through an open document from its caret round to its caret, and then through the next one. After the last match the operation ends without one, and the next search begins a new round at the caret of the active document.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    [is_apart, start_at, move_focus, goes_in_rounds]
 };
 
 /// What they say besides to list the matches in only a part of the active document (QUICKFIND-017), or in a tool window (QUICKFIND-036).
@@ -390,6 +396,7 @@ fn request_of(service: &Entity<FindInFiles>, arguments: &CommandArguments, app: 
         tool_window: arguments.get("toolWindow").map(str::to_owned),
         names_part: arguments.get("documentPart").is_some(),
         start_at: number_of(arguments, "startAt")?,
+        goes_in_rounds: flag_of(arguments, "goesInRounds")?.unwrap_or_default(),
         focus: document_focus(arguments)?,
     })
 }

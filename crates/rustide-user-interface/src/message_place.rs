@@ -102,13 +102,18 @@ fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, place: Ra
 /// Selects `place` in the document of `entry` and returns where its caret is then, or `None` when the document has no caret.
 fn select_place(entry: &DocumentEntry, place: &Range<SourcePosition>, app: &mut App) -> Option<TextPosition> {
     entry.caret_position(app)?;
-    let start = text_position(entry, place.start, app);
+    let selected = place_in_document(entry, place, app);
     if place.is_empty() {
-        entry.go_to_position(start, app);
+        entry.go_to_position(selected.start, app);
     } else {
-        entry.select_range(start..text_position(entry, place.end, app), app);
+        entry.select_range(selected, app);
     }
     entry.caret_position(app)
+}
+
+/// Returns `place` as positions in the text of the document of `entry`, such as to see whether it is still selected after [`go_to_place`].
+pub fn place_in_document(entry: &DocumentEntry, place: &Range<SourcePosition>, app: &App) -> Range<TextPosition> {
+    text_position(entry, place.start, app)..text_position(entry, place.end, app)
 }
 
 /// Returns `position`, whose column counts UTF-16 units, as a position in the text of the document of `entry`. Without a column it is the start of the line.

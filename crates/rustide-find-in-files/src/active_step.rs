@@ -38,6 +38,8 @@ pub(crate) enum StepStatus {
     },
     /// There is no match.
     NotFound,
+    /// There is no other match: the round that it belongs to has visited them all.
+    RoundEnded,
     /// It was ended before it found one.
     Stopped,
 }
@@ -52,7 +54,7 @@ impl ActiveStep {
     pub(crate) const fn running(&self) -> Option<&FindStep> {
         match &self.status {
             StepStatus::Running { step, .. } => step.as_ref(),
-            StepStatus::Found { .. } | StepStatus::NotFound | StepStatus::Stopped => None,
+            StepStatus::Found { .. } | StepStatus::NotFound | StepStatus::RoundEnded | StepStatus::Stopped => None,
         }
     }
 
@@ -62,6 +64,7 @@ impl ActiveStep {
             StepStatus::Running { .. } => ("running", None),
             StepStatus::Found { path, position, has_begun_again } => ("found", Some((path, position, *has_begun_again))),
             StepStatus::NotFound => ("notFound", None),
+            StepStatus::RoundEnded => ("roundEnded", None),
             StepStatus::Stopped => ("stopped", None),
         };
         json!({

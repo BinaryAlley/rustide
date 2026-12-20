@@ -10,6 +10,7 @@ use crate::{
     },
     quick_find_shell::{FIND_NEXT, QUICK_FIND, QuickFindShell},
     replace_shell::{NEW_TEXT, QUICK_REPLACE},
+    tooltips::tooltip_bounds,
 };
 
 /// The zooms of the tests, each with its command and how large the box is beside that at 100%.
@@ -69,15 +70,13 @@ fn box_when_the_editor_is_zoomed_should_grow_and_shrink_with_it() {
     }
 }
 
-/// Covers QUICKFIND-039: the lists of the box grow with it, but the menu of Find Next keeps its size.
+/// Covers QUICKFIND-039: the lists of the box grow and shrink with it, and so does the menu of Find Next.
 #[test]
-fn lists_when_the_editor_is_zoomed_should_follow_but_for_the_menu() {
+fn lists_when_the_editor_is_zoomed_should_grow_and_shrink_with_it() {
     for (zoom, factor) in ZOOMS {
-        for (opener, parts, follows) in [
-            (TEXT_LIST_BUTTON, [TEXT_LIST, text_row(0)], true),
-            (PLACE, [PLACE_LIST, place_row(0)], true),
-            (FIND_NEXT_MENU_BUTTON, [FIND_NEXT_MENU, "menu-0-row-0"], false),
-        ] {
+        for (opener, parts) in
+            [(TEXT_LIST_BUTTON, [TEXT_LIST, text_row(0)]), (PLACE, [PLACE_LIST, place_row(0)]), (FIND_NEXT_MENU_BUTTON, [FIND_NEXT_MENU, "menu-0-row-0"])]
+        {
             // Arrange
             let mut shell = opened(QUICK_FIND).expect("the box opens");
             click(&mut shell, opener);
@@ -91,8 +90,30 @@ fn lists_when_the_editor_is_zoomed_should_follow_but_for_the_menu() {
             // Assert
             for (part, at_first) in parts.into_iter().zip(plain) {
                 let zoomed = bounds_of(&mut shell, part);
-                assert!(is_scaled(zoomed, at_first, if follows { factor } else { 1.0 }), "{zoom}, {part}: {zoomed:?} beside {at_first:?}");
+                assert!(is_scaled(zoomed, at_first, factor), "{zoom}, {part}: {zoomed:?} beside {at_first:?}");
             }
+        }
+    }
+}
+
+/// Covers QUICKFIND-039: a tooltip of the box has the zoom too, and is as before when the zoom is taken back.
+#[test]
+fn tooltip_when_the_editor_is_zoomed_should_grow_and_shrink_with_it() {
+    for (zoom, factor) in ZOOMS {
+        for part in [CLOSE_BUTTON, OPTION_BUTTONS[0], TEXT] {
+            // Arrange
+            let mut shell = opened(QUICK_FIND).expect("the box opens");
+            let plain = tooltip_bounds(&mut shell, part).expect("the control has a tooltip");
+
+            // Act
+            shell.run(zoom, &[]);
+
+            // Assert
+            let zoomed = tooltip_bounds(&mut shell, part).expect("the control has a tooltip");
+            assert!(is_scaled(zoomed, plain, factor), "{zoom}, {part}: {zoomed:?} beside {plain:?}");
+            shell.run(NO_ZOOM, &[]);
+            let after = tooltip_bounds(&mut shell, part).expect("the control has a tooltip");
+            assert_eq!(after.size, plain.size, "{zoom}, {part}: back at 100%");
         }
     }
 }

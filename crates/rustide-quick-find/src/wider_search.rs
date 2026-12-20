@@ -4,7 +4,7 @@
 use gpui::{App, Context, Entity};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text_search::{SearchOption, TextQuery};
-use rustide_user_interface::{CommandDispatcher, FileSearchEnd, FileSearchOutcome, NewText};
+use rustide_user_interface::{CommandDispatcher, FileSearchEnd, FileSearchOutcome, FileSearches, NewText};
 
 use crate::{
     box_place::{BoxPlace, FIND_ALL_IN_FILES},
@@ -136,6 +136,7 @@ pub(crate) fn follow_end(quick_find: &Entity<QuickFind>, end: FileSearchEnd<'_>,
     let is_wanted = search.read(app).looks_for(&ended.query, ended.place);
     let status = match end.outcome {
         FileSearchOutcome::WentTo(_) | FileSearchOutcome::Listed(_) => Some(LastStepStatus::Found),
+        FileSearchOutcome::NotFound if end.is_end_of_round => Some(LastStepStatus::NotFound(FileSearches::NO_MORE_MATCHES.to_owned())),
         FileSearchOutcome::NotFound => Some(LastStepStatus::NotFound(not_found(&ended.query))),
         FileSearchOutcome::Stopped => None,
     };
@@ -148,7 +149,7 @@ pub(crate) fn follow_end(quick_find: &Entity<QuickFind>, end: FileSearchEnd<'_>,
         if let Some(operation) = ended.step() {
             this.end_file_step(operation, status.map(|known| LastStep { operation, status: known, replacement_count }), context);
         }
-        if is_wanted && end.outcome == FileSearchOutcome::NotFound {
+        if is_wanted && end.outcome == FileSearchOutcome::NotFound && !end.is_end_of_round {
             this.note_found_nowhere(context);
         }
     });
@@ -241,10 +242,10 @@ fn search_arguments(query: &TextQuery, place: BoxPlace) -> CommandArguments {
     SearchOption::ALL.into_iter().fold(named, |given, option| given.with(option.name(), query.is_on(option).to_string()))
 }
 
-/// Returns the same for a step that begins where the box of `search` does, while the focus is at `focus`. It goes from text to text with the step, stays in a
-/// tool window, and goes from box to box with [`take_box_along`].
+/// Returns the same for a step that begins where the box of `search` does, while the focus is at `focus`. It belongs to a round that ends, and it goes from
+/// text to text with the step, stays in a tool window, and goes from box to box with [`take_box_along`].
 fn step_arguments(search: &Entity<DocumentSearch>, (query, place): (&TextQuery, BoxPlace), focus: FocusPlace, app: &App) -> CommandArguments {
-    let arguments = search_arguments(query, place).with("moveFocus", (focus == FocusPlace::Document).to_string());
+    let arguments = search_arguments(query, place).with("moveFocus", (focus == FocusPlace::Document).to_string()).with("goesInRounds", "true");
     let known = search.read(app);
     // From a tool window the steps begin at the caret of the active document.
     match known.box_start().filter(|_| known.text.path().is_some()) {

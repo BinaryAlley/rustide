@@ -41,11 +41,12 @@ impl MenuGeometry {
     /// Lays out a menu with rows of `shapes`, whose longest label and longest shortcut text are `longest_label` and
     /// `longest_shortcut` wide.
     pub fn new(shapes: &[MenuRowShape], longest_label: f32, longest_shortcut: f32, metrics: &ThemeMetrics) -> Self {
-        let label_left = BORDER + metrics.menu_icon_column.get() + LABEL_GAP;
+        let padding = VERTICAL_PADDING * metrics.zoom_factor;
+        let label_left = BORDER + metrics.menu_icon_column.get() + LABEL_GAP * metrics.zoom_factor;
         let shortcut_left = label_left + longest_label + metrics.menu_shortcut_gap.get();
         let width = shortcut_left + longest_shortcut + metrics.menu_trailing_space.get() + BORDER;
         let mut row_tops = Vec::with_capacity(shapes.len());
-        let mut top = BORDER + VERTICAL_PADDING;
+        let mut top = BORDER + padding;
         for shape in shapes {
             row_tops.push(top);
             top += match shape {
@@ -53,7 +54,7 @@ impl MenuGeometry {
                 MenuRowShape::Separator => metrics.menu_separator_height.get(),
             };
         }
-        Self { width, height: top + VERTICAL_PADDING + BORDER, label_left, shortcut_left, row_tops }
+        Self { width, height: top + padding + BORDER, label_left, shortcut_left, row_tops }
     }
 }
 

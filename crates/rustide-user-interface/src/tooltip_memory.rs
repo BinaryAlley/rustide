@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
 };
 
-use crate::{ToolbarButtonBounds, TooltipView};
+use crate::{ToolbarButtonBounds, TooltipShape, TooltipView};
 
 /// What a toolbar button, or another control with a 1 px border, remembers from one frame to the next so that its tooltip opens below it and stays away once
 /// the user has done something with it, until the pointer has left the control and rests on it again (MAINWIN-042).
@@ -36,23 +36,24 @@ impl TooltipMemory {
         self.tooltip_from(move |_| text.clone(), false)
     }
 
-    /// Returns what [`tooltip`](Self::tooltip) does for the text that `text` returns when the tooltip shows. `is_wrapped` says whether a line that is too long
-    /// goes on in the next one.
+    /// Returns what [`tooltip`](Self::tooltip) does for the text that `text` returns when the tooltip shows. It is laid out as `shape`
+    /// says.
     pub(crate) fn tooltip_from(
         &self,
         text: impl Fn(&App) -> SharedString + 'static,
-        is_wrapped: bool,
+        shape: impl Into<TooltipShape>,
     ) -> Option<impl Fn(&mut Window, &mut App) -> AnyView + 'static> {
-        (!self.is_kept_away).then(|| TooltipView::builder_below(text, Rc::clone(&self.bounds), is_wrapped))
+        (!self.is_kept_away).then(|| TooltipView::builder_below(text, Rc::clone(&self.bounds), shape))
     }
 
     /// Returns `element`, a control without a border that is known by `key` in its view, with the tooltip that `text` words when it shows. A press on the
-    /// element keeps the tooltip away. `is_wrapped` says whether a line that is too long goes on in the next one. The element has to be a `relative` one.
+    /// element keeps the tooltip away. The tooltip is laid out as `shape` says, for which `true` is one of the usual size whose long lines go on in the next
+    /// one. The element has to be a `relative` one.
     pub fn attach(
         element: Stateful<Div>,
         key: &str,
         text: impl Fn(&App) -> SharedString + 'static,
-        is_wrapped: bool,
+        shape: impl Into<TooltipShape>,
         window: &mut Window,
         app: &mut App,
     ) -> Stateful<Div> {
@@ -61,7 +62,7 @@ impl TooltipMemory {
         // The recorder reaches 1 px out of what holds it, for a border that this control does not have.
         let recorder = div().absolute().inset(px(1.0)).child(Self::render_recorder(&memory, app));
         let remembering = element.capture_any_mouse_down(move |_, _, press_app| Self::press(&pressed, press_app)).child(recorder);
-        match memory.read(app).tooltip_from(text, is_wrapped) {
+        match memory.read(app).tooltip_from(text, shape) {
             Some(tooltip) => remembering.tooltip(tooltip),
             None => remembering,
         }

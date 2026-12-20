@@ -350,24 +350,21 @@ fn place_when_it_is_gone_should_become_the_document() {
     }
 }
 
-/// Covers QUICKFIND-030, QUICKFIND-035 and FINDFILES-023: Enter goes through the files of the place, and the box goes along with its text, its options, its
-/// place and the focus. It begins again after the last match, and only then the status bar changes. What the window "Find and Replace" has does not count and
-/// stays.
+/// Covers QUICKFIND-011, QUICKFIND-030 and QUICKFIND-035: Enter goes through the files of the place, and the box goes along with its text, its options, its
+/// place and the focus. Only the document begins again by itself. What the window "Find and Replace" has does not count and stays.
 #[test]
 fn enter_when_a_wider_place_is_chosen_should_take_the_box_from_file_to_file() {
     let (cart, price, open) = ("Shop/App/Cart.cs", "Shop/App/Price.cs", "Shop/Library/Open.txt");
     for (place, places) in [
         ("entire-solution", &[(cart, 0..4), (cart, 9..13), (price, 2..6), (open, 5..9)][..]),
         ("current-project", &[(cart, 0..4), (cart, 9..13), (price, 2..6)]),
-        ("current-document", &[(cart, 0..4), (cart, 9..13)]),
+        ("current-document", &[(cart, 0..4), (cart, 9..13), (cart, 0..4)]),
     ] {
         // Arrange
         let mut shell = PlacesShell::with_box(&[cart], "cart", place).expect("the workbench opens");
         let before = shell.narrow_the_window();
 
-        for (number, expected) in places.iter().cycle().take(places.len() + 2).enumerate() {
-            shell.clear_status();
-
+        for (number, expected) in places.iter().enumerate() {
             // Act
             shell.press("enter");
 
@@ -378,29 +375,25 @@ fn enter_when_a_wider_place_is_chosen_should_take_the_box_from_file_to_file() {
             let shown = shell.shown(expected.0, ["text", "matchCase", "matchWholeWord", "useRegularExpressions", "place"]);
             assert_eq!(shown, [json!("cart"), json!(true), json!(false), json!(false), json!(place)], "{case}");
             assert_eq!(shell.shell.text(), text_of(expected.0), "{case}: the key went into the text");
-            assert_eq!(shell.status() != UNTOUCHED, number == places.len(), "{case}: {}", shell.status());
         }
         assert_eq!(shell.of_the_window(), before, "{place}");
         assert_eq!(shell.results(), Vec::new(), "{place}");
     }
 }
 
-/// Covers QUICKFIND-035 and FINDFILES-023: the other way round, from the first match to the last one of all.
+/// Covers QUICKFIND-035: the other way round, from the last match of a file to its first one, and from the first file to the last one.
 #[test]
 fn shift_enter_when_a_wider_place_is_chosen_should_go_back_from_file_to_file() {
     // Arrange
     let mut shell = PlacesShell::with_box(&["Shop/App/Cart.cs"], "cart", "entire-solution").expect("the workbench opens");
-    let places = [("Shop/Library/Open.txt", 5..9), ("Shop/App/Price.cs", 2..6), ("Shop/App/Cart.cs", 9..13), ("Shop/App/Cart.cs", 0..4)];
+    let places = [("Shop/App/Cart.cs", 9..13), ("Shop/App/Cart.cs", 0..4), ("Shop/Library/Open.txt", 5..9), ("Shop/App/Price.cs", 2..6)];
 
     for (number, expected) in places.into_iter().enumerate() {
-        shell.clear_status();
-
         // Act
         shell.press("shift-enter");
 
         // Assert
         assert_eq!((shell.open_boxes(), shell.at()), (vec![expected.0], expected), "step {number}");
-        assert_eq!(shell.status() != UNTOUCHED, number == 0, "step {number}: {}", shell.status());
     }
 }
 
@@ -416,7 +409,7 @@ fn enter_when_all_open_documents_are_searched_should_open_no_other_file() {
     shell.choose("text", "cart");
     shell.choose("place", "all-open-documents");
 
-    for expected in [("Shop/App/Price.cs", 2..6), ("Outside/Loose.txt", 4..8), ("Shop/App/Price.cs", 2..6)] {
+    for expected in [("Shop/App/Price.cs", 2..6), ("Outside/Loose.txt", 4..8), ("Outside/Loose.txt", 4..8)] {
         // Act
         shell.press("enter");
 

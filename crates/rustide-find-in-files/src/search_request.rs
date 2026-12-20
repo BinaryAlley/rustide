@@ -21,6 +21,8 @@ pub(crate) struct SearchRequest {
     pub(crate) names_part: bool,
     /// Where in the active document a step begins, in bytes, unless a match is selected there. Without it that is the selection.
     pub(crate) start_at: Option<usize>,
+    /// Whether a step is one of a round that visits each match once and then ends (QUICKFIND-035).
+    pub(crate) goes_in_rounds: bool,
     /// What happens to the focus when a step goes to a match.
     pub(crate) focus: DocumentFocus,
 }

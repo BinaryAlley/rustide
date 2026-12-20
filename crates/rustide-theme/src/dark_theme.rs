@@ -480,6 +480,7 @@ const fn dark_metrics() -> ThemeMetrics {
         find_box_text_list_difference: LogicalPixels::new(5.0),
         find_box_text_row_height: LogicalPixels::new(20.0),
         find_box_place_row_height: LogicalPixels::new(18.0),
+        zoom_factor: 1.0,
     }
 }
 
