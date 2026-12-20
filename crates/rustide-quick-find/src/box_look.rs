@@ -23,6 +23,8 @@ pub(crate) struct BoxLook {
     pub(crate) is_nowhere: bool,
     /// Whether a search runs, which ends when the text is emptied.
     pub(crate) is_searching: bool,
+    /// Whether something that was started in the box runs for longer than a moment, which a moving line says (QUICKFIND-050).
+    pub(crate) takes_long: bool,
     /// Which way the button in the box goes.
     pub(crate) direction: StepDirection,
 }
@@ -55,8 +57,8 @@ impl BoxLook {
         self.error.is_some() || (has_no_match && !self.query.text.is_empty() && !self.place.is_wider())
     }
 
-    /// Returns what the box says about the number of matches in the document, which is nothing without a text that can be looked for. Where a wider place is
-    /// searched, others can have some, so it says that there are none at all only when that is known (QUICKFIND-035).
+    /// Returns what the status bar says about the number of matches in the document, which is nothing without a text that can be looked for. Where a wider
+    /// place is searched, others can have some, so it says that there are none at all only when that is known (QUICKFIND-035).
     pub(crate) fn number_text(&self) -> String {
         if self.query.text.is_empty() || self.error.is_some() {
             return String::new();

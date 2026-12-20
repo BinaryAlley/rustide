@@ -5,8 +5,11 @@ use rustide_user_interface::StatusMessage;
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
-use crate::find_shell::{
-    FIND_NEXT, FIND_PREVIOUS, FindShell, SEARCH, SKIP_FILE, STOP, file_name, items, many_files, needle_in_the_last_file, operation, refusal, shop, value_at,
+use crate::{
+    agents::run_as_agent,
+    find_shell::{
+        FIND_NEXT, FIND_PREVIOUS, FindShell, SEARCH, SKIP_FILE, STOP, file_name, items, many_files, needle_in_the_last_file, operation, refusal, shop, value_at,
+    },
 };
 
 /// What the commands search for in the files of [`many_files`].
@@ -89,6 +92,28 @@ fn find_previous_when_repeated_should_go_through_every_match_backward_and_begin_
         // The first step goes back from the first match of all to the last one, and so does the last step.
         let has_begun_again = number == 0 || number == every_match.len();
         assert_eq!(found(&shell), (name.clone(), *line, *column, has_begun_again), "step {number}");
+    }
+}
+
+/// Covers QUICKFIND-035: a search in rounds that finds nothing in its first step ends with the status `notFound`, as often as it is run, because no round has
+/// ended. The document and the selection stay.
+#[test]
+fn find_next_when_a_round_finds_nothing_at_all_should_not_say_that_it_ended() {
+    for command in [FIND_NEXT, FIND_PREVIOUS] {
+        // Arrange
+        let (shell, _names, _files) = searched_files(2).expect("the shell can be set up");
+        shell.run(FIND_NEXT, &TOTAL);
+        let before = shell.active_document();
+
+        for number in 0..2 {
+            // Act
+            run_as_agent(&shell, command, &[("text", "nowhere"), ("lookIn", "entire-solution"), ("goesInRounds", "true")]);
+
+            // Assert
+            let step = last_step(&shell);
+            assert_eq!((value_at(&step, "/status"), value_at(&step, "/path")), (&json!("notFound"), &Value::Null), "{command}, step {number}");
+            assert_eq!(shell.active_document(), before, "{command}, step {number}");
+        }
     }
 }
 

@@ -20,6 +20,7 @@ fn look_with(number: Option<MatchNumber>) -> BoxLook {
         place_label: "Current document".into(),
         is_nowhere: false,
         is_searching: false,
+        takes_long: false,
         direction: StepDirection::Next,
     }
 }

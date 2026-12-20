@@ -160,6 +160,12 @@ impl ResultSet {
         self.search.as_ref().is_some_and(ActiveSearch::is_running)
     }
 
+    /// Returns whether the window still has something to do: a search or a replacement runs, or the rows of the results are still put together, which can go
+    /// on after the last file was searched (FINDFILES-031).
+    pub(crate) fn is_at_work(&self) -> bool {
+        self.is_running() || self.showing.is_some()
+    }
+
     /// Returns whether a replacement runs.
     pub(crate) fn is_replacing(&self) -> bool {
         self.search.as_ref().is_some_and(ActiveSearch::is_replacing)

@@ -70,6 +70,12 @@ pub(crate) fn render_status_bar(theme: &Theme, window: &mut Window, app: &mut Ap
     let shown_groups = groups.iter().filter(|(_, width)| *width > Pixels::ZERO);
     let taken = shown_groups.filter_map(|(id, width)| Some(running.distance(id)? + *width)).fold(right_width, Pixels::max);
     let message_room = window_width - taken - px(metrics.status_bar_message_left.get() + metrics.status_bar_message_gap.get());
+    let gap = px(metrics.status_bar_message_gap.get());
+    let standing = StatusMessage::standing_text(app);
+    let standing_width = standing.as_ref().map_or(Pixels::ZERO, |text| text_width(window, theme, text).ceil() + gap);
+    let shows_message = standing.is_none() || StatusMessage::text(app) != StatusMessage::READY;
+    let message = shows_message.then(|| render_message(theme, (message_room - standing_width).max(Pixels::ZERO), window, app));
+    let standing = standing.map(|text| div().debug_selector(|| "status-bar-standing-text".to_owned()).flex_none().whitespace_nowrap().child(text));
     let DrawnItems { running: running_items, right, left_out } = render_items(&items, &without_room, theme, window, app);
     let bar = div()
         .relative()
@@ -77,7 +83,7 @@ pub(crate) fn render_status_bar(theme: &Theme, window: &mut Window, app: &mut Ap
         .flex_none()
         .bg(to_color(theme.colors.status_bar_fill))
         .text_color(to_color(theme.colors.status_bar_text))
-        .child(part_of_bar().left(px(metrics.status_bar_message_left.get())).child(render_message(theme, message_room.max(Pixels::ZERO), window, app)))
+        .child(part_of_bar().left(px(metrics.status_bar_message_left.get())).gap(gap).children(standing).children(message))
         .children(render_running(running_items, &running))
         .child(part_of_bar().right_0().children(right));
     let drawn = DrawnStatusBar { left_out, running };
@@ -97,6 +103,7 @@ pub(crate) fn status_bar_state(app: &App) -> Value {
         .collect();
     let command = StatusMessage::command(app);
     present_fields(json!({
+        "standingText": StatusMessage::standing_text(app).as_deref(),
         "text": StatusMessage::text(app).as_ref(),
         "command": command.map(CommandId::as_str),
         "isImplemented": command.map(|id| CommandDispatcher::is_implemented(app, id)),

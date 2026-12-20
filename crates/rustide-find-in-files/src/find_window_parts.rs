@@ -20,6 +20,7 @@ use crate::{
     find_control::FindControl,
     find_page::FindPage,
     find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, WrongText, set_choice},
+    results_window::progress_line,
     window_commands::CHOOSE_FOLDERS,
 };
 
@@ -329,7 +330,8 @@ impl Render for FindWindow {
                 .child(div().flex_none().h(to_pixels(metrics.find_text_box_gap)))
                 .child(div().flex_none().h(to_pixels(metrics.find_check_box_pitch)));
         }
-        div()
+        let progress = self.has_moving_line(context).then(|| progress_line(("find-window-progress", "find-window-progress-part"), context));
+        let contents = div()
             .id("find-window")
             .key_context(FIND_KEY_CONTEXT)
             .capture_key_down(context.listener(Self::give_key_to_list))
@@ -339,7 +341,9 @@ impl Render for FindWindow {
             .pl(to_pixels(metrics.find_window_left_inset))
             .pr(to_pixels(metrics.find_window_right_inset))
             .child(controls.child(gap()).child(self.render_buttons(&theme, context)))
-            .children(self.open_list.as_ref().map(|list| list.popup.clone()))
+            .children(self.open_list.as_ref().map(|list| list.popup.clone()));
+        // The line stays at the edge when the window is too low for everything and scrolls.
+        div().relative().size_full().child(contents).children(progress)
     }
 }
 

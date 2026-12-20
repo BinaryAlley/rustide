@@ -201,6 +201,26 @@ fn enter_when_the_text_changes_should_begin_a_new_round() {
     go(&mut shell, "enter", &[(CART, 0..4, Message::End), (CART, 9..13, Message::None), (PRICE, 2..6, Message::Any)]);
 }
 
+/// Covers QUICKFIND-035: a caret at the end of the last match with nothing selected is no longer at the match, so a new round begins.
+#[test]
+fn enter_when_the_match_is_not_selected_any_more_should_begin_a_new_round() {
+    // Arrange: the round began before the second cart, so it has only the first one left in this document.
+    let mut shell = PlacesShell::new(&[CART]).expect("the workbench opens");
+    place_caret(&shell, CART, 5);
+    shell.run("edit.quick-find", &[]);
+    for (choice, value) in [("text", "cart"), ("matchCase", "true"), ("place", "current-project")] {
+        shell.choose(choice, value);
+    }
+    go(&mut shell, "enter", &[(CART, 9..13, Message::None)]);
+
+    // Act
+    shell.run("editor.set-selection", &[("anchor", "13"), ("head", "13")]);
+
+    // Assert
+    let round = [(CART, 0..4, Message::End), (CART, 9..13, Message::None), (PRICE, 2..6, Message::Any), (PRICE, 2..6, Message::NoMore)];
+    go(&mut shell, "enter", &round);
+}
+
 /// Covers QUICKFIND-035: the box that moved along has the focus and its text is selected, so that typing takes its place. In the document that it has left
 /// the last match stays selected.
 #[test]

@@ -5,7 +5,7 @@
 
 use std::error::Error;
 
-use gpui::{Hsla, Pixels, Point, Quad, point, px};
+use gpui::{Hsla, Pixels, Point, Quad, Rgba, point, px};
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{CommandDispatcher, OutputService, StatusMessage, to_color};
@@ -19,6 +19,9 @@ const LINES: [&str; 5] = ["a cart one", "cart two", "box", "", "my cart"];
 
 /// The text of the document.
 const SHOP: &str = "cart\nbox cart\n";
+
+/// Lines of which the first three are a paragraph with a match in the first and in the third one.
+const PARAGRAPH: [&str; 5] = ["cart one", "box", "cart two", "", "box"];
 
 /// The whole box.
 const BOX: &str = "quick-find-box";
@@ -146,7 +149,8 @@ impl OutputShell {
         let Some(bounds) = self.shell.window.debug_bounds(name) else { return Vec::new() };
         let place: Point<Pixels> = point(bounds.left() + px(2.0), bounds.center().y);
         let (quads, scale): (Vec<Quad>, f32) = self.shell.window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
-        quads.iter().rev().filter(|quad| quad.bounds.contains(&place.scale(scale))).filter_map(|quad| quad.background.as_solid()).collect()
+        let is_there = |quad: &&Quad| quad.bounds.contains(&place.scale(scale)) && quad.content_mask.bounds.contains(&place.scale(scale));
+        quads.iter().rev().filter(is_there).filter_map(|quad| quad.background.as_solid()).collect()
     }
 
     /// Returns what is selected in the document, from its anchor to its head.
@@ -154,6 +158,62 @@ impl OutputShell {
         let editor = self.shell.editor();
         ["/selection/anchor", "/selection/head"].map(|end| editor.pointer(end).cloned().unwrap_or_default())
     }
+}
+
+/// What is to be seen behind the letters of the output [`PARAGRAPH`] while the paragraph is searched and its first match is selected.
+struct Surfaces {
+    /// The mark of the selected match.
+    selected: Rgba,
+    /// The mark of the other match.
+    other: Rgba,
+    /// The block that is searched, where it has no match.
+    block: Rgba,
+    /// The background of the output.
+    background: Rgba,
+}
+
+impl Surfaces {
+    /// Searches the paragraph, goes to its first match, and reads the colors.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up, or that the first match is not selected then.
+    fn read() -> Result<Self, Box<dyn Error>> {
+        let mut shell = OutputShell::new(&PARAGRAPH)?;
+        shell.press("ctrl-home ctrl-f");
+        shell.choose("text", "cart");
+        shell.choose("place", "current-block");
+        shell.press("enter");
+        let shown = shell.shown(["place", "selectedMatch", "matchCount"]);
+        if shown != [json!("current-block"), json!(1), json!(2)] {
+            return Err(format!("the first match of the paragraph is not selected: {shown:?}").into());
+        }
+        let [selected, block, other, background] = [0, 1, 2, 4].map(|index| seen_color(&shell.colors_behind(index)));
+        Ok(Self { selected, other, block, background })
+    }
+}
+
+/// Returns the color to be seen where `painted` lie on one another, the uppermost first.
+fn seen_color(painted: &[Hsla]) -> Rgba {
+    let black = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+    painted.iter().rev().fold(black, |below, color| {
+        let above = Rgba::from(*color);
+        let mixed = |upper: f32, lower: f32| upper.mul_add(above.a, lower * (1.0 - above.a));
+        Rgba { r: mixed(above.r, below.r), g: mixed(above.g, below.g), b: mixed(above.b, below.b), a: 1.0 }
+    })
+}
+
+/// Returns the contrast of `first` to `second`, from 1 to 21, as the guidelines for web pages (WCAG 2) work it out.
+fn contrast(first: Rgba, second: Rgba) -> f32 {
+    let linear = |share: f32| if share <= 0.040_45 { share / 12.92 } else { ((share + 0.055) / 1.055).powf(2.4) };
+    let luminance = |color: Rgba| 0.2126_f32.mul_add(linear(color.r), 0.7152_f32.mul_add(linear(color.g), 0.0722 * linear(color.b)));
+    let (lighter, darker) = (luminance(first).max(luminance(second)), luminance(first).min(luminance(second)));
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+/// Returns how far the channel apart is in which `first` and `second` differ most, from 0 to 1.
+fn distance(first: Rgba, second: Rgba) -> f32 {
+    [first.r - second.r, first.g - second.g, first.b - second.b].into_iter().map(f32::abs).fold(0.0, f32::max)
 }
 
 /// Covers QUICKFIND-031, QUICKFIND-036 and OUTPUT-034: Ctrl+F in the window opens the box in the upper right corner of the output, with the controls that it
@@ -449,6 +509,50 @@ fn marks_when_the_output_has_matches_should_have_a_color_of_their_own() {
     let after = shell.colors_behind(1);
     assert!(after.len() > before.len(), "no mark is painted: {before:?}, {after:?}");
     assert_ne!(after.first(), Some(&to_color(Theme::dark().colors.find_match)), "the mark looks as in the editor");
+}
+
+/// Covers QUICKFIND-036: the text of the output can be read on the mark of the selected match, whatever kind of line it is in. The plain and the gray text have
+/// a contrast of 4.5 to it at least, the lines in other colors one of 3.
+#[test]
+fn selected_match_when_the_output_has_it_should_leave_the_text_readable() {
+    // Arrange
+    let colors = Theme::dark().colors;
+    let texts = [
+        ("without colors", colors.output_text, 4.5),
+        ("Build Message", colors.output_build_message, 3.0),
+        ("Build Text", colors.output_build_text, 4.5),
+        ("Error", colors.output_error, 3.0),
+        ("Warning", colors.output_warning, 3.0),
+        ("Information", colors.output_information, 3.0),
+        ("Custom 1", colors.output_first_custom, 3.0),
+        ("Custom 2", colors.output_second_custom, 3.0),
+        ("Custom 3", colors.output_third_custom, 3.0),
+        ("Custom 4", colors.output_fourth_custom, 3.0),
+    ];
+
+    // Act
+    let surfaces = Surfaces::read().expect("the workbench opens");
+
+    // Assert
+    let contrasts = texts.map(|(kind, text, least)| (kind, contrast(Rgba::from(to_color(text)), surfaces.selected), least));
+    assert!(contrasts.iter().all(|(_, actual, least)| actual >= least), "the contrast is too low on {:?}: {contrasts:?}", surfaces.selected);
+}
+
+/// Covers QUICKFIND-036: the mark of the selected match differs clearly from those of the other matches, from the block that is searched and from the
+/// background. The block, which is to stay behind the text, is the measure: the mark is at least three times as far from each as the block is from the
+/// background.
+#[test]
+fn selected_match_when_the_output_has_it_should_stand_out() {
+    // Act
+    let Surfaces { selected, other, block, background } = Surfaces::read().expect("the workbench opens");
+
+    // Assert
+    let measure = distance(block, background);
+    assert!(measure > 0.0, "the block cannot be seen: {block:?}");
+    for (surface, color) in [("the other match", other), ("the block", block), ("the background", background)] {
+        let actual = distance(selected, color);
+        assert!(actual >= 3.0 * measure, "{surface}: {selected:?} is {actual} from {color:?}, the block {measure} from the background");
+    }
 }
 
 /// Covers QUICKFIND-013 and QUICKFIND-036: when the output does not have the text, the search text has the red border and the box says so.

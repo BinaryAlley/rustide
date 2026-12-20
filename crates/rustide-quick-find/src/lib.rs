@@ -18,6 +18,7 @@ mod incremental_commands;
 mod incremental_search;
 mod last_step;
 mod match_search;
+mod ongoing_work;
 mod open_box;
 mod quick_find;
 mod quick_find_settings;

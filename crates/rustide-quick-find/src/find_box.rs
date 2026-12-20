@@ -1,5 +1,7 @@
 //! The [`FindBox`] type: the box over the editor (QUICKFIND-001, QUICKFIND-002).
 
+use std::mem;
+
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, SharedString, Subscription, WeakEntity,
     Window, point,
@@ -22,6 +24,7 @@ use crate::{
         CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, QUICK_REPLACE, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT, SET_CHOICE, has_find_in_files,
         has_replace_in_files,
     },
+    ongoing_work::BoxUsed,
     quick_find_settings::box_width,
 };
 
@@ -47,6 +50,8 @@ pub(crate) struct FindBox {
     pub(crate) expressions: Option<(Entity<ExpressionList>, Subscription)>,
     /// The drag of the grip that is under way.
     pub(crate) drag: Option<GripDrag>,
+    /// Whether the focus was in the box when it was drawn last.
+    pub(crate) was_focused: bool,
     /// Whether the focus that comes to the box next is for the new text.
     pub(crate) is_new_text_wanted: bool,
     /// Where the box was drawn last.
@@ -165,6 +170,7 @@ impl FindBox {
             highlight: RowHighlight::default(),
             menu: None,
             expressions: None,
+            was_focused: false,
             is_new_text_wanted: false,
             drag: None,
             bounds: ToolbarButtonBounds::default(),
@@ -387,6 +393,19 @@ impl FindBox {
             }
             window.focus(&self.new_text.field.focus_handle(context), context);
         }
+    }
+
+    /// Takes note of whether the box `is_focused`, which it was drawn with. With the focus it is the one whose number the status bar shows (QUICKFIND-013).
+    pub(crate) fn follow_focus(&mut self, is_focused: bool, context: &mut Context<'_, Self>) {
+        if mem::replace(&mut self.was_focused, is_focused) || !is_focused {
+            return;
+        }
+        let search = self.search.clone();
+        context.defer(move |app| {
+            if search.update(app, |_, search_context| search_context.emit(BoxUsed)).is_err() {
+                tracing::debug!("a box got the focus after its search was gone");
+            }
+        });
     }
 
     /// Returns where the box looks.

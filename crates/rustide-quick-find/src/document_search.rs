@@ -29,6 +29,7 @@ use crate::{
     incremental_search::{INCREMENTAL_KEY_CONTEXT, IncrementalEnd, IncrementalSearch},
     last_step::{LastStep, LastStepStatus},
     match_search::{MatchInStep, MatchSearch, SearchStopped},
+    ongoing_work::{BoxUsed, OngoingWork},
     open_box::OpenBox,
     running_search::RunningSearch,
     search_step::{SearchStep, StepDirection, StepGoal, StepStart},
@@ -70,6 +71,10 @@ pub(crate) struct DocumentSearch {
     pub(crate) last_step: Option<LastStep>,
     /// The search that runs.
     pub(crate) running: Option<RunningSearch>,
+    /// What was started in the box, while it goes on.
+    pub(crate) work: Option<OngoingWork>,
+    /// Whether Find in Files does something for the box now.
+    pub(crate) is_in_files: bool,
     /// Searches again after edits, while there are some that the matches do not know.
     collecting_edits: Option<Task<()>>,
     /// The text and the selection when the search looked at them last.
@@ -120,6 +125,8 @@ impl DocumentSearch {
             steps: VecDeque::new(),
             last_step: None,
             running: None,
+            work: None,
+            is_in_files: false,
             collecting_edits: None,
             seen: None,
             _subscriptions: subscriptions,
@@ -246,6 +253,7 @@ impl DocumentSearch {
             self.surface.focus(TextSurfaceFocus::CornerBox, context);
         }
         self.look_for(query, false, context);
+        context.emit(BoxUsed);
         // It goes on here when the box looked for that already, but now in another place.
         self.go_on(context);
     }
@@ -293,6 +301,13 @@ impl DocumentSearch {
     pub(crate) fn add_step(&mut self, goal: StepGoal, (query, pattern): (TextQuery, TextPattern), start: StepStart, context: &mut Context<'_, Self>) {
         self.follow_text(context);
         let step = SearchStep { goal, query, pattern, start };
+        if step.is_of_the_user() {
+            SharedSearch::take_message_back(context);
+            // Without an open box the step says nothing about which one was used.
+            if self.open.is_some() {
+                context.emit(BoxUsed);
+            }
+        }
         if let Some(operation) = step.operation() {
             let replacement_count = step.replacement().map(|_| 0);
             self.last_step = Some(LastStep { operation, status: LastStepStatus::Running, replacement_count });
@@ -324,6 +339,7 @@ impl DocumentSearch {
             place: open.place,
             place_label: self.place_label(open.place, app),
             is_nowhere: open.is_nowhere,
+            takes_long: self.takes_long(),
             is_searching: is_stepping || self.running.as_ref().is_some_and(|running| !running.is_replacement),
             direction: StepDirection::last(app),
         })
@@ -416,6 +432,12 @@ impl DocumentSearch {
     /// so is one that a replacement would have to wait for, because it has to be repeated afterwards anyway. The steps of the user wait while the block is not
     /// known that they are to stay in.
     pub(crate) fn go_on(&mut self, context: &mut Context<'_, Self>) {
+        self.meet_needs(context);
+        self.follow_work(context);
+    }
+
+    /// Does what [`Self::go_on`] says.
+    fn meet_needs(&mut self, context: &mut Context<'_, Self>) {
         self.move_area(context);
         if self.collecting_edits.is_none() || self.waits_for_area() {
             self.find_blocks(context);
@@ -461,7 +483,7 @@ impl DocumentSearch {
     }
 
     /// Returns whether the box looks for `query` in the area with the number `area`.
-    fn is_in_box(&self, query: &TextQuery, area: u64) -> bool {
+    pub(crate) fn is_in_box(&self, query: &TextQuery, area: u64) -> bool {
         self.box_query() == Some(query) && self.area_number() == area
     }
 

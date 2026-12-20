@@ -458,6 +458,11 @@ impl FindWindow {
         self.places(app).rows(app).into_iter().map(|(place, label)| row(place.name(), &label, place == chosen.look_in)).collect()
     }
 
+    /// Returns whether a line moves along the lower edge, because something goes on (FINDFILES-031).
+    pub(crate) fn has_moving_line(&self, app: &App) -> bool {
+        self.service.read(app).is_at_work(app)
+    }
+
     /// Returns what a person sees of the window: the chosen page, the text and what is selected in it, the new text, where the search looks, the file types,
     /// the title of the window that results are added to, the open list, its expressions if it has some (FINDFILES-075), what is wrong with the text, the
     /// control with the focus, and the controls from top to bottom (FINDFILES-062, NOTDONE-006).
@@ -476,6 +481,7 @@ impl FindWindow {
             "openList": self.open_list.as_ref().map(|list| list.control.id()),
             "expressions": self.listed_expressions().map(ExpressionTarget::state),
             "message": self.message.as_ref().map(|(message, _)| message),
+            "hasMovingLine": self.has_moving_line(app),
             "focusedControl": self.focused_state(app),
             "controls": self.controls_state(app),
         })

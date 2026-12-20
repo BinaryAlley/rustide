@@ -5,10 +5,11 @@ use gpui::{Bounds, Pixels, VisualTestContext, Window, px};
 use rustide_commands::CommandOutcome;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::to_color;
+use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
 use crate::{
-    find_shell::{STOP, many_files, value_at},
+    find_shell::{FIND_ALL, FIND_NEXT, STOP, many_files, value_at},
     replace_shell::REPLACE_ALL,
     window_shell::{ROWS, WindowShell, bounds_of, selector},
 };
@@ -21,6 +22,15 @@ const LINE: &str = "find-results-progress";
 
 /// The part of it that moves.
 const PART: &str = "find-results-progress-part";
+
+/// The same line along the lower edge of the window "Find and Replace".
+const WINDOW_LINE: &str = "find-window-progress";
+
+/// The part of that one that moves.
+const WINDOW_PART: &str = "find-window-progress-part";
+
+/// What the commands look for, and what a replacement puts there.
+const TEXTS: [(&str, &str); 2] = [("text", "Total"), ("newText", "Sum")];
 
 /// More steps than any search of the tests takes.
 const MANY_STEPS: usize = 1_000_000;
@@ -225,4 +235,60 @@ fn rows_when_a_search_runs_should_be_grouped_as_they_stay() {
     let at_the_end = outline();
     assert!(was_running && during.iter().any(|row| row[0] == "group") && during.iter().any(|row| row[0] == "result"), "{during:?}");
     assert_eq!(during.as_slice(), at_the_end.get(..during.len()).unwrap_or_default());
+}
+
+/// Covers FINDFILES-031: the line stays until the rows of all results are there, also when the search has ended before that. Stop ends it at a moment that the
+/// test can choose.
+#[test]
+fn line_when_the_rows_are_still_put_together_should_stay_until_they_are_there() {
+    // Arrange: so many matching lines that their rows are made in the background.
+    let mut files = SolutionOnDisk::new();
+    files.write("Shop/App/Long.txt", "Total\n".repeat(5_000));
+    files.add_project("App", &["Shop/App/Long.txt"]);
+    let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    let mut main = windows.main.clone();
+    windows.shell.choose_setting("find-in-files.list-view", json!(true));
+    windows.shell.start_finding("Total", &[]);
+    let runs = go_on_until(&windows, || count(&windows) != 0);
+
+    // Act
+    windows.shell.start(STOP, &[]);
+    let after_the_end = (is_running(&windows), windows.shown().len(), drawn(&mut main).map(|part| part.is_some()), windows.results_window("hasMovingLine"));
+    windows.shell.settle();
+
+    // Assert
+    assert!(runs, "the search was too fast");
+    assert_eq!(after_the_end, (false, 0, [true; 2], json!(true)));
+    assert_eq!((drawn(&mut main), windows.results_window("hasMovingLine")), ([None; 2], json!(false)));
+    assert!(windows.rows().len() > 1, "{:?}", windows.rows());
+}
+
+/// Covers FINDFILES-031: the same line runs along the lower edge of the window "Find and Replace" while a search, a replacement or a find step runs, over its
+/// whole width, and goes at the end.
+#[test]
+fn line_of_the_find_window_when_something_runs_should_be_at_its_lower_edge() {
+    for (command, texts) in [(FIND_ALL, &TEXTS[..1]), (REPLACE_ALL, &TEXTS), (FIND_NEXT, &TEXTS[..1])] {
+        // Arrange
+        let files = many_files(50);
+        let mut windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+        let mut find_window = windows.open_find_window();
+        let mut line_and_part = || [WINDOW_LINE, WINDOW_PART].map(|part| find_window.debug_bounds(part));
+        let before = (line_and_part(), windows.find_window("hasMovingLine"));
+
+        // Act
+        let started = windows.shell.start(command, texts);
+        let during = (line_and_part(), windows.find_window("hasMovingLine"));
+        windows.shell.settle();
+
+        // Assert
+        assert!(matches!(started, CommandOutcome::Started { .. }), "{command}: {started:?}");
+        assert_eq!(before, ([None; 2], json!(false)), "{command}");
+        let ([Some(line), Some(part)], shown) = during else { panic!("{command}: the line is not drawn: {during:?}") };
+        assert_eq!(shown, json!(true), "{command}");
+        assert!(part.size.width > px(0.0) && part.size.width < line.size.width / 2.0, "{command}: {part:?}, {line:?}");
+        assert_eq!((line_and_part(), windows.find_window("hasMovingLine")), ([None; 2], json!(false)), "{command}");
+        let size = find_window.update(|window, _| window.viewport_size());
+        assert!(is_about(line.bottom(), size.height) || line.bottom() > size.height - px(12.0), "{command}: {line:?} in {size:?}");
+        assert!(line.size.width > size.width * 0.9, "{command}: {line:?} in {size:?}");
+    }
 }

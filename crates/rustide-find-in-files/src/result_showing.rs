@@ -309,6 +309,8 @@ impl ResultSet {
             let goes_on = service.update(task_context, |this, update_context| {
                 this.showing = None;
                 this.show_added(update_context);
+                // The line that says that something goes on may have to go now.
+                update_context.notify();
             });
             if goes_on.is_err() {
                 tracing::debug!("the results were gone before they were filtered");

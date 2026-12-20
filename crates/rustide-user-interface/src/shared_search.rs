@@ -1,6 +1,6 @@
 //! The [`SharedSearch`] type, and the settings that keep it (FINDFILES-007, QUICKFIND-005).
 
-use gpui::{App, SharedString};
+use gpui::{App, Global, SharedString};
 use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
 use rustide_text_search::{SearchOption, TextQuery};
 
@@ -138,15 +138,29 @@ impl SharedSearch {
     /// Says `message`, that a search began again at the other end, in the status bar, unless the user wants no such messages.
     pub fn inform(app: &mut App, message: impl Into<SharedString>) {
         if SettingsRegistry::get(app, &Self::SHOW_INFORMATIONAL_MESSAGES) {
-            StatusMessage::set(app, message);
+            Self::say(app, message.into());
         }
     }
 
     /// Says `message`, that nothing was found, in the status bar, unless the user wants no such messages.
     pub fn warn(app: &mut App, message: impl Into<SharedString>) {
         if SettingsRegistry::get(app, &Self::SHOW_WARNING_MESSAGES) {
-            StatusMessage::set(app, message);
+            Self::say(app, message.into());
         }
+    }
+
+    /// Takes the last message of a search back, if it still stands in the status bar. A feature calls it when the next search begins, which the message has
+    /// nothing to do with (QUICKFIND-013).
+    pub fn take_message_back(app: &mut App) {
+        if let Some(message) = app.default_global::<SearchMessage>().0.take() {
+            StatusMessage::take_back(app, &message);
+        }
+    }
+
+    /// Shows `message` in the status bar until it is taken back or another one comes.
+    fn say(app: &mut App, message: SharedString) {
+        StatusMessage::set(app, message.clone());
+        app.set_global(SearchMessage(Some(message)));
     }
 
     /// Returns the texts that the user searched for last.
@@ -177,3 +191,9 @@ impl SharedSearch {
         }
     }
 }
+
+/// The last message that a search has shown in the status bar, until it is taken back.
+#[derive(Debug, Default)]
+struct SearchMessage(Option<SharedString>);
+
+impl Global for SearchMessage {}

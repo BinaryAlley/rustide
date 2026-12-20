@@ -90,3 +90,67 @@ fn set_with_command_when_the_message_is_clicked_should_run_the_command_of_the_me
         assert_eq!(status_bar.shell.status(), MESSAGE, "case: {case}: the click itself says nothing");
     }
 }
+
+/// Covers QUICKFIND-013: what stands in front of the message stays while messages come and go, is in the state, and goes when it is taken back.
+#[test]
+fn set_standing_text_when_messages_come_should_stay_in_front_of_them() {
+    // Arrange
+    let mut status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    let alone = status_bar.window.debug_bounds("status-bar-message").expect("the message is drawn");
+
+    // Act
+    status_bar.shell.context.update(|app| StatusMessage::set_standing_text(app, Some("3 of 17".into())));
+    status_bar.window.run_until_parked();
+    let without_message = ["status-bar-standing-text", "status-bar-message"].map(|part| status_bar.window.debug_bounds(part).is_some());
+    show_message(&status_bar, None);
+    status_bar.window.run_until_parked();
+
+    // Assert
+    assert_eq!(without_message, [true, false], "that Rustide is ready is no message to show behind it");
+    let [standing, message] = ["status-bar-standing-text", "status-bar-message"].map(|part| status_bar.window.debug_bounds(part).expect("it is drawn"));
+    assert_eq!((standing.left(), standing.center().y), (alone.left(), alone.center().y));
+    assert!(message.left() > standing.right(), "{message:?}, {standing:?}");
+    assert_eq!((status_bar.state(), status_bar.shell.status()), (json!({ "standingText": "3 of 17", "text": MESSAGE }), MESSAGE.to_owned()));
+    status_bar.shell.context.update(|app| StatusMessage::set_standing_text(app, None));
+    status_bar.window.run_until_parked();
+    assert_eq!(status_bar.window.debug_bounds("status-bar-message").map(|place| place.left()), Some(alone.left()));
+    assert_eq!(status_bar.state(), json!({ "text": MESSAGE }));
+}
+
+/// Covers QUICKFIND-013 and MAINWIN-048: where room is short the message is cut off, and what stands in front of it is not.
+#[test]
+fn set_standing_text_when_the_message_is_long_should_cut_off_only_the_message() {
+    // Arrange
+    let mut status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    let show = |shell: &mut StatusBarShell, message: &str| {
+        shell.shell.context.update(|app| StatusMessage::set(app, message.to_owned()));
+        shell.window.run_until_parked();
+        ["status-bar-standing-text", "status-bar-message"].map(|part| shell.window.debug_bounds(part).expect("it is drawn"))
+    };
+    status_bar.shell.context.update(|app| StatusMessage::set_standing_text(app, Some("3 of 17".into())));
+    let [with_short, _] = show(&mut status_bar, MESSAGE);
+
+    // Act
+    let [with_long, message] = show(&mut status_bar, &"a long message ".repeat(100));
+
+    // Assert
+    assert_eq!(with_long, with_short);
+    assert!(message.left() > with_long.right() && message.right() <= status_bar.bar().right(), "{message:?}");
+}
+
+/// A message is taken back by whoever showed it, but not one that somebody else has shown since, nor one with a command.
+#[test]
+fn take_back_when_another_message_shows_should_leave_it() {
+    // Arrange
+    let status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+
+    // Act
+    let left = [(MESSAGE, None), ("Another message", None), (MESSAGE, Some(WORKS))].map(|(taken, command)| {
+        show_message(&status_bar, command);
+        status_bar.shell.context.update(|app| StatusMessage::take_back(app, taken));
+        status_bar.shell.status()
+    });
+
+    // Assert
+    assert_eq!(left, [StatusMessage::READY, MESSAGE, MESSAGE]);
+}

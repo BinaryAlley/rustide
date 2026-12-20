@@ -24,9 +24,8 @@ impl Refusal {
 
     /// Puts the status bar back to how it is without a message, if the last reason still stands there. What somebody else has written there since stays.
     pub(crate) fn take_back(app: &mut App) {
-        let Some(reason) = app.default_global::<Self>().0.take() else { return };
-        if StatusMessage::text(app) == reason && StatusMessage::command(app).is_none() {
-            StatusMessage::set(app, StatusMessage::READY);
+        if let Some(reason) = app.default_global::<Self>().0.take() {
+            StatusMessage::take_back(app, &reason);
         }
     }
 }

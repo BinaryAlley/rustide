@@ -116,6 +116,7 @@ impl DocumentSearch {
     fn add_incremental_step(&mut self, direction: StepDirection, query: TextQuery, start: StepStart, context: &mut Context<'_, Self>) {
         // Letters are not an expression, so nothing can be wrong with them.
         if let Ok(pattern) = TextPattern::new(&query) {
+            SharedSearch::take_message_back(context);
             self.steps.push_back(SearchStep { goal: StepGoal::SelectIncrementally(direction), query, pattern, start });
             self.go_on(context);
         }

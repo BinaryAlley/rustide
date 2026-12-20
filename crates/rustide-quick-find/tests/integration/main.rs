@@ -35,6 +35,7 @@ mod replace_choices;
 mod replace_next;
 mod replace_shell;
 mod replacing_agents;
+mod running_line;
 mod running_replacement;
 mod running_search;
 mod searched_area;

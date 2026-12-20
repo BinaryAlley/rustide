@@ -174,3 +174,29 @@ fn fills_from_editor_when_the_user_chose_should_return_the_choice() {
     // Assert
     assert_eq!((before, context.read(SharedSearch::fills_from_editor)), (true, false));
 }
+
+/// Covers QUICKFIND-013: what was said about one search is taken back for the next, but not what somebody else has said since.
+#[test]
+fn take_message_back_when_a_search_said_something_should_only_take_that_back() {
+    // Arrange
+    let context = TestAppContext::single();
+    context.update(SharedSearch::register).expect("the settings are registered");
+    let ways: [fn(&mut App, &'static str); 2] = [SharedSearch::inform, SharedSearch::warn];
+
+    for say in ways {
+        // Act
+        let left = [None, Some("Saved")].map(|since| {
+            context.update(|app| {
+                say(app, "About the search.");
+                if let Some(message) = since {
+                    StatusMessage::set(app, message);
+                }
+                SharedSearch::take_message_back(app);
+                StatusMessage::text(app)
+            })
+        });
+
+        // Assert
+        assert_eq!(left, [StatusMessage::READY, "Saved"]);
+    }
+}

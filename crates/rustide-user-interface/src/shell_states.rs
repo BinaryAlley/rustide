@@ -25,7 +25,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.status-bar",
-        "The text of the status bar at the bottom of the main window, with the command that a click on it runs when it has one, and, while there are any, its items from left to right. Each has the side it stands at and what it shows of this: its id, its text, its tooltip, its progress as how many of a total are completed, and a warning dot on its icon; when a click on it runs a command, also that command and whether it is implemented and enabled. An item that the window is too narrow for is marked as left out.",
+        "The text of the status bar at the bottom of the main window, with the command that a click on it runs when it has one; what stands in front of the text, such as the number of matches of Quick Find, while there is something, and then the text is not drawn when it only says that Rustide is ready; and, while there are any, its items from left to right. Each has the side it stands at and what it shows of this: its id, its text, its tooltip, its progress as how many of a total are completed, and a warning dot on its icon; when a click on it runs a command, also that command and whether it is implemented and enabled. An item that the window is too narrow for is marked as left out.",
         Rc::new(status_bar_state),
     )?;
     StateRegistry::register(

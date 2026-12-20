@@ -17,6 +17,7 @@ use crate::{
     document_area::without_line_break,
     document_search::{CANNOT_BE_CHANGED, DocumentSearch},
     incremental_commands::register_incremental_commands,
+    ongoing_work::BoxUsed,
     quick_find::QuickFind,
     quick_find_settings::{keep_box_width, limits_to_selection},
     search_step::{Replacement, ReplacementScope, StepDirection, StepGoal, StepStart},
@@ -444,6 +445,10 @@ fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut Ap
     if search.read(app).text.path().is_none() && matches!(choice, BoxChoice::NewText(_) | BoxChoice::PreserveCase(_)) {
         return Err(CANNOT_BE_CHANGED.to_owned());
     }
+    if matches!(choice, BoxChoice::Text(_) | BoxChoice::Option(..) | BoxChoice::Place(_)) {
+        SharedSearch::take_message_back(app);
+    }
+    search.update(app, |_, context| context.emit(BoxUsed));
     match choice {
         BoxChoice::Text(text) => search.update(app, |this, context| this.look_for(TextQuery { text, ..query }, true, context)),
         // Every open box follows the settings that keep the options.

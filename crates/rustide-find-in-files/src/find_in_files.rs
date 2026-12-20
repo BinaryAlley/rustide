@@ -276,6 +276,11 @@ impl FindInFiles {
         set.is_running() || self.step.as_ref().is_some_and(ActiveStep::is_running)
     }
 
+    /// Returns whether anything goes on: a search or a replacement in any window, with its rows, or a find step (FINDFILES-031).
+    pub(crate) fn is_at_work(&self, app: &App) -> bool {
+        self.step.as_ref().is_some_and(ActiveStep::is_running) || self.sets.iter().any(|set| set.read(app).is_at_work())
+    }
+
     /// Returns whether a replacement runs in the window that was used last.
     pub(crate) fn is_replacing(&self, app: &App) -> bool {
         self.used_last.read(app).is_replacing()

@@ -309,7 +309,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     document. Choosing a place that is not offered is refused and changes nothing. Ctrl+F in an open box keeps a wider
     place (QUICKFIND-006).
   - Find All and Replace All of the box never append to results, whatever Append Results in the window says.
-  - Each entry of `quick-find.boxes` has `numberText`, the number as the box shows it, such as "3 of 17", or null when it
+  - Each entry of `quick-find.boxes` has `numberText`, the number for the status bar, such as "3 of 17", or null when it
     shows none.
   - Closing the box stops a step that runs. F3 without a box searches the current document.
   - Agents use Find in Files.

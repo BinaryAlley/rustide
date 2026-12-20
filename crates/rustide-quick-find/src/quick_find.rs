@@ -2,12 +2,12 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
     DocumentEntry, DocumentWell, DocumentWellEvent, ExpressionTarget, FileSearches, GroupPlace, NewText, OptionsEntry, OptionsItem, OptionsPage,
-    OptionsSetting, RegistrationError, SettingsRegistry, SharedSearch, SolutionService, StateRegistry, ToolWindowText, register_options_page,
+    OptionsSetting, RegistrationError, SettingsRegistry, SharedSearch, SolutionService, StateRegistry, StatusMessage, ToolWindowText, register_options_page,
 };
 use serde_json::{Map, Value, json};
 
@@ -21,6 +21,7 @@ use crate::{
     incremental_commands::handle_keys,
     incremental_search::IncrementalEnd,
     last_step::LastStep,
+    ongoing_work::BoxUsed,
     quick_find_settings::{LIMIT_TO_SELECTION, box_width, register_settings},
     search_step::StepDirection,
     searched_text::SearchedText,
@@ -49,6 +50,8 @@ pub(crate) struct QuickFind {
     last_place: BoxPlace,
     /// What Find in Files does for the boxes now.
     pub(crate) file_operations: Vec<FileOperation>,
+    /// The text whose box was used last, the one with the number in the status bar (QUICKFIND-013).
+    used_last: Option<SearchedText>,
     /// Notice when a document or the solution is closed.
     _subscriptions: Vec<Subscription>,
 }
@@ -59,6 +62,7 @@ impl QuickFind {
         let subscription = context.subscribe(documents, |this, _, event, well_context| match event {
             DocumentWellEvent::Closed(path) => {
                 this.searches.remove(&SearchedText::Document(path.clone()));
+                this.show_number(well_context);
                 stop_outdated_steps(&well_context.entity(), well_context);
             }
             DocumentWellEvent::Activated(path) => {
@@ -86,6 +90,7 @@ impl QuickFind {
             last_operation: 0,
             last_place: BoxPlace::CurrentDocument,
             file_operations: Vec::new(),
+            used_last: None,
             _subscriptions: [subscription, keys].into_iter().chain(solution).collect(),
         }
     }
@@ -176,10 +181,43 @@ impl QuickFind {
             let documents = quick_find.documents.clone();
             quick_find.search_in(&text).unwrap_or_else(|| {
                 let created = context.new(|search_context| DocumentSearch::new(text.clone(), surface, &documents, search_context));
+                Self::follow_number(&created, text.clone(), context);
                 quick_find.searches.insert(text, created.clone());
                 created
             })
         }))
+    }
+
+    /// Keeps the number in the status bar that of the box that was used last, when that is the one of `search`, which is in `text`.
+    fn follow_number(search: &Entity<DocumentSearch>, text: SearchedText, context: &mut Context<'_, Self>) {
+        let used = text.clone();
+        let use_box = move |this: &mut Self, _: Entity<DocumentSearch>, _: &BoxUsed, used_context: &mut Context<'_, Self>| {
+            this.used_last = Some(used.clone());
+            this.show_number(used_context);
+        };
+        // Both end with the search.
+        context.subscribe(search, use_box).detach();
+        context
+            .observe(search, move |this, _, observer_context| {
+                if this.used_last.as_ref() == Some(&text) {
+                    this.show_number(observer_context);
+                }
+            })
+            .detach();
+    }
+
+    /// Shows the number of matches of the box that was used last in the status bar, or none when it is closed or has nothing to count.
+    fn show_number(&self, context: &mut Context<'_, Self>) {
+        let search = self.used_last.as_ref().and_then(|text| self.searches.get(text));
+        let number = search.and_then(|used| used.read(context).look(context)).map(|look| look.number_text());
+        StatusMessage::set_standing_text(context, number.filter(|text| !text.is_empty()).map(SharedString::from));
+    }
+
+    /// Tells `search` whether Find in Files still does something for its box.
+    pub(crate) fn tell_whether_in_files(this: &Entity<Self>, search: &Entity<DocumentSearch>, app: &mut App) {
+        let text = &search.read(app).text;
+        let is_in_files = this.read(app).file_operations.iter().any(|running| running.text == *text);
+        search.update(app, |told, context| told.set_in_files(is_in_files, context));
     }
 
     /// Returns the number of the next operation.
@@ -213,12 +251,13 @@ impl QuickFind {
             place_label: text.whole().label().into(),
             is_nowhere: false,
             is_searching: false,
+            takes_long: false,
             direction: StepDirection::last(app),
         };
         let no_row = || ReplaceLook { is_shown: false, new_text: NewText::chosen_last(app) };
         let ReplaceLook { is_shown, new_text } = search.and_then(|open_search| open_search.replace_look(app)).unwrap_or_else(no_row);
         let tooltips = shown.as_ref().map(|look| BoxControl::tooltips_state(look, is_shown));
-        let BoxLook { query, error, number, place, .. } = shown.unwrap_or_else(closed);
+        let BoxLook { query, error, number, place, takes_long, .. } = shown.unwrap_or_else(closed);
         let active = self.active_document(app).map(DocumentEntry::path);
         let places: Vec<Value> = match search.filter(|_| is_open) {
             Some(open_search) => open_search.offered_places(app).into_iter().map(|offered| offered.to_json(&open_search.place_label(offered, app))).collect(),
@@ -242,6 +281,7 @@ impl QuickFind {
             "matchCount": number.map(|known| known.count),
             "isCountComplete": number.is_some_and(|known| known.is_complete),
             "selectedMatch": number.and_then(|known| known.selected),
+            "hasMovingLine": takes_long,
             "error": error,
             "tooltips": tooltips,
             "lastStep": search.and_then(DocumentSearch::last_step).map(LastStep::to_json),
@@ -276,7 +316,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         BOXES_STATE,
-        "The box of Quick Find of each open document, and of the Output window while that shows an output: the path of the document, or the name of the output as output, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the box shows it, or null when it shows none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last.",
+        "The box of Quick Find of each open document, and of the Output window while that shows an output: the path of the document, or the name of the output as output, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the status bar shows it for the box that was used last, or null when there is none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, whether a line moves in the box because something that was started in it takes longer, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last.",
         Rc::new(move |reader_app| quick_find.read(reader_app).boxes_state(reader_app)),
     )
     .map_err(duplicate)

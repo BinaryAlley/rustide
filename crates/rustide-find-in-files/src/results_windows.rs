@@ -82,7 +82,7 @@ pub(crate) fn register_results_windows(service: &Entity<FindInFiles>, docking: &
     StateRegistry::register(
         app,
         RESULTS_WINDOW_STATE,
-        "The window with results of Find in Files that was used last, as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, and the last line with the numbers. sorting is the column that the rows are sorted by with its direction, up or down, or null. columnFilters are the columns of which some values are hidden, and columnFilter is the open list of the values of one, with its rows on the screen, or null. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
+        "The window with results of Find in Files that was used last, as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, the last line with the numbers, and whether a line moves because a search, a replacement or the making of the rows still goes on. sorting is the column that the rows are sorted by with its direction, up or down, or null. columnFilters are the columns of which some values are hidden, and columnFilter is the open list of the values of one, with its rows on the screen, or null. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
         Rc::new(move |reader_app| windows.read(reader_app).used_last_state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;

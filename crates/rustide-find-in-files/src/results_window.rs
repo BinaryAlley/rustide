@@ -11,7 +11,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup,
     MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation,
-    ToolbarButtonBounds, menu_rows_state, moving_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ToolbarButtonBounds, menu_rows_state, returning_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -419,6 +419,7 @@ impl ResultsWindow {
             "unwrittenFiles": set.results.replaced().map(ReplacedFiles::unwritten_to_json),
             "contextMenu": menu_rows_state(&results_menu(app), app),
             "isContextMenuOpen": self.context_menu.is_some(),
+            "hasMovingLine": set.is_at_work(),
             "summary": set.search.as_ref().map(|search| summary(search, &set.results)),
         })
     }
@@ -452,11 +453,8 @@ impl Render for ResultsWindow {
         // As text the list has it as its first line (FINDFILES-088).
         let repeated = (!self.is_text).then(|| line("find-results-description", set.search.as_ref().map(description)));
         // It takes no room, so that the list stays where it is.
-        let progress = set.is_running().then(|| {
-            let moving = moving_line("find-results-progress-part", context);
-            let around = div().debug_selector(|| "find-results-progress".to_owned()).absolute().bottom_0().left_0().right_0();
-            div().relative().flex_none().h_0().child(around.bg(to_color(theme.colors.find_results_progress_rest)).child(moving))
-        });
+        let progress =
+            set.is_at_work().then(|| div().relative().flex_none().h_0().child(progress_line(("find-results-progress", "find-results-progress-part"), context)));
         let numbers = line("find-results-summary", set.search.as_ref().map(|search| summary(search, &set.results)));
         // The window is one of Find in Files, and has shortcuts of its own for the list. In the search box the same keys belong to its text.
         let is_searching = self.search_field.focus_handle(context).is_focused(window);
@@ -480,6 +478,15 @@ impl Render for ResultsWindow {
             .children(self.column_filter.as_ref().and_then(ColumnFilterList::popup))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
+}
+
+/// Returns the line that says that a search or a replacement goes on (FINDFILES-031), along the lower edge of the element it is in. `name` and the name of its
+/// moving part are their debug selectors.
+pub(crate) fn progress_line((name, name_of_part): (&'static str, &'static str), app: &App) -> Div {
+    let theme = ActiveTheme::of(app);
+    let moving = returning_line(name_of_part, theme.metrics.search_progress_height, app);
+    let around = div().debug_selector(move || name.to_owned()).absolute().bottom_0().left_0().right_0();
+    around.bg(to_color(theme.colors.find_results_progress_rest)).child(moving)
 }
 
 /// Selects the row `key` alone, by the command for it, without going there (FINDFILES-074).

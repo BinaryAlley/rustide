@@ -4,13 +4,15 @@
 use gpui::{App, Context, Entity};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text_search::{SearchOption, TextQuery};
-use rustide_user_interface::{CommandDispatcher, FileSearchEnd, FileSearchOutcome, FileSearches, NewText};
+use rustide_user_interface::{CommandDispatcher, FileSearchEnd, FileSearchOutcome, FileSearches, NewText, SharedSearch};
 
 use crate::{
     box_place::{BoxPlace, FIND_ALL_IN_FILES},
     document_search::{DocumentSearch, not_found},
     file_operation::{FileGoal, FileOperation, FocusPlace},
+    find_commands::is_for_an_agent,
     last_step::{LastStep, LastStepStatus},
+    ongoing_work::BoxUsed,
     quick_find::QuickFind,
     search_step::StepDirection,
 };
@@ -111,9 +113,10 @@ pub(crate) fn list_in_place(
         None => arguments,
     };
     let operation = run_in_files(FIND_ALL_IN_FILES, &arguments, app)?;
-    if let Some(started) = operation.filter(|_| place.is_wider()) {
+    if let Some(started) = operation.filter(|_| !is_for_an_agent(app)) {
         let text = search.read(app).text.clone();
         quick_find.update(app, |this, _| this.file_operations.push(FileOperation { operation: started, text, query, place, goal: FileGoal::List }));
+        QuickFind::tell_whether_in_files(quick_find, search, app);
     }
     Ok(operation)
 }
@@ -145,11 +148,12 @@ pub(crate) fn follow_end(quick_find: &Entity<QuickFind>, end: FileSearchEnd<'_>,
         (FileGoal::Replace { .. }, FileSearchOutcome::WentTo(_) | FileSearchOutcome::NotFound | FileSearchOutcome::Stopped) => Some(0),
         (FileGoal::GoTo { .. } | FileGoal::List, _) => None,
     };
+    QuickFind::tell_whether_in_files(quick_find, &search, app);
     search.update(app, |this, context| {
         if let Some(operation) = ended.step() {
             this.end_file_step(operation, status.map(|known| LastStep { operation, status: known, replacement_count }), context);
         }
-        if is_wanted && end.outcome == FileSearchOutcome::NotFound && !end.is_end_of_round {
+        if is_wanted && ended.place.is_wider() && end.outcome == FileSearchOutcome::NotFound && !end.is_end_of_round {
             this.note_found_nowhere(context);
         }
     });
@@ -218,6 +222,7 @@ fn start_step(
         (step, made)
     });
     let replacement_count = matches!(made, FileGoal::Replace { .. }).then_some(0);
+    QuickFind::tell_whether_in_files(quick_find, search, app);
     search.update(app, |this, context| this.begin_file_step(LastStep { operation: step, status: LastStepStatus::Running, replacement_count }, context));
     Ok(step)
 }
@@ -280,7 +285,9 @@ impl QuickFind {
 impl DocumentSearch {
     /// Makes `step`, which runs in files, the last one.
     fn begin_file_step(&mut self, step: LastStep, context: &mut Context<'_, Self>) {
+        SharedSearch::take_message_back(context);
         self.last_step = Some(step);
+        context.emit(BoxUsed);
         context.notify();
     }
 

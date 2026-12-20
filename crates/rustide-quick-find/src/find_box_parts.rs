@@ -10,8 +10,8 @@ use rustide_editor::ZoomLevel;
 use rustide_text_search::SearchOption;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, DISABLED_ARROW_OPACITY, ToolbarButton, ToolbarButtonBounds, TooltipMemory, TooltipShape, corner_grip, icon_of_size, pointer_capture, to_color,
-    to_pixels,
+    ActiveTheme, DISABLED_ARROW_OPACITY, ToolbarButton, ToolbarButtonBounds, TooltipMemory, TooltipShape, corner_grip, icon_of_size, pointer_capture,
+    returning_line, to_color, to_pixels,
 };
 
 use crate::{
@@ -103,7 +103,7 @@ impl FindBox {
             .child(TooltipMemory::attach(button, "quick-find-new-text-list-button", move |_| tooltip.clone(), tooltip_shape(false, theme), window, context))
     }
 
-    /// Returns the search text with the number of matches, the cross or the magnifier, and the arrow of its list.
+    /// Returns the search text with the cross or the magnifier, and the arrow of its list.
     fn render_text(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let colors = &theme.colors;
         let list = BoxList::EarlierTexts;
@@ -112,12 +112,12 @@ impl FindBox {
         let incremental_found = self.incremental_found(context);
         let is_wrong = incremental_found.map_or_else(|| look.is_wrong(), |is_found| !is_found);
         let border = if is_wrong { colors.find_box_wrong_border } else { fill };
-        let number = div().flex_none().whitespace_nowrap().text_color(to_color(colors.find_box_glyph)).child(look.number_text());
         let text_box = text_shape("quick-find-text", theme)
             .bg(to_color(fill))
             .border_color(to_color(border))
             .child(
                 div()
+                    .debug_selector(|| "quick-find-text-field".to_owned())
                     .relative()
                     .flex_1()
                     .min_w_0()
@@ -125,7 +125,6 @@ impl FindBox {
                     .child(self.text.field.clone())
                     .when(incremental_found.is_some(), |area| area.child(render_text_cover(look.query.text.is_empty(), theme))),
             )
-            .child(number)
             .child(self.render_text_button(look, theme, window, context))
             .child(render_list_button(("quick-find-text-list-button", list), BoxControl::TextList.tooltip(look), theme, window, context))
             .child(recorder(&self.text.bounds))
@@ -271,17 +270,14 @@ impl Render for FindBox {
         }
         let factor = zoom.factor();
         let theme = ActiveTheme::of(context).over_text_at(factor);
-        let (colors, metrics) = (&theme.colors, &theme.metrics);
+        let colors = &theme.colors;
         // The box goes with the search, so there is one whenever it is drawn.
         let Some(look) = self.search.upgrade().and_then(|search| search.read(context).look(context)) else { return div() };
         let is_small = self.incremental_found(context).is_some();
         let is_focused = self.text.is_focused(window, context) || self.new_text.is_focused(window, context);
+        self.follow_focus(is_focused, context);
         let has_new_text = self.is_replace_shown(context);
-        let focus_line = div()
-            .flex_none()
-            .mt(to_pixels(metrics.find_box_gap))
-            .h(to_pixels(metrics.find_box_line_height))
-            .when(is_focused, |line| line.bg(to_color(colors.find_box_focus_line)).debug_selector(|| "quick-find-focus-line".to_owned()));
+        let bottom_line = render_bottom_line(&look, is_focused, &theme, context);
         let following_drag = self.drag.map(|_| {
             let (moved, released) = (context.entity(), context.entity());
             pointer_capture(
@@ -308,10 +304,23 @@ impl Render for FindBox {
             .child(self.render_first_row(&look, &theme, window, context))
             .children(has_new_text.then(|| self.render_replace_row(&look, &theme, window, context)))
             .children((!is_small).then(|| self.render_option_row(&look, &theme, window, context)))
-            .child(focus_line)
+            .child(bottom_line)
             .children((!is_small).then(|| Self::render_grip(&theme, context)))
             .child(recorder(&self.bounds))
             .children(following_drag)
+    }
+}
+
+/// Returns the line along the bottom edge of a box with `look`, which shows that the box `is_focused`, or that something runs (QUICKFIND-050).
+fn render_bottom_line(look: &BoxLook, is_focused: bool, theme: &Theme, app: &App) -> Div {
+    let height = theme.metrics.find_box_line_height;
+    let line = div().flex_none().mt(to_pixels(theme.metrics.find_box_gap)).h(to_pixels(height));
+    if look.takes_long {
+        line.debug_selector(|| "quick-find-progress".to_owned()).child(returning_line("quick-find-progress-part", height, app))
+    } else if is_focused {
+        line.debug_selector(|| "quick-find-focus-line".to_owned()).bg(to_color(theme.colors.find_box_focus_line))
+    } else {
+        line
     }
 }
 
