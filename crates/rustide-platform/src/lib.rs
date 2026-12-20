@@ -28,6 +28,7 @@ mod path_spelling;
 mod process_tree;
 mod recycle_bin;
 mod recycle_bin_error;
+mod resident_memory;
 mod save_note;
 mod save_recovery;
 mod saved_version;
@@ -74,6 +75,7 @@ pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk, small_lett
 pub use process_tree::{ProcessStreams, ProcessTree};
 pub use recycle_bin::RecycleBin;
 pub use recycle_bin_error::RecycleBinError;
+pub use resident_memory::resident_memory_bytes;
 pub use save_recovery::SaveRecovery;
 pub use saved_version::SavedVersion;
 pub use saves_folder::SavesFolder;

@@ -1,9 +1,13 @@
 //! The repository's development tasks, run as `cargo xtask <task>`.
 
+mod budget;
+mod budget_result;
 mod crate_role;
 mod layer;
 mod layer_violation;
 mod package_dependency;
+mod perf;
+mod reference_files;
 mod task;
 mod workspace_metadata;
 mod workspace_package;

@@ -4,7 +4,7 @@ use std::{ffi::OsStr, process::Command};
 
 use anyhow::{Context, bail};
 
-use crate::{WorkspaceMetadata, find_layer_violations};
+use crate::{WorkspaceMetadata, find_layer_violations, perf};
 
 /// Runs the task named `task_name`, calling the cargo at `cargo` where the task needs it, and returns the line to report when the task passes.
 ///
@@ -14,8 +14,9 @@ use crate::{WorkspaceMetadata, find_layer_violations};
 pub fn run_task(task_name: Option<&str>, cargo: &OsStr) -> anyhow::Result<String> {
     match task_name {
         Some("layers") => check_layers(cargo),
-        Some(unknown_task) => bail!("unknown task `{unknown_task}`; the tasks are: layers"),
-        None => bail!("no task given; the tasks are: layers"),
+        Some("perf") => perf::run_perf(cargo, &perf::repository_root()?),
+        Some(unknown_task) => bail!("unknown task `{unknown_task}`; the tasks are: layers, perf"),
+        None => bail!("no task given; the tasks are: layers, perf"),
     }
 }
 

@@ -1,0 +1,185 @@
+# Performance budgets for Rustide (AGENTS.md rule 46), checked by `cargo xtask perf`.
+#
+# Each `[[budget]]` describes one measurable limit. The format is documented in `perf/README.md`.
+#
+# Keys:
+# - `id`: stable identifier, unique in this file, printed in the report.
+# - `description`: what is measured and how, in one sentence.
+# - `source`: the spec requirement or rule that sets the target.
+# - `measurement`: the key the measurement harness reports the value under. A budget that is measured must have a value
+#   for this key on every platform it applies to.
+# - `target`: the limit the measured value must not exceed, in `unit`. Required when `status` is "measured"; optional
+#   when "not_measured", where it is left out if no spec records a target value yet.
+# - `unit`: one of "ms", "seconds", "frames" or "MB".
+# - `platforms`: the platforms the budget applies to, any of "windows", "linux" and "macos".
+# - `status`: "measured" or "not_measured". A budget that is not measured yet must say why in `reason`; it is never
+#   reported as passed.
+# - `reason`: why a budget is not measured yet. Required for "not_measured", and not allowed for "measured".
+
+# --- AGENTS.md rule 46: typing, scrolling and the language host on the typing path ---
+
+[[budget]]
+id = "editor.typing.keystroke_to_frame_p99"
+description = "Typing on the reference C# files: time from a keystroke to the painted frame, at the 99th percentile, in a release build."
+source = "AGENTS.md rule 46"
+measurement = "editor.typing.p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "editor.typing.keystroke_to_frame_without_host_p99"
+description = "Typing while a language service never answers: time from a keystroke to the painted frame, at the 99th percentile on the large reference C# file, showing the typing path does not wait on the language host."
+source = "AGENTS.md rule 46"
+measurement = "editor.typing.unresponsive_host_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "editor.scrolling.dropped_frames"
+description = "Scrolling the reference C# files: scroll steps whose frame took longer than a 60 Hz frame (16.7 ms), in a release build."
+source = "AGENTS.md rule 46"
+measurement = "editor.scrolling.dropped_frames"
+target = 0
+unit = "frames"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+# --- GITBASE-021: targets on the reference repository of 100,000 files ---
+
+[[budget]]
+id = "git.ui_thread_state_work"
+description = "Work on the UI thread when the Git Changes window takes over a new state of 100,000 changed files: building the visible rows and drawing the frame, in a release build."
+source = "GITBASE-021"
+measurement = "git.ui_thread_state_work_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "git.save_to_row"
+description = "From a saved file reaching the Git service in the 100,000-file reference repository (the editor has written it to disk), file system caches warm, until its row is in the Git Changes list; includes the 500 ms pause of GITBASE-013."
+source = "GITBASE-021"
+measurement = "git.save_to_row_ms"
+target = 1000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "git.first_state"
+description = "From opening the solution in the 100,000-file reference repository until the first Git state is shown, in a release build."
+source = "GITBASE-021"
+measurement = "git.first_state_ms"
+target = 5000
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+[[budget]]
+id = "git.memory_100k_changed_files"
+description = "Process resident memory added by a state of 100,000 changed files (snapshot, trees and visible rows), in a release build."
+source = "GITBASE-021"
+measurement = "git.memory_100k_changed_files_mb"
+target = 100
+unit = "MB"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
+# --- plan/TODO.md section 7: Solution Explorer, shell and file changes, not measured yet ---
+
+[[budget]]
+id = "shell.window_open"
+description = "Opening the main window."
+source = "plan/TODO.md section 7"
+measurement = "shell.window_open_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "Opening the window needs the desktop event loop and a real window; no harness measures it yet, and no target value is recorded in a spec."
+
+[[budget]]
+id = "solution.first_tree_frame"
+description = "From the Open Project/Solution dialog closing to the first frame of the Solution Explorer tree, solution file only, no language host."
+source = "plan/TODO.md section 7"
+measurement = "solution.first_tree_frame_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "Needs a harness for the Solution Explorer over the generated 1,000-project reference solution; no target value is recorded in a spec."
+
+[[budget]]
+id = "solution.projects_evaluated_cold"
+description = "From opening a solution to every project evaluated, cold."
+source = "plan/TODO.md section 7"
+measurement = "solution.projects_evaluated_cold_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "Needs MSBuild project evaluation through the language host; no target value is recorded in a spec."
+
+[[budget]]
+id = "solution.projects_evaluated_from_cache"
+description = "From opening a solution to every project evaluated, from the cache."
+source = "plan/TODO.md section 7"
+measurement = "solution.projects_evaluated_from_cache_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "Needs MSBuild project evaluation through the language host; no target value is recorded in a spec."
+
+[[budget]]
+id = "explorer.tree_scroll_dropped_frames"
+description = "Scrolling the Solution Explorer tree on the large reference solution: frames longer than 16.7 ms (60 Hz)."
+source = "plan/TODO.md section 7"
+measurement = "explorer.tree_scroll_dropped_frames"
+target = 0
+unit = "frames"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "No harness scrolls the Solution Explorer tree over the generated 1,000-project reference solution yet."
+
+[[budget]]
+id = "explorer.expand_10000_children"
+description = "Expanding a Solution Explorer node with 10,000 children."
+source = "plan/TODO.md section 7"
+measurement = "explorer.expand_10000_children_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "No harness expands a node with 10,000 children in the Solution Explorer yet, and no target value is recorded in a spec."
+
+[[budget]]
+id = "explorer.search_as_you_type"
+description = "Search results as you type in the Solution Explorer on the large reference solution."
+source = "plan/TODO.md section 7"
+measurement = "explorer.search_as_you_type_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "No harness searches the generated 1,000-project reference solution yet, and no target value is recorded in a spec."
+
+[[budget]]
+id = "files.burst_1000_changes"
+description = "A burst of 1,000 file changes on disk."
+source = "plan/TODO.md section 7"
+measurement = "files.burst_1000_changes_ms"
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "No harness watches a folder while 1,000 files change on disk yet, and no target value is recorded in a spec."
+
+[[budget]]
+id = "shell.drag_tool_window_dropped_frames"
+description = "Dragging a tool window: frames longer than 16.7 ms (60 Hz)."
+source = "plan/TODO.md section 7"
+measurement = "shell.drag_tool_window_dropped_frames"
+target = 0
+unit = "frames"
+platforms = ["windows", "linux", "macos"]
+status = "not_measured"
+reason = "Dragging needs pointer input and a real window layout; no harness measures it yet."

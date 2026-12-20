@@ -4684,6 +4684,7 @@ dependencies = [
  "rustide-find-in-files",
  "rustide-git",
  "rustide-host-protocol",
+ "rustide-language",
  "rustide-output-window",
  "rustide-platform",
  "rustide-quick-find",
@@ -7138,6 +7139,8 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "tempfile",
+ "toml 0.8.23",
 ]
 
 [[package]]

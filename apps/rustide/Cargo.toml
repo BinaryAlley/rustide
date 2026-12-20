@@ -41,8 +41,9 @@ tracing.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 rustide-automation = { workspace = true, features = ["fixtures"] }
 rustide-commands.workspace = true
-rustide-git = { workspace = true, features = ["fixtures"] }
+rustide-git = { workspace = true, features = ["fixtures", "perf"] }
 rustide-host-protocol.workspace = true
+rustide-language = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }

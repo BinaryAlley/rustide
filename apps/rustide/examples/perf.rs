@@ -1,0 +1,781 @@
+//! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46) and the Git
+//! state budgets (GITBASE-021) in a headless Rustide, and prints what it measured as JSON.
+//!
+//! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
+//! timed in each mode is described in `perf/README.md`.
+
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{self, Write as _},
+    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context as _, anyhow, bail};
+use gpui::{AnyWindowHandle, AppContext as _, Entity, Keystroke, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_csharp::register_csharp;
+use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
+use rustide_git::{
+    ChangeKind, ChangeSection, ChangedFile, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot,
+    RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover, register_git_changes_window,
+};
+use rustide_language::{LanguageService, fixtures::FakeLanguageService};
+use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry, StatusMessage, install_key_bindings,
+    register_docking_commands, register_shell_commands, register_shell_states,
+};
+use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
+use serde_json::Value;
+
+/// How many positions on the large reference file each typing measurement types at.
+const LARGE_TYPING_POSITIONS: usize = 120;
+
+/// How many positions on each typical reference file a typing measurement types at.
+const TYPICAL_TYPING_POSITIONS: usize = 8;
+
+/// How many scroll steps the large reference file is scrolled.
+const LARGE_SCROLL_STEPS: usize = 120;
+
+/// How many scroll steps each typical reference file is scrolled.
+const TYPICAL_SCROLL_STEPS: usize = 20;
+
+/// How many lines one scroll step moves, as a wheel notch does.
+const SCROLL_LINES_PER_STEP: f32 = -10.0;
+
+/// The length of a frame at 60 Hz, in milliseconds. A scroll step whose frame takes longer dropped a frame.
+const FRAME_60_HZ_MS: f64 = 1_000.0 / 60.0;
+
+/// How many changed files the synthetic state of the Git state measurement has.
+const CHANGED_FILE_COUNT: usize = 100_000;
+
+/// How many milliseconds the virtual clock is advanced per step while waiting for the Git service's pause to end.
+const VIRTUAL_CLOCK_STEP: Duration = Duration::from_millis(5);
+
+/// The most steps of [`VIRTUAL_CLOCK_STEP`] the harness waits for a read to start.
+const VIRTUAL_CLOCK_STEPS: usize = 4_000;
+
+/// The width of the main window the harness opens.
+const WINDOW_WIDTH: f32 = 1_600.0;
+
+/// The height of the main window the harness opens.
+const WINDOW_HEIGHT: f32 = 1_000.0;
+
+/// The point inside the text area of the document editor where scroll events are sent.
+const EDITOR_POINT: (f32, f32) = (800.0, 500.0);
+
+fn main() -> anyhow::Result<()> {
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let mode = arguments.first().ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, git-real or git-state"))?;
+    let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
+    let output = match mode.as_str() {
+        "editor" => measure_editor(&options)?,
+        "editor-host" => measure_editor_host(&options)?,
+        "git-real" => measure_git_real(&options)?,
+        "git-state" => measure_git_state(&options)?,
+        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, git-real or git-state"),
+    };
+    let value = serde_json::json!({ "measurements": &output.measurements, "not_measured": &output.not_measured });
+    let text = serde_json::to_string(&value).context("writing the harness result as JSON")?;
+    writeln!(io::stdout(), "{text}").context("writing the harness result")?;
+    Ok(())
+}
+
+/// What one harness run reports: the measured values and the measurements that could not be taken on this platform.
+#[derive(Debug, Default)]
+struct MeasurementOutput {
+    /// The measured values, by measurement key.
+    measurements: BTreeMap<String, f64>,
+    /// The measurements that could not be taken, by key, with the reason.
+    not_measured: BTreeMap<String, String>,
+}
+
+impl MeasurementOutput {
+    /// Records `value` for the measurement `measurement`.
+    fn set(&mut self, measurement: &str, value: f64) {
+        self.measurements.insert(measurement.to_owned(), value);
+    }
+}
+
+/// The paths the harness modes measure on, given as arguments by `cargo xtask perf`.
+#[derive(Debug, Clone)]
+struct Options {
+    /// The large C# reference file.
+    large_file: PathBuf,
+    /// The folder with the typical C# reference files.
+    typical_folder: PathBuf,
+    /// The folder of the reference Git repository.
+    git_repository: PathBuf,
+    /// The repository-relative path, with `/`, of the tracked file that a save changes.
+    git_saved_path: String,
+    /// The solution inside the reference Git repository.
+    solution_file: PathBuf,
+}
+
+impl Options {
+    /// Reads the options from `arguments`, which are names followed by their values.
+    fn parse(arguments: &[String]) -> anyhow::Result<Self> {
+        let mut values: BTreeMap<&str, &str> = BTreeMap::new();
+        let mut remaining = arguments.iter();
+        while let Some(name) = remaining.next() {
+            let value = remaining.next().ok_or_else(|| anyhow!("the option `{name}` needs a value"))?;
+            if values.insert(name.as_str(), value.as_str()).is_some() {
+                bail!("the option `{name}` is given twice");
+            }
+        }
+        let take_path =
+            |name: &str| -> anyhow::Result<PathBuf> { values.get(name).map(PathBuf::from).ok_or_else(|| anyhow!("the option `{name}` is missing")) };
+        let git_saved_path =
+            values.get("--git-saved-path").map(|value| (*value).to_owned()).ok_or_else(|| anyhow!("the option `--git-saved-path` is missing"))?;
+        for name in values.keys() {
+            if !matches!(*name, "--large-file" | "--typical-folder" | "--git-repository" | "--git-saved-path" | "--solution-file") {
+                bail!("unknown option `{name}`");
+            }
+        }
+        Ok(Self {
+            large_file: take_path("--large-file")?,
+            typical_folder: take_path("--typical-folder")?,
+            git_repository: take_path("--git-repository")?,
+            git_saved_path,
+            solution_file: take_path("--solution-file")?,
+        })
+    }
+}
+
+/// Launch options for a language host that never starts: the measurements do not need .NET.
+fn host_options_that_start_nothing() -> HostLaunchOptions {
+    HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"))
+}
+
+/// Returns whether `path` is a C# file.
+fn is_csharp_path(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cs"))
+}
+
+/// The headless Rustide shell with the text editor and its main window, for the typing and scrolling measurements.
+struct EditorShell {
+    /// The test application.
+    context: TestAppContext,
+    /// The main window.
+    window: VisualTestContext,
+    /// The handle of the main window, for dispatching single keystrokes.
+    window_handle: AnyWindowHandle,
+    /// The solution service the commands need, kept alive.
+    _solution: Entity<SolutionService>,
+    /// The docking service of the main window, kept alive.
+    _docking: Entity<DockingService>,
+    /// The open documents.
+    documents: Entity<DocumentWell>,
+}
+
+impl EditorShell {
+    /// Creates the shell with the text editor, C# support and, when given, `language_service` as the language service of C# files.
+    fn new(language_service: Option<Arc<dyn LanguageService>>) -> anyhow::Result<Self> {
+        let mut context = TestAppContext::single();
+        let (solution, docking, documents) = context.update(|app| -> anyhow::Result<_> {
+            app.set_global(ActiveTheme(Theme::dark()));
+            app.set_global(StatusMessage::default());
+            let solution = app.new(|_| SolutionService::new(host_options_that_start_nothing()));
+            let docking = app.new(|_| DockingService::new(0.25));
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents).map_err(|error| anyhow!("registering shell commands: {error}"))?;
+            register_text_editor(app).map_err(|error| anyhow!("registering the text editor: {error}"))?;
+            register_csharp(app).map_err(|error| anyhow!("registering C# support: {error}"))?;
+            register_docking_commands(app, &docking).map_err(|error| anyhow!("registering docking commands: {error}"))?;
+            register_shell_states(app, &solution).map_err(|error| anyhow!("registering shell states: {error}"))?;
+            if let Some(language_service) = language_service {
+                register_language(
+                    app,
+                    LanguageSupport {
+                        can_handle: is_csharp_path,
+                        structure_provider: None,
+                        line_comment: None,
+                        classifier: None,
+                        language_service: Some(language_service),
+                        indentation_provider: None,
+                        bracket_pairs: None,
+                        opening_brace_style: None,
+                        new_file_contents: None,
+                    },
+                );
+            }
+            install_key_bindings(app);
+            Ok((solution, docking, documents))
+        })?;
+        let (solution_for_window, docking_for_window, documents_for_window) = (solution.clone(), docking.clone(), documents.clone());
+        let (_, opened) =
+            context.add_window_view(move |window, context| MainWindow::new(solution_for_window, docking_for_window, documents_for_window, window, context));
+        opened.simulate_resize(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)));
+        let mut window = opened.clone();
+        window.update(|activated, _| activated.activate_window());
+        window.run_until_parked();
+        let window_handle = first_window_handle(&context)?;
+        Ok(Self { context, window, window_handle, _solution: solution, _docking: docking, documents })
+    }
+
+    /// Runs the command `id` with `arguments` pairs of names and values, without running background tasks.
+    fn run_command(&self, id: &'static str, arguments: &[(&str, &str)]) -> anyhow::Result<()> {
+        let command_arguments = arguments.iter().fold(CommandArguments::default(), |all, (name, value)| all.with(*name, *value));
+        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &command_arguments, app));
+        if outcome == CommandOutcome::Completed { Ok(()) } else { bail!("the command `{id}` ended with {outcome:?}") }
+    }
+
+    /// Opens `path` in the editor, waits until it has loaded and gives it the focus.
+    fn open_file(&self, path: &Path) -> anyhow::Result<()> {
+        let text = path.to_string_lossy().into_owned();
+        self.run_command("file.open-file", &[("path", &text)])?;
+        self.context.run_until_parked();
+        let active = self.active_document_path()?;
+        self.run_command("window.activate-document", &[("path", &active)])?;
+        self.context.run_until_parked();
+        Ok(())
+    }
+
+    /// Lets the structure, the syntax colors and any immediate background work settle after opening a file.
+    fn settle(&self) {
+        for _ in 0..3 {
+            self.context.executor().advance_clock(Duration::from_millis(400));
+            self.context.run_until_parked();
+        }
+    }
+
+    /// Returns the path of the active document, as the state `shell.documents` names it.
+    fn active_document_path(&self) -> anyhow::Result<String> {
+        self.context
+            .read(|app| StateRegistry::read(app, "shell.documents"))
+            .and_then(|state| state.get("active").and_then(Value::as_str).map(str::to_owned))
+            .ok_or_else(|| anyhow!("no document is active"))
+    }
+
+    /// Returns the length in bytes of the active document's text.
+    fn active_text_length(&self) -> anyhow::Result<usize> {
+        let documents = self.documents.clone();
+        self.context
+            .read(|app| documents.read(app).active().and_then(|entry| entry.text_snapshot(app)).map(|snapshot| snapshot.length().get()))
+            .ok_or_else(|| anyhow!("the active document has no text"))
+    }
+
+    /// Returns the 1-based number of the first visible line of the active document.
+    fn first_visible_line(&self) -> anyhow::Result<u64> {
+        self.context
+            .read(|app| StateRegistry::read(app, "shell.documents"))
+            .and_then(|documents_state| {
+                let active = documents_state.get("active").and_then(Value::as_str)?;
+                let documents = documents_state.get("documents")?.as_array()?;
+                let document = documents.iter().find(|document| document.get("path").and_then(Value::as_str) == Some(active))?.get("state")?;
+                document.get("firstVisibleLine")?.as_u64()
+            })
+            .ok_or_else(|| anyhow!("the active document shows no first visible line"))
+    }
+}
+
+/// The headless Rustide shell with the Git service and the Git Changes window.
+struct GitShell {
+    /// The test application.
+    context: TestAppContext,
+    /// The main window.
+    window: VisualTestContext,
+    /// The solution service.
+    solution: Entity<SolutionService>,
+    /// The docking service of the main window.
+    _docking: Entity<DockingService>,
+    /// The Git service.
+    git: Entity<GitService>,
+    /// The reader whose reads the harness answers, for the synthetic measurements.
+    reader: Option<FakeRepositoryReader>,
+    /// Keeps the folder change reporter alive, so that the service's folder watch channel stays open.
+    _changes: FolderChangeReporter,
+}
+
+impl GitShell {
+    /// Creates the shell with `git_options` and its main window, and shows the Git Changes window.
+    fn new(git_options: GitServiceOptions, reader: Option<FakeRepositoryReader>, changes: FolderChangeReporter) -> anyhow::Result<Self> {
+        let mut context = TestAppContext::single();
+        let (solution, docking, documents, git) = context.update(|app| -> anyhow::Result<_> {
+            app.set_global(ActiveTheme(Theme::dark()));
+            app.set_global(StatusMessage::default());
+            let solution = app.new(|_| SolutionService::new(host_options_that_start_nothing()));
+            let docking = app.new(|_| DockingService::new(0.25));
+            let documents = app.new(|_| DocumentWell::new());
+            register_shell_commands(app, &solution, &documents).map_err(|error| anyhow!("registering shell commands: {error}"))?;
+            register_text_editor(app).map_err(|error| anyhow!("registering the text editor: {error}"))?;
+            register_docking_commands(app, &docking).map_err(|error| anyhow!("registering docking commands: {error}"))?;
+            register_shell_states(app, &solution).map_err(|error| anyhow!("registering shell states: {error}"))?;
+            let git = GitService::create(git_options, &solution, &documents, app).map_err(|error| anyhow!("creating the Git service: {error}"))?;
+            register_git_changes_window(app, &git, &docking).map_err(|error| anyhow!("registering the Git Changes window: {error}"))?;
+            install_key_bindings(app);
+            Ok((solution, docking, documents, git))
+        })?;
+        let (solution_for_window, docking_for_window) = (solution.clone(), docking.clone());
+        let (_, opened) = context.add_window_view(move |window, context| MainWindow::new(solution_for_window, docking_for_window, documents, window, context));
+        opened.simulate_resize(size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)));
+        let mut window = opened.clone();
+        window.update(|activated, _| activated.activate_window());
+        window.run_until_parked();
+        let shell = Self { context, window, solution, _docking: docking, git, reader, _changes: changes };
+        shell.run_command("view.git-changes", &[])?;
+        shell.context.run_until_parked();
+        Ok(shell)
+    }
+
+    /// Runs the command `id` with `arguments` pairs of names and values.
+    fn run_command(&self, id: &'static str, arguments: &[(&str, &str)]) -> anyhow::Result<()> {
+        let command_arguments = arguments.iter().fold(CommandArguments::default(), |all, (name, value)| all.with(*name, *value));
+        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &command_arguments, app));
+        if outcome == CommandOutcome::Completed { Ok(()) } else { bail!("the command `{id}` ended with {outcome:?}") }
+    }
+
+    /// Opens `path` in the editor, waits until it has loaded and gives it the focus.
+    fn open_file(&self, path: &Path) -> anyhow::Result<()> {
+        let text = path.to_string_lossy().into_owned();
+        self.run_command("file.open-file", &[("path", &text)])?;
+        self.context.run_until_parked();
+        let active = self
+            .context
+            .read(|app| StateRegistry::read(app, "shell.documents"))
+            .and_then(|state| state.get("active").and_then(Value::as_str).map(str::to_owned))
+            .ok_or_else(|| anyhow!("no document is active after opening {}", path.display()))?;
+        self.run_command("window.activate-document", &[("path", &active)])?;
+        self.context.run_until_parked();
+        Ok(())
+    }
+}
+
+/// Returns the handle of the first open window, which is the main window of a shell.
+fn first_window_handle(context: &TestAppContext) -> anyhow::Result<AnyWindowHandle> {
+    context.windows().into_iter().next().ok_or_else(|| anyhow!("the main window did not open"))
+}
+
+/// Measures typing on the reference files and scrolling them, in release-mode Rustide views.
+fn measure_editor(options: &Options) -> anyhow::Result<MeasurementOutput> {
+    let mut shell = EditorShell::new(None)?;
+    let mut samples = measure_file_typing(&mut shell, &options.large_file, LARGE_TYPING_POSITIONS)?;
+    for path in typical_files(&options.typical_folder)? {
+        samples.extend(measure_file_typing(&mut shell, &path, TYPICAL_TYPING_POSITIONS)?);
+    }
+    let p99 = percentile_99(&samples)?;
+    let mut scroll_shell = EditorShell::new(None)?;
+    let dropped = measure_scrolling(&mut scroll_shell, &options.large_file, &typical_files(&options.typical_folder)?)?;
+    let mut output = MeasurementOutput::default();
+    output.set("editor.typing.p99_ms", p99);
+    output.set("editor.scrolling.dropped_frames", count_to_f64(dropped));
+    Ok(output)
+}
+
+/// Measures typing on the large reference file while a language service never answers its classification requests.
+fn measure_editor_host(options: &Options) -> anyhow::Result<MeasurementOutput> {
+    let language_service = Arc::new(FakeLanguageService::default());
+    language_service.hold_answers();
+    let cloned_service = Arc::clone(&language_service);
+    let service: Arc<dyn LanguageService> = cloned_service;
+    let mut shell = EditorShell::new(Some(service))?;
+    let text = read_text(&options.large_file)?;
+    shell.open_file(&options.large_file)?;
+    shell.settle();
+    if language_service.classify_calls().is_empty() {
+        bail!("the unresponsive language service received no classify request before typing");
+    }
+    let samples = type_at_positions(&mut shell, &options.large_file, &text, LARGE_TYPING_POSITIONS)?;
+    let p99 = percentile_99(&samples)?;
+    let mut output = MeasurementOutput::default();
+    output.set("editor.typing.unresponsive_host_p99_ms", p99);
+    Ok(output)
+}
+
+/// Reads the text of the file at `path`.
+fn read_text(path: &Path) -> anyhow::Result<String> {
+    fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+/// Returns the typical reference files in `folder`, sorted by name.
+fn typical_files(folder: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files: Vec<PathBuf> = fs::read_dir(folder)
+        .with_context(|| format!("reading the folder {}", folder.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cs")))
+        .collect();
+    files.sort();
+    if files.is_empty() {
+        bail!("the typical reference folder {} holds no C# files", folder.display());
+    }
+    Ok(files)
+}
+
+/// Opens `path`, lets it settle and types at `position_count` positions spread over its lines.
+fn measure_file_typing(shell: &mut EditorShell, path: &Path, position_count: usize) -> anyhow::Result<Vec<Duration>> {
+    let text = read_text(path)?;
+    shell.open_file(path)?;
+    shell.settle();
+    type_at_positions(shell, path, &text, position_count)
+}
+
+/// Types one letter at `position_count` positions of the open file whose text is `text`, from the bottom up, and returns one sample per keystroke.
+fn type_at_positions(shell: &mut EditorShell, path: &Path, text: &str, position_count: usize) -> anyhow::Result<Vec<Duration>> {
+    let positions = pick_positions(text, position_count);
+    if positions.is_empty() {
+        bail!("{} has no lines to type on", path.display());
+    }
+    let before = shell.active_text_length()?;
+    let mut samples = Vec::with_capacity(positions.len());
+    for offset in &positions {
+        let argument = offset.to_string();
+        shell.run_command("editor.set-selection", &[("anchor", &argument), ("head", &argument)])?;
+        let keystroke = Keystroke::parse("a").context("parsing a keystroke")?;
+        let started = Instant::now();
+        shell.context.dispatch_keystroke(shell.window_handle, keystroke);
+        samples.push(started.elapsed());
+    }
+    let expected = before.saturating_add(positions.len());
+    let after = shell.active_text_length()?;
+    if after != expected {
+        bail!("typing on {} changed its text from {before} to {after} bytes instead of {expected}", path.display());
+    }
+    Ok(samples)
+}
+
+/// Returns the byte offsets of `position_count` lines of `text`, spread over the text from the last to the first, so that an insertion at one position does
+/// not move the offsets of the positions after it.
+fn pick_positions(text: &str, position_count: usize) -> Vec<usize> {
+    let mut line_starts = vec![0_usize];
+    for (index, byte) in text.bytes().enumerate() {
+        if byte == b'\n' && index.saturating_add(1) < text.len() {
+            line_starts.push(index.saturating_add(1));
+        }
+    }
+    let line_count = line_starts.len();
+    if line_count == 0 || position_count == 0 {
+        return Vec::new();
+    }
+    let mut positions = Vec::with_capacity(position_count.min(line_count));
+    for step in 0..position_count {
+        let line = step.saturating_mul(line_count) / position_count;
+        if let Some(offset) = line_starts.get(line.min(line_count.saturating_sub(1))).copied() {
+            positions.push(offset);
+        }
+    }
+    positions.sort_unstable_by(|first, second| second.cmp(first));
+    positions.dedup();
+    positions
+}
+
+/// Returns the 99th percentile of `samples`, in milliseconds.
+fn percentile_99(samples: &[Duration]) -> anyhow::Result<f64> {
+    if samples.is_empty() {
+        bail!("no keystroke sample was measured");
+    }
+    let mut milliseconds: Vec<f64> = samples.iter().map(|sample| sample.as_secs_f64() * 1_000.0).collect();
+    milliseconds.sort_by(f64::total_cmp);
+    let rank = milliseconds.len().saturating_mul(99).saturating_add(99) / 100;
+    milliseconds.get(rank.saturating_sub(1)).copied().ok_or_else(|| anyhow!("the 99th percentile sample is missing"))
+}
+
+/// Scrolls the large reference file and every typical reference file and returns how many scroll steps took longer than a 60 Hz frame.
+fn measure_scrolling(shell: &mut EditorShell, large_file: &Path, typical: &[PathBuf]) -> anyhow::Result<usize> {
+    shell.open_file(large_file)?;
+    shell.settle();
+    let before_line = shell.first_visible_line()?;
+    let mut dropped = scroll_steps(shell, LARGE_SCROLL_STEPS);
+    let after_line = shell.first_visible_line()?;
+    if after_line <= before_line {
+        bail!("scrolling {} did not move the view from line {before_line}", large_file.display());
+    }
+    for path in typical {
+        shell.open_file(path)?;
+        shell.settle();
+        dropped = dropped.saturating_add(scroll_steps(shell, TYPICAL_SCROLL_STEPS));
+    }
+    Ok(dropped)
+}
+
+/// Sends `step_count` wheel scroll steps to the open document and returns how many of their frames took longer than a 60 Hz frame.
+fn scroll_steps(shell: &mut EditorShell, step_count: usize) -> usize {
+    let mut dropped = 0_usize;
+    let event = ScrollEvent {
+        position: point(px(EDITOR_POINT.0), px(EDITOR_POINT.1)),
+        delta: ScrollDelta::Lines(point(0.0, SCROLL_LINES_PER_STEP)),
+        ..ScrollEvent::default()
+    };
+    for _ in 0..step_count {
+        let started = Instant::now();
+        shell.window.simulate_event(event.clone());
+        if started.elapsed().as_secs_f64() * 1_000.0 > FRAME_60_HZ_MS {
+            dropped = dropped.saturating_add(1);
+        }
+    }
+    dropped
+}
+
+/// A reader that passes every read to `inner` and remembers that a read was started, so that the harness can tell when the Git service's pause ended.
+#[derive(Debug)]
+struct StartRecordingReader {
+    /// The reader that reads the repository.
+    inner: GitProgram,
+    /// Whether a read was started since the harness last reset the flag.
+    is_started: Arc<AtomicBool>,
+}
+
+impl RepositoryReader for StartRecordingReader {
+    fn start_read(&self, folder: &Path) -> RunningRead {
+        self.is_started.store(true, Ordering::SeqCst);
+        self.inner.start_read(folder)
+    }
+}
+
+/// Measures the first Git state after opening the reference solution and the time from saving one file to its row, with the installed Git and the reference
+/// repository.
+fn measure_git_real(options: &Options) -> anyhow::Result<MeasurementOutput> {
+    let is_started = Arc::new(AtomicBool::new(false));
+    let reader = StartRecordingReader { inner: GitProgram::from_environment(), is_started: Arc::clone(&is_started) };
+    let (watch, events, reporter) = FolderWatch::with_reporter();
+    let git_options = GitServiceOptions::new(Arc::new(reader)).with_folder_watch(watch, events);
+    let mut shell = GitShell::new(git_options, None, reporter)?;
+    let solution_path = options.solution_file.to_string_lossy().into_owned();
+    let started = Instant::now();
+    shell.run_command("file.open-project-solution", &[("path", &solution_path)])?;
+    wait_for_git(&shell, "opening the solution", |context| repository_is_ready(&read_repository(context)))?;
+    let first_state_ms = started.elapsed().as_secs_f64() * 1_000.0;
+
+    let saved_file = options.git_repository.join(options.git_saved_path.replace('/', MAIN_SEPARATOR_STR));
+    let original = fs::read(&saved_file).with_context(|| format!("reading {}", saved_file.display()))?;
+    let save_result = measure_save_to_row(&mut shell, &options.git_saved_path, &saved_file, &is_started);
+    fs::write(&saved_file, &original).with_context(|| format!("restoring {}", saved_file.display()))?;
+
+    let mut output = MeasurementOutput::default();
+    output.set("git.first_state_ms", first_state_ms);
+    output.set("git.save_to_row_ms", save_result?);
+    Ok(output)
+}
+
+/// Saves one edit of `saved_file` and measures from the moment the save has completed until its row is in the Git Changes list, including the pause of
+/// GITBASE-013.
+///
+/// The editor's own write of the file to disk, with its flushes, is not part of the Git budget: the clock starts once the save has finished and the Git service
+/// has been told that a file was saved, which is when the pause of GITBASE-013 begins.
+fn measure_save_to_row(shell: &mut GitShell, saved_path: &str, saved_file: &Path, is_started: &AtomicBool) -> anyhow::Result<f64> {
+    shell.open_file(saved_file)?;
+    shell.run_command("editor.set-selection", &[("anchor", "0"), ("head", "0")])?;
+    shell.run_command("editor.insert-text", &[("text", "// saved by the performance harness\n")])?;
+    shell.context.run_until_parked();
+    is_started.store(false, Ordering::SeqCst);
+    shell.run_command("file.save", &[])?;
+    shell.context.run_until_parked();
+    let started = Instant::now();
+    let virtual_pause = wait_until_read_starts(shell, is_started)?;
+    wait_for_git(shell, "saving a file", |context| saved_row_is_shown(context, saved_path))?;
+    Ok(started.elapsed().as_secs_f64() * 1_000.0 + virtual_pause.as_secs_f64() * 1_000.0)
+}
+
+/// Advances the test clock step by step until the Git service starts the read that follows a save, and returns how much virtual time it waited.
+fn wait_until_read_starts(shell: &GitShell, is_started: &AtomicBool) -> anyhow::Result<Duration> {
+    let executor = shell.context.executor();
+    let virtual_start = executor.now();
+    for _ in 0..VIRTUAL_CLOCK_STEPS {
+        shell.context.run_until_parked();
+        if is_started.load(Ordering::SeqCst) {
+            return Ok(executor.now().saturating_duration_since(virtual_start));
+        }
+        let repository = read_repository(&shell.context);
+        if let Some(problem) = git_problem(&repository) {
+            bail!("waiting to read after a save: {problem}");
+        }
+        executor.advance_clock(VIRTUAL_CLOCK_STEP);
+    }
+    bail!("the Git service did not start reading after the save")
+}
+
+/// Waits until `is_done` says that the Git state is there, letting the test executor run the foreground and background tasks meanwhile.
+fn wait_for_git(shell: &GitShell, activity: &str, is_done: impl Fn(&TestAppContext) -> bool) -> anyhow::Result<()> {
+    let (sender, changed) = async_channel::unbounded::<()>();
+    let service = shell.git.clone();
+    let _subscription = shell.context.update(|app| {
+        app.observe(&service, move |_, _| {
+            let _is_sent: bool = sender.try_send(()).is_ok();
+        })
+    });
+    shell.context.executor().allow_parking();
+    loop {
+        shell.context.run_until_parked();
+        let repository = read_repository(&shell.context);
+        if let Some(problem) = git_problem(&repository) {
+            bail!("{activity}: {problem}");
+        }
+        if is_done(&shell.context) {
+            return Ok(());
+        }
+        let _closed = shell.context.foreground_executor().block_test(changed.recv());
+    }
+}
+
+/// Returns the state `git.repository`.
+fn read_repository(context: &TestAppContext) -> Value {
+    context.read(|app| StateRegistry::read(app, "git.repository")).unwrap_or_default()
+}
+
+/// Returns whether the repository state is `ready`.
+fn repository_is_ready(repository: &Value) -> bool {
+    repository.get("status").and_then(Value::as_str) == Some("ready") && !repository_is_reading(repository)
+}
+
+/// Returns whether a read is running, as `git.repository` says.
+fn repository_is_reading(repository: &Value) -> bool {
+    matches!(repository.get("isReading"), Some(Value::Bool(true)))
+}
+
+/// Returns why the repository could not be read, when its state says that it failed, or `None` while it can still become ready.
+fn git_problem(repository: &Value) -> Option<String> {
+    let status = repository.get("status").and_then(Value::as_str)?;
+    if !matches!(status, "no-repository" | "git-not-found" | "git-too-old" | "unreadable") {
+        return None;
+    }
+    let problem = repository.get("problem").and_then(Value::as_str).unwrap_or(status);
+    Some(format!("the repository could not be read ({status}): {problem}"))
+}
+
+/// Returns whether the Git Changes list shows the row of `saved_path` in its first rows.
+fn saved_row_is_shown(context: &TestAppContext, saved_path: &str) -> bool {
+    let repository = read_repository(context);
+    if !repository_is_ready(&repository) {
+        return false;
+    }
+    let changes = context.read(|app| StateRegistry::read_part(app, "git.changes", StatePart::new(Some(0), Some(10)))).unwrap_or_default();
+    changes.get("rows").and_then(Value::as_array).is_some_and(|rows| rows.iter().any(|row| row.get("path").and_then(Value::as_str) == Some(saved_path)))
+}
+
+/// Measures the UI-thread work for a state of 100,000 changed files and the resident memory the state adds, with a synthetic snapshot and the real Git
+/// Changes window.
+fn measure_git_state(options: &Options) -> anyhow::Result<MeasurementOutput> {
+    let reader = FakeRepositoryReader::default();
+    let (watch, events, reporter) = FolderWatch::with_reporter();
+    let git_options = GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events);
+    let mut shell = GitShell::new(git_options, Some(reader), reporter)?;
+    let top_folder = options.git_repository.clone();
+    open_solution_manually(&mut shell, &top_folder)?;
+    answer_next_read(&shell, RepositoryReading::Ready(Box::new(snapshot_with_files(&top_folder, Vec::new()))))?;
+    wait_for_git(&shell, "reading an empty repository", |context| repository_is_ready(&read_repository(context)))?;
+
+    let baseline_bytes = resident_memory_bytes();
+    shell.run_command("git.refresh", &[])?;
+    let snapshot = snapshot_with_files(&top_folder, changed_files(CHANGED_FILE_COUNT));
+    answer_next_read(&shell, RepositoryReading::Ready(Box::new(snapshot)))?;
+    wait_for_git(&shell, "reading 100,000 changed files", |context| repository_is_ready(&read_repository(context)))?;
+    shell.context.run_until_parked();
+    let after_bytes = resident_memory_bytes();
+
+    let takeover = measure_state_takeover(&top_folder, changed_files(CHANGED_FILE_COUNT));
+    let frame_ms = measure_frame_redraw(&mut shell)?;
+    let ui_work_ms = takeover.follow_trees_ms + takeover.row_sources_ms + frame_ms;
+    let mut output = MeasurementOutput::default();
+    output.set("git.ui_thread_state_work_ms", ui_work_ms);
+    match (baseline_bytes, after_bytes) {
+        (Some(before), Some(after)) => {
+            let megabytes = to_f64(after.saturating_sub(before)) / (1024.0 * 1024.0);
+            output.set("git.memory_100k_changed_files_mb", megabytes);
+        }
+        (Some(_) | None, Some(_) | None) => {
+            output.not_measured.insert(
+                "git.memory_100k_changed_files_mb".to_owned(),
+                "reading the resident memory of the process is not implemented on this platform yet".to_owned(),
+            );
+        }
+    }
+    Ok(output)
+}
+
+/// Opens a solution file made on the fly at `folder` with the given solution load events, without reading a file from disk.
+fn open_solution_manually(shell: &mut GitShell, folder: &Path) -> anyhow::Result<()> {
+    let path = folder.join("Solution.slnx");
+    let solution_file = SolutionFile::parse(&path, "<Solution />").map_err(|error| anyhow!("parsing the solution: {error}"))?;
+    let (sender, events) = async_channel::unbounded();
+    let _first = sender.try_send(SolutionLoadEvent::SolutionRead(solution_file)).is_ok();
+    let _second = sender.try_send(SolutionLoadEvent::Finished).is_ok();
+    let solution = shell.solution.clone();
+    shell.context.update(|app| {
+        solution.update(app, |service, context| service.open_load(SolutionLoad::with_events(events), context));
+    });
+    shell.context.run_until_parked();
+    Ok(())
+}
+
+/// Answers the next read that the fake reader received with `reading`.
+fn answer_next_read(shell: &GitShell, reading: RepositoryReading) -> anyhow::Result<()> {
+    shell.context.run_until_parked();
+    let read = shell
+        .reader
+        .as_ref()
+        .ok_or_else(|| anyhow!("the shell has no fake repository reader"))?
+        .next_read()
+        .ok_or_else(|| anyhow!("the Git service started no read"))?;
+    if !read.answer(reading) {
+        bail!("the Git service no longer wanted the read result");
+    }
+    shell.context.run_until_parked();
+    Ok(())
+}
+
+/// Returns a snapshot of the repository at `top_folder` with `files` changed.
+fn snapshot_with_files(top_folder: &Path, files: Vec<ChangedFile>) -> RepositorySnapshot {
+    RepositorySnapshot {
+        top_folder: top_folder.to_path_buf(),
+        data_folders: vec![top_folder.join(".git")],
+        branch: Some("main".to_owned()),
+        commit: Some("0".repeat(40)),
+        followed_branch: None,
+        commit_counts: None,
+        ongoing_operation: None,
+        prepared_message: None,
+        files,
+        ignored_folders: Vec::new(),
+    }
+}
+
+/// Returns `count` modified files in the layout of the reference repository (`src/sXX/file_YYYYY.cs`), sorted by path.
+fn changed_files(count: usize) -> Vec<ChangedFile> {
+    let folder_count = count.min(10);
+    let per_folder = if folder_count == 0 { 0 } else { count.div_ceil(folder_count) };
+    let mut files = Vec::with_capacity(count);
+    for folder_index in 0..folder_count {
+        let start = folder_index.saturating_mul(per_folder);
+        let end = start.saturating_add(per_folder).min(count);
+        for index in start..end {
+            let within_folder = index.saturating_sub(start);
+            let path = format!("src/s{folder_index:02}/file_{within_folder:05}.cs");
+            files.push(ChangedFile {
+                path: RepositoryPath::from_bytes(path.into_bytes()),
+                old_path: None,
+                section: ChangeSection::Changes,
+                kind: ChangeKind::Modified,
+            });
+        }
+    }
+    files
+}
+
+/// Redraws the main window with the 100,000-row Git Changes tree shown and returns the median frame time in milliseconds.
+fn measure_frame_redraw(shell: &mut GitShell) -> anyhow::Result<f64> {
+    let mut samples = Vec::with_capacity(3);
+    for _ in 0..3 {
+        let started = Instant::now();
+        shell.window.update(|window, _| window.refresh());
+        samples.push(started.elapsed().as_secs_f64() * 1_000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    samples.get(1).copied().ok_or_else(|| anyhow!("no frame redraw was measured"))
+}
+
+/// Converts a byte count to a float without losing precision, for the memory budget in megabytes.
+#[expect(clippy::cast_precision_loss, reason = "memory sizes in measurements stay far below 2^53 bytes")]
+fn to_f64(bytes: u64) -> f64 {
+    bytes as f64
+}
+
+/// Converts a small step or sample count to a float, for the measurement output.
+fn count_to_f64(count: usize) -> f64 {
+    f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+}

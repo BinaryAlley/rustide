@@ -35,6 +35,8 @@ mod operation_kind;
 mod operation_list;
 mod operation_run;
 mod operation_runner;
+#[cfg(feature = "perf")]
+mod perf;
 mod repository_path;
 mod repository_read;
 mod repository_reader;
@@ -61,6 +63,8 @@ pub use git_settings::{ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_F
 pub use git_version::GitVersion;
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
 pub use operation_runner::{OperationRunner, RunningOperation};
+#[cfg(feature = "perf")]
+pub use perf::{StateTakeoverWork, measure_state_takeover};
 pub use repository_path::RepositoryPath;
 pub use repository_reader::{RepositoryReader, RunningRead};
 pub use repository_reading::RepositoryReading;

@@ -1,0 +1,140 @@
+# Performance budgets
+
+`cargo xtask perf` checks the performance budgets in `perf/budgets.toml` (AGENTS.md rule 46). A budget is a limit on a measured
+value in a release build: typing latency, scrolling, the work the UI thread does for a Git state, and the other targets the
+specs record. The measurements are not unit tests: they take minutes and depend on the machine, so they run here and not in `cargo nextest`
+(AGENTS.md rules 41 and 46).
+
+Run it in a shell where `build/environment.ps1` has been dot-sourced:
+
+```powershell
+cargo xtask perf
+```
+
+The task:
+
+1. reads and checks `perf/budgets.toml`;
+2. makes sure the reference set under `temp/perf/references/` exists (generating it when it is missing or out of date);
+3. builds the measurement harness (`apps/rustide/examples/perf.rs`) in release mode and runs the modes the measured budgets
+   need;
+4. compares every measured value with its target and prints a table;
+5. exits non-zero when a measured budget was exceeded or when a measured budget has no value the harness should have reported.
+
+A budget marked `status = "not_measured"`, or one the harness could not measure on this platform (with a reason), is printed as
+`NOT MEASURED` and never as passed (AGENTS.md rule 53). A budget whose `platforms` do not include the current platform is
+printed as `NOT APPLICABLE`.
+
+## `budgets.toml`
+
+Each `[[budget]]` table has:
+
+| Key | Meaning |
+|---|---|
+| `id` | Stable identifier, unique in the file, printed in the report. No white space. |
+| `description` | What is measured, in one sentence. |
+| `source` | The spec requirement or rule that sets the target (`AGENTS.md rule 46`, `GITBASE-021`, ...). |
+| `measurement` | The key the harness reports the value under. Unique in the file. |
+| `target` | The limit the measured value must not exceed, in `unit`. Required for `status = "measured"`; left out for a `not_measured` budget when no spec records a target yet. |
+| `unit` | `ms`, `seconds`, `frames` or `MB`. The harness reports a measurement in the unit of its budget. |
+| `platforms` | Non-empty list of `windows`, `linux`, `macos`. |
+| `status` | `measured` or `not_measured`. |
+| `reason` | Why the budget is not measured yet. Required for `not_measured`, not allowed for `measured`. |
+
+The harness prints one JSON object per mode: `{"measurements": {"key": number, ...}, "not_measured": {"key": "reason", ...}}`.
+`cargo xtask perf` merges the modes, refusing a measurement reported twice.
+
+## Reference set
+
+The reference files are generated, never committed, under `temp/perf/references/` (`temp/` is gitignored). The generator lives in
+`build/xtask/src/reference_files.rs`. Its content is deterministic: a fixed SplitMix64 seed shapes every file, and a marker file
+(`manifest.txt`) records the sizes and the format version, so a later run reuses the set and a changed size or version generates
+it again. Delete `temp/perf/references/` to force regeneration.
+
+| Path | What it holds |
+|---|---|
+| `files/large.cs` | One C# file of 100,000 lines, the large typing and scrolling reference. |
+| `files/typical/file_0000.cs` ... | Eight C# files of 400 lines, the typical typing and scrolling references. |
+| `solutions/thousand/` | A `.slnx` solution with 1,000 projects and their project files, for the Solution Explorer budgets that are not measured yet. |
+| `repos/repo-100k/` | A Git repository with 100,000 tracked files in one commit (`src/s00/file_00000.cs` ...), plus an untracked `Solution.slnx` excluded through `.git/info/exclude` for opening the solution in Git measurements. |
+
+`repo-100k` starts clean. The save measurement edits one tracked file and restores its original bytes afterwards.
+Generating the reference repository writes 100,000 files and commits them once, which can take a few minutes on Windows; later
+runs reuse it.
+
+## Measurements
+
+All modes run in release builds (`cargo run --release --example perf`) in the headless test application context (`gpui`'s
+`TestAppContext`): a deterministic platform with no window manager and no GPU. Frame times therefore cover the editor and window
+work Rustide itself does — event handling, state updates, layout, prepaint and paint into the gpui scene — and not the platform's
+GPU rasterization or presentation. Background executor tasks run on the test scheduler in the same process; each measurement
+says below how background work is kept apart from what is timed.
+
+### `editor` — `editor.typing.p99_ms`, `editor.scrolling.dropped_frames`
+
+- **Typing.** The harness opens the large file and each typical file in the real text editor view with the real C# syntax support
+  (`register_csharp`, no language host), settles structure and syntax classification, and then sends one keystroke (`a`) at
+  positions spread from the bottom of the file to the top. Each sample is the wall time of `TestAppContext::dispatch_keystroke`
+  for that keystroke: key handling, the effects it triggers, and the window frame drawn from it (layout, prepaint and paint). The
+  background executor is not ticked during the sample, so a classification task scheduled by the edit is not part of the sample;
+  it is drained only when the mode moves on to the next file. There are 120 samples on `large.cs` plus 8 on each of the 8 typical
+  files (184 total). The budget compares the 99th percentile with 16 ms.
+- **Scrolling.** In a fresh shell, the harness opens each reference file, settles it, and sends wheel events that scroll 10 lines
+  per step: 120 steps on `large.cs` and 20 on each typical file (280 steps). Each step is timed from `simulate_event` until the
+  resulting frame has been drawn, including the event's dispatch and draw; the scroll position is checked to have moved on the
+  large file. A step drops a frame when it takes longer than one 60 Hz frame (16.67 ms); the budget is zero dropped frames.
+
+### `editor-host` — `editor.typing.unresponsive_host_p99_ms`
+
+The same large-file typing measurement, but C# files get a `FakeLanguageService` whose `classify` answers are held and never
+arrive. After opening the file, the harness settles the editor until a classify request is pending (`classify_calls` is not
+empty), then types 120 keystrokes the same way. The 99th percentile of the keystroke-to-frame times is compared with 16 ms:
+completing frames while the language service owes an answer shows that the typing path does not wait for the host.
+
+### `git-real` — `git.first_state_ms`, `git.save_to_row_ms`
+
+A headless Rustide shell with the real `GitService`, the Git Changes window and the installed `GitProgram`, against
+`repos/repo-100k`.
+
+- **`git.first_state_ms`.** Wall-clock time from dispatching `file.open-project-solution` for the reference repository's
+  solution until `git.repository` reports `status = "ready"` with no read running. That covers the solution load, the Git read
+  (version check, repository lookup, status of 100,000 files, commits), the background tree build and the window taking over the
+  state. The budget is 5 seconds.
+- **`git.save_to_row_ms`.** With the file system caches warm from the first read, the harness opens `src/s00/file_00000.cs` in the
+  editor, inserts a line through the editor command and dispatches `file.save`, and lets the save finish. The editor's write of
+  the file to disk, with its flushes, is not part of this Git budget: the clock starts when the save has completed and the Git
+  service has been told that a file was saved, which is when the pause of GITBASE-013 begins. Wall-clock time then runs until
+  `git.repository` is ready after the read that the save caused and the first rows of `git.changes` include the saved file's
+  row. The service waits the pause of GITBASE-013 (half a second, or as long as the last read took) on the deterministic test
+  clock, which does not advance in real time; the harness advances that virtual clock in 5 ms steps until the service starts its
+  read and adds the virtual time it waited to the wall-clock result. The pause of GITBASE-013 is therefore included. The budget
+  is 1 second (1000 ms).
+
+### `git-state` — `git.ui_thread_state_work_ms`, `git.memory_100k_changed_files_mb`
+
+A headless Rustide shell with the real `GitService` and Git Changes window, whose repository reader is a fake answered by the
+harness with an empty snapshot first and then a snapshot of 100,000 modified files in the reference repository's layout.
+
+- **`git.ui_thread_state_work_ms`.** The UI-thread work of taking over the 100,000-file state, consisting of:
+  - `measure_state_takeover` (feature `perf` of `rustide-git`): the time of `ChangesView::follow_trees` and of building
+    `TreeRowSource`, the two things the Git Changes window's observer does on the UI thread when the service shows a new state
+    (the trees themselves are built before that and are reported separately, not timed as UI work);
+  - the median of three `window.refresh()` redraws of the main window with the 100,000-row Git Changes tree shown, i.e. the
+    frame drawn only from the visible rows.
+
+  The budget is 16 ms.
+- **`git.memory_100k_changed_files_mb`.** The increase in the process's resident working set (`resident_memory_bytes`, Windows
+  `GetProcessMemoryInfo`) from the empty state to the 100,000-file state after it has been taken over and drawn: the snapshot,
+  its trees and the visible rows. It is an approximation: it includes allocator slack and whatever else the process holds at
+  that moment, and it is not the heap size of the state alone. On platforms without a resident memory reading the harness reports
+  this measurement as not measured with that reason. The budget is 100 MB.
+
+## Not measured yet
+
+The Solution Explorer, shell and file-change budgets from `plan/TODO.md` section 7 are listed in `budgets.toml` with
+`status = "not_measured"` and the reason each is missing (no harness for the real window, the Solution Explorer over the
+1,000-project reference solution, MSBuild project evaluation through the language host, searching, a burst of disk changes, or
+dragging a tool window). None of them is reported as passed.
+
+`cargo xtask perf` has been run on Windows only so far. Resident memory is read only on Windows (`rustide-platform`); Linux and
+macOS report that budget as not measured until the reading is implemented there. The reference generator and the harness use
+only portable code, so the other platforms are expected to work once the reading exists, but they have not been run yet.
