@@ -4,12 +4,17 @@ use std::{fmt, path::Path};
 
 use async_channel::Receiver;
 
-use crate::RepositoryReading;
+use crate::{RepositoryPath, RepositoryReading};
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
 pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// Starts reading the repository that `folder` is in and returns at once. Whoever calls it never has two reads running (GITBASE-013).
     fn start_read(&self, folder: &Path) -> RunningRead;
+
+    /// Reads the text of the file at `path` in `commit` of the repository at `top_folder`, or returns `None` when it has no version there, Git cannot
+    /// read it, or it is not text within the size that change marks cover (GITLINK-032, GITLINK-034). Blocks, so it is called on a background thread
+    /// (AGENTS.md rule 24).
+    fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String>;
 }
 
 /// A read that was started. Dropping it ends the read, because nobody wants its result any more.

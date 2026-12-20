@@ -12,8 +12,9 @@ use std::{
 };
 
 use crate::{
-    GitOperation, OperationRunner, RepositoryReader, RunningOperation, RunningRead,
+    GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningOperation, RunningRead,
     commit_cancellation::CommitCancellation,
+    committed_file,
     operation_run::OperationRun,
     repository_read::RepositoryRead,
     running_program::{EndOnDrop, RunningProgram},
@@ -147,5 +148,9 @@ impl RepositoryReader for GitProgram {
             tracing::error!(%error, "the repository cannot be read because no thread could be started");
         }
         RunningRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
+    }
+
+    fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
+        committed_file::read(self, top_folder, commit, path)
     }
 }

@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-git`.
 
+mod change_marks;
 mod changed_files;
 mod changes_commit;
 mod changes_layout;

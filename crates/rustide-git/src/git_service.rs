@@ -25,6 +25,7 @@ use crate::{
     ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, FailureReason, GitOperation, GitServiceOptions, OngoingOperation,
     OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
     bar_message::BarMessage,
+    change_marks,
     changes_selection::SelectedRows,
     commit_messages::{CommitMessages, committed_text},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
@@ -233,6 +234,7 @@ impl GitService {
         app: &mut App,
     ) -> Result<Entity<Self>, CommandError> {
         let GitServiceOptions { reader, operation_runner, message_folder, folder_watch } = options;
+        let marks_reader = Arc::clone(&reader);
         let output = OutputService::register(app, OUTPUT_NAME).ok();
         let service = app.new(|context: &mut Context<'_, Self>| {
             let (followed_folders, wanted_folders) = async_channel::unbounded();
@@ -286,22 +288,24 @@ impl GitService {
                 _subscriptions: subscriptions,
             }
         });
-        Self::register_commands(&service, app)?;
-        register_git_settings(app);
-        Self::register_states(&service, app);
-        register_git_status_bar(app, &service)?;
-        Self::register_menu_and_provider(&service, app)?;
-        Self::register_exit(&service, app);
+        Self::register_parts(&service, app, marks_reader)?;
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
     }
 
-    /// Registers the Git menu and the Solution Explorer's provider, which shows Git in the rest of the IDE (GITLINK-001, GITLINK-002).
-    fn register_menu_and_provider(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+    /// Registers the parts of the Git feature that work with `service`: its commands, settings, states, status bar items, menu, the Solution Explorer's
+    /// provider (GITLINK-001, GITLINK-002), and its change marks provider, which reads committed files with `reader`.
+    fn register_parts(service: &Entity<Self>, app: &mut App, reader: Arc<dyn RepositoryReader>) -> Result<(), CommandError> {
+        Self::register_commands(service, app)?;
+        register_git_settings(app);
+        Self::register_states(service, app);
+        register_git_status_bar(app, service)?;
         register_git_menu(app, service)?;
         if let Err(error) = solution_explorer_provider::register(app, service) {
             tracing::warn!(%error, "the Solution Explorer shows nothing of Git");
         }
+        Self::register_exit(service, app);
+        change_marks::register(app, service, reader);
         Ok(())
     }
 

@@ -5,6 +5,7 @@
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
 mod bar_message;
+mod change_marks;
 mod changed_file;
 mod changes_commands;
 mod changes_model;
@@ -15,6 +16,7 @@ mod changes_window;
 mod commit_cancellation;
 mod commit_message_files;
 mod commit_messages;
+mod committed_file;
 mod git_commands;
 mod git_menu;
 mod git_message;

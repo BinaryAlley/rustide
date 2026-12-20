@@ -91,19 +91,12 @@ impl RepositorySnapshot {
     /// their case count as the same: a document can be open under another spelling than Git knows, and what it has not saved must not be overlooked
     /// (GITBASE-050).
     pub(crate) fn document_path(&self, path: &Path) -> Option<RepositoryPath> {
-        let document = self.path_below_top_folder(path.as_os_str().as_encoded_bytes(), <[u8]>::eq_ignore_ascii_case)?;
-        let is_git_data = document.as_bytes().split(|byte| *byte == b'/').any(|name| name.eq_ignore_ascii_case(b".git"));
-        (!is_git_data).then_some(document)
+        document_path_in(&self.top_folder, path)
     }
 
     /// Returns the part of `path` below the top folder, or `None` when it lies elsewhere; `is_same` compares the names of the top folder.
     fn path_below_top_folder(&self, path: &[u8], is_same: fn(&[u8], &[u8]) -> bool) -> Option<RepositoryPath> {
-        let top_folder = with_slashes(self.top_folder.as_os_str().as_encoded_bytes());
-        let path = with_slashes(path);
-        let (beginning, rest) = path.split_at_checked(top_folder.len())?;
-        let rest = rest.strip_prefix(b"/")?;
-        let is_plain = rest.split(|byte| *byte == b'/').all(|name| !matches!(name, b"" | b"." | b".."));
-        (is_same(beginning, &top_folder) && is_plain).then(|| RepositoryPath::from_bytes(rest.to_vec()))
+        path_below(&self.top_folder, path, is_same)
     }
 
     /// Returns whether `path`, an absolute one, is an ignored folder or lies in one, so that a change there changes nothing here.
@@ -115,6 +108,24 @@ impl RepositorySnapshot {
         // The operating system reports a folder itself when something in it has changed. A file that took its place need not be ignored.
         self.ignored_folders.iter().any(|folder| path_inside.is_inside(folder) || (path_inside == *folder && path.is_dir()))
     }
+}
+
+/// Returns the path in the repository with the top folder `top_folder` of `path`, or `None` when it lies elsewhere or in Git's own data. Letters that
+/// differ only in their case count as the same (GITBASE-050).
+pub(crate) fn document_path_in(top_folder: &Path, path: &Path) -> Option<RepositoryPath> {
+    let document = path_below(top_folder, path.as_os_str().as_encoded_bytes(), <[u8]>::eq_ignore_ascii_case)?;
+    let is_git_data = document.as_bytes().split(|byte| *byte == b'/').any(|name| name.eq_ignore_ascii_case(b".git"));
+    (!is_git_data).then_some(document)
+}
+
+/// Returns the part of `path` below `top_folder`, or `None` when it lies elsewhere; `is_same` compares the names of the top folder.
+fn path_below(top_folder: &Path, path: &[u8], is_same: fn(&[u8], &[u8]) -> bool) -> Option<RepositoryPath> {
+    let top_folder = with_slashes(top_folder.as_os_str().as_encoded_bytes());
+    let path = with_slashes(path);
+    let (beginning, rest) = path.split_at_checked(top_folder.len())?;
+    let rest = rest.strip_prefix(b"/")?;
+    let is_plain = rest.split(|byte| *byte == b'/').all(|name| !matches!(name, b"" | b"." | b".."));
+    (is_same(beginning, &top_folder) && is_plain).then(|| RepositoryPath::from_bytes(rest.to_vec()))
 }
 
 /// The branch on the server that a branch follows.

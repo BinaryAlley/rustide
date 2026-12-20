@@ -1,10 +1,18 @@
 //! The [`FakeRepositoryReader`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use async_channel::{Receiver, Sender};
+use parking_lot::Mutex;
 
-use crate::{RepositoryReader, RepositoryReading, RunningRead};
+use crate::{RepositoryPath, RepositoryReader, RepositoryReading, RunningRead};
+
+/// The text each committed file answers with, by commit and path.
+type CommittedAnswers = HashMap<(String, Vec<u8>), Option<String>>;
 
 /// A repository reader whose reads the test ends: a read runs until the test answers it, and nothing is read from disk.
 #[derive(Debug, Clone)]
@@ -13,12 +21,16 @@ pub struct FakeRepositoryReader {
     started: Sender<FakeRead>,
     /// The reads that were started and that the test has not taken yet.
     reads: Receiver<FakeRead>,
+    /// The committed files that were asked for, as the top folder, the commit and the path.
+    committed_reads: Arc<Mutex<Vec<(PathBuf, String, RepositoryPath)>>>,
+    /// The text each committed file answers with, by commit and path; a missing entry has none.
+    committed_answers: Arc<Mutex<CommittedAnswers>>,
 }
 
 impl Default for FakeRepositoryReader {
     fn default() -> Self {
         let (started, reads) = async_channel::unbounded();
-        Self { started, reads }
+        Self { started, reads, committed_reads: Arc::new(Mutex::new(Vec::new())), committed_answers: Arc::new(Mutex::new(HashMap::new())) }
     }
 }
 
@@ -26,6 +38,16 @@ impl FakeRepositoryReader {
     /// Returns the next read that was started, or `None` when none was since the last call.
     pub fn next_read(&self) -> Option<FakeRead> {
         self.reads.try_recv().ok()
+    }
+
+    /// Makes every read of the file `path` in `commit` answer with `text`, or with no version when `None`.
+    pub fn answer_committed_file(&self, commit: &str, path: &str, text: Option<&str>) {
+        self.committed_answers.lock().insert((commit.to_owned(), path.as_bytes().to_vec()), text.map(str::to_owned));
+    }
+
+    /// Returns the reads of committed files that were asked for, in order: the top folder, the commit and the path.
+    pub fn committed_file_reads(&self) -> Vec<(PathBuf, String, RepositoryPath)> {
+        self.committed_reads.lock().clone()
     }
 }
 
@@ -35,6 +57,11 @@ impl RepositoryReader for FakeRepositoryReader {
         // The receiver is kept above, so this cannot fail.
         let _is_sent = self.started.try_send(FakeRead { folder: folder.to_owned(), sender }).is_ok();
         RunningRead { result, guard: None }
+    }
+
+    fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
+        self.committed_reads.lock().push((top_folder.to_owned(), commit.to_owned(), path.clone()));
+        self.committed_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned().flatten()
     }
 }
 
