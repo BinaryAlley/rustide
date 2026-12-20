@@ -10,6 +10,7 @@ use crate::{
     ChangeKind, ChangeSection, ChangedFile, GitMessage, OngoingOperation, OngoingOperationKind, RepositoryPath, RepositoryReading, RepositorySnapshot,
     changed_file::{conflict_text, letter_of},
     changes_model::ChangeTrees,
+    solution_explorer_status::SolutionExplorerStatus,
 };
 
 /// What is known about the repository of the open solution, with everything that takes long to find out from it (GITBASE-020).
@@ -29,6 +30,8 @@ pub(crate) enum RepositoryState {
         trees: Option<Arc<ChangeTrees>>,
         /// The absolute paths of the changed files, once each, built from the snapshot away from the user interface thread (GITLINK-024).
         changed_paths: Arc<[PathBuf]>,
+        /// What the Solution Explorer provider answers about paths, built from the snapshot away from the user interface thread (GITLINK-020, GITLINK-025).
+        solution_explorer_status: Option<Arc<SolutionExplorerStatus>>,
     },
 }
 
@@ -64,7 +67,8 @@ impl RepositoryState {
         let counts = found.snapshot().map(|snapshot| FileCounts::new(&snapshot.files));
         let trees = found.snapshot().map(|snapshot| Arc::new(ChangeTrees::new(snapshot)));
         let changed_paths = found.snapshot().map_or_else(|| Arc::from([]), changed_file_paths);
-        Some(Self::Read { reading: found, counts, trees, changed_paths })
+        let solution_explorer_status = found.snapshot().map(|snapshot| Arc::new(SolutionExplorerStatus::new(snapshot)));
+        Some(Self::Read { reading: found, counts, trees, changed_paths, solution_explorer_status })
     }
 
     /// Returns whether a change on disk can change this state. Where no repository was found, only the user makes Rustide look again (GITBASE-005).
@@ -221,6 +225,14 @@ impl RepositoryState {
         match self {
             Self::Read { reading: RepositoryReading::Ready(_), changed_paths, .. } => Some(Arc::clone(changed_paths)),
             Self::NoSolution | Self::Reading | Self::Read { .. } => None,
+        }
+    }
+
+    /// Returns what the Solution Explorer provider answers about paths, when the repository was read (GITLINK-020, GITLINK-025).
+    pub(crate) fn solution_explorer_status(&self) -> Option<&SolutionExplorerStatus> {
+        match self {
+            Self::Read { solution_explorer_status, .. } => solution_explorer_status.as_deref(),
+            Self::NoSolution | Self::Reading => None,
         }
     }
 

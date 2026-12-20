@@ -2,12 +2,12 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use rustide_platform::normalize_lexically;
+use rustide_platform::{PathSet, normalize_lexically};
 use rustide_workspace::{NodeId, NodeKind, SolutionNode, SolutionTree};
 
 /// The changed file nodes of a solution tree and the nodes above them, worked out from the files with changes that the providers name (GITLINK-021,
 /// GITLINK-024). Only files that are nodes of the tree count: a changed file on disk that the solution does not show leaves the nodes above it with the
-/// padlock.
+/// padlock. The paths are compared as the operating system compares paths: where disks usually ignore case, another spelling names the same file.
 #[derive(Debug)]
 pub(crate) struct TreeChanges {
     /// The tree the nodes belong to.
@@ -20,7 +20,7 @@ impl TreeChanges {
     /// Works out which nodes of `tree` are changed files and which have one below them, among the absolute paths in `changed`. This walks the tree, so it
     /// belongs on a background thread.
     pub(crate) fn compute(tree: Arc<SolutionTree>, changed: &[Arc<[PathBuf]>]) -> Self {
-        let paths: HashSet<PathBuf> = changed.iter().flat_map(|group| group.iter()).map(|path| normalize_lexically(path)).collect();
+        let paths: PathSet = changed.iter().flat_map(|group| group.iter()).map(|path| normalize_lexically(path)).collect();
         let mut nodes = HashSet::new();
         let mut pending = vec![tree.root()];
         while let Some(node_id) = pending.pop() {

@@ -339,7 +339,8 @@ impl SolutionExplorer {
         if self.is_pending_changes_filter_on && self.filtered_tree.is_none() {
             self.filtered_tree = Some(empty_filtered_tree(Arc::clone(&tree)));
         }
-        let computing = context.background_spawn(async move { compute_changes(tree, &changed) });
+        let include_filtered = self.is_pending_changes_filter_on;
+        let computing = context.background_spawn(async move { compute_changes(tree, &changed, include_filtered) });
         self.changes_task = Some(context.spawn(async move |explorer, task_context| {
             let computed = computing.await;
             if explorer.update(task_context, |this, update_context| this.finish_changes(generation, computed, update_context)).is_err() {
@@ -348,7 +349,8 @@ impl SolutionExplorer {
         }));
     }
 
-    /// Takes over what the background work worked out for the changed files, unless a newer one was asked for or the solution changed meanwhile.
+    /// Takes over what the background work worked out for the changed files, unless a newer one was asked for or the solution changed meanwhile. The
+    /// pending changes filter keeps what the user expanded or collapsed as its rows are worked out again (GITLINK-024, GITBASE-015).
     fn finish_changes(&mut self, generation: u64, computed: ComputedChanges, context: &mut Context<'_, Self>) {
         if generation != self.changes_generation {
             drop_in_background(computed, context);
@@ -362,28 +364,30 @@ impl SolutionExplorer {
             drop_in_background(computed, context);
             return;
         }
-        let selected_key = self.filtered_tree.as_ref().and_then(ExplorerTree::selected_key).cloned();
-        let mut filtered = ExplorerTree::results(computed.rows);
-        if let Some(key) = selected_key
-            && let Some(node_id) = filtered.find(&key)
-        {
-            filtered.select(node_id);
-        }
-        if let Some(replaced) = self.filtered_tree.replace(filtered) {
-            drop_in_background(replaced, context);
-        }
-        if let Some(replaced) = self.changes.replace(computed.changes) {
+        let ComputedChanges { changes, rows } = computed;
+        if let Some(replaced) = self.changes.replace(changes) {
             drop_in_background(replaced, context);
         }
         if self.is_pending_changes_filter_on {
+            if let Some(rows) = rows {
+                match self.filtered_tree.as_mut() {
+                    Some(filtered) => {
+                        let replaced = filtered.replace_rows(rows, &Expansion::all());
+                        drop_in_background(replaced, context);
+                    }
+                    None => self.filtered_tree = Some(ExplorerTree::results(rows)),
+                }
+            }
             self.refresh_search_for_base(context);
             self.follow_selection(context);
+        } else if let Some(rows) = rows {
+            drop_in_background(rows, context);
         }
         self.refresh_rows(context);
         context.notify();
     }
 
-    /// Turns the pending changes filter on or off (GITLINK-024, SETOOL-011).
+    /// Turns the pending changes filter on or off (GITLINK-024, SETOOL-011). Its rows are worked out in the background only while it is on.
     pub(crate) fn toggle_pending_changes_filter(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         if self.full_tree.is_none() {
             return Err(no_solution());
@@ -404,7 +408,17 @@ impl SolutionExplorer {
                     tree.select(node_id);
                 }
             }
-        } else if let Some(tree) = self.full_tree.as_mut()
+            self.last_sources = None;
+            self.follow_selection(context);
+            self.refresh_rows(context);
+            self.refresh_sources(context);
+            context.notify();
+            return Ok(());
+        }
+        if let Some(replaced) = self.filtered_tree.take() {
+            drop_in_background(replaced, context);
+        }
+        if let Some(tree) = self.full_tree.as_mut()
             && let Some(key) = selected.as_ref()
             && let Some(node_id) = tree.find(key)
         {
@@ -745,21 +759,24 @@ impl SourcesSignature {
     }
 }
 
-/// What the background work worked out from the files with changes: the changed nodes and the filtered tree (GITLINK-021, GITLINK-024).
+/// What the background work worked out from the files with changes: the changed nodes and, while the pending changes filter is on, its rows (GITLINK-021,
+/// GITLINK-024).
 #[derive(Debug)]
 struct ComputedChanges {
     /// The changed file nodes and the nodes above them.
     changes: TreeChanges,
-    /// The rows of the pending changes filter.
-    rows: VisibleRows,
+    /// The rows of the pending changes filter, while the filter was on when they were asked for.
+    rows: Option<VisibleRows>,
 }
 
-/// Works out the changed nodes and the filtered rows of `tree` for the files with changes `changed_files`. This walks the tree, so it belongs on a
-/// background thread.
-fn compute_changes(tree: Arc<SolutionTree>, changed_files: &[Arc<[PathBuf]>]) -> ComputedChanges {
+/// Works out the changed nodes of `tree` for the files with changes `changed_files`, and the filtered rows while `include_filtered` is true. This walks the
+/// tree, so it belongs on a background thread.
+fn compute_changes(tree: Arc<SolutionTree>, changed_files: &[Arc<[PathBuf]>], include_filtered: bool) -> ComputedChanges {
     let changes = TreeChanges::compute(Arc::clone(&tree), changed_files);
-    let filtered = Arc::new(FilteredTree::new(tree, Arc::clone(changes.nodes())));
-    let rows = VisibleRows::new(ShownTree::Filtered(filtered), &Expansion::all());
+    let rows = include_filtered.then(|| {
+        let filtered = Arc::new(FilteredTree::new(tree, Arc::clone(changes.nodes())));
+        VisibleRows::new(ShownTree::Filtered(filtered), &Expansion::all())
+    });
     ComputedChanges { changes, rows }
 }
 

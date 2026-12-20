@@ -1,6 +1,6 @@
 //! The [`RepositoryPath`] type.
 
-use std::str;
+use std::{path::PathBuf, str};
 
 use rustide_platform::{is_temporary_file, path_from_bytes};
 
@@ -55,6 +55,11 @@ impl RepositoryPath {
     /// Returns whether `other` is the same path when letters that differ only in their case count as the same.
     pub(crate) fn is_same_ignoring_case(&self, other: &Self) -> bool {
         self.0.eq_ignore_ascii_case(&other.0)
+    }
+
+    /// Returns the path as this computer writes it, or `None` when no file here can have that name (see [`path_from_bytes`]).
+    pub(crate) fn to_path(&self) -> Option<PathBuf> {
+        path_from_bytes(&self.0)
     }
 
     /// Returns whether this is what a save that was cut off can leave (GITBASE-099). This goes by the path alone. A file that Git tracks is like any other,

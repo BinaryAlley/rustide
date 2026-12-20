@@ -53,6 +53,7 @@ mod repository_status;
 mod running_program;
 mod saving_before_operation;
 mod solution_explorer;
+mod solution_explorer_status;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]

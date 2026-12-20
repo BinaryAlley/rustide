@@ -1390,6 +1390,7 @@ fn create_tree(context: &mut Context<'_, GitChangesWindow>, section: ChangeSecti
         let scroll_bar_name = format!("git-{}-tree-scroll-bar", section_name(section));
         let mut tree = TreeView::new()
             .with_name(name)
+            .without_status_slot()
             .with_scroll_bar_name(scroll_bar_name)
             .with_focus_handle(focus)
             .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)

@@ -9,14 +9,15 @@ use std::{
 
 use gpui::{App, Subscription};
 use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
-use rustide_platform::{normalize_lexically, part_key};
+use rustide_platform::{DISKS_USUALLY_IGNORE_CASE, normalize_lexically, part_key};
 use rustide_user_interface::{RegistrationError, SolutionExplorerProvider, TreeMenuNode, TreeStatus, register_solution_explorer_provider};
 use rustide_workspace::NodeKind;
 
 use crate::{
-    ChangeKind, ChangeSection, GitService, RepositoryPath, RepositorySnapshot,
+    GitService, RepositoryPath, RepositorySnapshot,
     changes_commands::{COMPARE_WITH_UNMODIFIED, IGNORE_AND_UNTRACK, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY},
     changes_rows::absolute_path_text,
+    solution_explorer_status::SolutionExplorerStatus,
 };
 
 /// The identifier of the provider among the Solution Explorer's providers (GITLINK-001).
@@ -42,7 +43,10 @@ pub(crate) fn register(app: &mut App, git_service: &gpui::Entity<GitService>) ->
         file_status: Rc::new(move |path, file_app| {
             let service = status_service.upgrade()?;
             let service = service.read(file_app);
-            file_status(service.state().snapshot()?, path)
+            let state = service.state();
+            let snapshot = state.snapshot()?;
+            let status = state.solution_explorer_status()?;
+            file_status(snapshot, status, path)
         }),
         changed_files: Rc::new(move |changes_app| {
             let service = changes_service.upgrade()?;
@@ -63,37 +67,9 @@ pub(crate) fn register(app: &mut App, git_service: &gpui::Entity<GitService>) ->
 }
 
 /// Returns the status of the file at `path` in `snapshot` (GITLINK-020), or `None` when the file lies outside the repository.
-fn file_status(snapshot: &RepositorySnapshot, path: &Path) -> Option<TreeStatus> {
+fn file_status(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, path: &Path) -> Option<TreeStatus> {
     let relative = repository_path(snapshot, path)?;
-    let start = snapshot.files.partition_point(|file| file.path < relative);
-    let mut status = None;
-    for file in snapshot.files.get(start..).unwrap_or_default() {
-        if file.path != relative {
-            break;
-        }
-        status = Some(match (status, file.kind) {
-            (Some(TreeStatus::InConflict), _) | (_, ChangeKind::InConflict(_)) => TreeStatus::InConflict,
-            (_, ChangeKind::Added | ChangeKind::Copied) => TreeStatus::New,
-            (Some(known), ChangeKind::Modified | ChangeKind::Renamed | ChangeKind::Deleted) => known,
-            (None, ChangeKind::Modified | ChangeKind::Renamed | ChangeKind::Deleted) => TreeStatus::Modified,
-        });
-    }
-    if let Some(status) = status {
-        return Some(status);
-    }
-    Some(if is_ignored(snapshot, &relative) { TreeStatus::Ignored } else { TreeStatus::Unchanged })
-}
-
-/// Returns whether `relative` is an ignored file or lies in an ignored folder.
-fn is_ignored(snapshot: &RepositorySnapshot, relative: &RepositoryPath) -> bool {
-    let bytes = relative.as_bytes();
-    if snapshot.ignored_files.binary_search_by(|file| file.as_bytes().cmp(bytes)).is_ok() {
-        return true;
-    }
-    bytes.iter().enumerate().filter(|(_, byte)| **byte == b'/').any(|(index, _)| {
-        let folder = bytes.get(..index).unwrap_or_default();
-        snapshot.ignored_folders.binary_search_by(|known| known.as_bytes().cmp(folder)).is_ok()
-    })
+    Some(relative.to_path().map_or(TreeStatus::Unchanged, |relative| status.file_status(&relative)))
 }
 
 /// Returns `path` relative to the top folder of `snapshot`, as Git writes it, or `None` when it lies outside the repository or is the top folder itself.
@@ -124,10 +100,7 @@ fn repository_path(snapshot: &RepositorySnapshot, path: &Path) -> Option<Reposit
 
 /// Returns whether two parts of paths name the same folder or file on this computer.
 fn is_same_part(first: Component<'_>, second: Component<'_>) -> bool {
-    if same_bytes(first.as_os_str(), second.as_os_str()) {
-        return true;
-    }
-    part_key(first) == part_key(second)
+    same_bytes(first.as_os_str(), second.as_os_str()) || (DISKS_USUALLY_IGNORE_CASE && part_key(first) == part_key(second))
 }
 
 /// Returns whether two names are the same bytes.
@@ -135,13 +108,15 @@ fn same_bytes(first: &OsStr, second: &OsStr) -> bool {
     first.as_encoded_bytes() == second.as_encoded_bytes()
 }
 
-/// Returns the rows of the Git submenu of the context menu of `node` (GITLINK-025).
+/// Returns the rows of the Git submenu of the context menu of `node` (GITLINK-025). Without a usable repository there are none, as if no provider answered
+/// (GITBASE-004, GITLINK-001).
 fn menu_rows(service: &GitService, node: TreeMenuNode<'_>) -> Vec<MenuItem> {
     let state = service.state();
-    let snapshot = state.snapshot();
+    let Some(snapshot) = state.snapshot() else { return Vec::new() };
+    let Some(status) = state.solution_explorer_status() else { return Vec::new() };
     let Some(path) = node.path else { return Vec::new() };
     match node.kind {
-        NodeKind::File(_) => file_menu(snapshot, path),
+        NodeKind::File(_) => file_menu(snapshot, status, path),
         NodeKind::Folder | NodeKind::PropertiesFolder | NodeKind::WebRootFolder => under_menu(snapshot, path),
         NodeKind::Project(_) | NodeKind::FailedProject => path.parent().map_or_else(Vec::new, |folder| under_menu(snapshot, folder)),
         NodeKind::Solution => path.parent().map_or_else(Vec::new, |folder| solution_menu(snapshot, folder)),
@@ -150,9 +125,11 @@ fn menu_rows(service: &GitService, node: TreeMenuNode<'_>) -> Vec<MenuItem> {
 }
 
 /// Returns the rows of the Git submenu of a file (GITLINK-025).
-fn file_menu(snapshot: Option<&RepositorySnapshot>, path: &Path) -> Vec<MenuItem> {
+fn file_menu(snapshot: &RepositorySnapshot, status: &SolutionExplorerStatus, path: &Path) -> Vec<MenuItem> {
     let text = command_path(snapshot, path);
-    let action = if has_only_staged_changes(snapshot, path) { UNSTAGE } else { STAGE };
+    let is_only_staged =
+        repository_path(snapshot, path).and_then(|relative| relative.to_path()).is_some_and(|relative| status.has_only_staged_changes(&relative));
+    let action = if is_only_staged { UNSTAGE } else { STAGE };
     vec![
         MenuItem::Command(COMMIT_OR_STASH),
         path_row(action, &text),
@@ -166,33 +143,14 @@ fn file_menu(snapshot: Option<&RepositorySnapshot>, path: &Path) -> Vec<MenuItem
     ]
 }
 
-/// Returns whether the file at `path` has staged changes and none that are not staged, so that its row offers Unstage instead of Stage.
-fn has_only_staged_changes(snapshot: Option<&RepositorySnapshot>, path: &Path) -> bool {
-    let Some(snapshot) = snapshot else { return false };
-    let Some(relative) = repository_path(snapshot, path) else { return false };
-    let mut has_staged = false;
-    let mut has_unstaged = false;
-    let start = snapshot.files.partition_point(|file| file.path < relative);
-    for file in snapshot.files.get(start..).unwrap_or_default() {
-        if file.path != relative {
-            break;
-        }
-        match file.section {
-            ChangeSection::Staged => has_staged = true,
-            ChangeSection::Changes | ChangeSection::Unmerged => has_unstaged = true,
-        }
-    }
-    has_staged && !has_unstaged
-}
-
 /// Returns the rows of the Git submenu that act on everything under a folder or a project (GITLINK-025).
-fn under_menu(snapshot: Option<&RepositorySnapshot>, folder: &Path) -> Vec<MenuItem> {
+fn under_menu(snapshot: &RepositorySnapshot, folder: &Path) -> Vec<MenuItem> {
     let text = command_path(snapshot, folder);
     vec![path_row(STAGE, &text), path_row(UNDO_CHANGES, &text), MenuItem::Separator, path_row(VIEW_FILE_HISTORY, &text)]
 }
 
 /// Returns the rows of the Git submenu of the solution (GITLINK-025).
-fn solution_menu(snapshot: Option<&RepositorySnapshot>, folder: &Path) -> Vec<MenuItem> {
+fn solution_menu(snapshot: &RepositorySnapshot, folder: &Path) -> Vec<MenuItem> {
     let text = command_path(snapshot, folder);
     vec![MenuItem::Command(COMMIT_OR_STASH), path_row(STAGE, &text), path_row(UNDO_CHANGES, &text), MenuItem::Separator, path_row(VIEW_FILE_HISTORY, &text)]
 }
@@ -203,10 +161,8 @@ fn path_row(command: CommandId, text: &str) -> MenuItem {
 }
 
 /// Returns the absolute path that commands take for `path`, in Git's quoted form when it is not valid text (GITBASE-090, GITBASE-093).
-fn command_path(snapshot: Option<&RepositorySnapshot>, path: &Path) -> String {
-    if let Some(snapshot) = snapshot
-        && let Some(relative) = repository_path(snapshot, path)
-    {
+fn command_path(snapshot: &RepositorySnapshot, path: &Path) -> String {
+    if let Some(relative) = repository_path(snapshot, path) {
         return absolute_path_text(&snapshot.top_folder, Some(&relative));
     }
     path.to_string_lossy().into_owned()

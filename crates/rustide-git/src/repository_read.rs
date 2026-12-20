@@ -91,6 +91,7 @@ impl RepositoryRead {
             last_commit,
             files: status.files,
             ignored_folders: status.ignored_folders,
+            all_ignored_folders: status.all_ignored_folders,
             ignored_files: status.ignored_files,
         })
     }

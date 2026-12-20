@@ -162,6 +162,8 @@ pub struct TreeView {
     not_implemented: Rc<BTreeSet<usize>>,
     /// Whether the rows have names only.
     has_names_only: bool,
+    /// Whether the rows reserve the status glyph slot.
+    has_status_slot: bool,
     /// The row the pointer is over.
     hovered_row: Option<usize>,
     /// Whether the row under the pointer is drawn with a fill.
@@ -211,6 +213,7 @@ impl TreeView {
             context_row: None,
             not_implemented: Rc::default(),
             has_names_only: false,
+            has_status_slot: true,
             hovered_row: None,
             marks_row_under_pointer: false,
             viewport_bounds: Rc::default(),
@@ -265,6 +268,13 @@ impl TreeView {
     #[must_use]
     pub fn with_names_only(mut self) -> Self {
         self.has_names_only = true;
+        self
+    }
+
+    /// Returns the view without the status glyph slot of its rows, for a tree whose rows never have a status (GITCHANGES-045).
+    #[must_use]
+    pub fn without_status_slot(mut self) -> Self {
+        self.has_status_slot = false;
         self
     }
 
@@ -522,6 +532,7 @@ impl Render for TreeView {
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
         let columns = self.columns.filter(|_| self.are_columns_shown);
         let marks = self.row_marks(&theme, columns, is_focused);
+        let has_status_slot = self.has_status_slot;
         let row_text_color = to_color(marks.colors.text);
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
@@ -536,7 +547,7 @@ impl Render for TreeView {
         let listed_marks = marks.clone();
         let list = uniform_list(SharedString::from(format!("{name}-rows")), self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
-            let renderer = RowRenderer { entity: &listed_entity, name: &rows_name, marks: &listed_marks, theme: &list_theme, window: list_window, app };
+            let renderer = RowRenderer { entity: &listed_entity, name: &rows_name, marks: &listed_marks, has_status_slot, theme: &list_theme, window: list_window, app };
             range.zip(&rows).map(|(index, row)| renderer.render(index, row)).collect()
         })
         .track_scroll(&self.scroll)
@@ -690,10 +701,12 @@ fn sort_arrow(is_up: bool, name: &str, id: &str, theme: &Theme) -> Div {
 struct RowRenderer<'render> {
     /// The tree view that owns the rows.
     entity: &'render Entity<TreeView>,
-    /// The tree's name, for debug selectors.
-    name: &'render str,
+    /// The tree's name, for debug selectors and element ids.
+    name: &'render SharedString,
     /// The selected row, the focused tree and the rows that stand out.
     marks: &'render RowMarks,
+    /// Whether the rows reserve the status glyph slot.
+    has_status_slot: bool,
     /// The theme the rows are drawn with.
     theme: &'render Theme,
     /// The window the rows are drawn in.
@@ -712,7 +725,7 @@ impl RowRenderer<'_> {
         let is_implemented = !self.marks.not_implemented.contains(&index);
         let is_hovered = self.marks.hovered_row == Some(index);
         let shows_buttons = is_hovered || (self.marks.is_focused && self.marks.selected == Some(index));
-        let selector_name = SharedString::from(self.name);
+        let selector_name = self.name.clone();
         let element = div()
             .id(ElementId::Integer(u64::try_from(index).unwrap_or(u64::MAX)))
             .debug_selector(move || format!("{selector_name}-row-{index}"))
@@ -729,7 +742,8 @@ impl RowRenderer<'_> {
             .child(self.chevron_slot(index, row))
             .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
             .when(!self.marks.has_names_only, |with_icon| {
-                with_icon.child(self.status_slot(index, row)).child(icon(row.icon, self.window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
+                let with_status = if self.has_status_slot { with_icon.child(self.status_slot(index, row)) } else { with_icon };
+                with_status.child(icon(row.icon, self.window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
             })
             .child(self.text_area(index, row, is_implemented))
             .when(!row.buttons.is_empty(), |with_buttons| with_buttons.child(self.buttons_slot(index, row, shows_buttons)))
@@ -749,7 +763,7 @@ impl RowRenderer<'_> {
         let mut slot = div().w(px(CHEVRON_SLOT)).h_full().flex().items_center().justify_center().flex_none();
         let Some(name) = chevron else { return slot };
         let wash = to_color(self.theme.colors.not_implemented_icon_wash);
-        let selector_name = SharedString::from(self.name);
+        let selector_name = self.name.clone();
         let mut glyph = div().relative().debug_selector(move || format!("{selector_name}-row-{index}-chevron")).child(icon(name, self.window));
         if self.marks.not_implemented.contains(&index) {
             glyph = glyph.child(div().absolute().inset_0().bg(wash));
@@ -763,26 +777,28 @@ impl RowRenderer<'_> {
     }
 
     /// Returns the slot of the row's status glyph, with the glyph and its tooltip when the row has a status. The slot stays, empty, for every other row
-    /// (SETREE-008, GITLINK-020, GITLINK-022, GITLINK-023).
-    fn status_slot(&self, index: usize, row: &TreeRow) -> Stateful<Div> {
+    /// (SETREE-008, GITLINK-020, GITLINK-022, GITLINK-023); a row without a status needs neither an element id nor a tooltip.
+    fn status_slot(&self, index: usize, row: &TreeRow) -> AnyElement {
         let metrics = &self.theme.metrics;
-        let selector_name = SharedString::from(self.name);
-        let slot = div()
-            .id(ElementId::Name(format!("{selector_name}-row-{index}-status").into()))
-            .debug_selector(move || format!("{selector_name}-row-{index}-status"))
-            .w(to_pixels(metrics.tree_status_slot_width))
-            .h_full()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center();
-        let Some(status) = row.status else { return slot };
+        let slot = div().w(to_pixels(metrics.tree_status_slot_width)).h_full().flex_none().flex().items_center().justify_center();
+        let Some(status) = row.status else {
+            let name = self.name.as_ref();
+            return slot.debug_selector(move || format!("{name}-row-{index}-status")).into_any_element();
+        };
+        let id_name = self.name.clone();
+        let selector_name = self.name.clone();
         let glyph = icon_of_size(status.icon(), metrics.tree_status_glyph_size, self.window);
         let bounds = ToolbarButtonBounds::default();
         let bounds_cell = Rc::clone(&bounds);
         let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
-        let tooltip = SharedString::from(status.tooltip());
-        slot.relative().child(glyph).child(recorder).tooltip(TooltipView::builder_below(move |_| tooltip.clone(), bounds, false))
+        let tooltip = SharedString::new_static(status.tooltip());
+        slot.id(ElementId::NamedInteger(id_name, u64::try_from(index).unwrap_or(u64::MAX)))
+            .debug_selector(move || format!("{selector_name}-row-{index}-status"))
+            .relative()
+            .child(glyph)
+            .child(recorder)
+            .tooltip(TooltipView::builder_below(move |_| tooltip.clone(), bounds, false))
+            .into_any_element()
     }
 
     /// Returns the text of the row at `index`, with the space it may take and its not-implemented look when `is_implemented` is false.
@@ -797,8 +813,8 @@ impl RowRenderer<'_> {
         let thickness = self.theme.metrics.tree_row_strikethrough.get();
         let strike = row.is_struck_through.then(|| StrikethroughStyle { thickness: px(thickness), color: Some(text_color) });
         let highlights = text_highlights(row, self.theme, self.marks.colors, strike);
-        let selector_name = SharedString::from(self.name);
-        let suffix_selector = SharedString::from(self.name);
+        let selector_name = self.name.clone();
+        let suffix_selector = self.name.clone();
         let mut text = div()
             .debug_selector(move || format!("{selector_name}-row-{index}-text"))
             .min_w_0()
@@ -857,7 +873,7 @@ impl RowRenderer<'_> {
         let command = button.command();
         let name = self.name;
         let part = command_selector_part(command);
-        let selector_name = SharedString::from(self.name);
+        let selector_name = self.name.clone();
         let wash = to_color(self.theme.colors.not_implemented_icon_wash);
         let mut glyph = div().relative().flex().items_center().justify_center().child(icon(button.icon(), self.window));
         if !CommandDispatcher::is_implemented(self.app, command) {
@@ -893,7 +909,7 @@ impl RowRenderer<'_> {
     fn letter_slot(&self, index: usize, row: &TreeRow) -> Div {
         let slot = div().w(px(self.theme.metrics.tree_row_letter_slot.get())).h_full().flex_none().flex().items_center().justify_center();
         if let Some(letter) = &row.letter {
-            let selector_name = SharedString::from(self.name);
+            let selector_name = self.name.clone();
             slot.debug_selector(move || format!("{selector_name}-row-{index}-letter")).child(letter.clone())
         } else {
             slot

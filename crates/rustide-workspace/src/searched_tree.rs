@@ -66,7 +66,11 @@ impl SearchedTree {
             if let Some(found) = self.query.find_in(node.text()) {
                 self.add_match(node_id, found);
             }
-            self.pending.extend(node.children().iter().rev());
+            if let Some(included) = &self.included {
+                self.pending.extend(node.children().iter().rev().filter(|child| included.contains(child)));
+            } else {
+                self.pending.extend(node.children().iter().rev());
+            }
         }
     }
 

@@ -32,15 +32,18 @@ pub struct RepositorySnapshot {
     /// The changed files, sorted by the bytes of their paths and then by section.
     pub files: Vec<ChangedFile>,
     /// Folders that hold nothing but ignored files, such as build output: a change in them changes nothing here. There are at most
-    /// [`RepositorySnapshot::MAXIMUM_IGNORED_FOLDERS`]; those beyond are left out, which only costs reads (GITBASE-013).
+    /// [`RepositorySnapshot::MAXIMUM_IGNORED_FOLDERS`]; folders beyond those are not watched, which only costs reads (GITBASE-013).
     pub ignored_folders: Vec<RepositoryPath>,
+    /// Every folder that holds nothing but ignored files, however many, for the status glyphs and the pending changes filter (GITLINK-020). The folders of
+    /// [`Self::ignored_folders`] are among them.
+    pub all_ignored_folders: Vec<RepositoryPath>,
     /// The files that Git ignores, when Git names them one by one, sorted by path (GITLINK-020). Ignored folders and what lies in them are in
-    /// [`Self::ignored_folders`].
+    /// [`Self::ignored_folders`] and [`Self::all_ignored_folders`].
     pub ignored_files: Vec<RepositoryPath>,
 }
 
 impl RepositorySnapshot {
-    /// The most ignored folders a snapshot holds.
+    /// The most ignored folders a snapshot holds for watching changes.
     pub const MAXIMUM_IGNORED_FOLDERS: usize = 1_000;
 
     /// Returns the repository's name: that of its top folder, or the whole path of one that has no name, such as a drive.
@@ -112,7 +115,8 @@ impl RepositorySnapshot {
         path_below(&self.top_folder, path, is_same)
     }
 
-    /// Returns whether `path`, an absolute one, is an ignored folder or lies in one, so that a change there changes nothing here.
+    /// Returns whether `path`, an absolute one, is one of the ignored folders that are watched ([`Self::ignored_folders`]) or lies in one, so that a
+    /// change there changes nothing here.
     pub(crate) fn is_ignored(&self, path: &Path) -> bool {
         if self.ignored_folders.is_empty() {
             return false;

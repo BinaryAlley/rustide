@@ -17,8 +17,10 @@ pub(crate) struct RepositoryStatus {
     pub(crate) commit_counts: Option<CommitCounts>,
     /// The changed files, sorted by path and section.
     pub(crate) files: Vec<ChangedFile>,
-    /// Some of the folders that hold nothing but ignored files.
+    /// The folders that hold nothing but ignored files, up to [`RepositorySnapshot::MAXIMUM_IGNORED_FOLDERS`] of them, to watch (GITBASE-013).
     pub(crate) ignored_folders: Vec<RepositoryPath>,
+    /// Every folder that holds nothing but ignored files, for the status glyphs of the Solution Explorer (GITLINK-020).
+    pub(crate) all_ignored_folders: Vec<RepositoryPath>,
     /// The ignored files that Git names one by one, sorted by path (GITLINK-020).
     pub(crate) ignored_files: Vec<RepositoryPath>,
 }
@@ -60,6 +62,7 @@ impl RepositoryStatus {
         // Git sorts each kind of entry, so this mostly merges what is sorted already.
         status.files.sort_by(|one, other| one.path.cmp(&other.path).then(one.section.cmp(&other.section)));
         status.ignored_folders.sort_unstable();
+        status.all_ignored_folders.sort_unstable();
         status.ignored_files.sort_unstable();
         Ok(status)
     }
@@ -136,12 +139,15 @@ impl RepositoryStatus {
         Ok(())
     }
 
-    /// Takes in something that is ignored: a folder when there are not too many yet, or else a file (GITBASE-013, GITLINK-020).
+    /// Takes in something that is ignored: a folder is kept for watching while there is room, and in the full list for status glyphs; anything else is an
+    /// ignored file (GITBASE-013, GITLINK-020).
     fn add_ignored(&mut self, path: &[u8]) -> io::Result<()> {
         if let Some(folder) = path.strip_suffix(b"/") {
+            let folder = to_path(folder)?;
             if self.ignored_folders.len() < RepositorySnapshot::MAXIMUM_IGNORED_FOLDERS {
-                self.ignored_folders.push(to_path(folder)?);
+                self.ignored_folders.push(folder.clone());
             }
+            self.all_ignored_folders.push(folder);
         } else {
             self.ignored_files.push(to_path(path)?);
         }

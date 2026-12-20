@@ -30,6 +30,8 @@ impl RepositorySnapshotFixture {
         let last_commit = overrides
             .last_commit
             .resolve(|| commit.as_ref().map(|commit| LastCommit { short_id: commit.chars().take(8).collect(), message: "The last commit".to_owned() }));
+        let ignored_folders = overrides.ignored_folders.resolve(Vec::new);
+        let all_ignored_folders = overrides.all_ignored_folders.resolve(|| ignored_folders.clone());
         RepositorySnapshot {
             data_folders: overrides.data_folders.resolve(|| vec![top_folder.join(".git")]),
             commit,
@@ -44,7 +46,8 @@ impl RepositorySnapshotFixture {
                 let count = self.random.usize_in(1..=5);
                 (0..count).map(|index| modified_file(&format!("{index}-{}.txt", self.random.identifier(1..=8)))).collect()
             }),
-            ignored_folders: overrides.ignored_folders.resolve(Vec::new),
+            ignored_folders,
+            all_ignored_folders,
             ignored_files: overrides.ignored_files.resolve(Vec::new),
             branch,
             top_folder,
@@ -86,8 +89,10 @@ pub struct RepositorySnapshotOverrides {
     pub last_commit: Override<Option<LastCommit>>,
     /// The changed files.
     pub files: Override<Vec<ChangedFile>>,
-    /// The folders that hold nothing but ignored files.
+    /// The folders that hold nothing but ignored files, for watching them.
     pub ignored_folders: Override<Vec<RepositoryPath>>,
+    /// Every folder that holds nothing but ignored files, for status glyphs.
+    pub all_ignored_folders: Override<Vec<RepositoryPath>>,
     /// The files that Git ignores.
     pub ignored_files: Override<Vec<RepositoryPath>>,
 }

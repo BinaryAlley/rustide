@@ -50,13 +50,15 @@ pub type ObserveFn = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 /// - An identifier, unique among the providers of the application, such as `git`.
 /// - [`file_status`](Self::file_status): the status of the file at a path, or `None` when it has none to show, as while the first state is still being read or
 ///   when the file lies outside the repository. It is asked only for the visible rows of the tree, each time they are drawn or read, so it answers from memory
-///   and does no work that grows with the solution.
+///   and does no work that grows with the solution. The path is compared with the provider's paths as the operating system compares paths: where disks usually
+///   ignore case, another spelling names the same file (GITLINK-020).
 /// - [`changed_files`](Self::changed_files): the absolute paths of the files that have changes, which the pending changes filter shows with the nodes above
 ///   them, as `None` while there is no state to show. A provider returns the same shared value while its state has not changed, so that the Solution Explorer
-///   can tell that nothing changed. The files are compared with the tree's paths as the operating system spells them.
+///   can tell that nothing changed. The files are compared with the tree's paths as the operating system compares paths, the same way as `file_status`.
 /// - [`context_menu_rows`](Self::context_menu_rows): the rows that the provider adds to the "Git" submenu of the context menu of a node. Their commands carry
 ///   the node's path as their arguments; the Solution Explorer draws and runs them as every menu row. A row whose command is not implemented yet is drawn in
-///   the not-implemented red by the command registry (NOTDONE-001).
+///   the not-implemented red by the command registry (NOTDONE-001). A provider without a usable repository returns no rows, so the submenu stays empty as
+///   without a provider (GITBASE-004, GITLINK-001).
 /// - [`observe`](Self::observe): registers a callback that is called each time the provider's answers may have changed. The provider usually observes its own
 ///   entity with `gpui`'s observe.
 ///
@@ -66,7 +68,7 @@ pub type ObserveFn = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 ///   `status` field of the row in the state `solution-explorer.tree` (GITLINK-022, GITLINK-023). The nodes above files show the red check mark when the tree
 ///   holds a changed file below them and the padlock otherwise; nodes that are no file or folder show none (GITLINK-021).
 /// - The pending changes filter of the toolbar shows only the files with changes and the nodes above them, following the provider as it changes, and search
-///   works inside it (GITLINK-024).
+///   works inside it (GITLINK-024). Nodes that stay keep what the user expanded or collapsed as the provider changes (GITBASE-015).
 /// - The rows of the "Git" submenu appear in the context menus of the kinds of node that have that submenu and in the Solution Explorer's state.
 /// - Agents read all of it through the commands and states, as people see it (AGENTS.md rules 61 and 62).
 ///
@@ -76,8 +78,8 @@ pub type ObserveFn = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 ///   provider's own background work, before it notifies its observers.
 /// - Providers may register in any order, before or after the Solution Explorer is created, and the order of `context_menu_rows` rows follows the registration
 ///   order. Only the first provider that answers a file's status is used.
-/// - Without any provider the Solution Explorer shows no status glyphs, the pending changes filter shows no files and the "Git" submenu stays empty and is
-///   drawn as not implemented (GITLINK-001).
+/// - Without any provider, or while every provider has no state to show, the Solution Explorer shows no status glyphs, the pending changes filter shows no
+///   files and the "Git" submenu stays empty and is drawn as not implemented (GITBASE-004, GITLINK-001).
 #[derive(Clone)]
 pub struct SolutionExplorerProvider {
     /// The identifier of the provider, unique among the providers, such as `git`.
