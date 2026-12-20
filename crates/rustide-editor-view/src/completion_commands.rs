@@ -59,8 +59,8 @@ const PATH_PARAMETER: CommandParameter = CommandParameter {
     is_required: false,
 };
 
-/// The input of the commands that take only the document.
-const PATH_PARAMETERS: &[CommandParameter] = &[PATH_PARAMETER];
+/// The input of the commands that take only the document, the box about a symbol's too.
+pub(crate) const PATH_PARAMETERS: &[CommandParameter] = &[PATH_PARAMETER];
 
 /// The input of the commands that name a shown item.
 const INDEX_PARAMETERS: &[CommandParameter] = &[

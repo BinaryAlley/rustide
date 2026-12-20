@@ -175,7 +175,7 @@ assistant.
   | Settings | ↳ Show visual glyphs for word wrap | check box with three states (new) | the languages differ | depends on the one above | an arrow where a line continues | not decided |
   | Settings | Line numbers | check box with three states (new) | the languages differ | — | — | as on (EDITOR-004) |
   | Settings | Enable single-click URL navigation | check box with three states (new) | the languages differ | — | a click on an address opens it in the browser | SYNTAX-069 colors links; opening them is not decided |
-  | Settings | Show Quick Info on hover | check box | on | — | — | not decided |
+  | Settings | Show Quick Info on hover | check box | on | — | a box about the name under the pointer | `editor.show-symbol-information-on-hover`, one for all languages (SYMINFO-030) |
   | Settings | Navigation bar | check box with three states (new) | the languages differ | — | — | as on for code (DOCWELL-020) |
   | Settings | Automatic brace completion | check box with three states (new) | the languages differ | — | — | as on (EDITOR-124) |
   | Settings | Apply Cut or Copy to blank lines when there is no selection | check box | on | — | off leaves the clipboard as it is on an empty line | as on (EDITOR-071) |

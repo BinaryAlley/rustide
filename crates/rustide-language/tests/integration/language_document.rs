@@ -85,3 +85,18 @@ fn highlight_symbol_when_the_language_marks_nothing_should_answer_an_empty_list_
     let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert_eq!(answer, Poll::Ready(Ok(Vec::new())));
 }
+
+/// Covers SYMINFO-004: a language that describes no symbols says so at once.
+#[test]
+fn describe_symbol_when_the_language_describes_nothing_should_answer_none_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.describe_symbol(&snapshot, ByteOffset::new(6));
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(answer, Poll::Ready(Ok(None)));
+}

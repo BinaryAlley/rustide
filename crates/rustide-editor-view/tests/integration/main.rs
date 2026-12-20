@@ -15,6 +15,7 @@ mod prepared_changes;
 mod reference_hints;
 mod selected_text;
 mod symbol_highlights;
+mod symbol_information;
 mod text_editor;
 mod text_from_disk;
 mod text_surface;

@@ -4,7 +4,7 @@
 use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
+    AnyElement, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Div, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Window, canvas, div, point, px, size,
 };
 use rustide_commands::MenuItem;
@@ -20,6 +20,7 @@ use crate::{
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, to_float},
     editor_painter::{EditorPaint, paint_editor, text_area},
+    symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
 /// A caret position as wide as any the bottom bar makes room for, with seven digits for the line and for the column (EDITOR-039).
@@ -76,10 +77,10 @@ impl EditorView {
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
-            .key_context(self.text_key_context().as_str())
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width));
+        let text = self.with_key_contexts(text);
         let shown = context.entity();
         let corner = self.corner.render(scroll_bar_width, move |app| {
             shown.update(app, |view, shown_context| {
@@ -94,6 +95,13 @@ impl EditorView {
     fn text_area_size(&self, theme: &Theme, window: &Window) -> Size<Pixels> {
         let window_area = || text_area(Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()), theme.metrics.editor_scroll_bar_width.get());
         self.text_bounds.get().unwrap_or_else(window_area).size
+    }
+
+    /// Returns `text` with the contexts that its keys are bound by. Those of the box about a symbol come before all others, because its context is the inner
+    /// one (SYMINFO-002).
+    fn with_key_contexts(&self, text: Div) -> Div {
+        let text = if self.information.is_open() { text.key_context(OPEN_INFORMATION_KEY_CONTEXT) } else { text };
+        div().size_full().key_context(self.text_key_context().as_str()).child(text)
     }
 
     /// Returns the words that keys pressed in the text are bound by: its own, and that of the box in the corner.
@@ -262,6 +270,7 @@ impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);
+        self.follow_window(window.is_window_active(), context);
         self.take_wanted_focus(window, context);
         let theme = ActiveTheme::of(context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
@@ -285,7 +294,8 @@ impl Render for EditorView {
         self.place_horizontal_scroll_bar(&theme, window);
         let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
         let completion_list = self.render_completion_list(&theme, window);
-        root.child(text_area).children(bars).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list)
+        let information = self.render_information(&theme, window, context);
+        root.child(text_area).children(bars).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list).children(information)
     }
 }
 
@@ -293,7 +303,7 @@ impl Render for EditorView {
 /// the text pointer over the text but not over the margins (EDITOR-059).
 fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let text_left = paint.geometry.text_left;
-    let view = paint.view.clone();
+    let (view, watched_view) = (paint.view.clone(), paint.view.clone());
     let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);
     canvas(
         move |bounds, prepaint_window, app| {
@@ -322,6 +332,7 @@ fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, s
         },
         move |bounds, (text_hitbox, hint_hitboxes), paint_window, app| {
             paint_window.set_cursor_style(CursorStyle::IBeam, &text_hitbox);
+            watch_pointer(&watched_view, &text_hitbox, paint_window);
             for hint in &hint_hitboxes {
                 paint_window.set_cursor_style(CursorStyle::Arrow, hint);
             }

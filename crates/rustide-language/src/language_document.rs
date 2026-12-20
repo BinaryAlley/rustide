@@ -11,6 +11,7 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError, ReferenceCount, SymbolHighlight,
+    SymbolInformation,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -33,6 +34,9 @@ pub type PendingReferenceCount = Pin<Box<dyn Future<Output = Result<Option<Refer
 
 /// The answer to [`LanguageDocument::highlight_symbol`], in the order of the text and without overlaps. Dropping it before it is ready cancels the request.
 pub type PendingHighlights = Pin<Box<dyn Future<Output = Result<Vec<SymbolHighlight>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::describe_symbol`], or `None` where there is nothing to describe. Dropping it before it is ready cancels the request.
+pub type PendingInformation = Pin<Box<dyn Future<Output = Result<Option<SymbolInformation>, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -83,6 +87,15 @@ pub trait LanguageDocument: Send {
     fn highlight_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingHighlights {
         _ = (snapshot, position);
         Box::pin(ready(Ok(Vec::new())))
+    }
+
+    /// Describes the symbol at `position` in `snapshot`, the version last given (specs/editor/symbol-information.md). The position is in a name, directly
+    /// behind it, or before anything else that stands in the text, such as an operator. The range of the answer has the position in it or at its end.
+    ///
+    /// A language that describes nothing leaves the default, which answers `None`.
+    fn describe_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingInformation {
+        _ = (snapshot, position);
+        Box::pin(ready(Ok(None)))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

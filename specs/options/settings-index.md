@@ -188,7 +188,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Language services | Run background code analysis for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Current document | behavior missing | — |
 | Language services | Show compiler errors and warnings for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Open documents | behavior missing | — |
 | Language services | Source generator execution | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | Balanced | behavior missing | decides when code of the solution's generators runs |
-| Language services | Show Quick Info on hover | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on | behavior missing | for each language |
+| Language services | Show Quick Info on hover | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | SYMINFO-030 | on | on | setting exists | `editor.show-symbol-information-on-hover`; one for all languages |
+| Language services | Show remarks in Quick Info | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYMINFO-031 | on | on | setting exists | `editor.show-remarks-in-symbol-information` |
 | Language services | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on, with Ctrl | behavior missing | — |
 | Language services | Highlight references to symbol under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYMHIGH-021 | on | on | setting exists | `editor.highlight-symbol-references` |
 | Language services | Highlight related keywords under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |

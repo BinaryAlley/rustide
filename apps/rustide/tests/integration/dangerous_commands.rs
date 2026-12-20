@@ -52,6 +52,7 @@ const HARMLESS: &[&str] = &[
     "completion.select-previous-page",
     "completion.toggle-expander",
     "edit.add-task-list-shortcut",
+    "edit.close-quick-info",
     "edit.close-redo-list",
     "edit.close-undo-list",
     "edit.collapse-to-definitions",

@@ -125,7 +125,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Comments | Insert * at the start of new lines when writing /* */ comments | check box | on | — | — | not decided |
   | Editor Help | Split string literals on enter | check box | on | — | — | not decided |
   | Editor Help | Fix text pasted into string literals (experimental) | check box | on | — | — | not decided |
-  | Editor Help | Show remarks in Quick Info | check box | on | — | — | not decided |
+  | Editor Help | Show remarks in Quick Info | check box | on | — | the remarks of the documentation in the box about a name | `editor.show-remarks-in-symbol-information` (SYMINFO-031) |
   | Editor Help | Show preview for rename tracking | check box | on | — | — | not decided |
   | Editor Help | Report invalid placeholders in 'string.Format' calls | check box | on | — | — | not decided |
   | Editor Help | Underline reassigned variables | check box | off | — | — | as off |

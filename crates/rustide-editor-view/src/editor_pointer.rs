@@ -252,7 +252,7 @@ impl EditorView {
     }
 
     /// Returns whether a reference hint is at `position`, where a press does nothing (REFHINT-006).
-    fn is_on_hint(&self, position: Point<Pixels>) -> bool {
+    pub(crate) fn is_on_hint(&self, position: Point<Pixels>) -> bool {
         let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return false };
         geometry.place_at(model.outlining().display_map(), f32::from(position.y - bounds.origin.y), self.scroll_top).is_in_hint
     }

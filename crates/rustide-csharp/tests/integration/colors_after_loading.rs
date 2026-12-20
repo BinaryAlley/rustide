@@ -455,3 +455,34 @@ fn symbol_highlights_when_a_parameter_is_clicked_with_the_real_host_should_be_it
     let selected = json!({ "symbol": symbol, "selection": { "count": 4 } });
     assert!(shell.wait_until(|waiting| waiting.active_state("symbolHighlights") == selected), "{}", shell.active_state("symbolHighlights"));
 }
+
+/// Covers SYMINFO-005, SYMINFO-010 to SYMINFO-012, SYMINFO-032 and SYMINFO-040 with the real host: the command tells what the name at the caret is, its
+/// documentation and whether it may be null.
+#[test]
+fn quick_info_when_the_caret_is_in_a_parameter_with_the_real_host_should_describe_it() {
+    // Arrange
+    let host = real_host().expect("the host was built");
+    let language_host = host.clone();
+    let text = "#nullable enable\npublic class Shelf\n{\n    /// <param name=\"label\">What it says.</param>\n    public int Read(string? label) => label.Length;\n}\n";
+    let shell = CSharpShell::new(move || language_host.spawn(), host, &[("Shelf.cs", text)]).expect("the shell can be set up");
+    shell.open_file("Shelf.cs");
+    let place = text.rfind("label").expect("the text uses the parameter");
+    let arguments = CommandArguments::default().with("anchor", place.to_string()).with("head", place.to_string());
+    shell.context.update(|app| CommandDispatcher::run(CommandId::new("editor.set-selection"), &arguments, app));
+
+    // Act
+    shell.run("edit.quick-info");
+
+    // Assert
+    assert!(shell.wait_until(|waiting| !waiting.active_state("symbolInformation").is_null()), "no box opened");
+    let shown = shell.active_state("symbolInformation");
+    let section = |kind: &str| {
+        let sections = shown.get("sections").and_then(Value::as_array).cloned().unwrap_or_default();
+        sections.iter().find(|section| section.get("kind") == Some(&json!(kind))).and_then(|section| section.get("text")?.as_str().map(str::to_owned))
+    };
+    assert_eq!((shown.get("start"), shown.get("end")), (Some(&json!(place)), Some(&json!(place + 5))), "{shown}");
+    assert_eq!(shown.get("kind"), Some(&json!("localOrParameter")), "{shown}");
+    assert!(section("signature").is_some_and(|signature| signature.contains("(parameter)") && signature.contains("label")), "{shown}");
+    assert_eq!(section("documentation").as_deref(), Some("What it says."), "{shown}");
+    assert!(section("more").is_some_and(|more| more.contains("null")), "{shown}");
+}

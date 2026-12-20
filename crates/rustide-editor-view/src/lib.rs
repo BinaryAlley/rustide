@@ -6,6 +6,8 @@ mod completion_commands;
 mod completion_list_view;
 mod completion_popup;
 mod completion_settings;
+mod csharp_options;
+mod description_text;
 mod editor_changes;
 mod editor_commands;
 mod editor_frame;
@@ -28,6 +30,8 @@ mod reference_hints;
 mod scrolled_rows;
 mod selected_text;
 mod symbol_highlights;
+mod symbol_information;
+mod symbol_information_box;
 mod text_editor;
 
 pub use editor_view::EditorView;

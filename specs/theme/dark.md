@@ -645,6 +645,10 @@ are there.
   which gives #373737 over the editor's background and #343D47 over THEMEDARK-330. Marks of a search (THEMEDARK-324)
   are drawn over it.
 - **THEMEDARK-332** — Mark of such a place in the vertical scroll bar (SYMHIGH-011): #B2B2B2, as large as THEMEDARK-325.
+- **THEMEDARK-333** — Box about a symbol (SYMINFO-020 to SYMINFO-022): fill THEMEDARK-099, border THEMEDARK-100, text
+  THEMEDARK-101. Text 12 px from the left edge, lines 15 px apart, 8 px before each further part, at most 1,250 px wide, 1 px
+  below the line of the name; 7.5 px above the first line and below the last, from the height of a box with two lines (45 px).
+  The space right of the text is as wide as the one left of it (decision).
 
 ## Measurements
 
@@ -671,6 +675,7 @@ are there.
 | Search box in the editor, THEMEDARK-324 to THEMEDARK-327 | as listed | pixel runs, operator's captures; the opacity of THEMEDARK-324 calculated from the two values, which agree in all three channels |
 | Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; the opacity is calculated from a second capture, where the fill lies over the frame of the current line. The border lies between pixels in most places; the value is that of a fully covered pixel |
 | Marks of a symbol and of a selected text, THEMEDARK-329 to THEMEDARK-332 | as listed | pixel runs, operator's captures; the borders are approximate; the opacity of THEMEDARK-331 calculated from its look on two backgrounds |
+| Box about a symbol, THEMEDARK-333 | as listed | pixel runs, operator's captures; the space above and below the lines calculated from the height of a box |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 
 ## Edge cases

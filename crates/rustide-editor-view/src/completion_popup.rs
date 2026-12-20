@@ -17,14 +17,15 @@ use rustide_user_interface::{CommandDispatcher, icon, to_color, to_pixels};
 use crate::{
     EditorView,
     completion_commands::{CompletionAction, completion_commands},
+    description_text::DescriptionLine,
     editor_geometry::{row_thumb, to_float},
 };
 
 /// The rows one notch of the wheel scrolls the list (COMPLETION-064).
 const ROWS_PER_NOTCH: isize = 3;
 
-/// The drawing order of the completion list: above the document well's popups.
-const POPUP_PRIORITY: usize = 4;
+/// The drawing order of the completion list and of the box about a symbol: above the document well's popups.
+pub(crate) const POPUP_PRIORITY: usize = 4;
 
 /// How visible the glyph of a filter button is while no item of its kind matches (COMPLETION-161).
 const DIMMED_OPACITY: f32 = 0.4;
@@ -147,7 +148,7 @@ fn row(index: usize, item: &CompletionItem, shown: &ShownItem, selected: Option<
         .flex()
         .items_center()
         .text_color(to_color(text_color))
-        .child(item_icon(item, theme, window))
+        .child(symbol_icon(item.kind, item.accessibility, theme, window))
         .child(div().pl(to_pixels(metrics.completion_text_inset)).flex_1().whitespace_nowrap().child(StyledText::new(name).with_highlights(highlights)))
         .children((!item.secondary_text.is_empty()).then(|| {
             div().px(to_pixels(metrics.completion_text_inset)).text_color(to_color(colors.completion_secondary_text)).child(item.secondary_text.clone())
@@ -164,9 +165,9 @@ fn row(index: usize, item: &CompletionItem, shown: &ShownItem, selected: Option<
     element.into_any_element()
 }
 
-/// Returns the icon of `item`'s kind, with its accessibility drawn over it (COMPLETION-120, COMPLETION-121).
-fn item_icon(item: &CompletionItem, theme: &Theme, window: &Window) -> AnyElement {
-    let overlay = match item.accessibility {
+/// Returns the icon of `kind`, with `accessibility` drawn over it (COMPLETION-120, COMPLETION-121, SYMINFO-010).
+pub(crate) fn symbol_icon(kind: CompletionItemKind, accessibility: Accessibility, theme: &Theme, window: &Window) -> AnyElement {
+    let overlay = match accessibility {
         Accessibility::Public => None,
         Accessibility::Protected => Some("completion-overlay-protected"),
         Accessibility::Internal => Some("completion-overlay-internal"),
@@ -179,7 +180,7 @@ fn item_icon(item: &CompletionItem, theme: &Theme, window: &Window) -> AnyElemen
         .items_center()
         .justify_center()
         .relative()
-        .children(icon_name(item.kind).map(|name| icon(name, window)))
+        .children(icon_name(kind).map(|name| icon(name, window)))
         .children(overlay.map(|name| div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(icon(name, window))))
         .into_any_element()
 }
@@ -272,24 +273,7 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
 fn description_box(description: &CompletionDescription, theme: &Theme) -> AnyElement {
     let metrics = &theme.metrics;
     let colors = &theme.colors;
-    let mut lines: Vec<Vec<AnyElement>> = vec![Vec::new()];
-    for part in &description.parts {
-        let color = part
-            .classification
-            .as_ref()
-            .and_then(|classification| theme.classification_styles.style_for(classification.name()))
-            .map_or(colors.completion_description_text, |style| style.color);
-        for (index, piece) in part.text.split('\n').enumerate() {
-            if index > 0 {
-                lines.push(Vec::new());
-            }
-            if let Some(line) = lines.last_mut()
-                && !piece.is_empty()
-            {
-                line.push(div().text_color(to_color(color)).whitespace_nowrap().child(piece.to_owned()).into_any_element());
-            }
-        }
-    }
+    let lines = DescriptionLine::all_of(&description.parts, theme);
     div()
         .debug_selector(|| "completion-description".to_owned())
         .ml(px(-metrics.completion_border_width.get()))
@@ -304,7 +288,9 @@ fn description_box(description: &CompletionDescription, theme: &Theme) -> AnyEle
         .text_size(to_pixels(theme.fonts.user_interface_size))
         .flex()
         .flex_col()
-        .children(lines.into_iter().map(|line| div().min_h(to_pixels(metrics.completion_description_line_height)).flex().children(line)))
+        .text_color(to_color(colors.completion_description_text))
+        .whitespace_nowrap()
+        .children(lines.into_iter().map(|line| div().min_h(to_pixels(metrics.completion_description_line_height)).flex().child(line.styled_text())))
         .into_any_element()
 }
 
@@ -319,8 +305,8 @@ fn filter_command(kind: CompletionItemKind) -> Option<CommandId> {
     completion_commands().into_iter().find(|(_, action)| *action == CompletionAction::Filter(kind)).map(|(command, _)| command.id)
 }
 
-/// Returns the name of the icon of `kind`'s items and filter button, or `None` for items of no kind the list knows.
-const fn icon_name(kind: CompletionItemKind) -> Option<&'static str> {
+/// Returns the name of the icon of `kind`, which its items and its filter button have, or `None` for items of no kind the list knows.
+pub(crate) const fn icon_name(kind: CompletionItemKind) -> Option<&'static str> {
     Some(match kind {
         CompletionItemKind::Namespace => "completion-namespace",
         CompletionItemKind::Class => "completion-class",

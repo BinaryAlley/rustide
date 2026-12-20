@@ -7,10 +7,7 @@ use rustide_commands::{CommandError, CommandId};
 use rustide_editor::TextMarks;
 use rustide_language::{LanguageServiceError, PendingHighlights, SymbolHighlight, SymbolHighlightKind};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{
-    DocumentVisibility, GroupPlace, LanguageKnowledge, MarkedText, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, Setting, SettingsRegistry,
-    TextMarkKind, register_options_page,
-};
+use rustide_user_interface::{DocumentVisibility, LanguageKnowledge, MarkedText, Setting, SettingsRegistry, TextMarkKind};
 use serde_json::{Value, json};
 
 use crate::{EditorView, selected_text::register_selected_text};
@@ -20,15 +17,6 @@ pub(crate) const HIGHLIGHT_SYMBOL: Setting<bool> = Setting {
     name: "editor.highlight-symbol-references",
     default: true,
     description: "Whether all places in a document are marked that mean the same as the name at the caret. While it is off, nothing is asked for.",
-};
-
-/// The page of the options window with the setting.
-const ADVANCED_PAGE: OptionsEntry = OptionsEntry {
-    id: "text-editor.c-sharp.advanced",
-    name: "Advanced",
-    parent: Some("text-editor.c-sharp"),
-    place: Some(GroupPlace::new(400)),
-    search_words: &["highlight", "references"],
 };
 
 /// How long the caret must rest before the symbol is asked for (SYMHIGH-003).
@@ -125,7 +113,7 @@ impl SymbolMarks {
     }
 }
 
-/// Registers the settings of the marks of a symbol and of a selected text, and their pages of the options window.
+/// Registers the settings of the marks of a symbol and of a selected text, and the page of the options window with the latter.
 ///
 /// # Errors
 ///
@@ -133,9 +121,7 @@ impl SymbolMarks {
 pub(crate) fn register_highlights(app: &mut App) -> Result<(), CommandError> {
     register_selected_text(app)?;
     let duplicate = |id| CommandError::DuplicateId { id: CommandId::new(id) };
-    SettingsRegistry::register(app, &HIGHLIGHT_SYMBOL).map_err(duplicate)?;
-    let setting = OptionsSetting::check_box(&HIGHLIGHT_SYMBOL, "Highlight references to symbol under cursor").harmless_for_agents();
-    register_options_page(app, OptionsPage { entry: ADVANCED_PAGE, contents: vec![OptionsItem::Setting(setting)] }).map_err(|_| duplicate(ADVANCED_PAGE.id))
+    SettingsRegistry::register(app, &HIGHLIGHT_SYMBOL).map_err(duplicate)
 }
 
 impl EditorView {
@@ -269,17 +255,21 @@ fn marks_of(answer: Result<Vec<SymbolHighlight>, LanguageServiceError>, length: 
     }
 }
 
+/// Returns whether `character` can be in a name: a letter, a digit or an underscore.
+pub(crate) fn is_in_name(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
 /// Returns the letters, digits and underscores around `offset`, or `None` when there are none or far too many for a name.
-fn name_around(snapshot: &TextSnapshot, offset: ByteOffset) -> Option<Range<ByteOffset>> {
-    let is_in_name = |character: &char| character.is_alphanumeric() || *character == '_';
+pub(crate) fn name_around(snapshot: &TextSnapshot, offset: ByteOffset) -> Option<Range<ByteOffset>> {
     let length_of = |characters: &mut dyn Iterator<Item = char>| {
         let (count, length) = characters
             .take(LONGEST_NAME)
             .fold((0_usize, 0_usize), |(count, length), character| (count.saturating_add(1), length.saturating_add(character.len_utf8())));
         (count < LONGEST_NAME).then_some(length)
     };
-    let before = length_of(&mut snapshot.chars_before(offset).take_while(is_in_name))?;
-    let after = length_of(&mut snapshot.chars_after(offset).take_while(is_in_name))?;
+    let before = length_of(&mut snapshot.chars_before(offset).take_while(|character| is_in_name(*character)))?;
+    let after = length_of(&mut snapshot.chars_after(offset).take_while(|character| is_in_name(*character)))?;
     let name = ByteOffset::new(offset.get().saturating_sub(before))..ByteOffset::new(offset.get().saturating_add(after));
     (!name.is_empty()).then_some(name)
 }

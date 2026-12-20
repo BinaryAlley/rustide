@@ -900,20 +900,8 @@ fn highlight_symbol_when_answer_is_dropped_before_it_arrives_should_cancel_the_r
     assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
 }
 
-/// Covers SYMINFO-004, SYMINFO-040 and SYMINFO-041: the place goes out in UTF-16 with the version of the text, and the description
-/// comes back with a range in bytes, its sections in order and their colors; an unknown classification is plain text.
-#[test]
-fn describe_symbol_when_host_answers_should_ask_in_utf16_and_return_the_matching_result() {
-    // Arrange
-    let fake_host = FakeLanguageHost::default();
-    let service = CSharpLanguageService::new(fake_host.client());
-    let path = env::temp_dir().join("Shelf.cs");
-    let opened = TextSnapshot::new("class Shelf; Shelf s;", TextVersion::new(3));
-    let snapshot = TextSnapshot::new("/* é𝄞 */\nclass Shelf; Shelf s;", TextVersion::new(4));
-    let mut document = service.open_document(&path, &opened);
-    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
-    host.send_ready().expect("the client reads the host's messages");
-    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+/// Returns a description with a section of each kind as the host sends it, and the same as the service is to return it.
+fn described_shelf() -> (SymbolDescription, SymbolInformation) {
     let sent = |kind, text: &str, classification: Option<&str>| DescriptionSection {
         kind,
         parts: vec![
@@ -948,6 +936,24 @@ fn describe_symbol_when_host_answers_should_ask_in_utf16_and_return_the_matching
             received(InformationSectionKind::More, "Returns:", None),
         ],
     };
+    (description, information)
+}
+
+/// Covers SYMINFO-004, SYMINFO-040 and SYMINFO-041: the place goes out in UTF-16 with the version of the text, and the description
+/// comes back with a range in bytes, its sections in order and their colors; an unknown classification is plain text.
+#[test]
+fn describe_symbol_when_host_answers_should_ask_in_utf16_and_return_the_matching_result() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let opened = TextSnapshot::new("class Shelf; Shelf s;", TextVersion::new(3));
+    let snapshot = TextSnapshot::new("/* é𝄞 */\nclass Shelf; Shelf s;", TextVersion::new(4));
+    let mut document = service.open_document(&path, &opened);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    let (description, information) = described_shelf();
     let cases = [
         ("a description", DescribeSymbolOutcome::Described { description: Some(description) }, Ok(Some(information))),
         ("nothing to describe", DescribeSymbolOutcome::Described { description: None }, Ok(None)),

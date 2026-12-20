@@ -298,7 +298,7 @@ fn dark_theme_when_called_should_set_completion_text_and_glyphs_apart_from_the_l
 #[test]
 fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, SizeToken, LogicalPixels); 17] = [
+    let cases: [(&str, SizeToken, LogicalPixels); 23] = [
         ("COMPLETION-103 row height", |metrics| metrics.completion_row_height, LogicalPixels::new(20.0)),
         ("COMPLETION-107 border", |metrics| metrics.completion_border_width, LogicalPixels::new(1.0)),
         ("COMPLETION-105 icon column", |metrics| metrics.completion_icon_column_width, LogicalPixels::new(19.0)),
@@ -316,6 +316,12 @@ fn dark_theme_when_called_should_size_the_completion_list_with_its_measured_valu
         ("COMPLETION-142 description padding top", |metrics| metrics.completion_description_padding_top, LogicalPixels::new(3.0)),
         ("COMPLETION-142 description padding right", |metrics| metrics.completion_description_padding_right, LogicalPixels::new(4.0)),
         ("COMPLETION-142 description line height", |metrics| metrics.completion_description_line_height, LogicalPixels::new(16.0)),
+        ("THEMEDARK-333 symbol information text inset", |metrics| metrics.symbol_information_text_inset, LogicalPixels::new(12.0)),
+        ("THEMEDARK-333 symbol information line inset", |metrics| metrics.symbol_information_line_inset, LogicalPixels::new(7.5)),
+        ("THEMEDARK-333 symbol information line height", |metrics| metrics.symbol_information_line_height, LogicalPixels::new(15.0)),
+        ("THEMEDARK-333 symbol information section gap", |metrics| metrics.symbol_information_section_gap, LogicalPixels::new(8.0)),
+        ("THEMEDARK-333 symbol information maximum width", |metrics| metrics.symbol_information_maximum_width, LogicalPixels::new(1_250.0)),
+        ("THEMEDARK-333 symbol information line gap", |metrics| metrics.symbol_information_line_gap, LogicalPixels::new(1.0)),
     ];
 
     // Act

@@ -317,6 +317,7 @@ impl EditorView {
             return;
         }
         self.completion.open = Some(OpenList { session, word });
+        self.close_information(context);
         self.refresh_description(context);
         context.notify();
     }

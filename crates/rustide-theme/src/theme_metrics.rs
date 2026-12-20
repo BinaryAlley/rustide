@@ -267,6 +267,18 @@ pub struct ThemeMetrics {
     pub completion_description_padding_right: LogicalPixels,
     /// The distance between lines of the description box (COMPLETION-142).
     pub completion_description_line_height: LogicalPixels,
+    /// The space between the left and right edges of the box about a symbol and its text (SYMINFO-021).
+    pub symbol_information_text_inset: LogicalPixels,
+    /// The space between the upper and lower edges of the box about a symbol and its lines (SYMINFO-021).
+    pub symbol_information_line_inset: LogicalPixels,
+    /// The distance between lines of the box about a symbol (SYMINFO-021).
+    pub symbol_information_line_height: LogicalPixels,
+    /// The gap before each further part in the box about a symbol (SYMINFO-012).
+    pub symbol_information_section_gap: LogicalPixels,
+    /// The width that the box about a symbol has at most (SYMINFO-022).
+    pub symbol_information_maximum_width: LogicalPixels,
+    /// The gap between the line of a name and the box about it (SYMINFO-020).
+    pub symbol_information_line_gap: LogicalPixels,
     /// The width of the question dialog, as long as its buttons and the longest row of its list fit (QUESTION-030).
     pub question_minimum_width: LogicalPixels,
     /// The width up to which the question dialog grows for its buttons and the longest row of its list (QUESTION-030).

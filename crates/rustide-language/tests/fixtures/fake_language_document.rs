@@ -13,9 +13,10 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights,
-    PendingReferenceCount, SemanticClassification,
+    PendingInformation, PendingReferenceCount, SemanticClassification,
     fixtures::fake_language_service::{
-        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeLanguageServiceShared,
+        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeInformationRequest,
+        FakeLanguageServiceShared,
     },
 };
 
@@ -77,6 +78,14 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.highlight_calls.len();
         shared.highlight_calls.push(FakeCall::new(self.document, FakeHighlightRequest { snapshot: snapshot.clone(), position }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::highlight_calls_mut, call })
+    }
+
+    fn describe_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingInformation {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::DescribeSymbol)).then(|| Ok(shared.information_at(position)));
+        let call = shared.information_calls.len();
+        shared.information_calls.push(FakeCall::new(self.document, FakeInformationRequest { snapshot: snapshot.clone(), position }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::information_calls_mut, call })
     }
 
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {

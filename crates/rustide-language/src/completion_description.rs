@@ -9,7 +9,7 @@ pub struct CompletionDescription {
     pub parts: Vec<DescriptionPart>,
 }
 
-/// A piece of a [`CompletionDescription`].
+/// A piece of a [`CompletionDescription`] or of a section of a [`crate::SymbolInformation`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DescriptionPart {
     /// The text.

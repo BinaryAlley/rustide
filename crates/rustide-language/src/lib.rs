@@ -17,6 +17,7 @@ mod language_service_error;
 mod new_file_place;
 mod reference_count;
 mod symbol_highlight;
+mod symbol_information;
 
 pub use completion_commit::CompletionCommit;
 pub use completion_description::{CompletionDescription, DescriptionPart};
@@ -24,10 +25,12 @@ pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, Co
 pub use completion_list::CompletionList;
 pub use completion_trigger::CompletionTrigger;
 pub use language_document::{
-    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights, PendingReferenceCount, SemanticClassification,
+    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights, PendingInformation, PendingReferenceCount,
+    SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
 pub use new_file_place::NewFilePlace;
 pub use reference_count::ReferenceCount;
 pub use symbol_highlight::{SymbolHighlight, SymbolHighlightKind};
+pub use symbol_information::{InformationSection, InformationSectionKind, SymbolInformation};

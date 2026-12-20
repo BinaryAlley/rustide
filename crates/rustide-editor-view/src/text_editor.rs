@@ -11,12 +11,14 @@ use crate::{
     EditorView, LanguageSupport,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
+    csharp_options::register_csharp_options,
     editor_commands::register_editor_commands,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     reference_hints::register_reference_hints,
     register_language,
     symbol_highlights::register_highlights,
+    symbol_information::register_symbol_information,
 };
 
 /// The text editor's identifier among the document editors.
@@ -34,8 +36,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_completion_commands(app)?;
     register_completion_preferences(app)?;
     SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
-    register_reference_hints(app)?;
-    register_highlights(app)?;
+    register_code_features(app)?;
     register_language(
         app,
         LanguageSupport {
@@ -90,6 +91,18 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
         },
     );
     Ok(())
+}
+
+/// Registers what the editor shows about the meaning of code, with its settings and their pages of the options window.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when some of it is already registered.
+fn register_code_features(app: &mut App) -> Result<(), CommandError> {
+    register_reference_hints(app)?;
+    register_highlights(app)?;
+    register_symbol_information(app)?;
+    register_csharp_options(app)
 }
 
 /// Returns `true`: the text editor opens any file, and says so when a file is not text.

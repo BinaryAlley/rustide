@@ -370,6 +370,8 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor",
         "Text Editor > General",
         "Text Editor > Reference Hints",
+        "Text Editor > All Languages",
+        "Text Editor > All Languages > General",
         "Text Editor > C#",
         "Text Editor > C# > Advanced",
     ];
@@ -554,8 +556,9 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> =
-        [ASK_BEFORE_GLOBAL_UNDO, "editor.highlight-symbol-references", "editor.show-reference-hints", "editor.show-selection-matches", KEEP_RESULTS]
+        [ASK_BEFORE_GLOBAL_UNDO, "editor.highlight-symbol-references", "editor.show-reference-hints", "editor.show-remarks-in-symbol-information"]
             .into_iter()
+            .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover", KEEP_RESULTS])
             .chain(QUICK_FIND_SETTINGS)
             .chain([EXTERNAL_ITEMS])
             .collect();

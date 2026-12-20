@@ -14,11 +14,12 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
-    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind, fixtures::FakeLanguageDocument,
+    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
+    fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
-/// every call each document received (classify, count, highlight, complete, describe and commit) and whether each was cancelled, and
+/// every call each document received (classify, count, highlight, describe symbol, complete, describe and commit) and whether each was cancelled, and
 /// whether each document was closed.
 ///
 /// Documents are numbered from 0 in the order they were opened. Calls are numbered from 0 in the order they came, for
@@ -72,6 +73,44 @@ impl FakeLanguageService {
     /// word, the first time as the definition. Other names are no symbols.
     pub fn highlight_name(&self, name: &str) {
         self.shared.lock().symbols.push(name.to_owned());
+    }
+
+    /// Makes every later describe symbol call, answered at once or by [`FakeLanguageService::answer_information`], give `information` for the places in its
+    /// range and directly behind it. The one told first wins; other places have nothing to describe.
+    pub fn describe_symbol(&self, information: SymbolInformation) {
+        self.shared.lock().information.push(information);
+    }
+
+    /// Makes every later describe symbol call wait until the test answers it.
+    pub fn hold_information(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::DescribeSymbol);
+    }
+
+    /// Returns every describe symbol call, oldest first, as the number of the document it was made on, the text and the position.
+    pub fn information_calls(&self) -> Vec<(usize, TextSnapshot, ByteOffset)> {
+        let shared = self.shared.lock();
+        shared.information_calls.iter().map(|call| (call.document, call.request.snapshot.clone(), call.request.position)).collect()
+    }
+
+    /// Returns whether the future of the describe symbol call numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_information_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().information_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the describe symbol call numbered `call` as an unheld call is answered.
+    pub fn answer_information(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.information_calls.get(call) else { return };
+            shared.information_at(found.request.position)
+        };
+        self.answer_information_with(call, Ok(answer));
+    }
+
+    /// Answers the describe symbol call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_information_with(&self, call: usize, answer: Result<Option<SymbolInformation>, LanguageServiceError>) {
+        let waker = self.shared.lock().information_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
     }
 
     /// Makes every later highlight call wait until the test answers it.
@@ -378,6 +417,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) symbols: Vec<String>,
     /// Every highlight call, oldest first.
     pub(crate) highlight_calls: Vec<FakeCall<FakeHighlightRequest, Vec<SymbolHighlight>>>,
+    /// What there is to tell about places.
+    pub(crate) information: Vec<SymbolInformation>,
+    /// Every describe symbol call, oldest first.
+    pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
     /// The items complete calls offer; `None` offers no list.
     pub(crate) offered_items: Option<Vec<CompletionItem>>,
     /// Every complete call, oldest first.
@@ -411,6 +454,16 @@ impl FakeLanguageServiceShared {
     /// Returns the highlight calls, for the future of one of them.
     pub(crate) const fn highlight_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeHighlightRequest, Vec<SymbolHighlight>>> {
         &mut self.highlight_calls
+    }
+
+    /// Returns the describe symbol calls, for the future of one of them.
+    pub(crate) const fn information_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>> {
+        &mut self.information_calls
+    }
+
+    /// Returns what there is to tell about `position`.
+    pub(crate) fn information_at(&self, position: ByteOffset) -> Option<SymbolInformation> {
+        self.information.iter().find(|known| known.range.start <= position && position <= known.range.end).cloned()
     }
 
     /// Returns where `snapshot` has the name that `position` is in or directly behind, when it is a symbol.
@@ -550,6 +603,8 @@ pub(crate) enum FakeCallKind {
     Count,
     /// [`LanguageDocument::highlight_symbol`].
     Highlight,
+    /// [`LanguageDocument::describe_symbol`].
+    DescribeSymbol,
     /// [`LanguageDocument::complete`].
     Complete,
     /// [`LanguageDocument::describe_completion`].
@@ -575,6 +630,15 @@ pub(crate) struct FakeHighlightRequest {
     /// The text it was made for.
     pub(crate) snapshot: TextSnapshot,
     /// Where the caret is.
+    pub(crate) position: ByteOffset,
+}
+
+/// What a describe symbol call asked.
+#[derive(Debug)]
+pub(crate) struct FakeInformationRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The place asked about.
     pub(crate) position: ByteOffset,
 }
 
