@@ -53,9 +53,40 @@ fn find_when_called_should_return_the_match_on_the_wanted_side() {
         let pattern = Regex::new(expression).expect("the expression is valid");
 
         // Act
-        let found = wanted.find(text, &pattern, &AtomicBool::new(false));
+        let found = wanted.find(text, (&pattern, None), &AtomicBool::new(false));
 
         // Assert
         assert_eq!(found, expected, "{expression} in {text}: {wanted:?}");
+    }
+}
+
+/// Covers FINDFILES-087: in parts of a document only the matches count that are wholly inside one of them, also when one lies over the edge or the matches are
+/// empty.
+#[test]
+fn find_when_only_parts_are_searched_should_leave_out_what_is_not_wholly_inside() {
+    // Arrange
+    type Case = (&'static str, &'static str, &'static str, WantedMatch, Option<Range<usize>>);
+    let cases: [Case; 10] = [
+        ("ab ab ab ab", "ab", "3-8", WantedMatch::First, Some(3..5)),
+        ("ab ab ab ab", "ab", "4-8", WantedMatch::First, Some(6..8)),
+        ("ab ab ab ab", "ab", "3-8", WantedMatch::Last, Some(6..8)),
+        ("ab ab ab ab", "ab", "3-7", WantedMatch::Last, Some(3..5)),
+        ("ab ab ab ab", "ab", "3-8", WantedMatch::FirstAfter(3..5), Some(6..8)),
+        ("ab ab ab ab", "ab", "3-8", WantedMatch::FirstAfter(6..8), None),
+        ("ab ab ab ab", "ab", "3-8", WantedMatch::LastBefore(6), Some(3..5)),
+        ("ab ab ab ab", "ab", "3-8", WantedMatch::LastBefore(3), None),
+        ("ab ab ab ab", "ab", "0-2,9-11", WantedMatch::FirstAfter(0..2), Some(9..11)),
+        ("\u{e9}\u{e9}\u{e9}", "x*", "2-4", WantedMatch::First, Some(2..2)),
+    ];
+
+    for (text, expression, searched, wanted, expected) in cases {
+        let pattern = Regex::new(expression).expect("the expression is valid");
+        let parts = searched.parse().expect("the parts make sense");
+
+        // Act
+        let found = wanted.find(text, (&pattern, Some(&parts)), &AtomicBool::new(false));
+
+        // Assert
+        assert_eq!(found, expected, "{expression} in {searched} of {text}: {wanted:?}");
     }
 }

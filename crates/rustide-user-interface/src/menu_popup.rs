@@ -78,6 +78,8 @@ pub struct MenuPopup {
     focus: PopupFocus,
     /// The scroll position of a list of choices.
     scroll: UniformListScrollHandle,
+    /// Whether the user types in a box while the menu is open, which keeps the focus.
+    is_beside_text: bool,
 }
 
 /// What a menu popup shows.
@@ -148,6 +150,7 @@ impl MenuPopup {
             highlight: RowHighlight::default(),
             focus,
             scroll: UniformListScrollHandle::new(),
+            is_beside_text: false,
         }
     }
 
@@ -155,6 +158,23 @@ impl MenuPopup {
     /// row is in view, and gives it the focus.
     pub fn with_choices(choices: Vec<MenuChoice>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let focus = PopupFocus::take(window, context);
+        Self::of_choices(choices, origin, (focus, false), window, context)
+    }
+
+    /// Creates the same list for a box in which the user goes on typing, so that the focus stays there. The owner of the box gives the list its keys with
+    /// [`Self::press_key`] before the box gets them, and marks the row that fits the text with [`Self::mark_row`].
+    pub fn beside_text(choices: Vec<MenuChoice>, origin: Point<Pixels>, window: &Window, context: &Context<'_, Self>) -> Self {
+        Self::of_choices(choices, origin, (PopupFocus::leave(context), true), window, context)
+    }
+
+    /// Creates the list of `choices` with its focus, and whether it is beside a text.
+    fn of_choices(
+        choices: Vec<MenuChoice>,
+        origin: Point<Pixels>,
+        (focus, is_beside_text): (PopupFocus, bool),
+        window: &Window,
+        context: &Context<'_, Self>,
+    ) -> Self {
         let theme = ActiveTheme::of(context);
         let mut by_length: Vec<(usize, &SharedString)> = choices.iter().map(|choice| (choice.label.chars().count(), &choice.label)).collect();
         by_length.sort_unstable_by_key(|(length, _)| Reverse(*length));
@@ -165,7 +185,7 @@ impl MenuPopup {
             scroll.scroll_to_item(row, ScrollStrategy::Nearest);
         }
         let rows = MenuContent::Choices { choices: choices.into(), longest_label, minimum_width: 0.0, name: CHOICE_NAME };
-        Self { content: rows, origin, open_path: Vec::new(), highlight: RowHighlight::starting_at(checked), focus, scroll }
+        Self { content: rows, origin, open_path: Vec::new(), highlight: RowHighlight::starting_at(checked), focus, scroll, is_beside_text }
     }
 
     /// Returns the list of choices as the one of a box that is `width` wide: the list is at least as wide. Tests find its rows as `name` with the row's index
@@ -189,6 +209,15 @@ impl MenuPopup {
     pub fn label_room(list_width: Pixels, app: &App) -> f32 {
         let around = MenuGeometry::new(&[MenuRowShape::Item], 0.0, 0.0, &ActiveTheme::of(app).metrics).width;
         (f32::from(list_width) - around).max(0.0)
+    }
+
+    /// Marks the row `row`, which Enter takes then, or none, and brings it into view.
+    pub fn mark_row(&mut self, row: Option<usize>, context: &mut Context<'_, Self>) {
+        self.highlight = RowHighlight::marking(row);
+        if let Some(marked) = row {
+            self.scroll.scroll_to_item(marked, ScrollStrategy::Nearest);
+        }
+        context.notify();
     }
 
     /// Closes the menu, giving the focus back to what held it before.
@@ -270,8 +299,9 @@ impl MenuPopup {
 
     /// Handles a key: Up and Down go from row to row, passing over those that do nothing, Enter takes the highlighted row, and Esc closes the menu
     /// (NAVHIST-013, QUICKFIND-056). Tab takes the row of the list of a box and closes it. Then it goes on to what is around the box, whose focus it moves
-    /// (FINDFILES-084). In every other list and menu it does nothing, as the focus would leave it.
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// (FINDFILES-084). In every other list and menu it does nothing, as the focus would leave it. Enter without a highlighted row closes a list beside a text
+    /// and goes on to that text (FINDFILES-082). Returns whether the key has done its work.
+    pub fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) -> bool {
         let actions = self.row_actions(context);
         match event.keystroke.key.as_str() {
             "escape" => self.dismiss(window, context),
@@ -280,27 +310,38 @@ impl MenuPopup {
                     Some(row) => self.choose_choice(row, window, context),
                     None => self.dismiss(window, context),
                 }
-                return;
+                return false;
             }
             "tab" => {}
             "enter" => match self.highlight.row().and_then(|row| Some((row, *actions.get(row)?))) {
                 Some((row, RowAction::Run)) => self.choose((self.open_path.len(), row), window, context),
                 Some((_, RowAction::Choose(choice))) => self.choose_choice(choice, window, context),
                 Some((row, RowAction::OpenSubmenu)) => self.open_submenu(row),
+                None if self.is_beside_text => {
+                    self.dismiss(window, context);
+                    return false;
+                }
                 Some((_, RowAction::Disabled | RowAction::Separator)) | None => {}
             },
             key => {
                 let does_something = |row: usize| actions.get(row).is_some_and(|action| !matches!(action, RowAction::Disabled | RowAction::Separator));
                 if !self.highlight.press(key, actions.len(), does_something) {
-                    return;
+                    return false;
                 }
                 if let Some(row) = self.highlight.row() {
                     self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
                 }
             }
         }
-        context.stop_propagation();
         context.notify();
+        true
+    }
+
+    /// Handles a key as [`Self::press_key`] says, when the menu has the focus.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.press_key(event, window, context) {
+            context.stop_propagation();
+        }
     }
 
     /// Returns the menu at `depth`. For a submenu, `parent` is the place of its parent menu and the top of its row in there.

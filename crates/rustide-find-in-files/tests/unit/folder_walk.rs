@@ -94,3 +94,20 @@ fn next_when_it_is_stopped_should_look_into_no_more_folders() {
     assert!(found);
     assert!(stopped.next().is_none());
 }
+
+/// Covers FINDFILES-010: without the folders below only the files come that lie right in the folder.
+#[test]
+fn with_subfolders_when_they_are_left_out_should_give_only_the_files_of_the_folder() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    fs::create_dir_all(root.path().join("a/b")).expect("the folders can be created");
+    for file in ["one.txt", "a/two.txt", "a/b/three.txt"] {
+        fs::write(root.path().join(file), "").expect("the file can be written");
+    }
+
+    // Act
+    let counts = [true, false].map(|has_subfolders| walk(root.path()).with_subfolders(has_subfolders).count());
+
+    // Assert
+    assert_eq!(counts, [3, 1]);
+}

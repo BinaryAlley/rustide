@@ -19,6 +19,11 @@ impl RowHighlight {
         Self { by_keys: None, under_pointer: row }
     }
 
+    /// Creates the highlight of a list in which `row` is marked, as if the keys had gone there, or no row.
+    pub const fn marking(row: Option<usize>) -> Self {
+        Self { by_keys: row, under_pointer: None }
+    }
+
     /// Returns the highlighted row, which Enter takes.
     pub fn row(&self) -> Option<usize> {
         self.by_keys.or(self.under_pointer)

@@ -4,7 +4,7 @@ use gpui::Task;
 use rustide_user_interface::NewText;
 use serde_json::{Value, json};
 
-use crate::{search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
+use crate::{chosen_part::ChosenPart, search_choices::SearchChoices, search_place::SearchPlace, search_run::SearchRun};
 
 /// The search that the results belong to, running or ended.
 #[derive(Debug)]
@@ -62,6 +62,14 @@ impl ActiveSearch {
         }
     }
 
+    /// Returns what states call the part of the document that it looks in, or `None` for a part that somebody chose elsewhere, such as in the box of Quick
+    /// Find.
+    fn part_name(&self) -> Option<&'static str> {
+        let part = self.choices.document_part;
+        let is_chosen_elsewhere = part == ChosenPart::EntireDocument && matches!(self.place, SearchPlace::Part(_));
+        (!is_chosen_elsewhere).then(|| part.name())
+    }
+
     /// Returns the search as automation shows it (FINDFILES-062).
     pub(crate) fn to_json(&self) -> Value {
         let status = match self.status {
@@ -78,8 +86,10 @@ impl ActiveSearch {
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,
             "lookIn": self.choices.look_in.name(),
+            "documentPart": self.part_name(),
             "fileTypes": self.choices.file_types.text(),
             "includeMiscellaneousFiles": self.choices.should_include_miscellaneous_files,
+            "includeSubfolders": self.choices.should_include_subfolders,
         });
         if let (Some(fields), Some(new_text)) = (state.as_object_mut(), &self.new_text) {
             fields.insert("newText".to_owned(), json!(new_text.text));

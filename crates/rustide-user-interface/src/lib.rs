@@ -225,7 +225,7 @@ pub use agent_permissions::{
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
-pub use check_box::{check_box, outlined_check_box};
+pub use check_box::{check_box, outlined_check_box, radio_button};
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
 pub use column_arrangement::ColumnArrangement;

@@ -1,0 +1,95 @@
+//! Behavior tests of AGENTS.md rule 62 for what a person does with the windows of Find in Files, driven through MCP alone.
+
+use rustide_commands::CommandOutcome;
+use rustide_workspace::fixtures::SolutionOnDisk;
+use serde_json::{Value, json};
+
+use crate::find_in_files_over_mcp::{FIND_ALL, SharedWorkbench};
+
+/// A class whose method `Add` has `Total` in lines 7 and 8.
+const CART: &str = "class Cart
+{
+    int Total;
+
+    void Add(int item)
+    {
+        Total += item;
+        Total += 1;
+    }
+}
+";
+
+/// Returns the state `name` of Find in Files as an agent reads it.
+fn state(shared: &SharedWorkbench, name: &str) -> Value {
+    shared.agent_call(&format!("state_find-in-files_{name}"), json!({})).0
+}
+
+/// Returns the lines of the results.
+fn lines(shared: &SharedWorkbench) -> Vec<Value> {
+    let results = shared.results();
+    results.pointer("/results").and_then(Value::as_array).into_iter().flatten().filter_map(|item| item.get("line").cloned()).collect()
+}
+
+/// Covers FINDFILES-010, FINDFILES-064, FINDFILES-087 and QUICKFIND-038: an agent searches in the block at the caret, whose label the results repeat, and in
+/// the selection. What the user chose stays. Without a selection it is told why nothing runs.
+#[test]
+fn find_all_when_an_agent_names_a_part_of_the_document_should_search_only_there() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let path = files.write("Shop/App/Cart.cs", CART).display().to_string();
+    files.add_project("App", &["Shop/App/Cart.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.person_runs("file.open-file", &[("path", &path)]);
+    let select = |anchor: usize, head: usize| {
+        let outcome = shared.person_runs("editor.set-selection", &[("path", &path), ("anchor", &anchor.to_string()), ("head", &head.to_string())]);
+        assert_eq!(outcome, CommandOutcome::Completed, "the selection cannot be set");
+    };
+    let find_in = |part: &str| shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "current-document", "documentPart": part }));
+    let second = CART.rfind("Total").expect("the class has the word");
+    // Nobody has needed the blocks yet, so this is refused, and they are known afterwards.
+    find_in("current-block");
+    let before = state(&shared, "search");
+
+    // Act
+    select(second, second);
+    let (_, is_refused) = find_in("current-selection");
+    let (_, has_failed) = find_in("current-block");
+    let (in_block, description) = (lines(&shared), state(&shared, "results-window")["description"].clone());
+    select(second, second + "Total".len());
+    let (_, has_failed_again) = find_in("current-selection");
+
+    // Assert
+    assert_eq!([has_failed, has_failed_again], [false; 2], "the argument documentPart is refused");
+    assert!(is_refused, "it searched in a selection that is not there");
+    assert_eq!(in_block, [7, 8]);
+    assert_eq!(description, "Find all \"Total\", Current block (void Cart.Add(int item))");
+    assert_eq!(lines(&shared), [8]);
+    let after = state(&shared, "search");
+    assert_eq!(after["documentPart"], "entire-document");
+    assert_eq!((&after["lookIn"], &after["documentPart"]), (&before["lookIn"], &before["documentPart"]));
+}
+
+/// Covers FINDFILES-010, FINDFILES-064 and FINDFILES-087: an agent leaves the folders below out, and the choice of the user stays.
+#[test]
+fn find_all_when_an_agent_leaves_subfolders_out_should_search_only_the_folder() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "Shop/App/Models/Item.cs"];
+    for name in names {
+        files.write(name, "one Total here\n");
+    }
+    files.add_project("App", &names);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    let folder = files.path("Shop/App").display().to_string();
+
+    // Act
+    let calls = ["false", "true"].map(|includes| {
+        let (_, has_failed) = shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": folder, "includeSubfolders": includes }));
+        assert!(!has_failed, "the argument includeSubfolders is refused");
+        shared.found_files()
+    });
+
+    // Assert
+    assert_eq!(calls, [vec!["Cart.cs".to_owned()], vec!["Cart.cs".to_owned(), "Item.cs".to_owned()]]);
+    assert_eq!(state(&shared, "search")["includeSubfolders"], true);
+}

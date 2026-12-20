@@ -276,8 +276,8 @@ fn refresh_when_another_place_was_chosen_since_should_search_the_same_folders() 
     assert_eq!((chosen_then, windows.find_window("lookIn")), (json!("entire-solution"), json!(folders)));
 }
 
-/// Covers FINDFILES-031, FINDFILES-071 and FINDFILES-076: the line that repeats the search names the folders, and Include miscellaneous files is disabled
-/// while folders are chosen.
+/// Covers FINDFILES-031, FINDFILES-071, FINDFILES-076 and FINDFILES-087: the line that repeats the search names the folders, each in quotes, and says that
+/// those below are included. Include miscellaneous files is not there while folders are chosen.
 #[test]
 fn description_when_folders_were_searched_should_name_them() {
     // Arrange
@@ -289,10 +289,10 @@ fn description_when_folders_were_searched_should_name_them() {
     windows.shell.find("Total", &[("lookIn", &folders)]);
 
     // Assert
-    assert_eq!(windows.results_window("description"), format!("Find all \"Total\", {folders}"));
+    assert_eq!(windows.results_window("description"), format!("Find all \"Total\", Subfolders, \"{}\"", folders.replace(';', "\";\"")));
     windows.open_find_window();
     assert_eq!(windows.find_window("lookIn"), folders);
-    assert_eq!(windows.control("includeMiscellaneousFiles")["isEnabled"], false);
+    assert_eq!(windows.control("includeMiscellaneousFiles"), Value::Null);
 }
 
 /// Covers FINDFILES-007 and FINDFILES-076: the folders that were searched last are in the list, the latest first, each text once and at most 20, behind the

@@ -59,6 +59,11 @@ impl FindWindow {
         let find_window = context.entity();
         match control {
             Some(FindControl::Page(page)) => context.defer(move |app| set_choice(FindChoice::Page, page.name(), app)),
+            Some(control @ FindControl::Part(part)) if !is_enter => {
+                if self.is_usable(control, context) {
+                    context.defer(move |app| set_choice(FindChoice::DocumentPart, part.name(), app));
+                }
+            }
             Some(FindControl::Expressions(target)) => self.open_expressions(target, window, context),
             Some(FindControl::Button(command)) => context.defer(move |app| Self::press(&find_window, command, app)),
             Some(FindControl::Choice(choice)) if !is_enter => {
@@ -67,7 +72,7 @@ impl FindWindow {
                     context.defer(move |app| set_choice(choice, &value, app));
                 }
             }
-            Some(FindControl::Choice(_)) | None => {
+            Some(FindControl::Choice(_) | FindControl::Part(_)) | None => {
                 if is_enter {
                     let command = self.default_command(context);
                     context.defer(move |app| Self::press(&find_window, command, app));
@@ -85,12 +90,13 @@ impl FindControl {
                 let has_list = matches!(choice, FindChoice::Text | FindChoice::NewText | FindChoice::LookIn | FindChoice::FileTypes | FindChoice::AppendWindow);
                 has_list.then_some(choice)
             }
-            Self::Page(FindPage::Find | FindPage::Replace) | Self::Expressions(_) | Self::Button(_) => None,
+            Self::Page(FindPage::Find | FindPage::Replace) | Self::Part(_) | Self::Expressions(_) | Self::Button(_) => None,
         }
     }
 }
 
-/// Returns whether the key of `event` opens the list of a box: arrow down alone.
+/// Returns whether the key of `event` opens the list of a box: arrow down alone or with Alt.
 fn opens_list(event: &KeyDownEvent) -> bool {
-    event.keystroke.key == "down" && !event.keystroke.modifiers.modified()
+    let modifiers = event.keystroke.modifiers;
+    event.keystroke.key == "down" && !(modifiers.control || modifiers.shift || modifiers.platform || modifiers.function)
 }

@@ -31,6 +31,8 @@ pub(crate) struct FolderWalk {
     waiting: Vec<FoundEntry>,
     /// Which files come.
     types: FileTypeFilter,
+    /// Whether the folders below the first one are gone through too.
+    has_subfolders: bool,
     /// Whether nobody needs the files any more. Until one comes that fits the types, the walk can go through many folders.
     is_stopped: Arc<AtomicBool>,
 }
@@ -47,19 +49,26 @@ enum FoundEntry {
 impl FolderWalk {
     /// Creates the walk through `folder` to the files that `types` let through, which ends early once `is_stopped` is set.
     pub(crate) fn new(folder: PathBuf, types: FileTypeFilter, is_stopped: Arc<AtomicBool>) -> Self {
-        Self { waiting: vec![FoundEntry::Folder(folder)], types, is_stopped }
+        Self { waiting: vec![FoundEntry::Folder(folder)], types, has_subfolders: true, is_stopped }
+    }
+
+    /// Returns the walk with the folders below its own one if it `has_subfolders`, or without them (FINDFILES-010).
+    #[must_use]
+    pub(crate) const fn with_subfolders(mut self, has_subfolders: bool) -> Self {
+        self.has_subfolders = has_subfolders;
+        self
     }
 
     /// Puts what `folder` holds in front of everything else.
     fn read(&mut self, folder: &Path) -> io::Result<()> {
-        let mut found: Vec<(PathKey, FoundEntry)> = Vec::new();
+        let mut kept_entries: Vec<(PathKey, FoundEntry)> = Vec::new();
         for entry in fs::read_dir(folder)? {
-            if let Some(kept) = found_entry(&entry?, &self.types) {
-                found.push(kept);
+            if let Some(kept) = found_entry(&entry?, &self.types).filter(|(_, found)| self.has_subfolders || matches!(found, FoundEntry::File(_))) {
+                kept_entries.push(kept);
             }
         }
-        found.sort_by(|(one, _), (other, _)| Reverse(one).cmp(&Reverse(other)));
-        self.waiting.extend(found.into_iter().map(|(_, entry)| entry));
+        kept_entries.sort_by(|(one, _), (other, _)| Reverse(one).cmp(&Reverse(other)));
+        self.waiting.extend(kept_entries.into_iter().map(|(_, entry)| entry));
         Ok(())
     }
 }

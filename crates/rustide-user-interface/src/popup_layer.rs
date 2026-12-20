@@ -30,6 +30,11 @@ impl PopupFocus {
         Self { focus_handle, previous_focus }
     }
 
+    /// Creates the focus of a popup that leaves it where it is, because the user goes on typing there.
+    pub(crate) fn leave(app: &App) -> Self {
+        Self { focus_handle: app.focus_handle(), previous_focus: None }
+    }
+
     /// Returns whether `handle` is the focus of a popup that is open: the user still works where the focus was before.
     pub(crate) fn is_popup(handle: &FocusHandle, app: &App) -> bool {
         app.try_global::<PopupFocusHandles>().is_some_and(|popups| popups.0.iter().any(|popup| popup == handle))

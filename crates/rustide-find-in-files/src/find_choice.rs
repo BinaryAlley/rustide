@@ -28,6 +28,10 @@ pub(crate) enum FindChoice {
     IncludeExternalItems,
     /// Whether open documents are searched that belong to no project (FINDFILES-014).
     IncludeMiscellaneousFiles,
+    /// Whether the folders below the searched ones are searched too (FINDFILES-010).
+    IncludeSubfolders,
+    /// Which part of the current document is searched (FINDFILES-087).
+    DocumentPart,
     /// The patterns that say which files are searched (FINDFILES-013).
     FileTypes,
     /// Whether the results are added to those of a window that is there (FINDFILES-037).
@@ -38,7 +42,7 @@ pub(crate) enum FindChoice {
 
 impl FindChoice {
     /// Every choice, in the order in which the window shows them.
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Page,
         Self::Text,
         Self::NewText,
@@ -49,6 +53,8 @@ impl FindChoice {
         Self::LookIn,
         Self::IncludeExternalItems,
         Self::IncludeMiscellaneousFiles,
+        Self::IncludeSubfolders,
+        Self::DocumentPart,
         Self::FileTypes,
         Self::AppendResults,
         Self::AppendWindow,
@@ -70,6 +76,8 @@ impl FindChoice {
             Self::LookIn => "lookIn",
             Self::IncludeExternalItems => "includeExternalItems",
             Self::IncludeMiscellaneousFiles => "includeMiscellaneousFiles",
+            Self::IncludeSubfolders => "includeSubfolders",
+            Self::DocumentPart => "documentPart",
             Self::FileTypes => "fileTypes",
             Self::AppendResults => "appendResults",
             Self::AppendWindow => "appendWindow",
@@ -87,18 +95,24 @@ impl FindChoice {
             Self::LookIn => "Look in",
             Self::IncludeExternalItems => "Include external items",
             Self::IncludeMiscellaneousFiles => "Include miscellaneous files",
+            Self::IncludeSubfolders => "Include subfolders",
             Self::FileTypes => "File types",
             Self::AppendResults => "Append Results",
-            // It belongs to the check box above it.
-            Self::AppendWindow => "",
+            // One belongs to the check box above it, and the other is three round buttons that have labels of their own.
+            Self::AppendWindow | Self::DocumentPart => "",
         }
     }
 
     /// Returns whether a check box changes the choice.
     pub(crate) const fn is_check_box(self) -> bool {
         match self {
-            Self::Option(_) | Self::PreserveCase | Self::IncludeExternalItems | Self::IncludeMiscellaneousFiles | Self::AppendResults => true,
-            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::FileTypes | Self::AppendWindow => false,
+            Self::Option(_)
+            | Self::PreserveCase
+            | Self::IncludeExternalItems
+            | Self::IncludeMiscellaneousFiles
+            | Self::IncludeSubfolders
+            | Self::AppendResults => true,
+            Self::Page | Self::Text | Self::NewText | Self::LookIn | Self::DocumentPart | Self::FileTypes | Self::AppendWindow => false,
         }
     }
 
@@ -115,11 +129,13 @@ impl FindChoice {
             Self::Option(option) => choices.query.is_on(option),
             Self::PreserveCase => new_text.should_preserve_case,
             Self::IncludeMiscellaneousFiles => choices.should_include_miscellaneous_files,
+            Self::IncludeSubfolders => choices.should_include_subfolders,
             Self::Page
             | Self::Text
             | Self::NewText
             | Self::LookIn
             | Self::IncludeExternalItems
+            | Self::DocumentPart
             | Self::FileTypes
             | Self::AppendResults
             | Self::AppendWindow => false,
@@ -136,6 +152,8 @@ impl FindChoice {
             | Self::PreserveCase
             | Self::LookIn
             | Self::IncludeMiscellaneousFiles
+            | Self::IncludeSubfolders
+            | Self::DocumentPart
             | Self::FileTypes
             | Self::AppendResults
             | Self::AppendWindow => true,
@@ -143,8 +161,17 @@ impl FindChoice {
         }
     }
 
-    /// Returns whether the choice counts while the search looks in `look_in`: miscellaneous files come only with the whole solution (FINDFILES-071).
-    pub(crate) fn is_enabled(self, look_in: &LookIn) -> bool {
-        self != Self::IncludeMiscellaneousFiles || *look_in == LookIn::EntireSolution
+    /// Returns whether the choice counts while the search looks in `look_in`, or in what the user still types, which is taken as folders (FINDFILES-010). The
+    /// window has only the choices that count.
+    pub(crate) const fn fits(self, look_in: Option<&LookIn>) -> bool {
+        match self {
+            Self::IncludeExternalItems => matches!(look_in, Some(LookIn::EntireSolution | LookIn::CurrentProject)),
+            Self::IncludeMiscellaneousFiles => matches!(look_in, Some(LookIn::EntireSolution)),
+            Self::IncludeSubfolders => matches!(look_in, None | Some(LookIn::CurrentDirectory | LookIn::Folders(_))),
+            Self::DocumentPart => matches!(look_in, Some(LookIn::CurrentDocument)),
+            // Whoever searches the document in front of them means it, whatever its type is.
+            Self::FileTypes => !matches!(look_in, Some(LookIn::CurrentDocument)),
+            Self::Page | Self::Text | Self::NewText | Self::Option(_) | Self::PreserveCase | Self::LookIn | Self::AppendResults | Self::AppendWindow => true,
+        }
     }
 }

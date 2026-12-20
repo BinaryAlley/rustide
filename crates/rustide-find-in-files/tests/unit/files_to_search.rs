@@ -24,7 +24,7 @@ fn into_ordered_when_files_are_open_should_take_their_text_from_the_editor() {
     let documents = vec![(path("b.txt"), Some(TextSnapshot::new("open", TextVersion::default()))), (path("c.txt"), None)];
 
     for listing in [FileListing::Files(listed), FileListing::Folder(root.path().to_path_buf())] {
-        let files = FilesToSearch { listing, file_types: FileTypes::DEFAULT, solution_folder: None, documents: documents.clone() };
+        let files = FilesToSearch { listing, file_types: FileTypes::DEFAULT, has_subfolders: true, solution_folder: None, documents: documents.clone() };
 
         // Act
         let ordered: Vec<(PathBuf, bool)> = files

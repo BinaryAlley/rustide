@@ -6,7 +6,10 @@ use rustide_editor::text_at_hand;
 use rustide_text_search::MAXIMUM_TEXT_LENGTH;
 use rustide_user_interface::{CommandDispatcher, NewText, SharedSearch};
 
-use crate::{FindInFiles, file_types::FileTypes, find_choice::FindChoice, find_page::FindPage, look_in::LookIn, search_choices::SearchChoices};
+use crate::{
+    FindInFiles, chosen_part::ChosenPart, current_parts::MissingPart, file_types::FileTypes, find_choice::FindChoice, find_page::FindPage, look_in::LookIn,
+    places_to_look_in::PlacesToLookIn, search_choices::SearchChoices,
+};
 
 impl FindInFiles {
     /// Returns what the window shows: the user's last choices, with the text typed since the last search if there is one.
@@ -28,6 +31,40 @@ impl FindInFiles {
             new_text.text.clone_from(typed);
         }
         new_text
+    }
+
+    /// Returns the text in the box Look in, and what that stands for, or why it stands for nothing (FINDFILES-082).
+    pub(crate) fn shown_look_in(&self, app: &App) -> (String, Result<LookIn, String>) {
+        let chosen = SearchChoices::chosen_last(app).look_in;
+        if let Some(typed) = &self.typed_look_in {
+            let written = PlacesToLookIn::written(typed);
+            // Something else was chosen since, or the typed label has the path of a folder that is not the current one any more.
+            let is_old = written.as_ref().is_ok_and(|look_in| *look_in != chosen || (chosen == LookIn::CurrentDirectory && typed.contains('(')));
+            if !is_old {
+                return (typed.clone(), written);
+            }
+        }
+        (self.places.label(&chosen, app), Ok(chosen))
+    }
+
+    /// Takes over `text`, which the user typed into Look in. What it stands for is the choice for the next search at once (FINDFILES-082).
+    pub(crate) fn type_look_in(service: &Entity<Self>, text: &str, app: &mut App) {
+        if let Ok(look_in) = PlacesToLookIn::written(text) {
+            SearchChoices::keep_look_in(app, look_in);
+        }
+        service.update(app, |this, context| {
+            this.typed_look_in = Some(text.to_owned());
+            context.notify();
+        });
+    }
+
+    /// Chooses `look_in` in place of what the user chose or typed before.
+    pub(crate) fn choose_look_in(service: &Entity<Self>, look_in: LookIn, app: &mut App) {
+        SearchChoices::keep_look_in(app, look_in);
+        service.update(app, |this, context| {
+            this.typed_look_in = None;
+            context.notify();
+        });
     }
 
     /// Shows `page` in the window.
@@ -54,8 +91,18 @@ impl FindInFiles {
             }),
             FindChoice::Option(option) => SharedSearch::keep_option(app, option, parse_flag(choice, value)?),
             FindChoice::PreserveCase => NewText::keep_preserve_case(app, parse_flag(choice, value)?),
-            FindChoice::LookIn => SearchChoices::keep_look_in(app, LookIn::from_argument(value)?),
+            FindChoice::LookIn => Self::choose_look_in(service, LookIn::from_argument(value)?, app),
+            FindChoice::DocumentPart => {
+                let part = ChosenPart::from_name(value)?;
+                if let Err(missing @ MissingPart::Nowhere(_)) = service.read(app).parts.read(app).find(part, app) {
+                    return Err(missing.into_reason());
+                }
+                part.keep(app);
+                // It is no setting, so nobody hears of it by itself.
+                service.update(app, |_, context| context.notify());
+            }
             FindChoice::IncludeMiscellaneousFiles => SearchChoices::keep_include_miscellaneous_files(app, parse_flag(choice, value)?),
+            FindChoice::IncludeSubfolders => SearchChoices::keep_include_subfolders(app, parse_flag(choice, value)?),
             FindChoice::FileTypes => {
                 let file_types = FileTypes::new(value);
                 let is_usable = file_types.check().is_ok();
@@ -120,6 +167,7 @@ impl FindInFiles {
         let last = self.used_last().read(context).search.as_ref().map(|search| (search.choices.clone(), search.new_text.clone()));
         let (choices, replaced_by) = last.ok_or_else(|| "There is no search to modify.".to_owned())?;
         choices.keep_all_but_text(context);
+        self.typed_look_in = None;
         self.typed_file_types = None;
         self.page = FindPage::Find;
         if let Some(new_text) = replaced_by {

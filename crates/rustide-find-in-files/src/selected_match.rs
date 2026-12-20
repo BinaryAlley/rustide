@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use rustide_text::{TextEdit, TextSnapshot};
 use rustide_text_search::{ReplacementText, TextPattern};
 
-use crate::{files_to_search::FilesToSearch, find_step::StepStart, search_access::SearchAccess};
+use crate::{file_to_search::TextSource, files_to_search::FilesToSearch, find_step::StepStart, search_access::SearchAccess};
 
 /// What is selected in the active document when Replace Next is run, and what it would be replaced with (FINDFILES-050).
 #[derive(Debug)]
@@ -35,7 +35,11 @@ impl SelectedMatch {
         let edit = new_text.for_pattern(&pattern).edit_at(&text.to_text(), &pattern, &start.selection)?;
         access.prepare();
         files.check(&access).and_then(|()| access.follow(&path).map(drop)).ok()?;
-        let is_searched = files.into_ordered(&Arc::default()).any(|file| file.key == start.key);
+        let has_selection = |source: &TextSource| match source {
+            TextSource::Part(_, parts) => parts.contains(&edit.range),
+            TextSource::Document(_) | TextSource::Disk | TextSource::Closed(_) => true,
+        };
+        let is_searched = files.into_ordered(&Arc::default()).any(|file| file.key == start.key && has_selection(&file.source));
         is_searched.then_some(edit)
     }
 }

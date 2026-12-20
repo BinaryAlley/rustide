@@ -217,7 +217,17 @@ fn serve_mcp_when_an_agent_lists_the_tools_should_offer_only_the_options_of_the_
 
     // Assert
     let tools = responses[0]["result"]["tools"].as_array().expect("there are tools");
-    let steps = ["fileTypes", "includeMiscellaneousFiles", "lookIn", "matchCase", "matchWholeWord", "text", "useRegularExpressions"];
+    let steps = [
+        "documentPart",
+        "fileTypes",
+        "includeMiscellaneousFiles",
+        "includeSubfolders",
+        "lookIn",
+        "matchCase",
+        "matchWholeWord",
+        "text",
+        "useRegularExpressions",
+    ];
     let find_all = [&["appendResults", "appendWindow"][..], &steps].concat();
     for (command, expected) in [("find-all", &find_all[..]), ("find-next", &steps), ("find-previous", &steps), ("skip-file", &steps), ("refresh", &[])] {
         let name = format!("command_find-in-files_{command}");

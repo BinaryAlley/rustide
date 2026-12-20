@@ -1,6 +1,6 @@
 //! The [`FindInFiles`] type.
 
-use std::{mem, path::PathBuf, rc::Rc, slice};
+use std::{mem, ops::Range, path::PathBuf, rc::Rc, slice};
 
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
@@ -16,8 +16,11 @@ use serde_json::{Value, json};
 
 use crate::{
     active_step::{ActiveStep, StepStatus},
+    chosen_part::ChosenPart,
+    current_parts::{CurrentParts, FoundPart, MissingPart},
     edited_files::EditedFile,
     file_types::FileTypes,
+    find_choice::FindChoice,
     find_commands::register_find_commands,
     find_page::FindPage,
     find_step::{FindStep, FoundMatch, OtherStart, StepCourse, StepDirection, StepStart},
@@ -50,6 +53,29 @@ const RESULTS_STATE: &str = "find-in-files.results";
 /// The state of what the next search does (FINDFILES-003).
 const SEARCH_STATE: &str = "find-in-files.search";
 
+/// A request whose parts make sense, once it is known where it looks.
+struct CheckedRequest {
+    /// What is looked for.
+    pattern: TextPattern,
+    /// What the results and the messages repeat.
+    choices: SearchChoices,
+    /// Where.
+    place: SearchPlace,
+    /// Where in the active document a step starts.
+    start: StepBeginning,
+}
+
+/// Where in the active document a step starts.
+#[derive(Debug, Clone)]
+enum StepBeginning {
+    /// At what is selected there.
+    Selection,
+    /// At this place, in bytes, unless a match is selected.
+    Place(usize),
+    /// At the end of this part, in bytes, at which it comes in, because the part was just selected.
+    EdgeOf(Range<usize>),
+}
+
 /// Find in Files (specs/search/find-in-files.md): what to search for and where, and the windows with what was found.
 ///
 /// Each window has its own search and its own results ([`ResultSet`]). A find step looks for one match on other threads ([`FindStep`]).
@@ -59,6 +85,8 @@ pub struct FindInFiles {
     pub(crate) places: PlacesToLookIn,
     /// The file of the solution that is open, to notice when it is closed.
     solution_path: Option<PathBuf>,
+    /// The parts of the active document that can be searched.
+    pub(crate) parts: Entity<CurrentParts>,
     /// The number of the last operation.
     last_operation: u64,
     /// The results of every window that was ever there, in the order of their numbers. One whose window was closed is used again.
@@ -71,6 +99,8 @@ pub struct FindInFiles {
     pub(crate) page: FindPage,
     /// What the user typed into the window since the last search, or `None` while the window shows the text that was searched for last.
     pub(crate) typed_text: Option<String>,
+    /// What the user typed into Look in, unless that is just what the window calls the place that was chosen last (FINDFILES-082).
+    pub(crate) typed_look_in: Option<String>,
     /// The file types in the window when they are too long to search with, or `None` while it shows those that the user chose last.
     pub(crate) typed_file_types: Option<FileTypes>,
     /// The new text that the user typed into the window since the last replacement, or `None` while the window shows that of the last one.
@@ -105,9 +135,11 @@ impl FindInFiles {
         SettingsRegistry::register(app, &KEEP_BY_DEFAULT).map_err(duplicate)?;
         let service = app.new(|context| {
             let places = PlacesToLookIn::new(solution, documents);
+            let parts = context.new(|parts_context| CurrentParts::new(documents, parts_context));
             let first = Self::new_set(1, (&places, &EditLog::default()), context);
             Self {
                 places,
+                parts,
                 solution_path: None,
                 last_operation: 0,
                 sets: vec![first.clone()],
@@ -115,6 +147,7 @@ impl FindInFiles {
                 used_before: Vec::new(),
                 page: FindPage::default(),
                 typed_text: None,
+                typed_look_in: None,
                 typed_file_types: None,
                 typed_new_text: None,
                 should_append: false,
@@ -249,10 +282,9 @@ impl FindInFiles {
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn find_all(&mut self, request: SearchRequest, append_to: Option<&Entity<ResultSet>>, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let (pattern, place) = self.checked(&request, context)?;
-        self.keep(&request, &place, context);
-        let choices = request.choices;
+    pub(crate) fn find_all(&mut self, request: &SearchRequest, append_to: Option<&Entity<ResultSet>>, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let CheckedRequest { pattern, choices, place, .. } = self.checked(request, context)?;
+        self.keep(request, &place, context);
         self.start_search((PlannedSearch { choices, place }, pattern), append_to, context)
     }
 
@@ -268,22 +300,58 @@ impl FindInFiles {
         Ok(operation)
     }
 
-    /// Returns the pattern and the place of `request`.
+    /// Returns what `request` asks for, with the place where it looks.
     ///
     /// # Errors
     ///
     /// Returns why it cannot be carried out.
-    fn checked(&self, request: &SearchRequest, app: &App) -> Result<(TextPattern, SearchPlace), String> {
-        let pattern = TextPattern::new(&request.choices.query)?;
-        request.choices.file_types.check()?;
-        let is_current = request.choices.look_in == LookIn::CurrentDocument;
+    fn checked(&self, request: &SearchRequest, app: &mut App) -> Result<CheckedRequest, String> {
+        let mut choices = request.choices.clone();
+        let pattern = TextPattern::new(&choices.query)?;
+        if FindChoice::FileTypes.fits(Some(&choices.look_in)) {
+            choices.file_types.check()?;
+        }
+        let mut start = request.start_at.map_or(StepBeginning::Selection, StepBeginning::Place);
+        let is_current = choices.look_in == LookIn::CurrentDocument;
         let place = match (&request.tool_window, &request.part) {
             (Some(id), part) if is_current => PlacesToLookIn::text_of_tool_window(id, part.clone(), app)?,
             (None, Some((parts, label))) if is_current => self.places.part_of_document(parts.clone(), label, app)?,
-            (None, None) => self.places.place(&request.choices.look_in, app)?,
+            (None, None) => {
+                if let Some(FoundPart { part, parts, begins_at_edge }) = self.part_of(request, app)? {
+                    if let Some(extent) = parts.extent().filter(|_| begins_at_edge) {
+                        start = StepBeginning::EdgeOf(extent.start.get()..extent.end.get());
+                    }
+                    SearchPlace::Part(part)
+                } else {
+                    choices.document_part = ChosenPart::EntireDocument;
+                    self.places.place(&choices.look_in, app)?
+                }
+            }
             _ => return Err("Only the current document can be searched in parts or in a tool window.".to_owned()),
         };
-        Ok((pattern, place))
+        Ok(CheckedRequest { pattern, choices, place, start })
+    }
+
+    /// Returns the part of the current document that `request` is limited to, or `None` when it is not. A part that was chosen before and is not there any more
+    /// counts as the entire document (FINDFILES-087). While nobody knows yet, somebody looks for it, so that the next request can have it.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such part when the request names it, or that nobody knows yet.
+    fn part_of(&self, request: &SearchRequest, app: &mut App) -> Result<Option<FoundPart>, String> {
+        if request.choices.look_in != LookIn::CurrentDocument {
+            return Ok(None);
+        }
+        match self.parts.read(app).find(request.choices.document_part, app) {
+            Err(MissingPart::Nowhere(_)) if !request.names_part => Ok(None),
+            Err(missing) => {
+                if matches!(missing, MissingPart::Unknown(_)) {
+                    self.parts.update(app, CurrentParts::find_once);
+                }
+                Err(missing.into_reason())
+            }
+            Ok(found) => Ok(found),
+        }
     }
 
     /// Looks for the match of `request` that `direction` leads to, goes there once it is found, and returns the number of the operation (FINDFILES-023).
@@ -291,17 +359,29 @@ impl FindInFiles {
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn find_match(&mut self, request: SearchRequest, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let (pattern, place) = self.checked(&request, context)?;
-        self.keep(&request, &place, context);
+    pub(crate) fn find_match(&mut self, request: &SearchRequest, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let CheckedRequest { pattern, choices, place, start } = self.checked(request, context)?;
+        self.keep(request, &place, context);
+        self.use_part(&choices, &place, context);
         let operation = self.next_operation();
-        let course = StepCourse { direction, start: self.places.step_start(context), other_start: self.other_start(&request, context) };
-        self.begin_step(operation, (request.choices, pattern), &place, (course, request.focus), context)
+        let course = StepCourse { direction, start: self.places.step_start(context), other_start: self.other_start(start, direction, context) };
+        self.begin_step(operation, (choices, pattern), &place, (course, request.focus), context)
     }
 
-    /// Returns where in the active document a step of `request` starts if that is not the selection.
-    fn other_start(&self, request: &SearchRequest, app: &App) -> Option<OtherStart> {
-        let offset = request.start_at?;
+    /// Takes note that a step looks in `place`, so that the next one knows that the selection is the work of this one.
+    fn use_part(&self, choices: &SearchChoices, place: &SearchPlace, context: &mut Context<'_, Self>) {
+        let part = if let SearchPlace::Part(part) = place { Some(part) } else { None };
+        self.parts.update(context, |parts, parts_context| parts.use_part(choices.document_part, part, parts_context));
+    }
+
+    /// Returns where in the active document a step in `direction` starts that begins at `start`, if that is not the selection.
+    fn other_start(&self, start: StepBeginning, direction: StepDirection, app: &App) -> Option<OtherStart> {
+        let offset = match start {
+            StepBeginning::Selection => return None,
+            StepBeginning::Place(offset) => offset,
+            StepBeginning::EdgeOf(part) if direction == StepDirection::Previous => part.end,
+            StepBeginning::EdgeOf(part) => part.start,
+        };
         self.places.active_text(app).map(|(_, text)| OtherStart { text, offset })
     }
 
@@ -310,22 +390,22 @@ impl FindInFiles {
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn replace_all(&mut self, request: SearchRequest, new_text: NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let (pattern, place) = self.checked(&request, context)?;
+    pub(crate) fn replace_all(&mut self, request: &SearchRequest, new_text: NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let CheckedRequest { pattern, choices, place, .. } = self.checked(request, context)?;
         new_text.check()?;
-        let searched = &request.choices;
+        let searched = &choices;
         let replacement = ReplacementRequest {
             pattern,
             new_text: new_text.for_query(&searched.query),
             files: self.places.files_in(&place, searched, context)?,
+            part: if let SearchPlace::Part(part) = &place { Some(part.clone()) } else { None },
             access: self.places.access(&place, context)?,
             may_write_closed_files: searched.look_in.has_closed_files(),
             origin: CommandDispatcher::origin(context),
             description: describe(searched, &new_text),
         };
-        self.keep(&request, &place, context);
-        self.keep_new_text(&request, &new_text, context);
-        let choices = request.choices;
+        self.keep(request, &place, context);
+        self.keep_new_text(request, &new_text, context);
         let set = self.set_for_next_search(context);
         set.update(context, ResultSet::begin_replacement);
         let (run, ended) = start_replacing(context.weak_entity(), replacement, self.replacing.take(), context);
@@ -342,20 +422,21 @@ impl FindInFiles {
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn replace_next(&mut self, request: SearchRequest, new_text: &NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let (pattern, place) = self.checked(&request, context)?;
+    pub(crate) fn replace_next(&mut self, request: &SearchRequest, new_text: &NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let CheckedRequest { pattern, choices, place, start: beginning } = self.checked(request, context)?;
         new_text.check()?;
-        let files = self.places.files_in(&place, &request.choices, context)?;
+        let files = self.places.files_in(&place, &choices, context)?;
         let access = self.places.access(&place, context)?;
-        let description = describe(&request.choices, new_text);
+        let description = describe(&choices, new_text);
         let selected = self.places.step_start(context).zip(self.places.active_text(context)).map(|(start, (path, text))| {
-            let replacement = new_text.for_query(&request.choices.query);
+            let replacement = new_text.for_query(&choices.query);
             SelectedMatch { start, path, text, pattern: pattern.clone(), new_text: replacement, files, access }
         });
-        self.keep(&request, &place, context);
-        self.keep_new_text(&request, new_text, context);
+        self.keep(request, &place, context);
+        self.keep_new_text(request, new_text, context);
+        self.use_part(&choices, &place, context);
         let operation = self.next_operation();
-        let (other_start, focus, choices) = (self.other_start(&request, context), request.focus, request.choices);
+        let (other_start, focus) = (self.other_start(beginning, StepDirection::Next, context), request.focus);
         let course = |start, instead| StepCourse { direction: StepDirection::Next, start, other_start: instead };
         let Some(selected_match) = selected else {
             return self.begin_step(operation, (choices, pattern), &place, (course(None, None), focus), context);
@@ -445,7 +526,7 @@ impl FindInFiles {
         StateRegistry::register(
             app,
             SEARCH_STATE,
-            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, and where it looks; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
+            "What the next search of Find in Files does when it is not told otherwise: the text, the earlier texts with the latest first, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, where it looks, and which part of the current document; the file types, the earlier ones with the latest first, the rows of their list, each with whether it is the chosen one, and whether open documents that belong to no project are searched with the entire solution; for replacing the new text, the earlier new texts with the latest first, and whether the new text takes over capitals; whether the results of Find All are added to those of a window, and the number of that window, or null when there is none; the places to look in, each with its id, label and whether it is there now; and the last Find Next, Find Previous, Skip File or Replace Next with its operation, status (running, found, notFound or stopped), the path, line and column of the match, and whether the search began again to get there, or null when there was none.",
             Rc::new(move |reader_app| shown.read(reader_app).search_state(reader_app)),
         )
     }
@@ -464,6 +545,7 @@ impl FindInFiles {
         }
         request.choices.keep(context);
         self.typed_text = None;
+        self.typed_look_in = None;
         self.typed_file_types = None;
         self.places.remember(place);
     }
@@ -649,6 +731,7 @@ impl FindInFiles {
     /// Ends the find step with `status`, and tells whoever started it what came of it.
     fn finish_step(service: &Entity<Self>, (status, outcome): (StepStatus, FileSearchOutcome<'_>), app: &mut App) {
         let operation = service.update(app, |updated, context| {
+            updated.parts.update(context, CurrentParts::note_end_of_step);
             updated.edits.forget_saved();
             context.notify();
             let step = updated.step.as_mut()?;
@@ -667,7 +750,8 @@ impl FindInFiles {
 
     /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062).
     fn search_state(&self, app: &App) -> Value {
-        let SearchChoices { query, look_in, file_types, should_include_miscellaneous_files } = SearchChoices::chosen_last(app);
+        let SearchChoices { query, look_in, document_part, file_types, should_include_miscellaneous_files, should_include_subfolders } =
+            SearchChoices::chosen_last(app);
         let file_type_row = |text: String| json!({ "isChosen": text == file_types.text(), "text": text });
         let new_text = NewText::chosen_last(app);
         json!({
@@ -677,10 +761,12 @@ impl FindInFiles {
             "matchWholeWord": query.should_match_whole_word,
             "useRegularExpressions": query.should_use_expressions,
             "lookIn": look_in.name(),
+            "documentPart": document_part.name(),
             "fileTypes": file_types.text(),
             "earlierFileTypes": FileTypes::earlier_texts(app).texts(),
             "fileTypeChoices": FileTypes::rows(app).into_iter().map(file_type_row).collect::<Vec<_>>(),
             "includeMiscellaneousFiles": should_include_miscellaneous_files,
+            "includeSubfolders": should_include_subfolders,
             "newText": new_text.text,
             "earlierNewTexts": NewText::earlier_texts(app).texts(),
             "preserveCase": new_text.should_preserve_case,

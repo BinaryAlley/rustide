@@ -139,7 +139,7 @@ impl PlacesToLookIn {
         let documents = well.documents().into_iter().map(|entry| (entry.path().to_path_buf(), entry.text_snapshot(app))).collect();
         // Whoever searches the document in front of them means it, whatever its type is.
         let file_types = if matches!(place, SearchPlace::Document(_) | SearchPlace::Part(_)) { FileTypes::ALL_FILES } else { choices.file_types.clone() };
-        Ok(FilesToSearch { listing, file_types, solution_folder: self.solution_folder(app), documents })
+        Ok(FilesToSearch { listing, file_types, has_subfolders: choices.should_include_subfolders, solution_folder: self.solution_folder(app), documents })
     }
 
     /// Returns what a search in `place` may read for whoever starts it right now.
@@ -194,9 +194,25 @@ impl PlacesToLookIn {
         Self::all(app).map(choice).collect()
     }
 
-    /// Returns the places that are there now, in the order of the list.
-    pub(crate) fn available(&self, app: &App) -> Vec<LookIn> {
-        Self::all(app).filter(|look_in| self.place(look_in, app).is_ok()).collect()
+    /// Returns the rows of the list: the places that are there now, each with what the list calls it.
+    pub(crate) fn rows(&self, app: &App) -> Vec<(LookIn, String)> {
+        let available = Self::all(app).filter(|look_in| self.place(look_in, app).is_ok());
+        available.map(|look_in| (self.label(&look_in, app), look_in)).map(|(label, look_in)| (look_in, label)).collect()
+    }
+
+    /// Returns the place or the folders that `written` in the box Look in stands for. The label of a place stands for it in any case, that of the current
+    /// directory with the path of any folder behind it or without one (FINDFILES-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns why it is neither.
+    pub(crate) fn written(written: &str) -> Result<LookIn, String> {
+        let text = written.trim().to_lowercase();
+        let is_called = |look_in: &LookIn| {
+            let behind = text.strip_prefix(&look_in.label().to_lowercase());
+            behind.is_some_and(|rest| rest.is_empty() || (*look_in == LookIn::CurrentDirectory && rest.starts_with(" (") && rest.ends_with(')')))
+        };
+        LookIn::PLACES.into_iter().find(is_called).map_or_else(|| ChosenFolders::new(written).map(LookIn::Folders), Ok)
     }
 
     /// Returns everything in the list: the places that are always there, and the folders that were searched last (FINDFILES-081).

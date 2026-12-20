@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use gpui::{App, Modifiers, MouseButton, TestAppContext, point, px};
+use gpui::{App, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, StatusMessage, TopLevelMenu};
@@ -258,5 +258,50 @@ fn simulate_keystrokes_when_tab_is_pressed_should_leave_only_the_list_of_a_box()
 
         // Assert
         assert_eq!((*chosen.borrow(), *events.borrow()), expected, "in the list of a box: {is_of_box}, {keys}");
+    }
+}
+
+/// Covers FINDFILES-082: a list beside a text leaves the focus there. The keys that its owner gives it go over its rows, and Enter without a marked row closes
+/// it and is left to the text, as are all keys that mean nothing to the list.
+#[test]
+fn press_key_when_the_list_is_beside_a_text_should_take_only_its_own_keys() {
+    for (marked, key, has_done_its_work, expected) in [
+        (None, "enter", false, (0, 1)),
+        (Some(0), "enter", true, (1, 1)),
+        (None, "down", true, (0, 0)),
+        (Some(0), "x", false, (0, 0)),
+        (Some(0), "tab", false, (1, 1)),
+    ] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let chosen = Rc::new(RefCell::new(0));
+        let counted = Rc::clone(&chosen);
+        let choose: CommandHandler = Rc::new(move |_, _| {
+            *counted.borrow_mut() += 1;
+            Ok(())
+        });
+        context.update(|app| CommandDispatcher::register(app, Command::new(CommandId::new("test.choose"), "Choose"), Some(choose))).expect("the id is new");
+        let choice = MenuChoice { label: "Row".into(), is_checked: false, command: CommandId::new("test.choose"), arguments: CommandArguments::default() };
+        let (popup, window) = context.add_window_view(|window, popup_context| {
+            MenuPopup::beside_text(vec![choice], point(px(10.0), px(10.0)), window, popup_context).of_box(px(100.0), "test-list-row")
+        });
+        let events = Rc::new(RefCell::new(0));
+        let recorded = Rc::clone(&events);
+        window.update(|_, app| app.subscribe(&popup, move |_, _: &MenuPopupEvent, _| *recorded.borrow_mut() += 1).detach());
+        let takes_the_focus = window.update(|shown, app| shown.focused(app).is_some());
+        let event = KeyDownEvent { keystroke: Keystroke::parse(key).expect("the key exists"), is_held: false, prefer_character_input: false };
+
+        // Act
+        let is_done = window.update(|shown, app| {
+            popup.update(app, |list, list_context| {
+                list.mark_row(marked, list_context);
+                list.press_key(&event, shown, list_context)
+            })
+        });
+        window.run_until_parked();
+
+        // Assert
+        assert!(!takes_the_focus, "the list takes the focus");
+        assert_eq!((is_done, (*chosen.borrow(), *events.borrow())), (has_done_its_work, expected), "{key} with {marked:?} marked");
     }
 }

@@ -5,6 +5,7 @@ use std::{fmt, ops::Range, rc::Rc, sync::Arc};
 use gpui::{App, Context, Entity, EntityId, Subscription, WeakEntity};
 use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
+use rustide_text_search::SearchedParts;
 
 use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
 
@@ -66,6 +67,13 @@ impl TextSurfaceHandle {
     /// Returns what is selected in each line of a selected rectangle ([`TextSurface::selected_rectangle`]).
     pub fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>> {
         self.surface.selected_rectangle(app)
+    }
+
+    /// Returns what is selected without the places where that is nothing, as the parts to which a search is limited (QUICKFIND-034), or `None` when nothing is.
+    /// With several carets it is what the main one selects.
+    pub fn selected_parts(&self, app: &App) -> Option<SearchedParts> {
+        let parts = SearchedParts::new(self.selected_rectangle(app).unwrap_or_else(|| self.selected_range(app).into_iter().collect()));
+        Some(parts).filter(|selected| !selected.is_empty())
     }
 
     /// Returns how many carets there are ([`TextSurface::caret_count`]).

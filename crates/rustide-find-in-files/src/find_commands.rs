@@ -11,7 +11,7 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, result_set::ResultSet, results_windows::results_in,
+    FindInFiles, chosen_part::ChosenPart, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, result_set::ResultSet, results_windows::results_in,
     search_choices::SearchChoices, search_request::SearchRequest,
 };
 
@@ -47,7 +47,7 @@ const REPLACE_ACCESS: AgentAccess = AgentAccess::DependsOnState {
 };
 
 /// The input of the commands that search.
-const SEARCH_PARAMETERS: [CommandParameter; 7] = {
+const SEARCH_PARAMETERS: [CommandParameter; 9] = {
     let [text, match_case, match_whole_word, use_regular_expressions] = SharedSearch::PARAMETERS;
     let look_in = CommandParameter {
         name: "lookIn",
@@ -67,7 +67,19 @@ const SEARCH_PARAMETERS: [CommandParameter; 7] = {
         kind: ParameterKind::Text,
         is_required: false,
     };
-    [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files]
+    let document_part = CommandParameter {
+        name: "documentPart",
+        description: "What is searched of the active document with current-document: entire-document, current-selection or current-block, which is the declaration or the paragraph around the caret; as the user chose last when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    let include_subfolders = CommandParameter {
+        name: "includeSubfolders",
+        description: "Whether the folders below are searched with current-directory or with folders: true or false; as the user chose last when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files, include_subfolders, document_part]
 };
 
 /// What other features say when they search for themselves, as Quick Find does (QUICKFIND-035).
@@ -124,8 +136,9 @@ const STOP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
 }];
 
 /// The input of [`FIND_ALL`].
-const FIND_ALL_PARAMETERS: [CommandParameter; 9] = {
-    let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files] = SEARCH_PARAMETERS;
+const FIND_ALL_PARAMETERS: [CommandParameter; 11] = {
+    let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files, include_subfolders, document_part] =
+        SEARCH_PARAMETERS;
     let append_results = CommandParameter {
         name: "appendResults",
         description: "Whether the results are added to those of a window that is there, behind them and without the lines that it has already: true or false; as the user chose last when left out. While no window is there it does nothing.",
@@ -138,14 +151,39 @@ const FIND_ALL_PARAMETERS: [CommandParameter; 9] = {
         kind: ParameterKind::Text,
         is_required: false,
     };
-    [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files, append_results, append_window]
+    [
+        text,
+        match_case,
+        match_whole_word,
+        use_regular_expressions,
+        look_in,
+        file_types,
+        include_miscellaneous_files,
+        include_subfolders,
+        document_part,
+        append_results,
+        append_window,
+    ]
 };
 
 /// The input of the commands that replace.
-const REPLACE_PARAMETERS: [CommandParameter; 9] = {
-    let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files] = SEARCH_PARAMETERS;
+const REPLACE_PARAMETERS: [CommandParameter; 11] = {
+    let [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files, include_subfolders, document_part] =
+        SEARCH_PARAMETERS;
     let [new_text, preserve_case] = NewText::PARAMETERS;
-    [text, new_text, match_case, match_whole_word, use_regular_expressions, preserve_case, look_in, file_types, include_miscellaneous_files]
+    [
+        text,
+        new_text,
+        match_case,
+        match_whole_word,
+        use_regular_expressions,
+        preserve_case,
+        look_in,
+        file_types,
+        include_miscellaneous_files,
+        include_subfolders,
+        document_part,
+    ]
 };
 
 /// The input of [`GO_TO_RESULT`].
@@ -229,9 +267,9 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
     ];
     let searched = service.clone();
     let find_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let request = request_of(arguments, handler_app)?;
+        let request = request_of(&searched, arguments, handler_app)?;
         let append_to = window_to_append_to(&searched, (arguments, request.is_apart), handler_app)?;
-        searched.update(handler_app, |find, context| find.find_all(request, append_to.as_ref(), context))
+        searched.update(handler_app, |find, context| find.find_all(&request, append_to.as_ref(), context))
     });
     CommandDispatcher::register_starting(
         app,
@@ -241,8 +279,8 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
     for (id, label, direction) in steps {
         let stepping = service.clone();
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-            let request = request_of(arguments, handler_app)?;
-            stepping.update(handler_app, |find, context| find.find_match(request, direction, context))
+            let request = request_of(&stepping, arguments, handler_app)?;
+            stepping.update(handler_app, |find, context| find.find_match(&request, direction, context))
         });
         CommandDispatcher::register_starting(
             app,
@@ -267,8 +305,8 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
     CommandDispatcher::set_agent_needs(app, REPLACE_ALL, needs);
     let replaced = service.clone();
     let replace_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let (request, new_text) = (request_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
-        replaced.update(handler_app, |find, context| find.replace_all(request, new_text, context))
+        let (request, new_text) = (request_of(&replaced, arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
+        replaced.update(handler_app, |find, context| find.replace_all(&request, new_text, context))
     });
     let all_command = Command::new(REPLACE_ALL, "Replace All in Files")
         .with_parameters(&REPLACE_PARAMETERS)
@@ -277,8 +315,8 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
     CommandDispatcher::register_starting(app, all_command, replace_all)?;
     let stepping = service.clone();
     let replace_next: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let (request, new_text) = (request_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
-        stepping.update(handler_app, |find, context| find.replace_next(request, &new_text, context))
+        let (request, new_text) = (request_of(&stepping, arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
+        stepping.update(handler_app, |find, context| find.replace_next(&request, &new_text, context))
     });
     CommandDispatcher::register_starting(
         app,
@@ -321,15 +359,18 @@ fn number_of<N: FromStr>(arguments: &CommandArguments, name: &str) -> Result<Opt
     arguments.get(name).map(|text| text.parse().map_err(|_| format!("{name} is a number, not \"{text}\"."))).transpose()
 }
 
-/// Returns what `arguments` ask for.
+/// Returns what `arguments` ask for, and for the rest what the user chose last in the window of `service`.
 ///
 /// # Errors
 ///
-/// Returns which argument makes no sense.
-fn request_of(arguments: &CommandArguments, app: &App) -> Result<SearchRequest, String> {
+/// Returns which argument makes no sense, or what is wrong in the box Look in when no argument says where to look (FINDFILES-082).
+fn request_of(service: &Entity<FindInFiles>, arguments: &CommandArguments, app: &App) -> Result<SearchRequest, String> {
     let is_apart = flag_of(arguments, "isApart")?.unwrap_or_default();
     let chosen_last = SearchChoices::chosen_last(app);
-    let base = if is_apart { chosen_last.with_first_files() } else { chosen_last };
+    let mut base = if is_apart { chosen_last.with_first_files() } else { chosen_last };
+    if arguments.get("lookIn").is_none() {
+        base.look_in = service.read(app).shown_look_in(app).1?;
+    }
     let parts: Option<SearchedParts> = arguments.get("searchedParts").map(str::parse).transpose()?;
     let part = parts.map(|searched| (searched, arguments.get("partLabel").unwrap_or_default().to_owned()));
     Ok(SearchRequest {
@@ -337,6 +378,7 @@ fn request_of(arguments: &CommandArguments, app: &App) -> Result<SearchRequest, 
         is_apart,
         part,
         tool_window: arguments.get("toolWindow").map(str::to_owned),
+        names_part: arguments.get("documentPart").is_some(),
         start_at: number_of(arguments, "startAt")?,
         focus: document_focus(arguments)?,
     })
@@ -352,11 +394,17 @@ fn choices_of(arguments: &CommandArguments, mut choices: SearchChoices) -> Resul
     if let Some(name) = arguments.get("lookIn") {
         choices.look_in = LookIn::from_argument(name)?;
     }
+    if let Some(name) = arguments.get("documentPart") {
+        choices.document_part = ChosenPart::from_name(name)?;
+    }
     if let Some(text) = arguments.get("fileTypes") {
         choices.file_types = FileTypes::new(text);
     }
     if let Some(value) = arguments.get("includeMiscellaneousFiles") {
         choices.should_include_miscellaneous_files = value.parse().map_err(|_| "includeMiscellaneousFiles is either true or false.".to_owned())?;
+    }
+    if let Some(value) = arguments.get("includeSubfolders") {
+        choices.should_include_subfolders = value.parse().map_err(|_| "includeSubfolders is either true or false.".to_owned())?;
     }
     Ok(choices)
 }

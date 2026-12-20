@@ -17,6 +17,8 @@ pub(crate) struct SearchRequest {
     pub(crate) part: Option<(SearchedParts, String)>,
     /// The identifier of the tool window whose text is searched in place of the active document, if it is one (QUICKFIND-036).
     pub(crate) tool_window: Option<String>,
+    /// Whether whoever asks has named [`SearchChoices::document_part`] right now. Then nothing else is searched when that part is not there (FINDFILES-087).
+    pub(crate) names_part: bool,
     /// Where in the active document a step begins, in bytes, unless a match is selected there. Without it that is the selection.
     pub(crate) start_at: Option<usize>,
     /// What happens to the focus when a step goes to a match.

@@ -51,6 +51,8 @@ fn find_all_when_it_has_ended_should_repeat_the_search_with_its_options() {
         "lookIn": "entire-solution",
         "fileTypes": DEFAULT_FILE_TYPES,
         "includeMiscellaneousFiles": true,
+        "includeSubfolders": true,
+        "documentPart": "entire-document",
     });
     assert_eq!(shell.results()["search"], expected);
 }

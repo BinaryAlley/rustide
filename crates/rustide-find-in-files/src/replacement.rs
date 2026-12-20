@@ -17,6 +17,7 @@ use crate::{
     replacement_worker::{ReplacementWork, WriteAnswer, WriteRequest, replace_in_closed_files},
     search_access::SearchAccess,
     search_run::{SearchRun, SharedSearch},
+    searched_text_part::SearchedTextPart,
 };
 
 /// How long to wait before looking again whether a document has loaded.
@@ -31,6 +32,8 @@ pub(crate) struct ReplacementRequest {
     pub(crate) new_text: ReplacementText,
     /// The files.
     pub(crate) files: FilesToSearch,
+    /// The part of the one document among them in which matches are replaced, unless that is all of it (FINDFILES-087).
+    pub(crate) part: Option<SearchedTextPart>,
     /// Which of them may be read and changed.
     pub(crate) access: Arc<SearchAccess>,
     /// Whether files may be written that are not open (FINDFILES-059).
@@ -87,7 +90,7 @@ async fn replace(
     (shared, changes): (Arc<SharedSearch>, Sender<()>),
     task_app: &mut AsyncApp,
 ) -> Result<(), String> {
-    let ReplacementRequest { pattern, new_text, files, access, may_write_closed_files, origin, description } = request;
+    let ReplacementRequest { pattern, new_text, files, part, access, may_write_closed_files, origin, description } = request;
     let open_files: HashSet<PathKey> = task_app.update(|app| OpenFiles::now(app).real_paths().iter().map(|path| PathKey::new(path)).collect());
     let saves = task_app.update(|app| OpenSolutionSaves::now(app));
     let work = Arc::new(ReplacementWork {
@@ -115,7 +118,7 @@ async fn replace(
     }
     let texts = Arc::new(working.await?);
     let files_in_editors = mem::take(&mut *work.documents.lock());
-    DocumentsToReplace { service, work: Arc::clone(&work), texts, origin, description }.replace(files_in_editors, task_app).await;
+    DocumentsToReplace { service, work: Arc::clone(&work), texts, part, origin, description }.replace(files_in_editors, task_app).await;
     work.shared.progress.lock().hand_out_the_rest();
     Ok(())
 }

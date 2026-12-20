@@ -16,7 +16,6 @@ use crate::{
     look_in::LookIn,
     result_columns::{CODE, COLUMNS, COLUMNS_SETTING},
     result_set::ResultSet,
-    search_choices::SearchChoices,
 };
 
 /// Edit > Find and Replace > Find in Files: opens the window (FINDFILES-001).
@@ -59,17 +58,20 @@ const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the windo
 /// Why no agent runs [`CHOOSE_FOLDERS`].
 const FOLDERS_ARE_ASKED_FOR: &str = "It opens a dialog in which the user chooses a folder. A search takes the paths of its folders as lookIn.";
 
+/// What [`SET_CHOICE`] calls the text in the box Look in, which can be anything while the user types it, and the label of a place (FINDFILES-082).
+pub(crate) const LOOK_IN_TEXT: &str = "lookInText";
+
 /// The input of [`SET_CHOICE`].
 const CHOICE_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
         name: "choice",
-        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase, lookIn, includeMiscellaneousFiles, fileTypes, appendResults or appendWindow.",
+        description: "What to change: page, text, newText, matchCase, matchWholeWord, useRegularExpressions, preserveCase, lookIn, lookInText, includeMiscellaneousFiles, includeSubfolders, documentPart, fileTypes, appendResults or appendWindow.",
         kind: ParameterKind::Text,
         is_required: true,
     },
     CommandParameter {
         name: "value",
-        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document or the paths of folders, and the number of a window with results for appendWindow.",
+        description: "What it becomes: find or replace for page, any text for text and newText, patterns such as *.cs;!*.designer.cs for fileTypes, true or false for the options, for lookIn one of entire-solution, current-project, current-directory, all-open-documents and current-document or the paths of folders, for documentPart one of entire-document, current-selection and current-block, for lookInText what is typed into that box, such as the label of a place, and the number of a window with results for appendWindow.",
         kind: ParameterKind::Text,
         is_required: true,
     },
@@ -141,6 +143,10 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     let changed = service.clone();
     let set_choice: CommandHandler = Rc::new(move |arguments, handler_app| {
         let name = arguments.get("choice").unwrap_or_default();
+        if name == LOOK_IN_TEXT {
+            FindInFiles::type_look_in(&changed, arguments.get("value").unwrap_or_default(), handler_app);
+            return Ok(());
+        }
         let choice = FindChoice::from_name(name).ok_or_else(|| format!("There is no choice called \"{name}\"."))?;
         FindInFiles::change_choice(&changed, choice, arguments.get("value").unwrap_or_default(), handler_app)
     });
@@ -158,9 +164,11 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
     register_filter_commands(app, service)?;
     register_column_commands(app, service)?;
-    let choose_folders: CommandHandler = Rc::new(|_, handler_app| {
+    let looked_in = service.clone();
+    let choose_folders: CommandHandler = Rc::new(move |_, handler_app| {
+        let chosen = looked_in.clone();
         // Nothing is searched by it (FINDFILES-081).
-        PathDialog::Folder("Look in").ask(handler_app, |folder, chosen_app| add_folder(&folder, chosen_app));
+        PathDialog::Folder("Look in").ask(handler_app, move |folder, chosen_app| add_folder(&chosen, &folder, chosen_app));
         Ok(())
     });
     let choose_command = Command::new(CHOOSE_FOLDERS, "Choose Search Folders...").with_agent_access(AgentAccess::UserOnly { reason: FOLDERS_ARE_ASKED_FOR });
@@ -172,14 +180,14 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
 /// # Errors
 ///
 /// Returns why it cannot be one of them.
-fn add_folder(folder: &Path, app: &mut App) -> Result<(), String> {
-    let folders = match SearchChoices::chosen_last(app).look_in {
-        LookIn::Folders(chosen) => chosen.with(folder)?,
-        LookIn::EntireSolution | LookIn::CurrentProject | LookIn::CurrentDirectory | LookIn::AllOpenDocuments | LookIn::CurrentDocument => {
+fn add_folder(service: &Entity<FindInFiles>, folder: &Path, app: &mut App) -> Result<(), String> {
+    let folders = match service.read(app).shown_look_in(app).1 {
+        Ok(LookIn::Folders(chosen)) => chosen.with(folder)?,
+        Ok(LookIn::EntireSolution | LookIn::CurrentProject | LookIn::CurrentDirectory | LookIn::AllOpenDocuments | LookIn::CurrentDocument) | Err(_) => {
             ChosenFolders::of_folder(folder)?
         }
     };
-    SearchChoices::keep_look_in(app, LookIn::Folders(folders));
+    FindInFiles::choose_look_in(service, LookIn::Folders(folders), app);
     Ok(())
 }
 

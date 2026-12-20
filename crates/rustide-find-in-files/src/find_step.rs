@@ -13,14 +13,14 @@ use std::{
 use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use regex::Regex;
-use rustide_text::TextSnapshot;
-use rustide_text_search::TextPattern;
+use rustide_text::{ByteOffset, TextSnapshot};
+use rustide_text_search::{SearchedParts, TextPattern};
 use rustide_workspace::SourcePosition;
 
 use crate::{
     edited_files::{EditedFile, EditedFiles},
     file_text::FileText,
-    file_to_search::FileToSearch,
+    file_to_search::{FileToSearch, TextSource},
     files_to_search::FilesToSearch,
     line_cursor::LineCursor,
     path_key::PathKey,
@@ -224,7 +224,8 @@ impl SharedStep {
             WantedMatch::FirstAfter(_) | WantedMatch::LastBefore(_) => text_of(file, &self.access, &EditedFiles::default()),
         };
         let CurrentText { text: FileText::Text(text), first_edit, .. } = current else { return None };
-        let found = look.wanted.find(&text, pattern, &self.is_stopped)?;
+        let parts = if let TextSource::Part(_, parts) = &file.source { Some(parts) } else { None };
+        let found = look.wanted.find(&text, (pattern, parts), &self.is_stopped)?;
         let mut line = LineCursor::new(&text);
         line.advance_to(found.start);
         let start = line.position_of(found.start);
@@ -235,25 +236,34 @@ impl SharedStep {
 }
 
 impl WantedMatch {
-    /// Returns the range of the match of `pattern` in `text`, or `None` when there is none or `is_stopped` was set meanwhile.
-    fn find(&self, text: &str, pattern: &Regex, is_stopped: &AtomicBool) -> Option<Range<usize>> {
+    /// Returns the range of the match of `pattern` in `text`, or `None` when there is none or `is_stopped` was set meanwhile. With `parts` only those matches
+    /// count that are wholly inside one of them.
+    fn find(&self, text: &str, (pattern, parts): (&Regex, Option<&SearchedParts>), is_stopped: &AtomicBool) -> Option<Range<usize>> {
+        let has_stopped = || is_stopped.load(Ordering::Relaxed);
+        let counts = |found: &Range<usize>| parts.is_none_or(|known| known.contains(&(ByteOffset::new(found.start)..ByteOffset::new(found.end))));
+        let behind = |found: &Range<usize>| {
+            if found.is_empty() { Some(text.get(found.end..)?.chars().next()?.len_utf8().saturating_add(found.end)) } else { Some(found.end) }
+        };
+        let first_from = |place: usize| {
+            let mut found = pattern.find_at(text, place)?.range();
+            while !counts(&found) && !has_stopped() {
+                found = pattern.find_at(text, behind(&found)?)?.range();
+            }
+            Some(found).filter(counts)
+        };
         let last_before = |limit: Option<usize>| {
-            let goes_on = |start: usize| limit.is_none_or(|end| start < end) && !is_stopped.load(Ordering::Relaxed);
-            pattern.find_iter(text).map(|found| found.range()).take_while(|found| goes_on(found.start)).last()
+            let goes_on = |start: usize| limit.is_none_or(|end| start < end) && !has_stopped();
+            pattern.find_iter(text).map(|found| found.range()).take_while(|found| goes_on(found.start)).filter(counts).last()
         };
         match self {
-            Self::First => pattern.find(text).map(|found| found.range()),
+            Self::First => first_from(0),
             Self::Last => last_before(None),
             Self::LastBefore(limit) => last_before(Some(*limit)),
             Self::FirstAfter(selection) => {
-                let found = pattern.find_at(text, text.floor_char_boundary(selection.end))?.range();
+                let found = first_from(text.floor_char_boundary(selection.end))?;
                 // The caret is at an empty match once the search has gone there, so that one is not the next.
                 let is_here = found.is_empty() && selection.is_empty() && found.start == selection.end;
-                if !is_here {
-                    return Some(found);
-                }
-                let behind = text.get(found.end..)?.chars().next()?.len_utf8().saturating_add(found.end);
-                pattern.find_at(text, behind).map(|next| next.range())
+                if is_here { first_from(behind(&found)?) } else { Some(found) }
             }
         }
     }

@@ -85,9 +85,7 @@ impl DocumentSearch {
 
     /// Returns what is selected, without the places where that is nothing, or `None` when nothing is. With several carets it is what the main one selects.
     fn selected_parts(&self, app: &App) -> Option<SearchedParts> {
-        let rectangle = self.surface.selected_rectangle(app);
-        let parts = SearchedParts::new(rectangle.unwrap_or_else(|| self.surface.selected_range(app).into_iter().collect()));
-        Some(parts).filter(|selected| !selected.is_empty())
+        self.surface.selected_parts(app)
     }
 
     /// Returns the area that the open box searches, or `None` when it searches the document, or places that are wider.

@@ -8,6 +8,7 @@ use rustide_user_interface::{DocumentFocus, DocumentWell, SolutionService, State
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{
+    chosen_part::ChosenPart,
     file_types::FileTypes,
     find_in_files::FindInFiles,
     find_step::{StepCourse, StepDirection},
@@ -27,7 +28,14 @@ fn find_with_a_pattern_that_is_too_large(context: &TestAppContext) -> (Entity<Fi
     });
     let expression = r"(\w{1000}){1000}".to_owned();
     let query = TextQuery { text: expression.clone(), should_match_case: true, should_match_whole_word: false, should_use_expressions: true };
-    let choices = SearchChoices { query, look_in: LookIn::AllOpenDocuments, file_types: FileTypes::DEFAULT, should_include_miscellaneous_files: true };
+    let choices = SearchChoices {
+        query,
+        look_in: LookIn::AllOpenDocuments,
+        file_types: FileTypes::DEFAULT,
+        should_include_miscellaneous_files: true,
+        should_include_subfolders: true,
+        document_part: ChosenPart::EntireDocument,
+    };
     (find, choices, TextPattern { expression, should_match_case: true })
 }
 

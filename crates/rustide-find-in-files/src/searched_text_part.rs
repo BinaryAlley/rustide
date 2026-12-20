@@ -102,6 +102,15 @@ impl SearchedTextPart {
         Ok(Self { owner, label: Arc::clone(&self.label), surface: self.surface.clone(), text, parts })
     }
 
+    /// Returns where the part is in the text as it is now, or `None` for all of it.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the text is gone.
+    pub(crate) fn parts_now(&self, app: &App) -> Result<Option<SearchedParts>, String> {
+        self.moved(app).map(|moved| moved.parts)
+    }
+
     /// Returns the text as it is now with where the part is in it, as a search takes it.
     ///
     /// # Errors

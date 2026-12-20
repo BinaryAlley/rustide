@@ -1,8 +1,8 @@
-//! The check boxes that dialogs, tool windows and lists share: [`check_box`] and [`outlined_check_box`].
+//! The check boxes and round buttons that dialogs, tool windows and lists share: [`check_box`], [`outlined_check_box`] and [`radio_button`].
 
 use gpui::{
     AnyElement, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, Styled as _, Window,
-    canvas, div, point,
+    canvas, div, point, relative,
 };
 use rustide_theme::{LogicalPixels, ThemeColor};
 
@@ -10,6 +10,9 @@ use crate::{ActiveTheme, icon, to_color, to_pixels};
 
 /// The check mark of a filled box that is on.
 const CHECK_MARK_ICON: &str = "check-box-check";
+
+/// How wide the dot of a round button is, as a share of the button's size.
+const DOT_WIDTH: f32 = 0.5;
 
 /// The corners of the line of a check mark that is drawn in a color of the theme, as shares of the box's size.
 const CHECK_MARK: [(f32, f32); 3] = [(0.2, 0.5), (0.42, 0.72), (0.8, 0.28)];
@@ -42,6 +45,23 @@ pub fn outlined_check_box(
 ) -> Div {
     let check_mark = is_checked.then(|| div().size_full().child(drawn_check_mark(to_color(mark))));
     framed_box(&name.into(), (width, height), outline, check_mark)
+}
+
+/// Returns a round button of the size `size` that chooses one of a few things, with a dot in it when it `is_chosen`. Its colors say the same as those of
+/// [`outlined_check_box`], and tests find the dot as `name` with `-dot` behind it.
+pub fn radio_button(is_chosen: bool, name: &SharedString, size: LogicalPixels, outline: ThemeColor, mark: ThemeColor) -> Div {
+    let dot_name = format!("{name}-dot");
+    let dot = div().debug_selector(move || dot_name).size(relative(DOT_WIDTH)).rounded_full().bg(to_color(mark));
+    div()
+        .size(to_pixels(size))
+        .flex_none()
+        .border_1()
+        .border_color(to_color(outline))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .children(is_chosen.then_some(dot))
 }
 
 /// Returns a box called `name`, `width` wide and `height` tall, with the outline `border` around `check_mark`.

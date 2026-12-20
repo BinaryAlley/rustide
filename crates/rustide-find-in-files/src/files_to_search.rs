@@ -30,6 +30,8 @@ pub(crate) struct FilesToSearch {
     pub(crate) listing: FileListing,
     /// Which of them are searched (FINDFILES-070).
     pub(crate) file_types: FileTypes,
+    /// Whether the folders below those of the place are searched too (FINDFILES-010).
+    pub(crate) has_subfolders: bool,
     /// The folder of the open solution.
     pub(crate) solution_folder: Option<PathBuf>,
     /// Every open document with its text, or `None` for one that has none, such as while it loads.
@@ -96,11 +98,11 @@ impl FilesToSearch {
     /// Finds the files and puts them in order. Call it off the user interface thread. Once `is_stopped` is set it looks into no more folders, because it can
     /// take long until a file comes that the file types let through.
     pub(crate) fn into_ordered(self, is_stopped: &Arc<AtomicBool>) -> OrderedFiles {
-        let Self { listing, file_types, solution_folder, documents } = self;
+        let Self { listing, file_types, has_subfolders, solution_folder, documents } = self;
         let folder_key = |folder: &Path| PathKey::new(&normalize_lexically(folder));
         let walk = |folder: PathBuf| {
             let types = FileTypeFilter::new(&file_types, Some(folder_key(&folder)));
-            FolderWalk::new(folder, types, Arc::clone(is_stopped))
+            FolderWalk::new(folder, types, Arc::clone(is_stopped)).with_subfolders(has_subfolders)
         };
         let files = match listing {
             FileListing::Tree { tree, node_id, has_miscellaneous_files } => {

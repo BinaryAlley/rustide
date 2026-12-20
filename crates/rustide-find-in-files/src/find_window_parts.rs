@@ -9,15 +9,17 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, to_color, to_pixels,
+    ActiveTheme, DialogButton, DialogButtonRole, ToolbarButtonBounds, dialog_drop_down_box, dialog_text_box, icon, outlined_check_box, radio_button, to_color,
+    to_pixels,
 };
 
 use crate::{
+    chosen_part::ChosenPart,
     find_choice::FindChoice,
     find_commands::FIND_KEY_CONTEXT,
     find_control::FindControl,
     find_page::FindPage,
-    find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, set_choice},
+    find_window::{CHOOSE_FOLDERS_LABEL, FIRST_BUTTONS, FindWindow, WrongText, set_choice},
     window_commands::CHOOSE_FOLDERS,
 };
 
@@ -52,6 +54,8 @@ impl FindWindow {
         } else if choice == FindChoice::FileTypes {
             // Its label stands before the box.
             (&self.file_types_box, "")
+        } else if choice == FindChoice::LookIn {
+            (&self.look_in_box, "")
         } else {
             (&self.text_box, choice.label())
         };
@@ -71,8 +75,12 @@ impl FindWindow {
                 }
                 this.open_list(choice, click_window, click_context);
             }));
+        let wrong_text = self.message.as_ref().map(|(_, wrong_text)| *wrong_text);
+        let marks = [(FindChoice::Text, WrongText::Search), (FindChoice::LookIn, WrongText::LookIn)];
+        let is_wrong = marks.into_iter().any(|(marked, text)| marked == choice && wrong_text == Some(text));
         dialog_text_box(&text_box.field, example.into(), window, context)
             .debug_selector(move || name.to_owned())
+            .when(is_wrong, |wrong_box| wrong_box.border_color(to_color(theme.colors.wrong_field)))
             .flex_none()
             .w_full()
             .h(to_pixels(theme.metrics.find_text_box_height))
@@ -80,17 +88,19 @@ impl FindWindow {
             .child(recorder(&text_box.bounds))
     }
 
-    /// Returns the line under the boxes, which says what is wrong with the text. Its place stays when nothing is, so that the controls below do not move,
-    /// unless it takes more than one line.
-    fn render_message(&self, theme: &Theme) -> Div {
+    /// Returns the line under the boxes, which says what is wrong with `text`. Its place stays when nothing is, so that the controls below do not move, unless
+    /// it takes more than one line.
+    fn render_message(&self, text: WrongText, theme: &Theme) -> Div {
         let line_height = to_pixels(theme.metrics.dialog_question_line_height);
+        let message = self.message.as_ref().filter(|(_, wrong_text)| *wrong_text == text).map(|(message, _)| message.clone());
+        let is_line_of_message = message.is_some() || (self.message.is_none() && text == WrongText::Search);
         div()
-            .debug_selector(|| "find-window-message".to_owned())
+            .when(is_line_of_message, |line| line.debug_selector(|| "find-window-message".to_owned()))
             .flex_none()
             .min_h(line_height)
             .line_height(line_height)
             .text_color(to_color(theme.colors.wrong_field))
-            .children(self.message.clone())
+            .children(message)
     }
 
     /// Returns `shown`, which is `control`, in an element that has its focus and draws the outline around it while it has (THEMEDARK-245). gpui clicks the
@@ -134,6 +144,36 @@ impl FindWindow {
             .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(choice.label()));
         // The outline goes around the box and its label, so the row is no wider than they are.
         div().flex_none().flex().ml(to_pixels(left)).child(self.focusable(FindControl::Choice(choice), shown, context))
+    }
+
+    /// Returns the round buttons for the parts of the document, one under the other (FINDFILES-087).
+    fn render_parts(&self, context: &Context<'_, Self>) -> Div {
+        let theme = ActiveTheme::of(context);
+        let (colors, metrics) = (&theme.colors, &theme.metrics);
+        let chosen = self.choices(context).document_part;
+        let button = |part: ChosenPart| {
+            let name = SharedString::from(format!("find-window-radio-button-{}", part.name()));
+            let selector = name.to_string();
+            let is_usable = self.is_usable(FindControl::Part(part), context);
+            let (label_color, outline, mark) = if is_usable {
+                (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark)
+            } else {
+                (colors.text_disabled, colors.text_disabled, colors.text_disabled)
+            };
+            let shown = div()
+                .id(name.clone())
+                .debug_selector(move || selector)
+                .flex_none()
+                .h(to_pixels(metrics.find_check_box_pitch))
+                .flex()
+                .items_center()
+                .gap(to_pixels(metrics.find_button_gap))
+                .when(is_usable, |enabled| enabled.on_click(move |_, _, app| set_choice(FindChoice::DocumentPart, part.name(), app)))
+                .child(radio_button(part == chosen, &name, metrics.find_check_box_size, outline, mark))
+                .child(div().whitespace_nowrap().text_color(to_color(label_color)).child(self.part_label(part, context)));
+            div().flex_none().flex().child(self.focusable(FindControl::Part(part), shown, context))
+        };
+        div().flex_none().flex().flex_col().ml(to_pixels(metrics.find_label_width)).children(ChosenPart::ALL.map(button))
     }
 
     /// Returns the row with the label of `choice` and `drop_down_box` behind it.
@@ -181,8 +221,11 @@ impl FindWindow {
     /// Returns the row Look in: the box and the button that chooses folders.
     fn render_look_in(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
-        let shown = (self.look_in_label(context), "find-window-look-in", &self.look_in_box);
-        let look_in_box = self.render_drop_down_box(FindChoice::LookIn, shown, window, context);
+        let text_box = self.render_text_box((FindChoice::LookIn, "find-window-look-in"), theme, window, context);
+        let opened_by_click = text_box
+            .id("find-window-look-in-box")
+            .on_click(context.listener(|this, _, click_window, click_context| this.look_in_clicked(click_window, click_context)));
+        let look_in_box = div().flex_1().min_w_0().child(opened_by_click);
         let (label, size) = (CHOOSE_FOLDERS_LABEL, metrics.dialog_text_box_height);
         let choose_folders = self.render_button((CHOOSE_FOLDERS, label), DialogButtonRole::Plain, context, |button| button.with_size(size, size));
         Self::render_labelled(FindChoice::LookIn, look_in_box, theme)
@@ -249,26 +292,32 @@ impl Render for FindWindow {
         let gap = || div().flex_none().h(to_pixels(metrics.find_button_gap));
         let page = self.page(context);
         let mut controls = div().flex().flex_col();
-        for choice in FindChoice::ALL.into_iter().filter(|choice| choice.is_on_page(page)) {
+        for choice in self.shown(context) {
             controls = match choice {
                 FindChoice::Page => controls.child(self.render_pages(page, &theme, context)).child(gap()),
                 FindChoice::Text => {
                     let text_box = self.render_text_box((choice, "find-window-text"), &theme, window, context);
-                    let is_wrong = self.message.is_some();
-                    let marked = text_box.when(is_wrong, |wrong_box| wrong_box.border_color(to_color(theme.colors.wrong_field)));
                     // On the other page the message comes after the second box.
                     controls
-                        .child(self.beside_expressions(choice, marked, &theme, context))
-                        .children((page == FindPage::Find).then(|| self.render_message(&theme)))
+                        .child(self.beside_expressions(choice, text_box, &theme, context))
+                        .children((page == FindPage::Find).then(|| self.render_message(WrongText::Search, &theme)))
                 }
                 FindChoice::NewText => {
                     let text_box = self.render_text_box((choice, "find-window-new-text"), &theme, window, context);
                     let row = self.beside_expressions(choice, text_box, &theme, context).mt(to_pixels(metrics.find_text_box_gap));
-                    controls.child(row).child(self.render_message(&theme))
+                    controls.child(row).child(self.render_message(WrongText::Search, &theme))
                 }
-                FindChoice::LookIn => controls.child(gap()).child(self.render_look_in(&theme, window, context)),
+                FindChoice::LookIn => {
+                    let is_wrong = self.message.as_ref().is_some_and(|(_, wrong_text)| *wrong_text == WrongText::LookIn);
+                    let message = is_wrong.then(|| self.render_message(WrongText::LookIn, &theme).ml(to_pixels(indented)));
+                    controls.child(gap()).child(self.render_look_in(&theme, window, context)).children(message)
+                }
                 FindChoice::FileTypes => controls.child(gap()).child(self.render_file_types(&theme, window, context)).child(gap()),
-                FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles => controls.child(self.render_check_box(choice, indented, context)),
+                FindChoice::IncludeExternalItems | FindChoice::IncludeMiscellaneousFiles | FindChoice::IncludeSubfolders => {
+                    controls.child(self.render_check_box(choice, indented, context))
+                }
+                // What follows keeps the distance that it has from File types.
+                FindChoice::DocumentPart => controls.child(gap()).child(self.render_parts(context)).child(gap()),
                 FindChoice::AppendWindow => controls.child(self.render_append_window(&theme, window, context)),
                 FindChoice::Option(_) | FindChoice::PreserveCase | FindChoice::AppendResults => controls.child(self.render_check_box(choice, none, context)),
             };
@@ -283,6 +332,7 @@ impl Render for FindWindow {
         div()
             .id("find-window")
             .key_context(FIND_KEY_CONTEXT)
+            .capture_key_down(context.listener(Self::give_key_to_list))
             .on_key_down(context.listener(Self::press_key))
             .size_full()
             .overflow_y_scroll()

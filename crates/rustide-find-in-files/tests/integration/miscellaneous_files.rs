@@ -1,9 +1,9 @@
 //! Integration tests for Include miscellaneous files: open documents that belong to no project (FINDFILES-014, FINDFILES-071).
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
-    find_shell::{FindShell, found_files, shop},
+    find_shell::{FindShell, found_files, shop, value_at},
     window_shell::{SET_CHOICE, WindowShell},
 };
 
@@ -59,9 +59,9 @@ fn find_all_when_a_miscellaneous_file_was_edited_should_find_its_unsaved_text_if
     }
 }
 
-/// Covers FINDFILES-003 and FINDFILES-071: the check box is on at first, and enabled only while the whole solution is searched.
+/// Covers FINDFILES-003 and FINDFILES-071: the check box is on at first, and there only while the whole solution is searched.
 #[test]
-fn check_box_when_another_place_is_chosen_should_be_disabled() {
+fn check_box_when_another_place_is_chosen_should_not_be_there() {
     // Arrange
     let files = shop();
     let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
@@ -69,12 +69,13 @@ fn check_box_when_another_place_is_chosen_should_be_disabled() {
     let places =
         [("entire-solution", true), ("current-project", false), ("current-directory", false), ("all-open-documents", false), ("current-document", false)];
 
-    for (place, is_enabled) in places {
+    for (place, is_there) in places {
         // Act
         windows.shell.run(SET_CHOICE, &[("choice", "lookIn"), ("value", place)]);
 
         // Assert
         let control = windows.control("includeMiscellaneousFiles");
-        assert_eq!((&control["isEnabled"], &control["isChecked"]), (&json!(is_enabled), &json!(true)), "{place}");
+        let expected = if is_there { [json!(true), json!(true)] } else { [Value::Null, Value::Null] };
+        assert_eq!(["isEnabled", "isChecked"].map(|field| value_at(&control, &format!("/{field}")).clone()), expected, "{place}");
     }
 }

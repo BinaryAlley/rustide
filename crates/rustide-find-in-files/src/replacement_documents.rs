@@ -6,7 +6,7 @@ use gpui::{App, AppContext as _, AsyncApp, SharedString, WeakEntity};
 use regex::Regex;
 use rustide_commands::CommandOrigin;
 use rustide_editor::{PreparedChange, TextToChange};
-use rustide_text_search::PatternReplacement;
+use rustide_text_search::{PatternReplacement, SearchedParts};
 use rustide_user_interface::{ChangedFile, CommandDispatcher, DocumentEntry, FileHold, FilesInChange, GlobalActions, OpenFiles, drop_in_background};
 
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
     replacement::LOADING_DELAY,
     replacement_worker::{FileToReplace, ReplacementWork},
     searched_file::SearchedFile,
+    searched_text_part::SearchedTextPart,
 };
 
 /// How often the new texts are worked out again because documents were edited meanwhile, before those documents are left as they are.
@@ -29,6 +30,8 @@ pub(crate) struct DocumentsToReplace {
     pub(crate) work: Arc<ReplacementWork>,
     /// What is looked for and what takes its place.
     pub(crate) texts: Arc<(Regex, PatternReplacement)>,
+    /// The part of the document in which matches are replaced, unless that is all of it.
+    pub(crate) part: Option<SearchedTextPart>,
     /// Who wants it.
     pub(crate) origin: CommandOrigin,
     /// What the action is called.
@@ -44,6 +47,17 @@ struct NewDocument {
     replaced: Result<ReplacedText, String>,
 }
 
+/// A document for which a new text has to be worked out.
+#[derive(Debug)]
+struct DocumentToReplace {
+    /// The position of its file.
+    position: usize,
+    /// The document as it is now.
+    document: TextToChange,
+    /// Where in this text matches are replaced, unless that is everywhere.
+    parts: Option<SearchedParts>,
+}
+
 /// The new texts that are there already, by the positions of their files.
 type NewDocuments = HashMap<usize, NewDocument>;
 
@@ -56,8 +70,8 @@ enum NextTask {
     Wait,
     /// Replacing in these files, which were closed meanwhile and that no editor reads now.
     ReplaceClosed(Vec<(FileToReplace, FileHold)>),
-    /// Working out the new texts of these documents, by the positions of their files.
-    WorkOut(Vec<(usize, TextToChange)>),
+    /// Working out the new texts of these documents.
+    WorkOut(Vec<DocumentToReplace>),
 }
 
 impl DocumentsToReplace {
@@ -86,7 +100,7 @@ impl DocumentsToReplace {
                 }
                 NextTask::WorkOut(missing) => {
                     attempt_count = attempt_count.saturating_add(1);
-                    let working = async move { missing.into_iter().map_while(|(position, text)| work_out(&work, &texts, position, text)).collect::<Vec<_>>() };
+                    let working = async move { missing.into_iter().map_while(|document| work_out(&work, &texts, document)).collect::<Vec<_>>() };
                     new_documents.extend(task_app.background_spawn(working).await);
                 }
             }
@@ -123,11 +137,14 @@ impl DocumentsToReplace {
             match new_documents.get(&file.position) {
                 Some(known) if entry.takes_change(&known.change, app) => ready.push((file.clone(), entry.clone())),
                 _ if is_last => self.work.add(file.position, file.unwritten("It was edited all the time.")),
-                _ => missing.push((file.position, text)),
+                _ => match self.part.as_ref().map(|part| part.parts_now(app)).transpose() {
+                    Ok(part) => missing.push(DocumentToReplace { position: file.position, document: text, parts: part.flatten() }),
+                    Err(reason) => self.work.add(file.position, file.unwritten(reason)),
+                },
             }
         }
         // Those that are outdated are large, so they are not freed here.
-        let outdated: Vec<_> = missing.iter().filter_map(|(position, _)| new_documents.remove(position)).collect();
+        let outdated: Vec<_> = missing.iter().filter_map(|known| new_documents.remove(&known.position)).collect();
         drop_in_background(outdated, app);
         if !missing.is_empty() {
             return NextTask::WorkOut(missing);
@@ -184,16 +201,14 @@ fn hold(closed: Vec<FileToReplace>, files: &mut Vec<FileToReplace>, app: &mut Ap
     if locked.is_empty() { NextTask::Wait } else { NextTask::ReplaceClosed(locked) }
 }
 
-/// Works out the new text of the document of the file at `position`, which is `document` now, with all that follows from it, or returns `None` when the
-/// replacement is stopped.
+/// Works out the new text of a document with all that follows from it, or returns `None` when the replacement is stopped.
 fn work_out(
     work: &ReplacementWork,
     (pattern, replacement): &(Regex, PatternReplacement),
-    position: usize,
-    document: TextToChange,
+    DocumentToReplace { position, document, parts }: DocumentToReplace,
 ) -> Option<(usize, NewDocument)> {
     let text = document.snapshot().to_text();
-    let replaced = ReplacedText::new(&text, (pattern, replacement), work.should_keep_results_at(position), &work.shared.is_stopped)?;
+    let replaced = ReplacedText::within((&text, parts.as_ref()), (pattern, replacement), work.should_keep_results_at(position), &work.shared.is_stopped)?;
     let edits = replaced.as_ref().map_or_else(|_| Vec::new(), |known| known.change.edits().to_vec());
     let new_document = match document.clone().change(edits) {
         Ok(change) => NewDocument { change, replaced },

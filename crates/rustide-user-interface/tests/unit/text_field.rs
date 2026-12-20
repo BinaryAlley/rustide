@@ -454,3 +454,30 @@ fn select_range_when_it_does_not_fit_the_text_should_select_whole_characters_ins
     let (text, selection) = fixture.read();
     assert!(text.get(selection.clone()).is_some(), "{selection:?}");
 }
+
+/// Covers FINDFILES-082: a text is completed only after something was put in at its end, and not after it was deleted, taken back or set by the owner.
+#[test]
+fn was_extended_when_the_text_changes_should_be_so_only_after_typing_at_its_end() {
+    for (keys, expected) in [
+        ("x", true),
+        ("x y", true),
+        ("ctrl-a x", true),
+        ("x left", false),
+        ("left x", false),
+        ("backspace", false),
+        ("x backspace", false),
+        ("shift-left backspace", false),
+        ("x y ctrl-z", false),
+        ("x shift-left", false),
+    ] {
+        // Arrange
+        let mut fixture = FieldFixture::new("abc");
+        let before = fixture.field.read_with(&fixture.window, |field, _| field.was_extended());
+
+        // Act
+        fixture.window.simulate_keystrokes(keys);
+
+        // Assert
+        assert_eq!((before, fixture.field.read_with(&fixture.window, |field, _| field.was_extended())), (false, expected), "{keys}");
+    }
+}

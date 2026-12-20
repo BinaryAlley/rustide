@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 
 use regex::Regex;
 use rustide_text::{ReversibleEdits, apply_edits};
-use rustide_text_search::PatternReplacement;
+use rustide_text_search::{PatternReplacement, SearchedParts};
 
 use crate::{matching_lines::MatchingLines, result_list::to_number};
 
@@ -34,7 +34,21 @@ impl ReplacedText {
         should_keep_results: bool,
         is_stopped: &AtomicBool,
     ) -> Option<Result<Self, String>> {
-        let edits = match replacement.edits(text, pattern, is_stopped)? {
+        Self::within((text, None), (pattern, replacement), should_keep_results, is_stopped)
+    }
+
+    /// Does the same, but only with the matches that are wholly inside `parts`, if these are given.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the text cannot be replaced, in a sentence.
+    pub(crate) fn within(
+        (text, parts): (&str, Option<&SearchedParts>),
+        (pattern, replacement): (&Regex, &PatternReplacement),
+        should_keep_results: bool,
+        is_stopped: &AtomicBool,
+    ) -> Option<Result<Self, String>> {
+        let edits = match replacement.edits_within(text, pattern, parts, is_stopped)? {
             Ok(edits) => edits,
             Err(reason) => return Some(Err(reason)),
         };

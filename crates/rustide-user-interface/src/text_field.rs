@@ -162,6 +162,14 @@ impl TextField {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
 
+    /// Returns whether the user has just put something in at the end of the text, where the caret is, so that its owner can complete it. Deleting, taking back
+    /// and what an input method still composes are nothing of the kind.
+    pub fn was_extended(&self) -> bool {
+        let end = self.text.len();
+        let is_at_end = self.anchor == end && self.head == end && self.marked.is_none() && self.undone.is_empty();
+        is_at_end && self.done.last().is_some_and(|step| !step.inserted.is_empty() && step.start.saturating_add(step.inserted.len()) == end)
+    }
+
     /// Replaces the text with `text`, with the caret at its end, as the owner does to show a new value. The user's earlier
     /// changes can no longer be taken back or made again.
     pub fn set_text(&mut self, text: &str, context: &mut Context<'_, Self>) {

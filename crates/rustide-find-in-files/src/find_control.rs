@@ -5,6 +5,7 @@ use rustide_commands::CommandId;
 use rustide_user_interface::ExpressionTarget;
 
 use crate::{
+    chosen_part::ChosenPart,
     find_choice::FindChoice,
     find_commands::{FIND_ALL, REPLACE_ALL, REPLACE_NEXT, STOP},
     find_page::FindPage,
@@ -19,6 +20,8 @@ pub(crate) enum FindControl {
     Page(FindPage),
     /// What changes a choice.
     Choice(FindChoice),
+    /// The round button that chooses a part of the document (FINDFILES-087).
+    Part(ChosenPart),
     /// The button "(a)+" beside a box, which opens the list of expressions for it (FINDFILES-016).
     Expressions(ExpressionTarget),
     /// The button that runs a command.
@@ -38,6 +41,7 @@ impl FindControl {
         match self {
             Self::Page(page) => page.name(),
             Self::Choice(choice) => choice.name(),
+            Self::Part(part) => part.name(),
             Self::Expressions(ExpressionTarget::Text) => "textExpressions",
             Self::Expressions(ExpressionTarget::NewText) => "newTextExpressions",
             Self::Button(command) => command.as_str(),
@@ -56,7 +60,10 @@ impl ControlFocus {
     pub(crate) fn new(app: &App) -> Self {
         let buttons = FIRST_BUTTONS.map(|(command, _)| command).into_iter().chain([FIND_ALL, REPLACE_NEXT, REPLACE_ALL, CHOOSE_FOLDERS]);
         let choices = FindPage::ALL.map(FindControl::Page).into_iter().chain(FindChoice::ALL.map(FindControl::Choice));
-        let controls = choices.chain(ExpressionTarget::ALL.map(FindControl::Expressions)).chain(buttons.map(FindControl::Button));
+        let controls = choices
+            .chain(ChosenPart::ALL.map(FindControl::Part))
+            .chain(ExpressionTarget::ALL.map(FindControl::Expressions))
+            .chain(buttons.map(FindControl::Button));
         Self { handles: controls.map(|control| (control, app.focus_handle())).collect() }
     }
 

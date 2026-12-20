@@ -66,13 +66,22 @@ pub(crate) fn description(search: &ActiveSearch) -> String {
     let label = search.choices.look_in.label();
     let place = match &search.place {
         SearchPlace::Folder(folder) => format!("{label} ({})", folder.display()),
+        SearchPlace::Folders(folders) => folders.iter().map(|folder| format!("\"{}\"", folder.display())).collect::<Vec<_>>().join(";"),
         SearchPlace::Part(part) => part.label().to_owned(),
-        SearchPlace::Solution | SearchPlace::Project(_) | SearchPlace::Folders(_) | SearchPlace::OpenDocuments | SearchPlace::Document(_) => label.to_owned(),
+        SearchPlace::Solution | SearchPlace::Project(_) | SearchPlace::OpenDocuments | SearchPlace::Document(_) => label.to_owned(),
     };
+    let has_subfolders = search.choices.should_include_subfolders && !search.place.folders().is_empty();
     let types = &search.choices.file_types;
     let file_types = (*types != FileTypes::DEFAULT).then(|| if types.text().trim().is_empty() { "All files".to_owned() } else { quoted(types.text()) });
     let action = format!("{} {}", if search.new_text.is_some() { "Replace all" } else { "Find all" }, quoted_texts(search));
-    let parts: Vec<String> = [action].into_iter().chain(options).chain(more_options).chain([place]).chain(file_types).collect();
+    let parts: Vec<String> = [action]
+        .into_iter()
+        .chain(options)
+        .chain(more_options)
+        .chain(has_subfolders.then(|| "Subfolders".to_owned()))
+        .chain([place])
+        .chain(file_types)
+        .collect();
     parts.join(", ")
 }
 
