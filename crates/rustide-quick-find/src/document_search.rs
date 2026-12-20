@@ -32,7 +32,7 @@ use crate::{
     ongoing_work::{BoxUsed, OngoingWork},
     open_box::OpenBox,
     running_search::RunningSearch,
-    search_step::{SearchStep, StepDirection, StepGoal, StepStart},
+    search_step::{SearchStep, StepDirection, StepGoal, StepPlace, StepStart},
     searched_area::SearchedArea,
     searched_text::SearchedText,
 };
@@ -268,7 +268,7 @@ impl DocumentSearch {
         self.end_steps_of_the_user();
         self.collecting_edits = None;
         match pattern {
-            Ok(pattern) if shows_match => self.steps.push_back(SearchStep { goal: StepGoal::Show, query, pattern, start: StepStart::Box }),
+            Ok(pattern) if shows_match => self.steps.push_back(SearchStep::new(StepGoal::Show, (query, pattern), StepStart::Box)),
             Ok(_) => {}
             Err(_) => self.replace_box_matches(None, context),
         }
@@ -282,6 +282,7 @@ impl DocumentSearch {
             return self.end_incremental(IncrementalEnd::Other, context);
         }
         self.end_steps_of_the_user();
+        self.give_up_unknown_blocks(context);
         self.collecting_edits = None;
         self.replace_box_matches(None, context);
         self.open = None;
@@ -300,7 +301,11 @@ impl DocumentSearch {
     /// Adds the step `goal` to a match of `query`, which `pattern` is made of, from `start` on.
     pub(crate) fn add_step(&mut self, goal: StepGoal, (query, pattern): (TextQuery, TextPattern), start: StepStart, context: &mut Context<'_, Self>) {
         self.follow_text(context);
-        let step = SearchStep { goal, query, pattern, start };
+        let mut step = SearchStep::new(goal, (query, pattern), start);
+        if step.replacement().is_some() {
+            step.place = self.place_when_asked(context);
+            step.selected = self.seen.clone().filter(|_| self.steps.is_empty());
+        }
         if step.is_of_the_user() {
             SharedSearch::take_message_back(context);
             // Without an open box the step says nothing about which one was used.
@@ -439,13 +444,20 @@ impl DocumentSearch {
     /// Does what [`Self::go_on`] says.
     fn meet_needs(&mut self, context: &mut Context<'_, Self>) {
         self.move_area(context);
-        if self.collecting_edits.is_none() || self.waits_for_area() {
+        let is_waited_for = self.waits_for_area() || (!self.steps.is_empty() && self.first_ready_step().is_none());
+        if self.collecting_edits.is_none() || is_waited_for {
             self.find_blocks(context);
         }
+        self.find_blocks_of_steps(context);
         while self.running.is_none()
             && let Some(step) = self.first_ready_step().cloned()
         {
             if let Some(replacement) = step.replacement() {
+                if step.replaces_selection() && !self.keeps_selection(&step, context) {
+                    self.steps.pop_front();
+                    self.give_up(&step, "Nothing was replaced, because something else was selected meanwhile.", context);
+                    continue;
+                }
                 self.start_replacement(&step, replacement, context);
                 return;
             }
@@ -471,10 +483,26 @@ impl DocumentSearch {
         }
     }
 
-    /// Returns the first step, unless it has to wait for the block that the box is to look in.
+    /// Returns the first step, unless it has to wait for the block that it is to stay in.
     fn first_ready_step(&self) -> Option<&SearchStep> {
-        let waits = self.waits_for_area();
-        self.steps.front().filter(|step| !(waits && step.is_of_the_user()))
+        let waits = |step: &SearchStep| match step.place {
+            StepPlace::OfBox => self.waits_for_block(),
+            StepPlace::BlockAt(..) => true,
+            StepPlace::Document | StepPlace::Area(_) => false,
+        };
+        self.steps.front().filter(|step| !(step.is_of_the_user() && waits(step)))
+    }
+
+    /// Returns whether what is selected is still what it was when `step` was asked for, but for edits. The first time that the step has its turn, it is.
+    fn keeps_selection(&mut self, step: &SearchStep, app: &App) -> bool {
+        let Some(now) = self.text_now(app) else { return true };
+        if let Some(asked) = &step.selected {
+            return self.has_caret_stayed(asked, &now, app);
+        }
+        if let Some(first) = self.steps.front_mut() {
+            first.selected = Some(now);
+        }
+        true
     }
 
     /// Returns whether the box or a step looks for `query` in the area with the number `area`.
@@ -487,9 +515,14 @@ impl DocumentSearch {
         self.box_query() == Some(query) && self.area_number() == area
     }
 
-    /// Returns the number of the area that `step` searches: a step of the user that of the box, and one of an agent the whole document (QUICKFIND-034).
+    /// Returns the number of the area that `step` searches: a step of the user that of the box, or the one it was asked for in, and one of an agent the whole
+    /// document (QUICKFIND-034).
     pub(crate) fn area_of(&self, step: &SearchStep) -> u64 {
-        if step.is_of_the_user() { self.area_number() } else { WHOLE_DOCUMENT }
+        match &step.place {
+            StepPlace::Area(area) if step.is_of_the_user() => area.number,
+            StepPlace::OfBox | StepPlace::BlockAt(..) if step.is_of_the_user() => self.area_number(),
+            StepPlace::OfBox | StepPlace::BlockAt(..) | StepPlace::Document | StepPlace::Area(_) => WHOLE_DOCUMENT,
+        }
     }
 
     /// Returns what has to be looked for next, and the number of the area where: something new in the box first, because the user waits for it, then the first

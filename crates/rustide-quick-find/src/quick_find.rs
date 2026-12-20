@@ -50,8 +50,8 @@ pub(crate) struct QuickFind {
     last_place: BoxPlace,
     /// What Find in Files does for the boxes now.
     pub(crate) file_operations: Vec<FileOperation>,
-    /// The text whose box was used last, the one with the number in the status bar (QUICKFIND-013).
-    used_last: Option<SearchedText>,
+    /// The tool window whose box was used last, if no document has come to the front since. The number in the status bar is about its text (QUICKFIND-013).
+    used_tool_window: Option<SearchedText>,
     /// Notice when a document or the solution is closed.
     _subscriptions: Vec<Subscription>,
 }
@@ -62,6 +62,7 @@ impl QuickFind {
         let subscription = context.subscribe(documents, |this, _, event, well_context| match event {
             DocumentWellEvent::Closed(path) => {
                 this.searches.remove(&SearchedText::Document(path.clone()));
+                this.used_tool_window = this.used_tool_window.take().filter(|used| this.searches.contains_key(used));
                 this.show_number(well_context);
                 stop_outdated_steps(&well_context.entity(), well_context);
             }
@@ -71,6 +72,8 @@ impl QuickFind {
                 if let Some(left) = search.filter(|running| running.read(well_context).text.path() != Some(path)) {
                     left.update(well_context, |running, search_context| running.end_incremental(IncrementalEnd::Other, search_context));
                 }
+                this.used_tool_window = None;
+                this.show_number(well_context);
             }
             DocumentWellEvent::ChangesDiscarded(_) => {}
         });
@@ -90,7 +93,7 @@ impl QuickFind {
             last_operation: 0,
             last_place: BoxPlace::CurrentDocument,
             file_operations: Vec::new(),
-            used_last: None,
+            used_tool_window: None,
             _subscriptions: [subscription, keys].into_iter().chain(solution).collect(),
         }
     }
@@ -188,27 +191,33 @@ impl QuickFind {
         }))
     }
 
-    /// Keeps the number in the status bar that of the box that was used last, when that is the one of `search`, which is in `text`.
+    /// Keeps the number in the status bar that of `search`, which is in `text`, while that is the text that the number is about.
     fn follow_number(search: &Entity<DocumentSearch>, text: SearchedText, context: &mut Context<'_, Self>) {
         let used = text.clone();
         let use_box = move |this: &mut Self, _: Entity<DocumentSearch>, _: &BoxUsed, used_context: &mut Context<'_, Self>| {
-            this.used_last = Some(used.clone());
+            this.used_tool_window = Some(used.clone()).filter(|searched| matches!(searched, SearchedText::ToolWindow(_)));
             this.show_number(used_context);
         };
         // Both end with the search.
         context.subscribe(search, use_box).detach();
         context
             .observe(search, move |this, _, observer_context| {
-                if this.used_last.as_ref() == Some(&text) {
+                if this.numbered_text(observer_context).as_ref() == Some(&text) {
                     this.show_number(observer_context);
                 }
             })
             .detach();
     }
 
-    /// Shows the number of matches of the box that was used last in the status bar, or none when it is closed or has nothing to count.
+    /// Returns the text that the number in the status bar is about: the document in front, or the text of a tool window while its box was used last
+    /// (QUICKFIND-013).
+    fn numbered_text(&self, app: &App) -> Option<SearchedText> {
+        self.used_tool_window.clone().or_else(|| self.active_document(app).map(SearchedText::from))
+    }
+
+    /// Shows the number of matches in the text that it is about in the status bar, or none when that has no open box or nothing to count.
     fn show_number(&self, context: &mut Context<'_, Self>) {
-        let search = self.used_last.as_ref().and_then(|text| self.searches.get(text));
+        let search = self.numbered_text(context).and_then(|text| self.searches.get(&text));
         let number = search.and_then(|used| used.read(context).look(context)).map(|look| look.number_text());
         StatusMessage::set_standing_text(context, number.filter(|text| !text.is_empty()).map(SharedString::from));
     }

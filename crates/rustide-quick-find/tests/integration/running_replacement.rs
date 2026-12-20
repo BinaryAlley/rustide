@@ -8,8 +8,8 @@ use rustide_user_interface::{ClosedFolder, ClosedFolders};
 use serde_json::json;
 
 use crate::{
-    quick_find_shell::{CLOSE, QuickFindShell},
-    replace_shell::{REPLACE_ALL, REPLACE_NEXT, is_unsaved, open_to_replace, ready_to_replace, undo_steps},
+    quick_find_shell::{CLOSE, QuickFindShell, SET_CHOICE},
+    replace_shell::{QUICK_REPLACE, REPLACE_ALL, REPLACE_NEXT, is_unsaved, open_to_replace, ready_to_replace, undo_steps},
 };
 
 /// Something that happens while a replacement runs: what it is called, and how it is done.
@@ -296,4 +296,60 @@ fn replace_when_the_document_closes_at_any_moment_should_replace_nowhere() {
             is_running
         });
     }
+}
+
+/// Covers QUICKFIND-024 and QUICKFIND-034: Replace All in the selection stays in it, also when the box closes or looks in another place before the replacement
+/// could begin, because the place is one of the choices of the moment when it was started.
+#[test]
+fn replace_all_when_the_place_changes_meanwhile_should_replace_only_in_the_selection() {
+    let changes: [(Change, &str); 3] = [
+        (("the box closes", |shell| drop(shell.start(CLOSE, &[]))), ""),
+        (("another place is chosen", |shell| drop(shell.start(SET_CHOICE, &[("choice", "place"), ("value", "current-document")]))), ""),
+        (
+            ("the box closes and the text is edited", |shell| {
+                shell.start("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+                shell.start(CLOSE, &[]);
+                shell.start("editor.insert-text", &[("text", "my ")]);
+            }),
+            "my ",
+        ),
+    ];
+    for ((case, change), typed) in changes {
+        at_every_moment(|steps| {
+            // Arrange
+            let shell = ready_to_replace("cart 1\ncart 2\ncart 3\ncart 4\n", ("car", "bag")).expect("the box opens");
+            shell.select(7..20);
+            shell.run(QUICK_REPLACE, &[]);
+            assert_eq!(shell.active_box()["place"], "selection", "{case}: the selection is not searched");
+            shell.start(SET_CHOICE, &[("choice", "text"), ("value", "cart")]);
+            shell.start(REPLACE_ALL, &[]);
+            let is_running = go_on(&shell, steps);
+
+            // Act
+            change(&shell);
+            shell.settle();
+
+            // Assert
+            assert_eq!(shell.text(), format!("{typed}cart 1\nbag 2\nbag 3\ncart 4\n"), "{case}, {steps} steps");
+            is_running
+        });
+    }
+}
+
+/// Covers QUICKFIND-020 and QUICKFIND-024: Replace Next is for the match that was selected when it was started, and never for another one that the user selects
+/// before it is done.
+#[test]
+fn replace_next_when_another_match_is_selected_meanwhile_should_leave_that_one() {
+    // Arrange
+    let shell = ready_to_replace("cart 1\ncart 2\ncart 3\n", ("cart", "bag")).expect("the box opens");
+    shell.select(0..4);
+    shell.start(REPLACE_NEXT, &[]);
+
+    // Act
+    shell.start("editor.set-selection", &[("anchor", "14"), ("head", "18")]);
+    shell.settle();
+
+    // Assert
+    let text = shell.text();
+    assert!(text.ends_with("cart 2\ncart 3\n"), "a match was replaced that the user had only just selected: {text:?}");
 }

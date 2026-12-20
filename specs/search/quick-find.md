@@ -167,7 +167,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   stands in the place of the number, also after a command (decision; the product shows a message
   box as well, observed). With a wider place the border never gets red, also after a step that found nothing (observed,
   2026-12-20). The selection in the editor stays as it was (observed).
-  The number follows the box that has the focus, or was used last, and goes away when that box closes. A message that a
+  The number is that of the document in front, so there is none while that has no open box; after the box of a tool
+  window such as Output was used it is that one's, until a document comes to the front (decision, 2026-12-20). A message that a
   step has, such as that the search began again, stands behind it. A wrong expression has the same red border (observed);
   it differs by its tooltip on the search text, which is the reason why it is wrong, and by having no "No matches"
   (decision).
@@ -219,6 +220,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - It works in the background with the texts and options of the moment when it was started, so changing them or closing
     the box does not stop it; closing the document does. If the text is edited meanwhile, it is worked out again for the
     new text. It replaces everything or nothing. The limits are those of FINDFILES-057.
+  - The place is also that of the moment when it was started, and moves with edits. While the block around the caret is not
+    known yet, steps and replacements wait for it; if the box closes or gets another place before that, nothing is replaced.
+    Replace Next is for the match that was selected then: if something else is selected before it is done, it leaves
+    both. The status bar says when nothing was replaced for one of these reasons (decision, 2026-12-20).
   - A new text joins the earlier ones when it is used. An empty one works but is not listed. Earlier new texts and Preserve
     case are shared with Replace in Files under its settings (QUICKFIND-005).
 - **QUICKFIND-025** (stage 2) — **Names** (decision): each entry of `quick-find.boxes` also has `isReplaceShown`, `newText` and

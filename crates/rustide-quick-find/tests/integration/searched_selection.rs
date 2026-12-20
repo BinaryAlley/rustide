@@ -493,3 +493,22 @@ fn find_next_when_an_agent_runs_it_should_search_the_whole_document() {
     );
     assert_eq!(searched(&shell), in_selection(&LINES, 3));
 }
+
+/// Covers QUICKFIND-034: when Replace All leaves nothing of the area, the place is the document.
+#[test]
+fn replace_all_when_nothing_is_left_of_the_searched_area_should_search_the_document() {
+    // Arrange
+    let shell = opened_over(7..11).expect("the box opens");
+    for (choice, value) in [("place", "selection"), ("isReplaceShown", "true"), ("newText", "")] {
+        shell.choose(choice, value);
+    }
+    let before = searched(&shell);
+
+    // Act
+    shell.run(REPLACE_ALL, &[]);
+
+    // Assert
+    assert_eq!(before, in_selection(&(7..11), 1));
+    assert_eq!(shell.text(), "cart 1\n 2 cart 3\ncart 4\ncart 5\n");
+    assert_eq!(searched(&shell), in_document(4));
+}

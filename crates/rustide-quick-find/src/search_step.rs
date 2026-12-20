@@ -7,6 +7,8 @@ use rustide_commands::CommandOrigin;
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_text_search::{ReplacementText, TextPattern, TextQuery};
 
+use crate::{document_search::SeenText, searched_area::SearchedArea};
+
 /// Something that waits for its turn in a text: to go to one of the matches, or to replace them.
 #[derive(Debug, Clone)]
 pub(crate) struct SearchStep {
@@ -18,6 +20,23 @@ pub(crate) struct SearchStep {
     pub(crate) pattern: TextPattern,
     /// Where it begins.
     pub(crate) start: StepStart,
+    /// In which part of the text it stays.
+    pub(crate) place: StepPlace,
+    /// What was selected when it was asked for, if it replaces that, or `None` while a step before it can still change the selection.
+    pub(crate) selected: Option<SeenText>,
+}
+
+/// In which part of the text a step stays. For a step of an agent that is always the whole text (QUICKFIND-034).
+#[derive(Debug, Clone)]
+pub(crate) enum StepPlace {
+    /// Where the box looks when the step has its turn.
+    OfBox,
+    /// The whole text, as it was when a replacement was asked for.
+    Document,
+    /// This area, where the box looked when a replacement was asked for. It moves with edits, whatever becomes of the box (QUICKFIND-024).
+    Area(Box<SearchedArea>),
+    /// The block around this place in the text at this version, which was not known yet when a replacement was asked for.
+    BlockAt(ByteOffset, TextVersion),
 }
 
 /// What a step does with the matches it finds.
@@ -114,6 +133,26 @@ pub(crate) enum StepStart {
 }
 
 impl SearchStep {
+    /// Creates the step `goal` to a match of `query`, which `pattern` is made of, from `start` on, in the place where the box looks.
+    pub(crate) fn new(goal: StepGoal, (query, pattern): (TextQuery, TextPattern), start: StepStart) -> Self {
+        Self { goal, query, pattern, start, place: StepPlace::OfBox, selected: None }
+    }
+
+    /// Returns the area that the step has for itself, if it has one.
+    pub(crate) fn area(&self) -> Option<&SearchedArea> {
+        if let StepPlace::Area(area) = &self.place { Some(area) } else { None }
+    }
+
+    /// Returns the area that the step has for itself, to move it.
+    pub(crate) fn area_mut(&mut self) -> Option<&mut SearchedArea> {
+        if let StepPlace::Area(area) = &mut self.place { Some(area) } else { None }
+    }
+
+    /// Returns whether the step replaces what is selected.
+    pub(crate) fn replaces_selection(&self) -> bool {
+        self.replacement().is_some_and(|replacement| replacement.scope == ReplacementScope::Selected)
+    }
+
     /// Returns whether the step belongs to what the user does in the document, and not to an agent.
     pub(crate) fn is_of_the_user(&self) -> bool {
         let origin = match &self.goal {

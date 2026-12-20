@@ -133,9 +133,9 @@ fn status_bar_when_the_box_closes_should_have_no_number() {
     }
 }
 
-/// Covers QUICKFIND-013: of several boxes the number is that of the one with the focus, or that was used last, until that one closes.
+/// Covers QUICKFIND-013: of several boxes the number is that of the document in front, until its box closes.
 #[test]
-fn status_bar_when_several_boxes_are_open_should_follow_the_one_that_was_used_last() {
+fn status_bar_when_several_boxes_are_open_should_follow_the_document_in_front() {
     // Arrange
     let mut shell = opened().expect("the box opens");
     let first = shell.active_box()["path"].as_str().unwrap_or_default().to_owned();
@@ -154,7 +154,7 @@ fn status_bar_when_several_boxes_are_open_should_follow_the_one_that_was_used_la
     shell.run(CLOSE, &[]);
 
     // Assert
-    assert_eq!([after_opening, in_the_second, after_going_back], [json!("3 matches"), json!("1 match"), json!("1 match")]);
+    assert_eq!([after_opening, in_the_second, after_going_back], [Value::Null, json!("1 match"), json!("3 matches")]);
     assert_eq!((with_the_focus, number_in_status_bar(&shell)), (json!("3 matches"), Value::Null));
 }
 
@@ -190,11 +190,35 @@ fn status_bar_when_an_agent_searches_should_keep_the_number_of_the_user() {
     // Arrange
     let shell = opened().expect("the box opens");
     shell.choose("text", "cart");
-    shell.open("Other.txt", "cart\n").expect("the file opens");
 
     // Act
-    shell.run_as_an_agent(FIND_NEXT, &[("text", "cart")]);
+    shell.run_as_an_agent(FIND_NEXT, &[("text", "1")]);
 
     // Assert
     assert_eq!(number_in_status_bar(&shell), "3 matches");
+}
+
+/// Covers QUICKFIND-013: the number is that of the document in front. While that has no open box there is none, and back in the other one its number is there
+/// again.
+#[test]
+fn status_bar_when_another_document_is_in_front_should_have_only_its_number() {
+    // Arrange
+    let shell = opened().expect("the box opens");
+    let first = shell.active_box()["path"].as_str().unwrap_or_default().to_owned();
+    shell.choose("text", "cart");
+
+    // Act
+    let second = shell.open("Other.txt", "cart\n").expect("the file opens");
+    let without_a_box = number_in_status_bar(&shell);
+    shell.run(QUICK_FIND, &[]);
+    shell.choose("text", "cart");
+    let with_a_box = number_in_status_bar(&shell);
+    shell.run("window.activate-document", &[("path", &first)]);
+    let back_in_the_first = number_in_status_bar(&shell);
+    shell.run("window.activate-document", &[("path", &second)]);
+    shell.run(CLOSE, &[]);
+
+    // Assert
+    assert_eq!([without_a_box, with_a_box, back_in_the_first], [Value::Null, json!("1 match"), json!("3 matches")]);
+    assert_eq!(number_in_status_bar(&shell), Value::Null, "after closing the box in front");
 }

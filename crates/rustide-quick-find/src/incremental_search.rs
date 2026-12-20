@@ -117,7 +117,7 @@ impl DocumentSearch {
         // Letters are not an expression, so nothing can be wrong with them.
         if let Ok(pattern) = TextPattern::new(&query) {
             SharedSearch::take_message_back(context);
-            self.steps.push_back(SearchStep { goal: StepGoal::SelectIncrementally(direction), query, pattern, start });
+            self.steps.push_back(SearchStep::new(StepGoal::SelectIncrementally(direction), (query, pattern), start));
             self.go_on(context);
         }
     }

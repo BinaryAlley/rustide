@@ -1,17 +1,18 @@
 //! How [`DocumentSearch`] knows the part of the document that the box searches: the selection it began with (QUICKFIND-034), or the block around the caret
 //! (QUICKFIND-038), which is worked out in the background.
 
-use std::{ops::Range, sync::Arc};
+use std::{collections::VecDeque, mem, ops::Range, sync::Arc};
 
 use gpui::{App, AppContext as _, Context, SharedString};
 use rustide_editor::{TextBlock, TextMarks};
-use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_text_search::SearchedParts;
 use rustide_user_interface::{DocumentEntry, UndoDirection};
 
 use crate::{
     box_place::BoxPlace,
     document_search::DocumentSearch,
+    search_step::{SearchStep, StepPlace},
     searched_area::{KnownBlocks, NextSteps, SearchedArea},
 };
 
@@ -97,6 +98,9 @@ impl DocumentSearch {
     pub(crate) fn set_place(&mut self, place: BoxPlace, context: &mut Context<'_, Self>) {
         self.follow_text(context);
         if self.place().is_some_and(|present| present != place) || self.area().is_some_and(SearchedArea::is_gone) {
+            if place != BoxPlace::CurrentBlock {
+                self.give_up_unknown_blocks(context);
+            }
             self.begin_place(place, context);
             self.go_on(context);
             context.notify();
@@ -186,18 +190,65 @@ impl DocumentSearch {
     /// Brings the area to the text as it is now (QUICKFIND-034, QUICKFIND-038). When nothing is left of a selection, the box looks in the document.
     pub(crate) fn move_area(&mut self, context: &mut Context<'_, Self>) {
         let Some(version) = self.surface.text_snapshot(context).map(|text| text.version()) else { return };
-        if self.area().is_none_or(|area| area.version() == version) {
+        let is_outdated = |area: &SearchedArea| area.version() != version;
+        let is_box_outdated = self.area().is_some_and(is_outdated);
+        if !is_box_outdated && !self.steps.iter().filter_map(SearchStep::area).any(is_outdated) {
             return;
         }
         let next = self.next_steps(context);
-        let Some(area) = self.open.as_mut().and_then(|open| open.area.as_mut()) else { return };
-        let before = area.version();
-        area.move_to(version, next, |place, bias| self.surface.map_offset(place, before, bias, context));
-        let is_gone = area.is_gone();
-        if is_gone && self.place() == Some(BoxPlace::Selection) {
+        let of_box = self.open.as_mut().and_then(|open| open.area.as_mut());
+        for area in self.steps.iter_mut().filter_map(SearchStep::area_mut).chain(of_box).filter(|area| is_outdated(area)) {
+            let before = area.version();
+            area.move_to(version, next, |place, bias| self.surface.map_offset(place, before, bias, context));
+        }
+        if is_box_outdated {
+            self.leave_or_draw_area(context);
+        }
+    }
+
+    /// Draws the area where it is now. When nothing is left of a selection, the box looks in the document instead.
+    fn leave_or_draw_area(&mut self, context: &mut Context<'_, Self>) {
+        if self.place() == Some(BoxPlace::Selection) && self.area().is_some_and(SearchedArea::is_gone) {
             self.put_area(self.text.whole(), None, context);
         } else {
             self.draw_area(context);
+        }
+    }
+
+    /// Returns where a replacement stays that the user asks for now: where the box looks (QUICKFIND-024).
+    pub(crate) fn place_when_asked(&self, app: &App) -> StepPlace {
+        let at_caret = || Some(StepPlace::BlockAt(self.caret(app)?, self.surface.text_snapshot(app)?.version()));
+        let known = || self.area().map_or(StepPlace::Document, |area| StepPlace::Area(Box::new(area.clone())));
+        if self.waits_for_block() { at_caret().unwrap_or(StepPlace::OfBox) } else { known() }
+    }
+
+    /// Tells the steps that wait for a block which one it is, once the blocks are known. Where there is none it is the place where the box looks.
+    pub(crate) fn find_blocks_of_steps(&mut self, context: &Context<'_, Self>) {
+        let version = self.surface.text_snapshot(context).map(|text| text.version());
+        let Some(known) = self.open.as_ref().and_then(|open| open.blocks.clone()).filter(|known| Some(known.version) == version) else { return };
+        for index in 0..self.steps.len() {
+            let Some(StepPlace::BlockAt(caret, caret_version)) = self.steps.get(index).map(|step| step.place.clone()) else { continue };
+            let caret_now = self.surface.map_offset(caret, caret_version, Bias::Right, context);
+            let of_box = self.area().filter(|area| area.parts().is_some()).cloned();
+            let area = match caret_now.and_then(|place| TextBlock::at(&known.blocks, place)) {
+                Some(block) if !of_box.as_ref().is_some_and(|area| area.is(block)) => {
+                    Some(SearchedArea::of_block(self.next_area_number(), block, known.version))
+                }
+                Some(_) | None => of_box,
+            };
+            if let Some(step) = self.steps.get_mut(index) {
+                step.place = area.map_or(StepPlace::Document, |found| StepPlace::Area(Box::new(found)));
+            }
+        }
+    }
+
+    /// Ends the replacements that wait for a block, because nobody looks for the blocks any more. They must not replace anywhere else.
+    pub(crate) fn give_up_unknown_blocks(&mut self, context: &mut Context<'_, Self>) {
+        let is_waiting = |step: &SearchStep| matches!(step.place, StepPlace::BlockAt(..));
+        let (ended, left): (VecDeque<_>, VecDeque<_>) = mem::take(&mut self.steps).into_iter().partition(is_waiting);
+        self.steps = left;
+        for step in &ended {
+            self.give_up(step, "Nothing was replaced, because the block around the caret was not known yet.", context);
         }
     }
 
@@ -210,12 +261,15 @@ impl DocumentSearch {
     }
 
     /// Takes note that the step which Undo takes back next has replaced matches in the area `number`, which is at `after` since.
-    pub(crate) fn note_replacement_in_area(&mut self, number: u64, after: SearchedParts, context: &mut Context<'_, Self>) {
+    pub(crate) fn note_replacement_in_area(&mut self, number: u64, after: &SearchedParts, context: &mut Context<'_, Self>) {
         let version = self.surface.text_snapshot(context).map(|text| text.version());
         let Some((step, version)) = self.next_steps(context).undo.zip(version) else { return };
-        if let Some(area) = self.open.as_mut().and_then(|open| open.area.as_mut()).filter(|area| area.number == number) {
-            area.note_replacement(step, after, version);
-            self.draw_area(context);
+        let of_box = self.open.as_mut().and_then(|open| open.area.as_mut());
+        for area in self.steps.iter_mut().filter_map(SearchStep::area_mut).chain(of_box).filter(|area| area.number == number) {
+            area.note_replacement(step, after.clone(), version);
+        }
+        if self.area_number() == number {
+            self.leave_or_draw_area(context);
         }
     }
 
@@ -229,13 +283,19 @@ impl DocumentSearch {
         if number == WHOLE_DOCUMENT {
             return None;
         }
-        let area = self.area().filter(|area| area.number == number && area.version() == version);
+        let known = self.area().into_iter().chain(self.steps.iter().filter_map(SearchStep::area));
+        let area = known.into_iter().find(|area| area.number == number && area.version() == version);
         Some(area.and_then(SearchedArea::parts).cloned().unwrap_or_else(|| SearchedParts::new([])))
     }
 
     /// Returns whether the box is to look in a block that is not known yet, for which everything of the user waits.
     pub(crate) fn waits_for_area(&self) -> bool {
         self.area().is_some_and(|area| area.parts().is_none())
+    }
+
+    /// Returns whether the box is to look in the block at the caret and that is not known yet, although it may still look in another one.
+    pub(crate) fn waits_for_block(&self) -> bool {
+        self.waits_for_area() || self.open.as_ref().is_some_and(|open| open.waits_for_block)
     }
 
     /// Returns a number for another area.

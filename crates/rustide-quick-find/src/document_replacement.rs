@@ -201,7 +201,7 @@ impl DocumentSearch {
             }
         };
         if let Some(after) = area_after {
-            self.note_replacement_in_area(after.number, after.parts, context);
+            self.note_replacement_in_area(after.number, &after.parts, context);
         }
         if has_replaced && step.is_of_the_user() {
             NewText::keep_text(context, &replacement.new_text.text);
@@ -216,7 +216,7 @@ impl DocumentSearch {
         }
         self.set_last_step(LastStep { operation, status: LastStepStatus::Running, replacement_count: Some(usize::from(has_replaced)) });
         let goal = StepGoal::Select { operation, direction: StepDirection::Next, origin, replacement_count: Some(usize::from(has_replaced)) };
-        self.steps.push_front(SearchStep { goal, query: step.query.clone(), pattern: step.pattern.clone(), start });
+        self.steps.push_front(SearchStep::new(goal, (step.query.clone(), step.pattern.clone()), start));
     }
 
     /// Makes `edit` in the text at `version` for whoever asks now, with the caret behind the new text, and returns that place.
@@ -264,7 +264,7 @@ impl DocumentSearch {
             Err(reason) => (LastStepStatus::NotFound(reason), 0),
         };
         if let Some(after) = area_after.filter(|_| replacement_count > 0) {
-            self.note_replacement_in_area(after.number, after.parts, context);
+            self.note_replacement_in_area(after.number, &after.parts, context);
         }
         if replacement_count > 0 && step.is_of_the_user() {
             NewText::keep_text(context, &replacement.new_text.text);
@@ -272,6 +272,14 @@ impl DocumentSearch {
             StatusMessage::set(context, message);
         }
         self.set_last_step(LastStep { operation, status, replacement_count: Some(replacement_count) });
+    }
+
+    /// Ends `step`, which was taken away and has replaced nothing, for this `reason`.
+    pub(crate) fn give_up(&mut self, step: &SearchStep, reason: &str, context: &mut Context<'_, Self>) {
+        refuse(step, reason.to_owned(), context);
+        if let Some(operation) = step.operation() {
+            self.set_last_step(LastStep { operation, status: LastStepStatus::NotFound(reason.to_owned()), replacement_count: Some(0) });
+        }
     }
 
     /// Returns the document.

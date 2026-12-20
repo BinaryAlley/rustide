@@ -6,7 +6,10 @@ use std::ops::Range;
 use rustide_commands::CommandOutcome;
 use serde_json::{Value, json};
 
-use crate::quick_find_shell::{FIND_NEXT, QuickFindShell, SET_CHOICE};
+use crate::{
+    quick_find_shell::{CLOSE, FIND_NEXT, QuickFindShell, SET_CHOICE},
+    replace_shell::{REPLACE_ALL, UNDO},
+};
 
 /// Two paragraphs between empty lines. The last line has no line break.
 const SHOP: &str = "\ncart 1\n  cart 2 cart 3\n\n\ncart 4\ncart 5";
@@ -123,4 +126,73 @@ fn current_block_when_the_user_goes_to_another_paragraph_should_follow() {
     // Assert
     assert_eq!((steps, after_steps), ([1, 10, 17, 1], in_paragraph(&FIRST, 3)));
     assert_eq!((between, searched(&shell)), (in_paragraph(&FIRST, 3), in_paragraph(&SECOND, 2)));
+}
+
+/// Covers QUICKFIND-038: when the caret went to another block right after an edit, that one is not known yet. The replacement waits for it and does not replace
+/// in the block where the caret was before.
+#[test]
+fn replace_all_when_the_new_block_is_not_known_yet_should_wait_for_it() {
+    // Arrange
+    let shell = opened_at(1).expect("the box opens");
+    for (choice, value) in [("isReplaceShown", "true"), ("newText", "bag"), ("place", "current-block")] {
+        shell.choose(choice, value);
+    }
+    assert_eq!(searched(&shell), in_paragraph(&FIRST, 3));
+    shell.start("editor.insert-text", &[("text", "my ")]);
+    shell.start("editor.set-selection", &[("anchor", "31"), ("head", "31")]);
+
+    // Act
+    let outcome = shell.start(REPLACE_ALL, &[]);
+    shell.settle();
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    assert_eq!(shell.text(), "\nmy cart 1\n  cart 2 cart 3\n\n\nbag 4\nbag 5");
+}
+
+/// Covers QUICKFIND-021 and QUICKFIND-038: Replace All stays in the block, which grows with the new texts, and one Undo takes back the texts and the area.
+#[test]
+fn replace_all_when_the_block_is_searched_should_replace_only_there() {
+    // Arrange
+    let shell = opened_at(1).expect("the box opens");
+    for (choice, value) in [("isReplaceShown", "true"), ("newText", "wagon"), ("place", "current-block")] {
+        shell.choose(choice, value);
+    }
+
+    // Act
+    shell.run(REPLACE_ALL, &[]);
+    let replaced = (shell.text(), searched(&shell));
+    shell.focus_document();
+    shell.run(UNDO, &[]);
+
+    // Assert
+    assert_eq!(replaced, ("\nwagon 1\n  wagon 2 wagon 3\n\n\ncart 4\ncart 5".to_owned(), in_paragraph(&(1..26), 0)));
+    assert_eq!((shell.text().as_str(), searched(&shell)), (SHOP, in_paragraph(&FIRST, 3)));
+}
+
+/// Covers QUICKFIND-024 and QUICKFIND-038: when the box closes, or looks in another place, before the block is known, nobody can say any more where to replace.
+/// Then nothing is replaced, and the status bar says so.
+#[test]
+fn replace_all_when_the_block_never_gets_known_should_replace_nothing_and_say_so() {
+    let changes: [(&str, &[(&str, &str)]); 2] = [(CLOSE, &[]), (SET_CHOICE, &[("choice", "place"), ("value", "current-document")])];
+    for (command, arguments) in changes {
+        // Arrange
+        let shell = opened_at(1).expect("the box opens");
+        for (choice, value) in [("isReplaceShown", "true"), ("newText", "bag"), ("place", "current-block")] {
+            shell.choose(choice, value);
+        }
+        shell.start("editor.insert-text", &[("text", "my ")]);
+        shell.start("editor.set-selection", &[("anchor", "31"), ("head", "31")]);
+        let text = shell.text();
+        shell.start(REPLACE_ALL, &[]);
+
+        // Act
+        shell.start(command, arguments);
+        shell.settle();
+
+        // Assert
+        assert_eq!(shell.text(), text, "{command}");
+        let message = shell.status();
+        assert!(message.contains("Nothing was replaced"), "{command}: {message}");
+    }
 }
