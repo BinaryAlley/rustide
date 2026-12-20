@@ -9,7 +9,7 @@ use std::{
 use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
-use crate::{CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError};
+use crate::{CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError, ReferenceCount};
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
 /// request.
@@ -24,6 +24,10 @@ pub type PendingDescription = Pin<Box<dyn Future<Output = Result<CompletionDescr
 
 /// The answer to [`LanguageDocument::commit_completion`]. Dropping it before it is ready cancels the request.
 pub type PendingCommit = Pin<Box<dyn Future<Output = Result<CompletionCommit, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::count_references`]: the number, or `None` when nothing is declared at the place. Dropping it before it is ready cancels
+/// the request.
+pub type PendingReferenceCount = Pin<Box<dyn Future<Output = Result<Option<ReferenceCount>, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -55,6 +59,15 @@ pub trait LanguageDocument: Send {
     /// A language with no completion leaves the default, which answers `None`.
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {
         _ = (snapshot, caret, trigger);
+        Box::pin(ready(Ok(None)))
+    }
+
+    /// Counts the places where what is declared with the name at `name` in `snapshot`, the version last given, is used (specs/editor/reference-hints.md). It
+    /// stops once there are more than `limit`. Counting can take long, so it must not hold up the other requests.
+    ///
+    /// A language that counts nothing leaves the default, which answers `None`.
+    fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> PendingReferenceCount {
+        _ = (snapshot, name, limit);
         Box::pin(ready(Ok(None)))
     }
 

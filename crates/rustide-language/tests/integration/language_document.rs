@@ -55,3 +55,18 @@ fn commit_completion_when_the_language_offers_no_completion_should_fail_at_once_
         assert!(matches!(answer, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "case: {case}: unexpected answer: {answer:?}");
     }
 }
+
+/// Covers REFHINT-001: a language that counts nothing says so at once, and no number is shown.
+#[test]
+fn count_references_when_the_language_counts_nothing_should_answer_none_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.count_references(&snapshot, ByteOffset::new(6), 99);
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(answer, Poll::Ready(Ok(None))), "unexpected answer: {answer:?}");
+}

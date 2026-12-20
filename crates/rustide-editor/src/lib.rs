@@ -12,6 +12,7 @@ mod completion_history;
 mod completion_matching;
 mod completion_session;
 mod copied_text;
+mod declared_name;
 mod display_map;
 mod display_row;
 mod editor_model;
@@ -60,6 +61,7 @@ pub use completion_session::{
     COMPLETION_PAGE_ROWS, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, KeyDecision, KindButton, ShownItem,
 };
 pub use copied_text::CopiedText;
+pub use declared_name::DeclaredName;
 pub use display_map::DisplayMap;
 pub use display_row::DisplayRow;
 pub use editor_model::{CommentAction, DiscardedSteps, EditorModel, LetterCase};

@@ -15,13 +15,15 @@ mod language_document;
 mod language_service;
 mod language_service_error;
 mod new_file_place;
+mod reference_count;
 
 pub use completion_commit::CompletionCommit;
 pub use completion_description::{CompletionDescription, DescriptionPart};
 pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind};
 pub use completion_list::CompletionList;
 pub use completion_trigger::CompletionTrigger;
-pub use language_document::{LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, SemanticClassification};
+pub use language_document::{LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingReferenceCount, SemanticClassification};
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
 pub use new_file_place::NewFilePlace;
+pub use reference_count::ReferenceCount;
