@@ -1,10 +1,10 @@
 //! Behavior tests for the parts of the Git Changes window above its sections: the branch, the line below it, the message box and the Commit button
 //! (specs/git/git-changes.md, GITCHANGES-001, GITCHANGES-002, GITCHANGES-010 and GITCHANGES-020 to GITCHANGES-040).
 
-use std::{rc::Rc, time::Duration};
+use std::time::Duration;
 
 use gpui::{AppContext as _, MouseButton, point, px};
-use rustide_commands::{Command, CommandId, CommandOutcome};
+use rustide_commands::{CommandId, CommandOutcome};
 use rustide_git::{
     COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitCounts, CommitScope, GitMessage, GitOperation, GitVersion, OngoingOperation,
     OngoingOperationKind, OperationOutcome, OperationStep, RepositoryReading, RepositorySnapshot, fixtures::RepositorySnapshotOverrides,
@@ -12,7 +12,7 @@ use rustide_git::{
 };
 use rustide_testkit::Override;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, CommandHandler, DockingService, EditTarget, SettingsRegistry, StateRegistry};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, DockingService, EditTarget, SettingsRegistry, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -891,7 +891,7 @@ fn message_bar_when_staging_during_a_rebase_should_keep_saying_it_finishes_in_a_
 }
 
 /// Covers GITREMOTE-003, NOTDONE-002 and NOTDONE-005: the "..." button beside the branch box is marked as not implemented exactly while no row of its menu
-/// works, and turns normal by itself when one does.
+/// works; the rows that open the folder or a terminal work since stage 2, so the button is no longer red.
 #[test]
 fn additional_operations_when_a_row_of_its_menu_is_implemented_should_no_longer_be_marked() {
     // Arrange
@@ -900,24 +900,15 @@ fn additional_operations_when_a_row_of_its_menu_is_implemented_should_no_longer_
     let wash = Theme::dark().colors.not_implemented_icon_wash;
     let button = changes.bounds("git-additional-operations-button");
     let is_marked = |shown: &mut ChangesWindow| shown.git.boxes_painted(wash).iter().any(|mark| mark.intersects(&button));
-    let before = (changes.field("/toolbar/4/isImplemented"), is_marked(&mut changes));
+    let rows = changes.field("/toolbar/4/dropDown/rows").and_then(|rows| rows.as_array().cloned()).unwrap_or_default();
+    let works = |id: &str| rows.iter().any(|row| row.get("command") == Some(&json!(id)) && row.get("isImplemented") == Some(&json!(true)));
 
     // Act
-    changes
-        .git
-        .shell
-        .context
-        .update(|app| {
-            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
-            CommandDispatcher::register(app, Command::new(CommandId::new("git.manage-branches"), "Manage Branches"), Some(handler))
-        })
-        .expect("the placeholder gives way to the command");
-    changes.show();
-    let after = (changes.field("/toolbar/4/isImplemented"), is_marked(&mut changes));
+    let state = (changes.field("/toolbar/4/isImplemented"), is_marked(&mut changes));
 
     // Assert
-    assert_eq!(before, (Some(json!(false)), true), "no row of the menu works yet");
-    assert_eq!(after, (Some(json!(true)), false), "one row works now, so the button is no longer red");
+    assert!(works("git.open-in-file-manager") && works("git.open-in-terminal"), "rows of the menu work: {rows:?}");
+    assert_eq!(state, (Some(json!(true)), false), "a row works, so the button is not red");
 }
 
 /// Covers GITCONFLICT-003: the rebase notice goes away when the rebase ends, stays closed once the user closed it, and comes back for a later rebase.

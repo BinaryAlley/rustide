@@ -321,13 +321,13 @@ fn state_when_a_node_is_selected_should_show_the_git_submenu_of_its_context_menu
         [
             "git.commit-or-stash | Commit or Stash... | true",
             "git.stage | Stage | true",
-            "git.undo-changes | Undo Changes | false",
+            "git.undo-changes | Undo Changes | true",
             "---",
             "git.view-file-history | View History | false",
             "git.compare-with-unmodified | Compare with Unmodified... | false",
             "git.toggle-annotate | Blame (Annotate) | false",
             "---",
-            "git.ignore-and-untrack | Ignore and Untrack item | false",
+            "git.ignore-and-untrack | Ignore and Untrack item | true",
         ]
     );
     assert_eq!(menu_lines(&staged).get(1).map(String::as_str), Some("git.unstage | Unstage | true"), "a file with only staged changes offers Unstage");
@@ -337,7 +337,7 @@ fn state_when_a_node_is_selected_should_show_the_git_submenu_of_its_context_menu
         [
             "git.commit-or-stash | Commit or Stash... | true",
             "git.stage | Stage | true",
-            "git.undo-changes | Undo Changes | false",
+            "git.undo-changes | Undo Changes | true",
             "---",
             "git.view-file-history | View History | false",
         ],
