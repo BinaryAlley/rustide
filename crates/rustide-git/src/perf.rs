@@ -38,6 +38,7 @@ pub fn measure_state_takeover(top_folder: &Path, files: Vec<ChangedFile>) -> Sta
         prepared_message: None,
         files,
         ignored_folders: Vec::new(),
+        ignored_files: Vec::new(),
     };
     let tree_started = Instant::now();
     let trees = Arc::new(ChangeTrees::new(&snapshot));
