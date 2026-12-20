@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use rustide_platform::{FolderWatch, FolderWatchEvents};
 
-use crate::{GitProgram, OperationRunner, RepositoryReader};
+use crate::{GitProgram, OperationRunner, ProgramStarter, RepositoryReader};
 
 /// The name of the folder for unfinished commit messages in Rustide's configuration folder (GITCHANGES-031).
 const MESSAGE_FOLDER: &str = "commit-messages";
@@ -20,12 +20,14 @@ pub struct GitServiceOptions {
     pub(crate) message_folder: Option<PathBuf>,
     /// What follows the repository's folders. Without one, the service starts its own.
     pub(crate) folder_watch: Option<(FolderWatch, FolderWatchEvents)>,
+    /// What starts the file manager and a terminal. Without one, the service uses the programs of the operating system.
+    pub(crate) program_starter: Option<Arc<dyn ProgramStarter>>,
 }
 
 impl GitServiceOptions {
     /// Creates the options of a service that reads with `reader`.
     pub fn new(reader: Arc<dyn RepositoryReader>) -> Self {
-        Self { reader, operation_runner: None, message_folder: None, folder_watch: None }
+        Self { reader, operation_runner: None, message_folder: None, folder_watch: None, program_starter: None }
     }
 
     /// Creates the options of a service that works with the Git program on this computer and keeps what it has to remember in Rustide's configuration folder,
@@ -57,6 +59,13 @@ impl GitServiceOptions {
     #[must_use]
     pub fn with_folder_watch(mut self, watch: FolderWatch, events: FolderWatchEvents) -> Self {
         self.folder_watch = Some((watch, events));
+        self
+    }
+
+    /// Returns the options of a service that starts the file manager and terminals with `starter`.
+    #[must_use]
+    pub fn with_program_starter(mut self, starter: Arc<dyn ProgramStarter>) -> Self {
+        self.program_starter = Some(starter);
         self
     }
 }

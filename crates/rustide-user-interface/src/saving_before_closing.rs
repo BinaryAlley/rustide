@@ -34,6 +34,23 @@ const SAVE_CHANGES: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// The identifier of the question about files that another program changed while they have unsaved edits (OUTSIDE-020, OUTSIDE-103).
+pub(crate) const CHANGED_ON_DISK_KIND: &str = "documents.changed-on-disk";
+
+/// The answer that loads the version from the disk, taking the edits out of the document (OUTSIDE-024).
+const LOAD_FROM_DISK: QuestionAnswer = QuestionAnswer { id: "load", permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
+
+/// The answer that keeps the document's edits (OUTSIDE-023).
+const KEEP_MY_EDITS: QuestionAnswer = QuestionAnswer { id: "keep", permissions: &[], is_default: true, is_way_out: true };
+
+/// Which version of files that another program changed is kept while they have unsaved edits (OUTSIDE-020).
+const CHANGED_ON_DISK: QuestionKind = QuestionKind {
+    id: CHANGED_ON_DISK_KIND,
+    description: "Which version of a file is kept when another program changed it while it has unsaved edits: the one on the disk, or the edits.",
+    answers: &[LOAD_FROM_DISK, KEEP_MY_EDITS],
+    user_only: None,
+};
+
 /// Whether documents are saved before Rustide exits. What goes on from here exits, so for an agent that counts too (QUESTION-062).
 const SAVE_CHANGES_BEFORE_EXIT: QuestionKind = QuestionKind {
     id: "documents.save-changes-before-exit",
@@ -63,7 +80,7 @@ struct Leaving {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT]
+    [SAVE_CHANGES, SAVE_CHANGES_BEFORE_EXIT, CHANGED_ON_DISK]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }

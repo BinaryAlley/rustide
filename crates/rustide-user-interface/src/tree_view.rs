@@ -6,15 +6,15 @@ use std::{cell::Cell, collections::BTreeSet, fmt, ops::Range, rc::Rc};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
-    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, UniformListScrollHandle, Window, canvas, div, prelude::FluentBuilder as _,
-    px, transparent_black, uniform_list,
+    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, UniformListScrollHandle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
 use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
     ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, icon_of_size, list_scroll_bar::ListScrollBar,
-    to_color, to_pixels,
+    to_color, to_pixels, triangle::triangle,
 };
 
 /// The space left of the chevron slot of a row at depth 0.
@@ -52,6 +52,29 @@ pub enum TreeViewEvent {
         /// Where the pointer was, in window coordinates.
         position: Point<Pixels>,
     },
+    /// The heading of the column `id` of a tree shown with headings was clicked (GITCHANGES-081).
+    HeadingClicked(&'static str),
+}
+
+/// A column of a tree that is shown with its rows in columns and the headings above them, as the list view of the Git Changes window is
+/// (GITCHANGES-081).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeColumn {
+    /// The identifier that [`TreeViewEvent::HeadingClicked`] and [`TreeView::set_sorting`] use.
+    pub id: &'static str,
+    /// The heading shown above the column.
+    pub heading: &'static str,
+}
+
+/// The two columns of a tree shown as a list with headings (GITCHANGES-081). Rows give the second column through [`TreeRow::second_text`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TreeColumns {
+    /// The first column, which is as wide as `first_width`.
+    pub first: TreeColumn,
+    /// The second column, which takes what is left.
+    pub second: TreeColumn,
+    /// The width of the first column.
+    pub first_width: LogicalPixels,
 }
 
 /// Builds the rows of a tree at a range of indices.
@@ -116,6 +139,8 @@ struct RowMarks {
     geometry: RowGeometry,
     /// The colors the rows are drawn with.
     colors: RowColors,
+    /// The columns shown with their headings, when the tree shows rows in a list (GITCHANGES-081).
+    columns: Option<TreeColumns>,
 }
 
 /// A tree whose rows the owner flattens. The owner either hands all of them over or says how to build those at a range of
@@ -159,6 +184,12 @@ pub struct TreeView {
     scroll: UniformListScrollHandle,
     /// The list's scroll bar.
     scroll_bar: ListScrollBar,
+    /// The columns of the list view, when the tree can show its rows with headings (GITCHANGES-081).
+    columns: Option<TreeColumns>,
+    /// Whether the columns and their headings are shown now.
+    are_columns_shown: bool,
+    /// Which heading is sorted, and whether its rows go up. `None` shows no arrow.
+    sorting: Option<(&'static str, bool)>,
 }
 
 impl EventEmitter<TreeViewEvent> for TreeView {}
@@ -191,6 +222,33 @@ impl TreeView {
             hover_fill: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
+            columns: None,
+            are_columns_shown: false,
+            sorting: None,
+        }
+    }
+
+    /// Returns the view with the two columns `first` and `second` and their headings above the rows, shown while [`Self::set_columns_shown`] says so
+    /// (GITCHANGES-081).
+    #[must_use]
+    pub const fn with_columns(mut self, columns: TreeColumns) -> Self {
+        self.columns = Some(columns);
+        self
+    }
+
+    /// Shows the columns and their headings, or hides them again.
+    pub fn set_columns_shown(&mut self, is_shown: bool, context: &mut Context<'_, Self>) {
+        if self.are_columns_shown != is_shown {
+            self.are_columns_shown = is_shown;
+            context.notify();
+        }
+    }
+
+    /// Shows which heading the rows are sorted by and its arrow's direction, or `None` for no arrow.
+    pub fn set_sorting(&mut self, sorting: Option<(&'static str, bool)>, context: &mut Context<'_, Self>) {
+        if self.sorting != sorting {
+            self.sorting = sorting;
+            context.notify();
         }
     }
 
@@ -462,17 +520,8 @@ impl Render for TreeView {
         let entity = context.entity();
         let build_rows = Rc::clone(&self.rows.build_rows);
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
-        let marks = RowMarks {
-            selected: self.selected,
-            context_row: self.context_row,
-            is_focused,
-            not_implemented: Rc::clone(&self.not_implemented),
-            has_names_only: self.has_names_only,
-            hovered_row: self.hovered_row,
-            marks_row_under_pointer: self.marks_row_under_pointer,
-            geometry: self.row_geometry(&theme),
-            colors: self.row_colors(&theme),
-        };
+        let columns = self.columns.filter(|_| self.are_columns_shown);
+        let marks = self.row_marks(&theme, columns, is_focused);
         let row_text_color = to_color(marks.colors.text);
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
@@ -483,9 +532,11 @@ impl Render for TreeView {
             .scroll_bar
             .is_needed(&self.scroll.0.borrow().base_handle)
             .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
+        let listed_entity = entity.clone();
+        let listed_marks = marks.clone();
         let list = uniform_list(SharedString::from(format!("{name}-rows")), self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
-            let renderer = RowRenderer { entity: &entity, name: &rows_name, marks: &marks, theme: &list_theme, window: list_window, app };
+            let renderer = RowRenderer { entity: &listed_entity, name: &rows_name, marks: &listed_marks, theme: &list_theme, window: list_window, app };
             range.zip(&rows).map(|(index, row)| renderer.render(index, row)).collect()
         })
         .track_scroll(&self.scroll)
@@ -499,9 +550,12 @@ impl Render for TreeView {
             .left_0()
             .bottom_0()
             .right(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 }));
+        let headings = self.heading_row(columns, &marks, &name, &theme, &entity);
+        let frame = div().relative().flex_1().min_h_0().w_full().child(row_area).child(list_area).child(in_step).children(scroll_bar);
         div()
             .id(SharedString::from(format!("{name}-view")))
-            .relative()
+            .flex()
+            .flex_col()
             .size_full()
             .bg(to_color(background))
             .text_color(row_text_color)
@@ -511,11 +565,125 @@ impl Render for TreeView {
                     view.set_hovered_row(None, context);
                 }
             }))
-            .child(row_area)
-            .child(list_area)
-            .child(in_step)
-            .children(scroll_bar)
+            .children(headings)
+            .child(frame)
     }
+}
+
+impl TreeView {
+    /// Returns the heading row when the columns are shown, with an arrow after the heading that is sorted.
+    fn heading_row(&self, columns: Option<TreeColumns>, marks: &RowMarks, name: &str, theme: &Theme, entity: &Entity<Self>) -> Option<AnyElement> {
+        columns.map(|shown| HeadingsRenderer { columns: shown, sorting: self.sorting, geometry: self.row_geometry(theme), marks, name, theme, entity }.render())
+    }
+
+    /// Returns how the rows stand out: the selected row, the row under the pointer, and the colors and geometry they are drawn with.
+    fn row_marks(&self, theme: &Theme, columns: Option<TreeColumns>, is_focused: bool) -> RowMarks {
+        RowMarks {
+            selected: self.selected,
+            context_row: self.context_row,
+            is_focused,
+            not_implemented: Rc::clone(&self.not_implemented),
+            has_names_only: self.has_names_only,
+            hovered_row: self.hovered_row,
+            marks_row_under_pointer: self.marks_row_under_pointer,
+            geometry: self.row_geometry(theme),
+            colors: self.row_colors(theme),
+            columns,
+        }
+    }
+}
+
+/// Draws the heading row of a tree's columns.
+struct HeadingsRenderer<'headings> {
+    /// The columns.
+    columns: TreeColumns,
+    /// The column that is sorted and whether it is ascending, when one is.
+    sorting: Option<(&'static str, bool)>,
+    /// The geometry of the rows below the headings.
+    geometry: RowGeometry,
+    /// The rows' colors.
+    marks: &'headings RowMarks,
+    /// The tree's name, for debug selectors.
+    name: &'headings str,
+    /// The theme to draw with.
+    theme: &'headings Theme,
+    /// The tree, to emit which heading was clicked.
+    entity: &'headings Entity<TreeView>,
+}
+
+impl HeadingsRenderer<'_> {
+    /// Returns the heading row, with an arrow after the heading that is sorted.
+    fn render(self) -> AnyElement {
+        let HeadingsRenderer { columns, sorting, geometry, marks, name, theme, entity } = self;
+        let metrics = &theme.metrics;
+        let color = to_color(marks.colors.dim_text);
+        let cell = |column: TreeColumn, is_first: bool| {
+            let id = column.id;
+            let label = div().min_w_0().truncate().child(column.heading);
+            let arrow = sorting.filter(|(sorted, _)| *sorted == id).map(|(_, is_up)| sort_arrow(is_up, name, id, theme));
+            let mut place = div()
+                .id(ElementId::Name(format!("{name}-heading-{id}").into()))
+                .debug_selector({
+                    let name = name.to_owned();
+                    move || format!("{name}-heading-{id}")
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .h_full()
+                .min_w_0()
+                .text_color(color)
+                .child(label)
+                .children(arrow);
+            place = if is_first { place.w(px(columns.first_width.get())).flex_none() } else { place.flex_1() };
+            let entity = entity.clone();
+            place.on_mouse_down(MouseButton::Left, move |_, _, app| {
+                entity.update(app, |_, click_context| click_context.emit(TreeViewEvent::HeadingClicked(id)));
+            })
+        };
+        let indent = geometry.indent.get();
+        div()
+            .debug_selector({
+                let name = name.to_owned();
+                move || format!("{name}-headings")
+            })
+            .flex_none()
+            .w_full()
+            .h(px(metrics.column_heading_height.get()))
+            .flex()
+            .flex_row()
+            .items_center()
+            .border_1()
+            .border_color(transparent_black())
+            .pl(px(ROW_LEFT + indent - 1.0))
+            .child(div().w(px(CHEVRON_SLOT)).flex_none())
+            .child(div().w(to_pixels(metrics.tree_status_slot_width)).flex_none())
+            .child(div().w(px(metrics.icon_size.get())).flex_none())
+            .child(div().w(px(ICON_TEXT_GAP)).flex_none())
+            .child(cell(columns.first, true))
+            .child(cell(columns.second, false))
+            .into_any_element()
+    }
+}
+
+/// Returns the small arrow after the heading `id` of a tree called `name`, pointing up when `is_up` and its rows are in that order.
+fn sort_arrow(is_up: bool, name: &str, id: &str, theme: &Theme) -> Div {
+    let corners = move |bounds: Bounds<Pixels>| {
+        let middle = bounds.center().x;
+        if is_up {
+            [point(middle, bounds.top()), bounds.bottom_right(), bounds.bottom_left()]
+        } else {
+            [point(middle, bounds.bottom()), bounds.bottom_right(), point(bounds.left(), bounds.top())]
+        }
+    };
+    let selector = format!("{name}-heading-{id}-sorted-{}", if is_up { "up" } else { "down" });
+    div()
+        .debug_selector(move || selector)
+        .flex_none()
+        .ml(px(theme.metrics.list_cell_inset.get()))
+        .w(px(theme.metrics.column_sort_mark_width.get()))
+        .h(px(theme.metrics.column_sort_mark_height.get()))
+        .child(triangle(corners, to_color(theme.colors.column_heading_text)).size_full())
 }
 
 /// Draws the rows of a tree that are in view, and attaches what the pointer and clicks do on them.
@@ -660,7 +828,20 @@ impl RowRenderer<'_> {
         if row.is_bold {
             text = text.font_weight(FontWeight::BOLD);
         }
-        div().flex_1().min_w_0().flex().flex_row().items_center().child(text)
+        let (Some(second_text), Some(columns)) = (&row.second_text, self.marks.columns) else {
+            return div().flex_1().min_w_0().flex().flex_row().items_center().child(text);
+        };
+        let first_width = columns.first_width.get();
+        let first = div().w(px(first_width)).flex_none().min_w_0().overflow_hidden().flex().child(text);
+        let second_selector = SharedString::from(self.name);
+        let second = div()
+            .debug_selector(move || format!("{second_selector}-row-{index}-path"))
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_color(to_color(self.marks.colors.dim_text))
+            .child(second_text.clone());
+        div().flex_1().min_w_0().flex().flex_row().items_center().child(first).child(second)
     }
 
     /// Returns the slot of the row's buttons, with the buttons in it while `is_shown` is true.

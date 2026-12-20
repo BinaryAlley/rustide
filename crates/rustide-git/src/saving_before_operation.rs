@@ -9,7 +9,7 @@ use gpui::App;
 use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin};
 use rustide_user_interface::{DocumentEntry, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
-use crate::{COMMIT, operation_command::OperationCommand, operation_kind::OperationKind};
+use crate::{COMMIT, operation_command::OperationCommand};
 
 /// The answer that saves the listed documents and goes on.
 pub(crate) const SAVE: QuestionAnswer = QuestionAnswer { id: "save", permissions: &[], is_default: true, is_way_out: false };
@@ -33,6 +33,23 @@ const SAVE_BEFORE_COMMIT: QuestionKind = QuestionKind {
     id: "git.save-before-commit",
     description: "Whether documents with unsaved changes are saved before all changes are committed.",
     answers: &[QuestionAnswer { permissions: &[&COMMIT], ..SAVE }, QuestionAnswer { permissions: &[&COMMIT], ..DO_NOT_SAVE }, CANCEL],
+    user_only: None,
+};
+
+/// Whether documents are saved before changes are undone (GITBASE-051). Going on loses nothing, because the documents keep their edits and the question
+/// before undoing asks about the permission for an agent (GITBASE-084).
+const SAVE_BEFORE_UNDO: QuestionKind = QuestionKind {
+    id: "git.save-before-undo",
+    description: "Whether documents with unsaved changes are saved before changes are undone.",
+    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    user_only: None,
+};
+
+/// Whether documents are saved before `.gitignore` is changed (GITBASE-051). Editing an open file can be taken back with Undo, so answers need no permission.
+const SAVE_BEFORE_IGNORE: QuestionKind = QuestionKind {
+    id: "git.save-before-ignore",
+    description: "Whether documents with unsaved changes are saved before .gitignore is changed.",
+    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
     user_only: None,
 };
 
@@ -70,10 +87,23 @@ impl WantedOperation {
             count if count >= COUNTED_DOCUMENTS => format!("{count} files have unsaved changes."),
             _ => "These files have unsaved changes.".to_owned(),
         };
-        let (kind, title, rest, save, do_not_save) = if self.command.kind() == OperationKind::Commit {
-            (SAVE_BEFORE_COMMIT, "Commit All", "Without saving, they are not part of the commit.", "Save and Commit", "Commit Without Saving")
-        } else {
-            (SAVE_BEFORE_STAGING, "Stage", "Without saving, they are not staged.", "Save and Stage", "Stage Without Saving")
+        let (kind, title, rest, save, do_not_save) = match self.command {
+            OperationCommand::CommitAll | OperationCommand::CommitStaged => {
+                (SAVE_BEFORE_COMMIT, "Commit All", "Without saving, they are not part of the commit.", "Save and Commit", "Commit Without Saving")
+            }
+            OperationCommand::UndoChanges => {
+                (SAVE_BEFORE_UNDO, "Undo Changes", "Without saving, they stay in the documents as unsaved edits.", "Save and Undo", "Undo Without Saving")
+            }
+            OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
+                (SAVE_BEFORE_IGNORE, "Ignore", "Without saving, the editors keep the edits that are not on disk.", "Save and Ignore", "Ignore Without Saving")
+            }
+            OperationCommand::Stage
+            | OperationCommand::StageAll
+            | OperationCommand::Unstage
+            | OperationCommand::UnstageAll
+            | OperationCommand::SetIdentity
+            | OperationCommand::DeleteChangedFile
+            | OperationCommand::StageRename => (SAVE_BEFORE_STAGING, "Stage", "Without saving, they are not staged.", "Save and Stage", "Stage Without Saving"),
         };
         Question {
             kind: kind.id,
@@ -93,7 +123,7 @@ impl WantedOperation {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandError> {
-    [SAVE_BEFORE_STAGING, SAVE_BEFORE_COMMIT]
+    [SAVE_BEFORE_STAGING, SAVE_BEFORE_COMMIT, SAVE_BEFORE_UNDO, SAVE_BEFORE_IGNORE]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }

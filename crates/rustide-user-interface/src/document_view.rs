@@ -196,6 +196,10 @@ pub trait DocumentView: Render + Focusable {
         Err("This document has no text that can be changed.".to_owned())
     }
 
+    /// Records that the document counts as changed although its text is still the text of its file, because the file is gone from the disk (OUTSIDE-030).
+    /// Its text stays, and saving it writes the file again. An editor that has no text keeps the default.
+    fn mark_file_missing(&mut self, _context: &mut Context<'_, Self>) {}
+
     /// Takes `change` back, which was made in the file before the document was opened, as if it were the last step of the document's history: it becomes the
     /// step called `name` that Redo makes next. The document counts as changed then. Returns which step it is.
     ///

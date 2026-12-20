@@ -18,6 +18,15 @@ enum LoadingStep {
     Again,
 }
 
+/// Whether unsaved edits keep the document's text when its file changes on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnsavedEdits {
+    /// The document keeps its edits (OUTSIDE-022).
+    Keep,
+    /// The text of the disk replaces the edits as one step that Undo takes back (OUTSIDE-024).
+    Replace,
+}
+
 /// Puts the text that the file of `document` has on the disk into it, if it has no unsaved edits. Only what differs is replaced, as one step of the document's
 /// history called "Load from Disk", with the encoding and the line breaks of the file, and the document counts as saved then. It does not take the focus, and
 /// it is no jump (specs/shell/changes-outside.md, OUTSIDE-011 to OUTSIDE-016).
@@ -27,6 +36,17 @@ enum LoadingStep {
 ///
 /// The returned task ends when that is done, or with why the file could not be read or shown. The document is as it was then.
 pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
+    load(document, UnsavedEdits::Keep, app)
+}
+
+/// Puts the text that the file of `document` has on the disk into it as one step of its history called "Load from Disk", replacing unsaved edits too, which
+/// Undo takes back (OUTSIDE-024). The document counts as saved afterwards.
+pub(crate) fn load_from_disk_replacing(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
+    load(document, UnsavedEdits::Replace, app)
+}
+
+/// Loads the disk's text into `document`, with what `unsaved` says about unsaved edits.
+fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<Result<(), String>> {
     app.spawn(async move |task_app| {
         opened(&document, task_app).await;
         loop {
@@ -38,7 +58,7 @@ pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Res
                 read_for(&path, text)
             });
             let read = read.await?;
-            if matches!(task_app.update(|update_app| take(&document, read, update_app))?, LoadingStep::Done) {
+            if matches!(task_app.update(|update_app| take(&document, read, unsaved, update_app))?, LoadingStep::Done) {
                 return Ok(());
             }
         }
@@ -66,7 +86,7 @@ async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
 /// # Errors
 ///
 /// Returns why the file cannot be read.
-fn read_for(path: &Path, text: TextToChange) -> Result<TextFromDisk, String> {
+pub(crate) fn read_for(path: &Path, text: TextToChange) -> Result<TextFromDisk, String> {
     let file = TextFile::read(path).map_err(|error| error.to_string())?;
     let before = text.snapshot().clone();
     let after = TextSnapshot::new(&file.text, before.version());
@@ -86,11 +106,11 @@ fn read_for(path: &Path, text: TextToChange) -> Result<TextFromDisk, String> {
 /// # Errors
 ///
 /// Returns why the document does not take it.
-fn take(document: &DocumentEntry, text: TextFromDisk, app: &mut App) -> Result<LoadingStep, String> {
+fn take(document: &DocumentEntry, text: TextFromDisk, unsaved: UnsavedEdits, app: &mut App) -> Result<LoadingStep, String> {
     if !document.takes_change(&text.change, app) {
         return Ok(LoadingStep::Again);
     }
-    if !document.is_dirty(app) || text.change.is_empty() {
+    if unsaved == UnsavedEdits::Replace || !document.is_dirty(app) || text.change.is_empty() {
         document.take_from_disk(text, app)?;
     }
     Ok(LoadingStep::Done)

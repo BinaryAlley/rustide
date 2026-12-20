@@ -290,7 +290,13 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
     let commit = shell.next_operation().expect("the commit is tried again");
     let committed = match commit.operation() {
         GitOperation::Commit { message, .. } => message.clone(),
-        other @ (GitOperation::Stage { .. } | GitOperation::Unstage { .. } | GitOperation::SetIdentity { .. }) => format!("{other:?}"),
+        other @ (GitOperation::Stage { .. }
+        | GitOperation::Unstage { .. }
+        | GitOperation::SetIdentity { .. }
+        | GitOperation::UndoChanges { .. }
+        | GitOperation::Ignore { .. }
+        | GitOperation::DeleteFile { .. }
+        | GitOperation::Amend { .. }) => format!("{other:?}"),
     };
     assert!(commit.end(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }));
     shell.answer_reads(&clean);

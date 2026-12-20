@@ -20,7 +20,12 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
     match operation.operation() {
         GitOperation::Stage { paths } => Some(("stage", names(paths))),
         GitOperation::Unstage { paths } => Some(("unstage", names(paths))),
-        GitOperation::Commit { .. } | GitOperation::SetIdentity { .. } => None,
+        GitOperation::Commit { .. }
+        | GitOperation::SetIdentity { .. }
+        | GitOperation::UndoChanges { .. }
+        | GitOperation::Ignore { .. }
+        | GitOperation::DeleteFile { .. }
+        | GitOperation::Amend { .. } => None,
     }
 }
 
@@ -90,8 +95,7 @@ fn row_when_the_pointer_is_on_a_file_should_have_the_buttons_left_of_its_letter(
     // Assert
     assert!(undo.right() <= stage.left() && stage.right() <= letter.left(), "left to right: {undo:?}, {stage:?}, {letter:?}");
     assert_eq!(in_folder, [undo.center().x, stage.center().x]);
-    assert!(washes.iter().any(|marked| marked.intersects(&undo)), "undoing is marked: {washes:?}");
-    assert!(!washes.iter().any(|marked| marked.intersects(&stage)), "staging works: {washes:?}");
+    assert!(!washes.iter().any(|marked| marked.intersects(&undo) || marked.intersects(&stage)), "both buttons work since stage 2: {washes:?}");
 }
 
 /// Covers GITCHANGES-060, GITCHANGES-061 and GITCHANGES-006: each button stages or unstages what its row or header stands for, and the header stays as it is.
@@ -284,12 +288,12 @@ fn context_menu_when_a_file_is_right_clicked_should_have_the_rows_for_it() {
     ];
     let now = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
     let compare = ["-", "View History", "Compare with Unmodified...", "Blame (Annotate)", "-"];
-    let of_known = [later(&["Undo Changes"]), later(&compare), later(&["Ignore and Untrack item"])].concat();
+    let of_known = [now(&["Undo Changes"]), later(&compare), now(&["Ignore and Untrack item"])].concat();
     let cases = [
-        ("staged", "staged.txt", [now(&["Open", "Unstage"]), later(&compare), later(&["Ignore and Untrack item"])].concat()),
+        ("staged", "staged.txt", [now(&["Open", "Unstage"]), later(&compare), now(&["Ignore and Untrack item"])].concat()),
         ("changes", "modified.txt", [now(&["Open", "Stage"]), of_known.clone()].concat()),
         ("changes", "deleted.txt", [now(&["Open (disabled)", "Stage"]), of_known].concat()),
-        ("changes", "new.txt", [now(&["Open", "Stage"]), later(&compare), later(&["Delete", "Ignore this local item", "Ignore this extension"])].concat()),
+        ("changes", "new.txt", [now(&["Open", "Stage"]), later(&compare), now(&["Delete", "Ignore this local item", "Ignore this extension"])].concat()),
     ];
 
     for (section, name, expected) in cases {
@@ -373,7 +377,7 @@ fn context_menu_when_a_folder_is_right_clicked_should_collapse_and_expand_all() 
     changes.choose_in_context_menu("Expand All");
 
     // Assert
-    let expected = ["Stage", "Undo Changes (not implemented)", "View History (not implemented)", "Collapse All", "Expand All"];
+    let expected = ["Stage", "Undo Changes", "View History (not implemented)", "Collapse All", "Expand All"];
     assert_eq!((of_folder, of_repository), (expected.map(str::to_owned).to_vec(), expected.map(str::to_owned).to_vec()));
     assert_eq!(of_staged, ["Unstage", "View History (not implemented)", "Collapse All", "Expand All"]);
     assert!(collapsed < before.len(), "fewer rows than before: {collapsed}, {before:?}");
@@ -394,7 +398,7 @@ fn section_menu_when_its_button_is_clicked_should_show_the_rows_of_later_stages(
 
     // Assert
     let (menu, opener, section) = (changes.bounds("menu-0"), changes.bounds(button), changes.bounds(header("changes")));
-    assert_eq!(rows, later(&["Open File as Default Action", "-", "Switch to List View", "-", "Show Filter"]));
+    assert_eq!(rows, ["Open File as Default Action (not implemented)", "-", "Switch to List View", "-", "Show Filter"]);
     assert!(menu.top() >= opener.bottom() - px(1.0) && opener.bottom() <= section.bottom() + px(1.0), "below its button: {menu:?}, {opener:?}, {section:?}");
     assert_eq!(changes.section("changes", "isExpanded"), Some(json!(true)), "the header was not clicked");
 }

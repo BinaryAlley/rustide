@@ -199,7 +199,8 @@ fn is_as_expected(shell: &GitShell, row: &Value, expected: Row) -> bool {
         Row::Submenu(label) => row == &json!({ "kind": "submenu", "label": label, "isImplemented": false, "rows": [] }),
         Row::Command(id, label, shortcut, icon, is_enabled) => {
             let shown = ["kind", "command", "label", "shortcut", "isEnabled", "isImplemented"].map(|name| row.get(name).cloned().unwrap_or(Value::Null));
-            shown == [json!("command"), json!(id), json!(label), json!(shortcut), json!(is_enabled), json!(false)] && icon_of(shell, id) == icon
+            let is_implemented = matches!(id, "git.open-in-file-manager" | "git.open-in-terminal");
+            shown == [json!("command"), json!(id), json!(label), json!(shortcut), json!(is_enabled), json!(is_implemented)] && icon_of(shell, id) == icon
         }
     }
 }
@@ -232,7 +233,7 @@ fn git_menu_when_the_repository_is_ready_should_list_every_row_in_order() {
 
     // Assert
     assert!(differences.is_empty(), "{}", differences.join("\n"));
-    assert_eq!(menu.get("isImplemented"), Some(&json!(false)), "no row of the menu works yet, so its title is red: {menu}");
+    assert_eq!(menu.get("isImplemented"), Some(&json!(true)), "the rows that open the folder or a terminal work since stage 2: {menu}");
 }
 
 /// Covers GITMENU-001, GITMENU-002 and the edge case of no solution: rows 4 to 14 are enabled while there is a usable repository, and
@@ -299,13 +300,17 @@ fn git_menu_when_a_row_is_activated_should_report_that_its_command_is_not_implem
         // Act
         let command = shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(expected.id)));
         let is_implemented = shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new(expected.id)));
+        let registered = command.expect("the command of the menu is registered");
+        assert_eq!((registered.label, registered.shortcut, registered.icon), (expected.label, expected.shortcut, expected.icon), "command: {}", expected.id);
+        assert_eq!(registered.agent_access, expected.access, "command: {}", expected.id);
+        if matches!(expected.id, "git.open-in-file-manager" | "git.open-in-terminal") {
+            assert_eq!((registered.availability, is_implemented), (CommandAvailability::Available, true), "command: {}", expected.id);
+            continue;
+        }
         let outcome = shell.run(expected.id, &[]);
         let status = shell.context.read(|app| StatusMessage::text(app).to_string());
 
         // Assert
-        let registered = command.expect("the command of the menu is registered");
-        assert_eq!((registered.label, registered.shortcut, registered.icon), (expected.label, expected.shortcut, expected.icon), "command: {}", expected.id);
-        assert_eq!(registered.agent_access, expected.access, "command: {}", expected.id);
         assert_eq!((registered.availability, is_implemented), (CommandAvailability::NotImplemented, false), "command: {}", expected.id);
         let expected_message = format!("{} is not available in Rustide yet.", expected.label.trim_end_matches("..."));
         assert_eq!(outcome, CommandOutcome::NotImplemented { message: expected_message.clone() }, "command: {}", expected.id);

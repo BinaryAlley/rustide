@@ -133,7 +133,19 @@ impl GitShell {
         let reader = FakeRepositoryReader::default();
         let (watch, events, changes) = FolderWatch::with_reporter();
         let operations = FakeOperationRunner::default();
-        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, message_folder)
+        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, message_folder, None)
+    }
+
+    /// Creates the shell with no solution open, whose service starts the file manager and terminals with `starter` (GITREMOTE-022).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the service could not be created.
+    pub(crate) fn with_program_starter(starter: Arc<dyn rustide_git::ProgramStarter>) -> Result<Self, CommandError> {
+        let reader = FakeRepositoryReader::default();
+        let (watch, events, changes) = FolderWatch::with_reporter();
+        let operations = FakeOperationRunner::default();
+        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, None, Some(starter))
     }
 
     /// Creates the shell with no solution open, whose service reads and works with `program`. It hears of no changes by itself.
@@ -149,6 +161,7 @@ impl GitShell {
             (watch, events),
             changes,
             None,
+            None,
         )
     }
 
@@ -160,7 +173,7 @@ impl GitShell {
     pub(crate) fn with_reader_and_watch(used_reader: Arc<dyn RepositoryReader>, used_watch: (FolderWatch, FolderWatchEvents)) -> Result<Self, CommandError> {
         let (_, _, changes) = FolderWatch::with_reporter();
         let operations = FakeOperationRunner::default();
-        Self::with_options((used_reader, Arc::new(operations.clone())), (FakeRepositoryReader::default(), operations), used_watch, changes, None)
+        Self::with_options((used_reader, Arc::new(operations.clone())), (FakeRepositoryReader::default(), operations), used_watch, changes, None, None)
     }
 
     /// Creates the shell from its parts: what the service uses, and the stand-ins that the test asks.
@@ -170,6 +183,7 @@ impl GitShell {
         (watch, events): (FolderWatch, FolderWatchEvents),
         changes: FolderChangeReporter,
         message_folder: Option<&Path>,
+        program_starter: Option<Arc<dyn rustide_git::ProgramStarter>>,
     ) -> Result<Self, CommandError> {
         let context = TestAppContext::single();
         let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
@@ -181,6 +195,10 @@ impl GitShell {
             let options = GitServiceOptions::new(used_reader).with_operation_runner(used_operations).with_folder_watch(watch, events);
             let options = match message_folder {
                 Some(folder) => options.with_message_folder(folder.to_owned()),
+                None => options,
+            };
+            let options = match program_starter {
+                Some(starter) => options.with_program_starter(starter),
                 None => options,
             };
             let service = GitService::create(options, &solution, &documents, app)?;

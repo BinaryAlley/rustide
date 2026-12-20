@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     ChangeSection, RepositoryPath,
-    changes_model::{ChangeNode, ChangeTrees, SectionTree, TREE_SECTIONS, VisibleNode, section_index, section_name},
+    changes_model::{ChangeNode, ChangeTrees, ChangesLayout, SectionSort, SectionTree, TREE_SECTIONS, VisibleNode, section_index, section_name},
     changes_selection::{SelectedPath, SelectedRows},
 };
 
@@ -31,7 +31,7 @@ impl SelectedRow {
     /// Returns whether the selected row lies in the tree of `section`, as `tree` shows it now.
     fn is_in(&self, tree: &SectionTree) -> bool {
         match self {
-            Self::Repository => !tree.is_empty(),
+            Self::Repository => !tree.is_empty() && !tree.is_flat,
             Self::Folder(path) => tree.contains_node(path, true),
             Self::File(path) => tree.contains_node(path, false),
         }
@@ -81,6 +81,16 @@ pub(crate) struct ChangesView {
     cached_top_folder: Option<PathBuf>,
     /// The rows of each section's tree that are visible, ignoring whether the section itself is expanded.
     visible: [Arc<[VisibleNode]>; 3],
+    /// How the sections show their files: tree or list, the filter, and how the list is sorted (GITCHANGES-080 to GITCHANGES-082).
+    layout: ChangesLayout,
+    /// Whether the filter box is shown (GITCHANGES-082).
+    is_filter_shown: bool,
+    /// The section whose filter box has the keyboard focus last.
+    filter_focused: Option<ChangeSection>,
+    /// The section whose "..." menu was opened last, whose filter box gets the focus when the filter is shown from it (GITCHANGES-082).
+    menu_section: Option<ChangeSection>,
+    /// The section whose filter box takes the focus as soon as its box is drawn.
+    pending_filter_focus: Option<ChangeSection>,
 }
 
 impl Default for ChangesView {
@@ -94,6 +104,11 @@ impl Default for ChangesView {
             cached_trees: None,
             cached_top_folder: None,
             visible: array::from_fn(|_| Arc::from(Vec::new())),
+            layout: ChangesLayout::default(),
+            is_filter_shown: false,
+            filter_focused: None,
+            menu_section: None,
+            pending_filter_focus: None,
         }
     }
 }
@@ -101,8 +116,6 @@ impl Default for ChangesView {
 /// The result of taking over the trees that the service now has.
 #[derive(Debug)]
 pub(crate) struct FollowedTrees {
-    /// Whether the visible rows changed and the trees must show the new ones.
-    pub(crate) did_change: bool,
     /// The trees and visible rows that were shown before, when new ones replaced them, to be dropped off the user interface thread.
     pub(crate) replaced: Option<ReplacedTrees>,
 }
@@ -111,6 +124,88 @@ pub(crate) struct FollowedTrees {
 pub(crate) type ReplacedTrees = (Option<Arc<ChangeTrees>>, [Arc<[VisibleNode]>; 3]);
 
 impl ChangesView {
+    /// Returns how the sections show their files now.
+    pub(crate) const fn layout(&self) -> &ChangesLayout {
+        &self.layout
+    }
+
+    /// Returns whether the sections show a list of files with columns instead of trees (GITCHANGES-081).
+    pub(crate) const fn is_list(&self) -> bool {
+        self.layout.is_list
+    }
+
+    /// Shows the files as a list or as trees from now on.
+    pub(crate) fn set_is_list(&mut self, is_list: bool) {
+        self.layout.is_list = is_list;
+    }
+
+    /// Returns the text of the filter box (GITCHANGES-082).
+    pub(crate) fn filter_text(&self) -> &str {
+        &self.layout.filter
+    }
+
+    /// Returns whether something is filtered.
+    pub(crate) fn is_filtering(&self) -> bool {
+        !self.layout.filter.is_empty()
+    }
+
+    /// Replaces the text of the filter box.
+    pub(crate) fn set_filter_text(&mut self, text: String) {
+        self.layout.filter = text;
+    }
+
+    /// Returns whether the filter box is shown.
+    pub(crate) const fn is_filter_shown(&self) -> bool {
+        self.is_filter_shown
+    }
+
+    /// Shows or hides the filter box.
+    pub(crate) fn set_filter_shown(&mut self, is_shown: bool) {
+        self.is_filter_shown = is_shown;
+    }
+
+    /// Returns how `section` is sorted in the list view.
+    pub(crate) fn sort_of(&self, section: ChangeSection) -> SectionSort {
+        self.layout.sorts.get(section_index(section)).copied().unwrap_or_default()
+    }
+
+    /// Sorts `section` as `sort` says in the list view.
+    pub(crate) fn set_sort(&mut self, section: ChangeSection, sort: SectionSort) {
+        if let Some(slot) = self.layout.sorts.get_mut(section_index(section)) {
+            *slot = sort;
+        }
+    }
+
+    /// Returns who the filter box that has the focus belongs to.
+    pub(crate) const fn filter_focused(&self) -> Option<ChangeSection> {
+        self.filter_focused
+    }
+
+    /// Notes which section's filter box has the keyboard focus.
+    pub(crate) fn set_filter_focused(&mut self, section: Option<ChangeSection>) {
+        self.filter_focused = section;
+    }
+
+    /// Notes which section's "..." menu was opened.
+    pub(crate) fn set_menu_section(&mut self, section: Option<ChangeSection>) {
+        self.menu_section = section;
+    }
+
+    /// Takes the section whose "..." menu was opened last, so that it is used once.
+    pub(crate) fn take_menu_section(&mut self) -> Option<ChangeSection> {
+        self.menu_section.take()
+    }
+
+    /// Asks for the filter box of `section` to take the focus as soon as it is drawn.
+    pub(crate) fn want_filter_focus(&mut self, section: ChangeSection) {
+        self.pending_filter_focus = Some(section);
+    }
+
+    /// Takes the section whose filter box is to take the focus when it is drawn.
+    pub(crate) fn take_filter_focus(&mut self) -> Option<ChangeSection> {
+        self.pending_filter_focus.take()
+    }
+
     /// Returns the section whose tree had the keyboard focus last.
     pub(crate) const fn last_focused(&self) -> Option<ChangeSection> {
         self.last_focused
@@ -208,12 +303,12 @@ impl ChangesView {
         self.cached_top_folder = top_folder.map(Path::to_path_buf);
         let Some(trees) = trees else {
             let replaced = replaced_trees(old_trees, old_visible);
-            return FollowedTrees { did_change: true, replaced };
+            return FollowedTrees { replaced };
         };
         if !is_other_repository && old_trees.as_ref().is_some_and(|known| Arc::ptr_eq(known, trees)) {
             self.cached_trees = old_trees;
             self.visible = old_visible;
-            return FollowedTrees { did_change: false, replaced: None };
+            return FollowedTrees { replaced: None };
         }
         let new_visible: [Arc<[VisibleNode]>; 3] = array::from_fn(|index| {
             let section = TREE_SECTIONS.get(index).copied().unwrap_or(ChangeSection::Changes);
@@ -224,7 +319,7 @@ impl ChangesView {
         self.migrate_selections(old_trees.as_deref(), &old_visible, trees, &new_visible, is_other_repository);
         self.visible = new_visible;
         self.cached_trees = Some(Arc::clone(trees));
-        FollowedTrees { did_change: true, replaced: replaced_trees(old_trees, old_visible) }
+        FollowedTrees { replaced: replaced_trees(old_trees, old_visible) }
     }
 
     /// Moves the selection of each section to the row that took its place when where it was has gone (GITCHANGES-055).
@@ -270,6 +365,11 @@ impl ChangesView {
         self.expanded_sections = [true; 3];
         self.selected = array::from_fn(|_| None);
         self.last_focused = None;
+        self.layout.filter.clear();
+        self.layout.sorts = [SectionSort::default(); 3];
+        self.filter_focused = None;
+        self.menu_section = None;
+        self.pending_filter_focus = None;
     }
 
     /// Expands or collapses the section `section`, if it has a tree. Returns whether it did.
@@ -290,7 +390,7 @@ impl ChangesView {
         let Some(trees) = self.cached_trees.as_ref() else { return Err("The repository has not been read.".to_owned()) };
         let tree = trees.section(section);
         let selected = match place {
-            None if tree.is_empty() => return Err(format!("There is no repository row in {}.", section_name(section))),
+            None if tree.is_empty() || tree.is_flat => return Err(format!("There is no repository row in {}.", section_name(section))),
             None => SelectedRow::Repository,
             Some(path) => tree
                 .find_node(path, true)
@@ -349,7 +449,7 @@ impl ChangesView {
         let index = section_index(section);
         match place {
             None => {
-                if tree.is_empty() {
+                if tree.is_empty() || tree.is_flat {
                     return Err("There is no repository row to collapse.".to_owned());
                 }
                 let Some(collapsed) = self.are_roots_collapsed.get_mut(index) else { return Ok(()) };
@@ -447,6 +547,7 @@ impl ChangesView {
         SelectedRows {
             changes: self.selected(ChangeSection::Changes).map(SelectedRow::selected_path),
             staged: self.selected(ChangeSection::Staged).map(SelectedRow::selected_path),
+            last_focused: self.last_focused,
         }
     }
 }
@@ -482,7 +583,7 @@ fn selected_row_of_key(key: RowKey<'_>) -> SelectedRow {
 /// Returns whether the visible row `row` of `tree` is the row `selected`.
 fn row_matches_selected(tree: &SectionTree, row: VisibleNode, selected: &SelectedRow) -> bool {
     match (row, selected) {
-        (VisibleNode::Repository, SelectedRow::Repository) => !tree.is_empty(),
+        (VisibleNode::Repository, SelectedRow::Repository) => !tree.is_empty() && !tree.is_flat,
         (VisibleNode::Repository, SelectedRow::Folder(_) | SelectedRow::File(_)) | (VisibleNode::Node(_), SelectedRow::Repository) => false,
         (VisibleNode::Node(index), SelectedRow::Folder(path)) => tree.node(index).is_some_and(|node| node.is_folder && node.path == *path),
         (VisibleNode::Node(index), SelectedRow::File(path)) => tree.node(index).is_some_and(|node| !node.is_folder && node.path == *path),

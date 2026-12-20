@@ -593,6 +593,14 @@ const fn dark_metrics() -> ThemeMetrics {
         git_changes_min_tree_rows: 3,
         git_changes_message_bar_padding: LogicalPixels::new(8.0),
         git_changes_message_bar_gap: LogicalPixels::new(6.0),
+        git_changes_filter_height: LogicalPixels::new(21.0),
+        git_changes_filter_gap: LogicalPixels::new(4.0),
+        git_changes_filter_text_inset: LogicalPixels::new(9.0),
+        git_changes_filter_glyph_size: LogicalPixels::new(14.0),
+        git_changes_filter_glyph_right: LogicalPixels::new(6.0),
+        git_changes_filter_text_glyph_gap: LogicalPixels::new(4.0),
+        git_changes_list_path_offset: LogicalPixels::new(150.0),
+        git_changes_amend_commit_gap: LogicalPixels::new(6.0),
         zoom_factor: 1.0,
     }
 }

@@ -92,6 +92,14 @@ impl EditorView {
         places.find_map(|(line, offset)| Some((text.line_now(line)?, offset))).or_else(|| Some(place(top_row)))
     }
 
+    /// Records that the document counts as changed although its text is still the text of its file, because the file is gone from the disk (OUTSIDE-030).
+    pub(crate) fn mark_file_missing_text(&mut self, context: &mut Context<'_, Self>) {
+        if let Ok(model) = self.model_mut() {
+            model.mark_modified();
+        }
+        context.notify();
+    }
+
     /// Takes `change` back, which was made in the file before it was opened, and records it as the step called `name` that Redo makes next.
     ///
     /// # Errors

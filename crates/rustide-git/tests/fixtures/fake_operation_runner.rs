@@ -41,7 +41,7 @@ impl OperationRunner for FakeOperationRunner {
         let (sender, outcome) = async_channel::bounded(1);
         let is_cancelled = Arc::new(AtomicBool::new(false));
         let signal = Arc::clone(&is_cancelled);
-        let can_cancel = matches!(operation, GitOperation::Commit { .. });
+        let can_cancel = matches!(operation, GitOperation::Commit { .. } | GitOperation::Amend { .. });
         // The receiver is kept above, so this cannot fail.
         let _is_sent = self.started.try_send(FakeOperation { top_folder: top_folder.to_owned(), operation, sender, is_cancelled }).is_ok();
         let canceller = can_cancel.then(|| -> Box<dyn FnOnce() + Send> { Box::new(move || signal.store(true, Ordering::SeqCst)) });

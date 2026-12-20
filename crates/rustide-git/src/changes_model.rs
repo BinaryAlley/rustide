@@ -1,5 +1,5 @@
 //! The [`ChangeTrees`] type: the changed files of a [`RepositorySnapshot`] as the trees of the Git Changes window show them, built away from the user
-//! interface thread (GITCHANGES-045 to GITCHANGES-047, GITBASE-020).
+//! interface thread (GITCHANGES-045 to GITCHANGES-047, GITCHANGES-081, GITCHANGES-082, GITBASE-020).
 
 use std::{
     array,
@@ -11,6 +11,7 @@ use std::{
 use crate::{
     ChangeKind, ChangeSection, RepositoryPath, RepositorySnapshot,
     changed_file::{conflict_text, letter_of, status_text},
+    changes_filter::ChangesFilter,
 };
 
 /// The sections that hold trees, in the order in which their rows are listed (GITCHANGES-091).
@@ -46,6 +47,60 @@ pub(crate) const fn section_name(section: ChangeSection) -> &'static str {
 /// Returns the section that the identifier `name` stands for, or `None` for any other or for a section without a tree.
 pub(crate) fn section_of_name(name: &str) -> Option<ChangeSection> {
     TREE_SECTIONS.into_iter().find(|section| section_name(*section) == name)
+}
+
+/// What the list view of the sections sorts its files by (GITCHANGES-081).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SortColumn {
+    /// The file's name.
+    Name,
+    /// The file's path.
+    Path,
+}
+
+impl SortColumn {
+    /// Returns the identifier that states use.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Path => "path",
+        }
+    }
+
+    /// Returns the column that `name` stands for, or `None` when it names none.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "name" => Some(Self::Name),
+            "path" => Some(Self::Path),
+            _ => None,
+        }
+    }
+}
+
+/// How one section's files are sorted in the list view (GITCHANGES-081).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SectionSort {
+    /// The column the rows are sorted by.
+    pub(crate) column: SortColumn,
+    /// Whether the rows go up.
+    pub(crate) is_ascending: bool,
+}
+
+impl Default for SectionSort {
+    fn default() -> Self {
+        Self { column: SortColumn::Path, is_ascending: true }
+    }
+}
+
+/// How the sections show their files: as a tree or a list, filtered by the filter box, and sorted (GITCHANGES-080 to GITCHANGES-082).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ChangesLayout {
+    /// Whether the sections show a list of files with columns instead of trees.
+    pub(crate) is_list: bool,
+    /// The text of the filter box, which is empty when nothing is filtered.
+    pub(crate) filter: String,
+    /// How each section is sorted in the list view, by [`TREE_SECTIONS`].
+    pub(crate) sorts: [SectionSort; 3],
 }
 
 /// A row of a section's tree that is shown: the synthetic repository row, or a node of the section's tree (GITCHANGES-045).
@@ -85,8 +140,10 @@ pub(crate) struct ChangeNode {
 pub(crate) struct SectionTree {
     /// Every node, the parent before its children.
     pub(crate) nodes: Vec<ChangeNode>,
-    /// The top-level rows, folders before files, each group sorted by name without regard to case (GITCHANGES-047).
+    /// The top-level rows, folders before files, each group sorted by name without regard to case (GITCHANGES-047), or the files of the list view.
     pub(crate) roots: Vec<usize>,
+    /// Whether this is the flat list view, which has no folders and no repository row (GITCHANGES-081).
+    pub(crate) is_flat: bool,
 }
 
 /// The trees of all sections of one [`RepositorySnapshot`], built from it (GITCHANGES-045 to GITCHANGES-047).
@@ -101,23 +158,50 @@ pub(crate) struct ChangeTrees {
 impl ChangeTrees {
     /// Builds the trees of `snapshot`.
     pub(crate) fn new(snapshot: &RepositorySnapshot) -> Self {
-        let mut raw: [RawFolder; 3] = array::from_fn(|_| RawFolder::default());
-        for (index, file) in snapshot.files.iter().enumerate() {
-            let section = section_index(file.section);
-            if let Some(raw_folder) = raw.get_mut(section) {
-                raw_folder.insert(file.path.as_bytes(), index);
+        let mut per_section: [Vec<TreeFile>; 3] = array::from_fn(|_| Vec::new());
+        for file in &snapshot.files {
+            let index = section_index(file.section);
+            let kind = file.kind;
+            let conflict = match kind {
+                ChangeKind::InConflict(kind) => Some(conflict_text(kind)),
+                ChangeKind::Modified | ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Renamed | ChangeKind::Copied => None,
+            };
+            let name = shown_on_one_line(&String::from_utf8_lossy(file_name(&file.path)));
+            let folder_display = absolute_display(&snapshot.top_folder, &parent_path(file.path.as_bytes()));
+            let tooltip = format!("Name: {name}\nFolder: {folder_display}\nStatus: {}", status_text(file));
+            if let Some(files) = per_section.get_mut(index) {
+                files.push(TreeFile { path: file.path.clone(), file_kind: Some(kind), letter: Some(letter_of(kind)), conflict, tooltip });
             }
         }
-        let inputs = TreeInputs { top_folder: &snapshot.top_folder, snapshot };
         let sections = array::from_fn(|index| {
-            let raw_folder = raw.get(index);
-            let mut tree = SectionTree::default();
-            if let Some(folder) = raw_folder {
-                tree.roots = flatten_children(folder, b"", 1, &inputs, &mut tree.nodes);
-            }
-            tree
+            per_section.get(index).map_or_else(SectionTree::default, |files| build_tree(files, false, SectionSort::default(), &snapshot.top_folder))
         });
         Self { sections, top_folder: snapshot.top_folder.clone() }
+    }
+
+    /// Builds the trees of the sections as `layout` shows them: filtered by the filter box and, in the list view, sorted per section by its column
+    /// (GITCHANGES-081, GITCHANGES-082).
+    pub(crate) fn derive(&self, layout: &ChangesLayout) -> Self {
+        let filter = ChangesFilter::new(&layout.filter);
+        let sections = array::from_fn(|index| {
+            let section = section_at(index);
+            let source = self.section(section);
+            let files: Vec<TreeFile> = source
+                .nodes
+                .iter()
+                .filter(|node| !node.is_folder && filter.matches(&node.path))
+                .map(|node| TreeFile {
+                    path: node.path.clone(),
+                    file_kind: node.file_kind,
+                    letter: node.letter,
+                    conflict: node.conflict,
+                    tooltip: node.tooltip.clone(),
+                })
+                .collect();
+            let sort = layout.sorts.get(index).copied().unwrap_or_default();
+            build_tree(&files, layout.is_list, sort, &self.top_folder)
+        });
+        Self { sections, top_folder: self.top_folder.clone() }
     }
 
     /// Returns the repository's top folder.
@@ -131,8 +215,67 @@ impl ChangeTrees {
     }
 }
 
+/// A file while the tree or list of a section is built.
+#[derive(Debug, Clone)]
+struct TreeFile {
+    /// The path in the repository.
+    path: RepositoryPath,
+    /// What happened to it.
+    file_kind: Option<ChangeKind>,
+    /// The letter shown for it.
+    letter: Option<&'static str>,
+    /// The words for its conflict.
+    conflict: Option<&'static str>,
+    /// Its tooltip.
+    tooltip: String,
+}
+
+/// Builds a section either as a tree of joined folders or as the flat list view, sorted as `sort` says.
+fn build_tree(files: &[TreeFile], is_list: bool, sort: SectionSort, top_folder: &Path) -> SectionTree {
+    if is_list {
+        let mut order: Vec<usize> = (0..files.len()).collect();
+        order.sort_by(|one, other| compare_for_list(files.get(*one), files.get(*other), sort));
+        let nodes: Vec<ChangeNode> = order.iter().filter_map(|index| files.get(*index).map(|file| file_node(file, 1))).collect();
+        let roots = (0..nodes.len()).collect();
+        return SectionTree { nodes, roots, is_flat: true };
+    }
+    let mut raw = RawFolder::default();
+    for (index, file) in files.iter().enumerate() {
+        raw.insert(file.path.as_bytes(), index);
+    }
+    let mut builder = TreeBuilder { files, top_folder, nodes: Vec::new() };
+    let roots = builder.flatten_children(&raw, b"", 1);
+    let TreeBuilder { nodes, .. } = builder;
+    SectionTree { nodes, roots, is_flat: false }
+}
+
+/// Compares two files of the list view by `sort`.
+fn compare_for_list(one: Option<&TreeFile>, other: Option<&TreeFile>, sort: SectionSort) -> Ordering {
+    let (Some(one), Some(other)) = (one, other) else { return Ordering::Equal };
+    let ordering = match sort.column {
+        SortColumn::Name => compare_names(file_name(&one.path), file_name(&other.path)).then_with(|| compare_names(one.path.as_bytes(), other.path.as_bytes())),
+        SortColumn::Path => compare_names(one.path.as_bytes(), other.path.as_bytes()),
+    };
+    if sort.is_ascending { ordering } else { ordering.reverse() }
+}
+
+/// Returns the node of `file` at `depth`.
+fn file_node(file: &TreeFile, depth: usize) -> ChangeNode {
+    ChangeNode {
+        depth,
+        name: shown_on_one_line(&String::from_utf8_lossy(file_name(&file.path))),
+        path: file.path.clone(),
+        is_folder: false,
+        file_kind: file.file_kind,
+        letter: file.letter,
+        conflict: file.conflict,
+        tooltip: file.tooltip.clone(),
+        children: Vec::new(),
+    }
+}
+
 /// A tree that no section uses, for the lookup that cannot fail.
-static EMPTY_TREE: SectionTree = SectionTree { nodes: Vec::new(), roots: Vec::new() };
+static EMPTY_TREE: SectionTree = SectionTree { nodes: Vec::new(), roots: Vec::new(), is_flat: false };
 
 impl SectionTree {
     /// Returns whether the tree has no rows.
@@ -140,11 +283,19 @@ impl SectionTree {
         self.roots.is_empty()
     }
 
-    /// Returns the rows of the tree that are visible: the repository row, unless it is collapsed, and each folder's children while it is expanded.
-    /// A tree without rows has no rows at all, not even the repository row (GITCHANGES-012).
+    /// Returns how many files the tree holds.
+    pub(crate) fn file_count(&self) -> usize {
+        self.nodes.iter().filter(|node| !node.is_folder).count()
+    }
+
+    /// Returns the rows of the tree that are visible: the repository row, unless it is collapsed, and each folder's children while it is expanded. In the
+    /// list view there is neither, only the files in their order. A tree without rows has no rows at all, not even the repository row (GITCHANGES-012).
     pub(crate) fn visible(&self, is_root_collapsed: bool, collapsed: &BTreeSet<RepositoryPath>) -> Vec<VisibleNode> {
         if self.roots.is_empty() {
             return Vec::new();
+        }
+        if self.is_flat {
+            return self.roots.iter().map(|index| VisibleNode::Node(*index)).collect();
         }
         let mut rows = vec![VisibleNode::Repository];
         if !is_root_collapsed {
@@ -217,96 +368,80 @@ struct RawEntry<'raw> {
     name: &'raw [u8],
     /// The folder, when the entry is one.
     folder: Option<&'raw RawFolder>,
-    /// The index of the file in the snapshot, when the entry is one.
+    /// The index of the file in the section's files, when the entry is one.
     file: Option<usize>,
 }
 
-/// What the tree is built from: the snapshot and its top folder.
-struct TreeInputs<'snapshot> {
-    /// The repository's top folder, for the full paths of tooltips.
-    top_folder: &'snapshot Path,
-    /// The changed files.
-    snapshot: &'snapshot RepositorySnapshot,
+/// Builds the tree of a section from the files at the paths of the folder tree.
+struct TreeBuilder<'a> {
+    /// The files of the section.
+    files: &'a [TreeFile],
+    /// The repository's top folder, for the full paths of folder rows.
+    top_folder: &'a Path,
+    /// The nodes as they are added, the parent before its children.
+    nodes: Vec<ChangeNode>,
 }
 
-/// Adds the rows of the entries in `folder`, whose path in the repository is `prefix`, at `depth`, and returns their indices.
-fn flatten_children(folder: &RawFolder, prefix: &[u8], depth: usize, inputs: &TreeInputs<'_>, nodes: &mut Vec<ChangeNode>) -> Vec<usize> {
-    let snapshot = inputs.snapshot;
-    let mut entries: Vec<RawEntry<'_>> = folder
-        .folders
-        .iter()
-        .map(|(name, child)| RawEntry { name: name.as_slice(), folder: Some(child), file: None })
-        .chain(folder.files.iter().filter_map(|index| {
-            let file = snapshot.files.get(*index)?;
-            Some(RawEntry { name: file_name(&file.path), folder: None, file: Some(*index) })
-        }))
-        .collect();
-    entries.sort_by(|one, other| compare_entries(one, other));
-    entries
-        .into_iter()
-        .filter_map(|entry| match entry.folder {
-            Some(child_folder) => flatten_folder(entry.name, child_folder, prefix, depth, inputs, nodes),
-            None => entry.file.and_then(|file_index| {
-                let file = snapshot.files.get(file_index)?;
-                let path = file.path.clone();
-                let name = String::from_utf8_lossy(file_name(&path)).into_owned();
-                let shown_name = shown_on_one_line(&name);
-                let folder_display = absolute_display(inputs.top_folder, &parent_path(path.as_bytes()));
-                let tooltip = format!("Name: {shown_name}\nFolder: {folder_display}\nStatus: {}", status_text(file));
-                let conflict = match file.kind {
-                    ChangeKind::InConflict(conflict) => Some(conflict_text(conflict)),
-                    ChangeKind::Modified | ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Renamed | ChangeKind::Copied => None,
-                };
-                let index = nodes.len();
-                nodes.push(ChangeNode {
-                    depth,
-                    name,
-                    path,
-                    is_folder: false,
-                    file_kind: Some(file.kind),
-                    letter: Some(letter_of(file.kind)),
-                    conflict,
-                    tooltip,
-                    children: Vec::new(),
-                });
-                Some(index)
-            }),
-        })
-        .collect()
-}
+impl TreeBuilder<'_> {
+    /// Adds the rows of the entries in `folder`, whose path in the repository is `prefix`, at `depth`, and returns their indices.
+    fn flatten_children(&mut self, folder: &RawFolder, prefix: &[u8], depth: usize) -> Vec<usize> {
+        let mut entries: Vec<RawEntry<'_>> = folder
+            .folders
+            .iter()
+            .map(|(name, child)| RawEntry { name: name.as_slice(), folder: Some(child), file: None })
+            .chain(folder.files.iter().filter_map(|index| {
+                let file = self.files.get(*index)?;
+                Some(RawEntry { name: file_name(&file.path), folder: None, file: Some(*index) })
+            }))
+            .collect();
+        entries.sort_by(|one, other| compare_entries(one, other));
+        entries
+            .into_iter()
+            .filter_map(|entry| match entry.folder {
+                Some(child_folder) => self.flatten_folder(entry.name, child_folder, prefix, depth),
+                None => entry.file.and_then(|file_index| {
+                    let file = self.files.get(file_index)?;
+                    let index = self.nodes.len();
+                    self.nodes.push(file_node(file, depth));
+                    Some(index)
+                }),
+            })
+            .collect()
+    }
 
-/// Adds one row for the folder `folder`, joined with each folder that holds nothing but one folder (GITCHANGES-046), starting with the name
-/// `name` under the path `prefix`, and returns the index of the row.
-fn flatten_folder(name: &[u8], folder: &RawFolder, prefix: &[u8], depth: usize, inputs: &TreeInputs<'_>, nodes: &mut Vec<ChangeNode>) -> Option<usize> {
-    let mut names = vec![name];
-    let mut path = join_path(prefix, name);
-    let mut last = folder;
-    while last.files.is_empty() && last.folders.len() == 1 {
-        let (child_name, child) = last.folders.iter().next()?;
-        names.push(child_name.as_slice());
-        path = join_path(&path, child_name);
-        last = child;
+    /// Adds one row for the folder `folder`, joined with each folder that holds nothing but one folder (GITCHANGES-046), starting with the name
+    /// `name` under the path `prefix`, and returns the index of the row.
+    fn flatten_folder(&mut self, name: &[u8], folder: &RawFolder, prefix: &[u8], depth: usize) -> Option<usize> {
+        let mut names = vec![name];
+        let mut path = join_path(prefix, name);
+        let mut last = folder;
+        while last.files.is_empty() && last.folders.len() == 1 {
+            let (child_name, child) = last.folders.iter().next()?;
+            names.push(child_name.as_slice());
+            path = join_path(&path, child_name);
+            last = child;
+        }
+        let shown: String = names.iter().map(|part| String::from_utf8_lossy(part)).collect::<Vec<_>>().join(MAIN_SEPARATOR_STR);
+        let folder_path = RepositoryPath::from_bytes(path.clone());
+        let folder_display = absolute_display(self.top_folder, &folder_path);
+        let index = self.nodes.len();
+        self.nodes.push(ChangeNode {
+            depth,
+            name: shown,
+            path: folder_path,
+            is_folder: true,
+            file_kind: None,
+            letter: None,
+            conflict: None,
+            tooltip: folder_display,
+            children: Vec::new(),
+        });
+        let children = self.flatten_children(last, &path, depth.saturating_add(1));
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.children = children;
+        }
+        Some(index)
     }
-    let shown: String = names.iter().map(|part| String::from_utf8_lossy(part)).collect::<Vec<_>>().join(MAIN_SEPARATOR_STR);
-    let index = nodes.len();
-    let folder_path = RepositoryPath::from_bytes(path.clone());
-    let folder_display = absolute_display(inputs.top_folder, &folder_path);
-    nodes.push(ChangeNode {
-        depth,
-        name: shown,
-        path: folder_path,
-        is_folder: true,
-        file_kind: None,
-        letter: None,
-        conflict: None,
-        tooltip: folder_display,
-        children: Vec::new(),
-    });
-    let children = flatten_children(last, &path, depth.saturating_add(1), inputs, nodes);
-    if let Some(node) = nodes.get_mut(index) {
-        node.children = children;
-    }
-    Some(index)
 }
 
 /// Returns the bytes of `prefix` with `name` below it, divided by a slash.

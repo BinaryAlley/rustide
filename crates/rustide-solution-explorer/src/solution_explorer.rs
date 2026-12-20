@@ -507,7 +507,7 @@ impl SolutionExplorer {
             | TreeViewEvent::Toggled(index)
             | TreeViewEvent::Activated(index)
             | TreeViewEvent::ContextMenuRequested { index, .. } => index,
-            TreeViewEvent::ButtonPressed { .. } => return,
+            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => return,
         };
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.node_at(index).map(|node_id| (tree, node_id))) else { return };
         let toggle = if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE };
@@ -520,7 +520,7 @@ impl SolutionExplorer {
                 context.notify();
                 vec![SELECT_NODE]
             }
-            TreeViewEvent::ButtonPressed { .. } => return,
+            TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => return,
         };
         self.run_on_node(commands, node_id, context);
     }

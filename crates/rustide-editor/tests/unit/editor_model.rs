@@ -2851,3 +2851,19 @@ fn change_text_when_a_caret_is_at_a_place_should_keep_it_on_its_side() {
         assert_eq!(editor.selection(), caret(expected), "{text:?} with the caret at {caret_at}");
     }
 }
+
+#[test]
+fn mark_modified_when_the_text_stands_at_its_save_point_should_count_as_changed_until_saved() {
+    // Arrange
+    let mut editor = model("text");
+    let fresh = editor.is_modified();
+
+    // Act
+    editor.mark_modified();
+    let marked = editor.is_modified();
+    editor.mark_saved();
+    let saved = editor.is_modified();
+
+    // Assert
+    assert_eq!([fresh, marked, saved], [false, true, false]);
+}

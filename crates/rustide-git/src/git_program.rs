@@ -11,6 +11,8 @@ use std::{
     thread,
 };
 
+use rustide_platform::RecycleBin;
+
 use crate::{
     GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningOperation, RunningRead,
     commit_cancellation::CommitCancellation,
@@ -54,12 +56,26 @@ pub struct GitProgram {
     variables: Vec<(OsString, OsString)>,
     /// Whether it was found to be new enough, which is not asked again.
     is_new_enough: Arc<AtomicBool>,
+    /// Where new files go when an operation deletes them (GITCHANGES-062, GITCHANGES-083).
+    recycle_bin: RecycleBin,
 }
 
 impl GitProgram {
     /// Creates the program at `path`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into(), variables: Vec::new(), is_new_enough: Arc::default() }
+        Self { path: path.into(), variables: Vec::new(), is_new_enough: Arc::default(), recycle_bin: RecycleBin::of_the_system() }
+    }
+
+    /// Returns the program whose operations delete new files into `recycle_bin`.
+    #[must_use]
+    pub fn with_recycle_bin(mut self, recycle_bin: RecycleBin) -> Self {
+        self.recycle_bin = recycle_bin;
+        self
+    }
+
+    /// Returns where the operations of this program delete new files.
+    pub(crate) fn recycle_bin(&self) -> RecycleBin {
+        self.recycle_bin.clone()
     }
 
     /// Creates the program that a terminal would run as `git`.
@@ -122,7 +138,8 @@ impl OperationRunner for GitProgram {
         let (sender, outcome) = async_channel::bounded(1);
         let cancellation = Arc::new(CommitCancellation::default());
         let asked = Arc::clone(&cancellation);
-        let canceller = matches!(operation, GitOperation::Commit { .. }).then(|| -> Box<dyn FnOnce() + Send> { Box::new(move || asked.cancel()) });
+        let canceller = matches!(operation, GitOperation::Commit { .. } | GitOperation::Amend { .. })
+            .then(|| -> Box<dyn FnOnce() + Send> { Box::new(move || asked.cancel()) });
         let run = OperationRun::new(self.clone(), top_folder.to_owned(), cancellation);
         let spawned = thread::Builder::new().name("git operation".to_owned()).spawn(move || {
             let _is_wanted: bool = sender.try_send(run.finish(&operation)).is_ok();

@@ -39,6 +39,9 @@ type DocumentLineReader = Rc<dyn Fn(LineIndex, &App) -> Option<String>>;
 /// Calls the given function each time the document's view changes, for as long as the subscription is kept.
 type DocumentObserver = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 
+/// Marks the document as changed because its file is gone from the disk.
+type DocumentMissingMarker = Rc<dyn Fn(&mut App)>;
+
 /// Reads something from one of the two lists of the document's steps.
 type DocumentStepReader<T> = Rc<dyn Fn(UndoDirection, &App) -> T>;
 
@@ -108,6 +111,8 @@ pub struct DocumentEntry {
     step_ids: DocumentStepIdReader,
     /// Changes the text.
     changer: DocumentChanger,
+    /// Marks the document as changed because its file is gone from the disk.
+    mark_missing: DocumentMissingMarker,
     /// Watches the view for changes.
     observe: DocumentObserver,
 }
@@ -140,6 +145,7 @@ impl DocumentEntry {
         let versioned_view = view.clone();
         let stepped_view = view.clone();
         let listed_view = view.clone();
+        let missing_view = view.clone();
         let observed_view = view.clone();
         Self {
             path: view.read(app).path().to_path_buf(),
@@ -172,6 +178,9 @@ impl DocumentEntry {
             }),
             step_ids: Rc::new(move |direction, range, reader_app| listed_view.read(reader_app).step_ids(direction, range)),
             changer: DocumentChanger::new(view),
+            mark_missing: Rc::new(move |missing_app| {
+                missing_view.update(missing_app, DocumentView::mark_file_missing);
+            }),
             observe: Rc::new(move |observer_app, callback| observer_app.observe(&observed_view, move |_, changed_app| callback(changed_app))),
         }
     }
@@ -385,6 +394,11 @@ impl DocumentEntry {
     pub(crate) fn take_from_disk(&self, text: TextFromDisk, app: &mut App) -> Result<(), String> {
         self.check_access(app)?;
         (self.changer.take_from_disk)(text, app)
+    }
+
+    /// Marks the document as changed because its file is gone from the disk: its text stays, and saving it writes the file again (OUTSIDE-030).
+    pub(crate) fn mark_file_missing(&self, app: &mut App) {
+        (self.mark_missing)(app);
     }
 
     /// Takes `change` back, which was made in the file before the document was opened, and has it as the step called `name` that Redo makes next.

@@ -2,21 +2,23 @@
 
 use std::{
     collections::HashSet,
-    fs::File,
+    fs::{self, File},
     io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
     mem,
     path::{Path, PathBuf},
     process::ExitStatus,
+    slice,
     sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
-use rustide_platform::path_from_bytes;
+use rustide_platform::{RecycleBin, RecycleBinError, path_from_bytes, write_whole_file};
 
 use crate::{
     CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OperationOutcome, RepositoryPath, RepositoryReading,
     commit_cancellation::CommitCancellation,
+    ignore_rules::with_entries,
     repository_read::{GitRun, RepositoryRead, read_text},
     repository_status::read_record,
     running_program::RunningProgram,
@@ -52,6 +54,8 @@ pub(crate) struct OperationRun {
     cancellation: Arc<CommitCancellation>,
     /// How long one step waits for the locks of other programs. The time that Git itself takes does not count.
     lock_patience: Duration,
+    /// Where new files go when they are deleted (GITCHANGES-062, GITCHANGES-083).
+    recycle_bin: RecycleBin,
 }
 
 /// What came out of one run of Git that was to change something.
@@ -82,7 +86,8 @@ impl OperationRun {
     /// Creates an operation in the repository whose top folder is `top_folder`, with `program`. When it is a commit, `cancellation` stops it.
     pub(crate) fn new(program: GitProgram, top_folder: PathBuf, cancellation: Arc<CommitCancellation>) -> Self {
         let questions = RepositoryRead::new(program.clone(), top_folder.clone(), Arc::default());
-        Self { program, top_folder, questions, cancellation, lock_patience: LOCK_PATIENCE }
+        let recycle_bin = program.recycle_bin();
+        Self { program, top_folder, questions, cancellation, lock_patience: LOCK_PATIENCE, recycle_bin }
     }
 
     /// Does `operation` and returns how it ended.
@@ -90,10 +95,57 @@ impl OperationRun {
         let commit = match operation {
             GitOperation::Stage { paths } => self.stage(paths).map(|()| None),
             GitOperation::Unstage { paths } => self.unstage(paths).map(|()| None),
-            GitOperation::Commit { message, scope } => self.commit(message, *scope),
+            GitOperation::Commit { message, scope } => self.commit(message, *scope, false),
             GitOperation::SetIdentity { name, email, scope } => self.set_identity(name, email, *scope).map(|()| None),
+            GitOperation::UndoChanges { restore, delete } => self.undo_changes(restore, delete).map(|()| None),
+            GitOperation::Ignore { entries, untrack } => self.ignore(entries, untrack.as_ref()).map(|()| None),
+            GitOperation::DeleteFile { path } => self.delete_new_file(path).map(|()| None),
+            GitOperation::Amend { message, scope } => self.commit(message, *scope, true),
         };
         commit.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
+    }
+
+    /// Puts the files of `restore` back to their staged or last committed content and deletes the new files of `delete`, into the recycle bin where there is
+    /// one (GITCHANGES-062).
+    fn undo_changes(&self, restore: &[RepositoryPath], delete: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        if !restore.is_empty() {
+            self.change(&["checkout", "--pathspec-from-file=-", "--pathspec-file-nul"], &zero_separated(restore))?;
+        }
+        for path in delete {
+            self.delete_new_file(path)?;
+        }
+        Ok(())
+    }
+
+    /// Deletes the new file `path`, into the recycle bin where there is one (GITCHANGES-062, GITCHANGES-083).
+    fn delete_new_file(&self, path: &RepositoryPath) -> Result<(), OperationOutcome> {
+        let name = path.to_shown_text();
+        let Some(place) = self.path_on_disk(path) else {
+            return Err(failed(&format!("{name} cannot be deleted on this computer.")));
+        };
+        match self.recycle_bin.take(&place) {
+            Ok(_) => Ok(()),
+            Err(RecycleBinError::Missing) => fs::remove_file(&place).map_err(|error| failed(&format!("{name} could not be deleted: {error}"))),
+            Err(error) => Err(failed(&format!("{name} could not be deleted: {error}"))),
+        }
+    }
+
+    /// Adds `entries` to `.gitignore` and, when `untrack` is a file, stops Git from tracking it without deleting it (GITCHANGES-065, GITCHANGES-083).
+    fn ignore(&self, entries: &[String], untrack: Option<&RepositoryPath>) -> Result<(), OperationOutcome> {
+        let ignore_file = self.top_folder.join(".gitignore");
+        let existing = match fs::read(&ignore_file) {
+            Ok(content) => content,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(failed(&format!(".gitignore could not be read: {error}"))),
+        };
+        let content = with_entries(&existing, entries);
+        if let Some(path) = untrack {
+            self.change(&["update-index", "--force-remove", "-z", "--stdin"], &zero_separated(slice::from_ref(path)))?;
+        }
+        if content != existing {
+            write_whole_file(&ignore_file, &content).map_err(|error| failed(&format!(".gitignore could not be written: {error}")))?;
+        }
+        Ok(())
     }
 
     /// Stages `paths`. Git gets them as plain names and not as patterns, which would take a folder for the files in it: where a deleted file was replaced by a
@@ -166,7 +218,7 @@ impl OperationRun {
     ///
     /// All changes are staged first, and Git then commits what is staged, in one run that nothing has to follow. `git commit --all` would leave new files out,
     /// and on Windows it would leave its lock behind when it is cancelled. Temporary files of saves are left out (GITBASE-099).
-    fn commit(&self, message: &str, scope: CommitScope) -> Result<Option<String>, OperationOutcome> {
+    fn commit(&self, message: &str, scope: CommitScope, is_amend: bool) -> Result<Option<String>, OperationOutcome> {
         let lock = self.ask(&["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], read_text)?;
         self.cancellation.set_index_lock(lock.into());
         let last_commit = self.head()?;
@@ -175,7 +227,7 @@ impl OperationRun {
             CommitScope::AllChanges => Some("--all"),
             CommitScope::ChangesToKnownFiles => Some("--update"),
         };
-        let Some(all_files) = all_files else { return self.commit_staged(message, last_commit.as_deref()) };
+        let Some(all_files) = all_files else { return self.commit_staged(message, last_commit.as_deref(), is_amend, false) };
         // What is staged by now was staged by another program since the user decided, and it could not be told apart from the rest afterwards.
         if !self.run_question(&["diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none"])? {
             return Err(failed("Some files were staged or came into conflict meanwhile. Look at them, then commit again."));
@@ -191,7 +243,7 @@ impl OperationRun {
                 // Git would name the temporary files as ones that could be added.
                 return Err(failed("There is nothing to commit, because no file has changed that would be in the commit."));
             }
-            self.commit_staged(message, last_commit.as_deref())
+            self.commit_staged(message, last_commit.as_deref(), is_amend, true)
         });
         committed.map_err(|outcome| match self.change(&["reset", "--quiet", "--", "."], b"") {
             Ok(()) => outcome,
@@ -211,13 +263,21 @@ impl OperationRun {
             && !self.run_question(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])?)
     }
 
-    /// Commits what is staged with `message`. `last_commit` is the commit before it.
-    fn commit_staged(&self, message: &str, last_commit: Option<&str>) -> Result<Option<String>, OperationOutcome> {
+    /// Commits what is staged with `message`. `last_commit` is the commit before it. `is_amend` replaces that commit instead of adding one (GITCHANGES-070);
+    /// `allows_empty` says whether amending may change only the message, which Commit All does when nothing has changed (GITCHANGES-072).
+    fn commit_staged(&self, message: &str, last_commit: Option<&str>, is_amend: bool, allows_empty: bool) -> Result<Option<String>, OperationOutcome> {
         // Git would give up at once, so a lock that can be seen is waited for first.
         let mut patience = self.lock_patience;
         wait_while(|| self.cancellation.is_locked() && !self.cancellation.is_requested(), &mut patience);
         // The message is in UTF-8, whatever the user has set up for messages from elsewhere.
-        let arguments = ["-c", "i18n.commitEncoding=UTF-8", "commit", "--file=-", "--cleanup=verbatim"];
+        let mut arguments = vec!["-c", "i18n.commitEncoding=UTF-8", "commit"];
+        if is_amend {
+            arguments.push("--amend");
+            if allows_empty {
+                arguments.push("--allow-empty");
+            }
+        }
+        arguments.extend(["--file=-", "--cleanup=verbatim"]);
         let input = format!("{message}\n");
         let commit = || {
             if self.cancellation.is_requested() {

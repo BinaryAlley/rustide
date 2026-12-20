@@ -348,3 +348,59 @@ fn serve_mcp_when_an_agent_answers_the_question_of_a_persons_commit_should_not_c
     assert_eq!(canceled.get(2).and_then(|(state, _)| state.get("operations")), Some(&json!([])), "{canceled:?}");
     assert_eq!(session.repository.git(["rev-parse", "HEAD"]).ok(), Some(before));
 }
+
+/// Covers GITCHANGES-080, GITCHANGES-081, GITCHANGES-082, GITCHANGES-090, GITCHANGES-091, GITCHANGES-092, GITBASE-084 and GITBASE-087: an agent switches the
+/// list view, filters the changes and reads the counts through MCP, and the dangerous stage-2 commands are refused with their permission named.
+#[test]
+fn serve_mcp_when_an_agent_uses_stage_two_should_switch_views_filter_and_be_refused_the_dangerous_commands() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let file = json!({ "path": session.repository.path("app/a.txt").to_string_lossy() });
+    let names = |state: &Value| -> Vec<String> {
+        let rows = state.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.iter().filter_map(|row| row.get("name")?.as_str().map(str::to_owned)).collect()
+    };
+
+    // Act: each command is a request of its own, and the trees it rebuilds in the background finish before the state is read.
+    let toggled = session.call(&[("command_git_toggle-changes-list-view", json!({}))]);
+    session.context.run_until_parked();
+    let listed = session.call(&[("state_git_changes", json!({}))]);
+    let filter_command = session.call(&[("command_git_set-changes-filter", json!({ "text": "A.TXT" }))]);
+    session.context.run_until_parked();
+    let filtered_command = session.call(&[("state_git_changes", json!({}))]);
+    let restore_commands = session.call(&[
+        ("command_git_set-changes-filter", json!({ "text": "" })),
+        ("command_git_toggle-changes-filter", json!({})),
+        ("command_git_toggle-changes-list-view", json!({})),
+    ]);
+    session.context.run_until_parked();
+    let restored = session.call(&[("state_git_changes", json!({}))]);
+    let refused = session.call(&[
+        ("command_git_undo-changes", file.clone()),
+        ("command_git_toggle-amend", json!({})),
+        ("command_git_ignore-file", file),
+        ("state_shell_question", json!({})),
+    ]);
+
+    // Assert
+    for results in [&toggled, &listed, &filter_command, &filtered_command, &restore_commands, &restored] {
+        assert!(results.iter().all(|(_, is_error)| !is_error), "{results:?}");
+    }
+    assert_eq!(listed.first().and_then(|(state, _)| state.get("view")), Some(&json!("list")));
+    assert_eq!(names(&listed[0].0), ["a.txt", "b.txt", "outside.txt"], "one row per file, sorted by path: {:?}", listed[0].0);
+    assert_eq!(filtered_command.first().and_then(|(state, _)| state.pointer("/filter/text")), Some(&json!("A.TXT")));
+    assert_eq!(filtered_command.first().and_then(|(state, _)| state.pointer("/filter/isShown")), Some(&json!(true)));
+    assert_eq!(
+        filtered_command.first().and_then(|(state, _)| state.pointer("/sections/1/label")),
+        Some(&json!("Changes (1 of 3)")),
+        "{:?}",
+        filtered_command[0].0
+    );
+    assert_eq!(names(&filtered_command[0].0), ["a.txt"], "the filter matches without regard to case: {:?}", filtered_command[0].0);
+    assert_eq!(restored.first().and_then(|(state, _)| state.get("view")), Some(&json!("tree")));
+    assert_eq!(restored.first().and_then(|(state, _)| state.get("filter")), Some(&Value::Null));
+    assert!(is_refused(refused.first(), "Discard Unsaved Work"), "{refused:?}");
+    assert!(is_refused(refused.get(1), "Commit"), "{refused:?}");
+    assert!(is_refused(refused.get(2), "Change Closed Files"), "{refused:?}");
+    assert_eq!(refused.get(3).and_then(|(state, _)| state.get("id")), Some(&Value::Null), "a refused command asks nothing");
+}

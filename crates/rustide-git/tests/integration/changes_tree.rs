@@ -191,9 +191,9 @@ fn sections_when_the_window_opens_should_have_their_names_and_buttons() {
     let files = vec![in_conflict("clash.txt"), staged("one.txt"), modified("two.txt")];
     let cases = [
         ("related-items", "Related Items", false, vec![]),
-        ("unmerged", "Unmerged Changes", true, vec!["Options (not implemented)"]),
-        ("staged", "Staged Changes", true, vec!["Unstage All", "Options (not implemented)"]),
-        ("changes", "Changes", true, vec!["Stage All", "Options (not implemented)"]),
+        ("unmerged", "Unmerged Changes", true, vec!["Options"]),
+        ("staged", "Staged Changes", true, vec!["Unstage All", "Options"]),
+        ("changes", "Changes", true, vec!["Stage All", "Options"]),
         ("stashes", "Stashes", false, vec![]),
     ];
 
@@ -545,7 +545,7 @@ fn sections_when_changes_is_empty_should_have_no_number_and_no_stage_all_button(
     let count = changes.section("changes", "count");
 
     // Assert
-    assert_eq!(buttons, ["Options (not implemented)"]);
+    assert_eq!(buttons, ["Options"]);
     assert_eq!(count, Some(Value::Null));
     assert!(!changes.is_drawn(tree("changes")), "there is no tree of changes");
 }

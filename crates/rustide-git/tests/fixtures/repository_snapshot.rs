@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rustide_testkit::{DeterministicRandom, Override};
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, OngoingOperation, RepositoryPath, RepositorySnapshot};
+use crate::{ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, LastCommit, OngoingOperation, RepositoryPath, RepositorySnapshot};
 
 /// Creates [`RepositorySnapshot`] values for tests.
 #[derive(Debug, Default)]
@@ -26,15 +26,20 @@ impl RepositorySnapshotFixture {
         self.count = self.count.saturating_add(1);
         let top_folder = overrides.top_folder.resolve(|| PathBuf::from("/repositories").join(self.random.identifier(1..=12)));
         let branch = overrides.branch.resolve(|| Some(self.random.identifier(1..=20)));
+        let commit = overrides.commit.resolve(|| Some(format!("{:040x}", self.count)));
+        let last_commit = overrides
+            .last_commit
+            .resolve(|| commit.as_ref().map(|commit| LastCommit { short_id: commit.chars().take(8).collect(), message: "The last commit".to_owned() }));
         RepositorySnapshot {
             data_folders: overrides.data_folders.resolve(|| vec![top_folder.join(".git")]),
-            commit: overrides.commit.resolve(|| Some(format!("{:040x}", self.count))),
+            commit,
             followed_branch: overrides
                 .followed_branch
                 .resolve(|| branch.as_ref().map(|name| FollowedBranch { name: format!("origin/{name}"), is_gone: false })),
             commit_counts: overrides.commit_counts.resolve(|| Some(CommitCounts { outgoing: self.count, incoming: 0 })),
             ongoing_operation: overrides.ongoing_operation.resolve(|| None),
             prepared_message: overrides.prepared_message.resolve(|| None),
+            last_commit,
             files: overrides.files.resolve(|| {
                 let count = self.random.usize_in(1..=5);
                 (0..count).map(|index| modified_file(&format!("{index}-{}.txt", self.random.identifier(1..=8)))).collect()
@@ -77,6 +82,8 @@ pub struct RepositorySnapshotOverrides {
     pub ongoing_operation: Override<Option<OngoingOperation>>,
     /// The commit message that Git prepared.
     pub prepared_message: Override<Option<String>>,
+    /// The last commit of the branch.
+    pub last_commit: Override<Option<LastCommit>>,
     /// The changed files.
     pub files: Override<Vec<ChangedFile>>,
     /// The folders that hold nothing but ignored files.

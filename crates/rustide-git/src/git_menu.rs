@@ -9,6 +9,7 @@ use rustide_user_interface::{CommandDispatcher, CommandEnablement, GroupPlace, M
 use crate::{
     COMMIT, GitService,
     git_commands::{NEEDS_COMMIT, VIEW_GIT_REPOSITORY},
+    git_service::handler,
 };
 
 /// Where the rows go.
@@ -78,7 +79,7 @@ const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Permissi
 const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can use the Options window." };
 
 /// The commands of the menu's rows that do nothing yet, with their labels, icons and what agents need (GITMENU-002, GITMENU-005).
-const NOT_IMPLEMENTED_COMMANDS: [Command; 13] = [
+const NOT_IMPLEMENTED_COMMANDS: [Command; 11] = [
     Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository"),
     Command::new(SHOW_LOCAL_REPOSITORIES, LOCAL_REPOSITORIES_LABEL),
     Command::new(COMMIT_OR_STASH, "Commit or Stash..."),
@@ -88,8 +89,6 @@ const NOT_IMPLEMENTED_COMMANDS: [Command; 13] = [
     Command::new(SYNC, "Sync (Pull then Push)").with_icon("sync").with_agent_access(NEEDS_COMMIT_AND_PUSH),
     Command::new(NEW_BRANCH, "New Branch...").with_icon("new-branch"),
     Command::new(MANAGE_BRANCHES, "Manage Branches").with_icon("manage-branches"),
-    Command::new(OPEN_IN_FILE_MANAGER, OPEN_IN_FILE_MANAGER_LABEL).with_icon("open-file").with_agent_access(NEEDS_RUN_PROGRAMS),
-    Command::new(OPEN_IN_TERMINAL, OPEN_IN_TERMINAL_LABEL).with_icon("terminal").with_agent_access(NEEDS_RUN_PROGRAMS),
     Command::new(MANAGE_REMOTES, "Manage Remotes...").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
     Command::new(SHOW_SETTINGS, "Settings").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
 ];
@@ -109,7 +108,7 @@ const CHANGES_REPOSITORY: [CommandId; 5] = [FETCH, PULL, PUSH, SYNC, NEW_BRANCH]
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands is registered already.
 pub(crate) fn register_git_menu(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
-    register_menu_commands(app)?;
+    register_menu_commands(app, service)?;
     set_row_states(app, service);
     for (place, (id, items)) in (1_u32..).zip(menu_groups()) {
         let group = MenuGroup { id, menu: GIT_MENU, place: GroupPlace::new(place.saturating_mul(100)), items };
@@ -120,13 +119,18 @@ pub(crate) fn register_git_menu(app: &mut App, service: &Entity<GitService>) -> 
     Ok(())
 }
 
-/// Registers the commands of the rows that do nothing yet. Row 10 names the placeholder of View > Git Repository that the shell registers with its
-/// label, shortcut and icon (GITMENU-005, GITHISTORY-001).
-fn register_menu_commands(app: &mut App) -> Result<(), CommandError> {
+/// Registers the commands of the rows that do nothing yet and the two rows that open the folder or a terminal (GITREMOTE-022). Row 10 names the
+/// placeholder of View > Git Repository that the shell registers with its label, shortcut and icon (GITMENU-005, GITHISTORY-001).
+fn register_menu_commands(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     for command in NOT_IMPLEMENTED_COMMANDS {
         CommandDispatcher::register_placeholder(app, command)?;
     }
-    Ok(())
+    let file_manager = Command::new(OPEN_IN_FILE_MANAGER, OPEN_IN_FILE_MANAGER_LABEL).with_icon("open-file").with_agent_access(NEEDS_RUN_PROGRAMS);
+    let open_folder = handler(service, |this, _, context| this.open_in_file_manager(context));
+    CommandDispatcher::register(app, file_manager, Some(open_folder))?;
+    let terminal = Command::new(OPEN_IN_TERMINAL, OPEN_IN_TERMINAL_LABEL).with_icon("terminal").with_agent_access(NEEDS_RUN_PROGRAMS);
+    let open_terminal = handler(service, |this, _, context| this.open_in_terminal(context));
+    CommandDispatcher::register(app, terminal, Some(open_terminal))
 }
 
 /// Makes row 2 visible while the solution is in no repository, and the rows that need a repository enabled while there is a usable one (GITMENU-002).

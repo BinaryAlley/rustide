@@ -64,7 +64,11 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         GitOperation::Stage { paths } => ("stage", names(paths)),
         GitOperation::Unstage { paths } => ("unstage", names(paths)),
         GitOperation::Commit { .. } => ("commit", Vec::new()),
+        GitOperation::Amend { .. } => ("amend", Vec::new()),
         GitOperation::SetIdentity { name, email, .. } => ("set-identity", vec![name.clone(), email.clone()]),
+        GitOperation::UndoChanges { restore, delete } => ("undo-changes", names(restore).into_iter().chain(names(delete)).collect()),
+        GitOperation::Ignore { .. } => ("ignore", Vec::new()),
+        GitOperation::DeleteFile { .. } => ("delete-file", Vec::new()),
     }
 }
 

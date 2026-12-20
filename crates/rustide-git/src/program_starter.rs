@@ -1,0 +1,35 @@
+//! The [`ProgramStarter`] trait: starting the file manager or a terminal for the repository's folder (GITREMOTE-022).
+
+use std::{fmt, io, path::Path};
+
+/// Starts the programs that the operating system uses to show a folder or open a terminal in it. [`SystemProgramStarter`] does it with the installed
+/// operating system's programs; tests give a stand-in.
+pub trait ProgramStarter: fmt::Debug + Send + Sync {
+    /// Starts the system's file manager to show `folder`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the program could not be started.
+    fn open_in_file_manager(&self, folder: &Path) -> io::Result<()>;
+
+    /// Starts a terminal in `folder`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no terminal program could be started.
+    fn open_in_terminal(&self, folder: &Path) -> io::Result<()>;
+}
+
+/// The programs of the operating system that this computer runs on.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemProgramStarter;
+
+impl ProgramStarter for SystemProgramStarter {
+    fn open_in_file_manager(&self, folder: &Path) -> io::Result<()> {
+        rustide_platform::open_in_file_manager(folder)
+    }
+
+    fn open_in_terminal(&self, folder: &Path) -> io::Result<()> {
+        rustide_platform::open_in_terminal(folder)
+    }
+}

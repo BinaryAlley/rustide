@@ -24,6 +24,8 @@ pub(crate) struct UndoHistory {
     discarded: Vec<UndoEntry>,
     /// The newest entry when the document was saved: the document is unmodified while it is the newest again.
     saved: Option<u64>,
+    /// Whether the document counts as changed although it stands at its save point, because its file is gone from the disk (OUTSIDE-030).
+    is_marked_modified: bool,
 }
 
 impl UndoHistory {
@@ -112,6 +114,7 @@ impl UndoHistory {
     /// Records that the document was saved as it was at `point`.
     pub(crate) const fn mark_saved_at(&mut self, point: SavePoint) {
         self.saved = point.0;
+        self.is_marked_modified = false;
         self.can_merge = false;
     }
 
@@ -120,9 +123,15 @@ impl UndoHistory {
         self.mark_saved_at(self.save_point());
     }
 
+    /// Records that the document counts as changed although its text stands at its save point, because its file is gone from the disk (OUTSIDE-030).
+    pub(crate) const fn mark_modified(&mut self) {
+        self.is_marked_modified = true;
+        self.can_merge = false;
+    }
+
     /// Returns whether the document differs from when it was last saved or opened.
     pub(crate) fn is_modified(&self) -> bool {
-        self.undo.last().map(|entry| entry.id) != self.saved
+        self.is_marked_modified || self.undo.last().map(|entry| entry.id) != self.saved
     }
 
     /// Returns whether there is an action to undo.

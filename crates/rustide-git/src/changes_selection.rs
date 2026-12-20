@@ -1,6 +1,6 @@
 //! The rows that the Git Changes window has selected in its sections, for commands that act on the selected row (GITCHANGES-090).
 
-use crate::RepositoryPath;
+use crate::{ChangeSection, RepositoryPath};
 
 /// The place in the repository that a selected row of the Git Changes window stands for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,4 +28,6 @@ pub(crate) struct SelectedRows {
     pub(crate) changes: Option<SelectedPath>,
     /// The selected row of the section Staged Changes.
     pub(crate) staged: Option<SelectedPath>,
+    /// The section whose tree had the focus last, whose selected row commands without a path act on when their own section has none.
+    pub(crate) last_focused: Option<ChangeSection>,
 }

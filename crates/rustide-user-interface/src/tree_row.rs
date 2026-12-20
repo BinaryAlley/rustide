@@ -49,6 +49,8 @@ pub struct TreeRow {
     pub dimmed_suffix_start: Option<ByteOffset>,
     /// The status whose glyph stands in the status slot, if the row has one (GITLINK-020).
     pub status: Option<TreeStatus>,
+    /// A second text that stands after the first at a fixed distance, in dimmer text, as the Path column of the list view does (GITCHANGES-081).
+    pub second_text: Option<SharedString>,
 }
 
 impl TreeRow {
@@ -68,6 +70,7 @@ impl TreeRow {
             tooltip: None,
             dimmed_suffix_start: None,
             status: None,
+            second_text: None,
         }
     }
 
@@ -75,6 +78,13 @@ impl TreeRow {
     #[must_use]
     pub const fn with_status(mut self, status: TreeStatus) -> Self {
         self.status = Some(status);
+        self
+    }
+
+    /// Returns the row with `text` as a second column after its first text, drawn dimmer (GITCHANGES-081).
+    #[must_use]
+    pub fn with_second_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.second_text = Some(text.into());
         self
     }
 

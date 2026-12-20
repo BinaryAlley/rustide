@@ -780,6 +780,10 @@ fn dark_theme_when_called_should_size_the_git_changes_window_as_measured() {
     assert_eq!(metrics.git_changes_tree_indent, pixels(16.0), "GITCHANGES-045");
     assert_eq!(metrics.git_changes_branch_box_text_right_inset, pixels(7.0), "GITCHANGES-020");
     assert_eq!(metrics.git_changes_bottom_inset, pixels(4.0), "GITCHANGES-004");
+    assert_eq!(metrics.git_changes_filter_height, pixels(21.0), "GITCHANGES-082");
+    assert_eq!(metrics.git_changes_filter_gap, pixels(4.0), "GITCHANGES-082");
+    assert_eq!(metrics.git_changes_filter_glyph_size, pixels(14.0), "GITCHANGES-082");
+    assert_eq!(metrics.git_changes_list_path_offset, pixels(150.0), "GITCHANGES-081");
 }
 
 /// Covers GITCHANGES-048 and GITCHANGES-052: the sizes of the parts at the right of a tree row.

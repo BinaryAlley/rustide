@@ -192,6 +192,11 @@ impl EditorModel {
         self.history.mark_saved();
     }
 
+    /// Records that the document counts as changed although its text stands at its save point, because its file is gone from the disk (OUTSIDE-030).
+    pub fn mark_modified(&mut self) {
+        self.history.mark_modified();
+    }
+
     /// Returns where the history is now, for a save that starts now and ends later.
     pub fn save_point(&self) -> SavePoint {
         self.history.save_point()

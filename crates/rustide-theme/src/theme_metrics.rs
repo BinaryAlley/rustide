@@ -652,6 +652,22 @@ pub struct ThemeMetrics {
     pub git_changes_message_bar_padding: LogicalPixels,
     /// The space between the glyph, text and links of the message bar (GITBASE-034).
     pub git_changes_message_bar_gap: LogicalPixels,
+    /// The height of the filter box of a section (GITCHANGES-082).
+    pub git_changes_filter_height: LogicalPixels,
+    /// The space between a section's header and its filter box (GITCHANGES-082).
+    pub git_changes_filter_gap: LogicalPixels,
+    /// How far the text of a filter box begins from its left border (GITCHANGES-082).
+    pub git_changes_filter_text_inset: LogicalPixels,
+    /// The sides of the magnifier at the right end of a filter box (GITCHANGES-082).
+    pub git_changes_filter_glyph_size: LogicalPixels,
+    /// How far the magnifier of a filter box ends before its right border (GITCHANGES-082).
+    pub git_changes_filter_glyph_right: LogicalPixels,
+    /// The space between the text of a filter box and its magnifier (GITCHANGES-082).
+    pub git_changes_filter_text_glyph_gap: LogicalPixels,
+    /// How far the Path column begins after the start of the Name column of the list view (GITCHANGES-081).
+    pub git_changes_list_path_offset: LogicalPixels,
+    /// The space between the Amend label and the short id of its commit (GITCHANGES-071).
+    pub git_changes_amend_commit_gap: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

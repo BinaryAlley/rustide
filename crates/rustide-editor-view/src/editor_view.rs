@@ -1676,6 +1676,10 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.put_loaded_text(text, context)
     }
 
+    fn mark_file_missing(&mut self, context: &mut Context<'_, Self>) {
+        self.mark_file_missing_text(context);
+    }
+
     fn take_back_change(&mut self, change: &ReversibleEdits, name: SharedString, context: &mut Context<'_, Self>) -> Result<StepId, String> {
         self.reverse_change(change, name, context)
     }

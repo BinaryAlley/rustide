@@ -5,7 +5,7 @@ use std::{
     array,
     collections::BTreeSet,
     ops::Range,
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR_STR, Path, PathBuf},
     sync::Arc,
 };
 
@@ -43,6 +43,8 @@ struct SectionRows {
     collapsed: Arc<BTreeSet<RepositoryPath>>,
     /// Whether the repository row is expanded.
     is_root_expanded: bool,
+    /// Whether the section shows its files in the list view with columns (GITCHANGES-081).
+    is_list: bool,
 }
 
 impl TreeRowSource {
@@ -56,6 +58,7 @@ impl TreeRowSource {
                 rows: view.shown_rows_shared(section),
                 collapsed: view.collapsed_folders_shared(section).unwrap_or_default(),
                 is_root_expanded: view.is_root_expanded(section),
+                is_list: view.is_list(),
             }
         });
         Self { trees, sections }
@@ -66,7 +69,11 @@ impl TreeRowSource {
         let Some(trees) = self.trees.as_deref() else { return Vec::new() };
         let Some(section_rows) = self.sections.get(section_index(section)) else { return Vec::new() };
         let Some(rows) = section_rows.rows.as_deref() else { return Vec::new() };
-        range.filter_map(|index| rows.get(index).map(|row| tree_row(section, *row, trees, &section_rows.collapsed, section_rows.is_root_expanded))).collect()
+        range
+            .filter_map(|index| {
+                rows.get(index).map(|row| tree_row(section, *row, trees, &section_rows.collapsed, section_rows.is_root_expanded, section_rows.is_list))
+            })
+            .collect()
     }
 }
 
@@ -173,8 +180,15 @@ fn row_buttons(section: ChangeSection, node: Option<&ChangeNode>) -> Vec<TreeRow
     }
 }
 
-/// Returns the row `row` of `section` as the tree view draws it (GITCHANGES-045 to GITCHANGES-052).
-pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees, collapsed: &BTreeSet<RepositoryPath>, is_root_expanded: bool) -> TreeRow {
+/// Returns the row `row` of `section` as the tree view draws it (GITCHANGES-045 to GITCHANGES-052, GITCHANGES-081).
+pub(crate) fn tree_row(
+    section: ChangeSection,
+    row: VisibleNode,
+    trees: &ChangeTrees,
+    collapsed: &BTreeSet<RepositoryPath>,
+    is_root_expanded: bool,
+    is_list: bool,
+) -> TreeRow {
     let tooltip = row_tooltip(section, row, trees);
     match row {
         VisibleNode::Repository => {
@@ -199,6 +213,9 @@ pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeT
             if node.is_folder {
                 return tree_row.with_dimmed_text();
             }
+            if is_list {
+                tree_row = tree_row.with_second_text(shown_on_one_line(&list_path(trees, &node.path)));
+            }
             match node.file_kind {
                 Some(ChangeKind::Deleted) => tree_row = tree_row.with_struck_through_text(),
                 Some(ChangeKind::InConflict(_)) => {
@@ -213,6 +230,20 @@ pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeT
             }
             tree_row
         }
+    }
+}
+
+/// Returns the text of the Path column for the file at `path`: the repository folder's name and the file's folder, divided by the platform's separator
+/// (GITCHANGES-081).
+fn list_path(trees: &ChangeTrees, path: &RepositoryPath) -> String {
+    let top_folder = trees.top_folder();
+    let repository = top_folder.file_name().map_or_else(|| repository_name(top_folder), |name| name.to_string_lossy().into_owned());
+    let shown = path.to_shown_text();
+    match shown.rsplit_once('/') {
+        Some((folder, _)) if !folder.is_empty() => {
+            format!("{repository}{MAIN_SEPARATOR_STR}{}", folder.replace('/', MAIN_SEPARATOR_STR))
+        }
+        Some(_) | None => repository,
     }
 }
 
@@ -272,7 +303,7 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
         ChangeSection::Changes | ChangeSection::Unmerged => {
             rows.push(MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)));
             if !is_untracked {
-                rows.push(MenuItem::Command(UNDO_CHANGES));
+                rows.push(on_row(UNDO_CHANGES));
             }
         }
     }
@@ -288,9 +319,9 @@ fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(Com
     }
     rows.push(MenuItem::Separator);
     if is_untracked {
-        rows.extend([MenuItem::Command(DELETE_CHANGED_FILE), MenuItem::Command(IGNORE_FILE), MenuItem::Command(IGNORE_EXTENSION)]);
+        rows.extend([on_row(DELETE_CHANGED_FILE), on_row(IGNORE_FILE), on_row(IGNORE_EXTENSION)]);
     } else {
-        rows.push(MenuItem::Command(IGNORE_AND_UNTRACK));
+        rows.push(on_row(IGNORE_AND_UNTRACK));
     }
     rows
 }
@@ -301,7 +332,7 @@ fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, 
     match section {
         ChangeSection::Changes => {
             rows.push(MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)));
-            rows.push(MenuItem::Command(UNDO_CHANGES));
+            rows.push(on_row(UNDO_CHANGES));
             rows.push(MenuItem::Separator);
             rows.push(MenuItem::Command(VIEW_FILE_HISTORY));
         }
@@ -315,7 +346,6 @@ fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, 
     rows.push(MenuItem::Separator);
     rows.push(MenuItem::CommandRow(MenuCommandRow::new(COLLAPSE_ALL_CHANGES).with_argument("section", section_name(section))));
     rows.push(MenuItem::CommandRow(MenuCommandRow::new(EXPAND_ALL_CHANGES).with_argument("section", section_name(section))));
-    let _ = on_row;
     rows
 }
 

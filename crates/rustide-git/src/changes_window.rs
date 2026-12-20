@@ -4,20 +4,22 @@ use std::{
     array,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, canvas, div, point, px, transparent_black,
+    AnyElement, App, AppContext as _, AsyncApp, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, canvas, div, point, px, transparent_black,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, ListScrollBar, MenuPopup, MenuPopupEvent, OPEN_FILE,
-    OutputService, RegistrationError, StatePart, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds,
-    ToolbarItem, TooltipView, TreeView, TreeViewEvent, dialog_text_field_style, drop_in_background, icon, menu_rows_state, move_focus, moving_line,
-    outlined_check_box, register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, ListScrollBar, MenuGeometry, MenuPopup, MenuPopupEvent,
+    MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle,
+    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeView, TreeViewEvent,
+    dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box, register_tool_window,
+    shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{
@@ -25,15 +27,17 @@ use crate::{
     bar_message::BarMessage,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CREATE_REPOSITORY, EXPAND_ALL_CHANGES, FETCH, OPEN_CHANGED_FILE,
-        PULL, PUSH_REMOTE, SELECT_CHANGE, STAGE_ALL, STASH_ALL, STASH_ALL_KEEP_STAGED, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION,
-        UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, toolbar_menu, window_commands,
+        PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER, STAGE_ALL, STASH_ALL, STASH_ALL_KEEP_STAGED, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER,
+        TOGGLE_CHANGES_LIST_VIEW, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands,
+        section_menu, show_command, toolbar_menu, window_commands,
     },
-    changes_model::{TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name},
+    changes_model::{ChangeTrees, SectionSort, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name},
     changes_rows::{TreeRowSource, absolute_os_path, context_menu, row_command_path, row_state},
     changes_view::{ChangesView, SelectedRow},
     commit_messages::committed_text,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY},
     git_service::{OUTPUT_NAME, RunningOperationStatus},
+    git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW},
     repository_state::{FileCounts, RepositoryState},
 };
 
@@ -101,6 +105,10 @@ struct SectionInfo {
     name: &'static str,
     /// The number of files, when the section has some.
     count: Option<u64>,
+    /// The number of files the section shows while the filter leaves some out (GITCHANGES-082).
+    shown_count: Option<u64>,
+    /// The text of the header, such as "Changes (3 of 119)" while filtered (GITCHANGES-082).
+    label: String,
     /// Whether the section is expanded.
     is_expanded: bool,
     /// Whether the section itself is implemented.
@@ -154,13 +162,51 @@ struct CommitInfo {
     has_staged: bool,
 }
 
-/// What the Amend check box shows (GITCHANGES-070).
+/// Whether the Amend check box is shown and can be ticked (GITCHANGES-073, GITCHANGES-074).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AmendControl {
+    /// Hidden while a merge or the like is in progress.
+    Hidden,
+    /// Shown, but not usable.
+    Disabled,
+    /// Shown and usable.
+    Enabled,
+}
+
+impl AmendControl {
+    /// Returns whether the Amend check box is shown.
+    const fn is_visible(self) -> bool {
+        !matches!(self, Self::Hidden)
+    }
+
+    /// Returns whether the Amend check box can be ticked.
+    const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
+/// What the Amend check box shows (GITCHANGES-070, GITCHANGES-071, GITCHANGES-073).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AmendInfo {
     /// Whether it is ticked.
     is_checked: bool,
+    /// Whether it is shown and can be ticked.
+    control: AmendControl,
     /// Whether its command is implemented.
     is_implemented: bool,
+    /// The short id of the commit it amends, while it is ticked.
+    commit_id: Option<String>,
+}
+
+/// The link that the message bar offers (GITCHANGES-066).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BarActionView {
+    /// Its label.
+    label: &'static str,
+    /// The command it runs.
+    command: CommandId,
+    /// What the command is run with.
+    arguments: CommandArguments,
 }
 
 /// What the message bar shows (GITBASE-032 to GITBASE-035).
@@ -174,6 +220,8 @@ struct MessageBarInfo {
     has_details: bool,
     /// Whether Cancel is offered.
     can_cancel: bool,
+    /// The link the message offers, if any (GITCHANGES-066).
+    action: Option<BarActionView>,
 }
 
 /// All that one drawing of the window needs from the service, read at one moment.
@@ -247,6 +295,8 @@ struct GitChangesWindow {
     window_focus: FocusHandle,
     /// The trees of the sections, by [`TREE_SECTIONS`].
     trees: [Entity<TreeView>; 3],
+    /// The filter boxes of the sections, by [`TREE_SECTIONS`] (GITCHANGES-082).
+    filter_fields: [Entity<TextField>; 3],
     /// The focus handles of the trees.
     tree_focus: [FocusHandle; 3],
     /// The focus handle of the Commit button.
@@ -255,6 +305,12 @@ struct GitChangesWindow {
     amend_focus: FocusHandle,
     /// What is expanded and selected (GITCHANGES-006, GITCHANGES-053, GITCHANGES-055).
     view: ChangesView,
+    /// The trees of the repository as they were read, before the view, filter and sort of the window were applied (GITCHANGES-081, GITCHANGES-082).
+    source_trees: Option<Arc<ChangeTrees>>,
+    /// The top folder of the repository whose source trees are held.
+    source_top_folder: Option<PathBuf>,
+    /// The number of the last tree that was built, so that a tree built after a newer one is dropped (GITCHANGES-082).
+    derived_generation: u64,
     /// The text that the message box shows or that the user typed into it last.
     shown_message: String,
     /// The text of the message box when the service last told of a change.
@@ -283,6 +339,7 @@ impl GitChangesWindow {
         let style = dialog_text_field_style(context);
         let message_field = context.new(|field_context| TextField::with_several_lines("", style, field_context));
         let message_focus = message_field.read(context).focus_handle(context);
+        let filter_fields = Self::new_filter_fields(context);
         let window_focus = context.focus_handle();
         let [unmerged_focus, staged_focus, changes_focus] = [context.focus_handle(), context.focus_handle(), context.focus_handle()];
         let trees = [
@@ -295,11 +352,18 @@ impl GitChangesWindow {
         let amend_focus = context.focus_handle();
         let mut subscriptions = vec![context.subscribe(&message_field, |this, _, event: &TextFieldEvent, context| this.message_changed(event, context))];
         subscriptions.push(context.observe(service, |this, _, context| this.sync(context)));
+        subscriptions.push(context.observe_global::<SettingsRegistry>(Self::settings_changed));
         for section in TREE_SECTIONS {
             if let Some(tree) = trees.get(section_index(section)) {
                 subscriptions.push(context.subscribe(tree, move |this, _, event: &TreeViewEvent, context| this.handle_tree_event(section, *event, context)));
             }
+            if let Some(field) = filter_fields.get(section_index(section)) {
+                subscriptions.push(context.subscribe(field, move |this, _, event: &TextFieldEvent, context| this.filter_field_event(section, event, context)));
+            }
         }
+        let mut view = ChangesView::default();
+        view.set_is_list(SettingsRegistry::get(context, &CHANGES_LIST_VIEW));
+        view.set_filter_shown(SettingsRegistry::get(context, &CHANGES_FILTER_SHOWN));
         Self {
             service: service.clone(),
             docking: docking.clone(),
@@ -307,10 +371,14 @@ impl GitChangesWindow {
             message_focus,
             window_focus,
             trees,
+            filter_fields,
             tree_focus,
             commit_focus,
             amend_focus,
-            view: ChangesView::default(),
+            view,
+            source_trees: None,
+            source_top_folder: None,
+            derived_generation: 0,
             shown_message: String::new(),
             last_service_message: String::new(),
             is_field_enabled: false,
@@ -324,9 +392,22 @@ impl GitChangesWindow {
         }
     }
 
+    /// Returns the three filter boxes, one per section, which keep the focus when clicked (GITCHANGES-082).
+    fn new_filter_fields(context: &mut Context<'_, Self>) -> [Entity<TextField>; 3] {
+        let filter_style = {
+            let theme = ActiveTheme::of(context);
+            TextFieldStyle {
+                caret: to_color(theme.colors.search_box_caret),
+                caret_width: to_pixels(theme.metrics.editor_caret_width),
+                selection: to_color(theme.colors.search_box_selection_fill),
+            }
+        };
+        array::from_fn(|_| context.new(|field_context| TextField::new("", filter_style, field_context).keeping_focus()))
+    }
+
     /// Takes over what the service now holds: the title, the trees with their selection, the message box and the field's enablement.
     fn sync(&mut self, context: &mut Context<'_, Self>) {
-        let (top_folder, trees, message, has_snapshot) = {
+        let (top_folder, source_trees, message, has_snapshot) = {
             let service = self.service.read(context);
             let state = service.state();
             (
@@ -337,17 +418,204 @@ impl GitChangesWindow {
             )
         };
         self.set_title(top_folder.as_deref(), context);
-        let followed = self.view.follow_trees(trees.as_ref(), top_folder.as_deref());
-        if let Some(replaced) = followed.replaced {
-            drop_in_background(replaced, context);
-        }
         self.sync_message_field(&message, has_snapshot, context);
-        let selected = self.view.selected_rows();
-        self.service.update(context, move |service, _| service.set_selected_rows(selected));
-        if followed.did_change {
-            self.sync_tree_views(context);
+        let is_source_changed = self.source_top_folder != top_folder || !same_trees(self.source_trees.as_ref(), source_trees.as_ref());
+        if is_source_changed {
+            self.source_top_folder = top_folder;
+            self.source_trees = source_trees;
+            self.rebuild_trees(context);
         }
+        self.push_view_to_service(context);
         context.notify();
+    }
+
+    /// Tells the service which rows are selected and what the filter box holds, for the commands that act on them (GITCHANGES-060, GITCHANGES-090).
+    fn push_view_to_service(&self, context: &mut Context<'_, Self>) {
+        let selected = self.view.selected_rows();
+        let filter = self.view.filter_text().to_owned();
+        self.service.update(context, move |service, _| {
+            service.set_selected_rows(selected);
+            service.set_filter_text(&filter);
+        });
+    }
+
+    /// Builds the trees that the sections show from the source trees and the view, list mode, filter and sorting of the window, and hands them to
+    /// the view (GITCHANGES-081, GITCHANGES-082). Big trees are built off the user interface thread.
+    fn rebuild_trees(&mut self, context: &mut Context<'_, Self>) {
+        self.derived_generation = self.derived_generation.wrapping_add(1);
+        let generation = self.derived_generation;
+        let source = self.source_trees.clone();
+        let top_folder = self.source_top_folder.clone();
+        let layout = self.view.layout().clone();
+        let Some(source) = source else {
+            let followed = self.view.follow_trees(None, top_folder.as_deref());
+            if let Some(replaced) = followed.replaced {
+                drop_in_background(replaced, context);
+            }
+            self.sync_tree_views(context);
+            return;
+        };
+        if !layout.is_list && layout.filter.is_empty() {
+            let followed = self.view.follow_trees(Some(&source), top_folder.as_deref());
+            if let Some(replaced) = followed.replaced {
+                drop_in_background(replaced, context);
+            }
+            self.sync_tree_views(context);
+            return;
+        }
+        context
+            .spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let built = task_context.background_spawn(async move { Arc::new(source.derive(&layout)) }).await;
+                let _is_updated = window.update(task_context, |this, update_context| {
+                    if this.derived_generation != generation {
+                        drop_in_background(built, update_context);
+                        return;
+                    }
+                    let followed = this.view.follow_trees(Some(&built), top_folder.as_deref());
+                    if let Some(replaced) = followed.replaced {
+                        drop_in_background(replaced, update_context);
+                    }
+                    drop_in_background(built, update_context);
+                    this.sync_tree_views(update_context);
+                    this.push_view_to_service(update_context);
+                    update_context.notify();
+                });
+            })
+            .detach();
+    }
+
+    /// Carries out a change of the settings of the sections, whether the user made it elsewhere or the file was read (ADR 0004).
+    fn settings_changed(&mut self, context: &mut Context<'_, Self>) {
+        let is_list = SettingsRegistry::get(context, &CHANGES_LIST_VIEW);
+        let is_filter_shown = SettingsRegistry::get(context, &CHANGES_FILTER_SHOWN);
+        let mut did_change = false;
+        if self.view.is_list() != is_list {
+            self.view.set_is_list(is_list);
+            did_change = true;
+        }
+        if self.view.is_filter_shown() != is_filter_shown {
+            self.view.set_filter_shown(is_filter_shown);
+            if !is_filter_shown {
+                self.view.set_filter_text(String::new());
+                self.write_filter_fields("", None, context);
+                self.view.set_filter_focused(None);
+            }
+            did_change = true;
+        }
+        if did_change {
+            self.rebuild_trees(context);
+            self.push_view_to_service(context);
+            context.notify();
+        }
+    }
+
+    /// Replaces the text of the filter boxes by `text`, leaving the box at `except` as it is (GITCHANGES-082).
+    fn write_filter_fields(&self, text: &str, except: Option<usize>, context: &mut Context<'_, Self>) {
+        for (index, field) in self.filter_fields.iter().enumerate() {
+            if Some(index) == except || field.read(context).text() == text {
+                continue;
+            }
+            field.update(context, |field, field_context| field.set_text(text, field_context));
+        }
+    }
+
+    /// Reacts to what the user does in the filter box of `section`: typing filters the sections and the first Esc empties the box, the second hides it
+    /// (GITCHANGES-082).
+    fn filter_field_event(&mut self, section: ChangeSection, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
+        match event {
+            TextFieldEvent::Changed => {
+                let text = self.filter_fields.get(section_index(section)).map_or_default(|field| field.read(context).text().to_owned());
+                if text == self.view.filter_text() {
+                    return;
+                }
+                self.view.set_filter_focused(Some(section));
+                self.view.set_filter_text(text.clone());
+                self.write_filter_fields(&text, Some(section_index(section)), context);
+                let filter = text;
+                self.service.update(context, move |service, _| service.set_filter_text(&filter));
+                self.rebuild_trees(context);
+                context.notify();
+            }
+            TextFieldEvent::Cancelled => {
+                if self.view.is_filtering() {
+                    self.apply_filter_text("", context);
+                } else if self.view.is_filter_shown() {
+                    self.view.set_filter_shown(false);
+                    self.view.set_filter_focused(None);
+                    SettingsRegistry::set(context, &CHANGES_FILTER_SHOWN, false);
+                    context.notify();
+                }
+            }
+            TextFieldEvent::Submitted(_) => {}
+        }
+    }
+
+    /// Puts `text` into the filter boxes and filters the sections by it (GITCHANGES-082).
+    fn apply_filter_text(&mut self, text: &str, context: &mut Context<'_, Self>) {
+        self.view.set_filter_text(text.to_owned());
+        self.write_filter_fields(text, None, context);
+        let filter = text.to_owned();
+        self.service.update(context, move |service, _| service.set_filter_text(&filter));
+        self.rebuild_trees(context);
+        context.notify();
+    }
+
+    /// Ticks or hides the filter box (GITCHANGES-080): when it appears, the box of the section whose menu was used gets the focus; when it goes, the text
+    /// goes with it.
+    fn toggle_changes_filter(&mut self, context: &mut Context<'_, Self>) {
+        if self.view.is_filter_shown() {
+            self.view.set_filter_shown(false);
+            self.view.set_filter_focused(None);
+            SettingsRegistry::set(context, &CHANGES_FILTER_SHOWN, false);
+            if self.view.is_filtering() {
+                self.apply_filter_text("", context);
+            } else {
+                context.notify();
+            }
+        } else {
+            self.view.set_filter_shown(true);
+            SettingsRegistry::set(context, &CHANGES_FILTER_SHOWN, true);
+            let section = self.filter_section_to_focus(context);
+            self.view.want_filter_focus(section);
+            self.view.set_filter_focused(Some(section));
+            context.notify();
+        }
+    }
+
+    /// Returns the section whose filter box gets the focus when the filter is shown: the one whose menu was used, or the one that had the focus last.
+    fn filter_section_to_focus(&mut self, context: &Context<'_, Self>) -> ChangeSection {
+        let wanted = self.view.take_menu_section().or_else(|| self.view.last_focused()).or_else(|| self.view.filter_focused());
+        let is_present = |section: ChangeSection| -> bool {
+            if section == ChangeSection::Changes {
+                return true;
+            }
+            let service = self.service.read(context);
+            service.state().snapshot().is_some_and(|snapshot| snapshot.files.iter().any(|file| file.section == section))
+        };
+        wanted.filter(|section| is_present(*section)).unwrap_or(ChangeSection::Changes)
+    }
+
+    /// Shows the files as a list or as trees (GITCHANGES-080, GITCHANGES-081).
+    fn toggle_changes_list_view(&mut self, context: &mut Context<'_, Self>) {
+        let is_list = !self.view.is_list();
+        self.view.set_is_list(is_list);
+        SettingsRegistry::set(context, &CHANGES_LIST_VIEW, is_list);
+        self.rebuild_trees(context);
+        context.notify();
+    }
+
+    /// Replaces the text of the filter boxes and shows them when it is not empty (GITCHANGES-082).
+    fn set_changes_filter(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let text = arguments.get("text").ok_or_else(|| "The text of the filter is missing.".to_owned())?.to_owned();
+        if !self.view.is_filter_shown() && !text.is_empty() {
+            self.view.set_filter_shown(true);
+            SettingsRegistry::set(context, &CHANGES_FILTER_SHOWN, true);
+            let section = self.filter_section_to_focus(context);
+            self.view.set_filter_focused(Some(section));
+            self.view.want_filter_focus(section);
+        }
+        self.apply_filter_text(&text, context);
+        Ok(())
     }
 
     /// Makes the title bar name the repository, when there is one (GITCHANGES-001).
@@ -382,13 +650,18 @@ impl GitChangesWindow {
     /// Tells the trees how many rows they show, which one is selected and where to get the rows that are in view.
     fn sync_tree_views(&self, context: &mut Context<'_, Self>) {
         let source = Rc::new(TreeRowSource::new(&self.view));
+        let is_list = self.view.is_list();
         for section in TREE_SECTIONS {
             let index = section_index(section);
             let Some(tree) = self.trees.get(index) else { continue };
             let row_count = self.view.shown_rows(section).len();
             let selected = self.view.selected_row_index(section);
             let build_source = Rc::clone(&source);
+            let sort = self.view.sort_of(section);
+            let sorting = is_list.then_some((sort.column.name(), sort.is_ascending));
             tree.update(context, |tree, tree_context| {
+                tree.set_columns_shown(is_list, tree_context);
+                tree.set_sorting(sorting, tree_context);
                 tree.set_row_source(row_count, move |range, _| build_source.rows(section, range), selected, tree_context);
             });
         }
@@ -404,6 +677,8 @@ impl GitChangesWindow {
                     section: Some(ChangeSection::Changes),
                     name: "Changes",
                     count: None,
+                    shown_count: None,
+                    label: "Changes".to_owned(),
                     is_expanded: self.view.is_section_expanded(ChangeSection::Changes),
                     is_implemented: true,
                     text: Some("Reading changes..."),
@@ -530,11 +805,52 @@ impl GitChangesWindow {
     fn message_bar_info(service: &GitService) -> Option<MessageBarInfo> {
         let bar: &BarMessage = service.bar_message()?;
         let running: Option<RunningOperationStatus> = service.running_operation();
+        let action = bar.action().map(|action| BarActionView { label: action.label, command: action.command, arguments: action.arguments.clone() });
         Some(MessageBarInfo {
             text: bar.text().to_owned(),
             is_warning: bar.is_warning(),
             has_details: bar.details().is_some(),
             can_cancel: running.is_some_and(|status| status.is_named && status.can_cancel),
+            action,
+        })
+    }
+
+    /// Returns the Amend check box as it is now (GITCHANGES-070, GITCHANGES-071, GITCHANGES-073).
+    fn amend_info(service: &GitService, repository: &RepositoryState, app: &App) -> AmendInfo {
+        let control = if repository.snapshot().is_some_and(|snapshot| snapshot.ongoing_operation.is_none()) {
+            if service.check_toggle_amend().is_ok() { AmendControl::Enabled } else { AmendControl::Disabled }
+        } else {
+            AmendControl::Hidden
+        };
+        AmendInfo {
+            is_checked: service.is_amend_checked(),
+            control,
+            is_implemented: CommandDispatcher::is_implemented(app, TOGGLE_AMEND),
+            commit_id: service.amend_commit_id(),
+        }
+    }
+
+    /// Returns the trees that the sections show, with the view, list mode, filter and sorting applied, for state reads that arrive before the window has
+    /// taken over a newly built tree.
+    fn display_trees(&self, repository: &RepositoryState) -> Option<Arc<ChangeTrees>> {
+        if let Some(trees) = self.view.trees() {
+            return Some(Arc::clone(trees));
+        }
+        let source = repository.trees()?;
+        let layout = self.view.layout();
+        if !layout.is_list && layout.filter.is_empty() { Some(Arc::clone(source)) } else { Some(Arc::new(source.derive(layout))) }
+    }
+
+    /// Returns the filter as the state `git.changes` shows it, or `null` while it is hidden and empty (GITCHANGES-082).
+    fn filter_json(&self) -> serde_json::Value {
+        if !self.view.is_filter_shown() && !self.view.is_filtering() {
+            return serde_json::Value::Null;
+        }
+        serde_json::json!({
+            "text": self.view.filter_text(),
+            "isShown": self.view.is_filter_shown(),
+            "isFiltering": self.view.is_filtering(),
+            "focusedSection": self.view.filter_focused().map(section_name),
         })
     }
 
@@ -567,7 +883,7 @@ impl GitChangesWindow {
         let message_bar = Self::message_bar_info(service);
         let commit = Self::commit_info(service, repository, app);
         let progress = service.read_is_long() || service.running_operation().is_some_and(|status| status.is_long);
-        let amend = AmendInfo { is_checked: false, is_implemented: CommandDispatcher::is_implemented(app, TOGGLE_AMEND) };
+        let amend = Self::amend_info(service, repository, app);
         let is_message_empty = self.message_field.read(app).text().is_empty();
         RenderSummary { notice, sections, branch, commits, message_bar, is_message_empty, commit, amend, progress }
     }
@@ -582,9 +898,10 @@ impl GitChangesWindow {
         let branch = Self::branch_info(repository, app);
         let commits = Self::commits_info(repository, app);
         let commit = Self::commit_info(service, repository, app);
+        let amend = Self::amend_info(service, repository, app);
         let toolbar = toolbar_state(&self.toolbar_buttons().into_iter().map(ToolbarItem::Button).collect::<Vec<_>>(), app);
         let commit_tooltip = commit.tooltip.clone();
-        let context_menu_rows = match (&self.context_row, repository.trees()) {
+        let context_menu_rows = match (&self.context_row, self.display_trees(repository).as_deref()) {
             (Some(target), Some(trees)) => menu_rows_state(&context_menu(target.section, target.row, trees), app),
             _ => serde_json::Value::Array(Vec::new()),
         };
@@ -602,8 +919,11 @@ impl GitChangesWindow {
             },
             "amend": {
                 "label": "Amend",
-                "isChecked": false,
-                "isImplemented": CommandDispatcher::is_implemented(app, TOGGLE_AMEND),
+                "isChecked": amend.is_checked,
+                "isEnabled": amend.control.is_enabled(),
+                "isVisible": amend.control.is_visible(),
+                "isImplemented": amend.is_implemented,
+                "shortId": amend.commit_id,
             },
             "branchBox": { "text": branch.text, "tooltip": branch.tooltip, "isImplemented": branch.is_implemented },
             "toolbar": toolbar,
@@ -618,16 +938,16 @@ impl GitChangesWindow {
             "sections": sections_json,
             "contextMenu": context_menu_rows,
             "isContextMenuOpen": self.context_row.is_some(),
-            "filter": serde_json::Value::Null,
-            "view": "tree",
+            "filter": self.filter_json(),
+            "view": if self.view.is_list() { "list" } else { "tree" },
         })
     }
 
     /// Returns the rows of the state `git.changes` for `part`, and how many rows there are in full.
     fn rows_json(&self, part: StatePart, repository: &RepositoryState) -> (usize, Vec<serde_json::Value>) {
-        let Some(trees) = repository.trees() else { return (0, Vec::new()) };
-        let is_cached = self.view.is_cache_for(trees);
-        let fallback: [Vec<VisibleNode>; 3] = array::from_fn(|index| if is_cached { Vec::new() } else { self.view.rows_for_read(section_at(index), trees) });
+        let Some(trees) = self.display_trees(repository) else { return (0, Vec::new()) };
+        let is_cached = self.view.is_cache_for(&trees);
+        let fallback: [Vec<VisibleNode>; 3] = array::from_fn(|index| if is_cached { Vec::new() } else { self.view.rows_for_read(section_at(index), &trees) });
         let rows_of = |section: ChangeSection| -> &[VisibleNode] {
             if is_cached { self.view.shown_rows(section) } else { fallback.get(section_index(section)).map_or(&[], Vec::as_slice) }
         };
@@ -646,7 +966,7 @@ impl GitChangesWindow {
             let from = start.saturating_sub(section_start);
             let until = end.min(offset).saturating_sub(section_start);
             for row in section_rows.get(from..until).unwrap_or_default() {
-                rows.push(row_state(section, *row, &self.view, trees));
+                rows.push(row_state(section, *row, &self.view, &trees));
             }
         }
         (row_count, rows)
@@ -660,19 +980,20 @@ impl GitChangesWindow {
                 buttons.push(serde_json::json!({
                     "kind": "button",
                     "command": command.as_str(),
-                    "tooltip": all_button_tooltip(command),
+                    "tooltip": all_button_tooltip(command, self.view.is_filtering()),
                     "isImplemented": CommandDispatcher::is_implemented(app, command),
                     "isEnabled": CommandDispatcher::is_enabled(app, command),
                 }));
             }
             let is_open = info.section.is_some_and(|section| self.is_popup(PopupKind::Section(section)));
+            let rows = section_menu();
             buttons.push(serde_json::json!({
                 "kind": "button",
                 "command": "git.section-options",
                 "tooltip": "Options",
-                "isImplemented": CommandDispatcher::is_menu_implemented(app, &section_menu()),
+                "isImplemented": CommandDispatcher::is_menu_implemented(app, &rows),
                 "isEnabled": true,
-                "dropDown": { "command": "git.section-options", "isOpen": is_open, "rows": menu_rows_state(&section_menu(), app) },
+                "dropDown": { "command": "git.section-options", "isOpen": is_open, "rows": menu_rows_state(&rows, app) },
             }));
             buttons
         } else {
@@ -682,6 +1003,8 @@ impl GitChangesWindow {
             "section": info.id,
             "name": info.name,
             "count": info.count,
+            "shownCount": info.shown_count,
+            "label": info.label,
             "isExpanded": info.is_expanded,
             "isImplemented": info.is_implemented,
             "buttons": buttons,
@@ -770,7 +1093,18 @@ impl GitChangesWindow {
             TreeViewEvent::Activated(index) => self.dispatch_activated(section, index, context),
             TreeViewEvent::ButtonPressed { index, command } => self.dispatch_row_button(section, index, command, context),
             TreeViewEvent::ContextMenuRequested { index, position } => self.row_context_requested(section, index, position, context),
+            TreeViewEvent::HeadingClicked(id) => self.heading_clicked(section, id, context),
         }
+    }
+
+    /// Sorts `section` by the column that the heading `id` names, or turns its order around when it is sorted by it already (GITCHANGES-081).
+    fn heading_clicked(&mut self, section: ChangeSection, id: &'static str, context: &mut Context<'_, Self>) {
+        let Some(column) = SortColumn::parse(id) else { return };
+        let current = self.view.sort_of(section);
+        let is_ascending = if current.column == column { !current.is_ascending } else { true };
+        self.view.set_sort(section, SectionSort { column, is_ascending });
+        self.rebuild_trees(context);
+        context.notify();
     }
 
     /// Returns the command arguments for the row at `index` of `section`'s tree, and whether it is a file.
@@ -778,8 +1112,8 @@ impl GitChangesWindow {
         let row = self.view.row_at(section, index)?;
         let service = self.service.read(context);
         let state = service.state();
-        let trees = state.trees()?;
-        let path = row_command_path(section, row, trees);
+        let trees = self.display_trees(state)?;
+        let path = row_command_path(section, row, &trees);
         let is_file = matches!(row, VisibleNode::Node(node_index) if trees.section(section).node(node_index).is_some_and(|node| !node.is_folder));
         Some((CommandArguments::default().with("section", section_name(section)).with("path", path), is_file))
     }
@@ -992,9 +1326,28 @@ impl GitChangesWindow {
 
     /// Opens the "..." menu of `section` (GITCHANGES-080).
     fn open_section_menu(&mut self, section: ChangeSection, bounds: &ToolbarButtonBounds, window: &mut Window, context: &mut Context<'_, Self>) {
-        let border = to_pixels(ActiveTheme::of(context).metrics.git_changes_border);
-        let origin = bounds.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left(), bounds.bottom() + border));
-        self.open_popup(PopupKind::Section(section), section_menu(), origin, window, context);
+        let theme = ActiveTheme::of(context);
+        let border = to_pixels(theme.metrics.git_changes_border);
+        let rows = section_menu();
+        let shapes: Vec<MenuRowShape> =
+            rows.iter().map(|item| if matches!(item, MenuItem::Separator) { MenuRowShape::Separator } else { MenuRowShape::Item }).collect();
+        let longest_label = rows
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Command(id) => Some(CommandDispatcher::label(context, *id)),
+                MenuItem::CommandRow(row) => {
+                    Some(row.shown_label().map_or_else(|| CommandDispatcher::label(context, row.command), |label| SharedString::from(label.to_owned())))
+                }
+                MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator => None,
+            })
+            .map(|label| f32::from(text_width(window, &theme, &label)))
+            .fold(0.0_f32, f32::max);
+        let geometry = MenuGeometry::new(&shapes, longest_label, 0.0, &theme.metrics);
+        let margin = theme.metrics.git_changes_side_inset.get();
+        let left = (f32::from(window.viewport_size().width) - margin - geometry.width).max(0.0);
+        let top = bounds.get().map_or(px(0.0), |bounds| bounds.bottom() + border);
+        self.view.set_menu_section(Some(section));
+        self.open_popup(PopupKind::Section(section), rows, point(px(left), top), window, context);
     }
 
     /// Opens the "..." menu beside the branch box (GITREMOTE-020).
@@ -1040,7 +1393,12 @@ fn create_tree(context: &mut Context<'_, GitChangesWindow>, section: ChangeSecti
             .with_scroll_bar_name(scroll_bar_name)
             .with_focus_handle(focus)
             .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
-            .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill);
+            .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill)
+            .with_columns(TreeColumns {
+                first: TreeColumn { id: "name", heading: "Name" },
+                second: TreeColumn { id: "path", heading: "Path" },
+                first_width: metrics.git_changes_list_path_offset,
+            });
         tree.mark_row_under_pointer(tree_context);
         tree
     })
@@ -1048,7 +1406,20 @@ fn create_tree(context: &mut Context<'_, GitChangesWindow>, section: ChangeSecti
 
 /// Returns a section without a tree, such as Related Items.
 fn fixed_section(id: &'static str, name: &'static str, is_implemented: bool) -> SectionInfo {
-    SectionInfo { id, section: None, name, count: None, is_expanded: false, is_implemented, text: None, all_button: None, tree_rows: 0, has_tree: false }
+    SectionInfo {
+        id,
+        section: None,
+        name,
+        count: None,
+        shown_count: None,
+        label: name.to_owned(),
+        is_expanded: false,
+        is_implemented,
+        text: None,
+        all_button: None,
+        tree_rows: 0,
+        has_tree: false,
+    }
 }
 
 /// Returns a section that holds a tree, as it is now.
@@ -1066,11 +1437,19 @@ fn tree_section(
         ChangeSection::Staged => count.map(|_| UNSTAGE_ALL),
         ChangeSection::Unmerged => None,
     };
+    let shown_count = window.view.trees().map(|trees| count_64(trees.section(section).file_count())).or(count);
+    let label = match count {
+        Some(total) if window.view.is_filtering() => format!("{name} ({} of {total})", shown_count.unwrap_or(total)),
+        Some(total) if total > 0 => format!("{name} ({total})"),
+        Some(_) | None => name.to_owned(),
+    };
     SectionInfo {
         id: section_name(section),
         section: Some(section),
         name,
         count,
+        shown_count,
+        label,
         is_expanded,
         is_implemented: true,
         text,
@@ -1124,9 +1503,15 @@ fn section_argument(arguments: &CommandArguments) -> Result<ChangeSection, Strin
     section_of_name(name).ok_or_else(|| format!("There is no section {name}."))
 }
 
-/// Returns the tooltip of the button that stages or unstages all files (GITCHANGES-007).
-fn all_button_tooltip(command: CommandId) -> &'static str {
-    if matches!(command, STAGE_ALL) { "Stage All" } else { "Unstage All" }
+/// Returns the tooltip of the button that stages or unstages all files (GITCHANGES-007, GITCHANGES-060). With the filter on, it says that only the files
+/// shown are covered.
+fn all_button_tooltip(command: CommandId, is_filtering: bool) -> &'static str {
+    match (matches!(command, STAGE_ALL), is_filtering) {
+        (true, true) => "Stage All Shown",
+        (true, false) => "Stage All",
+        (false, true) => "Unstage All Shown",
+        (false, false) => "Unstage All",
+    }
 }
 
 /// Runs `command` with `arguments` once the current update is over, as a click or a key of the window does.
@@ -1153,6 +1538,19 @@ fn command_handler(id: CommandId, window: &Entity<GitChangesWindow>) -> CommandH
         OPEN_CHANGED_FILE => Rc::new(move |arguments, app| entity.update(app, |this, context| this.open_changed_file(arguments, context))),
         COLLAPSE_ALL_CHANGES => Rc::new(move |arguments, app| entity.update(app, |this, context| this.collapse_all_changes(arguments, context))),
         EXPAND_ALL_CHANGES => Rc::new(move |arguments, app| entity.update(app, |this, context| this.expand_all_changes(arguments, context))),
+        TOGGLE_CHANGES_LIST_VIEW => Rc::new(move |_, app| {
+            entity.update(app, |this, context| {
+                this.toggle_changes_list_view(context);
+                Ok(())
+            })
+        }),
+        TOGGLE_CHANGES_FILTER => Rc::new(move |_, app| {
+            entity.update(app, |this, context| {
+                this.toggle_changes_filter(context);
+                Ok(())
+            })
+        }),
+        SET_CHANGES_FILTER => Rc::new(move |arguments, app| entity.update(app, |this, context| this.set_changes_filter(arguments, context))),
         _ => Rc::new(|_, _| Err("The Git Changes window does not know this command.".to_owned())),
     }
 }
@@ -1174,6 +1572,7 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
         let handler = command_handler(command.id, &window);
         CommandDispatcher::register(app, command, Some(handler))?;
     }
+    set_section_menu_labels(app);
     let state_window = window.downgrade();
     StateRegistry::register_long(
         app,
@@ -1190,6 +1589,23 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
     CommandDispatcher::register(app, commit_or_stash_command(), Some(commit_or_stash))?;
     window.update(app, GitChangesWindow::sync);
     Ok(())
+}
+
+/// Gives the rows of the section menu their labels, which say what the row does now (GITCHANGES-080). They come from the settings, which the window keeps
+/// in step with, so that a label can be read while the window is being updated.
+fn set_section_menu_labels(app: &mut App) {
+    CommandDispatcher::set_label(
+        app,
+        TOGGLE_CHANGES_LIST_VIEW,
+        Rc::new(|label_app| {
+            SharedString::from(if SettingsRegistry::get(label_app, &CHANGES_LIST_VIEW) { "Switch to Tree View" } else { "Switch to List View" })
+        }),
+    );
+    CommandDispatcher::set_label(
+        app,
+        TOGGLE_CHANGES_FILTER,
+        Rc::new(|label_app| SharedString::from(if SettingsRegistry::get(label_app, &CHANGES_FILTER_SHOWN) { "Hide Filter" } else { "Show Filter" })),
+    );
 }
 
 /// Lets the commands that set changes aside run only while there is a usable repository and no merge or the like is in progress
@@ -1231,8 +1647,29 @@ fn set_commit_condition_labels(app: &mut App, service: &Entity<GitService>) {
     }
 }
 
+/// Returns the gray placeholder text of the filter box with the debug selector `selector` (GITCHANGES-082).
+fn filter_placeholder(selector: String, theme: &Theme) -> Div {
+    let (metrics, colors) = (&theme.metrics, &theme.colors);
+    div()
+        .debug_selector(move || selector)
+        .absolute()
+        .left(to_pixels(metrics.git_changes_filter_text_inset))
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .text_color(to_color(colors.git_box_placeholder))
+        .child("Type here to filter the list")
+}
+
 impl Render for GitChangesWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(section) = self.view.take_filter_focus()
+            && let Some(field) = self.filter_fields.get(section_index(section))
+        {
+            let handle = field.read(context).focus_handle(context);
+            context.defer_in(window, move |_this, focus_window, focus_context| focus_window.focus(&handle, focus_context));
+        }
         self.open_pending_context_menu(window, context);
         self.keep_focus_on_usable_control(window, context);
         let theme = ActiveTheme::of(context);
@@ -1285,8 +1722,8 @@ impl GitChangesWindow {
         let items = {
             let service = self.service.read(context);
             let state = service.state();
-            match state.trees() {
-                Some(trees) => context_menu(target.section, target.row, trees),
+            match self.display_trees(state) {
+                Some(trees) => context_menu(target.section, target.row, &trees),
                 None => Vec::new(),
             }
         };
@@ -1339,7 +1776,7 @@ impl GitChangesWindow {
             .child(self.render_message_box(summary, theme, window, context))
             .child(self.render_commit_row(summary, theme, window, context))
             .child(self.render_sections(summary, theme, window, context, hover_line))
-            .child(Self::render_stashes_header(summary, theme, window, context, hover_line));
+            .child(Self::render_stashes_header(summary, theme, window, context, hover_line, self.view.is_filtering()));
         let scrolled = div().id("git-changes-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(inner);
         div()
             .relative()
@@ -1373,6 +1810,15 @@ impl GitChangesWindow {
             .text_color(to_color(colors.git_message_bar_text))
             .child(div().flex_none().child(icon(glyph, window)))
             .child(div().flex_1().min_w_0().whitespace_normal().child(info.text.clone()));
+        if let Some(action) = &info.action {
+            let command = action.command;
+            let arguments = action.arguments.clone();
+            let click = context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+                let outcome = CommandDispatcher::run(command, &arguments, context);
+                tracing::debug!(?outcome, "message bar action clicked");
+            });
+            bar = bar.child(link_element("git-message-bar-action", action.label, theme, click));
+        }
         if info.has_details {
             let click = context.listener(|_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| Self::show_details(context));
             bar = bar.child(link_element("git-message-bar-details", "Details", theme, click));
@@ -1664,17 +2110,31 @@ impl GitChangesWindow {
         div().flex().flex_row().items_center().flex_none().w_full().mt(to_pixels(metrics.git_changes_commit_gap)).child(split).child(amend).into_any_element()
     }
 
-    /// Returns the Amend check box and its label (GITCHANGES-070).
+    /// Returns the Amend check box and its label, with the short id of the commit it replaces while it is ticked (GITCHANGES-070, GITCHANGES-071,
+    /// GITCHANGES-073).
     fn render_amend(&self, amend: &AmendInfo, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+        if !amend.control.is_visible() {
+            return div().into_any_element();
+        }
         let (metrics, colors) = (&theme.metrics, &theme.colors);
         let bounds = ToolbarButtonBounds::default();
         let tip_bounds = Rc::clone(&bounds);
         let focus = self.amend_focus.clone();
-        let (outline, label_color) = if amend.is_implemented {
+        let is_enabled = amend.control.is_enabled();
+        let (outline, label_color) = if !is_enabled {
+            (colors.text_disabled, colors.text_disabled)
+        } else if amend.is_implemented {
             (colors.git_amend_box_outline, colors.git_amend_label)
         } else {
             (colors.not_implemented_text, colors.not_implemented_text)
         };
+        let short_id = amend.commit_id.clone().filter(|_| amend.is_checked).map(|id| {
+            div()
+                .debug_selector(|| "git-amend-commit".to_owned())
+                .ml(to_pixels(metrics.git_changes_amend_commit_gap))
+                .text_color(to_color(if is_enabled { colors.link_text } else { colors.text_disabled }))
+                .child(id)
+        });
         div()
             .id("git-amend")
             .debug_selector(|| "git-amend".to_owned())
@@ -1685,12 +2145,16 @@ impl GitChangesWindow {
             .ml(to_pixels(metrics.git_changes_amend_gap))
             .gap(to_pixels(metrics.git_changes_amend_label_gap))
             .track_focus(&focus)
-            .on_click(context.listener(|_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+            .on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+                if !is_enabled {
+                    return;
+                }
                 let outcome = CommandDispatcher::run(TOGGLE_AMEND, &CommandArguments::default(), context);
                 tracing::debug!(?outcome, "Amend clicked");
             }))
             .child(outlined_check_box(amend.is_checked, "git-amend-box", (metrics.git_changes_amend_box, metrics.git_changes_amend_box), outline, label_color))
             .child(div().text_color(to_color(label_color)).child("Amend"))
+            .children(short_id)
             .child(record_bounds(Rc::clone(&bounds)))
             .tooltip(TooltipView::builder_below(move |_| SharedString::from("Amend the latest commit of the branch with this commit."), tip_bounds, false))
             .into_any_element()
@@ -1706,14 +2170,20 @@ impl GitChangesWindow {
         hover_line: HoverLineExtension,
     ) -> AnyElement {
         let metrics = &theme.metrics;
-        let min_height = sections_min_height(summary, theme);
+        let is_filter_shown = self.view.is_filter_shown();
+        let min_height = sections_min_height(summary, theme, is_filter_shown);
         let mut area = div().flex_1().flex().flex_col().min_w_0().mt(to_pixels(metrics.git_changes_sections_gap)).min_h(px(min_height));
         for info in summary.sections.iter().filter(|info| info.id != "stashes") {
-            area = area.child(Self::render_section_header(info, theme, window, context, hover_line));
-            if let Some(section) = info.section {
+            area = area.child(Self::render_section_header(info, theme, window, context, hover_line, self.view.is_filtering()));
+            if let Some(section) = info.section
+                && info.is_expanded
+            {
+                if is_filter_shown {
+                    area = area.child(self.render_filter_box(section, theme, window, context));
+                }
                 if info.has_tree {
                     area = area.child(self.render_tree_box(info, section, theme, context));
-                } else if info.is_expanded
+                } else if !self.view.is_filtering()
                     && let Some(text) = info.text
                 {
                     area = area.child(Self::render_empty_section(text, theme));
@@ -1723,18 +2193,77 @@ impl GitChangesWindow {
         area.into_any_element()
     }
 
+    /// Returns the filter box of `section`: as wide as its rows, with its placeholder in gray and a magnifier at its right end (GITCHANGES-082).
+    fn render_filter_box(&self, section: ChangeSection, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let (metrics, colors) = (&theme.metrics, &theme.colors);
+        let index = section_index(section);
+        let name = section_name(section);
+        let selector = format!("git-filter-{name}");
+        let focus = self.filter_fields.get(index).cloned().map(|field| field.read(context).focus_handle(context));
+        let shows_placeholder = self.view.filter_text().is_empty();
+        let placeholder = filter_placeholder(format!("git-filter-{name}-placeholder"), theme);
+        let icon_selector = format!("git-filter-{name}-icon");
+        let mut box_element = div()
+            .id(ElementId::Name(selector.clone().into()))
+            .debug_selector(move || selector)
+            .relative()
+            .flex_none()
+            .w_full()
+            .h(to_pixels(metrics.git_changes_filter_height))
+            .mt(to_pixels(metrics.git_changes_filter_gap))
+            .bg(to_color(colors.search_box_fill))
+            .border_1()
+            .border_color(to_color(colors.search_box_border));
+        if let Some(focus) = focus {
+            box_element = box_element.on_mouse_down(
+                MouseButton::Left,
+                context.listener(move |this: &mut Self, _: &MouseDownEvent, click_window: &mut Window, context: &mut Context<'_, Self>| {
+                    if !click_window.default_prevented() {
+                        click_window.focus(&focus, context);
+                        this.view.set_filter_focused(Some(section));
+                        context.notify();
+                        click_window.prevent_default();
+                    }
+                }),
+            );
+        }
+        if let Some(field) = self.filter_fields.get(index) {
+            box_element = box_element.child(
+                div()
+                    .size_full()
+                    .pl(to_pixels(metrics.git_changes_filter_text_inset))
+                    .pr(px(metrics.git_changes_filter_glyph_size.get()
+                        + metrics.git_changes_filter_glyph_right.get()
+                        + metrics.git_changes_filter_text_glyph_gap.get()))
+                    .flex()
+                    .items_center()
+                    .text_color(to_color(colors.search_box_text))
+                    .child(field.clone()),
+            );
+        }
+        let glyph = icon_of_size("search", metrics.git_changes_filter_glyph_size, window).debug_selector(move || icon_selector);
+        box_element
+            .children(shows_placeholder.then_some(placeholder))
+            .child(div().absolute().right(to_pixels(metrics.git_changes_filter_glyph_right)).top_0().bottom_0().flex().items_center().child(glyph))
+            .into_any_element()
+    }
+
     /// Returns the header of a section (GITCHANGES-006, GITCHANGES-007).
-    fn render_section_header(info: &SectionInfo, theme: &Theme, window: &Window, context: &Context<'_, Self>, extension: HoverLineExtension) -> AnyElement {
+    fn render_section_header(
+        info: &SectionInfo,
+        theme: &Theme,
+        window: &Window,
+        context: &Context<'_, Self>,
+        extension: HoverLineExtension,
+        is_filtering: bool,
+    ) -> AnyElement {
         let metrics = &theme.metrics;
         let colors = &theme.colors;
         let group_name = SharedString::from(format!("git-section-header-{}", info.id));
         let hover_line = section_hover_line(group_name.clone(), theme, extension);
         let arrow = if info.is_expanded { "chevron-expanded" } else { "chevron-collapsed" };
         let text_color = if info.is_implemented { colors.git_section_name } else { colors.not_implemented_text };
-        let label = match info.count {
-            Some(count) if count > 0 => format!("{} ({count})", info.name),
-            Some(_) | None => info.name.to_owned(),
-        };
+        let label = info.label.clone();
         let mut title = div()
             .id(ElementId::Name(format!("git-section-{}-title", info.id).into()))
             .debug_selector({
@@ -1761,7 +2290,7 @@ impl GitChangesWindow {
                 run_command_later(context, TOGGLE_CHANGES_SECTION, arguments);
             }));
         }
-        let buttons = Self::render_section_buttons(info, theme, window, context);
+        let buttons = Self::render_section_buttons(info, theme, window, context, is_filtering);
         div()
             .debug_selector({
                 let id = info.id;
@@ -1782,12 +2311,12 @@ impl GitChangesWindow {
     }
 
     /// Returns the buttons at the right end of a section's header (GITCHANGES-006, GITCHANGES-007).
-    fn render_section_buttons(info: &SectionInfo, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+    fn render_section_buttons(info: &SectionInfo, theme: &Theme, window: &Window, context: &Context<'_, Self>, is_filtering: bool) -> Div {
         let metrics = &theme.metrics;
         let mut buttons = div().flex().flex_row().items_center().flex_none().h_full();
         if let Some(command) = info.all_button {
-            let (selector, icon_name, tooltip) =
-                if command == STAGE_ALL { ("git.stage-all-button", "stage", "Stage All") } else { ("git.unstage-all-button", "unstage", "Unstage All") };
+            let (selector, icon_name) = if command == STAGE_ALL { ("git.stage-all-button", "stage") } else { ("git.unstage-all-button", "unstage") };
+            let tooltip = all_button_tooltip(command, is_filtering);
             let bounds = ToolbarButtonBounds::default();
             let tip_bounds = Rc::clone(&bounds);
             let button = div()
@@ -1906,9 +2435,10 @@ impl GitChangesWindow {
         window: &Window,
         context: &Context<'_, Self>,
         hover_line: HoverLineExtension,
+        is_filtering: bool,
     ) -> AnyElement {
         match summary.sections.iter().find(|info| info.id == "stashes") {
-            Some(info) => Self::render_section_header(info, theme, window, context, hover_line),
+            Some(info) => Self::render_section_header(info, theme, window, context, hover_line, is_filtering),
             None => div().into_any_element(),
         }
     }
@@ -1917,6 +2447,15 @@ impl GitChangesWindow {
 /// Returns `rows` as the number that flex grow takes, capped at the largest `u16`, which is exact in `f32`.
 fn row_grow(rows: usize) -> f32 {
     f32::from(u16::try_from(rows).unwrap_or(u16::MAX))
+}
+
+/// Returns whether both are the same tree, which is when both are none or both are the same one.
+fn same_trees(one: Option<&Arc<ChangeTrees>>, other: Option<&Arc<ChangeTrees>>) -> bool {
+    match (one, other) {
+        (None, None) => true,
+        (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+        (Some(_), None) | (None, Some(_)) => false,
+    }
 }
 
 /// Returns the arrow at the right end of the branch box (GITCHANGES-020).
@@ -1954,12 +2493,15 @@ fn section_hover_line(group_name: SharedString, theme: &Theme, extension: HoverL
 }
 
 /// Returns the minimum height that the sections above Stashes take, so that a window that is too low scrolls as a whole (GITCHANGES-004).
-fn sections_min_height(summary: &RenderSummary, theme: &Theme) -> f32 {
+fn sections_min_height(summary: &RenderSummary, theme: &Theme, is_filter_shown: bool) -> f32 {
     let metrics = &theme.metrics;
     let mut total = 0.0;
     for info in summary.sections.iter().filter(|info| info.id != "stashes") {
         total += metrics.git_changes_section_header_height.get();
         if let Some(section) = info.section {
+            if is_filter_shown && info.is_expanded {
+                total += metrics.git_changes_filter_height.get() + metrics.git_changes_filter_gap.get();
+            }
             if info.has_tree {
                 let min_rows = info.tree_rows.min(metrics.git_changes_min_tree_rows).max(1);
                 total += row_grow(min_rows) * metrics.git_changes_tree_row_height.get()

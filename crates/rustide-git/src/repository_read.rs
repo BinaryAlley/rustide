@@ -10,8 +10,8 @@ use std::{
 };
 
 use crate::{
-    CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, OngoingOperation, OngoingOperationKind, RepositoryReading, RepositorySnapshot,
-    operation_files::OperationFiles, repository_status::RepositoryStatus, running_program::RunningProgram,
+    CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, RepositoryReading,
+    RepositorySnapshot, operation_files::OperationFiles, repository_status::RepositoryStatus, running_program::RunningProgram,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
@@ -77,6 +77,7 @@ impl RepositoryRead {
         let commit_counts = self.count_commits(&status)?;
         let is_gone = status.commit.is_some() && status.commit_counts.is_none();
         let prepared_message = ongoing_operation.is_some().then(|| self.read_prepared_message(&place.data)).flatten();
+        let last_commit = status.commit.as_ref().and_then(|_| self.read_last_commit());
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
         Ok(RepositorySnapshot {
             top_folder: place.top,
@@ -87,6 +88,7 @@ impl RepositoryRead {
             commit_counts,
             ongoing_operation,
             prepared_message,
+            last_commit,
             files: status.files,
             ignored_folders: status.ignored_folders,
             ignored_files: status.ignored_files,
@@ -213,6 +215,13 @@ impl RepositoryRead {
         let run = self.run(Some(&self.folder), &["stripspace", "--strip-comments"], prepared.into(), read_text);
         let message = run.and_then(GitRun::into_output).ok()?;
         (!message.is_empty()).then_some(message)
+    }
+
+    /// Returns the commit that is checked out, with its short id and its message, for amending (GITCHANGES-071).
+    fn read_last_commit(&self) -> Option<LastCommit> {
+        let text = self.run_in_folder(&["log", "-1", "--format=%h%x00%B"], read_text).ok()?.into_output().ok()?;
+        let (short_id, message) = text.split_once('\0')?;
+        Some(LastCommit { short_id: short_id.to_owned(), message: message.to_owned() })
     }
 
     /// Returns the name of a branch that is at `commit`, if there is one; one of the repository itself comes before one on the server.

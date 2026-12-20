@@ -1,8 +1,33 @@
-//! The [`BarMessage`] type.
+//! The [`BarMessage`] and [`BarAction`] types.
 
+use rustide_commands::{CommandArguments, CommandId};
 use serde_json::{Value, json};
 
 use crate::{FailureReason, GitMessage, OperationOutcome, operation_kind::OperationKind};
+
+/// A link in the message bar that runs a command, such as "Stage the Rename" (GITCHANGES-066).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BarAction {
+    /// The text of the link.
+    pub(crate) label: &'static str,
+    /// The command it runs.
+    pub(crate) command: CommandId,
+    /// What the command is run with.
+    pub(crate) arguments: CommandArguments,
+}
+
+impl BarAction {
+    /// Returns the action as automation shows it.
+    fn to_json(&self) -> Value {
+        let arguments: serde_json::Map<String, Value> =
+            self.arguments.names().filter_map(|name| self.arguments.get(name).map(|value| (name.to_owned(), Value::String(value.to_owned())))).collect();
+        json!({
+            "label": self.label,
+            "command": self.command.as_str(),
+            "arguments": arguments,
+        })
+    }
+}
 
 /// What the message bar of the Git Changes window says about the last operation (GITBASE-034).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,17 +38,29 @@ pub(crate) struct BarMessage {
     text: String,
     /// Everything that Git and the user's hooks wrote.
     details: Option<GitMessage>,
+    /// The link that the message offers, if any.
+    action: Option<BarAction>,
 }
 
 impl BarMessage {
     /// Creates a message that is about no failure.
     pub(crate) fn information(text: impl Into<String>) -> Self {
-        Self { is_warning: false, text: text.into(), details: None }
+        Self { is_warning: false, text: text.into(), details: None, action: None }
+    }
+
+    /// Creates a message that is about no failure and offers the link `action`.
+    pub(crate) fn information_with_action(text: impl Into<String>, action: BarAction) -> Self {
+        Self { is_warning: false, text: text.into(), details: None, action: Some(action) }
+    }
+
+    /// Creates a message about something that did not work, which `problem` says in a sentence.
+    pub(crate) fn warning(text: impl Into<String>) -> Self {
+        Self { is_warning: true, text: text.into(), details: None, action: None }
     }
 
     /// Creates the message that an operation of `kind` did not work because of `problem`, which is a sentence.
     pub(crate) fn failure(kind: OperationKind, problem: &str) -> Self {
-        Self { is_warning: true, text: format!("{}. {problem}", kind.failure()), details: None }
+        Self { is_warning: true, text: format!("{}. {problem}", kind.failure()), details: None, action: None }
     }
 
     /// Returns the message for an operation of `kind` that ended with `outcome`, which is `None` when nobody knows how it ended. Most that succeed have none.
@@ -51,7 +88,7 @@ impl BarMessage {
                         )
                     }
                 };
-                Some(Self { is_warning: true, text: text.trim_end().to_owned(), details: Some(message.clone()) })
+                Some(Self { is_warning: true, text: text.trim_end().to_owned(), details: Some(message.clone()), action: None })
             }
             None => Some(Self::failure(kind, "Nobody knows how it ended, because Git could not be followed.")),
         }
@@ -67,6 +104,11 @@ impl BarMessage {
         self.details.as_ref()
     }
 
+    /// Returns the link that the message offers, if any.
+    pub(crate) const fn action(&self) -> Option<&BarAction> {
+        self.action.as_ref()
+    }
+
     /// Returns whether the message is about something that did not work, so that it stays when the next operation starts.
     pub(crate) const fn is_warning(&self) -> bool {
         self.is_warning
@@ -74,12 +116,18 @@ impl BarMessage {
 
     /// Returns the message as automation shows it.
     pub(crate) fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "kind": if self.is_warning { "warning" } else { "information" },
             "text": self.text,
             "details": self.details.as_ref().map(GitMessage::as_str),
             "isShortened": self.details.as_ref().is_some_and(GitMessage::is_shortened),
-        })
+        });
+        if let Some(action) = &self.action
+            && let Value::Object(fields) = &mut value
+        {
+            fields.insert("action".to_owned(), action.to_json());
+        }
+        value
     }
 }
 

@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf, is_separator},
 };
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath};
+use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath, changes_filter::ChangesFilter};
 
 /// Everything the Git parts show about a repository, as it was at one moment (GITBASE-010). It never changes; the next read makes a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +27,8 @@ pub struct RepositorySnapshot {
     pub ongoing_operation: Option<OngoingOperation>,
     /// The commit message that Git prepared for the merge or the like in progress, without its comments, or `None` when there is none (GITCONFLICT-025).
     pub prepared_message: Option<String>,
+    /// The commit that is checked out, with its short id and its message, or `None` while there is none (GITCHANGES-071).
+    pub last_commit: Option<LastCommit>,
     /// The changed files, sorted by the bytes of their paths and then by section.
     pub files: Vec<ChangedFile>,
     /// Folders that hold nothing but ignored files, such as build output: a change in them changes nothing here. There are at most
@@ -70,7 +72,12 @@ impl RepositorySnapshot {
     /// Returns the files that an operation on `section` has to name for `place`, sorted: the file there, or else all files below it, and all of the section
     /// without a place. A renamed file has two names.
     pub(crate) fn files_at(&self, section: ChangeSection, place: Option<&RepositoryPath>) -> Vec<RepositoryPath> {
-        let in_section = || self.files.iter().filter(|file| file.section == section);
+        self.files_at_matching(section, place, None)
+    }
+
+    /// Returns the files of `section` at `place` whose names or folders contain `filter`, when there is text in the filter box (GITCHANGES-060).
+    pub(crate) fn files_at_matching(&self, section: ChangeSection, place: Option<&RepositoryPath>, filter: Option<&ChangesFilter>) -> Vec<RepositoryPath> {
+        let in_section = || self.files.iter().filter(|file| file.section == section && filter.is_none_or(|filter| filter.matches(&file.path)));
         let names = |file: &ChangedFile| {
             let old_path = file.old_path.clone().filter(|_| file.kind == ChangeKind::Renamed);
             [Some(file.path.clone()), old_path].into_iter().flatten()
@@ -85,6 +92,12 @@ impl RepositorySnapshot {
         paths.sort_unstable();
         paths.dedup();
         paths
+    }
+
+    /// Returns whether the last commit of the branch is already on a server branch (GITCHANGES-074). It is when the branch has no commits that the server
+    /// does not have, in a repository with a remote that was fetched.
+    pub(crate) fn is_last_commit_on_server(&self) -> bool {
+        self.commit.is_some() && self.commit_counts.is_some_and(|counts| counts.outgoing == 0)
     }
 
     /// Returns the path in the repository of the open document at `path`, or `None` when it is not in it or lies in Git's own data. Letters that differ only in
@@ -127,6 +140,16 @@ fn path_below(top_folder: &Path, path: &[u8], is_same: fn(&[u8], &[u8]) -> bool)
     let is_plain = rest.split(|byte| *byte == b'/').all(|name| !matches!(name, b"" | b"." | b".."));
     (is_same(beginning, &top_folder) && is_plain).then(|| RepositoryPath::from_bytes(rest.to_vec()))
 }
+
+/// The last commit of the branch, as amending needs it (GITCHANGES-071).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastCommit {
+    /// The short id of the commit, such as `1a2b3c4d`.
+    pub short_id: String,
+    /// The whole message of the commit.
+    pub message: String,
+}
+
 
 /// The branch on the server that a branch follows.
 #[derive(Debug, Clone, PartialEq, Eq)]

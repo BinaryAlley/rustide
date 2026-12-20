@@ -113,3 +113,21 @@ fn take_from_disk_when_the_text_was_edited_since_should_change_nothing() {
     assert!(taken.is_err());
     assert_eq!((fixture.text().as_str(), shown(&fixture, ["encoding"])), ("xone\n", [json!("UTF-8")]));
 }
+
+/// Covers OUTSIDE-030: a document whose file is gone from the disk keeps its text and counts as changed, so that saving writes it again.
+#[test]
+fn mark_file_missing_when_called_should_keep_the_text_and_count_as_changed() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Shelf.txt", "one\ntwo\n").expect("the file opens");
+    let editor = editor(&fixture).expect("the document is open");
+    let before = (fixture.text(), fixture.context.read(|app| editor.read(app).is_dirty()));
+
+    // Act
+    fixture.context.update(|app| editor.update(app, DocumentView::mark_file_missing));
+    let after = (fixture.text(), fixture.context.read(|app| editor.read(app).is_dirty()));
+
+    // Assert
+    assert_eq!(before, ("one\ntwo\n".to_owned(), false));
+    assert_eq!(after, ("one\ntwo\n".to_owned(), true), "the text stays and the document counts as changed");
+}

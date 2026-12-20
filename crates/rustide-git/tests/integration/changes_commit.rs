@@ -254,8 +254,10 @@ fn toolbar_when_the_window_opens_should_have_the_buttons_of_later_stages() {
     changes.click("git-additional-operations-button");
 
     // Assert
-    assert_eq!(toolbar, names.map(marked));
-    assert_eq!(menu, rows.map(marked));
+    let expected_toolbar = [marked(names[0]), marked(names[1]), marked(names[2]), marked(names[3]), names[4].to_owned()];
+    let expected_menu = rows.iter().map(|name| if *name == file_manager || *name == terminal { (*name).to_owned() } else { marked(name) }).collect::<Vec<_>>();
+    assert_eq!(toolbar, expected_toolbar);
+    assert_eq!(menu, expected_menu);
     assert!(changes.is_drawn("menu-0"), "the menu opens, so that its red rows can be seen");
 }
 
@@ -281,7 +283,7 @@ fn commit_button_when_files_changed_should_say_what_it_commits() {
 
         // Assert
         assert_eq!(button(&changes), (label.to_owned(), Some(json!(is_enabled))), "case: {files:?}");
-        assert_eq!(changes.field("/amend/isImplemented"), Some(json!(false)), "amending comes with stage 2");
+        assert_eq!(changes.field("/amend/isImplemented"), Some(json!(true)), "amending works since stage 2");
     }
     let changes = ChangesWindow::with_files(only_new()).expect("the window opens");
     changes.git.shell.context.update(|app| SettingsRegistry::set(app, &COMMIT_ALL_INCLUDES_NEW_FILES, false));

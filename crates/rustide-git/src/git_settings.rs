@@ -18,9 +18,20 @@ pub const ASK_BEFORE_USING_UNSAVED_FILES: Setting<bool> = Setting {
     description: "Ask before staging or committing files that have unsaved changes in the editor. When this is off, they are saved without asking.",
 };
 
+/// Whether the sections of the Git Changes window show their files as a list with Name and Path columns instead of a tree (GITCHANGES-080, GITCHANGES-081).
+pub const CHANGES_LIST_VIEW: Setting<bool> = Setting {
+    name: "git.changes-list-view",
+    default: false,
+    description: "Show the files of the Git Changes window as a list with Name and Path columns instead of a tree.",
+};
+
+/// Whether the filter box of the sections of the Git Changes window is shown (GITCHANGES-080, GITCHANGES-082).
+pub const CHANGES_FILTER_SHOWN: Setting<bool> =
+    Setting { name: "git.changes-filter-shown", default: false, description: "Show the filter box of the Git Changes window." };
+
 /// Registers the settings of this file.
 pub(crate) fn register_git_settings(app: &mut App) {
-    for setting in [COMMIT_ALL_INCLUDES_NEW_FILES, ASK_BEFORE_USING_UNSAVED_FILES] {
+    for setting in [COMMIT_ALL_INCLUDES_NEW_FILES, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_LIST_VIEW, CHANGES_FILTER_SHOWN] {
         if let Err(name) = SettingsRegistry::register(app, &setting) {
             tracing::warn!(name, "a setting of Git is already registered");
         }

@@ -11,21 +11,24 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, SharedString, Subscription, Task, WeakEntity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
-    AgentPermissions, BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, ExitWork,
-    GIT_FOLDER_REFUSAL, OutputService, QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage,
-    drop_in_background, register_exit_work,
+    AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
+    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RenamedFiles, SettingsRegistry,
+    SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background, follow_changed_files, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::Value;
 
 use crate::{
-    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, FailureReason, GitOperation, GitServiceOptions, OngoingOperation,
-    OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
-    bar_message::BarMessage,
+    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitScope, FailureReason, GitOperation, GitServiceOptions,
+    OngoingOperation, OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot,
+    SystemProgramStarter,
+    bar_message::{BarAction, BarMessage},
     change_marks,
+    changes_commands::STAGE_RENAME,
+    changes_questions::{AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions, undo_question},
     changes_selection::SelectedRows,
     commit_messages::{CommitMessages, committed_text},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
@@ -34,13 +37,17 @@ use crate::{
     git_status_bar::register_git_status_bar,
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
-    operation_command::{OperationCommand, OperationProblem},
+    operation_command::{OperationCommand, OperationContext, OperationProblem},
     operation_kind::OperationKind,
     operation_list::{OperationList, RequestedOperation},
+    program_starter::ProgramStarter,
     repository_state::RepositoryState,
     saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
     solution_explorer as solution_explorer_provider,
 };
+
+/// The command that ticks or unticks the Amend check box (GITCHANGES-070).
+pub(crate) const TOGGLE_AMEND: CommandId = CommandId::new("git.toggle-amend");
 
 /// How long nothing has to change before the repository is read again (GITBASE-013).
 const PAUSE: Duration = Duration::from_millis(500);
@@ -158,6 +165,43 @@ pub struct GitService {
     _following: Task<()>,
     /// The subscriptions to the solution and the documents, and to the end of Rustide.
     _subscriptions: Vec<Subscription>,
+    /// Starts the file manager and terminals for the repository's folder (GITREMOTE-022).
+    program_starter: Arc<dyn ProgramStarter>,
+    /// Whether the Amend check box is ticked, and the message that ticking it put into the message box (GITCHANGES-070, GITCHANGES-071).
+    amend: AmendState,
+    /// The files on disk that the operation that runs changes, so that open documents follow them when it succeeded (GITBASE-052).
+    running_changed_paths: Vec<PathBuf>,
+    /// The text of the filter box of the sections, which Stage All and Unstage All then act on (GITCHANGES-060).
+    filter_text: String,
+    /// The rename that was made in Rustide and whose two names the message bar offers to stage (GITCHANGES-066).
+    pending_rename: Option<PendingRename>,
+}
+
+/// Whether the Amend check box is ticked, and what ticking it put into the message box (GITCHANGES-070, GITCHANGES-071).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct AmendState {
+    /// Whether it is ticked.
+    is_checked: bool,
+    /// The message that ticking it put into an empty message box, which unticking takes away again while it is unchanged.
+    auto_message: Option<String>,
+}
+
+/// A rename made in Rustide, with the absolute old and new path (GITCHANGES-066).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingRename {
+    /// Where the file was.
+    old: PathBuf,
+    /// Where it is now.
+    new: PathBuf,
+}
+
+/// What a question before an operation asks about, which is checked again when it is answered (GITBASE-063).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConfirmationFacts {
+    /// The files of an undo.
+    Undo(UndoFacts),
+    /// The last commit of an amend that is on the server.
+    Amend(AmendFacts),
 }
 
 /// Whether a running read or operation has taken long enough to say so (GITBASE-022, GITBASE-031, GITBASE-032).
@@ -233,24 +277,13 @@ impl GitService {
         documents: &Entity<DocumentWell>,
         app: &mut App,
     ) -> Result<Entity<Self>, CommandError> {
-        let GitServiceOptions { reader, operation_runner, message_folder, folder_watch } = options;
+        let GitServiceOptions { reader, operation_runner, message_folder, folder_watch, program_starter } = options;
         let marks_reader = Arc::clone(&reader);
+        let program_starter: Arc<dyn ProgramStarter> = program_starter.unwrap_or_else(|| Arc::new(SystemProgramStarter));
         let output = OutputService::register(app, OUTPUT_NAME).ok();
         let service = app.new(|context: &mut Context<'_, Self>| {
             let (followed_folders, wanted_folders) = async_channel::unbounded();
-            let subscriptions = vec![
-                context.observe(solution, |this, changed_solution, context| this.follow_solution(&changed_solution, context)),
-                context.observe(documents, |this, changed_documents, context| this.follow_documents(&changed_documents, context)),
-                // Nobody waits for a read when Rustide exits (GITBASE-095). This also writes a message that was changed after `finish_operations`, or when the
-                // operating system ends Rustide, where that gets no further.
-                context.on_app_quit(|this, _| {
-                    this.read = None;
-                    let written = this.messages.order_writes();
-                    async move {
-                        let _closed = written.recv().await;
-                    }
-                }),
-            ];
+            let subscriptions = Self::subscriptions(context, solution, documents);
             Self {
                 reader,
                 folder: None,
@@ -286,11 +319,34 @@ impl GitService {
                 followed_folders,
                 _following: context.spawn(async move |service, task_context| follow_changes(service, folder_watch, wanted_folders, task_context).await),
                 _subscriptions: subscriptions,
+                program_starter,
+                amend: AmendState::default(),
+                running_changed_paths: Vec::new(),
+                filter_text: String::new(),
+                pending_rename: None,
             }
         });
+        Self::follow_renames(&service, app);
         Self::register_parts(&service, app, marks_reader)?;
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
+    }
+
+    /// Returns the subscriptions of the service to `solution`, `documents` and the end of the application.
+    fn subscriptions(context: &mut Context<'_, Self>, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Vec<Subscription> {
+        vec![
+            context.observe(solution, |this, changed_solution, context| this.follow_solution(&changed_solution, context)),
+            context.observe(documents, |this, changed_documents, context| this.follow_documents(&changed_documents, context)),
+            // Nobody waits for a read when Rustide exits (GITBASE-095). This also writes a message that was changed after `finish_operations`, or when the
+            // operating system ends Rustide, where that gets no further.
+            context.on_app_quit(|this, _| {
+                this.read = None;
+                let written = this.messages.order_writes();
+                async move {
+                    let _closed = written.recv().await;
+                }
+            }),
+        ]
     }
 
     /// Registers the parts of the Git feature that work with `service`: its commands, settings, states, status bar items, menu, the Solution Explorer's
@@ -309,6 +365,16 @@ impl GitService {
         Ok(())
     }
 
+    /// Tells the service about renames that Rustide reports (GITCHANGES-066).
+    fn follow_renames(service: &Entity<Self>, app: &mut App) {
+        let renamed = service.downgrade();
+        RenamedFiles::follow(app, move |old, new, report_app| {
+            if renamed.update(report_app, |this, context| this.note_rename(old, new, context)).is_err() {
+                tracing::debug!("a rename was reported after the Git service was gone");
+            }
+        });
+    }
+
     /// Returns whether a read is running.
     pub const fn is_reading(&self) -> bool {
         self.read.is_some()
@@ -322,6 +388,117 @@ impl GitService {
     /// Returns the text of the message box, as it was typed (GITCHANGES-030).
     pub fn commit_message(&self) -> &str {
         self.messages.text()
+    }
+
+    /// Returns whether the Amend check box is ticked (GITCHANGES-070).
+    pub(crate) const fn is_amend_checked(&self) -> bool {
+        self.amend.is_checked
+    }
+
+    /// Returns whether amending takes effect now: the box is ticked, there is a commit and no merge or the like is in progress (GITCHANGES-070,
+    /// GITCHANGES-073).
+    pub(crate) fn is_amend_effective(&self) -> bool {
+        self.amend.is_checked && self.state.snapshot().is_some_and(|snapshot| snapshot.commit.is_some() && snapshot.ongoing_operation.is_none())
+    }
+
+    /// Returns the short id of the commit that amending replaces, while the box is ticked (GITCHANGES-071).
+    pub(crate) fn amend_commit_id(&self) -> Option<String> {
+        let snapshot = self.state.snapshot()?;
+        if !self.amend.is_checked || snapshot.commit.is_none() || snapshot.ongoing_operation.is_some() {
+            return None;
+        }
+        Some(
+            snapshot
+                .last_commit
+                .as_ref()
+                .map_or_else(|| snapshot.commit.as_deref().unwrap_or_default().chars().take(8).collect(), |last| last.short_id.clone()),
+        )
+    }
+
+    /// Returns why the Amend check box cannot be toggled right now, or `Ok(())` when it can (GITCHANGES-073).
+    pub(crate) fn check_toggle_amend(&self) -> Result<(), String> {
+        let snapshot = self.state.usable_snapshot()?;
+        if snapshot.commit.is_none() {
+            return Err("There are no commits to amend.".to_owned());
+        }
+        if snapshot.ongoing_operation.is_some() {
+            return Err("A merge or the like is in progress, so a commit cannot be amended.".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Ticks or unticks the Amend check box (GITCHANGES-070, GITCHANGES-071).
+    fn toggle_amend(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_toggle_amend()?;
+        if self.amend.is_checked {
+            self.amend.is_checked = false;
+            if let Some(filled) = self.amend.auto_message.take()
+                && self.messages.text() == filled
+            {
+                let _is_set = self.messages.set_text("");
+                self.write_messages_soon(context);
+            }
+        } else {
+            self.amend.is_checked = true;
+            self.amend.auto_message = None;
+            if self.messages.text().is_empty()
+                && let Some(last) = self.state.snapshot().and_then(|snapshot| snapshot.last_commit.as_ref())
+            {
+                let text = last.message.trim_end_matches(['\r', '\n']).to_owned();
+                if self.messages.set_text(&text) {
+                    self.amend.auto_message = Some(text);
+                    self.write_messages_soon(context);
+                }
+            }
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Notes the text of the filter box of the sections, which Stage All and Unstage All act on (GITCHANGES-060).
+    pub(crate) fn set_filter_text(&mut self, text: &str) {
+        text.clone_into(&mut self.filter_text);
+    }
+
+    /// Opens the repository's folder in the file manager of the operating system, away from the user interface thread (GITREMOTE-022).
+    pub(crate) fn open_in_file_manager(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.open_folder_with(true, context)
+    }
+
+    /// Opens a terminal in the repository's folder, away from the user interface thread (GITREMOTE-022).
+    pub(crate) fn open_in_terminal(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.open_folder_with(false, context)
+    }
+
+    /// Starts the file manager or a terminal for the repository's folder, and says so in the message bar when it cannot (GITREMOTE-022).
+    fn open_folder_with(&mut self, is_file_manager: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let folder = self.state.usable_snapshot()?.top_folder.clone();
+        let starter = Arc::clone(&self.program_starter);
+        let failed_text = if is_file_manager { "The file manager could not be started" } else { "The terminal could not be started" };
+        context
+            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let result = task_context
+                    .background_spawn(async move { if is_file_manager { starter.open_in_file_manager(&folder) } else { starter.open_in_terminal(&folder) } })
+                    .await;
+                if let Err(error) = result {
+                    let text = format!("{failed_text}: {error}");
+                    let _is_updated = service.update(task_context, |this, update_context| {
+                        this.bar_message = Some(BarMessage::warning(text));
+                        update_context.notify();
+                    });
+                }
+            })
+            .detach();
+        Ok(())
+    }
+
+    /// Notes that Rustide renamed a file from `old` to `new`, so that the message bar can offer to stage the rename (GITCHANGES-066).
+    fn note_rename(&mut self, old: &Path, new: &Path, context: &mut Context<'_, Self>) {
+        self.pending_rename = Some(PendingRename { old: old.to_path_buf(), new: new.to_path_buf() });
+        if self.folder.is_some() {
+            self.note_change(context);
+        }
+        context.notify();
     }
 
     /// Returns whether the read that runs has taken long enough for the Git Changes window to show its progress line (GITBASE-022).
@@ -419,6 +596,7 @@ impl GitService {
         CommandDispatcher::register(app, Command::new(REFRESH, "Refresh"), Some(handler(service, |this, _, context| this.refresh(context))))?;
         AgentPermissions::register(app, COMMIT_ENTRY)?;
         register_saving_questions(app)?;
+        register_change_questions(app)?;
         for command in OperationCommand::ALL {
             let started = service.downgrade();
             let start = move |arguments: &CommandArguments, handler_app: &mut App| {
@@ -429,7 +607,22 @@ impl GitService {
             };
             CommandDispatcher::register_starting(app, command.command(), Rc::new(start))?;
             set_check(app, command.command().id, service, move |this, check_app| this.check_command(command, check_app));
+            if matches!(command, OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension) {
+                let needing = service.downgrade();
+                let needs: CommandAgentNeeds = Rc::new(move |_, needs_app| {
+                    let is_open = needing.upgrade().is_some_and(|git| {
+                        let git = git.read(needs_app);
+                        let Some(top_folder) = git.state.snapshot().map(|snapshot| snapshot.top_folder.clone()) else { return false };
+                        git.documents.read(needs_app).find(&top_folder.join(".gitignore")).is_some()
+                    });
+                    Ok(if is_open { Vec::new() } else { vec![&CHANGE_CLOSED_FILES] })
+                });
+                CommandDispatcher::set_agent_needs(app, command.command().id, needs);
+            }
         }
+        let toggle_amend = Command::new(TOGGLE_AMEND, "Amend").with_agent_access(NEEDS_COMMIT);
+        CommandDispatcher::register(app, toggle_amend, Some(handler(service, |this, _, context| this.toggle_amend(context))))?;
+        set_check(app, TOGGLE_AMEND, service, |this, _| this.check_toggle_amend());
         let set_message = Command::new(SET_COMMIT_MESSAGE, "Set Commit Message").with_parameters(MESSAGE_TEXT);
         let set_text = |this: &mut Self, arguments: &CommandArguments, context: &mut Context<'_, Self>| {
             this.set_message(arguments.get("text").unwrap_or_default(), context)
@@ -528,6 +721,10 @@ impl GitService {
         self.bar_message = None;
         self.dismissed_rebase = None;
         self.selected_rows = SelectedRows::default();
+        self.amend = AmendState::default();
+        self.running_changed_paths.clear();
+        self.filter_text.clear();
+        self.pending_rename = None;
         self.progress.read_is_long = false;
         self.progress.running_is_long = false;
         self.progress.running_is_named = false;
@@ -662,6 +859,7 @@ impl GitService {
         self.start_next_operation(context);
         self.show_rebase_notice(context);
         self.show_message(context);
+        self.update_rename_offer(context);
         // Also when nothing has changed: a folder that was gone meanwhile has to be followed anew.
         if let Some(folders) = self.state.folders_to_follow() {
             self.follow_folders(folders);
@@ -735,15 +933,23 @@ impl GitService {
         if let Err(problem) = self.operations.check_can_start(command.kind()) {
             return Some(OperationProblem::other(problem));
         }
-        command.problem(&self.state, SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES))
+        command.problem(&self.state, SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES), self.is_amend_effective())
     }
 
     /// Runs `command`, for which [`Self::check_command`] found nothing in the way, and returns the number of the operation, or `None` when there is a question
     /// to be answered first.
     fn run_command(&mut self, command: OperationCommand, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        let mut arguments = arguments.clone();
+        if command == OperationCommand::StageRename
+            && arguments.get("oldPath").is_none()
+            && arguments.get("path").is_none()
+            && let Some(pending) = &self.pending_rename
+        {
+            arguments = arguments.with("oldPath", pending.old.to_string_lossy().into_owned()).with("path", pending.new.to_string_lossy().into_owned());
+        }
         let wanted = WantedOperation {
             command,
-            arguments: arguments.clone(),
+            arguments,
             folder: self.folder.clone(),
             top_folder: self.state.usable_snapshot()?.top_folder.clone(),
             origin: CommandDispatcher::origin(context),
@@ -754,7 +960,7 @@ impl GitService {
 
     /// Starts what `wanted` says and returns its number, unless documents it reads have unsaved changes: then it asks first whether to save them, and returns
     /// `None` (GITBASE-050). It does not ask when the user has chosen that they are saved without asking (GITBASE-053), or when `left_out` are the paths of
-    /// exactly these documents, which the user has decided not to save.
+    /// exactly these documents, which the user has decided not to save. Before an operation that asks first, the question comes after these (GITBASE-060).
     pub(crate) fn start_or_ask(
         &mut self,
         wanted: WantedOperation,
@@ -765,13 +971,126 @@ impl GitService {
         if left_out.is_some_and(|paths| *paths == paths_of(&requested.documents)) {
             requested.documents.clear();
         }
-        if !requested.documents.is_empty() && SettingsRegistry::get(context, &ASK_BEFORE_USING_UNSAVED_FILES) {
+        // The prompt of operations that can replace files comes always; the setting decides about the one for files they only read (GITBASE-053).
+        let always_asks = matches!(requested.operation, GitOperation::UndoChanges { .. } | GitOperation::Ignore { .. });
+        if !requested.documents.is_empty() && (always_asks || SettingsRegistry::get(context, &ASK_BEFORE_USING_UNSAVED_FILES)) {
             self.ask(wanted, &requested.documents, context)?;
+            return Ok(None);
+        }
+        self.confirm_or_start(wanted, requested, context)
+    }
+
+    /// Asks the question that comes before the operation of `requested`, if it asks first (GITBASE-060), and otherwise starts it.
+    fn confirm_or_start(&mut self, wanted: WantedOperation, requested: RequestedOperation, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        if let Some(confirmation) = self.confirmation_of(&requested) {
+            let saves_documents = !requested.documents.is_empty();
+            self.ask_confirmation(wanted, confirmation, saves_documents, context)?;
             return Ok(None);
         }
         let number = self.operations.add(requested);
         self.start_next_operation(context);
         Ok(Some(number))
+    }
+
+    /// Returns what the operation of `requested` asks about before it starts, or `None` when it starts at once (GITCHANGES-062, GITCHANGES-074).
+    fn confirmation_of(&self, requested: &RequestedOperation) -> Option<ConfirmationFacts> {
+        let snapshot = self.state.snapshot()?;
+        match &requested.operation {
+            GitOperation::UndoChanges { restore, delete } => Some(ConfirmationFacts::Undo(UndoFacts::new(snapshot, restore.clone(), delete.clone()))),
+            GitOperation::Amend { .. } if snapshot.is_last_commit_on_server() => Some(ConfirmationFacts::Amend(AmendFacts::of(snapshot))),
+            GitOperation::Stage { .. }
+            | GitOperation::Unstage { .. }
+            | GitOperation::Commit { .. }
+            | GitOperation::SetIdentity { .. }
+            | GitOperation::Ignore { .. }
+            | GitOperation::DeleteFile { .. }
+            | GitOperation::Amend { .. } => None,
+        }
+    }
+
+    /// Returns the question before the operation of `confirmation`, as the snapshot shows it now.
+    fn confirmation_question(snapshot: &RepositorySnapshot, confirmation: &ConfirmationFacts, origin: CommandOrigin) -> Question {
+        match confirmation {
+            ConfirmationFacts::Undo(facts) => undo_question(snapshot, facts, origin),
+            ConfirmationFacts::Amend(_) => amend_question(snapshot, origin),
+        }
+    }
+
+    /// Asks `confirmation` before what `wanted` says starts. `saves_documents` says whether documents with unsaved changes are saved without asking before
+    /// the operation, because the setting says so (GITBASE-053); otherwise the documents were already dealt with.
+    fn ask_confirmation(
+        &mut self,
+        wanted: WantedOperation,
+        confirmation: ConfirmationFacts,
+        saves_documents: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        let question = {
+            let snapshot = self.state.usable_snapshot()?;
+            Self::confirmation_question(snapshot, &confirmation, wanted.origin)
+        };
+        let service = context.weak_entity();
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if service
+                .update(answer_app, |this, update_context| this.follow_confirmation(wanted, &confirmation, saves_documents, answer, update_context))
+                .is_err()
+            {
+                tracing::debug!("a question was answered after the Git service was gone");
+            }
+        };
+        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        Ok(())
+    }
+
+    /// Carries out `answer` to a question before an operation: what it named is checked again, and when that has changed nothing happens and the question is
+    /// shown again with the new facts (GITBASE-063).
+    fn follow_confirmation(
+        &mut self,
+        wanted: WantedOperation,
+        asked: &ConfirmationFacts,
+        saves_documents: bool,
+        answer: &str,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.question = None;
+        if answer == CANCEL_ANSWER {
+            return;
+        }
+        let is_same_repository = self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder));
+        if !is_same_repository {
+            StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
+            return;
+        }
+        let mut requested = match self.check_command(wanted.command, context).and_then(|()| self.request(&wanted, context)) {
+            Ok(requested) => requested,
+            Err(problem) => {
+                StatusMessage::set(context, problem);
+                return;
+            }
+        };
+        if !saves_documents {
+            requested.documents.clear();
+        }
+        let Some(current) = self.confirmation_of(&requested) else {
+            // The question no longer applies, as the commit is no longer amended or is no longer on the server: what was asked for goes on.
+            self.operations.add(requested);
+            self.start_next_operation(context);
+            return;
+        };
+        let is_an_answer = match (asked, &current) {
+            (ConfirmationFacts::Undo(_), ConfirmationFacts::Undo(_)) => answer == UNDO_ANSWER,
+            (ConfirmationFacts::Amend(_), ConfirmationFacts::Amend(_)) => answer == AMEND_ANSWER,
+            (ConfirmationFacts::Undo(_) | ConfirmationFacts::Amend(_), ConfirmationFacts::Undo(_) | ConfirmationFacts::Amend(_)) => false,
+        };
+        if !is_an_answer {
+            return;
+        }
+        if *asked == current {
+            self.operations.add(requested);
+            self.start_next_operation(context);
+        } else if let Err(problem) = self.ask_confirmation(wanted, current, saves_documents, context) {
+            StatusMessage::set(context, problem);
+        }
     }
 
     /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first.
@@ -787,7 +1106,12 @@ impl GitService {
             return Err(problem.to_owned());
         }
         let includes_new_files = SettingsRegistry::get(context, &COMMIT_ALL_INCLUDES_NEW_FILES);
-        let operation = wanted.command.operation(snapshot, &wanted.arguments, message, includes_new_files, &self.selected_rows)?;
+        let is_amend_ticked = self.is_amend_effective();
+        let operation = wanted.command.operation(
+            snapshot,
+            &wanted.arguments,
+            OperationContext { message, includes_new_files, selected: &self.selected_rows, filter: &self.filter_text, is_amend_ticked },
+        )?;
         let typed_message = is_commit.then(|| {
             let typed = self.messages.text();
             match &wanted.message {
@@ -890,14 +1214,23 @@ impl GitService {
         self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder))
     }
 
-    /// Returns the documents with unsaved changes whose files `operation` reads from the disk in the repository `snapshot` (GITBASE-050, GITCHANGES-040).
+    /// Returns the documents with unsaved changes whose files `operation` reads from the disk or replaces in the repository `snapshot` (GITBASE-050,
+    /// GITBASE-051, GITCHANGES-040).
     fn unsaved_documents_for(&self, operation: &GitOperation, snapshot: &RepositorySnapshot, app: &App) -> Vec<DocumentEntry> {
+        let gitignore = RepositoryPath::from_bytes(b".gitignore".to_vec());
         let is_read = |entry: &DocumentEntry| {
             let Some(path) = snapshot.document_path(entry.path()) else { return false };
             match operation {
                 GitOperation::Stage { paths } => paths.iter().any(|staged| staged.is_same_ignoring_case(&path)),
-                GitOperation::Commit { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. } => true,
-                GitOperation::Commit { scope: CommitScope::Staged, .. } | GitOperation::Unstage { .. } | GitOperation::SetIdentity { .. } => false,
+                GitOperation::Commit { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. }
+                | GitOperation::Amend { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. } => true,
+                GitOperation::Commit { scope: CommitScope::Staged, .. }
+                | GitOperation::Amend { scope: CommitScope::Staged, .. }
+                | GitOperation::Unstage { .. }
+                | GitOperation::SetIdentity { .. }
+                | GitOperation::DeleteFile { .. } => false,
+                GitOperation::UndoChanges { restore, delete } => restore.iter().chain(delete).any(|changed| changed.is_same_ignoring_case(&path)),
+                GitOperation::Ignore { .. } => path.is_same_ignoring_case(&gitignore),
             }
         };
         self.documents.read(app).documents().into_iter().filter(|entry| entry.is_dirty(app) && is_read(entry)).cloned().collect()
@@ -956,9 +1289,17 @@ impl GitService {
     /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
     fn run_operation(&mut self, top_folder: &Path, operation: GitOperation, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
         let commit = match &operation {
-            GitOperation::Commit { message, scope } => Some(PendingCommit { command: OperationCommand::from_commit_scope(*scope), message: message.clone() }),
-            GitOperation::Stage { .. } | GitOperation::Unstage { .. } | GitOperation::SetIdentity { .. } => None,
+            GitOperation::Commit { message, scope } | GitOperation::Amend { message, scope } => {
+                Some(PendingCommit { command: OperationCommand::from_commit_scope(*scope), message: message.clone() })
+            }
+            GitOperation::Stage { .. }
+            | GitOperation::Unstage { .. }
+            | GitOperation::SetIdentity { .. }
+            | GitOperation::UndoChanges { .. }
+            | GitOperation::Ignore { .. }
+            | GitOperation::DeleteFile { .. } => None,
         };
+        self.running_changed_paths = operation.changed_paths(top_folder);
         let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
         self.identity.running_commit = commit;
         self.operations.set_canceller(running.canceller);
@@ -991,11 +1332,19 @@ impl GitService {
         {
             self.identity.refused_commit = Some(commit);
         }
+        let started_top = started.as_ref().map(|started| started.top_folder.clone());
         if let Some(started) = started
             && let Some(typed) = started.typed_message.filter(|_| is_done)
         {
             self.messages.finish_commit(&started.top_folder, &typed);
             self.write_messages_soon(context);
+        }
+        if is_done && is_commit {
+            self.amend = AmendState::default();
+        }
+        let changed_paths = mem::take(&mut self.running_changed_paths);
+        if is_done && !changed_paths.is_empty() && started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder)) {
+            follow_changed_files(&self.documents, &changed_paths, context);
         }
         self.go_on_after_operation(context);
         if self.refresh(context).is_err() {
@@ -1067,6 +1416,67 @@ impl GitService {
     /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), unless the user closed
     /// that notice for this rebase, and takes it away when the rebase is over. A newer message replaces an older one; a warning stays until it is
     /// closed (GITBASE-034).
+
+    /// Shows in the message bar that a file was renamed and offers to stage the rename, while both names are changes, and takes the offer away once the
+    /// rename is staged or is no change any more (GITCHANGES-066).
+    fn update_rename_offer(&mut self, context: &mut Context<'_, Self>) {
+        let Some(pending) = self.pending_rename.clone() else { return };
+        let Some(snapshot) = self.state.snapshot() else { return };
+        let old_rel = snapshot.named_place(&pending.old.to_string_lossy()).ok().flatten();
+        let new_rel = snapshot.named_place(&pending.new.to_string_lossy()).ok().flatten();
+        let is_offer = |message: &BarMessage| message.action().is_some_and(|action| action.command == STAGE_RENAME);
+        let (Some(old_rel), Some(new_rel)) = (old_rel, new_rel) else {
+            self.pending_rename = None;
+            if self.bar_message.as_ref().is_some_and(is_offer) {
+                self.bar_message = None;
+                context.notify();
+            }
+            return;
+        };
+        let is_in_changes = |is_old: bool, kinds: &[ChangeKind]| {
+            let path = if is_old { &old_rel } else { &new_rel };
+            snapshot.files.iter().any(|file| {
+                file.section == ChangeSection::Changes
+                    && kinds.contains(&file.kind)
+                    && (file.path == *path || (is_old && file.kind == ChangeKind::Renamed && file.old_path.as_ref() == Some(path)))
+            })
+        };
+        let is_staged = |is_old: bool| {
+            let path = if is_old { &old_rel } else { &new_rel };
+            snapshot.files.iter().any(|file| file.section == ChangeSection::Staged && (file.path == *path || (is_old && file.old_path.as_ref() == Some(path))))
+        };
+        let is_renamed_away = is_in_changes(true, &[ChangeKind::Deleted, ChangeKind::Renamed]);
+        let is_added = is_in_changes(false, &[ChangeKind::Added, ChangeKind::Renamed]);
+        if is_renamed_away && is_added {
+            let action = BarAction {
+                label: "Stage the Rename",
+                command: STAGE_RENAME,
+                arguments: CommandArguments::default()
+                    .with("oldPath", pending.old.to_string_lossy().into_owned())
+                    .with("path", pending.new.to_string_lossy().into_owned()),
+            };
+            let message = BarMessage::information_with_action(format!("{} was renamed to {}.", old_rel.to_shown_text(), new_rel.to_shown_text()), action);
+            if self.bar_message.as_ref() != Some(&message) && self.bar_message.as_ref().is_none_or(|current| !current.is_warning()) {
+                self.bar_message = Some(message);
+                context.notify();
+            }
+            return;
+        }
+        let is_staged_now = is_staged(true) || is_staged(false);
+        let is_gone = !snapshot
+            .files
+            .iter()
+            .any(|file| file.path == old_rel || file.path == new_rel || file.old_path.as_ref() == Some(&old_rel) || file.old_path.as_ref() == Some(&new_rel));
+        if is_staged_now || is_gone {
+            self.pending_rename = None;
+            if self.bar_message.as_ref().is_some_and(is_offer) {
+                self.bar_message = None;
+                context.notify();
+            }
+        }
+    }
+
+
     fn show_rebase_notice(&mut self, context: &mut Context<'_, Self>) {
         let rebase = self.rebase_in_progress().map(RebaseIdentity::of);
         let Some(rebase) = rebase else {

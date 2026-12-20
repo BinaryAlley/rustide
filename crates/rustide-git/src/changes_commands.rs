@@ -1,7 +1,7 @@
 //! The commands and menus of the Git Changes window (GITCHANGES-080, GITCHANGES-083, GITCHANGES-084, GITCHANGES-090 and GITREMOTE-020).
 
-use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH};
+use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
+use rustide_user_interface::PUSH;
 
 use crate::git_commands::COMMIT;
 
@@ -33,7 +33,7 @@ pub(crate) const COMMIT_STAGED: CommandId = CommandId::new("git.commit-staged");
 pub(crate) const COMMIT_AND_PUSH: CommandId = CommandId::new("git.commit-and-push");
 /// The second row of the Commit button's menu, which commits and then syncs (GITCHANGES-039).
 pub(crate) const COMMIT_AND_SYNC: CommandId = CommandId::new("git.commit-and-sync");
-/// Undoes the changes of a file, shown until stage 2 (GITCHANGES-062).
+/// Undoes the changes of a file (GITCHANGES-062).
 pub(crate) const UNDO_CHANGES: CommandId = CommandId::new("git.undo-changes");
 /// Opens the history of a file, shown until stage 6 (GITCHANGES-083).
 pub(crate) const VIEW_FILE_HISTORY: CommandId = CommandId::new("git.view-file-history");
@@ -43,24 +43,28 @@ pub(crate) const COMPARE_WITH_UNMODIFIED: CommandId = CommandId::new("git.compar
 pub(crate) const TOGGLE_ANNOTATE: CommandId = CommandId::new("git.toggle-annotate");
 /// Switches the default action between opening and comparing, shown until L1 (GITCHANGES-080).
 pub(crate) const TOGGLE_OPEN_AS_DEFAULT_ACTION: CommandId = CommandId::new("git.toggle-open-as-default-action");
-/// Shows the files of a section without folders, shown until stage 2 (GITCHANGES-080).
+/// Shows the files of a section without folders (GITCHANGES-080).
 pub(crate) const TOGGLE_CHANGES_LIST_VIEW: CommandId = CommandId::new("git.toggle-changes-list-view");
-/// Shows the filter box of a section, shown until stage 2 (GITCHANGES-080).
+/// Shows or hides the filter box of a section (GITCHANGES-080).
 pub(crate) const TOGGLE_CHANGES_FILTER: CommandId = CommandId::new("git.toggle-changes-filter");
-/// Adds a file to `.gitignore` and stops tracking it, shown until stage 2 (GITCHANGES-065).
+/// Adds a file to `.gitignore` and stops tracking it (GITCHANGES-065).
 pub(crate) const IGNORE_AND_UNTRACK: CommandId = CommandId::new("git.ignore-and-untrack");
-/// Adds a file's path to `.gitignore`, shown until stage 2 (GITCHANGES-083).
+/// Adds a file's path to `.gitignore` (GITCHANGES-083).
 pub(crate) const IGNORE_FILE: CommandId = CommandId::new("git.ignore-file");
-/// Adds a pattern for a file's extension to `.gitignore`, shown until stage 2 (GITCHANGES-083).
+/// Adds a pattern for a file's extension to `.gitignore` (GITCHANGES-083).
 pub(crate) const IGNORE_EXTENSION: CommandId = CommandId::new("git.ignore-extension");
-/// Deletes a new file, shown until stage 2 (GITCHANGES-083).
+/// Deletes a new file (GITCHANGES-083).
 pub(crate) const DELETE_CHANGED_FILE: CommandId = CommandId::new("git.delete-changed-file");
 /// Sets the changes of the working tree aside, shown until stage 5 (GITCHANGES-039).
 pub(crate) const STASH_ALL: CommandId = CommandId::new("git.stash-all");
 /// Sets the changes aside and keeps what is staged, shown until stage 5 (GITCHANGES-039).
 pub(crate) const STASH_ALL_KEEP_STAGED: CommandId = CommandId::new("git.stash-all-keep-staged");
-/// Replaces the last commit, shown until stage 2 (GITCHANGES-070).
+/// Ticks or unticks the Amend check box (GITCHANGES-070).
 pub(crate) const TOGGLE_AMEND: CommandId = CommandId::new("git.toggle-amend");
+/// Stages both names of a rename that Rustide made (GITCHANGES-066).
+pub(crate) const STAGE_RENAME: CommandId = CommandId::new("git.stage-rename");
+/// Replaces the text of the filter box (GITCHANGES-082).
+pub(crate) const SET_CHANGES_FILTER: CommandId = CommandId::new("git.set-changes-filter");
 /// Fetches from a server, shown until stage 4 (GITREMOTE-001).
 pub(crate) const FETCH: CommandId = CommandId::new("git.fetch");
 /// Pulls from a server, shown until stage 4 (GITREMOTE-001).
@@ -77,9 +81,9 @@ pub(crate) const NEW_BRANCH: CommandId = CommandId::new("git.new-branch");
 pub(crate) const MANAGE_BRANCHES: CommandId = CommandId::new("git.manage-branches");
 /// Opens the repository's page in a browser, shown until stage 4 (GITREMOTE-020).
 pub(crate) const OPEN_IN_BROWSER: CommandId = CommandId::new("git.open-in-browser");
-/// Opens the repository's folder in the file manager, shown until stage 2 (GITREMOTE-020).
+/// Opens the repository's folder in the file manager (GITREMOTE-022).
 pub(crate) const OPEN_IN_FILE_MANAGER: CommandId = CommandId::new("git.open-in-file-manager");
-/// Opens a terminal in the repository's folder, shown until stage 2 (GITREMOTE-020).
+/// Opens a terminal in the repository's folder (GITREMOTE-022).
 pub(crate) const OPEN_IN_TERMINAL: CommandId = CommandId::new("git.open-in-terminal");
 /// Creates a repository for the solution, shown until stage 7 (GITCHANGES-010).
 pub(crate) const CREATE_REPOSITORY: CommandId = CommandId::new("git.create-repository");
@@ -118,7 +122,7 @@ pub(crate) fn commit_or_stash_command() -> Command {
 }
 
 /// Returns the commands of the window that act on its rows and sections (GITCHANGES-090).
-pub(crate) fn window_commands() -> [Command; 6] {
+pub(crate) fn window_commands() -> [Command; 9] {
     [
         Command::new(SELECT_CHANGE, "Select Change").with_parameters(SECTION_AND_PATH),
         Command::new(TOGGLE_CHANGES_NODE, "Toggle Changes Node").with_parameters(SECTION_AND_PATH),
@@ -126,17 +130,22 @@ pub(crate) fn window_commands() -> [Command; 6] {
         Command::new(OPEN_CHANGED_FILE, "Open").with_icon("go-to").with_parameters(OPTIONAL_PATH),
         Command::new(COLLAPSE_ALL_CHANGES, "Collapse All").with_parameters(SECTION),
         Command::new(EXPAND_ALL_CHANGES, "Expand All").with_parameters(SECTION),
+        Command::new(TOGGLE_CHANGES_LIST_VIEW, "Switch to List View").with_icon("list-view"),
+        Command::new(TOGGLE_CHANGES_FILTER, "Show Filter"),
+        Command::new(SET_CHANGES_FILTER, "Set Changes Filter").with_parameters(FILTER_TEXT),
     ]
 }
+
+/// The `text` argument of `git.set-changes-filter`.
+const FILTER_TEXT: &[CommandParameter] =
+    &[CommandParameter { name: "text", description: "The whole text of the filter box.", kind: ParameterKind::Text, is_required: true }];
 
 /// Returns the commands that belong to later stages, which are shown and marked as not implemented (GITBASE-070). The commands that the Git menu registers
 /// too (Fetch, Pull, Push, Sync, New Branch..., Manage Branches, Manage Remotes..., Open in ..., Create Git Repository...) are registered there alone, so that
 /// each command has one registration.
 pub(crate) fn placeholder_commands() -> Vec<Command> {
     let commit_and_push = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), PermissionNeed::Always(&PUSH)]);
-    let labels: [(&'static str, &'static str, Option<&'static str>, AgentAccess); 4] = [
-        ("git.undo-changes", "Undo Changes", Some("undo"), AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)])),
-        ("git.delete-changed-file", "Delete", Some("remove"), AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)])),
+    let labels: [(&'static str, &'static str, Option<&'static str>, AgentAccess); 2] = [
         ("git.commit-and-push", "Commit All and Push", Some("commit"), commit_and_push),
         ("git.commit-and-sync", "Commit All and Sync", Some("commit"), commit_and_push),
     ];
@@ -155,8 +164,6 @@ pub(crate) fn placeholder_commands() -> Vec<Command> {
     commands.extend(
         [
             (TOGGLE_OPEN_AS_DEFAULT_ACTION, "Open File as Default Action", None),
-            (TOGGLE_CHANGES_LIST_VIEW, "Switch to List View", Some("list-view")),
-            (TOGGLE_CHANGES_FILTER, "Show Filter", None),
             (COMPARE_WITH_UNMODIFIED, "Compare with Unmodified...", Some("compare")),
             (TOGGLE_ANNOTATE, "Blame (Annotate)", Some("annotate")),
             (VIEW_FILE_HISTORY, "View History", Some("view-history")),
@@ -174,13 +181,9 @@ pub(crate) fn placeholder_commands() -> Vec<Command> {
 /// Returns the commands of later stages whose danger nobody has decided yet, which are shown as not implemented (GITCHANGES-080, GITBASE-070).
 fn undecided_commands() -> Vec<Command> {
     let commands: Vec<(&'static str, &'static str, Option<&'static str>)> = vec![
-        ("git.ignore-and-untrack", "Ignore and Untrack item", None),
-        ("git.ignore-extension", "Ignore this extension", None),
-        ("git.ignore-file", "Ignore this local item", None),
         ("git.open-in-browser", "Open in Browser", Some("browser-window")),
         ("git.stash-all", "Stash All (--include-untracked)", Some("stash")),
         ("git.stash-all-keep-staged", "Stash All and Keep Staged (--keep-index)", Some("stash")),
-        ("git.toggle-amend", "Amend", None),
     ];
     commands
         .into_iter()
@@ -197,7 +200,7 @@ fn undecided_commands() -> Vec<Command> {
 /// Returns the rows of the "..." menu of a section (GITCHANGES-080).
 pub(crate) fn section_menu() -> Vec<MenuItem> {
     vec![
-        MenuItem::Command(TOGGLE_OPEN_AS_DEFAULT_ACTION),
+        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_OPEN_AS_DEFAULT_ACTION).with_check_mark(true)),
         MenuItem::Separator,
         MenuItem::Command(TOGGLE_CHANGES_LIST_VIEW),
         MenuItem::Separator,
