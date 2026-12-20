@@ -83,11 +83,32 @@ foreach ($name in $buildArguments.Keys) {
 $imageArguments += (Join-Path $PSScriptRoot 'linux')
 Invoke-NativeCommand 'docker' $imageArguments
 
-New-Item -ItemType Directory -Force $outputFolder | Out-Null
+# No folder of this machine is shared with the container. Docker Desktop passes every change in a shared folder on to its virtual machine, and
+# gives up with "service fs failed: injecting event blocked for 60s" when there are too many, as a build on Windows makes them in target/. That
+# stops every container on the machine. So the container gets a packed copy of the sources, and the results are copied out of it.
+$scratchFolder = Join-Path $repositoryRoot 'temp'
+New-Item -ItemType Directory -Force $scratchFolder, $outputFolder | Out-Null
+$sourceArchive = Join-Path $scratchFolder 'linux-source.tar'
+$sourceList = Join-Path $scratchFolder 'linux-source.txt'
+Push-Location $repositoryRoot
+try {
+    $sourceFiles = @(git -c core.quotepath=false ls-files --cached --others --exclude-standard) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+    if ($LASTEXITCODE -ne 0 -or -not $sourceFiles) {
+        throw 'git could not list the files of the repository, so nothing was built.'
+    }
+    if (Test-Path 'assets/icons/exported') {
+        $sourceFiles += 'assets/icons/exported'
+    }
+    [IO.File]::WriteAllLines($sourceList, [string[]] $sourceFiles)
+    # The paths are relative, because some versions of tar take a drive letter for the name of another computer.
+    Invoke-NativeCommand 'tar' @('-cf', 'temp/linux-source.tar', '-T', 'temp/linux-source.txt')
+}
+finally {
+    Pop-Location
+}
+
 $containerArguments = @(
-    'run', '--rm',
-    '--volume', "${repositoryRoot}:/workspace/rustide:ro",
-    '--volume', "${outputFolder}:/out",
+    'create',
     '--volume', 'rustide-linux-cargo-registry:/opt/cargo/registry',
     '--volume', 'rustide-linux-cargo-git:/opt/cargo/git',
     '--volume', 'rustide-linux-target:/workspace/target',
@@ -95,13 +116,36 @@ $containerArguments = @(
     '--env', "RUSTIDE_CONFIGURATION=$Configuration",
     '--env', "RUSTIDE_SKIP_TESTS=$(if ($SkipTests) { 1 } else { 0 })",
     $imageName,
-    'bash', '/workspace/rustide/build/linux/build-in-container.sh'
+    'bash', '-c', 'mkdir -p /workspace/rustide /out && tar -C /workspace/rustide -xf /linux-source.tar && exec bash /workspace/rustide/build/linux/build-in-container.sh'
 )
+$container = [string] (Invoke-NativeCommand 'docker' $containerArguments | Select-Object -Last 1)
 try {
-    Invoke-NativeCommand 'docker' $containerArguments
+    Invoke-NativeCommand 'docker' @('cp', $sourceArchive, "${container}:/linux-source.tar")
+    $failure = $null
+    try {
+        Invoke-NativeCommand 'docker' @('start', '--attach', $container)
+    }
+    catch {
+        $failure = $_.Exception.Message
+    }
+    # The binaries come before the tests, so they are there to try also when a test failed. Without any, copying changes nothing.
+    $configurationFolder = Join-Path $outputFolder $Configuration.ToLowerInvariant()
+    $stagedFolder = Join-Path $scratchFolder 'linux-results'
+    Remove-Item -Recurse -Force $stagedFolder -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $stagedFolder | Out-Null
+    Invoke-NativeCommand 'docker' @('cp', "${container}:/out/.", $stagedFolder)
+    if (Get-ChildItem $stagedFolder -Filter '*.tar.gz') {
+        Remove-Item -Recurse -Force $configurationFolder -ErrorAction SilentlyContinue
+        Copy-Item -Recurse -Force (Join-Path $stagedFolder '*') $outputFolder
+    }
+    Remove-Item -Recurse -Force $stagedFolder
+    if ($null -ne $failure) {
+        throw "The Linux build, its smoke test or its tests failed; the output above says which. $failure"
+    }
 }
-catch {
-    throw "The Linux build, its smoke test or its tests failed; the output above says which. $($_.Exception.Message)"
+finally {
+    Invoke-NativeCommand 'docker' @('rm', '--force', $container) | Out-Null
+    Remove-Item $sourceArchive, $sourceList -ErrorAction SilentlyContinue
 }
 
 $configurationName = $Configuration.ToLowerInvariant()

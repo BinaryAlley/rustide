@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds and tests Rustide inside the container from build/linux/Containerfile. build/build-linux.ps1 starts the
 # container and runs this script in it; it is not meant to be run on its own. It expects:
-#   /workspace/rustide   the repository, read-only
+#   /workspace/rustide   a copy of the repository
 #   /workspace/target    Cargo's target folder, a volume kept between runs
-#   /out                 bin/linux-x64/ on the host, where the results go
+#   /out                 where the results go; the script on the host copies them from there to bin/linux-x64/
 # and the environment variables RUSTIDE_CONFIGURATION (Debug or Release) and RUSTIDE_SKIP_TESTS (1 to skip the tests).
 # The results are the folder /out/<configuration>/ and the same files in /out/rustide-linux-x64-<configuration>.tar.gz,
 # which keeps the executables' permissions that a copy through a Windows folder loses.

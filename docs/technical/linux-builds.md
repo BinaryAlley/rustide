@@ -13,12 +13,20 @@ With Docker running (Docker Desktop on Windows, or Podman with its Docker-compat
 .\build\build-linux.ps1 -SkipTests
 ```
 
-The script builds the image, runs the build in a container with the repository mounted read-only, runs the Rust tests
+The script builds the image, runs the build in a container with a packed copy of the sources, runs the Rust tests
 and the language host's tests, runs a smoke test (`build/linux/smoke-test.sh`: a short MCP session with
 `rustide-cli mcp` on a tiny solution), and writes the binaries, the language host and the icons to
 `bin/linux-x64/<configuration>/`, also packed as `bin/linux-x64/rustide-linux-x64-<configuration>.tar.gz`. Copy the
 archive to a Linux machine, unpack it with `tar -xzf` and run `rustide/rustide`; the language host there needs a .NET
 runtime, found as `dotnet` on the PATH or named by `RUSTIDE_DOTNET`.
+
+## No shared folders
+
+The container shares no folder with the machine (`--volume D:\...:/...`), and no other container for this repository should.
+Docker Desktop passes every change in a shared folder on to its virtual machine, and a build on Windows makes
+thousands of them in `target/`. When they pile up for 60 seconds, it ends with "service fs failed: injecting event blocked
+for 60s" and takes every container on the machine with it. So the script copies the sources into the container
+(`docker cp`) and the results out of it; what is kept between builds lives in Docker's own volumes.
 
 ## The image
 
