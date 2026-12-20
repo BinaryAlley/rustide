@@ -13,6 +13,7 @@ mod escape_in_tool_windows;
 mod exiting;
 mod floating_window_shortcuts;
 mod focus_after_closing;
+mod git_changes_window;
 mod kept_main_window;
 mod kept_tool_windows;
 mod mcp_and_agents;

@@ -136,6 +136,49 @@ fn serve_mcp_when_an_agent_reads_the_status_bar_should_return_what_it_shows_of_g
     assert_eq!(shown, expected, "without a server there are no commits to exchange: {status_bar}");
 }
 
+/// Covers GITCHANGES-090, GITCHANGES-091, GITBASE-085 and LONGSTATE-040: an agent works in the Git Changes window as a person does, and needs no permission for
+/// it. Files outside of its folders it only sees.
+#[test]
+fn serve_mcp_when_an_agent_uses_the_changes_window_should_select_collapse_and_open() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let on = |name: &str| json!({ "section": "changes", "path": session.repository.path(name).to_string_lossy() });
+    let names = |state: &Value| -> Vec<String> {
+        let rows = state.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+        rows.iter().skip(1).filter_map(|row| row.get("name")?.as_str().map(str::to_owned)).collect()
+    };
+
+    // Act
+    let shown = session.call(&[("command_view_git-changes", json!({})), ("state_git_changes", json!({}))]);
+    let selecting = session.call(&[
+        ("command_git_toggle-changes-node", on("app")),
+        ("state_git_changes", json!({})),
+        ("command_git_toggle-changes-node", on("app")),
+        ("command_git_select-change", on("app/b.txt")),
+        ("state_git_changes", json!({ "start": 3, "count": 1 })),
+    ]);
+    let opening = session.call(&[
+        ("command_git_open-changed-file", json!({ "path": session.repository.path("app/b.txt").to_string_lossy() })),
+        ("state_shell_documents", json!({})),
+        ("command_git_open-changed-file", json!({ "path": session.repository.path("outside.txt").to_string_lossy() })),
+        ("command_git_set-commit-message", json!({ "text": "one\ntwo" })),
+        ("state_git_changes", json!({ "count": 0 })),
+    ]);
+
+    // Assert
+    let errors = |results: &[(Value, bool)]| results.iter().map(|(_, is_error)| *is_error).collect::<Vec<_>>();
+    assert_eq!(errors(&shown), [false, false], "{shown:?}");
+    assert_eq!(shown.get(1).map(|(state, _)| names(state)), Some(["app", "a.txt", "b.txt", "outside.txt"].map(str::to_owned).to_vec()));
+    assert_eq!(errors(&selecting), [false; 5], "{selecting:?}");
+    assert_eq!(selecting.get(1).map(|(state, _)| names(state)), Some(["app", "outside.txt"].map(str::to_owned).to_vec()));
+    let row = selecting.get(4).and_then(|(state, _)| state.pointer("/rows/0")).cloned().unwrap_or_default();
+    assert_eq!((row.get("name"), row.get("isSelected")), (Some(&json!("b.txt")), Some(&json!(true))), "{row}");
+    assert_eq!(errors(&opening), [false, false, true, false, false], "{opening:?}");
+    assert!(opening.get(1).is_some_and(|(state, _)| state.to_string().contains("b.txt")), "{opening:?}");
+    let state = opening.get(4).map_or_default(|(state, _)| state.clone());
+    assert_eq!((state.get("message"), state.get("rowCount"), state.get("rows")), (Some(&json!("one\ntwo")), Some(&json!(5)), Some(&json!([]))));
+}
+
 /// Covers GITBASE-080, GITBASE-082, GITBASE-085, GITCHANGES-060 and GITCHANGES-061: staging needs no permission, but stays in the folders the agent may use.
 #[test]
 fn serve_mcp_when_an_agent_stages_should_change_only_what_it_may_name() {

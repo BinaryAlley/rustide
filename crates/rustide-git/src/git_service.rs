@@ -15,15 +15,17 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, ClosedFolder, ClosedFolders, CommandDispatcher, CommandHandler, CommandRunCheck, DocumentEntry, DocumentWell, ExitWork,
-    GIT_FOLDER_REFUSAL, QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background,
-    register_exit_work,
+    GIT_FOLDER_REFUSAL, OutputService, QuestionId, QuestionService, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage,
+    drop_in_background, register_exit_work,
 };
+use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::Value;
 
 use crate::{
     ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome,
     OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
     bar_message::BarMessage,
+    changes_selection::SelectedRows,
     commit_messages::{CommitMessages, committed_text},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
@@ -53,6 +55,15 @@ const EXIT_PATIENCE: Duration = Duration::from_secs(10);
 
 /// How long changes of the commit message are collected before they are written.
 const WRITE_DELAY: Duration = Duration::from_millis(500);
+
+/// How long a read runs before the Git Changes window shows its progress line (GITBASE-022).
+const READ_PROGRESS_DELAY: Duration = Duration::from_secs(1);
+
+/// How long an operation runs before the message bar names it and offers Cancel (GITBASE-032).
+const BAR_NAMING_DELAY: Duration = Duration::from_secs(2);
+
+/// The name of the output that holds everything Git, the user's hooks and the servers wrote (GITBASE-035).
+pub(crate) const OUTPUT_NAME: &str = "Git";
 
 /// What replaces the text of the message box.
 const MESSAGE_TEXT: &[CommandParameter] =
@@ -113,6 +124,16 @@ pub struct GitService {
     bar_message: Option<BarMessage>,
     /// The text of the message box, for each repository.
     messages: CommitMessages,
+    /// The rows that the Git Changes window has selected in the sections that staging and unstaging act on (GITCHANGES-090).
+    selected_rows: SelectedRows,
+    /// How far a long read and a long operation have got in showing that they take long.
+    progress: ServiceProgress,
+    /// Sets [`ServiceProgress::read_is_long`] after [`READ_PROGRESS_DELAY`].
+    read_progress: Option<Task<()>>,
+    /// Names the operation that runs in the message bar after [`BAR_NAMING_DELAY`].
+    bar_naming: Option<Task<()>>,
+    /// Where everything Git wrote goes, for the Details link of the message bar (GITBASE-035).
+    output: Option<OutputText>,
     /// Takes over a message that was kept from an earlier run.
     loading: Option<Task<()>>,
     /// Writes the messages that have changed, from the first change until everything is written.
@@ -123,6 +144,30 @@ pub struct GitService {
     _following: Task<()>,
     /// The subscriptions to the solution and the documents, and to the end of Rustide.
     _subscriptions: Vec<Subscription>,
+}
+
+/// Whether a running read or operation has taken long enough to say so (GITBASE-022, GITBASE-031, GITBASE-032).
+#[derive(Debug, Default)]
+struct ServiceProgress {
+    /// Whether the read that runs has taken long enough to show the progress line (GITBASE-022).
+    read_is_long: bool,
+    /// Whether the operation that runs has taken long enough to show the progress line (GITBASE-031).
+    running_is_long: bool,
+    /// Whether the operation that runs has taken long enough to be named in the message bar (GITBASE-032).
+    running_is_named: bool,
+}
+
+/// What the Git Changes window shows of the operation that runs (GITBASE-031, GITBASE-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RunningOperationStatus {
+    /// What goes on, as the beginning of a sentence, such as `Committing`.
+    pub(crate) activity: &'static str,
+    /// Whether the operation can be stopped right now.
+    pub(crate) can_cancel: bool,
+    /// Whether the operation has taken long enough for the progress line.
+    pub(crate) is_long: bool,
+    /// Whether the operation has taken long enough to be named in the message bar, with Cancel.
+    pub(crate) is_named: bool,
 }
 
 /// When something changed that was not read yet.
@@ -148,6 +193,7 @@ impl GitService {
         app: &mut App,
     ) -> Result<Entity<Self>, CommandError> {
         let GitServiceOptions { reader, operation_runner, message_folder, folder_watch } = options;
+        let output = OutputService::register(app, OUTPUT_NAME).ok();
         let service = app.new(|context: &mut Context<'_, Self>| {
             let (followed_folders, wanted_folders) = async_channel::unbounded();
             let subscriptions = vec![
@@ -186,6 +232,11 @@ impl GitService {
                 idle_waiters: Vec::new(),
                 bar_message: None,
                 messages: CommitMessages::new(message_folder, context.background_executor()),
+                selected_rows: SelectedRows::default(),
+                progress: ServiceProgress::default(),
+                read_progress: None,
+                bar_naming: None,
+                output,
                 loading: None,
                 writing: None,
                 followed_folders,
@@ -216,6 +267,46 @@ impl GitService {
     /// Returns the text of the message box, as it was typed (GITCHANGES-030).
     pub fn commit_message(&self) -> &str {
         self.messages.text()
+    }
+
+    /// Returns whether the read that runs has taken long enough for the Git Changes window to show its progress line (GITBASE-022).
+    pub(crate) const fn read_is_long(&self) -> bool {
+        self.progress.read_is_long
+    }
+
+    /// Returns what is known of the operation that runs, for the progress line and the message bar of the Git Changes window (GITBASE-031, GITBASE-032).
+    pub(crate) fn running_operation(&self) -> Option<RunningOperationStatus> {
+        let started = self.operations.running()?;
+        Some(RunningOperationStatus {
+            activity: started.kind.activity(),
+            can_cancel: self.operations.check_can_cancel().is_ok(),
+            is_long: self.progress.running_is_long,
+            is_named: self.progress.running_is_named,
+        })
+    }
+
+    /// Returns what the message bar says, if there is a message (GITBASE-034).
+    pub(crate) const fn bar_message(&self) -> Option<&BarMessage> {
+        self.bar_message.as_ref()
+    }
+
+    /// Takes note of the rows that the Git Changes window has selected (GITCHANGES-090).
+    pub(crate) fn set_selected_rows(&mut self, selected: SelectedRows) {
+        self.selected_rows = selected;
+    }
+
+    /// Shows `text` in the message bar as information, as the Git Changes window does for a deleted file (GITCHANGES-054).
+    pub(crate) fn show_information(&mut self, text: impl Into<String>, context: &mut Context<'_, Self>) {
+        self.bar_message = Some(BarMessage::information(text));
+        context.notify();
+    }
+
+    /// Returns why the Commit button cannot run right now, or `Ok(())` when it can (GITCHANGES-035, GITCHANGES-036). It is the reason that the
+    /// command's check would give, for the command that the button runs in the current state.
+    pub(crate) fn commit_problem(&self, app: &App) -> Result<(), String> {
+        let has_staged = self.state.counts().is_some_and(|counts| counts.staged > 0);
+        let command = if has_staged { OperationCommand::CommitStaged } else { OperationCommand::CommitAll };
+        self.check_command(command, app)
     }
 
     /// Ends the read that runs, and returns what is ready when no operation runs or waits any more, after ten seconds at the latest, and the unfinished commit
@@ -350,6 +441,9 @@ impl GitService {
         self.pause = None;
         self.last_read = None;
         self.messages.leave();
+        self.selected_rows = SelectedRows::default();
+        self.progress.read_is_long = false;
+        self.read_progress = None;
         self.close_operation(context);
         if let Some(question) = self.question.take() {
             QuestionService::withdraw(context, question);
@@ -408,7 +502,23 @@ impl GitService {
         self.is_refresh_wanted = false;
         self.changes = None;
         self.pause = None;
+        self.progress.read_is_long = false;
         self.operations.note_read();
+        let progress_delay = context.background_executor().timer(READ_PROGRESS_DELAY);
+        self.read_progress = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            progress_delay.await;
+            if service
+                .update(task_context, |this, update_context| {
+                    if this.read.is_some() {
+                        this.progress.read_is_long = true;
+                        update_context.notify();
+                    }
+                })
+                .is_err()
+            {
+                tracing::debug!("the Git service was gone before a read took long");
+            }
+        }));
         let running = self.reader.start_read(folder);
         let known = Arc::clone(&self.state);
         let executor = context.background_executor().clone();
@@ -439,6 +549,8 @@ impl GitService {
     fn finish_read(&mut self, state: Option<RepositoryState>, started: Instant, context: &mut Context<'_, Self>) {
         let now = context.background_executor().now();
         self.read = None;
+        self.progress.read_is_long = false;
+        self.read_progress = None;
         self.last_read = Some((now, now.saturating_duration_since(started)));
         if let Some(state) = state {
             self.show(state, context);
@@ -527,7 +639,7 @@ impl GitService {
             return Err(problem.to_owned());
         }
         let includes_new_files = SettingsRegistry::get(context, &COMMIT_ALL_INCLUDES_NEW_FILES);
-        let operation = wanted.command.operation(snapshot, &wanted.arguments, message, includes_new_files)?;
+        let operation = wanted.command.operation(snapshot, &wanted.arguments, message, includes_new_files, &self.selected_rows)?;
         Ok(RequestedOperation {
             documents: self.unsaved_documents_for(&operation, snapshot, context),
             operation,
@@ -636,7 +748,12 @@ impl GitService {
         if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
             self.bar_message = None;
         }
-        self.name_after_pause(OperationKind::of(&operation), context);
+        self.progress.running_is_long = false;
+        self.progress.running_is_named = false;
+        self.bar_naming = None;
+        let kind = OperationKind::of(&operation);
+        self.name_after_pause(number, kind, context);
+        self.name_bar_after_pause(number, kind, context);
         let saved: Vec<(DocumentEntry, Task<Result<(), String>>)> = documents
             .into_iter()
             .map(|entry| {
@@ -705,6 +822,9 @@ impl GitService {
     /// Cleans up after the operation that ran, and starts the next one.
     fn go_on_after_operation(&mut self, context: &mut Context<'_, Self>) {
         self.naming = None;
+        self.bar_naming = None;
+        self.progress.running_is_long = false;
+        self.progress.running_is_named = false;
         self.closing = None;
         if let Some((before, shown)) = self.status_texts.take()
             && context.try_global::<StatusMessage>() == Some(&shown)
@@ -721,6 +841,11 @@ impl GitService {
         let has_changes = self.state.counts().is_some_and(|counts| counts.changes > 0);
         for ended in self.operations.take_over(is_unread_too) {
             let message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
+            if let Some(details) = message.as_ref().and_then(BarMessage::details)
+                && let Some(output) = &self.output
+            {
+                output.append([OutputEntry { text: details.as_str().to_owned(), project_number: None, message: None }]);
+            }
             let problem = message.as_ref().filter(|message| message.is_warning()).map(|message| message.text().to_owned());
             self.operations.record(ended.started.number, ended.outcome.as_ref(), problem);
             self.bar_message = message;
@@ -742,17 +867,43 @@ impl GitService {
     }
 
     /// Names the operation of `kind` that has just started in the status bar, when it still runs after a while (GITBASE-031).
-    fn name_after_pause(&mut self, kind: OperationKind, context: &Context<'_, Self>) {
+    fn name_after_pause(&mut self, number: u64, kind: OperationKind, context: &Context<'_, Self>) {
         let pause = context.background_executor().timer(SHORT_OPERATION);
         self.naming = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             pause.await;
             let named = service.update(task_context, |this, update_context| {
+                if this.operations.running().is_none_or(|running| running.number != number) {
+                    return;
+                }
+                this.progress.running_is_long = true;
                 let before = update_context.try_global::<StatusMessage>().cloned().unwrap_or_default();
                 StatusMessage::set(update_context, format!("{}...", kind.activity()));
                 this.status_texts = update_context.try_global::<StatusMessage>().cloned().map(|shown| (before, shown));
+                update_context.notify();
             });
             if named.is_err() {
                 tracing::debug!("the Git service was gone before its operation took long");
+            }
+        }));
+    }
+
+    /// Names the operation of `kind` that has just started in the message bar and offers Cancel, when it still runs after a while (GITBASE-032).
+    fn name_bar_after_pause(&mut self, number: u64, kind: OperationKind, context: &Context<'_, Self>) {
+        let pause = context.background_executor().timer(BAR_NAMING_DELAY);
+        self.bar_naming = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            pause.await;
+            let named = service.update(task_context, |this, update_context| {
+                if this.operations.running().is_none_or(|running| running.number != number) {
+                    return;
+                }
+                this.progress.running_is_named = true;
+                if this.bar_message.as_ref().is_none_or(|message| !message.is_warning()) {
+                    this.bar_message = Some(BarMessage::information(format!("{}...", kind.activity())));
+                }
+                update_context.notify();
+            });
+            if named.is_err() {
+                tracing::debug!("the Git service was gone before its operation was named in the message bar");
             }
         }));
     }

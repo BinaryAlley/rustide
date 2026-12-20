@@ -21,6 +21,7 @@ rustide-commands.workspace = true
 rustide-platform.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 rustide-text.workspace = true
+rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
 serde_json.workspace = true
@@ -32,7 +33,6 @@ gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 rustide-platform = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
-rustide-theme.workspace = true
 
 [[test]]
 name = "integration"

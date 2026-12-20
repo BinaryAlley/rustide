@@ -12,7 +12,7 @@ use rustide_csharp::register_csharp;
 use rustide_editor_view::register_text_editor;
 use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
-use rustide_git::{GitService, GitServiceOptions};
+use rustide_git::{GitService, GitServiceOptions, register_git_changes_window};
 use rustide_output_window::OutputWindow;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
@@ -85,6 +85,7 @@ impl Workbench {
         register_quick_find(app, &documents)?;
         register_quick_find_options(app)?;
         let git = GitService::create(git_options, &solution, &documents, app)?;
+        register_git_changes_window(app, &git, &docking)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
         Ok(Self { solution, explorer, docking, documents, git })

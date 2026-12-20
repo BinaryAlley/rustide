@@ -1,6 +1,12 @@
 //! Integration tests for the public API of `rustide-git`.
 
 mod changed_files;
+mod changes_commit;
+mod changes_layout;
+mod changes_message_bar;
+mod changes_pointer_and_keys;
+mod changes_tree;
+mod changes_window;
 mod commit_commands;
 mod exiting;
 mod following_changes;

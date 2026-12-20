@@ -1,0 +1,624 @@
+//! Behavior tests for the parts of the Git Changes window above its sections: the branch, the line below it, the message box and the Commit button
+//! (specs/git/git-changes.md, GITCHANGES-001, GITCHANGES-002, GITCHANGES-010 and GITCHANGES-020 to GITCHANGES-040).
+
+use gpui::{AppContext as _, MouseButton, point, px};
+use rustide_commands::CommandOutcome;
+use rustide_git::{
+    COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitCounts, CommitScope, GitMessage, GitOperation, GitVersion, OngoingOperation,
+    OngoingOperationKind, OperationOutcome, OperationStep, RepositoryReading, fixtures::RepositorySnapshotOverrides, register_git_changes_window,
+};
+use rustide_testkit::Override;
+use rustide_theme::Theme;
+use rustide_user_interface::{ActiveTheme, DockingService, EditTarget, SettingsRegistry, StateRegistry};
+use serde_json::{Value, json};
+
+use crate::{
+    changes_window::{
+        BRANCH_BOX, COMMIT_BUTTON, COMMIT_MENU_BUTTON, ChangesWindow, LINK, MESSAGE_BOX, MESSAGE_PLACEHOLDER, MESSAGE_SCROLL_BAR, SHOW, TEXT, WINDOW, entries,
+        in_conflict, modified, snapshot_of, snapshot_with, staged,
+    },
+    git_shell::{GitShell, changed, work_folder, work_path},
+};
+
+/// Returns the title of the tool window and the text of its tab.
+fn titles(changes: &ChangesWindow) -> [Option<String>; 2] {
+    let docking = changes.git.state("shell.docking");
+    let windows = docking.get("toolWindows").and_then(Value::as_array).cloned().unwrap_or_default();
+    let window = windows.into_iter().find(|window| window.get("id") == Some(&json!(WINDOW.as_str()))).unwrap_or_default();
+    ["title", "tabTitle"].map(|field| window.get(field).and_then(Value::as_str).map(str::to_owned))
+}
+
+/// Returns the message and the scope of the commit that was started, if one was.
+fn started_commit(changes: &ChangesWindow) -> Option<(String, CommitScope)> {
+    let operation = changes.git.shell.next_operation()?;
+    if let GitOperation::Commit { message, scope } = operation.operation() { Some((message.clone(), *scope)) } else { None }
+}
+
+/// Covers GITCHANGES-001: the title names the repository, and the tab does not.
+#[test]
+fn title_when_a_repository_is_shown_should_name_it() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+
+    // Act
+    let with_repository = titles(&changes);
+    changes.git.shell.close_solution();
+    let without_repository = titles(&changes);
+
+    // Assert
+    assert_eq!(with_repository, [Some("Git Changes - Shop".to_owned()), Some("Git Changes".to_owned())]);
+    assert_eq!(without_repository, [const { "Git Changes" }; 2].map(|text| Some(text.to_owned())));
+}
+
+/// Covers GITCHANGES-002 and GITBAR-010: the command shows the window, also after it was closed, and what is typed then is the message.
+#[test]
+fn show_when_run_should_put_the_focus_into_the_message_box() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.run("window.close-tool-window", &[("toolWindow", WINDOW.as_str())]);
+    let was_open = changes.git.is_open(WINDOW);
+
+    // Act
+    let outcome = changes.run(SHOW, &[]);
+    changes.type_text("Fix");
+    changes.run("git.select-change", &[]);
+    changes.click_row("changes", 1);
+    changes.press("ctrl-0 ctrl-g");
+    changes.type_text(" it");
+
+    // Assert
+    assert_eq!((was_open, outcome, changes.git.is_open(WINDOW)), (false, CommandOutcome::Completed, true));
+    assert!(changes.message().contains("Fix") && changes.message().contains(" it"), "message: {}", changes.message());
+}
+
+/// Returns a file that was changed and one that is new, neither of them staged.
+fn sample() -> Vec<rustide_git::ChangedFile> {
+    vec![changed("new.txt", ChangeSection::Changes, ChangeKind::Added), modified("one.txt")]
+}
+
+/// Covers GITCHANGES-010 and GITBASE-004: without a usable repository the window has a text and a link instead of its controls.
+#[test]
+fn window_when_there_is_no_usable_repository_should_say_why_and_what_can_be_done() {
+    // Arrange
+    let installed = GitVersion::parse("git version 2.10.2").expect("it is a version");
+    let needed = GitVersion::MINIMUM;
+    let too_old = format!("Rustide needs Git {needed} or later. This computer has {installed}.");
+    let message = GitMessage::from_output(b"fatal: detected dubious ownership in repository");
+    let cases = [
+        (None, "Open a solution to see its changes.", Some(("Open a Project or Solution", "file.open-project-solution"))),
+        (Some(RepositoryReading::NoRepository), "This solution is not in a Git repository.", Some(("Create Git Repository...", ""))),
+        (Some(RepositoryReading::GitNotFound), "Git was not found on this computer. Install it, then choose Try Again.", Some(("Try Again", "git.refresh"))),
+        (Some(RepositoryReading::GitTooOld { installed, needed }), &*too_old, Some(("Try Again", "git.refresh"))),
+        (Some(RepositoryReading::Unreadable { message }), "The repository could not be read.", Some(("Try Again", "git.refresh"))),
+    ];
+
+    for (reading, expected, link) in cases {
+        let mut changes = ChangesWindow::new(GitShell::new().expect("the service is created")).expect("the window opens");
+        let is_creating = matches!(reading, Some(RepositoryReading::NoRepository));
+        let is_unreadable = matches!(reading, Some(RepositoryReading::Unreadable { .. }));
+        if let Some(answer) = reading {
+            changes.git.shell.open_solution(&work_folder());
+            changes.git.shell.answer_next(answer).expect("the repository is read");
+        }
+
+        // Act
+        let (text, sections) = (changes.text("/text"), changes.sections());
+        let shown_link = link.map(|_| (changes.text("/link/label"), changes.text("/link/command"), changes.field("/link/isImplemented")));
+        let drawn = [TEXT, LINK, BRANCH_BOX, MESSAGE_BOX, COMMIT_BUTTON].map(|selector| changes.is_drawn(selector));
+
+        // Assert
+        assert!(text.starts_with(expected), "expected: {expected}, text: {text}");
+        assert_eq!(text.contains("fatal: detected dubious ownership in repository"), is_unreadable, "Git's message is told: {text}");
+        let (label, command, is_implemented) = shown_link.expect("there is something to do");
+        let (expected_label, expected_command) = link.expect("there is something to do");
+        assert_eq!((&*label, is_implemented), (expected_label, Some(json!(!is_creating))), "case: {expected}");
+        assert!(is_creating || command == expected_command, "case: {expected}, command: {command}");
+        assert_eq!(drawn, [true, true, false, false, false], "case: {expected}");
+        assert_eq!(sections, [""; 0], "case: {expected}");
+    }
+}
+
+/// Covers GITCHANGES-010 and GITBASE-014: the link reads the repository again, and the window shows it.
+#[test]
+fn link_when_clicked_should_try_to_read_the_repository_again() {
+    // Arrange
+    let mut changes = ChangesWindow::new(GitShell::new().expect("the service is created")).expect("the window opens");
+    changes.git.shell.open_solution(&work_folder());
+    changes.git.shell.answer_next(RepositoryReading::GitNotFound).expect("the repository is read");
+
+    // Act
+    changes.click(LINK);
+    let answered = changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(snapshot_with(sample()))));
+
+    // Assert
+    assert_eq!(answered, Ok(()));
+    assert_eq!((changes.is_drawn(TEXT), changes.is_drawn(MESSAGE_BOX)), (false, true));
+    assert_eq!(changes.field("/text"), Some(Value::Null));
+}
+
+/// Covers GITCHANGES-020: the branch, or the short id of the commit without one. The picker comes later, so the box is marked.
+#[test]
+fn branch_box_when_the_repository_was_read_should_name_what_is_checked_out() {
+    // Arrange
+    let commit = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    let long = "feature/a-name-that-has-no-room-in-the-box-of-a-window-with-the-usual-width-and-is-therefore-shortened";
+
+    for (branch, expected) in [(Some("main"), "main"), (Some(long), long), (None, "1a2b3c4d (detached)")] {
+        let snapshot = snapshot_of(RepositorySnapshotOverrides {
+            branch: Override::Fixed(branch.map(str::to_owned)),
+            commit: Override::Fixed(Some(commit.to_owned())),
+            ..RepositorySnapshotOverrides::default()
+        });
+
+        // Act
+        let changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+
+        // Assert
+        assert_eq!((changes.text("/branchBox/text"), changes.field("/branchBox/isImplemented")), (expected.to_owned(), Some(json!(false))));
+        if branch.is_some() {
+            assert_eq!(changes.text("/branchBox/tooltip"), expected);
+        }
+    }
+}
+
+/// Covers GITCHANGES-022 and GITCHANGES-023: the numbers are the whole ones, and without a server only the link is there.
+#[test]
+fn commits_line_when_the_branch_and_the_server_differ_should_have_both_numbers() {
+    // Arrange
+    let cases = [
+        (Some((120, 0)), json!("120 / 0"), json!("120 outgoing / 0 incoming commits")),
+        (Some((0, 1_234)), json!("0 / 1234"), json!("0 outgoing / 1234 incoming commits")),
+        (None, Value::Null, Value::Null),
+    ];
+
+    for (counts, text, tooltip) in cases {
+        let commit_counts = Override::Fixed(counts.map(|(outgoing, incoming)| CommitCounts { outgoing, incoming }));
+
+        // Act
+        let changes = ChangesWindow::with_snapshot(&snapshot_of(RepositorySnapshotOverrides { commit_counts, ..RepositorySnapshotOverrides::default() }))
+            .expect("the window opens");
+
+        // Assert
+        let line = ["text", "tooltip", "link/label", "link/command", "link/isImplemented"].map(|field| changes.field(&format!("/commitsLine/{field}")));
+        let expected = [text, tooltip, json!("View all commits"), json!("view.git-repository"), json!(false)];
+        assert_eq!(line, expected.map(Some), "case: {counts:?}");
+    }
+}
+
+/// Covers GITCONFLICT-001, GITCONFLICT-002 and GITCHANGES-022: what is in progress takes the place of the numbers and of the link, with a warning while files
+/// are in conflict.
+#[test]
+fn commits_line_when_an_operation_is_in_progress_should_say_so() {
+    // Arrange
+    let second_of_five = Some(OperationStep { number: 2, count: 5 });
+    let cases = [
+        (OngoingOperationKind::Merge, None, "Merge in progress"),
+        (OngoingOperationKind::Rebase, second_of_five, "Rebase in progress (2 of 5)"),
+        (OngoingOperationKind::CherryPick, None, "Cherry-pick in progress"),
+        (OngoingOperationKind::Revert, None, "Revert in progress"),
+    ];
+
+    for (kind, step, expected) in cases {
+        for (files, suffix) in [(vec![in_conflict("clash.txt")], " with conflicts"), (vec![staged("clash.txt")], "")] {
+            let operation = OngoingOperation { kind, step, current: "main".to_owned(), incoming: "topic".to_owned() };
+            let snapshot = snapshot_of(RepositorySnapshotOverrides {
+                ongoing_operation: Override::Fixed(Some(operation)),
+                files: Override::Fixed(files),
+                ..RepositorySnapshotOverrides::default()
+            });
+
+            // Act
+            let changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+
+            // Assert
+            assert_eq!(changes.text("/commitsLine/text"), format!("{expected}{suffix}"));
+            assert_eq!(changes.field("/commitsLine/hasWarning"), Some(json!(!suffix.is_empty())), "case: {expected}{suffix}");
+            assert_eq!(changes.field("/commitsLine/link"), Some(Value::Null), "case: {expected}{suffix}");
+        }
+    }
+}
+
+/// Covers GITREMOTE-003, GITREMOTE-020, GITCHANGES-007 and GITBASE-070: the buttons for the server are there and marked, and so is every row of their menu.
+#[test]
+fn toolbar_when_the_window_opens_should_have_the_buttons_of_later_stages() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    let names = ["Fetch", "Pull", "Push", "Sync (Pull then Push)", "Additional operations"];
+    let (file_manager, terminal) =
+        if cfg!(windows) { ("Open in File Explorer", "Open in Command Prompt") } else { ("Open in File Manager", "Open in Terminal") };
+    let rows = [
+        "Fetch from",
+        "Pull from",
+        "Push to",
+        "Sync (Pull then Push) with",
+        "Push All Tags (--tags) to",
+        "Manage Remotes...",
+        "-",
+        "New Branch...",
+        "Manage Branches",
+        "-",
+        "Open in Browser",
+        file_manager,
+        terminal,
+        "-",
+        "Show Toolbar Actions",
+    ];
+    let marked = |name: &str| if name == "-" { name.to_owned() } else { format!("{name} (not implemented)") };
+
+    // Act
+    let toolbar = entries(changes.field("/toolbar").as_ref());
+    let menu = entries(changes.field("/toolbar/4/dropDown/rows").as_ref());
+    changes.click("git-additional-operations-button");
+
+    // Assert
+    assert_eq!(toolbar, names.map(marked));
+    assert_eq!(menu, rows.map(marked));
+    assert!(changes.is_drawn("menu-0"), "the menu opens, so that its red rows can be seen");
+}
+
+/// Covers GITCHANGES-034, GITCHANGES-035, GITCHANGES-036, GITCHANGES-070 and GITCONFLICT-001: what the button says and when it is enabled. An empty message
+/// does not disable it.
+#[test]
+fn commit_button_when_files_changed_should_say_what_it_commits() {
+    // Arrange
+    let only_new = || vec![changed("new.txt", ChangeSection::Changes, ChangeKind::Added)];
+    let cases = [
+        (Vec::new(), "Commit All", false),
+        (sample(), "Commit All", true),
+        (only_new(), "Commit All", true),
+        (vec![staged("one.txt"), modified("two.txt")], "Commit Staged", true),
+        (vec![in_conflict("clash.txt"), modified("two.txt")], "Commit All", false),
+        (vec![in_conflict("clash.txt"), staged("two.txt")], "Commit Staged", false),
+    ];
+    let button = |changes: &ChangesWindow| (changes.text("/commitButton/label"), changes.field("/commitButton/isEnabled"));
+
+    for (files, label, is_enabled) in cases {
+        // Act
+        let changes = ChangesWindow::with_files(files.clone()).expect("the window opens");
+
+        // Assert
+        assert_eq!(button(&changes), (label.to_owned(), Some(json!(is_enabled))), "case: {files:?}");
+        assert_eq!(changes.field("/amend/isImplemented"), Some(json!(false)), "amending comes with stage 2");
+    }
+    let changes = ChangesWindow::with_files(only_new()).expect("the window opens");
+    changes.git.shell.context.update(|app| SettingsRegistry::set(app, &COMMIT_ALL_INCLUDES_NEW_FILES, false));
+    changes.git.shell.context.run_until_parked();
+    assert_eq!(button(&changes), ("Commit All".to_owned(), Some(json!(false))), "new files are left out");
+    assert!(changes.text("/commitButton/tooltip").contains("staged"), "the tooltip says what to do: {}", changes.text("/commitButton/tooltip"));
+}
+
+/// Covers GITCHANGES-039: the button's menu, whose rows follow what is staged.
+#[test]
+fn commit_menu_when_something_is_staged_or_not_should_name_it() {
+    for (files, what) in [(sample(), "All"), (vec![staged("one.txt")], "Staged")] {
+        // Arrange
+        let mut changes = ChangesWindow::with_files(files).expect("the window opens");
+        let expected = [
+            format!("Commit {what}"),
+            format!("Commit {what} and Push (not implemented)"),
+            format!("Commit {what} and Sync (not implemented)"),
+            "-".to_owned(),
+            "Stash All (--include-untracked) (not implemented)".to_owned(),
+            "Stash All and Keep Staged (--keep-index) (not implemented)".to_owned(),
+        ];
+        changes.run("git.set-commit-message", &[("text", "Fix")]);
+
+        // Act
+        let rows = entries(changes.field("/commitButton/menu").as_ref());
+        let shortcut = changes.text("/commitButton/menu/0/shortcut");
+        changes.click(COMMIT_MENU_BUTTON);
+        let (menu, button) = (changes.bounds("menu-0"), changes.bounds(COMMIT_BUTTON));
+        changes.click("menu-0-row-0");
+
+        // Assert
+        assert_eq!((rows, &*shortcut), (expected.to_vec(), "Ctrl+Enter"));
+        assert!((menu.top() - button.bottom()).abs() <= px(1.0), "it hangs from the button: {menu:?}, {button:?}");
+        assert!(menu.left() <= button.left() + px(1.0) && menu.right() > button.right(), "it starts at the button where there is room: {menu:?}, {button:?}");
+        assert!(started_commit(&changes).is_some(), "the first row commits");
+    }
+}
+
+/// Covers GITCHANGES-034, GITCHANGES-035 and GITCHANGES-037: the button and Ctrl+Enter, from anywhere in the window, do what the button says, and only once
+/// while the commit runs.
+#[test]
+fn commit_when_the_button_or_its_shortcut_is_pressed_should_commit_what_the_button_says() {
+    let press_button = |changes: &mut ChangesWindow| changes.click(COMMIT_BUTTON);
+    let press_in_message = |changes: &mut ChangesWindow| {
+        changes.show();
+        changes.press("ctrl-enter");
+    };
+    let press_in_tree = |changes: &mut ChangesWindow| {
+        changes.click_row("changes", 1);
+        changes.press("ctrl-enter");
+    };
+    let ways: [fn(&mut ChangesWindow); 3] = [press_button, press_in_message, press_in_tree];
+
+    for (index, way) in ways.into_iter().enumerate() {
+        for (files, scope) in [(sample(), CommitScope::AllChanges), (vec![staged("one.txt"), modified("two.txt")], CommitScope::Staged)] {
+            // Arrange
+            let mut changes = ChangesWindow::with_files(files).expect("the window opens");
+            changes.run("git.set-commit-message", &[("text", "Add a total")]);
+
+            // Act
+            way(&mut changes);
+            let commit = changes.git.shell.next_operation().expect("a commit was started");
+            let while_running = changes.field("/commitButton/isEnabled");
+            way(&mut changes);
+            let is_started_twice = changes.git.shell.next_operation().is_some();
+
+            // Assert
+            let expected = GitOperation::Commit { message: "Add a total".to_owned(), scope };
+            assert_eq!(commit.operation(), &expected, "case: {index}");
+            assert_eq!((while_running, is_started_twice), (Some(json!(false)), false), "case: {index}");
+            assert_eq!(changes.message(), "Add a total", "nothing was typed, case: {index}");
+        }
+    }
+}
+
+/// Covers GITCHANGES-035: without a message nothing is committed, and the next thing the user types is the message.
+#[test]
+fn commit_button_when_the_message_is_empty_should_put_the_focus_into_the_message_box() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.click_row("changes", 1);
+
+    // Act
+    changes.click(COMMIT_BUTTON);
+    let (operation, bar) = (changes.git.shell.next_operation().is_some(), changes.bar_text());
+    changes.type_text("Fix");
+
+    // Assert
+    assert_eq!((operation, &*bar), (false, "Type a message for the commit first."));
+    assert_eq!(changes.message(), "Fix");
+}
+
+/// Covers GITCHANGES-037, GITCHANGES-038 and GITCHANGES-060: a successful commit empties the box and the sections, and a failed one leaves the message.
+#[test]
+fn commit_when_it_ends_should_empty_the_box_or_keep_the_message() {
+    // Arrange
+    let failed = OperationOutcome::Failed { reason: rustide_git::FailureReason::Other, message: GitMessage::from_output(b"the hook says no") };
+    let done = OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) };
+
+    for (outcome, files_after, message_after) in [(failed, sample(), "Fix"), (done, Vec::new(), "")] {
+        let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+        changes.show();
+        changes.type_text("Fix");
+        changes.click(COMMIT_BUTTON);
+
+        // Act
+        changes.git.shell.end_next_operation(outcome, &snapshot_with(files_after.clone())).expect("the commit ran");
+        let message = changes.message();
+        changes.show();
+        changes.type_text("!");
+
+        // Assert
+        assert_eq!(message, message_after);
+        assert_eq!(changes.message().len(), message_after.len() + 1, "the box shows the same: {}", changes.message());
+        assert_eq!(changes.field("/commitButton/isEnabled"), Some(json!(!files_after.is_empty())));
+    }
+}
+
+/// Covers GITCHANGES-030 and GITCHANGES-032: Enter starts a new line, and the caret moves between the lines. Tab does not go into the text.
+#[test]
+fn message_box_when_keys_are_pressed_should_edit_several_lines() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+
+    // Act
+    changes.type_text("Add a total");
+    changes.press("enter enter");
+    changes.type_text("# Why");
+    let typed = changes.message();
+    changes.press("up up end");
+    changes.type_text("!");
+    let in_first_line = changes.message();
+    changes.press("down down home");
+    changes.type_text(">");
+    let in_last_line = changes.message();
+    changes.press("shift-up backspace");
+    let joined = changes.message();
+    changes.press("tab");
+    changes.type_text("x");
+
+    // Assert
+    assert_eq!(typed, "Add a total\n\n# Why");
+    assert_eq!(in_first_line, "Add a total!\n\n# Why");
+    assert_eq!(in_last_line, "Add a total!\n\n># Why");
+    assert!(joined.len() < in_last_line.len() && joined.starts_with("Add a total!"), "a selection over two lines is deleted: {joined}");
+    assert!(!changes.message().contains(['\t', 'x']), "Tab goes on to the next part of the window: {}", changes.message());
+    assert!(changes.git.shell.next_operation().is_none(), "Enter does not commit");
+}
+
+/// Covers GITCHANGES-030: a long line wraps, so that Up goes to the row above in the same line, and a scroll bar is there when the text needs one.
+#[test]
+fn message_box_when_the_text_has_no_room_should_wrap_and_scroll() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    let long = "word ".repeat(40);
+    changes.show();
+    let is_bar_drawn_at_first = changes.is_drawn(MESSAGE_SCROLL_BAR);
+
+    // Act
+    changes.type_text(&long);
+    changes.press("up");
+    changes.type_text("X");
+    let typed = changes.message();
+    changes.press("ctrl-a backspace");
+    for _ in 0..30 {
+        changes.press("enter");
+    }
+    let is_bar_drawn_later = changes.is_drawn(MESSAGE_SCROLL_BAR);
+    let box_height = changes.bounds(MESSAGE_BOX).size.height;
+    changes.press("ctrl-a backspace");
+
+    // Assert
+    let place = typed.find('X').expect("it was typed");
+    assert!(place > 0 && place < long.len(), "the caret went up within the line, to {place}");
+    assert_eq!((is_bar_drawn_at_first, is_bar_drawn_later, changes.is_drawn(MESSAGE_SCROLL_BAR)), (false, true, false));
+    assert_eq!(box_height, changes.bounds(MESSAGE_BOX).size.height, "the box does not grow");
+}
+
+/// Covers GITCHANGES-030: an empty box says what it is for, until something is typed, with or without the focus.
+#[test]
+fn message_box_when_it_is_empty_should_show_the_placeholder() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+
+    // Act
+    changes.run(SHOW, &[]);
+    let (text_box, placeholder) = (changes.bounds(MESSAGE_BOX), changes.bounds(MESSAGE_PLACEHOLDER));
+    changes.type_text("a");
+    let while_typed = changes.is_drawn(MESSAGE_PLACEHOLDER);
+    changes.press("backspace");
+    let after_deleting = changes.is_drawn(MESSAGE_PLACEHOLDER);
+    changes.run("git.set-commit-message", &[("text", "b")]);
+
+    // Assert
+    assert!(placeholder.is_contained_within(&text_box), "it is in the box: {placeholder:?}, {text_box:?}");
+    assert_eq!((while_typed, after_deleting, changes.is_drawn(MESSAGE_PLACEHOLDER)), (false, true, false));
+}
+
+/// Covers GITCHANGES-030: a click puts the caret into the line under the pointer.
+#[test]
+fn message_box_when_a_line_is_clicked_should_put_the_caret_there() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+    changes.type_text("first");
+    changes.press("enter");
+    changes.type_text("second");
+    let text_box = changes.bounds(MESSAGE_BOX);
+
+    // Act
+    changes.press_at(point(text_box.right() - px(30.0), text_box.top() + px(10.0)), MouseButton::Left, 1);
+    changes.type_text("!");
+
+    // Assert
+    assert_eq!(changes.message(), "first!\nsecond");
+}
+
+/// Covers GITCHANGES-030, MENUBAR-030 and UNDOREDO-010: the commands of the Edit menu act on the message while the user types it, and so do their keys. Line
+/// breaks survive the clipboard.
+#[test]
+fn message_box_when_text_is_cut_pasted_and_undone_should_change_the_message() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+    changes.type_text("one");
+    changes.press("enter");
+    changes.type_text("two");
+    let target = changes
+        .git
+        .shell
+        .context
+        .read(|app| if let Some(EditTarget::TextField(field)) = EditTarget::current(app) { Some(field.read(app).text().to_owned()) } else { None });
+
+    // Act
+    changes.press("ctrl-a ctrl-x");
+    let after_cutting = changes.message();
+    changes.press("ctrl-v ctrl-v");
+    let after_pasting = changes.message();
+    changes.press("ctrl-z");
+    let after_undoing = changes.message();
+    changes.press("ctrl-y");
+
+    // Assert
+    assert_eq!(target.as_deref(), Some("one\ntwo"), "the Edit menu acts on the message box");
+    assert_eq!(after_cutting, "");
+    assert_eq!(after_pasting, "one\ntwoone\ntwo");
+    assert_eq!(after_undoing, "one\ntwo");
+    assert_eq!(changes.message(), after_pasting);
+}
+
+/// Covers GITCHANGES-030, GITCHANGES-031 and GITBASE-015: a state that arrives while the user types changes neither the text nor the caret, and the window may
+/// be closed and shown again in between.
+#[test]
+fn message_box_when_the_window_is_busy_or_closed_should_lose_nothing() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+    changes.type_text("ac");
+    changes.press("left");
+
+    // Act
+    changes.read_again(vec![modified("other.txt")]).expect("the repository is read");
+    changes.type_text("b");
+    let while_reading = changes.message();
+    changes.run("window.close-tool-window", &[("toolWindow", WINDOW.as_str())]);
+    changes.read_again(sample()).expect("the repository is read");
+    let while_closed = changes.message();
+    changes.show();
+    changes.press("ctrl-end");
+    changes.type_text("d");
+
+    // Assert
+    assert_eq!((&*while_reading, &*while_closed), ("abc", "abc"));
+    assert_eq!(changes.message(), "abcd");
+}
+
+/// Covers GITCHANGES-031, GITCHANGES-090 and GITBASE-080: what a command writes is in the box, also when the window is closed, and can be edited there. Each
+/// repository has its own text.
+#[test]
+fn message_box_when_the_message_is_set_from_elsewhere_should_show_it() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.run("window.close-tool-window", &[("toolWindow", WINDOW.as_str())]);
+    let other = work_folder().join("inner");
+    let snapshot_of_other = snapshot_of(RepositorySnapshotOverrides { top_folder: Override::Fixed(other.clone()), ..RepositorySnapshotOverrides::default() });
+
+    // Act
+    changes.run("git.set-commit-message", &[("text", "one\ntwo")]);
+    changes.show();
+    changes.press("ctrl-end");
+    changes.type_text("!");
+    let edited = changes.message();
+    changes.git.shell.close_solution();
+    changes.git.shell.open_solution(&other);
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(snapshot_of_other))).expect("the repository is read");
+    changes.show();
+    changes.type_text("other");
+    let of_other = changes.message();
+    changes.git.shell.close_solution();
+    changes.git.shell.open_solution(&work_folder());
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(snapshot_with(sample())))).expect("the repository is read");
+    changes.show();
+    changes.press("ctrl-end");
+    changes.type_text("?");
+
+    // Assert
+    assert_eq!((&*edited, &*of_other), ("one\ntwo!", "other"));
+    assert_eq!(changes.message(), "one\ntwo!?");
+}
+
+/// Covers GITCHANGES-034 and GITBASE-080: without a main window, as when only agents use Rustide, the commands and the state work just the same.
+#[test]
+fn state_when_there_is_no_main_window_should_be_complete() {
+    // Arrange
+    let mut shell = GitShell::with_snapshot(&snapshot_with(sample())).expect("the repository is read");
+    let service = shell.service.clone().expect("the service is there");
+    let docking = shell.context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        let docking = app.new(|_| DockingService::new(0.25));
+        register_git_changes_window(app, &service, &docking).map(|()| docking)
+    });
+    let path = work_path("one.txt");
+
+    // Act
+    let outcomes = [
+        shell.run("git.select-change", &[("section", "changes"), ("path", &path.to_string_lossy())]),
+        shell.run("git.set-commit-message", &[("text", "Fix")]),
+        shell.run("git.toggle-changes-section", &[("section", "changes")]),
+        shell.run("git.toggle-changes-section", &[("section", "changes")]),
+    ];
+
+    // Assert
+    let state = shell.context.read(|app| StateRegistry::read(app, "git.changes")).unwrap_or_default();
+    let selected: Vec<&Value> =
+        state.get("rows").and_then(Value::as_array).into_iter().flatten().filter(|row| row.get("isSelected") == Some(&json!(true))).collect();
+    assert!(docking.is_ok(), "the window is registered");
+    assert_eq!(outcomes, [const { CommandOutcome::Completed }; 4]);
+    assert_eq!(selected.iter().map(|row| row.get("name")).collect::<Vec<_>>(), [Some(&json!("one.txt"))], "{state}");
+    assert_eq!((state.get("message"), state.pointer("/commitButton/isEnabled")), (Some(&json!("Fix")), Some(&json!(true))));
+    assert_eq!((state.get("view"), state.get("filter")), (Some(&json!("tree")), Some(&Value::Null)));
+}

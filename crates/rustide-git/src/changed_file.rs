@@ -63,3 +63,45 @@ pub enum ConflictKind {
     /// Only the incoming side added it.
     AddedByIncoming,
 }
+
+/// Returns the words for `conflict` (GITCONFLICT-011).
+pub(crate) const fn conflict_text(conflict: ConflictKind) -> &'static str {
+    match conflict {
+        ConflictKind::BothModified => "both modified",
+        ConflictKind::BothAdded => "both added",
+        ConflictKind::BothDeleted => "both deleted",
+        ConflictKind::DeletedByIncoming => "deleted by incoming",
+        ConflictKind::DeletedByCurrent => "deleted by current",
+        ConflictKind::AddedByCurrent => "added by current",
+        ConflictKind::AddedByIncoming => "added by incoming",
+    }
+}
+
+/// Returns the letter that stands for `kind` in a row of the Git Changes window (GITCHANGES-049).
+pub(crate) const fn letter_of(kind: ChangeKind) -> &'static str {
+    match kind {
+        ChangeKind::Modified => "M",
+        ChangeKind::Added | ChangeKind::Copied => "A",
+        ChangeKind::Deleted => "D",
+        ChangeKind::Renamed => "R",
+        ChangeKind::InConflict(_) => "C",
+    }
+}
+
+/// Returns the word for what happened to `file`, for a row's tooltip (GITCHANGES-049, GITCHANGES-051, GITCONFLICT-011).
+pub(crate) fn status_text(file: &ChangedFile) -> String {
+    match file.kind {
+        ChangeKind::Modified => "modified".to_owned(),
+        ChangeKind::Added => "new".to_owned(),
+        ChangeKind::Deleted => "deleted".to_owned(),
+        ChangeKind::Renamed => match &file.old_path {
+            Some(old_path) => format!("renamed from {}", old_path.to_shown_text()),
+            None => "renamed".to_owned(),
+        },
+        ChangeKind::Copied => match &file.old_path {
+            Some(old_path) => format!("new, copied from {}", old_path.to_shown_text()),
+            None => "new".to_owned(),
+        },
+        ChangeKind::InConflict(conflict) => format!("conflict [{}]", conflict_text(conflict)),
+    }
+}

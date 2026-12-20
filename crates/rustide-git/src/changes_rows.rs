@@ -1,0 +1,345 @@
+//! The rows of the Git Changes window as the tree shows them and as automation reads them (GITCHANGES-045 to GITCHANGES-055, GITCHANGES-083, GITCHANGES-084,
+//! GITCHANGES-091, GITCONFLICT-011).
+
+use std::{
+    array,
+    collections::BTreeSet,
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
+use rustide_user_interface::{RowExpansion, TreeRow, TreeRowButton, file_icon};
+use rustide_workspace::FileKind;
+use serde_json::{Value, json};
+
+use crate::{
+    ChangeKind, ChangeSection, RepositoryPath,
+    changes_commands::{
+        COLLAPSE_ALL_CHANGES, COMPARE_WITH_UNMODIFIED, DELETE_CHANGED_FILE, EXPAND_ALL_CHANGES, IGNORE_AND_UNTRACK, IGNORE_EXTENSION, IGNORE_FILE,
+        OPEN_CHANGED_FILE, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY,
+    },
+    changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name},
+    changes_view::{ChangesView, SelectedRow},
+};
+
+/// The rows that the trees of the Git Changes window show, and what is collapsed, held apart from the window so that a tree can build its rows while the
+/// window is busy (GITCHANGES-045 to GITCHANGES-052).
+#[derive(Debug, Default)]
+pub(crate) struct TreeRowSource {
+    /// The trees that the rows were built from.
+    trees: Option<Arc<ChangeTrees>>,
+    /// What each section shows, by [`crate::changes_model::TREE_SECTIONS`].
+    sections: [SectionRows; 3],
+}
+
+/// The shown rows of one section, with what decides how each row is drawn.
+#[derive(Debug, Default)]
+struct SectionRows {
+    /// The rows that are shown, in order.
+    rows: Vec<VisibleNode>,
+    /// The collapsed folders of the section.
+    collapsed: BTreeSet<RepositoryPath>,
+    /// Whether the repository row is expanded.
+    is_root_expanded: bool,
+}
+
+impl TreeRowSource {
+    /// Takes the rows and expansion that `view` holds now.
+    pub(crate) fn new(view: &ChangesView) -> Self {
+        let trees = view.trees().cloned();
+        let sections = array::from_fn(|index| {
+            let section = section_at(index);
+            SectionRows {
+                rows: view.shown_rows(section).to_vec(),
+                collapsed: view.collapsed_folders(section).cloned().unwrap_or_default(),
+                is_root_expanded: view.is_root_expanded(section),
+            }
+        });
+        Self { trees, sections }
+    }
+
+    /// Returns the tree rows of `section` at `range` (GITCHANGES-045 to GITCHANGES-052).
+    pub(crate) fn rows(&self, section: ChangeSection, range: Range<usize>) -> Vec<TreeRow> {
+        let Some(trees) = self.trees.as_deref() else { return Vec::new() };
+        let Some(section_rows) = self.sections.get(section_index(section)) else { return Vec::new() };
+        range
+            .filter_map(|index| section_rows.rows.get(index).map(|row| tree_row(section, *row, trees, &section_rows.collapsed, section_rows.is_root_expanded)))
+            .collect()
+    }
+}
+
+/// Returns the name of the repository as its row and its title show it (GITCHANGES-001).
+pub(crate) fn repository_name(top_folder: &Path) -> String {
+    top_folder.display().to_string()
+}
+
+/// Returns the tooltip of the row `row` of `section` (GITCHANGES-051).
+fn row_tooltip(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> String {
+    match row {
+        VisibleNode::Repository => repository_name(trees.top_folder()),
+        VisibleNode::Node(index) => trees.section(section).node(index).map_or_else(String::new, |node| node.tooltip.clone()),
+    }
+}
+
+/// Returns the name that the row `row` of `section` has in the state `git.changes`: a file's or folder's shown name, or the repository's path.
+pub(crate) fn row_name(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> String {
+    match row {
+        VisibleNode::Repository => repository_name(trees.top_folder()),
+        VisibleNode::Node(index) => trees.section(section).node(index).map_or_else(String::new, |node| node.name.clone()),
+    }
+}
+
+/// Returns the path that the row `row` of `section` has in the state `git.changes` (GITCHANGES-091).
+pub(crate) fn row_path(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> String {
+    match row {
+        VisibleNode::Repository => repository_name(trees.top_folder()),
+        VisibleNode::Node(index) => trees.section(section).node(index).map_or_else(String::new, |node| node.path.to_text()),
+    }
+}
+
+/// Returns the kind of the row `row` of `section` in the state (GITCHANGES-091).
+pub(crate) fn row_kind(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> &'static str {
+    match row {
+        VisibleNode::Repository => "repository",
+        VisibleNode::Node(index) => match trees.section(section).node(index) {
+            Some(node) if node.is_folder => "folder",
+            Some(_) => "file",
+            None => "",
+        },
+    }
+}
+
+/// Returns the row `row` of `section` as the state `git.changes` shows it (GITCHANGES-091).
+pub(crate) fn row_state(section: ChangeSection, row: VisibleNode, view: &ChangesView, trees: &ChangeTrees) -> Value {
+    let node = match row {
+        VisibleNode::Node(index) => trees.section(section).node(index),
+        VisibleNode::Repository => None,
+    };
+    let is_expanded = match row {
+        VisibleNode::Repository => view.is_root_expanded(section),
+        VisibleNode::Node(_) => node.is_some_and(|node| view.is_node_expanded(section, node)),
+    };
+    let depth = match row {
+        VisibleNode::Repository => 0,
+        VisibleNode::Node(_) => node.map_or(0, |node| node.depth),
+    };
+    let is_selected = view.selected(section).is_some_and(|selected| selected_row_matches(section, row, selected, trees));
+    json!({
+        "section": section_name(section),
+        "kind": row_kind(section, row, trees),
+        "name": row_name(section, row, trees),
+        "path": row_path(section, row, trees),
+        "depth": depth,
+        "letter": node.and_then(|node| node.letter),
+        "tooltip": row_tooltip(section, row, trees),
+        "conflict": node.and_then(|node| node.conflict),
+        "isExpanded": is_expanded,
+        "isSelected": is_selected,
+    })
+}
+
+/// Returns whether the selected row `selected` is the row `row` of `section`.
+fn selected_row_matches(section: ChangeSection, row: VisibleNode, selected: &SelectedRow, trees: &ChangeTrees) -> bool {
+    match (row, selected) {
+        (VisibleNode::Repository, SelectedRow::Repository) => true,
+        (VisibleNode::Node(index), SelectedRow::Folder(path) | SelectedRow::File(path)) => {
+            trees.section(section).node(index).is_some_and(|node| node.path == *path && node.is_folder == matches!(selected, SelectedRow::Folder(_)))
+        }
+        (VisibleNode::Repository, SelectedRow::Folder(_) | SelectedRow::File(_)) | (VisibleNode::Node(_), SelectedRow::Repository) => false,
+    }
+}
+
+/// Returns the buttons that the row `row` of `section` shows under the pointer (GITCHANGES-052).
+fn row_buttons(section: ChangeSection, node: Option<&ChangeNode>) -> Vec<TreeRowButton> {
+    let unstage = TreeRowButton::new(UNSTAGE, "unstage", "Unstage");
+    let stage = TreeRowButton::new(STAGE, "stage", "Stage");
+    let undo = TreeRowButton::new(UNDO_CHANGES, "undo", "Undo Changes");
+    match section {
+        ChangeSection::Unmerged => Vec::new(),
+        ChangeSection::Staged => vec![unstage],
+        ChangeSection::Changes => match node {
+            None => vec![undo, stage],
+            Some(node) if node.is_folder => vec![undo, stage],
+            Some(node) => {
+                if node.file_kind == Some(ChangeKind::Added) {
+                    vec![stage]
+                } else {
+                    vec![undo, stage]
+                }
+            }
+        },
+    }
+}
+
+/// Returns the row `row` of `section` as the tree view draws it (GITCHANGES-045 to GITCHANGES-052).
+pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees, collapsed: &BTreeSet<RepositoryPath>, is_root_expanded: bool) -> TreeRow {
+    let tooltip = row_tooltip(section, row, trees);
+    match row {
+        VisibleNode::Repository => {
+            let expansion = if is_root_expanded { RowExpansion::Expanded } else { RowExpansion::Collapsed };
+            TreeRow { expansion, ..TreeRow::new(0, repository_name(trees.top_folder()), "repository") }
+                .with_dimmed_text()
+                .with_buttons(row_buttons(section, None))
+                .with_tooltip(tooltip)
+        }
+        VisibleNode::Node(index) => {
+            let Some(node) = trees.section(section).node(index) else { return TreeRow::new(0, "", "file") };
+            let is_expanded = node.is_folder && !collapsed.contains(&node.path);
+            let expansion = if !node.is_folder {
+                RowExpansion::None
+            } else if is_expanded {
+                RowExpansion::Expanded
+            } else {
+                RowExpansion::Collapsed
+            };
+            let icon =
+                if node.is_folder { if is_expanded { "folder-open" } else { "folder-closed" } } else { file_icon(FileKind::of_path(Path::new(&node.name))) };
+            let mut text = node.name.clone();
+            let mut tree_row = TreeRow { expansion, ..TreeRow::new(node.depth, text.clone(), icon) };
+            tree_row = tree_row.with_tooltip(tooltip).with_buttons(row_buttons(section, Some(node)));
+            if node.is_folder {
+                return tree_row.with_dimmed_text();
+            }
+            match node.file_kind {
+                Some(ChangeKind::Deleted) => tree_row = tree_row.with_struck_through_text(),
+                Some(ChangeKind::InConflict(_)) => {
+                    if let Some(conflict) = node.conflict {
+                        text.push_str(" [");
+                        text.push_str(conflict);
+                        text.push(']');
+                        tree_row.text = text.into();
+                    }
+                }
+                Some(ChangeKind::Modified | ChangeKind::Added | ChangeKind::Renamed | ChangeKind::Copied) | None => {}
+            }
+            if let Some(letter) = node.letter {
+                tree_row = tree_row.with_letter(letter);
+            }
+            tree_row
+        }
+    }
+}
+
+/// Returns the absolute path as commands take it for the row `row` of `section` (GITBASE-093).
+pub(crate) fn row_command_path(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> String {
+    match row {
+        VisibleNode::Repository => trees.top_folder().to_string_lossy().into_owned(),
+        VisibleNode::Node(index) => match trees.section(section).node(index) {
+            Some(node) => absolute_path_text(trees.top_folder(), Some(&node.path)),
+            None => String::new(),
+        },
+    }
+}
+
+/// Returns the absolute path as commands take it for `relative_path` below `top_folder`, or the top folder itself for `None`. A path that is not valid text
+/// is in the quoted form that Git prints (GITBASE-090, GITBASE-093).
+pub(crate) fn absolute_path_text(top_folder: &Path, relative_path: Option<&RepositoryPath>) -> String {
+    let Some(relative_path) = relative_path else { return top_folder.to_string_lossy().into_owned() };
+    let mut bytes = top_folder.as_os_str().as_encoded_bytes().to_vec();
+    bytes.push(b'/');
+    bytes.extend_from_slice(relative_path.as_bytes());
+    RepositoryPath::from_bytes(bytes).to_text()
+}
+
+/// Returns the path on disk of the file with `relative_path` below `top_folder`, or `None` when no file on this computer can have that name.
+pub(crate) fn absolute_os_path(top_folder: &Path, relative_path: &RepositoryPath) -> Option<PathBuf> {
+    let relative = rustide_platform::path_from_bytes(relative_path.as_bytes())?;
+    Some(top_folder.join(relative))
+}
+
+/// Returns the rows of the context menu of the row `row` of `section` (GITCHANGES-083, GITCHANGES-084, GITCONFLICT-020).
+pub(crate) fn context_menu(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> Vec<MenuItem> {
+    let path = row_command_path(section, row, trees);
+    let on_row = |command: CommandId| MenuItem::CommandRow(MenuCommandRow::new(command).with_argument("path", &path));
+    let node = match row {
+        VisibleNode::Node(index) => trees.section(section).node(index),
+        VisibleNode::Repository => None,
+    };
+    let file_kind = node.filter(|node| !node.is_folder).and_then(|node| node.file_kind);
+    if file_kind.is_some_and(|kind| matches!(kind, ChangeKind::InConflict(_))) {
+        return conflict_menu(&on_row, &path);
+    }
+    let Some(file_kind) = file_kind else {
+        return folder_menu(section, &on_row, &path);
+    };
+    file_menu(section, file_kind, &on_row, &path)
+}
+
+/// Returns the context menu of a file that is not in conflict (GITCHANGES-083).
+fn file_menu(section: ChangeSection, file_kind: ChangeKind, on_row: &impl Fn(CommandId) -> MenuItem, path: &str) -> Vec<MenuItem> {
+    let is_untracked = section == ChangeSection::Changes && file_kind == ChangeKind::Added;
+    let is_deleted = file_kind == ChangeKind::Deleted;
+    let open = if is_deleted { MenuItem::DisabledCommand(OPEN_CHANGED_FILE) } else { on_row(OPEN_CHANGED_FILE) };
+    let mut rows = vec![open];
+    match section {
+        ChangeSection::Staged => rows.push(MenuItem::CommandRow(MenuCommandRow::new(UNSTAGE).with_argument("path", path))),
+        ChangeSection::Changes | ChangeSection::Unmerged => {
+            rows.push(MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)));
+            if !is_untracked {
+                rows.push(MenuItem::Command(UNDO_CHANGES));
+            }
+        }
+    }
+    rows.push(MenuItem::Separator);
+    if is_untracked {
+        rows.extend([
+            MenuItem::DisabledCommand(VIEW_FILE_HISTORY),
+            MenuItem::DisabledCommand(COMPARE_WITH_UNMODIFIED),
+            MenuItem::DisabledCommand(TOGGLE_ANNOTATE),
+        ]);
+    } else {
+        rows.extend([MenuItem::Command(VIEW_FILE_HISTORY), MenuItem::Command(COMPARE_WITH_UNMODIFIED), MenuItem::Command(TOGGLE_ANNOTATE)]);
+    }
+    rows.push(MenuItem::Separator);
+    if is_untracked {
+        rows.extend([MenuItem::Command(DELETE_CHANGED_FILE), MenuItem::Command(IGNORE_FILE), MenuItem::Command(IGNORE_EXTENSION)]);
+    } else {
+        rows.push(MenuItem::Command(IGNORE_AND_UNTRACK));
+    }
+    rows
+}
+
+/// Returns the context menu of a folder or of the repository row (GITCHANGES-084).
+fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, path: &str) -> Vec<MenuItem> {
+    let mut rows = Vec::new();
+    match section {
+        ChangeSection::Changes => {
+            rows.push(MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)));
+            rows.push(MenuItem::Command(UNDO_CHANGES));
+            rows.push(MenuItem::Separator);
+            rows.push(MenuItem::Command(VIEW_FILE_HISTORY));
+        }
+        ChangeSection::Staged => {
+            rows.push(MenuItem::CommandRow(MenuCommandRow::new(UNSTAGE).with_argument("path", path)));
+            rows.push(MenuItem::Separator);
+            rows.push(MenuItem::Command(VIEW_FILE_HISTORY));
+        }
+        ChangeSection::Unmerged => rows.push(MenuItem::Command(VIEW_FILE_HISTORY)),
+    }
+    rows.push(MenuItem::Separator);
+    rows.push(MenuItem::CommandRow(MenuCommandRow::new(COLLAPSE_ALL_CHANGES).with_argument("section", section_name(section))));
+    rows.push(MenuItem::CommandRow(MenuCommandRow::new(EXPAND_ALL_CHANGES).with_argument("section", section_name(section))));
+    let _ = on_row;
+    rows
+}
+
+/// Returns the context menu of a file in conflict (GITCONFLICT-020).
+fn conflict_menu(on_row: &impl Fn(CommandId) -> MenuItem, path: &str) -> Vec<MenuItem> {
+    let later = |id: &'static str, label: &'static str| MenuItem::CommandRow(MenuCommandRow::new(CommandId::new(id)).with_label(label));
+    vec![
+        on_row(OPEN_CHANGED_FILE),
+        MenuItem::Separator,
+        later("git.merge", "Merge..."),
+        MenuItem::Separator,
+        later("git.compare-current-and-incoming", "Compare Current and Incoming"),
+        later("git.compare-current", "Compare Current (Local)"),
+        later("git.compare-incoming", "Compare Incoming (Remote)"),
+        MenuItem::Separator,
+        later("git.keep-current", "Keep Current (Local)"),
+        later("git.take-incoming", "Take Incoming (Remote)"),
+        MenuItem::Separator,
+        MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)),
+    ]
+}

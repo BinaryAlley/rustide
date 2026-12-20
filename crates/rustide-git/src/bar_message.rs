@@ -61,6 +61,11 @@ impl BarMessage {
         &self.text
     }
 
+    /// Returns everything that Git and the user's hooks wrote, when the message is about a failure (GITBASE-035).
+    pub(crate) const fn details(&self) -> Option<&GitMessage> {
+        self.details.as_ref()
+    }
+
     /// Returns whether the message is about something that did not work, so that it stays when the next operation starts.
     pub(crate) const fn is_warning(&self) -> bool {
         self.is_warning

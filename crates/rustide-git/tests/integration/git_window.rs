@@ -5,7 +5,7 @@ use gpui::{
     VisualTestContext, Window, div, px,
 };
 use rustide_commands::{Command, CommandId};
-use rustide_git::RepositorySnapshot;
+use rustide_git::{GitService, RepositorySnapshot};
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
     ActiveTheme, DockSide, DockingService, MainWindow, StateRegistry, ToolWindowEntry, ToolWindowId, install_key_bindings, register_docking_commands,
@@ -49,12 +49,26 @@ impl GitWindow {
     /// # Errors
     ///
     /// Returns why the shell's own commands and states could not be registered.
-    pub(crate) fn new(mut shell: GitShell) -> Result<Self, String> {
+    pub(crate) fn new(shell: GitShell) -> Result<Self, String> {
+        Self::with_tool_windows(shell, |_, _, _| Ok(()))
+    }
+
+    /// Opens the main window around `shell` with the tool windows that `add` registers.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell's own commands and states, or the tool windows, could not be registered.
+    pub(crate) fn with_tool_windows(
+        mut shell: GitShell,
+        add: impl FnOnce(&mut App, &Entity<GitService>, &Entity<DockingService>) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let service = shell.service.clone().ok_or("the service is gone")?;
         let docking = shell.context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             let docking = app.new(|_| DockingService::new(0.25));
             register_shell_states(app, &shell.solution).map_err(str::to_owned)?;
             register_docking_commands(app, &docking).map_err(|error| error.to_string())?;
+            add(app, &service, &docking)?;
             Ok::<_, String>(docking)
         })?;
         shell.context.update(install_key_bindings);

@@ -1,18 +1,19 @@
 //! The [`RepositoryState`] type.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use rustide_platform::FolderWatchEvent;
 use rustide_user_interface::StatePart;
 use serde_json::{Value, json};
 
 use crate::{
-    ChangeKind, ChangeSection, ChangedFile, ConflictKind, GitMessage, OngoingOperation, OngoingOperationKind, RepositoryPath, RepositoryReading,
-    RepositorySnapshot,
+    ChangeKind, ChangeSection, ChangedFile, GitMessage, OngoingOperation, OngoingOperationKind, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    changed_file::{conflict_text, letter_of},
+    changes_model::ChangeTrees,
 };
 
 /// What is known about the repository of the open solution, with everything that takes long to find out from it (GITBASE-020).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum RepositoryState {
     /// No solution is open.
     NoSolution,
@@ -24,6 +25,8 @@ pub(crate) enum RepositoryState {
         reading: RepositoryReading,
         /// How many files have changed, when the repository can be read.
         counts: Option<FileCounts>,
+        /// The changed files as the trees of the Git Changes window, built from the snapshot away from the user interface thread (GITCHANGES-045).
+        trees: Option<Arc<ChangeTrees>>,
     },
 }
 
@@ -57,7 +60,8 @@ impl RepositoryState {
             return None;
         }
         let counts = found.snapshot().map(|snapshot| FileCounts::new(&snapshot.files));
-        Some(Self::Read { reading: found, counts })
+        let trees = found.snapshot().map(|snapshot| Arc::new(ChangeTrees::new(snapshot)));
+        Some(Self::Read { reading: found, counts, trees })
     }
 
     /// Returns whether a change on disk can change this state. Where no repository was found, only the user makes Rustide look again (GITBASE-005).
@@ -169,7 +173,7 @@ impl RepositoryState {
     }
 
     /// Returns what the last read found, if there was one.
-    const fn reading(&self) -> Option<&RepositoryReading> {
+    pub(crate) const fn reading(&self) -> Option<&RepositoryReading> {
         match self {
             Self::Read { reading, .. } => Some(reading),
             Self::NoSolution | Self::Reading => None,
@@ -189,6 +193,14 @@ impl RepositoryState {
     /// Returns the repository, when it is there and can be read.
     pub(crate) fn snapshot(&self) -> Option<&RepositorySnapshot> {
         self.reading()?.snapshot()
+    }
+
+    /// Returns the trees of the changed files, built from the snapshot, when the repository was read.
+    pub(crate) fn trees(&self) -> Option<&Arc<ChangeTrees>> {
+        match self {
+            Self::Read { trees, .. } => trees.as_ref(),
+            Self::NoSolution | Self::Reading => None,
+        }
     }
 
     /// Returns how many files have changed, when the repository is there and can be read.
@@ -234,12 +246,10 @@ fn operation_json(operation: &OngoingOperation, has_conflicts: bool) -> Value {
 
 /// Returns `file` as automation shows it.
 fn file_json(file: &ChangedFile) -> Value {
-    let (letter, conflict) = match file.kind {
-        ChangeKind::Modified => ("M", None),
-        ChangeKind::Added | ChangeKind::Copied => ("A", None),
-        ChangeKind::Deleted => ("D", None),
-        ChangeKind::Renamed => ("R", None),
-        ChangeKind::InConflict(conflict) => ("C", Some(conflict_text(conflict))),
+    let letter = letter_of(file.kind);
+    let conflict = match file.kind {
+        ChangeKind::InConflict(conflict) => Some(conflict_text(conflict)),
+        ChangeKind::Modified | ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Renamed | ChangeKind::Copied => None,
     };
     let section = match file.section {
         ChangeSection::Unmerged => "unmerged",
@@ -248,17 +258,4 @@ fn file_json(file: &ChangedFile) -> Value {
     };
     let old_path = file.old_path.as_ref().map(RepositoryPath::to_text);
     json!({ "path": file.path.to_text(), "section": section, "letter": letter, "oldPath": old_path, "conflict": conflict })
-}
-
-/// Returns the words for `conflict` (GITCONFLICT-011).
-const fn conflict_text(conflict: ConflictKind) -> &'static str {
-    match conflict {
-        ConflictKind::BothModified => "both modified",
-        ConflictKind::BothAdded => "both added",
-        ConflictKind::BothDeleted => "both deleted",
-        ConflictKind::DeletedByIncoming => "deleted by incoming",
-        ConflictKind::DeletedByCurrent => "deleted by current",
-        ConflictKind::AddedByCurrent => "added by current",
-        ConflictKind::AddedByIncoming => "added by incoming",
-    }
 }

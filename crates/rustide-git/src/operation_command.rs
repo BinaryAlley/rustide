@@ -3,19 +3,22 @@
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    ChangeSection, CommitScope, GitOperation, OngoingOperationKind, RepositorySnapshot, git_commands::NEEDS_COMMIT, operation_kind::OperationKind,
+    ChangeSection, CommitScope, GitOperation, OngoingOperationKind, RepositorySnapshot,
+    changes_selection::{SelectedPath, SelectedRows},
+    git_commands::NEEDS_COMMIT,
+    operation_kind::OperationKind,
     repository_state::RepositoryState,
 };
 
 /// What a command takes that acts on everything there is.
 const NOTHING: &[CommandParameter] = &[];
 
-/// The file or folder that a command acts on.
+/// The file or folder that a command acts on; without it, the selected row of the section that the command is for.
 const PATH: &[CommandParameter] = &[CommandParameter {
     name: "path",
-    description: "The absolute path of a changed file, or of a folder whose changed files are meant.",
+    description: "The absolute path of a changed file, or of a folder whose changed files are meant; the selected row when left out.",
     kind: ParameterKind::Path,
-    is_required: true,
+    is_required: false,
 }];
 
 /// The name and the e-mail address for commits.
@@ -48,7 +51,7 @@ impl OperationCommand {
     pub(crate) const ALL: [Self; 7] = [Self::Stage, Self::StageAll, Self::Unstage, Self::UnstageAll, Self::CommitAll, Self::CommitStaged, Self::SetIdentity];
 
     /// Returns the command as it is registered.
-    pub(crate) const fn command(self) -> Command {
+    pub(crate) fn command(self) -> Command {
         let (id, label, parameters, agent_access) = match self {
             Self::Stage => ("git.stage", "Stage", PATH, AgentAccess::Harmless),
             Self::StageAll => ("git.stage-all", "Stage All", NOTHING, AgentAccess::Harmless),
@@ -58,7 +61,11 @@ impl OperationCommand {
             Self::CommitStaged => ("git.commit-staged", "Commit Staged", NOTHING, NEEDS_COMMIT),
             Self::SetIdentity => ("git.set-identity", "Set Name and E-mail Address", IDENTITY, NEEDS_COMMIT),
         };
-        Command::new(CommandId::new(id), label).with_parameters(parameters).with_agent_access(agent_access)
+        let command = Command::new(CommandId::new(id), label).with_parameters(parameters).with_agent_access(agent_access);
+        match self {
+            Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter"),
+            Self::Stage | Self::StageAll | Self::Unstage | Self::UnstageAll | Self::SetIdentity => command,
+        }
     }
 
     /// Returns the kind of operation it starts.
@@ -111,22 +118,19 @@ impl OperationCommand {
         arguments: &CommandArguments,
         message: String,
         includes_new_files: bool,
+        selected: &SelectedRows,
     ) -> Result<GitOperation, String> {
-        let path = arguments.get("path").unwrap_or_default();
+        let path = arguments.get("path");
         match self {
-            Self::Stage => {
-                let place = snapshot.named_place(path)?;
-                // A file in conflict is staged only when it is named itself, because that marks the conflict as solved (GITCHANGES-040).
-                let conflict = place.as_ref().filter(|place| snapshot.files.iter().any(|file| file.section == ChangeSection::Unmerged && file.path == **place));
-                let paths = conflict.map_or_else(|| snapshot.files_at(ChangeSection::Changes, place.as_ref()), |place| vec![place.clone()]);
-                if paths.is_empty() { Err(format!("There are no changes to stage at {path}.")) } else { Ok(GitOperation::Stage { paths }) }
-            }
+            Self::Stage => match path {
+                Some(path) => stage_named(snapshot, path),
+                None => stage_selected(snapshot, selected.changes.as_ref()).map(|paths| GitOperation::Stage { paths }),
+            },
             Self::StageAll => Ok(GitOperation::Stage { paths: snapshot.files_at(ChangeSection::Changes, None) }),
-            Self::Unstage => {
-                let place = snapshot.named_place(path)?;
-                let paths = snapshot.files_at(ChangeSection::Staged, place.as_ref());
-                if paths.is_empty() { Err(format!("Nothing is staged at {path}.")) } else { Ok(GitOperation::Unstage { paths }) }
-            }
+            Self::Unstage => match path {
+                Some(path) => unstage_named(snapshot, path),
+                None => unstage_selected(snapshot, selected.staged.as_ref()).map(|paths| GitOperation::Unstage { paths }),
+            },
             Self::UnstageAll => Ok(GitOperation::Unstage { paths: snapshot.files_at(ChangeSection::Staged, None) }),
             Self::CommitAll if includes_new_files => Ok(GitOperation::Commit { message, scope: CommitScope::AllChanges }),
             Self::CommitAll => Ok(GitOperation::Commit { message, scope: CommitScope::ChangesToKnownFiles }),
@@ -136,6 +140,51 @@ impl OperationCommand {
                 email: identity_part(arguments, "email", "The e-mail address")?,
             }),
         }
+    }
+}
+
+/// Returns the operation that stages the file or folder that `path` names.
+fn stage_named(snapshot: &RepositorySnapshot, path: &str) -> Result<GitOperation, String> {
+    let place = snapshot.named_place(path)?;
+    // A file in conflict is staged only when it is named itself, because that marks the conflict as solved (GITCHANGES-040).
+    let conflict = place.as_ref().filter(|place| snapshot.files.iter().any(|file| file.section == ChangeSection::Unmerged && file.path == **place));
+    let paths = conflict.map_or_else(|| snapshot.files_at(ChangeSection::Changes, place.as_ref()), |place| vec![place.clone()]);
+    if paths.is_empty() { Err(format!("There are no changes to stage at {path}.")) } else { Ok(GitOperation::Stage { paths }) }
+}
+
+/// Returns the operation that stages the files under the row of Changes with the path `selected`, or all of Changes when it is the repository row.
+fn stage_selected(snapshot: &RepositorySnapshot, selected: Option<&SelectedPath>) -> Result<Vec<crate::RepositoryPath>, String> {
+    let place = selected.ok_or_else(|| "No row is selected in Changes.".to_owned())?;
+    let paths = snapshot.files_at(ChangeSection::Changes, place.place());
+    if paths.is_empty() {
+        return Err(format!("There are no changes to stage at {}.", selected_place_name(place)));
+    }
+    Ok(paths)
+}
+
+/// Returns the operation that unstages the file or folder that `path` names.
+fn unstage_named(snapshot: &RepositorySnapshot, path: &str) -> Result<GitOperation, String> {
+    let place = snapshot.named_place(path)?;
+    let paths = snapshot.files_at(ChangeSection::Staged, place.as_ref());
+    if paths.is_empty() { Err(format!("Nothing is staged at {path}.")) } else { Ok(GitOperation::Unstage { paths }) }
+}
+
+/// Returns the operation that unstages the files under the row of Staged Changes with the path `selected`, or all of Staged Changes when it is the
+/// repository row.
+fn unstage_selected(snapshot: &RepositorySnapshot, selected: Option<&SelectedPath>) -> Result<Vec<crate::RepositoryPath>, String> {
+    let place = selected.ok_or_else(|| "No row is selected in Staged Changes.".to_owned())?;
+    let paths = snapshot.files_at(ChangeSection::Staged, place.place());
+    if paths.is_empty() {
+        return Err(format!("Nothing is staged at {}.", selected_place_name(place)));
+    }
+    Ok(paths)
+}
+
+/// Returns the path of `selected` as a sentence names it: the top folder for the repository row.
+fn selected_place_name(selected: &SelectedPath) -> String {
+    match selected {
+        SelectedPath::Repository => "the repository".to_owned(),
+        SelectedPath::At(path) => path.to_shown_text(),
     }
 }
 

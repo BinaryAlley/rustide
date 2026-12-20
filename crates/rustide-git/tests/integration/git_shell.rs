@@ -2,6 +2,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -15,7 +16,8 @@ use rustide_git::{
 };
 use rustide_platform::{FolderChangeReporter, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, SolutionService, StatePart, StateRegistry, StatusMessage, register_shell_commands,
+    CommandDispatcher, DocumentEditorFactory, DocumentEntry, DocumentOpener, DocumentView, DocumentWell, SolutionService, StatePart, StateRegistry,
+    StatusMessage, register_document_editor, register_shell_commands,
 };
 use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
@@ -215,6 +217,20 @@ impl GitShell {
     pub(crate) fn close_solution(&mut self) {
         self.solution.update(&mut self.context, SolutionService::close);
         self.context.run_until_parked();
+    }
+
+    /// Adds an editor that opens any file, and shows nothing of it.
+    pub(crate) fn add_editor(&self) {
+        let open: DocumentOpener = Rc::new(|path, app| {
+            let view = app.new(|context| FakeDocumentView { path, is_dirty: false, save_outcome: Ok(()), focus_handle: context.focus_handle() });
+            DocumentEntry::new(&view, app)
+        });
+        self.context.update(|app| register_document_editor(app, DocumentEditorFactory { id: "sample", can_open: |_| true, open }));
+    }
+
+    /// Returns the paths of the open documents.
+    pub(crate) fn open_paths(&self) -> Vec<PathBuf> {
+        self.context.read(|app| self.documents.read(app).documents().iter().map(|entry| entry.path().to_owned()).collect())
     }
 
     /// Opens a document for `path` without unsaved changes.

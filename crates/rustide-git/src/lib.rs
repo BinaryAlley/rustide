@@ -6,6 +6,12 @@
 
 mod bar_message;
 mod changed_file;
+mod changes_commands;
+mod changes_model;
+mod changes_rows;
+mod changes_selection;
+mod changes_view;
+mod changes_window;
 mod commit_cancellation;
 mod commit_message_files;
 mod commit_messages;
@@ -41,6 +47,7 @@ mod saving_before_operation;
 pub mod fixtures;
 
 pub use changed_file::{ChangeKind, ChangeSection, ChangedFile, ConflictKind};
+pub use changes_window::{GIT_CHANGES_WINDOW, register_git_changes_window};
 pub use git_commands::COMMIT;
 pub use git_message::GitMessage;
 pub use git_operation::{CommitScope, FailureReason, GitOperation, OperationOutcome};
