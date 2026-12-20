@@ -770,3 +770,57 @@ fn commit_or_stash_when_run_should_show_the_window_and_put_the_focus_into_the_me
     assert_eq!((was_open, outcome, changes.git.is_open(WINDOW)), (false, CommandOutcome::Completed, true));
     assert_eq!(changes.message(), "Fix");
 }
+
+/// Covers GITREMOTE-001: while an operation is in progress, the four buttons beside the branch box show their disabled glyphs.
+#[test]
+fn toolbar_when_an_operation_is_in_progress_should_show_the_disabled_glyphs() {
+    // Arrange
+    let merge = OngoingOperation { kind: OngoingOperationKind::Merge, step: None, current: "topic".to_owned(), incoming: "main".to_owned() };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(merge)),
+        files: Override::Fixed(vec![staged("b.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+
+    // Act
+    let disabled = ["icon-fetch-disabled", "icon-pull-disabled", "icon-push-disabled", "icon-sync-disabled"].map(|glyph| changes.git.bounds(glyph).is_some());
+    let enabled = changes.git.bounds("icon-fetch").is_some();
+
+    // Assert
+    assert_eq!((disabled, enabled), ([true; 4], false), "the buttons show the dark gray glyphs while their commands are disabled");
+}
+
+/// Covers GITREMOTE-001 and GITREMOTE-020: the "..." beside the branch box is one button that opens its menu, without a drop-down part, and runs
+/// no command itself.
+#[test]
+fn additional_operations_when_clicked_should_open_its_menu_without_a_drop_down_part() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+
+    // Act
+    let has_drop_down_part = changes.git.bounds("git.additional-operations-drop-down").is_some();
+    changes.click("git-additional-operations-button");
+
+    // Assert
+    assert_eq!((has_drop_down_part, changes.is_drawn("menu-0")), (false, true), "one button, whose menu is open");
+}
+
+/// Covers the disabled field among the edge cases of specs/shell/text-field.md and GITCHANGES-002: while the message box is disabled, showing the
+/// window does not give it the focus and Tab leaves it out.
+#[test]
+fn message_box_when_it_is_disabled_should_not_take_the_focus_and_be_left_out_by_tab() {
+    // Arrange
+    let mut changes = ChangesWindow::new(GitShell::new().expect("the service is created")).expect("the window opens");
+    changes.git.shell.open_solution(&work_folder());
+    changes.show();
+
+    // Act
+    let after_show = changes.git.shell.context.read(|app| matches!(EditTarget::current(app), Some(EditTarget::TextField(_))));
+    changes.type_text("x");
+    changes.press("tab");
+    let after_tab = changes.git.shell.context.read(|app| matches!(EditTarget::current(app), Some(EditTarget::TextField(_))));
+
+    // Assert
+    assert_eq!((after_show, after_tab, changes.message()), (false, false, String::new()), "the disabled field takes neither the focus nor the keys");
+}

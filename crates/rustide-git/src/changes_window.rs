@@ -16,8 +16,8 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, ListScrollBar, MenuPopup, MenuPopupEvent, OPEN_FILE,
     OutputService, RegistrationError, StatePart, StateRegistry, TextField, TextFieldEvent, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds,
-    ToolbarItem, TooltipView, TreeView, TreeViewEvent, dialog_text_field_style, icon, menu_rows_state, move_focus, moving_line, outlined_check_box,
-    register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
+    ToolbarItem, TooltipView, TreeView, TreeViewEvent, dialog_text_field_style, drop_in_background, icon, menu_rows_state, move_focus, moving_line,
+    outlined_check_box, register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{
@@ -25,8 +25,8 @@ use crate::{
     bar_message::BarMessage,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CREATE_REPOSITORY, EXPAND_ALL_CHANGES, FETCH, OPEN_CHANGED_FILE,
-        PULL, PUSH_REMOTE, SELECT_CHANGE, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu,
-        commit_or_stash_command, placeholder_commands, section_menu, show_command, toolbar_menu, window_commands,
+        PULL, PUSH_REMOTE, SELECT_CHANGE, STAGE_ALL, STASH_ALL, STASH_ALL_KEEP_STAGED, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION,
+        UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, toolbar_menu, window_commands,
     },
     changes_model::{TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name},
     changes_rows::{TreeRowSource, absolute_os_path, context_menu, row_command_path, row_state},
@@ -48,9 +48,6 @@ const CONTENT: &str = "git-changes";
 
 /// The state of the window (GITCHANGES-091).
 const WINDOW_STATE: &str = "git.changes";
-
-/// How far the branch's name is kept from the sides of its box.
-const BRANCH_TEXT_RIGHT_INSET: f32 = 7.0;
 
 /// What the window shows when there is no usable repository (GITCHANGES-010).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +79,15 @@ impl LinkInfo {
     fn to_json(&self) -> serde_json::Value {
         serde_json::json!({ "label": self.label, "command": self.command, "isImplemented": self.is_implemented })
     }
+}
+
+/// How far the line along a section header under the pointer reaches beyond the header to the window's borders (GITCHANGES-006).
+#[derive(Debug, Clone, Copy)]
+struct HoverLineExtension {
+    /// How far the line reaches to the left, past the window's side inset.
+    left: Pixels,
+    /// How far the line reaches to the right, past the window's side inset and the scroll bar.
+    right: Pixels,
 }
 
 /// One section of the window as its state and its drawing describe it (GITCHANGES-003, GITCHANGES-006).
@@ -234,8 +240,11 @@ struct GitChangesWindow {
     docking: Entity<DockingService>,
     /// The message box (GITCHANGES-030).
     message_field: Entity<TextField>,
-    /// The message box's focus handle, which the window hands out as its own so that showing it focuses the box (GITCHANGES-002).
+    /// The message box's focus handle, into which the window moves the focus when it is shown while the box is enabled (GITCHANGES-002).
     message_focus: FocusHandle,
+    /// The focus handle of the window itself, which the window hands out as its own and into which the focus goes while the message
+    /// box is disabled.
+    window_focus: FocusHandle,
     /// The trees of the sections, by [`TREE_SECTIONS`].
     trees: [Entity<TreeView>; 3],
     /// The focus handles of the trees.
@@ -274,6 +283,7 @@ impl GitChangesWindow {
         let style = dialog_text_field_style(context);
         let message_field = context.new(|field_context| TextField::with_several_lines("", style, field_context));
         let message_focus = message_field.read(context).focus_handle(context);
+        let window_focus = context.focus_handle();
         let [unmerged_focus, staged_focus, changes_focus] = [context.focus_handle(), context.focus_handle(), context.focus_handle()];
         let trees = [
             create_tree(context, ChangeSection::Unmerged, &unmerged_focus),
@@ -295,6 +305,7 @@ impl GitChangesWindow {
             docking: docking.clone(),
             message_field,
             message_focus,
+            window_focus,
             trees,
             tree_focus,
             commit_focus,
@@ -326,11 +337,14 @@ impl GitChangesWindow {
             )
         };
         self.set_title(top_folder.as_deref(), context);
-        let did_change = self.view.follow_trees(trees.as_ref(), top_folder.as_deref());
+        let followed = self.view.follow_trees(trees.as_ref(), top_folder.as_deref());
+        if let Some(replaced) = followed.replaced {
+            drop_in_background(replaced, context);
+        }
         self.sync_message_field(&message, has_snapshot, context);
         let selected = self.view.selected_rows();
         self.service.update(context, move |service, _| service.set_selected_rows(selected));
-        if did_change {
+        if followed.did_change {
             self.sync_tree_views(context);
         }
         context.notify();
@@ -502,22 +516,19 @@ impl GitChangesWindow {
 
     /// Returns the Commit button and its enabled state as they are now.
     fn commit_info(service: &GitService, repository: &RepositoryState, app: &App) -> CommitInfo {
-        let has_staged = repository.counts().is_some_and(|counts| counts.staged > 0);
+        let has_staged = repository.should_commit_staged();
         let problem = service.commit_problem(app);
         CommitInfo { label: if has_staged { "Commit Staged" } else { "Commit All" }, is_enabled: problem.is_ok(), tooltip: problem.err(), has_staged }
     }
 
     /// Returns the message bar as it is now, or `None` when there is none.
     fn message_bar_info(service: &GitService) -> Option<MessageBarInfo> {
-        let bar: Option<&BarMessage> = service.bar_message();
+        let bar: &BarMessage = service.bar_message()?;
         let running: Option<RunningOperationStatus> = service.running_operation();
-        if bar.is_none() && running.is_none() {
-            return None;
-        }
         Some(MessageBarInfo {
-            text: bar.map_or_else(String::new, |message| message.text().to_owned()),
-            is_warning: bar.is_some_and(BarMessage::is_warning),
-            has_details: bar.and_then(BarMessage::details).is_some(),
+            text: bar.text().to_owned(),
+            is_warning: bar.is_warning(),
+            has_details: bar.details().is_some(),
             can_cancel: running.is_some_and(|status| status.is_named && status.can_cancel),
         })
     }
@@ -525,12 +536,12 @@ impl GitChangesWindow {
     /// Returns the buttons beside the branch box (GITREMOTE-001).
     fn toolbar_buttons(&self) -> [ToolbarButton; 5] {
         [
-            ToolbarButton::new(FETCH, "fetch", "Fetch"),
-            ToolbarButton::new(PULL, "pull", "Pull"),
-            ToolbarButton::new(PUSH_REMOTE, "push", "Push"),
-            ToolbarButton::new(SYNC, "sync", "Sync (Pull then Push)"),
+            ToolbarButton::new(FETCH, "fetch", "Fetch").with_disabled_icon("fetch-disabled"),
+            ToolbarButton::new(PULL, "pull", "Pull").with_disabled_icon("pull-disabled"),
+            ToolbarButton::new(PUSH_REMOTE, "push", "Push").with_disabled_icon("push-disabled"),
+            ToolbarButton::new(SYNC, "sync", "Sync (Pull then Push)").with_disabled_icon("sync-disabled"),
             ToolbarButton::new(ADDITIONAL_OPERATIONS, "additional-operations", "Additional operations")
-                .with_drop_down_menu(ADDITIONAL_OPERATIONS, toolbar_menu())
+                .with_menu(toolbar_menu())
                 .drop_down_open(self.is_popup(PopupKind::Operations)),
         ]
     }
@@ -706,8 +717,11 @@ impl GitChangesWindow {
 
     /// Moves the focus to the next or previous control of the window, in the order of GITCHANGES-003.
     fn move_focus(&mut self, is_forward: bool, window: &mut Window, context: &mut Context<'_, Self>) {
-        let mut targets: Vec<(FocusHandle, Option<ChangeSection>)> =
-            vec![(self.message_focus.clone(), None), (self.commit_focus.clone(), None), (self.amend_focus.clone(), None)];
+        let mut targets: Vec<(FocusHandle, Option<ChangeSection>)> = Vec::new();
+        if self.is_field_enabled {
+            targets.push((self.message_focus.clone(), None));
+        }
+        targets.extend([(self.commit_focus.clone(), None), (self.amend_focus.clone(), None)]);
         let tree_sections: Vec<ChangeSection> = {
             let service = self.service.read(context);
             self.section_list(service.state()).into_iter().filter(|info| info.has_tree).filter_map(|info| info.section).collect()
@@ -848,9 +862,11 @@ impl GitChangesWindow {
     /// Expands or collapses the section that `arguments` names.
     fn toggle_changes_section(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let section = section_argument(arguments)?;
-        let is_present = section == ChangeSection::Changes || {
-            let state = self.service.read(context);
-            state.state().trees().is_some_and(|trees| !trees.section(section).is_empty())
+        let is_present = {
+            let service = self.service.read(context);
+            let state = service.state();
+            state.usable_snapshot()?;
+            section == ChangeSection::Changes || state.trees().is_some_and(|trees| !trees.section(section).is_empty())
         };
         if !is_present {
             return Err(format!("The section {} has nothing to expand or collapse.", section_name(section)));
@@ -964,7 +980,7 @@ impl GitChangesWindow {
 
     /// Opens the menu of the Commit button (GITCHANGES-039).
     fn open_commit_menu(&mut self, bounds: &ToolbarButtonBounds, window: &mut Window, context: &mut Context<'_, Self>) {
-        let has_staged = self.service.read(context).state().counts().is_some_and(|counts| counts.staged > 0);
+        let has_staged = self.service.read(context).state().should_commit_staged();
         let origin = bounds.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left(), bounds.bottom()));
         self.open_popup(PopupKind::Commit, commit_menu(has_staged), origin, window, context);
     }
@@ -984,13 +1000,13 @@ impl GitChangesWindow {
 
     /// Presses the Commit button: commits what its label says, or sends the user to the message box when the message is empty (GITCHANGES-034, GITCHANGES-035).
     fn press_commit(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let has_staged = self.service.read(context).state().counts().is_some_and(|counts| counts.staged > 0);
+        let has_staged = self.service.read(context).state().should_commit_staged();
         let command = if has_staged { COMMIT_STAGED } else { COMMIT_ALL };
         if !CommandDispatcher::is_enabled(context, command) {
             return;
         }
         let message = self.service.read(context).commit_message().to_owned();
-        if committed_text(&message).is_empty() {
+        if committed_text(&message).is_empty() && self.is_field_enabled {
             window.focus(&self.message_focus, context);
         }
         let outcome = CommandDispatcher::run(command, &CommandArguments::default(), context);
@@ -1010,8 +1026,16 @@ fn create_tree(context: &mut Context<'_, GitChangesWindow>, section: ChangeSecti
     let name = format!("git-{}", section_name(section));
     let focus = focus.clone();
     context.new(|tree_context| {
+        let theme = ActiveTheme::of(tree_context);
+        let metrics = &theme.metrics;
+        let colors = &theme.colors;
         let scroll_bar_name = format!("git-{}-tree-scroll-bar", section_name(section));
-        let mut tree = TreeView::new().with_name(name).with_scroll_bar_name(scroll_bar_name).with_focus_handle(focus);
+        let mut tree = TreeView::new()
+            .with_name(name)
+            .with_scroll_bar_name(scroll_bar_name)
+            .with_focus_handle(focus)
+            .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
+            .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill);
         tree.mark_row_under_pointer(tree_context);
         tree
     })
@@ -1110,7 +1134,7 @@ fn run_command_later(context: &mut Context<'_, GitChangesWindow>, command: Comma
 
 impl Focusable for GitChangesWindow {
     fn focus_handle(&self, _app: &App) -> FocusHandle {
-        self.message_focus.clone()
+        self.window_focus.clone()
     }
 }
 
@@ -1139,6 +1163,7 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
         CommandDispatcher::register(app, command, None)?;
     }
     set_commit_condition_labels(app, service);
+    set_stash_enablements(app, service);
     let window = app.new(|context| GitChangesWindow::new(service, docking, context));
     for command in window_commands() {
         let handler = command_handler(command.id, &window);
@@ -1162,6 +1187,24 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
     Ok(())
 }
 
+/// Lets the commands that set changes aside run only while there is a usable repository and no merge or the like is in progress
+/// (GITCONFLICT-004).
+fn set_stash_enablements(app: &mut App, service: &Entity<GitService>) {
+    for id in [STASH_ALL, STASH_ALL_KEEP_STAGED] {
+        let service = service.downgrade();
+        CommandDispatcher::set_enablement(
+            app,
+            id,
+            Rc::new(move |enabled_app: &App| {
+                service.upgrade().is_some_and(|entity| {
+                    let state = entity.read(enabled_app).state();
+                    state.has_usable_repository() && state.snapshot().is_some_and(|snapshot| snapshot.ongoing_operation.is_none())
+                })
+            }),
+        );
+    }
+}
+
 /// Gives the commands that commit and then push or sync labels that say which commit they make (GITCHANGES-039).
 fn set_commit_condition_labels(app: &mut App, service: &Entity<GitService>) {
     for (id, suffix) in [(COMMIT_AND_PUSH, "Push"), (COMMIT_AND_SYNC, "Sync")] {
@@ -1170,7 +1213,7 @@ fn set_commit_condition_labels(app: &mut App, service: &Entity<GitService>) {
             app,
             id,
             Rc::new(move |label_app| {
-                let has_staged = service.upgrade().is_some_and(|entity| entity.read(label_app).state().counts().is_some_and(|counts| counts.staged > 0));
+                let has_staged = service.upgrade().is_some_and(|entity| entity.read(label_app).state().should_commit_staged());
                 let label = match (has_staged, suffix) {
                     (true, "Push") => "Commit Staged and Push",
                     (false, "Push") => "Commit All and Push",
@@ -1186,6 +1229,7 @@ fn set_commit_condition_labels(app: &mut App, service: &Entity<GitService>) {
 impl Render for GitChangesWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.open_pending_context_menu(window, context);
+        self.keep_focus_on_usable_control(window, context);
         let theme = ActiveTheme::of(context);
         let summary = self.summary(context);
         let progress = summary.progress.then(|| div().absolute().top_0().left_0().right_0().child(moving_line("git-changes-progress", context)));
@@ -1200,6 +1244,7 @@ impl Render for GitChangesWindow {
             .flex()
             .flex_col()
             .size_full()
+            .track_focus(&self.window_focus)
             .min_w(to_pixels(theme.metrics.git_changes_minimum_width))
             .bg(to_color(theme.colors.tool_window_background))
             .text_color(to_color(theme.colors.text_primary))
@@ -1207,6 +1252,23 @@ impl Render for GitChangesWindow {
             .children(progress)
             .child(body)
             .children(self.popup.as_ref().map(|popup| popup.popup.clone()))
+    }
+}
+
+impl GitChangesWindow {
+    /// Keeps the focus off the message box while it is disabled, and puts it there when the window is shown while it is enabled
+    /// (GITCHANGES-002, TEXTFIELD edge case of a disabled field).
+    fn keep_focus_on_usable_control(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let target = if self.is_field_enabled && self.window_focus.is_focused(window) {
+            Some(self.message_focus.clone())
+        } else if !self.is_field_enabled && self.message_focus.is_focused(window) {
+            Some(self.window_focus.clone())
+        } else {
+            None
+        };
+        if let Some(focus) = target {
+            context.defer_in(window, move |_, focus_window, focus_context| focus_window.focus(&focus, focus_context));
+        }
     }
 }
 
@@ -1229,11 +1291,12 @@ impl GitChangesWindow {
     /// Returns the window with the text and link that it shows without a usable repository (GITCHANGES-010).
     fn render_notice(notice: &Notice, theme: &Theme, context: &Context<'_, Self>) -> Div {
         let command = notice.link.command;
+        let link_color = if notice.link.is_implemented { theme.colors.link_text } else { theme.colors.not_implemented_text };
         let link = div()
             .id("git-changes-link")
             .debug_selector(|| "git-changes-link".to_owned())
             .mt(to_pixels(theme.metrics.git_changes_commit_gap))
-            .text_color(to_color(theme.colors.link_text))
+            .text_color(to_color(link_color))
             .child(notice.link.label)
             .on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
                 let outcome = CommandDispatcher::run(CommandId::new(command), &CommandArguments::default(), click_context);
@@ -1255,20 +1318,23 @@ impl GitChangesWindow {
             is_scrolling.then(|| self.scroll_bar.render(&self.scroll, "git-changes-scroll-bar", |view: &mut Self| &mut view.scroll_bar, theme, context));
         let right = if is_scrolling { ListScrollBar::WIDTH } else { 0.0 };
         let metrics = &theme.metrics;
+        let left_extension = to_pixels(metrics.git_changes_side_inset);
+        let hover_line = HoverLineExtension { left: left_extension, right: left_extension + px(right) };
         let inner = div()
             .w_full()
             .min_h_full()
             .flex()
             .flex_col()
-            .pl(to_pixels(metrics.git_changes_side_inset))
+            .pl(left_extension)
             .pr(px(metrics.git_changes_side_inset.get() + right))
+            .pb(to_pixels(metrics.git_changes_bottom_inset))
             .children(summary.message_bar.as_ref().map(|info| Self::render_message_bar(info, theme, window, context)))
             .child(self.render_branch_row(summary, theme, window, context))
             .child(Self::render_commits_line(&summary.commits, theme, window, context))
             .child(self.render_message_box(summary, theme, window, context))
             .child(self.render_commit_row(summary, theme, window, context))
-            .child(self.render_sections(summary, theme, window, context))
-            .child(Self::render_stashes_header(summary, theme, window, context));
+            .child(self.render_sections(summary, theme, window, context, hover_line))
+            .child(Self::render_stashes_header(summary, theme, window, context, hover_line));
         let scrolled = div().id("git-changes-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(inner);
         div()
             .relative()
@@ -1350,7 +1416,7 @@ impl GitChangesWindow {
             let room = bounds.size.width
                 - to_pixels(metrics.git_changes_branch_box_arrow_width)
                 - to_pixels(metrics.git_changes_branch_box_text_inset)
-                - px(BRANCH_TEXT_RIGHT_INSET);
+                - to_pixels(metrics.git_changes_branch_box_text_right_inset);
             shorten_in_middle(&branch.text, f32::from(room.max(px(0.0))), |text| f32::from(text_width(window, theme, text)))
         });
         let shown = width.unwrap_or_else(|| branch.text.clone());
@@ -1450,11 +1516,12 @@ impl GitChangesWindow {
         }
         if let Some(link) = &info.link {
             let command = link.command;
+            let link_color = if link.is_implemented { colors.git_commits_link } else { colors.not_implemented_text };
             let anchor = div()
                 .id("git-commits-link")
                 .debug_selector(|| "git-commits-link".to_owned())
                 .ml(gap)
-                .text_color(to_color(colors.git_commits_link))
+                .text_color(to_color(link_color))
                 .underline()
                 .child(link.label)
                 .on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
@@ -1542,7 +1609,9 @@ impl GitChangesWindow {
         let fill = if commit.is_enabled { colors.git_button_fill } else { colors.git_button_disabled_fill };
         let label_color = if commit.is_enabled { colors.git_button_text } else { colors.text_disabled };
         let commit_focus = self.commit_focus.clone();
-        let main = div()
+        let main_bounds = ToolbarButtonBounds::default();
+        let tooltip_bounds = Rc::clone(&main_bounds);
+        let mut main = div()
             .id("git-commit-button")
             .debug_selector(|| "git-commit-button".to_owned())
             .relative()
@@ -1553,9 +1622,13 @@ impl GitChangesWindow {
             .track_focus(&commit_focus)
             .text_color(to_color(label_color))
             .child(commit.label)
+            .child(record_bounds(main_bounds))
             .on_click(context.listener(move |this: &mut Self, _: &ClickEvent, press_window: &mut Window, context: &mut Context<'_, Self>| {
                 this.press_commit(press_window, context);
             }));
+        if let Some(tooltip) = commit.tooltip.clone() {
+            main = main.tooltip(TooltipView::builder_below(move |_| SharedString::from(tooltip.clone()), tooltip_bounds, false));
+        }
         let arrow = div()
             .id("git-commit-menu-button")
             .debug_selector(|| "git-commit-menu-button".to_owned())
@@ -1619,12 +1692,19 @@ impl GitChangesWindow {
     }
 
     /// Returns the sections that hold trees and the sections above them (GITCHANGES-003, GITCHANGES-004).
-    fn render_sections(&self, summary: &RenderSummary, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
+    fn render_sections(
+        &self,
+        summary: &RenderSummary,
+        theme: &Theme,
+        window: &Window,
+        context: &mut Context<'_, Self>,
+        hover_line: HoverLineExtension,
+    ) -> AnyElement {
         let metrics = &theme.metrics;
         let min_height = sections_min_height(summary, theme);
         let mut area = div().flex_1().flex().flex_col().min_w_0().mt(to_pixels(metrics.git_changes_sections_gap)).min_h(px(min_height));
         for info in summary.sections.iter().filter(|info| info.id != "stashes") {
-            area = area.child(Self::render_section_header(info, theme, window, context));
+            area = area.child(Self::render_section_header(info, theme, window, context, hover_line));
             if let Some(section) = info.section {
                 if info.has_tree {
                     area = area.child(self.render_tree_box(info, section, theme, context));
@@ -1639,11 +1719,11 @@ impl GitChangesWindow {
     }
 
     /// Returns the header of a section (GITCHANGES-006, GITCHANGES-007).
-    fn render_section_header(info: &SectionInfo, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+    fn render_section_header(info: &SectionInfo, theme: &Theme, window: &Window, context: &Context<'_, Self>, extension: HoverLineExtension) -> AnyElement {
         let metrics = &theme.metrics;
         let colors = &theme.colors;
         let group_name = SharedString::from(format!("git-section-header-{}", info.id));
-        let hover_line = section_hover_line(group_name.clone(), theme);
+        let hover_line = section_hover_line(group_name.clone(), theme, extension);
         let arrow = if info.is_expanded { "chevron-expanded" } else { "chevron-collapsed" };
         let text_color = if info.is_implemented { colors.git_section_name } else { colors.not_implemented_text };
         let label = match info.count {
@@ -1760,7 +1840,7 @@ impl GitChangesWindow {
     fn render_tree_box(&self, info: &SectionInfo, section: ChangeSection, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let metrics = &theme.metrics;
         let min_rows = info.tree_rows.min(metrics.git_changes_min_tree_rows).max(1);
-        let min_height = row_grow(min_rows) * metrics.tree_row_height.get() + 2.0 * metrics.git_changes_border.get();
+        let min_height = row_grow(min_rows) * metrics.git_changes_tree_row_height.get() + 2.0 * metrics.git_changes_border.get();
         let margin_bottom = if section == ChangeSection::Changes { 0.0 } else { metrics.git_changes_section_spacing.get() };
         let index = section_index(section);
         let tree = self.trees.get(index).cloned();
@@ -1818,9 +1898,15 @@ impl GitChangesWindow {
     }
 
     /// Returns the header of Stashes at the bottom of the window (GITCHANGES-004).
-    fn render_stashes_header(summary: &RenderSummary, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+    fn render_stashes_header(
+        summary: &RenderSummary,
+        theme: &Theme,
+        window: &Window,
+        context: &Context<'_, Self>,
+        hover_line: HoverLineExtension,
+    ) -> AnyElement {
         match summary.sections.iter().find(|info| info.id == "stashes") {
-            Some(info) => Self::render_section_header(info, theme, window, context),
+            Some(info) => Self::render_section_header(info, theme, window, context, hover_line),
             None => div().into_any_element(),
         }
     }
@@ -1851,14 +1937,15 @@ fn branch_arrow(branch: &BranchInfo, theme: &Theme, window: &Window) -> Div {
         })
 }
 
-/// Returns the line that shows under the pointer over the header of a section (THEMEDARK-168).
-fn section_hover_line(group_name: SharedString, theme: &Theme) -> Div {
+/// Returns the line that shows under the pointer over the header of a section, across the whole width of the window
+/// (GITCHANGES-006, THEMEDARK-170).
+fn section_hover_line(group_name: SharedString, theme: &Theme, extension: HoverLineExtension) -> Div {
     let line_color = to_color(theme.colors.git_section_hover_line);
     div()
         .absolute()
         .top_0()
-        .left_0()
-        .right_0()
+        .left(-extension.left)
+        .right(-extension.right)
         .h(to_pixels(theme.metrics.git_changes_border))
         .bg(transparent_black())
         .group_hover(group_name, move |style| style.bg(line_color))
@@ -1873,7 +1960,9 @@ fn sections_min_height(summary: &RenderSummary, theme: &Theme) -> f32 {
         if let Some(section) = info.section {
             if info.has_tree {
                 let min_rows = info.tree_rows.min(metrics.git_changes_min_tree_rows).max(1);
-                total += row_grow(min_rows) * metrics.tree_row_height.get() + 2.0 * metrics.git_changes_border.get() + metrics.git_changes_tree_gap.get();
+                total += row_grow(min_rows) * metrics.git_changes_tree_row_height.get()
+                    + 2.0 * metrics.git_changes_border.get()
+                    + metrics.git_changes_tree_gap.get();
                 if section != ChangeSection::Changes {
                     total += metrics.git_changes_section_spacing.get();
                 }

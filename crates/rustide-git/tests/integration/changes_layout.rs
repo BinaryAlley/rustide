@@ -69,10 +69,10 @@ fn render_when_rows_are_drawn_should_indent_them_and_keep_the_letters_in_one_col
     let rows = [0, 1].map(|index| changes.bounds(row_selector("changes", index)).top());
 
     // Assert
-    assert_eq!([texts[1] - texts[0], texts[2] - texts[1]], [px(metrics.tree_indent.get()); 2]);
+    assert_eq!([texts[1] - texts[0], texts[2] - texts[1]], [px(metrics.git_changes_tree_indent.get()); 2]);
     assert!(letters.iter().all(|letter| letter.center().x == letters[0].center().x), "one column: {letters:?}");
     assert!(long_text.right() <= letters[2].left(), "the name ends before the letter: {long_text:?}, {:?}", letters[2]);
-    assert_eq!(rows[1] - rows[0], px(metrics.tree_row_height.get()));
+    assert_eq!(rows[1] - rows[0], px(metrics.git_changes_tree_row_height.get()));
 }
 
 /// The widths of the window's parts.
@@ -115,7 +115,7 @@ fn render_when_the_window_gets_wider_or_narrower_should_change_the_boxes_only() 
 #[test]
 fn render_when_two_sections_are_open_should_share_the_room_by_their_rows() {
     // Arrange
-    let row_height = px(Theme::dark().metrics.tree_row_height.get());
+    let row_height = px(Theme::dark().metrics.git_changes_tree_row_height.get());
 
     // Act
     let [equal, more_staged, few_staged] = [(300, 300), (300, 100), (2, 300)].map(|(staged_count, changes_count)| {
@@ -148,7 +148,7 @@ fn render_when_the_window_is_too_low_should_scroll_as_a_whole() {
     let heights = ["staged", "changes"].map(|section| changes.bounds(tree(section)).size.height);
 
     // Assert
-    let least = px(Theme::dark().metrics.tree_row_height.get()) * 3.0;
+    let least = px(Theme::dark().metrics.git_changes_tree_row_height.get()) * 3.0;
     assert_eq!((is_bar_drawn_at_first, is_bar_drawn_later), (false, true));
     assert_eq!(before - after, px(60.0));
     assert!(heights.iter().all(|height| *height >= least), "both trees have three rows: {heights:?}");
@@ -159,7 +159,7 @@ fn render_when_the_window_is_too_low_should_scroll_as_a_whole() {
 fn render_when_there_are_10_000_files_should_lay_out_only_the_visible_rows() {
     // Arrange
     let mut changes = ChangesWindow::with_files(many(10_000, modified)).expect("the window opens");
-    let row_height = Theme::dark().metrics.tree_row_height.get();
+    let row_height = Theme::dark().metrics.git_changes_tree_row_height.get();
 
     // Act
     let at_top = drawn_rows(&mut changes, "changes", 10_001);
@@ -318,4 +318,24 @@ fn message_box_when_drawn_should_have_the_issue_button_in_its_strip() {
     assert!(issue.top() >= message_box.bottom(), "it stands in the strip below the text area: {issue:?}, {message_box:?}");
     assert!((px(5.0)..=px(9.0)).contains(&(message_box.right() - issue.right())), "it ends before the box's right border: {issue:?}");
     assert!(issue.left() > message_box.left() + message_box.size.width / 2.0, "it is at the right end: {issue:?}, {message_box:?}");
+}
+
+/// Covers GITCHANGES-006 and THEMEDARK-170: while the pointer rests on a section's header, a 1 px line runs along its top across the whole width
+/// of the window.
+#[test]
+fn header_when_the_pointer_rests_on_it_should_mark_its_top_across_the_window() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
+    let header_bounds = changes.bounds(header("changes"));
+    let content = changes.bounds(CONTENT);
+
+    // Act
+    changes.git.point_at(header("changes"));
+    let lines = changes.git.boxes_painted(Theme::dark().colors.git_section_hover_line);
+
+    // Assert
+    let line = lines.iter().find(|line| (line.top() - header_bounds.top()).abs() <= px(1.0)).copied();
+    let line = line.unwrap_or_else(|| panic!("the header under the pointer has a line: {lines:?}"));
+    assert!((line.left() - content.left()).abs() <= px(1.0), "it starts at the window's left border: {line:?}, {content:?}");
+    assert!((line.right() - content.right()).abs() <= px(1.0), "it ends at the window's right border: {line:?}, {content:?}");
 }

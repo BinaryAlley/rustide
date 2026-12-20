@@ -20,7 +20,7 @@ use crate::{
         COLLAPSE_ALL_CHANGES, COMPARE_WITH_UNMODIFIED, DELETE_CHANGED_FILE, EXPAND_ALL_CHANGES, IGNORE_AND_UNTRACK, IGNORE_EXTENSION, IGNORE_FILE,
         OPEN_CHANGED_FILE, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY,
     },
-    changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name},
+    changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name, shown_on_one_line},
     changes_view::{ChangesView, SelectedRow},
 };
 
@@ -37,23 +37,24 @@ pub(crate) struct TreeRowSource {
 /// The shown rows of one section, with what decides how each row is drawn.
 #[derive(Debug, Default)]
 struct SectionRows {
-    /// The rows that are shown, in order.
-    rows: Vec<VisibleNode>,
+    /// The rows that are shown, in order; `None` while the section is collapsed.
+    rows: Option<Arc<[VisibleNode]>>,
     /// The collapsed folders of the section.
-    collapsed: BTreeSet<RepositoryPath>,
+    collapsed: Arc<BTreeSet<RepositoryPath>>,
     /// Whether the repository row is expanded.
     is_root_expanded: bool,
 }
 
 impl TreeRowSource {
-    /// Takes the rows and expansion that `view` holds now.
+    /// Takes the rows and expansion that `view` holds now. The rows and the collapsed folders are shared with the view, so nothing is
+    /// copied here.
     pub(crate) fn new(view: &ChangesView) -> Self {
         let trees = view.trees().cloned();
         let sections = array::from_fn(|index| {
             let section = section_at(index);
             SectionRows {
-                rows: view.shown_rows(section).to_vec(),
-                collapsed: view.collapsed_folders(section).cloned().unwrap_or_default(),
+                rows: view.shown_rows_shared(section),
+                collapsed: view.collapsed_folders_shared(section).unwrap_or_default(),
                 is_root_expanded: view.is_root_expanded(section),
             }
         });
@@ -64,9 +65,8 @@ impl TreeRowSource {
     pub(crate) fn rows(&self, section: ChangeSection, range: Range<usize>) -> Vec<TreeRow> {
         let Some(trees) = self.trees.as_deref() else { return Vec::new() };
         let Some(section_rows) = self.sections.get(section_index(section)) else { return Vec::new() };
-        range
-            .filter_map(|index| section_rows.rows.get(index).map(|row| tree_row(section, *row, trees, &section_rows.collapsed, section_rows.is_root_expanded)))
-            .collect()
+        let Some(rows) = section_rows.rows.as_deref() else { return Vec::new() };
+        range.filter_map(|index| rows.get(index).map(|row| tree_row(section, *row, trees, &section_rows.collapsed, section_rows.is_root_expanded))).collect()
     }
 }
 
@@ -78,7 +78,7 @@ pub(crate) fn repository_name(top_folder: &Path) -> String {
 /// Returns the tooltip of the row `row` of `section` (GITCHANGES-051).
 fn row_tooltip(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> String {
     match row {
-        VisibleNode::Repository => repository_name(trees.top_folder()),
+        VisibleNode::Repository => shown_on_one_line(&repository_name(trees.top_folder())),
         VisibleNode::Node(index) => trees.section(section).node(index).map_or_else(String::new, |node| node.tooltip.clone()),
     }
 }
@@ -179,10 +179,8 @@ pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeT
     match row {
         VisibleNode::Repository => {
             let expansion = if is_root_expanded { RowExpansion::Expanded } else { RowExpansion::Collapsed };
-            TreeRow { expansion, ..TreeRow::new(0, repository_name(trees.top_folder()), "repository") }
-                .with_dimmed_text()
-                .with_buttons(row_buttons(section, None))
-                .with_tooltip(tooltip)
+            let shown = shown_on_one_line(&repository_name(trees.top_folder()));
+            TreeRow { expansion, ..TreeRow::new(0, shown, "repository") }.with_dimmed_text().with_buttons(row_buttons(section, None)).with_tooltip(tooltip)
         }
         VisibleNode::Node(index) => {
             let Some(node) = trees.section(section).node(index) else { return TreeRow::new(0, "", "file") };
@@ -196,8 +194,7 @@ pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeT
             };
             let icon =
                 if node.is_folder { if is_expanded { "folder-open" } else { "folder-closed" } } else { file_icon(FileKind::of_path(Path::new(&node.name))) };
-            let mut text = node.name.clone();
-            let mut tree_row = TreeRow { expansion, ..TreeRow::new(node.depth, text.clone(), icon) };
+            let mut tree_row = TreeRow { expansion, ..TreeRow::new(node.depth, shown_on_one_line(&node.name), icon) };
             tree_row = tree_row.with_tooltip(tooltip).with_buttons(row_buttons(section, Some(node)));
             if node.is_folder {
                 return tree_row.with_dimmed_text();
@@ -206,10 +203,7 @@ pub(crate) fn tree_row(section: ChangeSection, row: VisibleNode, trees: &ChangeT
                 Some(ChangeKind::Deleted) => tree_row = tree_row.with_struck_through_text(),
                 Some(ChangeKind::InConflict(_)) => {
                     if let Some(conflict) = node.conflict {
-                        text.push_str(" [");
-                        text.push_str(conflict);
-                        text.push(']');
-                        tree_row.text = text.into();
+                        tree_row = tree_row.with_dimmed_suffix(format!(" [{conflict}]"));
                     }
                 }
                 Some(ChangeKind::Modified | ChangeKind::Added | ChangeKind::Renamed | ChangeKind::Copied) | None => {}

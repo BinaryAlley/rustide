@@ -185,6 +185,15 @@ impl RepositoryState {
         self.snapshot().is_some()
     }
 
+    /// Returns whether committing commits what is staged: something is staged, or a merge waits for its commit, which finishes it
+    /// even when nothing is staged (GITCONFLICT-025).
+    pub(crate) fn should_commit_staged(&self) -> bool {
+        let has_staged = self.counts().is_some_and(|counts| counts.staged > 0);
+        let is_merging =
+            self.snapshot().and_then(|snapshot| snapshot.ongoing_operation.as_ref()).is_some_and(|operation| operation.kind == OngoingOperationKind::Merge);
+        has_staged || is_merging
+    }
+
     /// Returns whether the solution is open and lies in no Git repository (GITBASE-004).
     pub(crate) fn is_in_no_repository(&self) -> bool {
         matches!(self, Self::Read { reading: RepositoryReading::NoRepository, .. })

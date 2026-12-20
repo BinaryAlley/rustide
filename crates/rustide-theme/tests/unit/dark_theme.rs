@@ -761,4 +761,21 @@ fn dark_theme_when_called_should_size_the_git_changes_window_as_measured() {
     assert_eq!(metrics.git_changes_min_tree_rows, 3, "GITCHANGES-004");
     assert_eq!(metrics.git_changes_message_issue_size, pixels(14.0), "GITCHANGES-030");
     assert_eq!(metrics.git_changes_section_spacing, pixels(18.0), "GITCHANGES-003");
+    assert_eq!(metrics.git_changes_tree_row_height, pixels(20.0), "GITCHANGES-045");
+    assert_eq!(metrics.git_changes_tree_indent, pixels(16.0), "GITCHANGES-045");
+    assert_eq!(metrics.git_changes_branch_box_text_right_inset, pixels(7.0), "GITCHANGES-020");
+    assert_eq!(metrics.git_changes_bottom_inset, pixels(4.0), "GITCHANGES-004");
+}
+
+/// Covers GITCHANGES-048 and GITCHANGES-052: the sizes of the parts at the right of a tree row.
+#[test]
+fn dark_theme_when_called_should_size_the_parts_at_the_right_of_a_tree_row() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    assert_eq!(metrics.tree_row_button_width, LogicalPixels::new(18.0), "GITCHANGES-052");
+    assert_eq!(metrics.tree_row_letter_slot, LogicalPixels::new(20.0), "GITCHANGES-048");
+    assert_eq!(metrics.tree_row_strikethrough, LogicalPixels::new(1.0), "GITCHANGES-048");
+    assert!(metrics.tree_row_letter_slot > metrics.tree_row_button_width, "the letter has room beside the buttons");
 }

@@ -10,7 +10,7 @@ use gpui::{
     px, transparent_black, uniform_list,
 };
 use rustide_commands::CommandId;
-use rustide_theme::Theme;
+use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
     ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, list_scroll_bar::ListScrollBar, to_color,
@@ -27,15 +27,6 @@ const STATUS_SLOT: f32 = 6.0;
 
 /// The space between the icon and the text.
 const ICON_TEXT_GAP: f32 = 6.0;
-
-/// The width of a button at the right end of a row.
-const BUTTON_WIDTH: f32 = 18.0;
-
-/// The width of the column of letters at the right end of a row, which keeps the letters in line and the buttons in their places (GITCHANGES-048).
-const LETTER_SLOT: f32 = 20.0;
-
-/// The thickness of the line through a struck-through text.
-const STRIKETHROUGH_THICKNESS: f32 = 1.0;
 
 /// How many rows the parent of a row is looked for at a time when Left is pressed.
 const PARENT_SCAN: usize = 64;
@@ -83,6 +74,26 @@ impl fmt::Debug for RowSource {
     }
 }
 
+/// The colors a tree draws its rows with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowColors {
+    /// The text of a normal row.
+    text: ThemeColor,
+    /// The text of a dim row and of a dimmer suffix.
+    dim_text: ThemeColor,
+    /// The fill of the row under the pointer in a tree that marks it.
+    hover_fill: ThemeColor,
+}
+
+/// The sizes a tree lays its rows out with.
+#[derive(Debug, Clone, Copy)]
+struct RowGeometry {
+    /// The height of a row.
+    row_height: LogicalPixels,
+    /// The space each level is indented by.
+    indent: LogicalPixels,
+}
+
 /// How the rows that stand out are drawn.
 #[derive(Debug, Clone)]
 struct RowMarks {
@@ -100,6 +111,10 @@ struct RowMarks {
     hovered_row: Option<usize>,
     /// Whether the row under the pointer is drawn with a fill.
     marks_row_under_pointer: bool,
+    /// The sizes the rows are laid out with.
+    geometry: RowGeometry,
+    /// The colors the rows are drawn with.
+    colors: RowColors,
 }
 
 /// A tree whose rows the owner flattens. The owner either hands all of them over or says how to build those at a range of
@@ -129,6 +144,16 @@ pub struct TreeView {
     viewport_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The focus that the selected row's look follows; `None` draws it as if the tree always had the focus.
     focus_handle: Option<FocusHandle>,
+    /// The height of the rows, when the tree does not use the theme's tree row height.
+    row_height: Option<LogicalPixels>,
+    /// The indentation of a level, when the tree does not use the theme's tree indentation.
+    row_indent: Option<LogicalPixels>,
+    /// The text color of a normal row, when the tree does not use the theme's primary text color.
+    text_color: Option<ThemeColor>,
+    /// The text color of a dim row and of a dimmer suffix, when the tree does not use the theme's secondary text color.
+    dim_text_color: Option<ThemeColor>,
+    /// The fill of the row under the pointer, when the tree does not use the theme's highlighted row fill.
+    hover_fill: Option<ThemeColor>,
     /// The list's scroll position.
     scroll: UniformListScrollHandle,
     /// The list's scroll bar.
@@ -158,6 +183,11 @@ impl TreeView {
             marks_row_under_pointer: false,
             viewport_bounds: Rc::default(),
             focus_handle: None,
+            row_height: None,
+            row_indent: None,
+            text_color: None,
+            dim_text_color: None,
+            hover_fill: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
         }
@@ -194,6 +224,44 @@ impl TreeView {
     pub fn with_name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = name.into();
         self
+    }
+
+    /// Returns the view whose rows are `row_height` high and whose levels are indented by `indent`, as the trees of the Git Changes
+    /// window are (GITCHANGES-045). Without this, the rows use the theme's sizes for trees.
+    #[must_use]
+    pub const fn with_row_geometry(mut self, row_height: LogicalPixels, indent: LogicalPixels) -> Self {
+        self.row_height = Some(row_height);
+        self.row_indent = Some(indent);
+        self
+    }
+
+    /// Returns the view whose rows use `text` for their normal text, `dim_text` for dimmed text and `hover_fill` for the row under the
+    /// pointer, as the trees of the Git Changes window are colored (THEMEDARK-166, THEMEDARK-167). Without this, the rows use the
+    /// theme's usual tree colors.
+    #[must_use]
+    pub const fn with_row_colors(mut self, text: ThemeColor, dim_text: ThemeColor, hover_fill: ThemeColor) -> Self {
+        self.text_color = Some(text);
+        self.dim_text_color = Some(dim_text);
+        self.hover_fill = Some(hover_fill);
+        self
+    }
+
+    /// Returns the sizes the rows are laid out with.
+    fn row_geometry(&self, theme: &Theme) -> RowGeometry {
+        if self.has_names_only {
+            RowGeometry { row_height: theme.metrics.options_tree_row_height, indent: theme.metrics.options_tree_indent }
+        } else {
+            RowGeometry { row_height: self.row_height.unwrap_or(theme.metrics.tree_row_height), indent: self.row_indent.unwrap_or(theme.metrics.tree_indent) }
+        }
+    }
+
+    /// Returns the colors the rows are drawn with.
+    fn row_colors(&self, theme: &Theme) -> RowColors {
+        RowColors {
+            text: self.text_color.unwrap_or(theme.colors.text_primary),
+            dim_text: self.dim_text_color.unwrap_or(theme.colors.text_secondary),
+            hover_fill: self.hover_fill.unwrap_or(theme.colors.highlight_fill),
+        }
     }
 
     /// Draws the row under the pointer with the highlight fill across the tree, as the trees of the Git Changes window do (GITCHANGES-052, THEMEDARK-167).
@@ -303,7 +371,7 @@ impl TreeView {
     /// Returns how many rows Page Up and Page Down go: as many as fit in the tree, and at least one.
     fn page(&self, app: &App) -> usize {
         let theme = ActiveTheme::of(app);
-        let row_height = if self.has_names_only { theme.metrics.options_tree_row_height } else { theme.metrics.tree_row_height };
+        let row_height = self.row_geometry(&theme).row_height;
         usize::from(px(self.scroll.0.borrow().base_handle.bounds().size.height / px(row_height.get()))).max(1)
     }
 
@@ -347,8 +415,7 @@ impl TreeView {
             self.set_hovered_row(None, context);
             return;
         }
-        let theme = ActiveTheme::of(context);
-        let row_height = if self.has_names_only { theme.metrics.options_tree_row_height } else { theme.metrics.tree_row_height }.get();
+        let row_height = self.row_geometry(&ActiveTheme::of(context)).row_height.get();
         let from_top = f32::from(event.position.y - bounds.top() - self.scroll_offset().y);
         if from_top < 0.0 || row_height <= 0.0 {
             self.set_hovered_row(None, context);
@@ -402,7 +469,10 @@ impl Render for TreeView {
             has_names_only: self.has_names_only,
             hovered_row: self.hovered_row,
             marks_row_under_pointer: self.marks_row_under_pointer,
+            geometry: self.row_geometry(&theme),
+            colors: self.row_colors(&theme),
         };
+        let row_text_color = to_color(marks.colors.text);
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
         let name = self.name.clone();
@@ -433,7 +503,7 @@ impl Render for TreeView {
             .relative()
             .size_full()
             .bg(to_color(background))
-            .text_color(to_color(theme.colors.text_primary))
+            .text_color(row_text_color)
             .on_mouse_move(context.listener(Self::pointer_moved))
             .on_hover(context.listener(|view: &mut Self, is_inside: &bool, _, context| {
                 if !*is_inside {
@@ -468,11 +538,8 @@ impl RowRenderer<'_> {
     fn render(&self, index: usize, row: &TreeRow) -> AnyElement {
         let depth = f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX));
         let metrics = &self.theme.metrics;
-        let (row_height, indent) = if self.marks.has_names_only {
-            (metrics.options_tree_row_height, metrics.options_tree_indent)
-        } else {
-            (metrics.tree_row_height, metrics.tree_indent)
-        };
+        let geometry = self.marks.geometry;
+        let (row_height, indent) = (geometry.row_height, geometry.indent);
         let is_implemented = !self.marks.not_implemented.contains(&index);
         let is_hovered = self.marks.hovered_row == Some(index);
         let shows_buttons = is_hovered || (self.marks.is_focused && self.marks.selected == Some(index));
@@ -530,13 +597,14 @@ impl RowRenderer<'_> {
     fn text_area(&self, index: usize, row: &TreeRow, is_implemented: bool) -> Div {
         let colors = &self.theme.colors;
         let color = if is_implemented {
-            if row.is_dimmed || row.is_struck_through { colors.text_secondary } else { colors.text_primary }
+            if row.is_dimmed || row.is_struck_through { self.marks.colors.dim_text } else { self.marks.colors.text }
         } else {
             colors.not_implemented_text
         };
         let text_color = to_color(color);
-        let strike = row.is_struck_through.then(|| StrikethroughStyle { thickness: px(STRIKETHROUGH_THICKNESS), color: Some(text_color) });
-        let highlights = text_highlights(row, self.theme, strike);
+        let thickness = self.theme.metrics.tree_row_strikethrough.get();
+        let strike = row.is_struck_through.then(|| StrikethroughStyle { thickness: px(thickness), color: Some(text_color) });
+        let highlights = text_highlights(row, self.theme, self.marks.colors, strike);
         let selector_name = SharedString::from(self.name);
         let mut text = div()
             .debug_selector(move || format!("{selector_name}-row-{index}-text"))
@@ -553,7 +621,8 @@ impl RowRenderer<'_> {
 
     /// Returns the slot of the row's buttons, with the buttons in it while `is_shown` is true.
     fn buttons_slot(&self, index: usize, row: &TreeRow, is_shown: bool) -> Div {
-        let width = f32::from(u16::try_from(row.buttons.len()).unwrap_or(u16::MAX)) * BUTTON_WIDTH;
+        let button_width = self.theme.metrics.tree_row_button_width.get();
+        let width = f32::from(u16::try_from(row.buttons.len()).unwrap_or(u16::MAX)) * button_width;
         let slot = div().w(px(width)).h_full().flex_none().flex().flex_row().items_center();
         if is_shown { slot.children(row.buttons.iter().map(|button| self.button(index, button))) } else { slot }
     }
@@ -583,7 +652,7 @@ impl RowRenderer<'_> {
             .flex_row()
             .items_center()
             .justify_center()
-            .w(px(BUTTON_WIDTH))
+            .w(px(self.theme.metrics.tree_row_button_width.get()))
             .h(px(self.theme.metrics.icon_size.get()))
             .on_mouse_down(MouseButton::Left, move |_, _, app| {
                 app.stop_propagation();
@@ -595,9 +664,9 @@ impl RowRenderer<'_> {
             .into_any_element()
     }
 
-    /// Returns the slot of the row's letter, which stays as wide as a letter when the row has none so that the buttons keep their places.
+    /// Returns the slot of the row's letter, which stays as wide as the column when the row has none so that the buttons keep their places.
     fn letter_slot(&self, index: usize, row: &TreeRow) -> Div {
-        let slot = div().w(px(LETTER_SLOT)).h_full().flex_none().flex().items_center().justify_center();
+        let slot = div().w(px(self.theme.metrics.tree_row_letter_slot.get())).h_full().flex_none().flex().items_center().justify_center();
         if let Some(letter) = &row.letter {
             let selector_name = SharedString::from(self.name);
             slot.debug_selector(move || format!("{selector_name}-row-{index}-letter")).child(letter.clone())
@@ -628,29 +697,34 @@ impl RowRenderer<'_> {
         } else if self.marks.context_row.is_none() && self.marks.selected == Some(index) {
             element = element.bg(to_color(colors.unfocused_selection_fill));
         } else if self.marks.marks_row_under_pointer && is_hovered {
-            element = element.bg(to_color(colors.highlight_fill));
+            element = element.bg(to_color(self.marks.colors.hover_fill));
         }
         element
     }
 }
 
-/// Returns the parts of the row's text that have a style behind or through them: a fill where a search found the text, and a line when `strike` is set.
-fn text_highlights(row: &TreeRow, theme: &Theme, strike: Option<StrikethroughStyle>) -> Vec<(Range<usize>, HighlightStyle)> {
+/// Returns the parts of the row's text that have a style behind, through or in front of them: a fill where a search found the
+/// text, a line when `strike` is set, and the dimmer color of a dimmed suffix.
+fn text_highlights(row: &TreeRow, theme: &Theme, look: RowColors, strike: Option<StrikethroughStyle>) -> Vec<(Range<usize>, HighlightStyle)> {
     let colors = &theme.colors;
-    let style = |is_match: bool| HighlightStyle {
+    let end = row.text.len();
+    let suffix_start = row.dimmed_suffix_start.map(|start| start.get().min(end));
+    let style = |is_match: bool, is_dimmed: bool| HighlightStyle {
+        color: is_dimmed.then(|| to_color(look.dim_text)),
         background_color: is_match.then(|| to_color(colors.search_match_fill)),
         strikethrough: strike,
         ..HighlightStyle::default()
     };
-    if strike.is_none() {
-        return row.highlights.iter().map(|range| (range.start.get()..range.end.get(), style(true))).collect();
+    if strike.is_none() && suffix_start.is_none() {
+        return row.highlights.iter().map(|range| (range.start.get()..range.end.get(), style(true, false))).collect();
     }
-    let end = row.text.len();
-    let mut offsets = vec![0];
+    let mut offsets = vec![0, end];
     for range in &row.highlights {
         offsets.extend([range.start.get().min(end), range.end.get().min(end)]);
     }
-    offsets.push(end);
+    if let Some(start) = suffix_start {
+        offsets.push(start);
+    }
     offsets.sort_unstable();
     offsets.dedup();
     offsets
@@ -658,7 +732,8 @@ fn text_highlights(row: &TreeRow, theme: &Theme, strike: Option<StrikethroughSty
         .filter_map(|pair| {
             let [start, stop] = pair else { return None };
             let is_match = row.highlights.iter().any(|range| range.start.get() <= *start && *stop <= range.end.get());
-            (*start < *stop).then(|| (*start..*stop, style(is_match)))
+            let is_dimmed = suffix_start.is_some_and(|suffix| *start >= suffix);
+            (*start < *stop).then(|| (*start..*stop, style(is_match, is_dimmed)))
         })
         .collect()
 }

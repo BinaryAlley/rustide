@@ -98,6 +98,10 @@ const NOT_IMPLEMENTED_COMMANDS: [Command; 13] = [
 const ENABLED_WITH_REPOSITORY: [CommandId; 10] =
     [COMMIT_OR_STASH, FETCH, PULL, PUSH, SYNC, NEW_BRANCH, VIEW_GIT_REPOSITORY, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL, MANAGE_REMOTES];
 
+/// The commands that change the repository or talk to a server, which are disabled while a merge or the like is in progress
+/// (GITCONFLICT-004, GITREMOTE-010).
+const CHANGES_REPOSITORY: [CommandId; 5] = [FETCH, PULL, PUSH, SYNC, NEW_BRANCH];
+
 /// Adds the Git feature's rows to the Git menu of the menu strip, with their commands, their red marks and when they show and can run. It does not keep
 /// `service` alive.
 ///
@@ -137,8 +141,16 @@ fn set_row_states(app: &mut App, service: &Entity<GitService>) {
     let enabled = service.downgrade();
     let has_usable_repository: CommandEnablement =
         Rc::new(move |enabled_app| enabled.upgrade().is_some_and(|upgraded| upgraded.read(enabled_app).state().has_usable_repository()));
+    let changing = service.downgrade();
+    let can_change_repository: CommandEnablement = Rc::new(move |enabled_app| {
+        changing.upgrade().is_some_and(|upgraded| {
+            let state = upgraded.read(enabled_app).state();
+            state.has_usable_repository() && state.snapshot().is_some_and(|snapshot| snapshot.ongoing_operation.is_none())
+        })
+    });
     for id in ENABLED_WITH_REPOSITORY {
-        CommandDispatcher::set_enablement(app, id, Rc::clone(&has_usable_repository));
+        let enablement = if CHANGES_REPOSITORY.contains(&id) { Rc::clone(&can_change_repository) } else { Rc::clone(&has_usable_repository) };
+        CommandDispatcher::set_enablement(app, id, enablement);
     }
     let branches = service.downgrade();
     CommandDispatcher::set_enablement(

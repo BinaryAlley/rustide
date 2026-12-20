@@ -63,7 +63,7 @@ impl OperationCommand {
         };
         let command = Command::new(CommandId::new(id), label).with_parameters(parameters).with_agent_access(agent_access);
         match self {
-            Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter"),
+            Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter").with_icon("commit"),
             Self::Stage | Self::StageAll | Self::Unstage | Self::UnstageAll | Self::SetIdentity => command,
         }
     }

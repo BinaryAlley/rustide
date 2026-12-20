@@ -105,6 +105,12 @@ pub struct ThemeMetrics {
     pub tree_row_height: LogicalPixels,
     /// The indentation of each tree level.
     pub tree_indent: LogicalPixels,
+    /// The width of a button at the right end of a tree row (GITCHANGES-052).
+    pub tree_row_button_width: LogicalPixels,
+    /// The width of the column of letters at the right end of a row, which keeps the letters in line and the buttons in their places (GITCHANGES-048).
+    pub tree_row_letter_slot: LogicalPixels,
+    /// The thickness of the line through a struck-through text (GITCHANGES-048).
+    pub tree_row_strikethrough: LogicalPixels,
     /// An icon.
     pub icon_size: LogicalPixels,
     /// A row of a drop-down or context menu.
@@ -560,6 +566,8 @@ pub struct ThemeMetrics {
     pub git_changes_branch_box_arrow_width: LogicalPixels,
     /// How far the branch's name begins from the box's left edge (GITCHANGES-020).
     pub git_changes_branch_box_text_inset: LogicalPixels,
+    /// How far the branch's name ends before the arrow part of the box (GITCHANGES-020).
+    pub git_changes_branch_box_text_right_inset: LogicalPixels,
     /// The space between the branch box and the buttons beside it (GITCHANGES-003).
     pub git_changes_branch_buttons_gap: LogicalPixels,
     /// The height of the line with the outgoing and incoming commits (GITCHANGES-022).
@@ -608,6 +616,10 @@ pub struct ThemeMetrics {
     pub git_changes_section_header_right_inset: LogicalPixels,
     /// The space between a section header and its tree or its empty text (GITCHANGES-045).
     pub git_changes_tree_gap: LogicalPixels,
+    /// The height of a row in the trees of the Git Changes window (GITCHANGES-045).
+    pub git_changes_tree_row_height: LogicalPixels,
+    /// The indentation of each level in the trees of the Git Changes window (GITCHANGES-045).
+    pub git_changes_tree_indent: LogicalPixels,
     /// The space between a section with a tree and the header below it (GITCHANGES-003).
     pub git_changes_section_spacing: LogicalPixels,
     /// The height of the line that says that a section has nothing (GITCHANGES-012).

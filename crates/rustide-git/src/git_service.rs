@@ -62,6 +62,9 @@ const READ_PROGRESS_DELAY: Duration = Duration::from_secs(1);
 /// How long an operation runs before the message bar names it and offers Cancel (GITBASE-032).
 const BAR_NAMING_DELAY: Duration = Duration::from_secs(2);
 
+/// What the message bar says while a rebase is in progress in stage 1 to 3 (GITCONFLICT-003).
+const REBASE_NOTICE: &str = "A rebase is in progress. It has to be finished in a terminal.";
+
 /// The name of the output that holds everything Git, the user's hooks and the servers wrote (GITBASE-035).
 pub(crate) const OUTPUT_NAME: &str = "Git";
 
@@ -122,6 +125,8 @@ pub struct GitService {
     idle_waiters: Vec<Sender<()>>,
     /// What the message bar says.
     bar_message: Option<BarMessage>,
+    /// Whether the message bar was already told that a rebase has to be finished in a terminal.
+    rebase_notice_shown: bool,
     /// The text of the message box, for each repository.
     messages: CommitMessages,
     /// The rows that the Git Changes window has selected in the sections that staging and unstaging act on (GITCHANGES-090).
@@ -231,6 +236,7 @@ impl GitService {
                 closing: None,
                 idle_waiters: Vec::new(),
                 bar_message: None,
+                rebase_notice_shown: false,
                 messages: CommitMessages::new(message_folder, context.background_executor()),
                 selected_rows: SelectedRows::default(),
                 progress: ServiceProgress::default(),
@@ -304,8 +310,7 @@ impl GitService {
     /// Returns why the Commit button cannot run right now, or `Ok(())` when it can (GITCHANGES-035, GITCHANGES-036). It is the reason that the
     /// command's check would give, for the command that the button runs in the current state.
     pub(crate) fn commit_problem(&self, app: &App) -> Result<(), String> {
-        let has_staged = self.state.counts().is_some_and(|counts| counts.staged > 0);
-        let command = if has_staged { OperationCommand::CommitStaged } else { OperationCommand::CommitAll };
+        let command = if self.state.should_commit_staged() { OperationCommand::CommitStaged } else { OperationCommand::CommitAll };
         self.check_command(command, app)
     }
 
@@ -441,6 +446,8 @@ impl GitService {
         self.pause = None;
         self.last_read = None;
         self.messages.leave();
+        self.bar_message = None;
+        self.rebase_notice_shown = false;
         self.selected_rows = SelectedRows::default();
         self.progress.read_is_long = false;
         self.read_progress = None;
@@ -556,6 +563,7 @@ impl GitService {
             self.show(state, context);
         }
         self.take_over_operations(false);
+        self.show_rebase_notice(context);
         self.show_message(context);
         // Also when nothing has changed: a folder that was gone meanwhile has to be followed anew.
         if let Some(folders) = self.state.folders_to_follow() {
@@ -798,8 +806,11 @@ impl GitService {
     fn refuse_operation(&mut self, number: u64, problem: &str, context: &mut Context<'_, Self>) {
         let Some(started) = self.operations.give_up() else { return };
         let message = BarMessage::failure(started.kind, problem);
+        let is_current = self.is_current_repository(&started.top_folder);
         self.operations.record(number, None, Some(message.text().to_owned()));
-        self.bar_message = Some(message);
+        if is_current {
+            self.bar_message = Some(message);
+        }
         self.go_on_after_operation(context);
     }
 
@@ -848,7 +859,39 @@ impl GitService {
             }
             let problem = message.as_ref().filter(|message| message.is_warning()).map(|message| message.text().to_owned());
             self.operations.record(ended.started.number, ended.outcome.as_ref(), problem);
-            self.bar_message = message;
+            if self.is_current_repository(&ended.started.top_folder) {
+                self.bar_message = message;
+            }
+        }
+    }
+
+    /// Returns whether `top_folder` is the repository that is shown now; a result of another one is dropped (GITBASE-015).
+    fn is_current_repository(&self, top_folder: &Path) -> bool {
+        self.state.snapshot().is_some_and(|snapshot| snapshot.top_folder == top_folder)
+    }
+
+    /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), and takes
+    /// the notice away when it is over.
+    fn show_rebase_notice(&mut self, context: &mut Context<'_, Self>) {
+        let is_rebasing = self
+            .state
+            .snapshot()
+            .and_then(|snapshot| snapshot.ongoing_operation.as_ref())
+            .is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase);
+        if is_rebasing {
+            if !self.rebase_notice_shown && self.bar_message.as_ref().is_none_or(|message| !message.is_warning()) {
+                if self.bar_message.as_ref().is_none_or(|message| message.text() != REBASE_NOTICE) {
+                    self.bar_message = Some(BarMessage::information(REBASE_NOTICE));
+                    context.notify();
+                }
+                self.rebase_notice_shown = true;
+            }
+        } else {
+            if self.rebase_notice_shown && self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
+                self.bar_message = None;
+                context.notify();
+            }
+            self.rebase_notice_shown = false;
         }
     }
 

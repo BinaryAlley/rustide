@@ -120,6 +120,15 @@ impl ToolbarButton {
         self.with_drop_down_command(command)
     }
 
+    /// Returns the button as a single button whose press opens a menu of `rows`, which its owner opens (GITREMOTE-001).
+    /// The button itself runs no command and has no drop-down part; its state lists the rows.
+    #[must_use]
+    pub fn with_menu(mut self, rows: Vec<MenuItem>) -> Self {
+        self.drop_down = DropDown::Menu;
+        self.drop_down_rows = Some(rows);
+        self
+    }
+
     /// Returns the button showing the icon `icon` while its command is disabled.
     #[must_use]
     pub const fn with_disabled_icon(mut self, icon: &'static str) -> Self {
@@ -179,7 +188,7 @@ impl ToolbarButton {
     pub const fn drop_down_command(&self) -> Option<CommandId> {
         match self.drop_down {
             DropDown::Split(command) => Some(command),
-            DropDown::None | DropDown::Arrow => None,
+            DropDown::None | DropDown::Arrow | DropDown::Menu => None,
         }
     }
 
@@ -197,7 +206,12 @@ impl ToolbarButton {
             fields.extend(self.text.as_ref().map(|text| ("text".to_owned(), json!(text.as_ref()))));
             fields.extend(self.is_checked.map(|is_checked| ("isChecked".to_owned(), json!(is_checked))));
         }
-        if let (Some(command), Some(rows), Some(fields)) = (self.drop_down_command(), &self.drop_down_rows, state.as_object_mut()) {
+        let drop_down_command = match self.drop_down {
+            DropDown::None | DropDown::Arrow => None,
+            DropDown::Split(command) => Some(command),
+            DropDown::Menu => Some(self.command),
+        };
+        if let (Some(command), Some(rows), Some(fields)) = (drop_down_command, &self.drop_down_rows, state.as_object_mut()) {
             let drop_down = json!({ "command": command.as_str(), "isOpen": self.is_drop_down_open, "rows": menu_rows_state(rows, app) });
             fields.insert("dropDown".to_owned(), drop_down);
         }
@@ -288,7 +302,7 @@ impl RenderOnce for ToolbarButton {
             (None, Some(_)) => glyph_part.pl(px(theme.metrics.toolbar_text_button_start.get() - 1.0)).pr(px(theme.metrics.toolbar_text_button_end.get() - 1.0)),
         };
         glyph_part = glyph_part.child(self.render_glyph(is_enabled, &theme, window, app)).children(self.render_text(is_enabled, &theme, app));
-        if is_enabled {
+        if is_enabled && self.drop_down != DropDown::Menu {
             glyph_part = glyph_part.on_click(move |_, _, click_app| {
                 let outcome = CommandDispatcher::run(command, &CommandArguments::default(), click_app);
                 tracing::debug!(%command, ?outcome, "toolbar button clicked");
@@ -344,6 +358,8 @@ enum DropDown {
     Arrow,
     /// A drop-down part after a divider, running this command (MAINWIN-040).
     Split(CommandId),
+    /// A single button that runs no command, which its owner makes open a menu of rows (GITREMOTE-001).
+    Menu,
 }
 
 /// How far a press on a toolbar button goes.

@@ -44,6 +44,9 @@ pub struct TreeRow {
     pub is_struck_through: bool,
     /// The tooltip shown below the row while the pointer rests on it (GITCHANGES-051).
     pub tooltip: Option<SharedString>,
+    /// Where in the text the dimmer part starts, when only the end is drawn dimmer, such as the kind of a conflict
+    /// (GITCONFLICT-011).
+    pub dimmed_suffix_start: Option<ByteOffset>,
 }
 
 impl TreeRow {
@@ -61,6 +64,7 @@ impl TreeRow {
             is_dimmed: false,
             is_struck_through: false,
             tooltip: None,
+            dimmed_suffix_start: None,
         }
     }
 
@@ -96,6 +100,21 @@ impl TreeRow {
     #[must_use]
     pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
         self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// Returns the row with `suffix` appended to its text and drawn dimmer (GITCONFLICT-011).
+    #[must_use]
+    pub fn with_dimmed_suffix(mut self, suffix: impl AsRef<str>) -> Self {
+        let start = self.text.len();
+        let suffix = suffix.as_ref();
+        if !suffix.is_empty() {
+            let mut text = String::with_capacity(start.saturating_add(suffix.len()));
+            text.push_str(&self.text);
+            text.push_str(suffix);
+            self.text = text.into();
+            self.dimmed_suffix_start = Some(ByteOffset::new(start));
+        }
         self
     }
 }

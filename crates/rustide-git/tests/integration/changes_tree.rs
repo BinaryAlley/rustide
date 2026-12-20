@@ -567,3 +567,16 @@ fn rows_when_a_name_holds_a_line_break_should_keep_the_three_lines_of_the_toolti
     // Assert
     assert_eq!(tooltip.lines().count(), 3, "tooltip: {tooltip:?}");
 }
+
+/// Covers GITCHANGES-090: without a usable repository, toggling a section is refused as the other commands of the window are.
+#[test]
+fn toggle_changes_section_when_there_is_no_repository_should_refuse() {
+    // Arrange
+    let mut changes = ChangesWindow::new(GitShell::new().expect("the service is created")).expect("the window opens");
+
+    // Act
+    let outcome = changes.run("git.toggle-changes-section", &[("section", "changes")]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "there is no section to toggle: {outcome:?}");
+}

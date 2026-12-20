@@ -3,7 +3,7 @@
 
 use std::{
     array,
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     mem,
     path::{Path, PathBuf},
     ptr,
@@ -66,7 +66,7 @@ impl SelectedRow {
 #[derive(Debug)]
 pub(crate) struct ChangesView {
     /// The folder rows that are collapsed in each section, by the path of the row's last folder, or the path of a folder inside it.
-    collapsed: [BTreeSet<RepositoryPath>; 3],
+    collapsed: [Arc<BTreeSet<RepositoryPath>>; 3],
     /// Whether the repository row is collapsed in each section.
     are_roots_collapsed: [bool; 3],
     /// Whether each section is expanded, remembered across reads while the solution is open (GITCHANGES-006).
@@ -80,23 +80,35 @@ pub(crate) struct ChangesView {
     /// The top folder of the repository whose trees are shown, to tell another solution or repository apart.
     cached_top_folder: Option<PathBuf>,
     /// The rows of each section's tree that are visible, ignoring whether the section itself is expanded.
-    visible: [Vec<VisibleNode>; 3],
+    visible: [Arc<[VisibleNode]>; 3],
 }
 
 impl Default for ChangesView {
     fn default() -> Self {
         Self {
-            collapsed: array::from_fn(|_| BTreeSet::new()),
+            collapsed: array::from_fn(|_| Arc::new(BTreeSet::new())),
             are_roots_collapsed: [false; 3],
             expanded_sections: [true; 3],
             selected: array::from_fn(|_| None),
             last_focused: None,
             cached_trees: None,
             cached_top_folder: None,
-            visible: array::from_fn(|_| Vec::new()),
+            visible: array::from_fn(|_| Arc::from(Vec::new())),
         }
     }
 }
+
+/// The result of taking over the trees that the service now has.
+#[derive(Debug)]
+pub(crate) struct FollowedTrees {
+    /// Whether the visible rows changed and the trees must show the new ones.
+    pub(crate) did_change: bool,
+    /// The trees and visible rows that were shown before, when new ones replaced them, to be dropped off the user interface thread.
+    pub(crate) replaced: Option<ReplacedTrees>,
+}
+
+/// The trees and visible rows that the window no longer shows, by [`crate::changes_model::TREE_SECTIONS`].
+pub(crate) type ReplacedTrees = (Option<Arc<ChangeTrees>>, [Arc<[VisibleNode]>; 3]);
 
 impl ChangesView {
     /// Returns the section whose tree had the keyboard focus last.
@@ -117,7 +129,15 @@ impl ChangesView {
     /// Returns the rows that the Git Changes window lists for `section`: those of its tree, while the section is expanded.
     pub(crate) fn shown_rows(&self, section: ChangeSection) -> &[VisibleNode] {
         let index = section_index(section);
-        if self.expanded_sections.get(index).copied().unwrap_or_default() { self.visible.get(index).map_or(&[], Vec::as_slice) } else { &[] }
+        if self.expanded_sections.get(index).copied().unwrap_or_default() { self.visible.get(index).map_or(&[], |rows| rows.as_ref()) } else { &[] }
+    }
+
+    /// Returns the rows that the tree of `section` shows, shared, for a row source that outlives a single read; `None` while the
+    /// section is collapsed.
+    pub(crate) fn shown_rows_shared(&self, section: ChangeSection) -> Option<Arc<[VisibleNode]>> {
+        let index = section_index(section);
+        let is_expanded = self.expanded_sections.get(index).copied().unwrap_or_default();
+        is_expanded.then(|| self.visible.get(index).map(Arc::clone)).flatten()
     }
 
     /// Returns the trees that the window shows.
@@ -125,9 +145,9 @@ impl ChangesView {
         self.cached_trees.as_ref()
     }
 
-    /// Returns the collapsed folders of `section`.
-    pub(crate) fn collapsed_folders(&self, section: ChangeSection) -> Option<&BTreeSet<RepositoryPath>> {
-        self.collapsed.get(section_index(section))
+    /// Returns the collapsed folders of `section`, shared, for a row source that outlives a single read.
+    pub(crate) fn collapsed_folders_shared(&self, section: ChangeSection) -> Option<Arc<BTreeSet<RepositoryPath>>> {
+        self.collapsed.get(section_index(section)).map(Arc::clone)
     }
 
     /// Returns whether the cached visible rows were built from `trees`.
@@ -151,18 +171,8 @@ impl ChangesView {
     pub(crate) fn selected_row_index(&self, section: ChangeSection) -> Option<usize> {
         let rows = self.shown_rows(section);
         let selected = self.selected(section)?;
-        rows.iter().position(|row| self.row_key(section, *row).as_ref() == Some(selected))
-    }
-
-    /// Returns which row of `section`'s shown rows `row` stands for.
-    pub(crate) fn row_key(&self, section: ChangeSection, row: VisibleNode) -> Option<SelectedRow> {
-        match row {
-            VisibleNode::Repository => Some(SelectedRow::Repository),
-            VisibleNode::Node(index) => {
-                let node = self.cached_trees.as_ref()?.section(section).node(index)?;
-                Some(row_key_of(node))
-            }
-        }
+        let tree = self.cached_trees.as_ref()?.section(section);
+        rows.iter().position(|row| row_matches_selected(tree, *row, selected))
     }
 
     /// Returns the row at `index` of the shown rows of `section`.
@@ -187,42 +197,43 @@ impl ChangesView {
 
     /// Takes over the trees that the repository now has, or `None` when there is none. Selection follows its file when others come and go, and moves
     /// to the row after it when it leaves (GITCHANGES-055). What was expanded is reset when another repository or solution is shown (GITCHANGES-055).
-    pub(crate) fn follow_trees(&mut self, trees: Option<&Arc<ChangeTrees>>, top_folder: Option<&Path>) -> bool {
+    pub(crate) fn follow_trees(&mut self, trees: Option<&Arc<ChangeTrees>>, top_folder: Option<&Path>) -> FollowedTrees {
         let is_other_repository = self.cached_top_folder.as_deref() != top_folder;
+        let old_trees = self.cached_trees.take();
+        let empty_visible = || array::from_fn(|_| Arc::from(Vec::new()));
+        let old_visible = mem::replace(&mut self.visible, empty_visible());
         if is_other_repository {
             self.reset_controls();
         }
         self.cached_top_folder = top_folder.map(Path::to_path_buf);
         let Some(trees) = trees else {
-            self.cached_trees = None;
-            for rows in &mut self.visible {
-                rows.clear();
-            }
-            return true;
+            let replaced = replaced_trees(old_trees, old_visible);
+            return FollowedTrees { did_change: true, replaced };
         };
-        if self.cached_trees.as_ref().is_some_and(|known| Arc::ptr_eq(known, trees)) && !is_other_repository {
-            return false;
+        if !is_other_repository && old_trees.as_ref().is_some_and(|known| Arc::ptr_eq(known, trees)) {
+            self.cached_trees = old_trees;
+            self.visible = old_visible;
+            return FollowedTrees { did_change: false, replaced: None };
         }
-        let old_trees = self.cached_trees.take();
-        let old_visible = mem::take(&mut self.visible);
-        let new_visible: [Vec<VisibleNode>; 3] = array::from_fn(|index| {
+        let new_visible: [Arc<[VisibleNode]>; 3] = array::from_fn(|index| {
             let section = TREE_SECTIONS.get(index).copied().unwrap_or(ChangeSection::Changes);
             let root_collapsed = self.are_roots_collapsed.get(index).copied().unwrap_or_default();
-            self.collapsed.get(index).map_or_else(Vec::new, |collapsed| trees.section(section).visible(root_collapsed, collapsed))
+            let rows = self.collapsed.get(index).map_or_else(Vec::new, |collapsed| trees.section(section).visible(root_collapsed, collapsed));
+            Arc::from(rows)
         });
         self.migrate_selections(old_trees.as_deref(), &old_visible, trees, &new_visible, is_other_repository);
         self.visible = new_visible;
         self.cached_trees = Some(Arc::clone(trees));
-        true
+        FollowedTrees { did_change: true, replaced: replaced_trees(old_trees, old_visible) }
     }
 
     /// Moves the selection of each section to the row that took its place when where it was has gone (GITCHANGES-055).
     fn migrate_selections(
         &mut self,
         old_trees: Option<&ChangeTrees>,
-        old_visible: &[Vec<VisibleNode>; 3],
+        old_visible: &[Arc<[VisibleNode]>; 3],
         new_trees: &ChangeTrees,
-        new_visible: &[Vec<VisibleNode>; 3],
+        new_visible: &[Arc<[VisibleNode]>; 3],
         is_other_repository: bool,
     ) {
         for section in TREE_SECTIONS {
@@ -232,20 +243,21 @@ impl ChangesView {
             if !is_other_repository && selected.is_in(new_tree) {
                 continue;
             }
-            let old_tree = old_trees.map(|trees| trees.section(section));
-            let next = old_tree.and_then(|old_tree| {
+            let next = (|| {
+                let old_tree = old_trees?.section(section);
                 let old_rows = old_visible.get(index)?;
                 let new_rows = new_visible.get(index)?;
-                let old_index = old_rows.iter().position(|row| row_key_in(old_tree, *row).as_ref() == Some(selected))?;
+                let old_index = old_rows.iter().position(|row| row_matches_selected(old_tree, *row, selected))?;
+                let new_keys: HashSet<RowKey<'_>> = new_rows.iter().filter_map(|row| row_key_in(new_tree, *row)).collect();
                 old_rows
                     .iter()
                     .skip(old_index.saturating_add(1))
                     .chain(old_rows.get(..old_index).map_or(&[][..], |rows| rows).iter().rev())
                     .filter_map(|row| row_key_in(old_tree, *row))
-                    .find(|key| new_rows.iter().any(|row| row_key_in(new_tree, *row).as_ref() == Some(key)))
-            });
-            let selected_slot = self.selected.get_mut(index);
-            if let Some(slot) = selected_slot {
+                    .find(|key| new_keys.contains(key))
+                    .map(selected_row_of_key)
+            })();
+            if let Some(slot) = self.selected.get_mut(index) {
                 *slot = next;
             }
         }
@@ -253,17 +265,11 @@ impl ChangesView {
 
     /// Forgets what was expanded and selected, because another repository or no repository is shown (GITCHANGES-055).
     fn reset_controls(&mut self) {
-        for set in &mut self.collapsed {
-            set.clear();
-        }
+        self.collapsed = array::from_fn(|_| Arc::new(BTreeSet::new()));
         self.are_roots_collapsed = [false; 3];
         self.expanded_sections = [true; 3];
         self.selected = array::from_fn(|_| None);
         self.last_focused = None;
-        self.cached_trees = None;
-        for rows in &mut self.visible {
-            rows.clear();
-        }
     }
 
     /// Expands or collapses the section `section`, if it has a tree. Returns whether it did.
@@ -292,33 +298,48 @@ impl ChangesView {
                 .or_else(|| tree.node(tree.find_node(path, false)?).map(|_| SelectedRow::File(path.clone())))
                 .ok_or_else(|| format!("There is no row {path:?} in {}.", section_name(section)))?,
         };
+        let mut visibility_changed = self.expanded_sections.get(index).is_some_and(|expanded| !*expanded);
         if let Some(expanded) = self.expanded_sections.get_mut(index) {
             *expanded = true;
         }
         if let Some(path) = place {
             let is_folder_selected = matches!(selected, SelectedRow::Folder(_));
-            self.expand_around(section, path, !is_folder_selected);
-        } else if let Some(slot) = self.are_roots_collapsed.get_mut(index) {
+            visibility_changed |= self.expand_around(section, path, !is_folder_selected);
+        } else if let Some(slot) = self.are_roots_collapsed.get_mut(index)
+            && *slot
+        {
             *slot = false;
+            visibility_changed = true;
         }
         if let Some(slot) = self.selected.get_mut(index) {
             *slot = Some(selected);
         }
         self.last_focused = Some(section);
-        self.rebuild_visible();
+        if visibility_changed {
+            self.rebuild_section_visible(section);
+        }
         Ok(())
     }
 
     /// Expands the folders that hold the row with the path `path`, so that the row is visible. `include_self` expands the folder at `path` as well.
-    fn expand_around(&mut self, section: ChangeSection, path: &RepositoryPath, include_self: bool) {
+    /// Returns whether anything that was collapsed became expanded.
+    fn expand_around(&mut self, section: ChangeSection, path: &RepositoryPath, include_self: bool) -> bool {
         let index = section_index(section);
-        let Some(collapsed) = self.collapsed.get_mut(index) else { return };
-        for ancestor in ancestor_paths(path, include_self) {
-            let _was_removed = collapsed.remove(&ancestor);
+        let ancestors = ancestor_paths(path, include_self);
+        let mut changed = self.collapsed.get(index).is_some_and(|collapsed| ancestors.iter().any(|ancestor| collapsed.contains(ancestor)));
+        if changed && let Some(collapsed) = self.collapsed.get_mut(index) {
+            let collapsed = Arc::make_mut(collapsed);
+            for ancestor in ancestors {
+                let _was_removed = collapsed.remove(&ancestor);
+            }
         }
-        if let Some(slot) = self.are_roots_collapsed.get_mut(index) {
+        if let Some(slot) = self.are_roots_collapsed.get_mut(index)
+            && *slot
+        {
             *slot = false;
+            changed = true;
         }
+        changed
     }
 
     /// Collapses or expands the folder row that `place` names in `section`, or the repository row for `None`. Returns whether it changed anything.
@@ -342,6 +363,7 @@ impl ChangesView {
                     return Err(format!("There is no folder {path:?} to collapse."));
                 }
                 let Some(collapsed) = self.collapsed.get_mut(index) else { return Ok(()) };
+                let collapsed = Arc::make_mut(collapsed);
                 let becomes_collapsed = if collapsed.contains(path) {
                     let _was_removed = collapsed.remove(path);
                     false
@@ -354,7 +376,7 @@ impl ChangesView {
                 }
             }
         }
-        self.rebuild_visible();
+        self.rebuild_section_visible(section);
         Ok(())
     }
 
@@ -380,14 +402,14 @@ impl ChangesView {
         let new_selection = if is_collapsed {
             let folder_paths: Vec<RepositoryPath> = tree.folder_paths().cloned().collect();
             if let Some(collapsed) = self.collapsed.get_mut(index) {
-                collapsed.extend(folder_paths);
+                Arc::make_mut(collapsed).extend(folder_paths);
             }
             self.collapsed
                 .get(index)
                 .and_then(|collapsed| selected.as_ref().and_then(|selected| outermost_collapsed_ancestor(tree, selected, collapsed)).map(SelectedRow::Folder))
         } else {
             if let Some(collapsed) = self.collapsed.get_mut(index) {
-                collapsed.clear();
+                Arc::make_mut(collapsed).clear();
             }
             if let Some(slot) = self.are_roots_collapsed.get_mut(index) {
                 *slot = false;
@@ -397,7 +419,7 @@ impl ChangesView {
         if let Some(row) = new_selection {
             self.select_row_key(section, row);
         }
-        self.rebuild_visible();
+        self.rebuild_section_visible(section);
         Ok(())
     }
 
@@ -408,17 +430,15 @@ impl ChangesView {
         }
     }
 
-    /// Rebuilds the visible rows from the trees that are shown and what is collapsed.
-    fn rebuild_visible(&mut self) {
+    /// Rebuilds the visible rows of `section` from the trees that are shown and what is collapsed.
+    fn rebuild_section_visible(&mut self, section: ChangeSection) {
         let Some(trees) = self.cached_trees.as_ref() else { return };
-        for section in TREE_SECTIONS {
-            let index = section_index(section);
-            let root_collapsed = self.are_roots_collapsed.get(index).copied().unwrap_or_default();
-            let Some(collapsed) = self.collapsed.get(index) else { continue };
-            let rows = trees.section(section).visible(root_collapsed, collapsed);
-            if let Some(slot) = self.visible.get_mut(index) {
-                *slot = rows;
-            }
+        let index = section_index(section);
+        let root_collapsed = self.are_roots_collapsed.get(index).copied().unwrap_or_default();
+        let Some(collapsed) = self.collapsed.get(index) else { return };
+        let rows = trees.section(section).visible(root_collapsed, collapsed);
+        if let Some(slot) = self.visible.get_mut(index) {
+            *slot = Arc::from(rows);
         }
     }
 
@@ -431,17 +451,47 @@ impl ChangesView {
     }
 }
 
-/// Returns which row the visible row `row` of `tree` stands for.
-fn row_key_in(tree: &SectionTree, row: VisibleNode) -> Option<SelectedRow> {
+/// A row of a tree, borrowed from the tree, for comparing rows of two trees without copying their paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum RowKey<'tree> {
+    /// The repository row.
+    Repository,
+    /// A folder row, by the path of its last folder.
+    Folder(&'tree RepositoryPath),
+    /// A file row, by its path.
+    File(&'tree RepositoryPath),
+}
+
+/// Returns which row the visible row `row` of `tree` stands for, borrowed from `tree`.
+fn row_key_in(tree: &SectionTree, row: VisibleNode) -> Option<RowKey<'_>> {
     match row {
-        VisibleNode::Repository => (!tree.is_empty()).then_some(SelectedRow::Repository),
-        VisibleNode::Node(index) => tree.node(index).map(row_key_of),
+        VisibleNode::Repository => (!tree.is_empty()).then_some(RowKey::Repository),
+        VisibleNode::Node(index) => tree.node(index).map(|node| if node.is_folder { RowKey::Folder(&node.path) } else { RowKey::File(&node.path) }),
     }
 }
 
-/// Returns which row `node` stands for.
-fn row_key_of(node: &ChangeNode) -> SelectedRow {
-    if node.is_folder { SelectedRow::Folder(node.path.clone()) } else { SelectedRow::File(node.path.clone()) }
+/// Returns which row `key` stands for, copying its path.
+fn selected_row_of_key(key: RowKey<'_>) -> SelectedRow {
+    match key {
+        RowKey::Repository => SelectedRow::Repository,
+        RowKey::Folder(path) => SelectedRow::Folder(path.clone()),
+        RowKey::File(path) => SelectedRow::File(path.clone()),
+    }
+}
+
+/// Returns whether the visible row `row` of `tree` is the row `selected`.
+fn row_matches_selected(tree: &SectionTree, row: VisibleNode, selected: &SelectedRow) -> bool {
+    match (row, selected) {
+        (VisibleNode::Repository, SelectedRow::Repository) => !tree.is_empty(),
+        (VisibleNode::Repository, SelectedRow::Folder(_) | SelectedRow::File(_)) | (VisibleNode::Node(_), SelectedRow::Repository) => false,
+        (VisibleNode::Node(index), SelectedRow::Folder(path)) => tree.node(index).is_some_and(|node| node.is_folder && node.path == *path),
+        (VisibleNode::Node(index), SelectedRow::File(path)) => tree.node(index).is_some_and(|node| !node.is_folder && node.path == *path),
+    }
+}
+
+/// Returns the old trees and visible rows to drop, when there were any.
+fn replaced_trees(trees: Option<Arc<ChangeTrees>>, visible: [Arc<[VisibleNode]>; 3]) -> Option<ReplacedTrees> {
+    trees.map(|trees| (Some(trees), visible))
 }
 
 /// Returns the paths of the folders above `path`, from the outermost on, and `path` itself when `include_self` is true.

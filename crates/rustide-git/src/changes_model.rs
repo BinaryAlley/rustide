@@ -250,8 +250,9 @@ fn flatten_children(folder: &RawFolder, prefix: &[u8], depth: usize, inputs: &Tr
                 let file = snapshot.files.get(file_index)?;
                 let path = file.path.clone();
                 let name = String::from_utf8_lossy(file_name(&path)).into_owned();
+                let shown_name = shown_on_one_line(&name);
                 let folder_display = absolute_display(inputs.top_folder, &parent_path(path.as_bytes()));
-                let tooltip = format!("Name: {name}\nFolder: {folder_display}\nStatus: {}", status_text(file));
+                let tooltip = format!("Name: {shown_name}\nFolder: {folder_display}\nStatus: {}", status_text(file));
                 let conflict = match file.kind {
                     ChangeKind::InConflict(conflict) => Some(conflict_text(conflict)),
                     ChangeKind::Modified | ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Renamed | ChangeKind::Copied => None,
@@ -337,7 +338,14 @@ fn absolute_display(top_folder: &Path, relative_path: &RepositoryPath) -> String
     for part in shown.split('/').filter(|part| !part.is_empty()) {
         path.push(part);
     }
-    path.display().to_string()
+    shown_on_one_line(&path.display().to_string())
+}
+
+/// Returns `text` with a replacement character for each character that cannot be shown on one line, such as a line break
+/// (GITCHANGES-051); the state and commands keep the exact name.
+pub(crate) fn shown_on_one_line(text: &str) -> String {
+    let is_unshowable = |character: char| character.is_control() || matches!(character, '\u{85}' | '\u{2028}' | '\u{2029}');
+    if text.contains(is_unshowable) { text.replace(is_unshowable, "\u{FFFD}") } else { text.to_owned() }
 }
 
 /// Compares two entries of a folder: folders before files, and each by name without regard to case, then by its bytes (GITCHANGES-047).
