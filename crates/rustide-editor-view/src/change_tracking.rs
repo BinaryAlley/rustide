@@ -149,30 +149,93 @@ enum ProviderState {
 /// The lines of the current text that differ from the saved text (EDITOR-008).
 #[derive(Debug, Clone)]
 struct SavedDiff {
-    /// The lines of the current text that are added or changed since the saved text.
+    /// The lines of the current text that are added or changed since the saved text, as byte ranges.
     changed: Vec<Range<ByteOffset>>,
-    /// The places in the current text where the saved text has lines that it lacks.
+    /// The places in the current text where the saved text has lines that it lacks, as byte offsets.
     deleted_at: Vec<ByteOffset>,
+    /// The lines of the current text that are added or changed since the saved text, counted from 0, in order and not overlapping.
+    changed_lines: Vec<Range<usize>>,
+    /// The lines before which the saved text has lines that the current text lacks, counted from 0, in order.
+    deleted_lines: Vec<usize>,
 }
 
 impl SavedDiff {
     /// Works out the differences of `current` from `saved`.
     fn of(saved: &TextSnapshot, current: &TextSnapshot) -> Self {
         let differences = line_changes(saved, current);
-        let changed = differences.iter().filter(|change| change.kind != ChangeMarkKind::Deleted).map(|change| change.range.clone()).collect();
-        let deleted_at = differences.iter().filter(|change| change.kind == ChangeMarkKind::Deleted).map(|change| change.range.start).collect();
-        Self { changed, deleted_at }
+        let mut changed = Vec::new();
+        let mut deleted_at = Vec::new();
+        let mut changed_lines = Vec::new();
+        let mut deleted_lines = Vec::new();
+        for change in &differences {
+            match change.kind {
+                ChangeMarkKind::Deleted => {
+                    deleted_at.push(change.range.start);
+                    deleted_lines.push(boundary_line(current, change.range.start));
+                }
+                ChangeMarkKind::Added | ChangeMarkKind::Changed => {
+                    changed.push(change.range.clone());
+                    if let Some(lines) = resolve_line_range(current, &change.range) {
+                        changed_lines.push(lines);
+                    }
+                }
+            }
+        }
+        changed.sort_by_key(|range| range.start);
+        merge_ranges(&mut changed);
+        changed_lines.sort_by_key(|lines| lines.start);
+        merge_ranges(&mut changed_lines);
+        deleted_at.sort();
+        deleted_lines.sort_unstable();
+        deleted_lines.dedup();
+        Self { changed, deleted_at, changed_lines, deleted_lines }
     }
 
     /// Returns whether `change` is saved in the file: none of its lines differs from the saved text, and no deleted line lies in it.
     fn is_saved(&self, change: &LineChange) -> bool {
         match change.kind {
-            ChangeMarkKind::Deleted => !self.deleted_at.contains(&change.range.start),
+            ChangeMarkKind::Deleted => self.deleted_at.binary_search(&change.range.start).is_err(),
             ChangeMarkKind::Added | ChangeMarkKind::Changed => {
-                let overlaps = self.changed.iter().any(|range| change.range.start < range.end && range.start < change.range.end);
-                let contains_deletion = self.deleted_at.iter().any(|at| change.range.start <= *at && *at < change.range.end);
+                let first_changed = self.changed.partition_point(|range| range.end <= change.range.start);
+                let overlaps = self.changed.get(first_changed).is_some_and(|range| range.start < change.range.end);
+                let first_deleted = self.deleted_at.partition_point(|at| *at < change.range.start);
+                let contains_deletion = self.deleted_at.get(first_deleted).is_some_and(|at| *at < change.range.end);
                 !overlaps && !contains_deletion
             }
+        }
+    }
+
+    /// Writes the runs of `lines` that share a saved state into `runs`, in order, each with whether its lines are saved (EDITOR-008).
+    fn saved_runs(&self, lines: Range<usize>, runs: &mut Vec<(Range<usize>, bool)>) {
+        runs.clear();
+        if lines.is_empty() {
+            return;
+        }
+        let first_deleted = self.deleted_lines.partition_point(|boundary| *boundary < lines.start);
+        if self.deleted_lines.get(first_deleted).is_some_and(|boundary| *boundary < lines.end) {
+            runs.push((lines, false));
+            return;
+        }
+        let mut cursor = lines.start;
+        let mut index = self.changed_lines.partition_point(|changed| changed.end <= lines.start);
+        while let Some(changed) = self.changed_lines.get(index) {
+            if changed.start >= lines.end {
+                break;
+            }
+            let start = changed.start.max(lines.start);
+            let end = changed.end.min(lines.end);
+            if cursor < start {
+                push_saved_run(runs, cursor..start, true);
+            }
+            let unsaved_start = cursor.max(start);
+            if unsaved_start < end {
+                push_saved_run(runs, unsaved_start..end, false);
+            }
+            cursor = cursor.max(end);
+            index = index.saturating_add(1);
+        }
+        if cursor < lines.end {
+            push_saved_run(runs, cursor..lines.end, true);
         }
     }
 }
@@ -322,9 +385,10 @@ impl ChangeTracking {
 
     /// Returns the marks in the scroll bar, worked out again only when the marks, the view or the size of the bar changed.
     pub(crate) fn scroll_bar_marks(&self, display: &rustide_editor::DisplayMap, line_count: usize, layout: ScrollBarLayout) -> Rc<[ScrollBarChangeMark]> {
-        let place = ScrollBarPlace { revision: self.revision, display: display.clone(), layout };
-        let is_current = self.scroll_bar.borrow().as_ref().is_some_and(|(known, _)| *known == place);
+        let is_current =
+            self.scroll_bar.borrow().as_ref().is_some_and(|(known, _)| known.revision == self.revision && known.layout == layout && known.display == *display);
         if !is_current {
+            let place = ScrollBarPlace { revision: self.revision, display: display.clone(), layout };
             let marks: Rc<[ScrollBarChangeMark]> = scroll_bar_marks_of(&self.marks, self.compared_with == ComparedWith::File, line_count, &place).into();
             self.scroll_bar.replace(Some((place, marks)));
         }
@@ -401,6 +465,9 @@ impl EditorView {
 
     /// Brings the marks up to date after the document was saved, which changes which changes are saved.
     pub(crate) fn follow_change_tracking_after_save(&mut self, context: &mut Context<'_, Self>) {
+        if self.change_tracking.is_too_large {
+            return;
+        }
         if self.change_tracking.opened.is_some() {
             self.request_local_comparison(context);
             self.rebuild_change_marks(context);
@@ -438,6 +505,9 @@ impl EditorView {
 
     /// Asks the provider for the marks of the file at the text as it is now, away from the user interface thread (GITLINK-031, GITLINK-032).
     pub(crate) fn request_provider_marks(&mut self, context: &mut Context<'_, Self>) {
+        if self.change_tracking.is_too_large {
+            return;
+        }
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let Some(provider) = ChangeMarks::provider(context) else {
@@ -504,7 +574,7 @@ impl EditorView {
 
     /// Drops the old marks and asks again when the provider or what it compares files with changed (GITLINK-002).
     fn change_tracking_provider_changed(&mut self, context: &mut Context<'_, Self>) {
-        if self.change_tracking.mode != ChangeTrackingMode::Git {
+        if self.change_tracking.mode != ChangeTrackingMode::Git || self.change_tracking.is_too_large {
             return;
         }
         self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
@@ -610,10 +680,18 @@ fn resolve_changes<'change>(
     let mut ordered: Vec<&LineChange> = changes.collect();
     ordered.sort_by_key(|change| change.range.start);
     let mut marks: Vec<ResolvedChange> = Vec::new();
+    let mut runs: Vec<(Range<usize>, bool)> = Vec::new();
     for change in ordered {
         let Some((kind, lines)) = resolve_one(snapshot, change, kind_override) else { continue };
-        let is_saved = saved.is_saved(change);
-        push_merged(&mut marks, ResolvedChange { kind, lines, is_saved });
+        if kind == ChangeMarkKind::Deleted {
+            let is_saved = saved.is_saved(change);
+            push_merged(&mut marks, ResolvedChange { kind, lines, is_saved });
+        } else {
+            saved.saved_runs(lines, &mut runs);
+            for (run_lines, is_saved) in &runs {
+                push_merged(&mut marks, ResolvedChange { kind, lines: run_lines.clone(), is_saved: *is_saved });
+            }
+        }
     }
     marks
 }
@@ -625,12 +703,45 @@ fn resolve_one(snapshot: &TextSnapshot, change: &LineChange, kind_override: Opti
         let boundary = boundary_line(snapshot, change.range.start);
         return Some((kind, boundary..boundary));
     }
-    if change.range.end <= change.range.start {
+    resolve_line_range(snapshot, &change.range).map(|lines| (kind, lines))
+}
+
+/// Returns the lines in `snapshot` that the byte `range` covers, or `None` for an empty range.
+fn resolve_line_range(snapshot: &TextSnapshot, range: &Range<ByteOffset>) -> Option<Range<usize>> {
+    if range.end <= range.start {
         return None;
     }
-    let start = snapshot.line_of(change.range.start).get();
-    let end = line_exclusive_at(snapshot, change.range.end);
-    (start < end).then_some((kind, start..end))
+    let start = snapshot.line_of(range.start).get();
+    let end = line_exclusive_at(snapshot, range.end);
+    (start < end).then_some(start..end)
+}
+
+/// Joins the ranges of `ranges`, which are in order by their starts, where they touch or overlap.
+fn merge_ranges<Position: Ord>(ranges: &mut Vec<Range<Position>>) {
+    let mut merged: Vec<Range<Position>> = Vec::with_capacity(ranges.len());
+    for range in ranges.drain(..) {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => {
+                if range.end > last.end {
+                    last.end = range.end;
+                }
+            }
+            _ => merged.push(range),
+        }
+    }
+    *ranges = merged;
+}
+
+/// Adds `lines` to `runs` with `is_saved`, joining it with the last run when both have the same saved state and touch.
+fn push_saved_run(runs: &mut Vec<(Range<usize>, bool)>, lines: Range<usize>, is_saved: bool) {
+    if let Some(last) = runs.last_mut()
+        && last.1 == is_saved
+        && last.0.end == lines.start
+    {
+        last.0.end = lines.end;
+        return;
+    }
+    runs.push((lines, is_saved));
 }
 
 /// Adds `mark` to `marks`, joining it with the last one when both are of lines, of the same kind and saved state, and touch.
@@ -675,8 +786,10 @@ fn row_marks(tracking: &ChangeTracking, model: &EditorModel, frame: &EditorFrame
     let line_count = model.snapshot().line_count();
     let row_count = display.row_count();
     let mut marks: Vec<FrameChangeMark> = Vec::new();
-    let mut next_mark = 0_usize;
-    for row in &frame.rows {
+    let first_line = frame.rows.first().map_or(0, |row| row.number.saturating_sub(1));
+    let mut next_mark = first_mark_at_or_after(&tracking.marks, first_line);
+    let mut previous_marked_row: Option<usize> = None;
+    for (index, row) in frame.rows.iter().enumerate() {
         let line = LineIndex::new(row.number.saturating_sub(1));
         let display_row = display.row_of_line(line);
         let start = line.get();
@@ -686,14 +799,27 @@ fn row_marks(tracking: &ChangeTracking, model: &EditorModel, frame: &EditorFrame
             line_count
         }
         .max(start.saturating_add(1));
-        let Some((kind, is_saved)) = row_mark(tracking, start..end, &mut next_mark) else { continue };
+        let Some((kind, is_saved)) = row_mark(tracking, start..end, &mut next_mark) else {
+            previous_marked_row = None;
+            continue;
+        };
         let bottom = row.top + line_height;
+        let is_adjacent = previous_marked_row.is_some_and(|previous| previous.saturating_add(1) == index);
         match marks.last_mut() {
-            Some(last) if last.kind == kind && last.is_saved == is_saved => last.height = bottom - last.top,
+            Some(last) if is_adjacent && last.kind == kind && last.is_saved == is_saved => last.height = bottom - last.top,
             _ => marks.push(FrameChangeMark { kind, is_saved, is_file_changes, top: row.top, height: line_height }),
         }
+        previous_marked_row = Some(index);
     }
     marks
+}
+
+/// Returns the first index in `marks` that can affect lines at or below `first_line`.
+fn first_mark_at_or_after(marks: &[ResolvedChange], first_line: usize) -> usize {
+    marks.partition_point(|mark| match mark.kind {
+        ChangeMarkKind::Deleted => mark.lines.start <= first_line,
+        ChangeMarkKind::Added | ChangeMarkKind::Changed => mark.lines.end <= first_line,
+    })
 }
 
 /// Returns the aggregated mark of the lines `lines` of one visible row, which hides them all inside a collapsed row.
@@ -747,8 +873,13 @@ fn deleted_triangles(
     let display = model.outlining().display_map();
     let line_count = model.snapshot().line_count();
     let last_row = DisplayRow::new(display.row_count().saturating_sub(1));
+    let first_line = frame.rows.first().map_or(0, |row| row.number.saturating_sub(1));
+    let last_line = frame.rows.last().map_or(first_line, |row| row.number.saturating_sub(1));
+    let start = tracking.marks.partition_point(|mark| mark.lines.start < first_line);
+    let end = tracking.marks.partition_point(|mark| mark.lines.start <= last_line.saturating_add(1));
+    let visible = tracking.marks.get(start..end).map_or(&[][..], |marks| marks);
     let mut found = Vec::new();
-    for mark in tracking.marks.iter().filter(|mark| mark.kind == ChangeMarkKind::Deleted) {
+    for mark in visible.iter().filter(|mark| mark.kind == ChangeMarkKind::Deleted) {
         let boundary = mark.lines.start;
         let is_hidden = boundary < line_count && display.is_hidden(LineIndex::new(boundary));
         if is_hidden {

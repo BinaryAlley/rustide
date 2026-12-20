@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use rustide_platform::RecycleBin;
+use rustide_platform::{RecycleBin, ignores_letter_case};
 
 use crate::{
     GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningOperation, RunningRead,
@@ -168,6 +168,11 @@ impl RepositoryReader for GitProgram {
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
-        committed_file::read(self, top_folder, commit, path)
+        if ignores_letter_case() {
+            let resolved = committed_file::resolve_path(self, top_folder, commit, path)?;
+            committed_file::read(self, top_folder, commit, &resolved)
+        } else {
+            committed_file::read(self, top_folder, commit, path)
+        }
     }
 }

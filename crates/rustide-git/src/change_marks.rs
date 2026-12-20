@@ -23,8 +23,88 @@ struct CommittedSource {
     commit: String,
 }
 
-/// The committed text of each file, by repository, commit and path; `None` when it has no version there or Git could not read it.
-type CommittedTexts = HashMap<(PathBuf, String, RepositoryPath), Option<Arc<TextSnapshot>>>;
+/// The most committed texts kept in all, so that a long session does not hold unbounded memory (GITLINK-032).
+const MAXIMUM_COMMITTED_TEXTS: usize = 64;
+
+/// The most bytes of committed texts kept in all, so that a long session does not hold unbounded memory (GITLINK-032).
+const MAXIMUM_COMMITTED_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
+/// The repository, commit and path that a committed text belongs to.
+type CommittedTextKey = (PathBuf, String, RepositoryPath);
+
+/// One committed text kept, and when it was last asked for.
+#[derive(Debug)]
+struct CommittedTextEntry {
+    /// The committed text, or `None` when the file has no version there or Git could not read it.
+    text: Option<Arc<TextSnapshot>>,
+    /// When the text was last asked for; a greater number is more recent.
+    last_used: u64,
+}
+
+/// What a lookup of a kept committed text found (GITLINK-032).
+#[derive(Debug, Clone)]
+enum CommittedTextLookup {
+    /// Nothing is kept for the repository, commit and path.
+    NotKept,
+    /// The file has no committed version there or Git could not read it.
+    Missing,
+    /// The committed text that is kept.
+    Text(Arc<TextSnapshot>),
+}
+
+/// The committed texts read so far, dropping the least recently used ones beyond the limits (GITLINK-032).
+#[derive(Debug, Default)]
+struct CommittedTexts {
+    /// The committed texts by repository, commit and path.
+    entries: HashMap<CommittedTextKey, CommittedTextEntry>,
+    /// How many bytes the texts kept take together.
+    bytes: usize,
+    /// How often a text was asked for, to order the entries by when they were last used.
+    ticks: u64,
+}
+
+impl CommittedTexts {
+    /// Returns what is kept for `key`, marking it as used now.
+    fn get(&mut self, key: &CommittedTextKey) -> CommittedTextLookup {
+        self.ticks = self.ticks.saturating_add(1);
+        let tick = self.ticks;
+        let Some(entry) = self.entries.get_mut(key) else { return CommittedTextLookup::NotKept };
+        entry.last_used = tick;
+        match &entry.text {
+            Some(text) => CommittedTextLookup::Text(Arc::clone(text)),
+            None => CommittedTextLookup::Missing,
+        }
+    }
+
+    /// Keeps `text` for `key`, marking it as used now, and drops the least recently used texts beyond the limits.
+    fn insert(&mut self, key: CommittedTextKey, text: Option<Arc<TextSnapshot>>) {
+        self.ticks = self.ticks.saturating_add(1);
+        let tick = self.ticks;
+        let bytes = text_bytes(text.as_deref());
+        if let Some(previous) = self.entries.insert(key, CommittedTextEntry { text, last_used: tick }) {
+            self.bytes = self.bytes.saturating_sub(text_bytes(previous.text.as_deref()));
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        while self.entries.len() > 1 && (self.entries.len() > MAXIMUM_COMMITTED_TEXTS || self.bytes > MAXIMUM_COMMITTED_TEXT_BYTES) {
+            self.drop_least_recently_used();
+        }
+    }
+
+    /// Drops the text that was asked for least recently.
+    fn drop_least_recently_used(&mut self) {
+        let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| key.clone());
+        if let Some(key) = oldest
+            && let Some(dropped) = self.entries.remove(&key)
+        {
+            self.bytes = self.bytes.saturating_sub(text_bytes(dropped.text.as_deref()));
+        }
+    }
+}
+
+/// Returns how many bytes `text`, a kept committed text, takes.
+fn text_bytes(text: Option<&TextSnapshot>) -> usize {
+    text.map_or(0, |snapshot| snapshot.length().get())
+}
 
 /// What the provider knows: the repository and commit it compares with, and the committed texts read so far (GITLINK-032).
 #[derive(Debug, Default)]
@@ -50,13 +130,17 @@ impl GitChangeMarkProvider {
     /// Returns the committed text of `path` in `source`, read once for each repository, commit and path.
     fn committed_text(&self, source: &CommittedSource, path: &RepositoryPath) -> Option<Arc<TextSnapshot>> {
         let key = (source.top_folder.clone(), source.commit.clone(), path.clone());
-        let mut texts = self.state.texts.lock();
-        if let Some(known) = texts.get(&key) {
-            return known.clone();
+        {
+            let mut texts = self.state.texts.lock();
+            match texts.get(&key) {
+                CommittedTextLookup::NotKept => {}
+                CommittedTextLookup::Missing => return None,
+                CommittedTextLookup::Text(text) => return Some(text),
+            }
         }
         let text = self.reader.read_committed_file(&source.top_folder, &source.commit, path).filter(|text| text.len() <= MAXIMUM_CHANGE_MARK_BYTES);
         let snapshot = text.map(|text| Arc::new(TextSnapshot::new(&text, TextVersion::default())));
-        texts.insert(key, snapshot.clone());
+        self.state.texts.lock().insert(key, snapshot.clone());
         snapshot
     }
 }
@@ -123,3 +207,7 @@ fn update_source(state: &RepositoryState, provider: &ProviderState) -> bool {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/change_marks.rs"]
+mod tests;

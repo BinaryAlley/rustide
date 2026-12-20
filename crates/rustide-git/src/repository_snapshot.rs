@@ -128,7 +128,7 @@ impl RepositorySnapshot {
 }
 
 /// Returns the path in the repository with the top folder `top_folder` of `path`, or `None` when it lies elsewhere or in Git's own data. Letters that
-/// differ only in their case count as the same (GITBASE-050).
+/// differ only in their case count as the same.
 pub(crate) fn document_path_in(top_folder: &Path, path: &Path) -> Option<RepositoryPath> {
     let document = path_below(top_folder, path.as_os_str().as_encoded_bytes(), <[u8]>::eq_ignore_ascii_case)?;
     let is_git_data = document.as_bytes().split(|byte| *byte == b'/').any(|name| name.eq_ignore_ascii_case(b".git"));

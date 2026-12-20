@@ -1,0 +1,125 @@
+//! Unit tests for the reading of committed files.
+
+use crate::{
+    RepositoryPath, RepositoryReader,
+    committed_file::{parse_tree_entry, read, resolve_path},
+    fixtures::TestRepository,
+};
+
+/// Returns a repository with the file `Note.txt` committed, and the id of that commit.
+fn repository_with_note() -> (TestRepository, String) {
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("Note.txt", "a\nb\nc\n").expect("the file is committed");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("git works");
+    (repository, commit)
+}
+
+/// Covers the shared behavior capability 22 and GITLINK-032: the committed text is read with the conversions of a checkout.
+#[test]
+fn read_when_a_file_has_an_ident_attribute_should_expand_it_as_a_checkout_does() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.write(".gitattributes", "*.idt ident\n").expect("the attributes are written");
+    repository.write("Id.idt", "$Id$\n").expect("the file is written");
+    repository.git(["add", "--all"]).expect("the files are staged");
+    repository.git(["commit", "--quiet", "--message", "ident"]).expect("the files are committed");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("git works");
+    let program = repository.program();
+    let path = RepositoryPath::from_bytes(b"Id.idt".to_vec());
+
+    // Act
+    let text = read(&program, &repository.folder(), &commit, &path).expect("the committed file is read");
+
+    // Assert
+    assert!(text.starts_with("$Id: "), "the filter expanded the keyword: {text:?}");
+    assert!(text.ends_with(" $\n"), "the filter closed the keyword: {text:?}");
+}
+
+/// Covers GITLINK-030, GITLINK-032 and GITLINK-034: an exact committed path resolves to itself on every system, and a file that is not in the tree is not
+/// found.
+#[test]
+fn resolve_path_when_the_path_is_exact_or_absent_should_find_only_the_committed_file() {
+    // Arrange
+    let (repository, commit) = repository_with_note();
+    let program = repository.program();
+    let path = RepositoryPath::from_bytes(b"Note.txt".to_vec());
+    let absent = RepositoryPath::from_bytes(b"Absent.txt".to_vec());
+    let missing_commit = "0000000000000000000000000000000000000000";
+    let cases = [
+        ("exact path", commit.as_str(), &path, Some(path.clone())),
+        ("absent file", commit.as_str(), &absent, None),
+        ("unknown commit", missing_commit, &path, None),
+    ];
+
+    for (case, used_commit, used_path, expected) in cases {
+        // Act
+        let resolved = resolve_path(&program, &repository.folder(), used_commit, used_path);
+
+        // Assert
+        assert_eq!(resolved, expected, "case: {case}");
+    }
+}
+
+/// Covers GITLINK-030: where file names ignore letter case, another spelling of a path resolves to the committed tree's spelling, including in folders.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn resolve_path_when_the_letters_differ_in_case_should_return_the_trees_spelling() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("Folder/Note.txt", "a\n").expect("the file is committed");
+    let commit = repository.git(["rev-parse", "HEAD"]).expect("git works");
+    let program = repository.program();
+    let path = RepositoryPath::from_bytes(b"folder/NOTE.TXT".to_vec());
+
+    // Act
+    let resolved = resolve_path(&program, &repository.folder(), &commit, &path);
+
+    // Assert
+    assert_eq!(resolved, Some(RepositoryPath::from_bytes(b"Folder/Note.txt".to_vec())));
+}
+
+/// Covers GITLINK-032: a committed file named as the tree stores it is read with the conversions of a checkout.
+#[test]
+fn read_committed_file_when_the_path_is_committed_should_read_its_text() {
+    // Arrange
+    let (repository, commit) = repository_with_note();
+    let program = repository.program();
+    let path = RepositoryPath::from_bytes(b"Note.txt".to_vec());
+
+    // Act
+    let text = program.read_committed_file(&repository.folder(), &commit, &path);
+
+    // Assert
+    assert_eq!(text, Some("a\nb\nc\n".to_owned()));
+}
+
+/// Covers GITLINK-030: reading a committed file under another spelling of its name finds the committed text where file names ignore letter case.
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn read_committed_file_when_the_letters_differ_in_case_should_read_the_committed_text() {
+    // Arrange
+    let (repository, commit) = repository_with_note();
+    let program = repository.program();
+    let path = RepositoryPath::from_bytes(b"NOTE.TXT".to_vec());
+
+    // Act
+    let text = program.read_committed_file(&repository.folder(), &commit, &path);
+
+    // Assert
+    assert_eq!(text, Some("a\nb\nc\n".to_owned()));
+}
+
+/// Covers GITLINK-030: a tree record without a name or kind is not an entry that can be read.
+#[test]
+fn parse_tree_entry_when_a_record_is_not_an_entry_should_return_none() {
+    // Arrange
+    let cases: [&[u8]; 4] = [b"", b"100644 blob abc\tName.txt", b"100644 unknown abc\tName.txt", b"100644 blob abcName.txt\0"];
+
+    for raw in cases {
+        // Act
+        let entry = parse_tree_entry(raw);
+
+        // Assert
+        assert!(entry.is_none(), "case: {raw:?}");
+    }
+}
