@@ -3,11 +3,11 @@
 use std::{iter, ops::Range, sync::Arc};
 
 use rustide_editor::{BraceStructureProvider, EditorModel, EditorSettings, Selection, StructureProvider, TextMarks, ZoomLevel};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex};
+use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::TextMarkKind;
 
-use super::{EditorMarks, map_to};
+use super::EditorMarks;
 use crate::{
     editor_frame::{EditorFrame, FrameRectangle, Viewport},
     editor_geometry::EditorGeometry,
@@ -215,30 +215,4 @@ fn set_when_a_kind_has_marks_already_should_replace_them_and_take_them_away() {
     // Assert
     assert_eq!(replaced, [(0.0, 4.0, 3.0)]);
     assert!(behind_text(&marks, &model, 0.0).is_empty() && in_scroll_bar(&mut marks, &model).is_empty());
-}
-
-/// Covers AGENTS.md rule 25: the shorter way to find where offsets are now leads to the same places as going through all edits.
-#[test]
-fn map_to_when_the_text_was_edited_in_several_places_should_agree_with_the_model() {
-    // Arrange
-    let mut model = model("one two three four five");
-    let marks = TextMarks::new(Arc::from([]), model.version()).expect("nothing is out of order");
-    let before = (0..=23).map(|offset| map_to(&model, &marks)(ByteOffset::new(offset), Bias::Left).get()).collect::<Vec<_>>();
-    let edits = [(8..13, "x"), (4..4, "new "), (4..6, ""), (12..12, "y")];
-
-    // Act
-    let outcomes = edits.map(|(place, text)| {
-        model.set_selection(Selection::new(ByteOffset::new(place.start), ByteOffset::new(place.end)));
-        if text.is_empty() { model.delete_forward() } else { model.insert_text(text) }
-    });
-
-    // Assert
-    assert_eq!(before, (0..=23).collect::<Vec<_>>(), "nothing was edited");
-    assert!(outcomes.iter().all(Result::is_ok), "{outcomes:?}");
-    let map = map_to(&model, &marks);
-    for offset in (0..=23).map(ByteOffset::new) {
-        for bias in [Bias::Left, Bias::Right] {
-            assert_eq!(Ok(map(offset, bias)), model.map_offset(offset, marks.version(), bias), "{offset} to the {bias:?}");
-        }
-    }
 }

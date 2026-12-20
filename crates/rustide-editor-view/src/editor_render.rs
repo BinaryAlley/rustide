@@ -77,8 +77,14 @@ impl EditorView {
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width));
-        // The box is beside the text and not in it, so that nothing cuts it off and keys pressed in it are not for the text.
-        div().flex_1().min_h_0().relative().child(text).children(self.corner.render(context.entity(), scroll_bar_width)).into_any_element()
+        let shown = context.entity();
+        let corner = self.corner.render(scroll_bar_width, move |app| {
+            shown.update(app, |view, shown_context| {
+                view.reveal_waiting_place();
+                shown_context.notify();
+            });
+        });
+        div().flex_1().min_h_0().relative().child(text).children(corner).into_any_element()
     }
 
     /// Returns the size of the text area as it was drawn last, or what it will be about before that.
@@ -90,7 +96,7 @@ impl EditorView {
     /// Returns the words that keys pressed in the text are bound by: its own, and that of the box in the corner.
     fn text_key_context(&self) -> SharedString {
         let own = if self.completion.is_open() { OPEN_LIST_KEY_CONTEXT } else { KEY_CONTEXT };
-        self.corner.corner_box().map_or_else(|| SharedString::new_static(own), |corner_box| format!("{own} {}", corner_box.key_context).into())
+        self.corner.key_context(own)
     }
 
     /// Brings the marks in the vertical scroll bar up to date with the text.

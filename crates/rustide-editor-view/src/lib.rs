@@ -8,7 +8,6 @@ mod completion_popup;
 mod completion_settings;
 mod editor_changes;
 mod editor_commands;
-mod editor_corner;
 mod editor_frame;
 mod editor_geometry;
 mod editor_input;
@@ -24,9 +23,7 @@ mod failed_requests;
 mod focused_commands;
 mod horizontal_scroll_bar;
 mod language_support;
-mod scroll_bar_marks;
 mod text_editor;
-mod view_scroll;
 
 pub use editor_view::EditorView;
 pub use language_support::{LanguageSupport, new_file_contents_for, register_language};

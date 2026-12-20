@@ -27,8 +27,9 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, StatusMessage, TextField, TextFieldEvent,
-    TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, drop_in_background, to_color,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, Span, StatusMessage, SurfaceCorner, TextField,
+    TextFieldEvent, TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, drop_in_background, first_beside_corner, first_to_show,
+    to_color,
 };
 use rustide_workspace::TextFile;
 use serde_json::{Value, json};
@@ -38,7 +39,6 @@ use crate::{
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
-    editor_corner::EditorCorner,
     editor_geometry::{EditorGeometry, to_count, to_float},
     editor_marks::EditorMarks,
     editor_navigation::NavigationReport,
@@ -47,7 +47,6 @@ use crate::{
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
-    view_scroll::{Span, first_beside_corner, first_to_show},
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -144,7 +143,7 @@ pub struct EditorView {
     /// How often the user has clicked into the text.
     pub(crate) click_count: u64,
     /// The upper right corner, with the box that a feature puts there.
-    pub(crate) corner: EditorCorner,
+    pub(crate) corner: SurfaceCorner,
     /// What gets the focus with the next drawing.
     pub(crate) wanted_focus: Option<TextSurfaceFocus>,
     /// What the steps that features have made are called.
@@ -295,7 +294,7 @@ impl EditorView {
                 is_following_pointer: false,
                 marks: EditorMarks::default(),
                 click_count: 0,
-                corner: EditorCorner::default(),
+                corner: SurfaceCorner::default(),
                 wanted_focus: None,
                 step_names: HashMap::new(),
             };
@@ -915,7 +914,15 @@ impl EditorView {
         let room_gained = self.horizontal_scroll_bar.room_gained(self.needs_horizontal_scroll_bar(model, left));
         let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height) + room_gained));
         let first = (first_to_show(rows, self.scroll_top, shown_rows), left);
-        let beside_corner = taken.and_then(|span| Some(first_beside_corner(rows, span, first, shown_rows, self.corner.covered(bounds, &geometry)?)));
+        let beside_corner = taken.and_then(|span| {
+            Some(first_beside_corner(
+                rows,
+                span,
+                first,
+                shown_rows,
+                self.corner.covered(bounds, geometry.text_left, (geometry.character_width, geometry.line_height))?,
+            ))
+        });
         let place = beside_corner.unwrap_or(first);
         self.scroll_to(place.0, place.1);
     }

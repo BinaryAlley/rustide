@@ -2,14 +2,10 @@
 
 use std::ops::{Range, RangeInclusive};
 
-use rustide_editor::{DisplayMap, DisplayRow, EditorModel, TextMarks};
+use rustide_editor::{DisplayMap, DisplayRow, TextMarks};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::TextMarkKind;
 
-use crate::{
-    editor_geometry::{to_count, to_float},
-    editor_marks::{is_known, map_to},
-};
+use crate::{MarkedText, TextMarkKind, to_count, to_float};
 
 /// Where the marks of features are in the vertical scroll bar (QUICKFIND-014): each at the place that matches its row in the document, as the caret's is
 /// (EDITOR-037).
@@ -31,37 +27,37 @@ pub(crate) struct ScrollBarMarks {
 }
 
 impl ScrollBarMarks {
-    /// Works out where those of `marks` that have a color in the scroll bar are in one that is `height` high, beside the text of `model`.
-    pub(crate) fn new(marks: &[(&'static TextMarkKind, TextMarks)], model: &EditorModel, height: f32, mark_height: f32) -> Self {
-        let display = model.outlining().display_map().clone();
+    /// Works out where those of `marks` that have a color in the scroll bar are in one that is `height` high, beside `text`.
+    pub(crate) fn new(marks: &[(&'static TextMarkKind, TextMarks)], text: &impl MarkedText, height: f32, mark_height: f32) -> Self {
+        let display = text.display_map().clone();
         let pixels = Pixels::new(&display, height, mark_height);
         let all_rows = 0..=display.row_count().saturating_sub(1);
-        let kinds = with_place(marks, model)
+        let kinds = with_place(marks, text)
             .map(|(kind, all)| {
                 let mut begins = vec![false; pixels.last.saturating_add(1)];
-                look_up(all, model, pixels, all_rows.clone(), &mut begins);
+                look_up(all, text, pixels, all_rows.clone(), &mut begins);
                 (kind, begins)
             })
             .collect();
-        Self { version: model.version(), display, height, mark_height, kinds }
+        Self { version: text.snapshot().version(), display, height, mark_height, kinds }
     }
 
-    /// Brings the places up to date with the text of `model`, when `marks` and everything else are the ones that they were worked out for. Returns whether they
+    /// Brings the places up to date with `text`, when `marks` and everything else are the ones that they were worked out for. Returns whether they
     /// are.
-    pub(crate) fn follow(&mut self, marks: &[(&'static TextMarkKind, TextMarks)], model: &EditorModel, height: f32, mark_height: f32) -> bool {
+    pub(crate) fn follow(&mut self, marks: &[(&'static TextMarkKind, TextMarks)], text: &impl MarkedText, height: f32, mark_height: f32) -> bool {
         let is_same_bar = self.height.to_bits() == height.to_bits() && self.mark_height.to_bits() == mark_height.to_bits();
-        if !is_same_bar || self.display != *model.outlining().display_map() || with_place(marks, model).count() != self.kinds.len() {
+        if !is_same_bar || self.display != *text.display_map() || with_place(marks, text).count() != self.kinds.len() {
             return false;
         }
-        let Ok(Some(change)) = model.changed_since(self.version) else { return true };
-        self.version = model.version();
+        let Some(change) = text.change_since(self.version) else { return true };
+        self.version = text.snapshot().version();
         // As there are as many lines as before, those before and behind the edited ones are where they were.
-        let snapshot = model.snapshot();
+        let snapshot = text.snapshot();
         let row_of = |offset: ByteOffset| self.display.row_of_line(snapshot.line_of(offset)).get();
         let edited_rows = row_of(change.start)..=row_of(change.new_end);
         let pixels = Pixels::new(&self.display, height, mark_height);
-        for ((_, all), (_, begins)) in with_place(marks, model).zip(&mut self.kinds) {
-            look_up(all, model, pixels, edited_rows.clone(), begins);
+        for ((_, all), (_, begins)) in with_place(marks, text).zip(&mut self.kinds) {
+            look_up(all, text, pixels, edited_rows.clone(), begins);
         }
         true
     }
@@ -82,12 +78,12 @@ impl ScrollBarMarks {
     }
 }
 
-/// Returns the kinds of `marks` that the text of `model` can place and that have a color in the scroll bar.
+/// Returns the kinds of `marks` that `text` can place and that have a color in the scroll bar.
 fn with_place<'marks>(
     marks: &'marks [(&'static TextMarkKind, TextMarks)],
-    model: &EditorModel,
+    text: &impl MarkedText,
 ) -> impl Iterator<Item = (&'static TextMarkKind, &'marks TextMarks)> {
-    marks.iter().filter(|(kind, all)| kind.scroll_bar.is_some() && is_known(all, model)).map(|(kind, all)| (*kind, all))
+    marks.iter().filter(|(kind, all)| kind.scroll_bar.is_some() && text.knows(all)).map(|(kind, all)| (*kind, all))
 }
 
 /// Which pixels of the scroll bar match which rows of the document.
@@ -122,8 +118,8 @@ impl Pixels {
 }
 
 /// Looks up at which of `pixels` a mark of `rows` begins, and notes it in `begins`, whose other pixels stay as they are.
-fn look_up(marks: &TextMarks, model: &EditorModel, pixels: Pixels, rows: RangeInclusive<usize>, begins: &mut [bool]) {
-    let (snapshot, display, map) = (model.snapshot(), model.outlining().display_map(), map_to(model, marks));
+fn look_up(marks: &TextMarks, text: &impl MarkedText, pixels: Pixels, rows: RangeInclusive<usize>, begins: &mut [bool]) {
+    let (snapshot, display, map) = (text.snapshot(), text.display_map(), text.map_from(marks));
     let (first, last) = (pixels.of_row(*rows.start()), pixels.of_row(*rows.end()));
     if let Some(looked_up) = begins.get_mut(first..=last) {
         looked_up.fill(false);

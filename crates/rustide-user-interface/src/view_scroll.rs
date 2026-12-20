@@ -2,25 +2,25 @@
 
 /// The rows or columns from a first one to before a last one.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Span {
+pub struct Span {
     /// Where they begin.
-    pub(crate) start: f32,
+    pub start: f32,
     /// Where they end.
-    pub(crate) end: f32,
+    pub end: f32,
 }
 
 /// The upper right corner of the view, where a box lies over the text.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CoveredCorner {
+pub struct CoveredCorner {
     /// How many rows it covers from the top, parts of one too.
-    pub(crate) rows: f32,
+    pub rows: f32,
     /// How many columns at the left it leaves free, which is less than nothing in a view that is narrower than the box.
-    pub(crate) free_columns: f32,
+    pub free_columns: f32,
 }
 
 /// Returns the first row or column of the view that shows `wanted`, when it begins with `first` now and shows `shown_count` of them. What is longer than the
 /// view is shown from its start.
-pub(crate) const fn first_to_show(wanted: Span, first: f32, shown_count: f32) -> f32 {
+pub const fn first_to_show(wanted: Span, first: f32, shown_count: f32) -> f32 {
     if wanted.start < first {
         wanted.start
     } else if wanted.end > first + shown_count {
@@ -33,7 +33,7 @@ pub(crate) const fn first_to_show(wanted: Span, first: f32, shown_count: f32) ->
 /// Returns the first row and column of the view that shows `rows` and `columns` beside `corner`, when it begins with `first` now, where it shows them but for
 /// the box, and is `shown_rows` high. It scrolls up, and only right at the start of the text, where that is not possible, to the right. What fits nowhere
 /// beside the box stays where it is.
-pub(crate) fn first_beside_corner(rows: Span, columns: Span, first: (f32, f32), shown_rows: f32, corner: CoveredCorner) -> (f32, f32) {
+pub fn first_beside_corner(rows: Span, columns: Span, first: (f32, f32), shown_rows: f32, corner: CoveredCorner) -> (f32, f32) {
     let (top, left) = first;
     let is_covered = rows.start - top < corner.rows && columns.end - left > corner.free_columns;
     if !is_covered {

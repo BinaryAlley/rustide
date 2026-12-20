@@ -4,9 +4,9 @@ use std::ops::Range;
 
 use rustide_editor::{EditorModel, EditorSettings, Selection, TextMarks};
 use rustide_text::{ByteOffset, LineEnding};
-use rustide_user_interface::TextMarkKind;
 
 use super::{Pixels, ScrollBarMarks};
+use crate::TextMarkKind;
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =

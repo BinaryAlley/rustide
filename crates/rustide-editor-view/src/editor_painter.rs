@@ -8,13 +8,12 @@ use gpui::{
     Pixels, SharedString, TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, quad, size,
 };
 use rustide_theme::{ClassificationStyles, ThemeColors};
-use rustide_user_interface::to_color;
+use rustide_user_interface::{ColoredMarks, to_color};
 
 use crate::{
     EditorView,
     editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline, FrameRectangle},
     editor_geometry::{EditorGeometry, to_float, vertical_thumb},
-    editor_marks::ColoredMarks,
 };
 
 /// Everything a frame needs to be painted.
