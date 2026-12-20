@@ -17,6 +17,7 @@ mod git_changes_window;
 mod git_links;
 mod kept_main_window;
 mod kept_tool_windows;
+mod l2_sweep;
 mod mcp_and_agents;
 mod mcp_connections;
 mod mcp_pages;
