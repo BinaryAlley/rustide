@@ -14,6 +14,10 @@ pub struct MenuCommandRow {
     pub arguments: CommandArguments,
     /// The row's label, or `None` for that of the command.
     pub label: Option<&'static str>,
+    /// A label that was only made while Rustide runs, such as one with the name of a file. It counts more than `label`.
+    pub own_label: Option<String>,
+    /// The key that chooses the row while its menu is open.
+    pub access_key: Option<char>,
     /// Whether it has its check mark, or `None` when it never has one.
     pub is_checked: Option<bool>,
     /// Whether it can be chosen while its command is enabled.
@@ -23,7 +27,7 @@ pub struct MenuCommandRow {
 impl MenuCommandRow {
     /// Creates a row that runs `command`, with its label and without a check mark.
     pub fn new(command: CommandId) -> Self {
-        Self { command, arguments: CommandArguments::default(), label: None, is_checked: None, is_available: true }
+        Self { command, arguments: CommandArguments::default(), label: None, own_label: None, access_key: None, is_checked: None, is_available: true }
     }
 
     /// Returns the row with `value` for the parameter `name` of its command.
@@ -38,6 +42,25 @@ impl MenuCommandRow {
     pub const fn with_label(mut self, label: &'static str) -> Self {
         self.label = Some(label);
         self
+    }
+
+    /// Returns the row with `label`, which was only made while Rustide runs, instead of that of its command.
+    #[must_use]
+    pub fn with_own_label(mut self, label: String) -> Self {
+        self.own_label = Some(label);
+        self
+    }
+
+    /// Returns the row as one that the key `key` chooses while its menu is open.
+    #[must_use]
+    pub const fn with_access_key(mut self, key: char) -> Self {
+        self.access_key = Some(key);
+        self
+    }
+
+    /// Returns the row's label, or `None` when it has that of its command.
+    pub fn shown_label(&self) -> Option<&str> {
+        self.own_label.as_deref().or(self.label)
     }
 
     /// Returns the row as one with a check mark, which it has now when it `is_checked`.

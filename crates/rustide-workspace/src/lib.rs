@@ -46,6 +46,8 @@ mod project_kind;
 mod project_model;
 mod project_patterns;
 mod project_tree_builder;
+mod recent_solution_change;
+mod recent_solutions_file;
 mod recovered_save;
 mod save_finisher;
 mod search_query;
@@ -79,7 +81,9 @@ pub use edit_log::EditLog;
 pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
-pub use error::{FileOperationError, HostMessageError, NewItemNameError, SettingsFileError, TextFileError, WindowLayoutFileError, WorkspaceError};
+pub use error::{
+    FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError, SettingsFileError, TextFileError, WindowLayoutFileError, WorkspaceError,
+};
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
 pub use error_list_entry_id::ErrorListEntryId;
@@ -112,6 +116,8 @@ pub use pending_response::PendingResponse;
 pub use project_change::ProjectChange;
 pub use project_kind::ProjectKind;
 pub use project_model::ProjectModel;
+pub use recent_solution_change::RecentSolutionChange;
+pub use recent_solutions_file::RecentSolutionsFile;
 pub use recovered_save::RecoveredSave;
 pub use search_query::SearchQuery;
 pub use searched_tree::SearchedTree;

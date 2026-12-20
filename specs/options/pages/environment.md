@@ -46,7 +46,7 @@ sentences or held a product name are in our own words. "↳" marks a setting tha
   | Visual Experience | ↳ Use hardware graphics acceleration if available | check box | off, disabled | disabled while the one above is on | — | not decided |
   | Visual Experience | a line that says how the program is drawing at the moment, and that this follows the computer | text | — | changes with the state | — | — |
   | none | Items to show in Window menu: | number | 10 | 1 to 24 (documentation) | how many open windows the Window menu lists | not decided |
-  | none | Items to show in recently used files list: | number | 10 | 1 to 24 (documentation) | length of the lists of recent projects and files in the File menu | not decided; the menu rows exist (MENUBAR-020) |
+  | none | Items to show in recently used files list: | number | 10 | 1 to 24 (documentation) | length of the lists of recent projects and files in the File menu | setting `environment.recent-item-count` for the recent solutions (RECENTSLN-003); no control for a number yet, so not on a page; Recent Files does not exist yet |
   | none | Show status bar (requires restart) | check box | on | — | — | always shown (MAINWIN-033) |
   | none | Close button affects active tool window only | check box | on | — | off closes the whole tab group | as on (DOCK-025) |
   | none | Auto Hide button affects active tool window only | check box | off | — | off hides the whole tab group | as off (DOCK-041) |

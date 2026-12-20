@@ -1,5 +1,5 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
-//! [`NewItemNameError`] and [`FileOperationError`] types.
+//! [`RecentSolutionsFileError`], [`NewItemNameError`] and [`FileOperationError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -243,6 +243,31 @@ pub enum WindowLayoutFileError {
         /// The operating system's reason.
         reason: String,
     },
+}
+
+/// Why the list of the solutions that were open last could not be read or written.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RecentSolutionsFileError {
+    /// The file could not be read or written, or makes no sense and was kept under another name.
+    #[error("the list of recent solutions cannot be used: {reason}")]
+    Unusable {
+        /// What is wrong, with the path of the file.
+        reason: String,
+    },
+    /// A newer Rustide wrote the file, in a way that this one would misread. It stays as it is.
+    #[error("{path:?} has the format {format} of a newer Rustide")]
+    Newer {
+        /// The file.
+        path: PathBuf,
+        /// The number of its format.
+        format: u64,
+    },
+}
+
+impl From<ConfigurationFileError> for RecentSolutionsFileError {
+    fn from(error: ConfigurationFileError) -> Self {
+        Self::Unusable { reason: error.to_string() }
+    }
 }
 
 impl From<ConfigurationFileError> for WindowLayoutFileError {

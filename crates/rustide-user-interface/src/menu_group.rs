@@ -6,7 +6,7 @@ use gpui::App;
 use rustide_commands::MenuItem;
 
 use crate::{
-    CommandDispatcher, GroupPlace, RegistrationError, TopLevelMenu,
+    CommandDispatcher, GroupPlace, RecentSolutions, RegistrationError, TopLevelMenu,
     contributed_groups::{ContributedGroup, ContributedGroups, merge_groups},
     main_menus,
 };
@@ -77,7 +77,7 @@ fn rows_with_groups(own: Vec<MenuItem>, path: &[&'static str], groups: &[MenuGro
 }
 
 /// Returns the rows of `items` that a menu lists right now, at any depth: those whose commands are visible ([`CommandDispatcher::set_visibility`]), without
-/// the separators that the others leave behind.
+/// the separators that the others leave behind. The submenu of the recent solutions gets its rows here, because they change while Rustide runs.
 pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
     let all_count = items.len();
     let rows: Vec<MenuItem> = items
@@ -85,7 +85,10 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
         .filter_map(|item| match item {
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => CommandDispatcher::is_visible(app, id).then_some(item),
             MenuItem::CommandRow(row) => CommandDispatcher::is_visible(app, row.command).then_some(MenuItem::CommandRow(row)),
-            MenuItem::Submenu { label, items: submenu_items } => Some(MenuItem::Submenu { label, items: visible_rows(submenu_items, app) }),
+            MenuItem::Submenu { label, items: submenu_items } => {
+                let rows_inside = RecentSolutions::rows(label, app).unwrap_or(submenu_items);
+                Some(MenuItem::Submenu { label, items: visible_rows(rows_inside, app) })
+            }
             MenuItem::Separator => Some(item),
         })
         .collect();

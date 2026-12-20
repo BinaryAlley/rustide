@@ -118,7 +118,7 @@ The File menu names the active document in some items; this spec writes it as Cu
   | 13 | Account Settings... | | none |
   | — | | | |
   | 14 | Recent Files ▸ | | none |
-  | 15 | Recent Projects and Solutions ▸ | | none |
+  | 15 | Recent Projects and Solutions ▸ (recent-solutions.md) | | none |
   | — | | | |
   | 16 | Move Customer.cs into ▸ | | none |
   | — | | | |
@@ -415,7 +415,7 @@ sizes are image pixels. Colors are single-pixel samples (System.Drawing GetPixel
 
 ## Out of scope
 
-- The contents of every other top-level menu and of the New, Add, Recent Files, Recent Projects and Solutions,
+- The contents of every other top-level menu and of the New, Add, Recent Files,
   Move into, Find Results, Other Windows and Toolbars submenus, and of the Edit menu's submenu with the repeated edit.
 - What each File menu command does, what each View menu command does beyond showing a tool window (MENUBAR-026), and
   what the Edit menu rows without a command do.

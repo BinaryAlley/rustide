@@ -119,6 +119,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "shell.menus",
             "shell.navigation-history",
             "shell.question",
+            "shell.recentSolutions",
             "shell.redo-steps",
             "shell.status-bar",
             "shell.taskbar-button",

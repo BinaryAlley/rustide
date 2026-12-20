@@ -259,6 +259,12 @@ impl MenuPopup {
         Some(items)
     }
 
+    /// Returns the row of the menu opened last that `key` chooses.
+    fn row_with_access_key(&self, key: &str) -> Option<usize> {
+        let items = self.items_at_depth(self.open_path.len())?;
+        items.iter().position(|item| matches!(item, MenuItem::CommandRow(row) if row.access_key.is_some_and(|access_key| key.chars().eq([access_key]))))
+    }
+
     /// Closes the menu after the row `index` of the menu at `depth` was chosen, then runs its command.
     fn choose(&self, (depth, index): (usize, usize), window: &mut Window, context: &mut Context<'_, Self>) {
         let (command, arguments) = match self.items_at_depth(depth).and_then(|items| items.get(index)) {
@@ -342,6 +348,11 @@ impl MenuPopup {
                 Some((_, RowAction::Disabled | RowAction::Separator)) | None => {}
             },
             key => {
+                let chosen = if event.keystroke.modifiers.modified() { None } else { self.row_with_access_key(key) };
+                if let Some(row) = chosen.filter(|row| matches!(actions.get(*row), Some(RowAction::Run))) {
+                    self.choose((self.open_path.len(), row), window, context);
+                    return true;
+                }
                 let does_something = |row: usize| actions.get(row).is_some_and(|action| !matches!(action, RowAction::Disabled | RowAction::Separator));
                 if !self.highlight.press(key, actions.len(), does_something) {
                     return false;
@@ -649,7 +660,7 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
             let plain = resolve_row(&MenuItem::Command(row.command), is_in_submenu, app);
             ResolvedRow {
                 action: if row.is_available { plain.action } else { RowAction::Disabled },
-                label: row.label.map_or(plain.label, SharedString::from),
+                label: row.shown_label().map_or(plain.label, |label| label.to_owned().into()),
                 icon: if row.is_checked.is_some() { row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON)) } else { plain.icon },
                 ..plain
             }

@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     WindowLayoutFileError,
-    configuration_file::{ConfigurationFile, ConfigurationFileKind, FORMAT},
+    configuration_file::{ConfigurationFile, ConfigurationFileKind, FORMAT, take_newer_format},
 };
 
 /// The format that this Rustide reads and writes. It goes up only when an older Rustide would misread the file (ADR 0008).
@@ -78,9 +78,6 @@ impl WindowLayoutFile {
     ///
     /// Returns [`WindowLayoutFileError::Newer`] when it is higher than the one that this Rustide knows.
     fn take_format(&self, kept: &mut Map<String, Value>) -> Result<(), WindowLayoutFileError> {
-        match kept.remove(FORMAT).and_then(|format| format.as_u64()) {
-            Some(format) if format > CURRENT_FORMAT => Err(WindowLayoutFileError::Newer { path: self.path().to_path_buf(), format }),
-            Some(_) | None => Ok(()),
-        }
+        take_newer_format(kept, CURRENT_FORMAT).map_or(Ok(()), |format| Err(WindowLayoutFileError::Newer { path: self.path().to_path_buf(), format }))
     }
 }

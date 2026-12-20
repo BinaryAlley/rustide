@@ -19,6 +19,7 @@ use crate::{
     options_commands::register_options_commands,
     options_window::OptionsWindow,
     question_commands::register_question_commands,
+    recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
     saving_before_closing::exit_or_ask,
     tools_menu::{register_tools_menu_commands, tools_menu},
     undo_commands::{register_undo_commands, undo_toolbar_group},
@@ -113,6 +114,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_edit_menu_commands(app)?;
     register_options_commands(app)?;
     register_tools_menu_commands(app)?;
+    register_recent_solutions(app, solution, OPEN_ACCESS)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
         if let Some(path) = arguments.get("path") {
@@ -158,7 +160,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
 /// # Errors
 ///
 /// Returns why an agent may not open it.
-fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
+pub(crate) fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
     FileAccess::now(app).check(&path, None)?;
     solution.update(app, |service, context| service.open(path, context));
     Ok(())
@@ -220,7 +222,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         command("file.account-settings"),
         MenuItem::Separator,
         submenu("Recent Files", Vec::new()),
-        submenu("Recent Projects and Solutions", Vec::new()),
+        submenu(RECENT_SOLUTIONS_MENU, Vec::new()),
         MenuItem::Separator,
         submenu("Move into", Vec::new()),
         MenuItem::Separator,

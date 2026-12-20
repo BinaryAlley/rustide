@@ -18,7 +18,7 @@ Each requirement names its source: **observed** or **decision**.
 - **RECENTSLN-002** — A solution comes to the top when it has been opened, by whatever way, also the one that is open now. Each is there once,
   compared as the operating system compares paths. One that could not be read is not added (decision).
 - **RECENTSLN-003** — The list holds the last 10 (observed), or as many as a setting in `specs/options/` says when there is one.
-- **RECENTSLN-004** — A click opens the solution as File > Open does, with the question about unsaved documents first. When its file is gone, a
+- **RECENTSLN-004** — A click opens the solution as File > Open does; open documents stay open, with what is not saved in them. When its file is gone, a
   dialog says so and offers to take it off the list; the open solution stays (decision).
 - **RECENTSLN-005** — The list is kept for the user between runs, beside the settings, and is written in the background and as a whole. When several
   Rustide windows run, none loses what another added. A list that cannot be read counts as empty and never stops the start

@@ -71,6 +71,7 @@ mod question_commands;
 mod question_dialog;
 mod question_service;
 mod quiet_moments;
+mod recent_solutions;
 mod saving_before_closing;
 mod settings_registry;
 mod shared_search;

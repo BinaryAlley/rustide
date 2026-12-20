@@ -7,6 +7,7 @@ mod hostile_input;
 mod navigation_history;
 mod output_line_kinds;
 mod output_text;
+mod recent_solutions_file;
 mod sample_solution_folder;
 mod settings_file;
 mod solution_file;

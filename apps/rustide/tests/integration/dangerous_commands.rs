@@ -409,6 +409,7 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("file.exit", &[PermissionNeed::Always(&EXIT_RUSTIDE)]),
     ("file.open-folder", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.open-project-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
+    ("file.open-recent-solution", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.open-web-site", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("file.open-workspace", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("git.cancel-operation", &[PermissionNeed::Always(&COMMIT)]),
@@ -466,6 +467,7 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("git.save-before-commit", Some(&[("save", &[&COMMIT]), ("dont-save", &[&COMMIT]), ("cancel", &[])])),
     ("git.save-before-staging", Some(&[("save", &[]), ("dont-save", &[]), ("cancel", &[])])),
     ("mcp.enable-all-permissions", None),
+    ("solutions.remove-missing", Some(&[("remove", &[]), ("keep", &[])])),
 ];
 
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,

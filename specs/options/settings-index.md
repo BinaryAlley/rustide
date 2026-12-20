@@ -154,7 +154,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Main window | Use compact menu and search bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-005, MAINWIN-009 | on | on | fixed in the spec | after a restart |
 | Main window | Show status bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-033 | on | on | fixed in the spec | after a restart in the product |
 | Main window | Items to show in Window menu | [Environment > General](pages/environment.md), OPTENV-001 | — | — | 10 | behavior missing | — |
-| Main window | Items to show in recently used files list | [Environment > General](pages/environment.md), OPTENV-001 | MENUBAR-020 | — | 10 | behavior missing | the menu rows exist and are red |
+| Main window | Items to show in recently used files list | [Environment > General](pages/environment.md), OPTENV-001 | RECENTSLN-003 | 10 | 10 | setting exists | `environment.recent-item-count`, for the recent solutions; not in the options window yet, which has no control for a number; Recent Files is missing |
 | Main window | On startup, open | [Environment > General](pages/environment.md), OPTENV-001 | — | — | Start window | behavior missing | — |
 | Main window | Light or dark tooltips | [Environment > General](pages/environment.md), OPTENV-001 | GITBASE-064 | light | not on the page | fixed in the spec | added by us (OPTIONS-079) |
 | Navigation history | none found | — | NAVHIST-001 | — | — | — | the captured pages have no setting for it |

@@ -3,13 +3,13 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity, SharedString};
+use gpui::{App, Entity};
 use rustide_commands::{MenuCommandRow, MenuItem};
 use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, ErrorListService, OutputService, SolutionService, StateRegistry, TaskbarButton,
+    CommandDispatcher, ErrorListService, OutputService, RecentSolutions, SolutionService, StateRegistry, TaskbarButton,
     menu_group::{menus_with_groups, visible_rows},
     status_bar::status_bar_state,
     toolbar_group::toolbar_with_groups,
@@ -54,6 +54,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
         Rc::new(|reader_app| toolbar_state(&toolbar_with_groups(reader_app), reader_app)),
     )?;
     TaskbarButton::register_state(app)?;
+    RecentSolutions::register_state(app)?;
     OutputService::register_state(app)?;
     ErrorListService::register_state(app)?;
     let solution = solution.clone();
@@ -104,9 +105,9 @@ fn rows_state(items: &[MenuItem], is_in_submenu: bool, app: &App) -> Value {
 
 /// Returns `row`, a row of a submenu when `is_in_submenu`, as state. Only a row that can have a check mark says whether it has it.
 fn command_row_state(row: &MenuCommandRow, is_in_submenu: bool, app: &App) -> Value {
-    let label = row.label.map_or_else(
+    let label = row.shown_label().map_or_else(
         || if is_in_submenu { CommandDispatcher::label_in_submenu(app, row.command) } else { CommandDispatcher::label(app, row.command) },
-        SharedString::from,
+        |label| label.to_owned().into(),
     );
     let mut state = json!({
         "kind": "command",

@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::{ConfigurationFileError, RecoveredSave, TextFile, settings_lock::SettingsLock};
 
-/// The name of the number in the file of the window layout that says how it is to be read (ADR 0008).
+/// The name of the number in a file that says how it is to be read (ADR 0008).
 pub(crate) const FORMAT: &str = "format";
 
 /// What some editors write at the start of a UTF-8 file.
@@ -215,6 +215,8 @@ impl ConfigurationFile {
 /// Which of the files in the folder of the user's configuration a [`ConfigurationFile`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConfigurationFileKind {
+    /// Which solutions were open last ([`crate::RecentSolutionsFile`]).
+    RecentSolutions,
     /// What the user chose ([`crate::SettingsFile`]).
     Settings,
     /// Where the windows are ([`crate::WindowLayoutFile`]).
@@ -225,6 +227,7 @@ impl ConfigurationFileKind {
     /// Returns the name of the file.
     const fn name(self) -> &'static str {
         match self {
+            Self::RecentSolutions => "recent-solutions.json",
             Self::Settings => "settings.json",
             Self::WindowLayout => "window-layout.json",
         }
@@ -233,6 +236,7 @@ impl ConfigurationFileKind {
     /// Returns the name under which a file is kept that makes no sense.
     const fn broken_name(self) -> &'static str {
         match self {
+            Self::RecentSolutions => "recent-solutions.broken.json",
             Self::Settings => "settings.broken.json",
             Self::WindowLayout => "window-layout.broken.json",
         }
@@ -242,13 +246,18 @@ impl ConfigurationFileKind {
     fn check(self, values: &Map<String, Value>) -> Result<(), String> {
         match self {
             Self::Settings => Ok(()),
-            Self::WindowLayout => match values.get(FORMAT) {
+            Self::RecentSolutions | Self::WindowLayout => match values.get(FORMAT) {
                 Some(format) if format.as_u64().is_some_and(|number| number > 0) => Ok(()),
                 Some(format) => Err(format!("{format} is no format that a Rustide has written")),
                 None => Err("it does not say its format".to_owned()),
             },
         }
     }
+}
+
+/// Takes the number of the format out of `kept`, and returns it when it is higher than `current`, so that a newer Rustide wrote the file.
+pub(crate) fn take_newer_format(kept: &mut Map<String, Value>, current: u64) -> Option<u64> {
+    kept.remove(FORMAT).and_then(|format| format.as_u64()).filter(|format| *format > current)
 }
 
 /// Returns the error for `path`, which could not be written because of `error`.

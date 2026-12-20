@@ -71,7 +71,7 @@ pub(crate) struct FileCommandShell {
     /// The tool windows.
     pub(crate) docking: Entity<DockingService>,
     /// The open solution.
-    solution: Entity<SolutionService>,
+    pub(crate) solution: Entity<SolutionService>,
     /// The explorer's content.
     explorer: Entity<FakeToolWindow>,
     /// The views the fake editor created.
