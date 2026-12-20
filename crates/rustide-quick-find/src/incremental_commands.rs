@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{App, Entity, Keystroke, KeystrokeEvent, Subscription, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, SharedSearch};
+use rustide_user_interface::{ACTIVATE_DOCUMENT, CommandDispatcher, CommandHandler, GO_TO_ACTIVE_DOCUMENT, SharedSearch};
 
 use crate::{
     document_search::DocumentSearch,
@@ -21,8 +21,9 @@ const INCREMENTAL_SEARCH: CommandId = CommandId::new("edit.incremental-search");
 /// The same backwards.
 const REVERSE_INCREMENTAL_SEARCH: CommandId = CommandId::new("edit.reverse-incremental-search");
 
-/// The commands with which the search goes on: its own, the one that the controls of its box run, and the one that Quick Find itself runs for what is over.
-const GOES_ON_WITH: [CommandId; 4] = [INCREMENTAL_SEARCH, REVERSE_INCREMENTAL_SEARCH, SET_CHOICE, STOP_IN_FILES];
+/// The commands with which the search goes on: its own, the one that the controls of its box run, the one that Quick Find itself runs for what is over, and
+/// those that only lead back to the text. When the document that becomes active is another one, that ends the search.
+const GOES_ON_WITH: [CommandId; 6] = [INCREMENTAL_SEARCH, REVERSE_INCREMENTAL_SEARCH, SET_CHOICE, STOP_IN_FILES, GO_TO_ACTIVE_DOCUMENT, ACTIVATE_DOCUMENT];
 
 /// Why no agent runs the commands.
 const TYPING_IS_THE_USERS: &str = "It makes the user's next letters a search. Find Next takes a text of its own.";

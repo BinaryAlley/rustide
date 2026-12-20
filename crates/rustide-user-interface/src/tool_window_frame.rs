@@ -4,15 +4,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 
 use crate::{
-    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, NavigationService, POSITION_MENU, SHOW_TOOL_WINDOW,
-    ToolWindowGroup, ToolWindowId, TooltipMemory, dot_grip, icon, pin::Pin, to_color,
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, GO_TO_ACTIVE_DOCUMENT, NavigationService, POSITION_MENU,
+    SHOW_TOOL_WINDOW, ToolWindowGroup, ToolWindowId, TooltipMemory, active_document, dot_grip, icon, pin::Pin, to_color,
 };
 
 /// The width of the title bar buttons of a tool window.
@@ -91,10 +91,22 @@ pub(crate) fn render_group_frame(
                 mouse_window.prevent_default();
             }
         })
+        .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window, app))
         .child(div().flex_1().min_h_0().child(entry.view().clone()))
         .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
     Some(frame.into_any_element())
+}
+
+/// Goes to the active document when Esc is pressed in a tool window (DOCK-059). The key comes here only after everything in the window, which had it first. One
+/// that is held down goes nowhere, because it was pressed for something in the window. Without a document nothing happens.
+fn press_key(event: &KeyDownEvent, app: &mut App) {
+    let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !event.is_held;
+    if is_escape && active_document(app).is_some() {
+        let outcome = CommandDispatcher::run(GO_TO_ACTIVE_DOCUMENT, &CommandArguments::default(), app);
+        tracing::debug!(?outcome, "Esc in a tool window");
+        app.stop_propagation();
+    }
 }
 
 /// What a title bar shows.

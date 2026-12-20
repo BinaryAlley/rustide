@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyView, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    canvas, deferred, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, deferred,
+    div, point, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{Theme, ThemeColor};
@@ -22,7 +22,7 @@ use crate::{
     document_well::OpenTab,
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
     icon,
-    pointer_capture::pointer_capture,
+    pointer_capture::cancellable_pointer_capture,
     tab_drag::{TabDrag, TabDragStep, other_tab_bounds},
     tab_list_popup::{TabListEvent, TabListPopup},
     tab_measurer::TabMeasurer,
@@ -338,7 +338,8 @@ impl DocumentWellView {
     fn render_drag_listener(context: &Context<'_, Self>) -> AnyElement {
         let moved_view = context.entity().downgrade();
         let released_view = context.entity().downgrade();
-        pointer_capture(
+        let cancelled_view = context.entity().downgrade();
+        cancellable_pointer_capture(
             move |event: &MouseMoveEvent, _, app| {
                 if moved_view.update(app, |this, view_context| this.drag_moved(event.position, view_context)).is_err() {
                     tracing::debug!("the document well closed during a tab drag");
@@ -346,6 +347,11 @@ impl DocumentWellView {
             },
             move |_: &MouseUpEvent, _, app| {
                 if released_view.update(app, Self::drag_ended).is_err() {
+                    tracing::debug!("the document well closed during a tab drag");
+                }
+            },
+            move |_, app| {
+                if cancelled_view.update(app, Self::cancel_drag).is_err() {
                     tracing::debug!("the document well closed during a tab drag");
                 }
             },
@@ -439,8 +445,7 @@ impl Render for DocumentWellView {
         let end_buttons = (!tabs.is_empty()).then(|| self.render_end_buttons(is_tab_list_open, &theme, window));
         let rows = self.render_rows(&tabs, &layout, end_buttons, window, context);
         let strip = self.render_strip(rows, line_color, layout_mode, window, context);
-        let is_dragging = self.drag.is_some();
-        let listener = is_dragging.then(|| Self::render_drag_listener(context));
+        let listener = self.drag.is_some().then(|| Self::render_drag_listener(context));
         let popup = self.tab_list.as_ref().map(|(popup, _)| popup.clone());
         div()
             .track_focus(&self.focus_handle)
@@ -453,14 +458,6 @@ impl Render for DocumentWellView {
             .bg(to_color(theme.colors.frame_background))
             .child(strip)
             .child(div().flex_1().min_h_0().border_1().border_t_0().border_color(to_color(theme.colors.document_well_border)).children(active_view))
-            .when(is_dragging, |root| {
-                root.capture_key_down(context.listener(|this, event: &KeyDownEvent, _, key_context| {
-                    if event.keystroke.key == "escape" {
-                        key_context.stop_propagation();
-                        this.cancel_drag(key_context);
-                    }
-                }))
-            })
             .children(listener)
             .children(popup)
     }

@@ -20,18 +20,18 @@ use crate::file_command_shell::{EXPLORER, FileCommandShell, OUTPUT};
 const SHORTCUT: &str = "ctrl-alt-f11";
 
 /// The shell with its main window and a global shortcut that counts how often it ran.
-struct FocusShell {
+pub(crate) struct FocusShell {
     /// The shell.
-    shell: FileCommandShell,
+    pub(crate) shell: FileCommandShell,
     /// The main window.
-    window: VisualTestContext,
+    pub(crate) window: VisualTestContext,
     /// How often the shortcut's command ran.
     run_count: Rc<Cell<usize>>,
 }
 
 /// What holds the keyboard focus of the main window.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Holder {
+pub(crate) enum Holder {
     /// The document at this path.
     Document(PathBuf),
     /// This tool window.
@@ -63,7 +63,7 @@ impl FocusShell {
     /// # Errors
     ///
     /// Returns why the shell could not be set up.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let mut shell = FileCommandShell::new()?;
         let run_count = Rc::new(Cell::new(0_usize));
         let counted = Rc::clone(&run_count);
@@ -85,7 +85,7 @@ impl FocusShell {
     }
 
     /// Runs the command `id` for the tool window `tool_window`.
-    fn run_for(&self, id: CommandId, tool_window: ToolWindowId) {
+    pub(crate) fn run_for(&self, id: CommandId, tool_window: ToolWindowId) {
         self.shell.run(id.as_str(), &[("toolWindow", tool_window.as_str())]);
     }
 
@@ -143,12 +143,12 @@ impl FocusShell {
     }
 
     /// Returns whether the tool window `id` is open.
-    fn is_open(&self, id: ToolWindowId) -> bool {
+    pub(crate) fn is_open(&self, id: ToolWindowId) -> bool {
         self.shell.context.read(|app| self.shell.docking.read(app).layout().is_open(id))
     }
 
     /// Returns what holds the keyboard focus of the main window.
-    fn holder(&mut self) -> Holder {
+    pub(crate) fn holder(&mut self) -> Holder {
         let (documents, docking) = (self.shell.documents.clone(), self.shell.docking.clone());
         self.window.update(|window, app| {
             let document = documents.read(app).documents().iter().find(|entry| entry.focus_handle().is_focused(window)).map(|entry| entry.path().to_path_buf());

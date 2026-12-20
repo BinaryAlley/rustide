@@ -2,6 +2,8 @@
 
 use gpui::{App, Context, Global, Subscription, Window};
 
+use crate::ModalDialog;
+
 /// Tells features when a window of Rustide becomes the active one, whichever it is: the main window, that of a floating tool window group or that of a dialog.
 #[derive(Debug, Clone, Copy)]
 pub struct WindowActivation;
@@ -17,6 +19,14 @@ impl WindowActivation {
     /// Returns whether a window of Rustide is active, so that the user sees what happens there.
     pub fn is_any_active(app: &App) -> bool {
         app.active_window().is_some()
+    }
+
+    /// Brings `window`, in which the focus has just gone on, to the front when the user works in another window of Rustide, since the keys go to the window in
+    /// front. While they work in another program, or a dialog waits for them, nothing changes.
+    pub(crate) fn follow_focus(window: &Window, app: &App) {
+        if Self::is_any_active(app) && !window.is_window_active() && !ModalDialog::blocks(window, app) {
+            window.activate_window();
+        }
     }
 
     /// Reports from now on when `window` becomes active. Every window of Rustide does this when its content is created.

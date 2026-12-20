@@ -20,7 +20,7 @@ use rustide_theme::{Theme, ThemeMetrics};
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService, DocumentWell,
     DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingMove, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, Monitor, RESIZE_PANE,
-    SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, cross_guides,
+    SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, WindowActivation, cross_guides,
     dock_guides::DockGuides,
     dock_overlay::{ShownGuides, render_dock_overlay},
     docking_commands::{FLOATING_SIZE, SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER},
@@ -29,7 +29,7 @@ use crate::{
     floating_window_options,
     guide_window::GuideWindow,
     place_on_monitor,
-    pointer_capture::{DRAG_THRESHOLD, pointer_capture},
+    pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
@@ -210,7 +210,7 @@ impl DockArea {
         area
     }
 
-    /// Gives the focus to `id` when it is drawn in this window.
+    /// Gives the focus to `id` when it is drawn in this window, also when the user worked in another one.
     fn focus(&self, id: ToolWindowId, window: &mut Window, context: &mut Context<'_, Self>) {
         let service = self.docking.read(context);
         if service.layout().is_floating(id) {
@@ -219,6 +219,7 @@ impl DockArea {
         if let Some(registered) = service.tool_window(id) {
             let handle = registered.entry.focus_handle().clone();
             window.focus(&handle, context);
+            WindowActivation::follow_focus(window, context);
         }
     }
 
@@ -475,6 +476,12 @@ impl DockArea {
         };
         let outcome = CommandDispatcher::run(command, &arguments, context);
         tracing::debug!(?outcome, "tool window dropped");
+    }
+
+    /// Ends a drag that Esc was pressed in: the tool window stays where it was, and a splitter where it is (DOCK-059).
+    fn drag_cancelled(&mut self, context: &mut Context<'_, Self>) {
+        self.drag = None;
+        context.notify();
     }
 
     /// Returns where the pointer is while a window is dragged, docked or floating.
@@ -782,8 +789,8 @@ fn float_arguments(id: ToolWindowId, dropped: FloatingBounds, main: &Window, app
 
 /// Returns an element that follows the pointer anywhere in the window while a drag is in progress.
 fn drag_listener(area: WeakEntity<DockArea>) -> AnyElement {
-    let moved_area = area.clone();
-    pointer_capture(
+    let (moved_area, cancelled_area) = (area.clone(), area.clone());
+    cancellable_pointer_capture(
         move |event: &MouseMoveEvent, _, app| {
             if moved_area.update(app, |this, context| this.drag_moved(event.position, event.modifiers.control, context)).is_err() {
                 tracing::debug!("the dock area is gone");
@@ -795,6 +802,11 @@ fn drag_listener(area: WeakEntity<DockArea>) -> AnyElement {
                 this.drag_ended(released_window, context);
             });
             if ended.is_err() {
+                tracing::debug!("the dock area is gone");
+            }
+        },
+        move |_, app| {
+            if cancelled_area.update(app, DockArea::drag_cancelled).is_err() {
                 tracing::debug!("the dock area is gone");
             }
         },

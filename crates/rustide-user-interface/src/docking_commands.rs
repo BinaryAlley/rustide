@@ -7,9 +7,10 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, Monitor, MonitorId, NavigationService, RegisteredToolWindow,
-    Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText, dock_node::FLOATING_ORIGIN,
-    save_service::SaveService, tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, ModalDialog, Monitor, MonitorId,
+    NavigationService, RegisteredToolWindow, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText,
+    WindowActivation, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again, save_service::SaveService,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -34,6 +35,9 @@ pub const DOCK_TOOL_WINDOW: CommandId = CommandId::new("window.dock-tool-window"
 pub const RESIZE_PANE: CommandId = CommandId::new("window.resize-pane");
 /// Slides an auto-hidden window back in: a click outside it (DOCK-033).
 pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
+
+/// Goes to the active document with the focus: Esc in a tool window, after everything in it that has Esc first (DOCK-059).
+pub const GO_TO_ACTIVE_DOCUMENT: CommandId = CommandId::new("window.go-to-active-document");
 
 /// The size a tool window gets when it floats from a menu or command that gives none.
 pub(crate) const FLOATING_SIZE: (f32, f32) = (360.0, 520.0);
@@ -193,6 +197,9 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(SLIDE_IN, "Slide In Tool Window"), Some(slide_in))?;
+    let left_docking = docking.clone();
+    let go: CommandHandler = Rc::new(move |_, handler_app| go_to_active_document(&left_docking, handler_app));
+    CommandDispatcher::register(app, Command::new(GO_TO_ACTIVE_DOCUMENT, "Go to Active Document"), Some(go))?;
     let dock_docking = docking.clone();
     let dock_to: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&dock_docking, arguments, handler_app)?;
@@ -252,6 +259,9 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
 /// [`crate::ToolWindowSaving`]). With [`RegisteredToolWindow::with_edit_commands`], rows of the Edit menu run commands of the tool window in the same way,
 /// and with [`RegisteredToolWindow::with_text`] its text can be searched.
 ///
+/// Esc in a tool window goes to the active document ([`GO_TO_ACTIVE_DOCUMENT`]), and the window does nothing for that. What has Esc first in it, such as an
+/// open list or the text of a search box, handles the key and stops its propagation. A drag that [`crate::pointer_capture`] follows does so by itself.
+///
 /// A window that is of no use until there is something in it is registered [`RegisteredToolWindow::closed_at_first`], and one without a command of its own with
 /// [`add_tool_window`]. One that begins with something from where the user is, such as the selected text, gets it ready in
 /// [`RegisteredToolWindow::with_preparation`].
@@ -302,6 +312,20 @@ pub fn add_tool_window(app: &mut App, docking: &Entity<DockingService>, id: Tool
 pub fn show_tool_window(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) -> Result<(), String> {
     NavigationService::record_tool_window_activation(app, id);
     docking.update(app, |service, context| service.show(id, context)).map_err(|error| error.to_string())
+}
+
+/// Gives the focus to the active document, whose caret and selection stay as they are, and brings the main window to the front (DOCK-059). Another program that
+/// the user works in and an open dialog stay in front: an agent can run this at any time.
+///
+/// # Errors
+///
+/// Returns that no document is open.
+fn go_to_active_document(docking: &Entity<DockingService>, app: &mut App) -> Result<(), String> {
+    activating(app, activate_again)?;
+    if WindowActivation::is_any_active(app) && !ModalDialog::is_any_open(app) {
+        docking.update(app, |_, context| context.emit(DockingEvent::WorkGoesOnInMainWindow));
+    }
+    Ok(())
 }
 
 /// Returns a registration for a tool window showing `entry`, which is at `default_place` at first.

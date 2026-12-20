@@ -6,7 +6,8 @@ use gpui::{
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, TooltipMemory, active_document, check_box, icon, moving_line, popup_backdrop, popup_panel, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, GO_TO_ACTIVE_DOCUMENT, TooltipMemory, active_document, check_box, icon, moving_line, popup_backdrop, popup_panel, to_color,
+    to_pixels,
 };
 
 use crate::{
@@ -292,8 +293,11 @@ impl SolutionExplorer {
 
     /// Gives the focus to the active document, or to the tree when no document is open.
     fn focus_document_or_tree(&self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let focus_handle = active_document(context).map_or_else(|| self.focus_handle.clone(), |document| document.focus_handle().clone());
-        window.focus(&focus_handle, context);
+        if active_document(context).is_some() {
+            run_later(GO_TO_ACTIVE_DOCUMENT, context);
+        } else {
+            window.focus(&self.focus_handle, context);
+        }
     }
 }
 

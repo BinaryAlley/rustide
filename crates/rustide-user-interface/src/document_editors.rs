@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{App, Entity, Global};
 
-use crate::{DocumentEntry, DocumentWell};
+use crate::{DocumentEntry, DocumentError, DocumentWell};
 
 /// The main window's document well, which [`active_document`] and [`open_document`] read.
 struct MainDocumentWell(Entity<DocumentWell>);
@@ -31,6 +31,18 @@ pub fn active_document(app: &App) -> Option<DocumentEntry> {
 /// open or no document well has been set up.
 pub fn open_document(app: &App, path: &Path) -> Option<DocumentEntry> {
     app.try_global::<MainDocumentWell>()?.0.read(app).find(path).cloned()
+}
+
+/// Gives the focus to the active document of the main window's document well, as if it had just become the active one.
+///
+/// # Errors
+///
+/// Returns that no document is open.
+pub(crate) fn activate_again(app: &mut App) -> Result<(), String> {
+    let documents = app.try_global::<MainDocumentWell>().map(|main| main.0.clone());
+    let active = documents.and_then(|well| well.read(app).active().map(|entry| entry.path().to_path_buf()).map(|path| (well, path)));
+    let (well, path) = active.ok_or_else(|| DocumentError::NoDocument.to_string())?;
+    well.update(app, |opened, context| opened.activate(&path, context)).map_err(|error| error.to_string())
 }
 
 /// Returns every open document of the main window's document well, in tab order.

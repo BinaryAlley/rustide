@@ -140,6 +140,36 @@ fn line_when_dragged_should_change_only_the_column_at_its_left() {
     }
 }
 
+/// Covers DOCK-059: Esc ends the drag where it is, wherever the focus is. The owner is told once, and the line follows the pointer no longer.
+#[test]
+fn line_when_escape_is_pressed_during_the_drag_should_stay_where_it_is() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (list, window) = open(&mut context, true);
+    let (signal, told) = async_channel::unbounded();
+    let _subscription = window.update(|_, app| {
+        app.subscribe(&list, move |_, event: &ColumnListEvent<usize>, _| {
+            signal.try_send(*event).expect("the test still listens");
+        })
+    });
+    let start = point(px(320.0), px(10.0));
+    window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_move(start + point(px(30.0), px(0.0)), MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    let while_dragged = headings(window);
+
+    // Act
+    window.simulate_keystrokes("escape");
+    window.simulate_mouse_move(start + point(px(60.0), px(0.0)), MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_up(start + point(px(60.0), px(0.0)), MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(while_dragged[1], Some(at(240.0, 110.0)));
+    assert_eq!(headings(window), while_dragged);
+    assert_eq!((told.try_recv(), told.try_recv().is_err()), (Ok(ColumnListEvent::WidthsChanged), true));
+}
+
 /// Covers FINDFILES-074: no line moves when the widths are locked, when it is not for the user to arrange the columns, or when the pointer is farther away.
 #[test]
 fn line_when_it_cannot_be_dragged_should_stay() {

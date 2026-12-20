@@ -57,9 +57,12 @@ impl FloatingToolWindow {
                 context.notify();
             }),
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
-                DockingEvent::FocusRequested(id) => this.focus(id, window, context),
+                DockingEvent::FocusRequested(id) if this.holds(id, context) => {
+                    this.focus(id, window, context);
+                    WindowActivation::follow_focus(window, context);
+                }
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
-                DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow | DockingEvent::FloatingWindowMoved(_) => {}
+                DockingEvent::FocusRequested(_) | DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow | DockingEvent::FloatingWindowMoved(_) => {}
             }),
             context.observe_window_activation(window, |this, window, context| {
                 if window.is_window_active() && window.focused(context).is_none() {

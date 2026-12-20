@@ -368,6 +368,7 @@ const HARMLESS: &[&str] = &[
     "window.dock-as-tabbed-document",
     "window.dock-tool-window",
     "window.float",
+    "window.go-to-active-document",
     "window.move-tab",
     "window.next-difference",
     "window.next-document",

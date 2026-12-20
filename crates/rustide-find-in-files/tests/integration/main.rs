@@ -20,6 +20,7 @@ mod folders_and_agents;
 mod grouping_levels;
 mod hostile_input;
 mod kept_results;
+mod leaving_running_search;
 mod list_view;
 mod list_view_text;
 mod look_in;
