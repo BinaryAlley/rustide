@@ -381,9 +381,10 @@ All of this is decision, 2026-12-19, except where marked.
   page. Enter presses the button or chooses the page that has the focus, and anywhere else it presses the default
   button, as in the options window. The state `find-in-files.window` has `focusedControl`, the `id` of the entry in
   `controls` that has the focus, or null. A click on a control that is disabled or not implemented leaves the focus where
-  it is, and a box that is reached with Tab has its text selected. Arrow
-  down in the search text, the new text, Look in and File types opens the list, as QUICKFIND-056 says. The control with
-  the focus has the outline of THEMEDARK-245. A tab character is looked for with `\t` in a regular expression.
+  it is, and a box that is reached with Tab has its text selected. Arrow down in the search text, the new text, Look in
+  and File types opens the list, as QUICKFIND-056 says, and so does Alt+Arrow down, in every box that has a list
+  (decision, 2026-12-20). The control with the focus has the outline of THEMEDARK-245. A tab character is looked for with
+  `\t` in a regular expression.
 - **FINDFILES-087** (stage 2) — **Choices for each place, in detail** (decision, 2026-12-20):
   - Include subfolders is `includeSubfolders` as argument, choice and state, with the setting
     `find-in-files.include-subfolders`, and kept over a restart. The part of the document is `documentPart` with
