@@ -20,8 +20,8 @@ use crate::{
     settings_store::SettingsStore,
 };
 
-/// What an agent is told that tries to use the folder of the settings file (MCPOPTIONS-054).
-const SETTINGS_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
+/// What an agent is told that tries to use the folder of the settings file (MCPOPTIONS-054) or one named `.rt` (SOLSTATE-006).
+pub(crate) const SETTINGS_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
 
 /// How the names of the settings begin that decide what AI agents may do. No feature can register or change one (MCPOPTIONS-051).
 const AGENT_SETTINGS_PREFIX: &str = "mcp.";

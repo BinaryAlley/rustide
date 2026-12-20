@@ -14,7 +14,13 @@ fn session_after(events: Vec<SolutionLoadEvent>) -> Option<SolutionSession> {
                 assert!(open.apply_project_outcome(&project_path, outcome), "the solution has the project {}", project_path.display());
             }
             (SolutionLoadEvent::Failed(error), Some(open)) => open.fail_loading_projects(&error.to_string()),
-            (SolutionLoadEvent::Finished | SolutionLoadEvent::ProjectEvaluated { .. } | SolutionLoadEvent::Failed(_), _) => {}
+            (
+                SolutionLoadEvent::Finished
+                | SolutionLoadEvent::ProjectEvaluated { .. }
+                | SolutionLoadEvent::SaveRecovered { .. }
+                | SolutionLoadEvent::Failed(_),
+                _,
+            ) => {}
         }
     }
     session

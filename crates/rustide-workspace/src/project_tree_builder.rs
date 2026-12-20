@@ -6,7 +6,7 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
-use rustide_platform::normalize_lexically;
+use rustide_platform::{is_temporary_file, normalize_lexically};
 
 use crate::{DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree, file_nesting::nest_files, solution_file::file_stem_text};
 
@@ -135,7 +135,8 @@ impl FolderContents {
     fn of_project(project_path: &Path, project: &EvaluatedProject) -> Self {
         let project_folder = project_path.parent().unwrap_or_else(|| Path::new(""));
         let mut root = Self::default();
-        for item in &project.items {
+        // MSBuild takes the temporary file of a save that was cut off for one of the user's (FILECMD-042).
+        for item in project.items.iter().filter(|item| !is_temporary_file(Path::new(&item.path))) {
             root.add_item(project_folder, item);
         }
         root

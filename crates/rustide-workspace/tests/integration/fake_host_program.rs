@@ -27,7 +27,7 @@ fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
             SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
                 session.apply_project_outcome(&project_path, outcome);
             }
-            SolutionLoadEvent::SolutionRead(_) => {}
+            SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
             SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_) => {
                 last = Some(event);
                 break;

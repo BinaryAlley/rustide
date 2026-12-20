@@ -29,5 +29,6 @@ mod quick_find_border;
 mod quick_find_places;
 mod start_or_exit;
 mod undo_redo;
+mod unfinished_saves;
 mod visible_build;
 mod workbench;

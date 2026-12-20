@@ -294,6 +294,33 @@ fn answer_request_when_an_agent_names_a_closed_file_should_refuse_to_open_it() {
     }
 }
 
+/// Covers SOLSTATE-006 and FILECMD-044: the folder `.rt` of any solution is closed to agents, with the saves that are under way in it. A person can open them.
+#[test]
+fn answer_request_when_an_agent_names_a_file_in_the_folder_of_a_solution_should_refuse_to_open_it() {
+    let mut names = vec![".rt/saves/Notes.txt", ".rt/saves/not-there-yet", ".rt", "library/.rt/saves/Notes.txt", "missing/../.rt/saves/Notes.txt"];
+    if cfg!(windows) {
+        names.extend([".RT/saves/Notes.txt", ".rt./saves/Notes.txt"]);
+    }
+    for name in names {
+        // Arrange
+        let shell = ClosedFolderShell::with_data_folder("store", |prepared| {
+            prepared.write(".rt/saves/Notes.txt").and_then(|()| prepared.write("library/.rt/saves/Notes.txt"))
+        })
+        .expect("the workbench opens");
+        let path = format!("{}/{name}", shell.shell.folder().display());
+
+        // Act
+        let outcome = run_as_an_agent(&shell, "file.open-file", &[("path", &path)]);
+
+        // Assert
+        assert!(is_refused(&outcome, "This did not run. AI agents can"), "case: {name}, outcome: {outcome:?}");
+        assert_eq!(shell.shell.state("shell.documents").get("documents"), Some(&json!([])), "case: {name}, nothing is open");
+        if name == ".rt/saves/Notes.txt" {
+            assert_eq!(shell.open(name), CommandOutcome::Completed, "a person can open it");
+        }
+    }
+}
+
 /// Puts a message into the output and an entry into the Error List, both at the first line of the file `name`, and returns the arguments that name them.
 ///
 /// # Errors

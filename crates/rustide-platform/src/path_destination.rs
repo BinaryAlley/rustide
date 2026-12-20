@@ -10,6 +10,9 @@ use std::{
 /// The name of Git's own data folder, or of the file or link that stands for it.
 const GIT_FOLDER_NAME: &str = ".git";
 
+/// The name of the folder beside a solution file in which Rustide keeps what belongs to the solution (ADR 0007).
+const RUSTIDE_FOLDER_NAME: &str = ".rt";
+
 /// How often a path is followed on from the place that a link names before nobody can say where it leads, as for links that lead to each other.
 const MOST_DETOURS: usize = 40;
 
@@ -80,6 +83,12 @@ impl PathDestination {
     /// Returns whether this is an entry named `.git`, in any spelling that some operating system takes for it, or lies in one or behind one.
     pub const fn is_in_git_folder(&self) -> bool {
         self.is_in_git_folder
+    }
+
+    /// Returns whether this is an entry named `.rt`, in any spelling that some operating system takes for it, or lies in one: the folder in which Rustide keeps
+    /// what belongs to a solution.
+    pub fn is_in_rustide_folder(&self) -> bool {
+        self.path.as_deref().is_some_and(is_in_rustide_folder)
     }
 
     /// Returns whether this is `folder` or lies in it, for refusing what does: where disks usually ignore case, so does this, and both ways in which Windows
@@ -195,19 +204,35 @@ fn follow(path: &Path) -> Step {
     Step::End(reached)
 }
 
-/// Returns whether one of the names in `path` is taken for `.git`.
-fn has_git_folder_name(path: &Path) -> bool {
-    path.components().any(|component| matches!(component, Component::Normal(name) if is_git_folder_name(name)))
+/// Returns whether one of the names in `path` is taken for `.rt`, the folder in which Rustide keeps what belongs to a solution. This goes by the path alone and
+/// does not look at the disk.
+pub fn is_in_rustide_folder(path: &Path) -> bool {
+    has_name(path, RUSTIDE_FOLDER_NAME)
 }
 
-/// Returns whether some operating system or disk takes `name` for `.git`. It is the same on every system, because a disk can come from another one: many ignore
-/// case, Windows leaves out dots and spaces at the end and reads what follows a colon as the name of a stream, and older disks of macOS leave out characters
-/// that nobody sees.
+/// Returns whether one of the names in `path` is taken for `.git`.
+fn has_git_folder_name(path: &Path) -> bool {
+    has_name(path, GIT_FOLDER_NAME)
+}
+
+/// Returns whether some operating system or disk takes `name` for `.git`.
 fn is_git_folder_name(name: &OsStr) -> bool {
+    is_taken_for(name, GIT_FOLDER_NAME)
+}
+
+/// Returns whether one of the names in `path` is taken for `wanted`.
+fn has_name(path: &Path, wanted: &str) -> bool {
+    path.components().any(|component| matches!(component, Component::Normal(name) if is_taken_for(name, wanted)))
+}
+
+/// Returns whether some operating system or disk takes `name` for `wanted`. It is the same on every system, because a disk can come from another one: many
+/// ignore case, Windows leaves out dots and spaces at the end and reads what follows a colon as the name of a stream, and older disks of macOS leave out
+/// characters that nobody sees.
+fn is_taken_for(name: &OsStr, wanted: &str) -> bool {
     let text = name.to_string_lossy();
     let visible: String = text.chars().filter(|character| !is_invisible(*character)).collect();
     let before_stream = visible.split(':').next().unwrap_or_default();
-    before_stream.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(GIT_FOLDER_NAME)
+    before_stream.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(wanted)
 }
 
 /// Returns whether `character` only says how the text around it is shown, such as a joiner or a mark for the direction of writing.

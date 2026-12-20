@@ -7,6 +7,7 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use rustide_host_protocol::{EvaluatedProject, ProjectEvaluationOutcome, ProjectItem};
+use rustide_platform::SaveRecovery;
 use tempfile::TempDir;
 
 use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, fixtures::fake_host_program::project_of};
@@ -123,6 +124,12 @@ impl SampleSolutionFolder {
     pub fn fail_project(&self, project: &str) {
         let outcome = ProjectEvaluationOutcome::Failed { message: "the project is broken".to_owned() };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(project), outcome });
+    }
+
+    /// Reports that the save of the file `name`, relative to the solution's folder, had been cut off and is finished now.
+    pub fn recover_save(&self, name: &str) {
+        let target = self.path(name);
+        self.send(SolutionLoadEvent::SaveRecovered { temporary_path: target.with_extension("tmp"), target, recovery: SaveRecovery::Finished });
     }
 
     /// Reports everything: the solution, each project as it is on disk, and the end.

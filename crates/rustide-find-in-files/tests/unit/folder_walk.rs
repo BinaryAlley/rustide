@@ -39,6 +39,26 @@ fn next_when_folders_and_files_mix_should_give_the_files_in_the_order_of_their_p
     assert_eq!(walked, [".gitignore", "a/z.txt", "a b/y.txt", "A.txt", "b.txt", "c/d/e.txt"]);
 }
 
+/// Covers SOLSTATE-002: nothing in a folder named `.rt` is searched, whether the walk comes to it or begins in it.
+#[test]
+fn next_when_a_folder_belongs_to_rustide_should_leave_it_out() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    let saves = root.path().join(".rt").join("saves");
+    fs::create_dir_all(&saves).expect("the folder can be created");
+    for path in [root.path().join("a.txt"), root.path().join(".rt").join("b.txt"), saves.join("c.txt")] {
+        fs::write(path, "").expect("the file can be written");
+    }
+
+    for (folder, expected) in [(root.path().to_path_buf(), 1), (root.path().join(".rt"), 0), (saves, 0)] {
+        // Act
+        let count = walk(&folder).count();
+
+        // Assert
+        assert_eq!(count, expected, "{}", folder.display());
+    }
+}
+
 /// Covers FINDFILES-018: what a folder holds that cannot be read was not searched, so it is not passed over in silence.
 #[test]
 fn next_when_the_folder_cannot_be_read_should_give_it_as_unread() {

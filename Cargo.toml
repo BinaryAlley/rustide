@@ -88,6 +88,7 @@ tree-sitter-c-sharp = "0.25"
 tree-sitter-language = "0.1"
 windows = "0.62"
 windows-sys = "0.61"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
 
 # Every crate sets `[lints] workspace = true`. `docs/technical/templates/RustConventions.md` lists what these lints enforce.
 [workspace.lints.rust]

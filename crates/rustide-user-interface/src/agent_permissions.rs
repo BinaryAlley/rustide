@@ -142,7 +142,12 @@ impl AgentPermissions {
     /// Returns whether the settings file in `folder` says that MCP is on, for a program that has no settings of its own yet. This reads the file on the calling
     /// thread.
     pub fn is_mcp_on_in_folder(folder: &Path) -> bool {
-        SettingsFile::new(folder).peek().is_some_and(|values| values.get(MCP_ENABLED.name) == Some(&Value::Bool(true)))
+        let file = SettingsFile::new(folder);
+        // The last choice counts, also when its save was cut off (FILECMD-042).
+        if let Err(error) = file.finish_saves() {
+            tracing::warn!(%error, "nobody knows what the last choices of the user were");
+        }
+        file.peek().is_some_and(|values| values.get(MCP_ENABLED.name) == Some(&Value::Bool(true)))
     }
 
     /// Returns whether agents may do what `permission` covers.

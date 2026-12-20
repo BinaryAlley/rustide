@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use parking_lot::Mutex;
 
-use crate::{FolderWatchEvents, waiting_changes::WaitingChanges};
+use crate::{FolderWatchEvents, path_destination::is_in_rustide_folder, waiting_changes::WaitingChanges};
 
 /// Reports changes to whoever reads the events of a [`FolderWatch`](crate::FolderWatch).
 #[derive(Debug, Clone)]
@@ -23,14 +23,18 @@ impl FolderChangeReporter {
         (Self { waiting: Arc::clone(&waiting), signal: sender }, FolderWatchEvents::new(waiting, receiver))
     }
 
-    /// Reports that something may have changed at `paths`.
+    /// Reports that something may have changed at `paths`. What Rustide itself keeps in folders named `.rt` is nobody's concern and left out (SOLSTATE-002).
     pub fn changed(&self, paths: impl IntoIterator<Item = PathBuf>) {
+        let mut is_anything_new = false;
         let mut waiting = self.waiting.lock();
-        for path in paths {
+        for path in paths.into_iter().filter(|path| !is_in_rustide_folder(path)) {
             waiting.add(path);
+            is_anything_new = true;
         }
         drop(waiting);
-        self.wake_reader();
+        if is_anything_new {
+            self.wake_reader();
+        }
     }
 
     /// Reports that changes were lost, so that everything has to be looked at again.

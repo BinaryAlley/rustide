@@ -1,7 +1,10 @@
 //! Integration tests for taking back a replacement in files and making it again (FINDFILES-053, FINDFILES-057, and the global actions of UNDOREDO-045 to
 //! UNDOREDO-057), as far as no question is asked.
 
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     find_shell::{FindShell, refusal},
@@ -397,4 +400,49 @@ fn undo_last_global_action_when_another_program_writes_a_file_should_never_lose_
             break;
         }
     }
+}
+
+/// Covers FILECMD-044: replacing in files that are not open, taking that back and making it again save through `.rt/saves` beside the solution, and leave
+/// nothing there and nothing beside the files.
+#[test]
+fn replace_all_when_files_are_saved_should_leave_no_temporary_file_anywhere() {
+    // Arrange
+    let (files, paths) = three_files();
+    let folder = files.solution_folder();
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    let saves = folder.join(".rt").join("saves");
+    let is_there_before = saves.exists();
+    let before = files_below(&folder);
+
+    for (case, text) in [("replace", AFTER), (UNDO_GLOBAL, BEFORE), (REDO_GLOBAL, AFTER)] {
+        // Act
+        if case == "replace" {
+            shell.replace("Total", "Sum", &[]);
+        } else {
+            shell.run(case, &[]);
+        }
+
+        // Assert
+        assert_eq!(paths.each_ref().map(|path| on_disk(path)), [text; 3], "{case}");
+        assert!(saves.is_dir() && files_below(&saves).is_empty(), "{case}: {:?}", files_below(&saves));
+        let beside: Vec<_> = files_below(&folder).into_iter().filter(|path| !path.starts_with(folder.join(".rt"))).collect();
+        assert_eq!(beside, before, "{case}");
+    }
+    assert!(!is_there_before, "opening the solution made the folder");
+}
+
+/// Returns the paths of everything below `folder`, sorted.
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut waiting = vec![folder.to_path_buf()];
+    while let Some(next) = waiting.pop() {
+        for path in fs::read_dir(next).into_iter().flatten().flatten().map(|entry| entry.path()) {
+            if path.is_dir() {
+                waiting.push(path.clone());
+            }
+            found.push(path);
+        }
+    }
+    found.sort();
+    found
 }

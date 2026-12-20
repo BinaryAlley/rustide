@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-use rustide_platform::is_hidden_folder;
+use rustide_platform::{is_hidden_folder, is_in_rustide_folder, is_temporary_file};
 
 use crate::{
     file_to_search::{FileToSearch, TextSource},
@@ -22,9 +22,9 @@ use crate::{
 /// Goes through the files of a folder and of the folders below it, in the order of their paths. It reads a folder only when it gets there, so that a search can
 /// begin with the first files of a large one.
 ///
-/// Links to folders are not followed, and folders that are hidden or belong to the system are left out (FINDFILES-012, FINDFILES-018), as are the files that
-/// the file types do not let through (FINDFILES-070). A folder that cannot be read comes as one file that counts as unread, because what it holds was not
-/// searched.
+/// Links to folders are not followed, and folders that are hidden or belong to the system are left out (FINDFILES-012, FINDFILES-018), as are folders named
+/// `.rt` (SOLSTATE-002) and the files that the file types do not let through (FINDFILES-070). A folder that cannot be read comes as one file that counts as
+/// unread, because what it holds was not searched.
 #[derive(Debug)]
 pub(crate) struct FolderWalk {
     /// What is still to be looked at, the next at the end.
@@ -72,6 +72,7 @@ impl Iterator for FolderWalk {
             match self.waiting.pop()? {
                 FoundEntry::File(file) => return Some(file),
                 FoundEntry::Folder(_) if self.is_stopped.load(Ordering::Relaxed) => return None,
+                FoundEntry::Folder(folder) if is_in_rustide_folder(&folder) => {}
                 FoundEntry::Folder(folder) => {
                     if let Err(error) = self.read(&folder) {
                         return Some(FileToSearch::new(&folder, TextSource::Closed(format!("The folder cannot be read: {error}."))));
@@ -85,6 +86,10 @@ impl Iterator for FolderWalk {
 /// Returns what `entry` is and its place among the others in its folder, or `None` when it is left out, by `types` or otherwise.
 fn found_entry(entry: &DirEntry, types: &FileTypeFilter) -> Option<(PathKey, FoundEntry)> {
     let path = entry.path();
+    // What a save that was cut off has left is none of the user's files (FILECMD-042).
+    if is_temporary_file(&path) {
+        return None;
+    }
     let key = PathKey::new(&path);
     let metadata = entry.metadata();
     let is_folder = metadata.as_ref().is_ok_and(Metadata::is_dir);

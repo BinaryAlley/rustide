@@ -12,3 +12,5 @@ mod settings_file;
 mod solution_file;
 mod solution_file_fixture;
 mod solution_load;
+mod solution_saves;
+mod unfinished_saves;

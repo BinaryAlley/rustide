@@ -2,6 +2,10 @@
 
 use std::fs;
 
+use rustide_platform::{
+    SavesFolder,
+    fixtures::{SaveStep, start_whole_file, start_whole_file_through},
+};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::json;
 
@@ -323,4 +327,53 @@ fn find_all_when_files_hold_no_text_should_leave_binary_files_out_and_name_those
     assert_eq!(results["counts"], json!({ "matchingLines": 1, "matchingFiles": 1, "searchedFiles": 1, "unreadFiles": 1 }), "{results}");
     let unread: Vec<String> = results["unreadFiles"].as_array().map_or_else(Vec::new, |all| all.iter().map(file_name).collect());
     assert_eq!(unread, ["Old.txt"], "{results}");
+}
+
+/// Covers FILECMD-042: the text of a save that was cut off, which waits for the user's decision, is no file of its own for a search.
+#[test]
+fn find_all_when_an_unfinished_save_stays_should_not_search_its_temporary_file() {
+    // Arrange
+    let files = shop();
+    let path = files.path("Shop/App/Cart.cs");
+    let temporaries: Vec<_> = [SaveStep::PartlyWritten, SaveStep::MarkedComplete]
+        .into_iter()
+        .map(|step| start_whole_file(&path, b"Total, and Total again\n", step).map(|held| held.temporary_path().to_path_buf()))
+        .collect::<Result<_, _>>()
+        .expect("the saves start");
+    files.write("Shop/App/Cart.cs", "somebody else's Total\n");
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.open(&path);
+
+    // Act
+    let results = shell.find("Total", &[("lookIn", "current-directory")]);
+
+    // Assert
+    assert!(temporaries.iter().all(|temporary| temporary.exists()), "{temporaries:?}");
+    assert_eq!(found_files(&results), ["Cart.cs", "Item.cs", "Unlisted.txt"], "{results}");
+    assert_eq!(results["counts"]["unreadFiles"], 0, "{results}");
+}
+
+/// Covers FILECMD-044 and SOLSTATE-002: what lies in `.rt` is not searched, not even from the folder above it and with file types that leave nothing out.
+#[test]
+fn find_all_when_saves_are_in_the_folder_for_them_should_not_search_them() {
+    // Arrange
+    let files = shop();
+    let path = files.path("Shop/App/Cart.cs");
+    let root = files.solution_folder();
+    let saves = SavesFolder::new(&root, &root.join(".rt").join("saves"));
+    let held = start_whole_file_through(&saves, &path, b"Total, and Total again\n", SaveStep::MarkedComplete).expect("the save starts");
+    files.write("Shop/App/.rt/saves/notes.txt", "Total\n");
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.open(&path);
+
+    for look_in in ["current-directory", "entire-solution"] {
+        // Act
+        let results = shell.find("Total", &[("lookIn", look_in), ("fileTypes", "*.*")]);
+
+        // Assert
+        let found = found_files(&results);
+        assert!(found.contains(&"Cart.cs".to_owned()), "{look_in}: {results}");
+        assert!(!found.iter().any(|name| name == "notes.txt" || name.starts_with(".rustide-save")), "{look_in}: {results}");
+    }
+    assert!(held.temporary_path().starts_with(saves.path()), "{held:?}");
 }

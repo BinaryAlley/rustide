@@ -7,11 +7,11 @@ use gpui::{App, AppContext as _, AsyncApp};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_editor::StepId;
 use rustide_text::TextSnapshot;
-use rustide_workspace::{FileChange, TextFile, TextFileError};
+use rustide_workspace::{FileChange, SolutionSaves, TextFile, TextFileError};
 
 use crate::{
-    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, OpenFiles, Question,
-    QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage, TextStep, UndoDirection, WorkGuard,
+    CHANGE_CLOSED_FILES, CommandDispatcher, DocumentEdits, DocumentEntry, FileAccess, FileHold, FilesInChange, GlobalActions, OpenFiles, OpenSolutionSaves,
+    Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, Setting, SettingsRegistry, StatusMessage, TextStep, UndoDirection, WorkGuard,
     files_in_change::FileKey,
     global_action::{ChangePlace, ChangedDocument},
     global_action_plan::{FileOnDisk, GlobalActionPlan, OpenedDocument, PlannedChange, Steps, name_of},
@@ -163,9 +163,9 @@ fn carry_out(plan: GlobalActionPlan, app: &mut App) -> Result<Option<u64>, Strin
     // Rustide does not end in the middle of it.
     let under_way = DocumentEntry::saves(app).begin();
     let origin = CommandDispatcher::origin(app);
-    let access = FileAccess::now(app);
+    let ways = (FileAccess::now(app), OpenSolutionSaves::now(app));
     app.spawn(async move |task_app| {
-        let outcome = write_and_change(&plan, access, origin, task_app).await;
+        let outcome = write_and_change(&plan, ways, origin, task_app).await;
         task_app.update(|end_app| finish(&plan, outcome, (hold, under_way), end_app));
     })
     .detach();
@@ -177,13 +177,19 @@ fn carry_out(plan: GlobalActionPlan, app: &mut App) -> Result<Option<u64>, Strin
 /// # Errors
 ///
 /// Returns why nothing was changed.
-async fn write_and_change(plan: &GlobalActionPlan, access: FileAccess, origin: CommandOrigin, task_app: &mut AsyncApp) -> Result<(), String> {
+async fn write_and_change(
+    plan: &GlobalActionPlan,
+    (access, saves): (FileAccess, SolutionSaves),
+    origin: CommandOrigin,
+    task_app: &mut AsyncApp,
+) -> Result<(), String> {
     let (direction, files) = (plan.direction, Arc::clone(&plan.files));
     let opened: Vec<OpenedText> = plan.opened.iter().filter_map(OpenedText::of).collect();
+    let own_saves = saves.clone();
     task_app
         .background_spawn(async move {
             opened.iter().try_for_each(|text| text.check(direction))?;
-            write_files(&files, direction, &access)
+            write_files(&files, direction, &access, &own_saves)
         })
         .await?;
     let changed = task_app.update(|app| {
@@ -194,7 +200,7 @@ async fn write_and_change(plan: &GlobalActionPlan, access: FileAccess, origin: C
     });
     let Err(message) = changed else { return Ok(()) };
     let written = Arc::clone(&plan.files);
-    let left = task_app.background_spawn(async move { put_back(&written, direction) }).await;
+    let left = task_app.background_spawn(async move { put_back(&written, direction, &saves) }).await;
     Err(format!("{message}{left}"))
 }
 
@@ -246,15 +252,15 @@ impl OpenedText {
 /// # Errors
 ///
 /// Returns which file prevents it, and why.
-fn write_files(files: &[FileOnDisk], direction: UndoDirection, access: &FileAccess) -> Result<(), String> {
+fn write_files(files: &[FileOnDisk], direction: UndoDirection, access: &FileAccess, saves: &SolutionSaves) -> Result<(), String> {
     for file in files {
         let Some(first) = file.changes.first() else { continue };
         access.check_on_disk(file.file.path())?;
         TextFile::check(file.file.real_path(), first.file.on_disk_change(direction).expected).map_err(|error| refusal(file, &error))?;
     }
     for (place, file) in files.iter().enumerate() {
-        if let Err(message) = change_file(file, direction, direction) {
-            return Err(format!("{message}{}", put_back(files.get(..place).unwrap_or_default(), direction)));
+        if let Err(message) = change_file(file, direction, direction, saves) {
+            return Err(format!("{message}{}", put_back(files.get(..place).unwrap_or_default(), direction, saves)));
         }
     }
     Ok(())
@@ -262,8 +268,8 @@ fn write_files(files: &[FileOnDisk], direction: UndoDirection, access: &FileAcce
 
 /// Puts `files` back, which were written for going in `direction`. Returns what there is to add to the message when one cannot be put back, such as because
 /// another program has written it since, which is never lost.
-fn put_back(files: &[FileOnDisk], direction: UndoDirection) -> String {
-    let left: Vec<String> = files.iter().filter_map(|file| change_file(file, direction, opposite(direction)).err()).collect();
+fn put_back(files: &[FileOnDisk], direction: UndoDirection, saves: &SolutionSaves) -> String {
+    let left: Vec<String> = files.iter().filter_map(|file| change_file(file, direction, opposite(direction), saves).err()).collect();
     if left.is_empty() { String::new() } else { format!(" These files could not be put back: {}", left.join(" ")) }
 }
 
@@ -272,12 +278,12 @@ fn put_back(files: &[FileOnDisk], direction: UndoDirection) -> String {
 /// # Errors
 ///
 /// Returns why the file could not be written. Then it is as it was.
-fn change_file(file: &FileOnDisk, direction: UndoDirection, now: UndoDirection) -> Result<(), String> {
+fn change_file(file: &FileOnDisk, direction: UndoDirection, now: UndoDirection, saves: &SolutionSaves) -> Result<(), String> {
     let mut changes: Vec<FileChange<'_>> = file.changes.iter().map(|change| change.file.on_disk_change(now)).collect();
     if now != direction {
         changes.reverse();
     }
-    TextFile::change(file.file.real_path(), &changes).map_err(|error| refusal(file, &error))
+    saves.change(file.file.real_path(), &changes).map_err(|error| refusal(file, &error))
 }
 
 /// Returns the sentence that names `file` and says why it is in the way.

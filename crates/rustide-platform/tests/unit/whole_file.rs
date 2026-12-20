@@ -1,6 +1,15 @@
 //! Unit tests for [`write_whole_file`]. What a file keeps, and links to files, are tested through `TextFile` in `rustide-workspace`.
 
-use std::{fs, io, sync::mpsc, thread, time::Duration};
+use std::{
+    fs, io,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use crate::write_whole_file;
 
@@ -41,7 +50,8 @@ fn write_whole_file_when_there_is_something_else_than_a_file_should_say_so() {
     assert_eq!(written.map_err(|error| (error.kind(), error.to_string())), Err((io::ErrorKind::InvalidInput, "this is not a file".to_owned())));
 }
 
-/// Covers FILECMD-038: the file is the old one or the new one as a whole at every moment, so there is never none, and never a part of one.
+/// Covers FILECMD-038: the file is the old one or the new one as a whole at every moment, and never a part of one. On Windows its name may be missing while a
+/// save runs, and only then; elsewhere it is never missing. As soon as a save has ended the new file is there.
 #[test]
 fn write_whole_file_when_others_read_meanwhile_should_never_show_them_a_part_or_nothing() {
     // Arrange
@@ -52,13 +62,23 @@ fn write_whole_file_when_others_read_meanwhile_should_never_show_them_a_part_or_
     let (stop, stopped) = mpsc::channel::<()>();
     let (sender, seen) = mpsc::channel();
     let (read_path, expected) = (path.clone(), contents.clone());
+    // Counts the beginnings and the ends of the saves, so it is odd while one runs.
+    let turns = Arc::new(AtomicUsize::new(0));
+    let read_turns = Arc::clone(&turns);
     thread::spawn(move || {
         let mut wrong = Vec::new();
         while stopped.try_recv() == Err(mpsc::TryRecvError::Empty) {
-            match fs::read_to_string(&read_path) {
+            let turn_before = read_turns.load(Ordering::SeqCst);
+            let read = fs::read_to_string(&read_path);
+            let was_saved_meanwhile = turn_before % 2 == 1 || read_turns.load(Ordering::SeqCst) != turn_before;
+            match read {
                 Ok(text) if expected.contains(&text) => {}
                 Ok(text) => wrong.push(format!("{} bytes", text.len())),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => wrong.push(error.to_string()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if !(cfg!(windows) && was_saved_meanwhile) {
+                        wrong.push(error.to_string());
+                    }
+                }
                 // Windows may refuse to open a file at the moment in which another one takes its place.
                 Err(_) => {}
             }
@@ -67,10 +87,21 @@ fn write_whole_file_when_others_read_meanwhile_should_never_show_them_a_part_or_
     });
 
     // Act
-    let written: io::Result<()> = contents.iter().cycle().take(200).try_for_each(|content| write_whole_file(&path, content.as_bytes()));
+    let written: io::Result<Vec<bool>> = contents
+        .iter()
+        .cycle()
+        .take(200)
+        .map(|content| {
+            turns.fetch_add(1, Ordering::SeqCst);
+            let saved = write_whole_file(&path, content.as_bytes());
+            turns.fetch_add(1, Ordering::SeqCst);
+            saved?;
+            Ok(fs::read_to_string(&path)? == *content)
+        })
+        .collect();
 
     // Assert
     drop(stop);
     assert_eq!(seen.recv_timeout(PATIENCE), Ok(Vec::new()));
-    assert!(written.is_ok(), "{written:?}");
+    assert_eq!(written.map_err(|error| error.to_string()), Ok(vec![true; 200]));
 }

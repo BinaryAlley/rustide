@@ -7,7 +7,7 @@ use std::{
     thread,
 };
 
-use rustide_platform::{FolderDepth, FolderWatch, FolderWatchError, FolderWatchEvent, write_whole_file};
+use rustide_platform::{FolderDepth, FolderWatch, FolderWatchError, FolderWatchEvent, SavesFolder, write_whole_file, write_whole_file_through};
 use tempfile::TempDir;
 
 use crate::watched_folders::{WatchedFolders, block_on, read_events};
@@ -72,6 +72,25 @@ fn watch_when_a_file_is_saved_should_report_it_and_no_temporary_file() {
     // Assert
     let expected = ["project/marker.txt", "project/saved.txt"].map(|name| folders.path(name));
     assert_eq!(reported, BTreeSet::from(expected));
+}
+
+/// Covers FILECMD-044 and SOLSTATE-002: with the temporary file in the folder of the solution only the saved file is reported, and nothing in that folder.
+#[test]
+fn watch_when_a_file_is_saved_through_the_folder_of_the_solution_should_report_only_the_file() {
+    // Arrange
+    let mut folders = WatchedFolders::new(&["project/inner", "project/.rt/saves"]).expect("the watch starts");
+    folders.write("project/inner/saved.txt", "old").expect("the folder is there");
+    folders.watch("project", FolderDepth::WithSubfolders).expect("the folder can be followed");
+    let saves = SavesFolder::new(&folders.path("project"), &folders.path("project/.rt/saves"));
+    let path = folders.path("project/inner/saved.txt");
+
+    // Act
+    write_whole_file_through(&saves, &path, b"new").expect("the file can be saved");
+    let reported = folders.reported_until("project/marker.txt").expect("changes are reported");
+
+    // Assert
+    assert!(reported.contains(&path), "{reported:?}");
+    assert!(!reported.iter().any(|known| known.starts_with(folders.path("project/.rt"))), "{reported:?}");
 }
 
 /// A folder that was reported is followed from then on, so that whoever looks into it after the report misses nothing.

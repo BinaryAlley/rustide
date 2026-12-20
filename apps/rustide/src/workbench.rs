@@ -19,7 +19,7 @@ use rustide_solution_explorer::SolutionExplorer;
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, LanguageHost, MainWindow, SolutionService, StatusMessage, exit_rustide, install_key_bindings,
-    register_docking_commands, register_documents_page, register_mcp, register_shell_commands, register_shell_states,
+    register_docking_commands, register_documents_page, register_mcp, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
@@ -63,6 +63,7 @@ impl Workbench {
         let documents = app.new(|_| DocumentWell::new());
         register_shell_commands(app, &solution, &documents)?;
         register_shell_states(app, &solution).map_err(|id| anyhow::anyhow!("the state {id} is registered twice"))?;
+        register_unfinished_saves(app)?;
         register_mcp(app)?;
         announce_options(app)?;
         register_documents_page(app)?;

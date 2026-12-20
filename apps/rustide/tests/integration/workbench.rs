@@ -99,6 +99,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "build.status",
             "error-list.entries",
             "error-list.window",
+            "files.unfinished-saves",
             "find-in-files.results",
             "find-in-files.results-window",
             "find-in-files.results-windows",

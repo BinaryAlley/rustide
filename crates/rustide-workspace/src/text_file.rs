@@ -2,10 +2,9 @@
 
 use std::{fs, path::Path};
 
-use rustide_platform::write_whole_file;
 use rustide_text::{LineEnding, TextEdit, TextEncoding, apply_edits};
 
-use crate::{KnownText, TextFileError};
+use crate::{KnownText, SolutionSaves, TextFileError};
 
 /// A text file as read from disk: its text, and the encoding and line ending that saving keeps.
 ///
@@ -21,7 +20,7 @@ pub struct TextFile {
     pub line_ending: Option<LineEnding>,
 }
 
-/// One of the changes that [`TextFile::change`] makes to a file.
+/// One of the changes that [`SolutionSaves::change`] makes to a file.
 #[derive(Debug, Clone, Copy)]
 pub struct FileChange<'change> {
     /// The text that the file has to hold before it.
@@ -44,33 +43,39 @@ impl TextFile {
         Ok(Self { text: decoded.text, encoding: decoded.encoding, line_ending })
     }
 
-    /// Writes `text` to the file at `path` in `encoding`, or creates it. Only the text changes: [`write_whole_file`] says what that means for a save that
-    /// fails, for links and for the rights and attributes of the file (FILECMD-038).
+    /// Writes `text` to the file at `path` in `encoding`, or creates it, as [`SolutionSaves::write`] does it without a solution.
     ///
     /// # Errors
     ///
     /// Returns [`TextFileError::Unwritable`] when the file cannot be written. Then it is as it was.
     pub fn write(path: &Path, text: &str, encoding: TextEncoding) -> Result<(), TextFileError> {
-        write_whole_file(path, &encoding.encode(text)).map_err(|error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() })
+        SolutionSaves::default().write(path, text, encoding)
     }
 
-    /// Makes `changes`, one after another, to the file at `path`, which is written once, as [`Self::write`] does it. A file that does not hold the text that
-    /// each change expects is left alone, so that nothing is lost that another program has written.
+    /// Makes `changes`, one after another, to the file at `path`, as [`SolutionSaves::change`] does it without a solution.
     ///
     /// # Errors
     ///
     /// Returns [`TextFileError::Changed`] when the file holds another text, and what [`Self::read`] and [`Self::write`] return. Then it is as it was.
     pub fn change(path: &Path, changes: &[FileChange<'_>]) -> Result<(), TextFileError> {
-        let file = Self::read(path)?;
+        SolutionSaves::default().change(path, changes)
+    }
+
+    /// Returns the file, which was read from `path`, with `changes` made to its text, one after another.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextFileError::Changed`] when it does not hold the text that one of them expects.
+    pub(crate) fn with_changes(self, path: &Path, changes: &[FileChange<'_>]) -> Result<Self, TextFileError> {
         let refusal = || TextFileError::Changed { path: path.to_path_buf() };
-        let mut text = file.text;
+        let mut text = self.text;
         for change in changes {
             if !change.expected.is(&text) {
                 return Err(refusal());
             }
             text = apply_edits(&text, change.edits).map_err(|_| refusal())?;
         }
-        if changes.is_empty() { Ok(()) } else { Self::write(path, &text, file.encoding) }
+        Ok(Self { text, ..self })
     }
 
     /// Checks that the file at `path` holds the text `expected`.

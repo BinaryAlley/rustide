@@ -2,6 +2,8 @@
 
 use std::str;
 
+use rustide_platform::{is_temporary_file, path_from_bytes};
+
 /// The bytes that are written as a backslash and a letter, with that letter.
 const ESCAPE_LETTERS: [(u8, char); 9] =
     [(0x07, 'a'), (0x08, 'b'), (b'\t', 't'), (b'\n', 'n'), (0x0B, 'v'), (0x0C, 'f'), (b'\r', 'r'), (b'"', '"'), (b'\\', '\\')];
@@ -53,6 +55,12 @@ impl RepositoryPath {
     /// Returns whether `other` is the same path when letters that differ only in their case count as the same.
     pub(crate) fn is_same_ignoring_case(&self, other: &Self) -> bool {
         self.0.eq_ignore_ascii_case(&other.0)
+    }
+
+    /// Returns whether this is what a save that was cut off can leave (GITBASE-099). This goes by the path alone. A file that Git tracks is like any other,
+    /// whatever its name.
+    pub(crate) fn is_temporary_file(&self) -> bool {
+        path_from_bytes(&self.0).is_some_and(|path| is_temporary_file(&path))
     }
 
     /// Returns the path in quotation marks, with everything but printable ASCII characters escaped.

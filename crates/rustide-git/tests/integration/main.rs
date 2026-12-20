@@ -15,5 +15,6 @@ mod questions_about_unsaved_files;
 mod reading;
 mod repository_states;
 mod status_bar_items;
+mod temporary_files;
 mod unsaved_files;
 mod untrusted_repository;

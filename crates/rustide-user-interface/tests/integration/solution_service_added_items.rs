@@ -226,3 +226,28 @@ fn add_items_when_an_answer_is_outdated_or_missing_should_never_take_the_new_fil
     let seen_at_changes = sightings.borrow().clone();
     assert!(!seen_at_changes.is_empty() && seen_at_changes.iter().all(|&has_both| has_both), "{seen_at_changes:?}");
 }
+
+/// Covers FILECMD-044: a project that was read already is read again when the save of its project file is finished afterwards, and no other one is.
+#[test]
+fn open_load_when_the_save_of_a_project_file_is_finished_later_should_read_that_project_again() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let files = SampleSolutionFolder::new(0).expect("the files can be written");
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service_showing(&mut context, &files);
+    fs::write(files.path("Sample.Library/Generated.cs"), "").expect("the file can be written");
+
+    // Act
+    files.recover_save("Sample.Library/Sample.Library.csproj");
+    context.run_until_parked();
+
+    // Assert
+    let mut host = ready_host(&fake_host).expect("the first message starts a host");
+    let (request_id, projects) = next_evaluation(&mut host).expect("the project is read again");
+    assert_eq!(projects, [files.project_path(LIBRARY).to_string_lossy().into_owned()]);
+    answer_evaluation(&mut host, request_id, &files, files.evaluation(LIBRARY)).expect("the client reads the host's messages");
+    let shown_files = Rc::new(files);
+    let waited_files = Rc::clone(&shown_files);
+    wait_until(&context, &service, move |opened| shows(opened, &waited_files, "Generated.cs"));
+}

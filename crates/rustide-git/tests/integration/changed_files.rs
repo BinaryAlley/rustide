@@ -7,6 +7,7 @@ use std::{
 };
 
 use rustide_git::{ChangeKind, ChangeSection, fixtures::TestRepository};
+use rustide_platform::fixtures::{SaveStep, start_whole_file};
 
 use crate::reading::{file, files, snapshot};
 
@@ -183,4 +184,23 @@ fn start_read_when_the_index_is_out_of_date_or_locked_should_read_without_writin
     assert_eq!(unlocked.as_ref().map(files), Ok(Vec::new()));
     assert_eq!(locked, unlocked);
     assert!(repository.path(".git/index.lock").exists(), "a lock that another program left is never deleted (GITBASE-095)");
+}
+
+/// Covers FILECMD-042: what a save that was cut off has left beside its file is no change of the user, whose file it is or how long its name.
+#[test]
+fn start_read_when_an_unfinished_save_stays_should_not_list_its_temporary_file() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    let long_name = format!("{}.txt", "n".repeat(200));
+    for name in ["edited.txt", long_name.as_str()] {
+        repository.commit_file(name, "old").expect("git works");
+        drop(start_whole_file(&repository.path(name), b"new", SaveStep::MarkedComplete).expect("the save starts"));
+    }
+    repository.write("edited.txt", "somebody else's").expect("the folder is writable");
+
+    // Act
+    let snapshot = snapshot(&repository).expect("the repository can be read");
+
+    // Assert
+    assert_eq!(files(&snapshot), [file("edited.txt", ChangeSection::Changes, ChangeKind::Modified)]);
 }

@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 use crate::{
     ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, FileAccess, GIT_FOLDER_REFUSAL, SolutionService, StatusMessage,
-    file_access::UNKNOWN_PLACE_REFUSAL, register_shell_commands,
+    file_access::UNKNOWN_PLACE_REFUSAL, register_shell_commands, settings_registry::SETTINGS_FOLDER_REFUSAL,
 };
 
 /// What an agent is told about the closed folder of these tests.
@@ -93,6 +93,26 @@ fn check_when_an_agent_asks_should_refuse_closed_files_with_their_sentence() {
         }
         assert!(!access.is_unrestricted(), "case: {origin:?}");
     }
+}
+
+/// Covers SOLSTATE-006 for every folder with the name, however it is spelled and whether or not it is there.
+#[test]
+fn check_when_an_agent_asks_for_a_folder_named_rt_should_refuse_it() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    fs::create_dir_all(shell.folder.path().join(".rt").join("saves")).expect("the folder can be made");
+    let (agent, person) = (shell.access_of(AGENT), shell.access_of(CommandOrigin::User));
+    for name in [".rt", ".rt/saves/notes.txt", ".RT/.gitignore", "missing/../.rt/saves", "deep/.rt/Other.slnx"] {
+        let path = shell.folder.path().join(name);
+
+        // Act
+        let answers = [agent.check(&path, None), agent.check_on_disk(&path)];
+
+        // Assert
+        assert_eq!(answers, [(); 2].map(|()| Err(SETTINGS_FOLDER_REFUSAL.to_owned())), "case: {name}");
+        assert_eq!(person.check_on_disk(&path), Ok(()), "case: {name}");
+    }
+    assert_eq!(agent.check_on_disk(&shell.folder.path().join(".rtf")), Ok(()));
 }
 
 /// Covers MCPOPTIONS-054 for whoever asks for many files: once the folders were followed, what lies in one is refused by the path that the disk has for it.

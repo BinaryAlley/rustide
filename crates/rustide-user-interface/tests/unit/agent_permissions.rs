@@ -4,6 +4,7 @@ use std::{fs, rc::Rc};
 
 use gpui::TestAppContext;
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, PermissionNeed};
+use rustide_platform::fixtures::{SaveStep, start_whole_file};
 
 use super::{AgentPermissions, DELETE_FILES, PUSH, register_agent_permissions};
 use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace};
@@ -109,5 +110,25 @@ fn is_mcp_on_in_folder_when_the_file_does_not_say_exactly_true_should_return_fal
 
         // Assert
         assert_eq!(is_on, expected, "{text:?}");
+    }
+}
+
+/// Covers FILECMD-042 and MCPOPTIONS-011: the last choice of the user counts, also when its save was cut off. So MCP that was switched off stays off.
+#[test]
+fn is_mcp_on_in_folder_when_the_save_of_the_settings_was_cut_off_should_go_by_the_new_ones() {
+    for is_on_now in [true, false] {
+        for step in [SaveStep::Written, SaveStep::MarkedComplete, SaveStep::NameMissing] {
+            // Arrange
+            let folder = tempfile::tempdir().expect("a temporary folder can be created");
+            let path = folder.path().join("settings.json");
+            fs::write(&path, format!("{{\"mcp.enabled\": {}}}", !is_on_now)).expect("the file can be written");
+            drop(start_whole_file(&path, format!("{{\"mcp.enabled\": {is_on_now}}}").as_bytes(), step).expect("the save starts"));
+
+            // Act
+            let is_on = AgentPermissions::is_mcp_on_in_folder(folder.path());
+
+            // Assert
+            assert_eq!(is_on, is_on_now, "{step:?}");
+        }
     }
 }

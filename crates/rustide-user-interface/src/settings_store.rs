@@ -11,10 +11,10 @@ use async_channel::{Receiver, Sender};
 use futures_channel::oneshot;
 use gpui::{AppContext as _, BackgroundExecutor, Context, Subscription, Task};
 use rustide_platform::{FolderDepth, FolderWatch};
-use rustide_workspace::SettingsFile;
+use rustide_workspace::{RecoveredSave, SettingsFile};
 use serde_json::{Map, Value};
 
-use crate::{SettingsRegistry, StatusMessage, any_setting::AnySetting};
+use crate::{SettingsRegistry, StatusMessage, UnfinishedSaves, any_setting::AnySetting};
 
 /// How long changes are collected before they are written.
 const WRITE_DELAY: Duration = Duration::from_millis(500);
@@ -66,6 +66,14 @@ enum FileOrder {
     Write(WriteOrder),
     /// To say what is in the file now, or nothing when it cannot be read.
     Look(oneshot::Sender<Option<Map<String, Value>>>),
+}
+
+/// What the file held when Rustide started.
+struct FirstRead {
+    /// The names and values in it.
+    values: Map<String, Value>,
+    /// What became of the saves of it that were cut off (FILECMD-042).
+    saves: Vec<RecoveredSave>,
 }
 
 /// Values to write to the file.
@@ -169,8 +177,14 @@ impl SettingsStore {
         self.file_task = Some(context.background_spawn(serve_file(file, read, received_orders, context.background_executor().clone())));
         self.orders = Some(orders);
         self.reading = Some(context.spawn(async move |store, task_context| {
-            let Ok(values) = values.await else { return };
-            if store.update(task_context, |this, update_context| this.take_over(values, update_context)).is_err() {
+            let Ok(FirstRead { values, saves }) = values.await else { return };
+            let taken_over = store.update(task_context, |this, update_context| {
+                for save in saves {
+                    UnfinishedSaves::report_settings(update_context, save);
+                }
+                this.take_over(values, update_context);
+            });
+            if taken_over.is_err() {
                 tracing::debug!("the settings were gone before their file was read");
             }
         }));
@@ -355,13 +369,16 @@ async fn look_patiently(file: &SettingsFile, executor: &BackgroundExecutor) -> O
     file.peek()
 }
 
-/// Reads `file` and sends its values to `read`, then does with it what each of `orders` says until no more can come.
-async fn serve_file(file: SettingsFile, read: oneshot::Sender<Map<String, Value>>, orders: Receiver<FileOrder>, executor: BackgroundExecutor) {
+/// Finishes the saves of `file` that were cut off, reads it and sends its values to `read`, then does with it what each of `orders` says until no more can
+/// come.
+async fn serve_file(file: SettingsFile, read: oneshot::Sender<FirstRead>, orders: Receiver<FileOrder>, executor: BackgroundExecutor) {
+    // When that is not possible, reading says the same.
+    let saves = file.finish_saves().unwrap_or_default();
     let values = file.read().unwrap_or_else(|error| {
         tracing::warn!(%error, "the settings start with their defaults");
         Map::new()
     });
-    if read.send(values).is_err() {
+    if read.send(FirstRead { values, saves }).is_err() {
         tracing::debug!("nobody waits for the settings any more");
     }
     while let Ok(order) = orders.recv().await {

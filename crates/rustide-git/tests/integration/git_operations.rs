@@ -17,7 +17,7 @@ fn run_with(program: &GitProgram, repository: &TestRepository, operation: GitOpe
 }
 
 /// Runs `operation` in `repository` and waits for its outcome.
-fn run(repository: &TestRepository, operation: GitOperation) -> Option<OperationOutcome> {
+pub(crate) fn run(repository: &TestRepository, operation: GitOperation) -> Option<OperationOutcome> {
     run_with(&repository.program(), repository, operation)
 }
 
@@ -27,7 +27,7 @@ fn paths(names: &[&str]) -> Vec<RepositoryPath> {
 }
 
 /// Returns a commit of `scope` with `message`.
-fn commit(message: &str, scope: CommitScope) -> GitOperation {
+pub(crate) fn commit(message: &str, scope: CommitScope) -> GitOperation {
     GitOperation::Commit { message: message.to_owned(), scope }
 }
 
@@ -41,7 +41,7 @@ fn files_now(repository: &TestRepository) -> Result<Vec<File>, String> {
 }
 
 /// Returns why an operation failed and what it said, or `None` when it did not fail.
-fn failure(outcome: Option<OperationOutcome>) -> Option<(FailureReason, GitMessage)> {
+pub(crate) fn failure(outcome: Option<OperationOutcome>) -> Option<(FailureReason, GitMessage)> {
     match outcome {
         Some(OperationOutcome::Failed { reason, message }) => Some((reason, message)),
         Some(OperationOutcome::Succeeded { .. } | OperationOutcome::Cancelled) | None => None,
@@ -56,7 +56,7 @@ const DONE: OperationOutcome = OperationOutcome::Succeeded { commit: None };
 /// # Errors
 ///
 /// Returns what failed.
-fn repository_with(names: &[&str]) -> io::Result<TestRepository> {
+pub(crate) fn repository_with(names: &[&str]) -> io::Result<TestRepository> {
     let repository = TestRepository::new()?;
     for name in names {
         repository.write(name, &format!("the text of {name}\n"))?;

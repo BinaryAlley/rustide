@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, AsyncApp, SharedString, WeakEntity};
 use parking_lot::Mutex;
 use rustide_commands::CommandOrigin;
 use rustide_text_search::{ReplacementText, TextPattern};
-use rustide_user_interface::{DocumentEntry, FilesInChange, OpenFiles};
+use rustide_user_interface::{DocumentEntry, FilesInChange, OpenFiles, OpenSolutionSaves};
 
 use crate::{
     FindInFiles,
@@ -89,11 +89,13 @@ async fn replace(
 ) -> Result<(), String> {
     let ReplacementRequest { pattern, new_text, files, access, may_write_closed_files, origin, description } = request;
     let open_files: HashSet<PathKey> = task_app.update(|app| OpenFiles::now(app).real_paths().iter().map(|path| PathKey::new(path)).collect());
+    let saves = task_app.update(|app| OpenSolutionSaves::now(app));
     let work = Arc::new(ReplacementWork {
         shared,
         pattern,
         new_text,
         access,
+        saves,
         changes,
         may_write_closed_files,
         open_files,

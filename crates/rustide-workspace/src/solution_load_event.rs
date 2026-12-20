@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use rustide_host_protocol::ProjectEvaluationOutcome;
+use rustide_platform::SaveRecovery;
 
 use crate::{SolutionFile, WorkspaceError};
 
@@ -18,8 +19,17 @@ pub enum SolutionLoadEvent {
         /// What the evaluation produced.
         outcome: ProjectEvaluationOutcome,
     },
-    /// Every project was reported. No event follows.
+    /// A save that was cut off in the solution was found, and this became of it (FILECMD-042). It can come at any time, also when everything is loaded.
+    SaveRecovered {
+        /// The file that was being saved.
+        target: PathBuf,
+        /// The temporary file with the new text, which is gone once the save is finished.
+        temporary_path: PathBuf,
+        /// What became of the save.
+        recovery: SaveRecovery,
+    },
+    /// Every project was reported. Nothing but [`Self::SaveRecovered`] follows.
     Finished,
-    /// Loading stopped. Projects not reported are not coming. No event follows.
+    /// Loading stopped. Projects not reported are not coming. Nothing but [`Self::SaveRecovered`] follows.
     Failed(WorkspaceError),
 }

@@ -15,7 +15,7 @@ use regex::Regex;
 use rustide_platform::PathDestination;
 use rustide_text_search::{PatternReplacement, ReplacementText, TextPattern};
 use rustide_user_interface::{ChangedFile, FileHold};
-use rustide_workspace::{FileChange, KnownText, TextFile};
+use rustide_workspace::{FileChange, KnownText, SolutionSaves};
 
 use crate::{
     file_text::FileText,
@@ -41,6 +41,8 @@ pub(crate) struct ReplacementWork {
     pub(crate) new_text: ReplacementText,
     /// Which files may be read and changed.
     pub(crate) access: Arc<SearchAccess>,
+    /// How files are written.
+    pub(crate) saves: SolutionSaves,
     /// Tells that there are results to take.
     pub(crate) changes: Sender<()>,
     /// Whether files may be written that are not open.
@@ -207,7 +209,7 @@ impl ReplacementWork {
         // For an agent the path still has to lead where it was allowed to go.
         let is_still_there = self.access.follow(&file.path).is_ok_and(|followed| followed.is_none_or(|known| known == file.destination));
         let outcome = if is_still_there {
-            TextFile::change(file.real_path(), &[FileChange { expected: &before, edits: change.edits() }]).map_err(|error| format!("{}.", error.reason()))
+            self.saves.change(file.real_path(), &[FileChange { expected: &before, edits: change.edits() }]).map_err(|error| format!("{}.", error.reason()))
         } else {
             Err("Its path leads elsewhere by now.".to_owned())
         };

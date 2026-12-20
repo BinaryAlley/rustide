@@ -6,7 +6,7 @@ use gpui::App;
 use rustide_commands::CommandOrigin;
 use rustide_platform::PathDestination;
 
-use crate::{AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders};
+use crate::{AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, agent_folders::UsableFolders, settings_registry::SETTINGS_FOLDER_REFUSAL};
 
 /// What an agent is told that tries to use Git's own data folder (GITBASE-098).
 pub const GIT_FOLDER_REFUSAL: &str = "This did not run. AI agents cannot use Git's own data folder.";
@@ -18,7 +18,8 @@ const UNKNOWN_PLACE_REFUSAL: &str = "This did not run. Rustide cannot find out w
 const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// Which files somebody may open, change and save: the one place that decides it (MCPOPTIONS-055). People and Rustide itself may use every file. An agent may
-/// use what is in the folders it was given or in the open solution's ([`AgentFolders`]), except in a closed folder ([`ClosedFolders`]) or in one named `.git`.
+/// use what is in the folders it was given or in the open solution's ([`AgentFolders`]), except in a closed folder ([`ClosedFolders`]) or in one named `.git`
+/// or `.rt`.
 ///
 /// Whoever is about to use a file takes the value with [`FileAccess::now`] on the user interface thread, while the command runs that wants it, and asks there
 /// with [`FileAccess::check`], which costs a person's edit no more than a comparison. The disk can know better, since a link with an ordinary name can lead to
@@ -120,6 +121,8 @@ impl AgentLimits {
     fn check_not_closed(&self, destination: &PathDestination) -> Result<(), String> {
         let refusal = if destination.is_in_git_folder() {
             Some(GIT_FOLDER_REFUSAL)
+        } else if destination.is_in_rustide_folder() {
+            Some(SETTINGS_FOLDER_REFUSAL)
         } else if destination.path().is_none() {
             Some(UNKNOWN_PLACE_REFUSAL)
         } else {

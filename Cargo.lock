@@ -4938,6 +4938,7 @@ dependencies = [
  "parking_lot",
  "proptest",
  "raw-window-handle",
+ "rustide-platform",
  "rustide-testkit",
  "rustix",
  "tempfile",
@@ -4945,6 +4946,7 @@ dependencies = [
  "tracing",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "xxhash-rust",
 ]
 
 [[package]]

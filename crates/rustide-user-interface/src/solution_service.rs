@@ -9,12 +9,16 @@ use std::{
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity};
 use rustide_host_protocol::ProjectEvaluationOutcome;
-use rustide_platform::PathSet;
+use rustide_platform::{PathSet, SaveRecovery};
 use rustide_workspace::{
-    HostLaunchOptions, LanguageHostClient, PendingEvaluation, ProjectState, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree, WorkspaceError,
+    HostLaunchOptions, LanguageHostClient, PendingEvaluation, ProjectState, RecoveredSave, SolutionLoad, SolutionLoadEvent, SolutionSession, SolutionTree,
+    WorkspaceError,
 };
 
-use crate::{AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, NavigationService, OutputService, StatusMessage, drop_in_background};
+use crate::{
+    AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, NavigationService, OpenSolutionSaves, OutputService, StatusMessage, UnfinishedSaves,
+    drop_in_background,
+};
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
 const EVENTS_PER_TURN: usize = 64;
@@ -53,6 +57,9 @@ pub struct SolutionService {
     load_task: Option<Task<()>>,
     /// The build of the next tree, while one runs; dropping it drops its tree.
     build_task: Option<Task<()>>,
+    /// The solution file that the language host is to load for its language services, until the load has read it: before that its text may be one of a save
+    /// that was cut off (FILECMD-042).
+    unread_workspace: Option<PathBuf>,
     /// The language host's load of the solution for its language services; dropping it cancels the load.
     workspace_task: Option<Task<()>>,
     /// The tasks that wait for the projects that the language host reads again, by the path of the project's file; dropping one cancels its request.
@@ -71,6 +78,7 @@ impl SolutionService {
             outcome: None,
             load_task: None,
             build_task: None,
+            unread_workspace: None,
             workspace_task: None,
             readings: HashMap::new(),
         }
@@ -136,14 +144,18 @@ impl SolutionService {
     fn start(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         self.close(context);
         StatusMessage::set(context, opening_message(&path));
-        if let Some(client) = LanguageHost::client(context) {
-            let opened = client.open_workspace(&path);
-            self.workspace_task = Some(context.spawn(async move |_, _| match opened.await {
-                Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
-                Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
-            }));
-        }
+        self.unread_workspace = Some(path.clone());
         self.follow(SolutionLoad::start(path, self.host_options.clone()), context);
+    }
+
+    /// Has the language host load the solution that was just read for its language services, unless that is not wanted.
+    fn open_workspace(&mut self, context: &mut Context<'_, Self>) {
+        let Some((path, client)) = self.unread_workspace.take().zip(LanguageHost::client(context)) else { return };
+        let opened = client.open_workspace(&path);
+        self.workspace_task = Some(context.spawn(async move |_, _| match opened.await {
+            Ok(response) => tracing::debug!(?response, "the language host loaded the solution"),
+            Err(error) => tracing::warn!(%error, "the language host could not load the solution"),
+        }));
     }
 
     /// Closes the open solution, if any, and follows `load`, which is under way already. The language host does not open the
@@ -159,6 +171,7 @@ impl SolutionService {
     pub fn close(&mut self, context: &mut Context<'_, Self>) {
         NavigationService::clear(context);
         OutputService::clear(context);
+        UnfinishedSaves::clear(context);
         ErrorListService::clear(context);
         if self.session.is_some() || self.load.is_some() {
             self.workspace_task = None;
@@ -172,7 +185,9 @@ impl SolutionService {
         self.readings.clear();
         self.load = None;
         self.outcome = None;
+        self.unread_workspace = None;
         AgentFolders::set_solution(context, None);
+        OpenSolutionSaves::set_solution(context, None);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
         context.notify();
@@ -275,12 +290,17 @@ impl SolutionService {
                     StatusMessage::set(context, format!("Loading the projects of {}...", solution.name()));
                     let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
                     AgentFolders::set_solution(context, Some(folder));
+                    OpenSolutionSaves::set_solution(context, Some(solution.path()));
+                    self.open_workspace(context);
                     self.session = Some(SolutionSession::new(solution));
                 }
                 SolutionLoadEvent::ProjectEvaluated { project_path, outcome } => {
                     if let Some(session) = &mut self.session {
                         session.apply_project_outcome(&project_path, outcome);
                     }
+                }
+                SolutionLoadEvent::SaveRecovered { target, temporary_path, recovery } => {
+                    self.take_in(RecoveredSave { target, temporary_path, recovery }, context);
                 }
                 SolutionLoadEvent::Finished => self.outcome = Some(StatusMessage::READY.into()),
                 SolutionLoadEvent::Failed(error) => {
@@ -294,6 +314,19 @@ impl SolutionService {
         self.catch_up(context);
         context.notify();
         applied_count
+    }
+
+    /// Tells what became of `save`, which was cut off in the solution, and reads its project again when that was read before with the old text.
+    fn take_in(&mut self, save: RecoveredSave, context: &mut Context<'_, Self>) {
+        let state = self.session.as_ref().and_then(|session| session.project_state(&save.target));
+        let is_read_project = matches!(state, Some(ProjectState::Loaded(_) | ProjectState::Failed { .. }));
+        if save.recovery == SaveRecovery::Finished
+            && is_read_project
+            && let Some(client) = LanguageHost::client(context)
+        {
+            self.read_again(&save.target, &client, context);
+        }
+        UnfinishedSaves::report(context, save);
     }
 
     /// Starts building the session's tree when the latest one is older, and ends the load when nothing is left to build after

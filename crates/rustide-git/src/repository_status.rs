@@ -46,7 +46,10 @@ impl RepositoryStatus {
                 b"? " => {
                     // A folder is another repository, which is one item (GITBASE-007).
                     let path = to_path(rest.strip_suffix(b"/").unwrap_or(rest))?;
-                    status.files.push(ChangedFile { path, old_path: None, section: ChangeSection::Changes, kind: ChangeKind::Added });
+                    // What a save that was cut off has left is no change of the user (GITBASE-099).
+                    if !path.is_temporary_file() {
+                        status.files.push(ChangedFile { path, old_path: None, section: ChangeSection::Changes, kind: ChangeKind::Added });
+                    }
                 }
                 b"! " => status.add_ignored(rest)?,
                 _ => return Err(invalid(&record)),

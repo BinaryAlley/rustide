@@ -9,12 +9,19 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use rustide_host_protocol::{EvaluateProjectsRequest, RequestId};
-use rustide_platform::ProcessTree;
+use rustide_platform::{PathDestination, ProcessTree};
 
-use crate::{HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_connection::end_host, host_session::run_host_session};
+use crate::{
+    HostConnection, HostLaunchOptions, SolutionFile, SolutionLoadEvent, WorkspaceError, host_connection::end_host, host_session::run_host_session,
+    save_finisher::SaveFinisher,
+};
 
 /// A solution being loaded in the background: the solution file is read, then the language host evaluates its
 /// projects. Progress arrives as [`SolutionLoadEvent`] values. Dropping the load stops it and ends the host.
+///
+/// Saves that a crash has cut off are finished on the way (FILECMD-042): those in the solution's folder for them, and those of the solution file and of missing
+/// projects, before anything is read, and those beside other files after the projects. The channel closes when there is nothing more to come, or once
+/// everything is loaded and nobody has a receiver any more.
 #[derive(Debug)]
 pub struct SolutionLoad {
     /// Where the load's events arrive.
@@ -55,8 +62,11 @@ impl Drop for SolutionLoad {
     }
 }
 
-/// Reads the solution, starts the host and forwards its reports, sending every outcome to `events`.
+/// Finishes the saves that were cut off in the solution, reads it and has the host evaluate its projects, sending every outcome to `events`. The other folders
+/// are looked through for such saves in the end, so that this holds up nothing.
 fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sender<SolutionLoadEvent>, host: &Mutex<Option<ProcessTree>>) {
+    let mut finisher = SaveFinisher::new(events);
+    finisher.finish_before_reading(solution_path);
     let solution = match SolutionFile::read(solution_path) {
         Ok(solution) => solution,
         Err(error) => {
@@ -65,12 +75,38 @@ fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sen
         }
     };
     let project_paths = solution.project_paths();
+    finisher.finish_missing(&project_paths);
+    let folders = folders_of(solution.folder(), &project_paths);
     let solution_folder = solution.folder().to_string_lossy().into_owned();
     send(events, SolutionLoadEvent::SolutionRead(solution));
-    if project_paths.is_empty() {
-        send(events, SolutionLoadEvent::Finished);
-        return;
+    let outcome = if project_paths.is_empty() { Ok(()) } else { evaluate_projects(solution_folder, &project_paths, options, events, host) };
+    send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
+    finisher.finish_the_rest(folders);
+}
+
+/// Returns `solution_folder` and those folders of the projects at `project_paths` that are not below it.
+fn folders_of(solution_folder: &Path, project_paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut folders = vec![solution_folder.to_path_buf()];
+    for folder in project_paths.iter().filter_map(|path| path.parent()) {
+        if !folders.iter().any(|known| PathDestination::by_name(folder).lies_in(known)) {
+            folders.push(folder.to_path_buf());
+        }
     }
+    folders
+}
+
+/// Has a new host evaluate the projects at `project_paths`, which it reports to `events`, and ends it.
+///
+/// # Errors
+///
+/// Returns why the host could not be started or stopped early.
+fn evaluate_projects(
+    solution_folder: String,
+    project_paths: &[PathBuf],
+    options: &HostLaunchOptions,
+    events: &Sender<SolutionLoadEvent>,
+    host: &Mutex<Option<ProcessTree>>,
+) -> Result<(), WorkspaceError> {
     let outcome = start_host(options, host).and_then(|connection| {
         let request = EvaluateProjectsRequest {
             request_id: RequestId::new(1),
@@ -80,7 +116,7 @@ fn load_solution(solution_path: &Path, options: &HostLaunchOptions, events: &Sen
         run_host_session(connection.reader, connection.writer, request, events)
     });
     end_host(host.lock().take().as_ref());
-    send(events, outcome.map_or_else(SolutionLoadEvent::Failed, |()| SolutionLoadEvent::Finished));
+    outcome
 }
 
 /// Starts the host and keeps its process in `host`.

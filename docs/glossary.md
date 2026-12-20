@@ -91,6 +91,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
   a **kind** that a feature registers (`QuestionKind`), and lists the **items** it is about (`QuestionItem`).
 - **Answer**: one of the things a question can be answered with, each with a button (`QuestionAnswer`). The **default
   answer** never loses anything and has the focus at first; the **way out** changes nothing, and Esc gives it.
+- **Unfinished save**: a save that a crash or a power failure has cut off (`UnfinishedSave`). Its new text is in a
+  **temporary file** whose name says which file it is for and how long and which text it has to hold. **Recovering** it
+  (`RecoveredSave`) makes that text the file, unless the file was changed since: then there are **two versions**, and
+  the user chooses.
+- **Saves folder**: the folder `.rt/saves` beside a solution file, where the temporary files are while files of the
+  solution are saved (`SavesFolder`, `SolutionSaves`).
 - **Save prompt**: the question whether to save documents with unsaved changes before they close, Rustide exits, or Git
   reads their files.
 - **Exit work**: what a feature has to finish before Rustide ends, such as changing a repository or writing a file, with the

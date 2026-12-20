@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use rustide_platform::fixtures::{SaveStep, start_whole_file};
 use tempfile::TempDir;
 
 use crate::{
@@ -159,6 +160,28 @@ fn finish_when_something_was_staged_meanwhile_should_not_commit_all() {
     assert!(matches!(&outcome, OperationOutcome::Failed { message, .. } if message.as_str().contains("staged")), "{outcome:?}");
     assert_eq!(files(&repository), before);
     assert_eq!(repository.git(["show", ":a.txt"]).ok().as_deref(), Some("staged"));
+}
+
+/// Covers GITBASE-099 and GITCONFLICT-025: a merge whose result equals the last commit is still finished by a commit beside a temporary file.
+#[test]
+fn finish_when_a_merge_changes_nothing_should_commit_it_and_leave_temporary_files_out() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    repository.commit_file("a.txt", "first\n").expect("git works");
+    repository.git(["checkout", "--quiet", "-b", "topic"]).expect("git works");
+    repository.commit_file("a.txt", "topic\n").expect("git works");
+    repository.git(["checkout", "--quiet", "main"]).expect("git works");
+    repository.commit_file("a.txt", "main\n").expect("git works");
+    repository.git(["merge", "--quiet", "--no-commit", "--strategy=ours", "topic"]).expect("git works");
+    drop(start_whole_file(&repository.path("a.txt"), b"cut off\n", SaveStep::MarkedComplete).expect("the save starts"));
+
+    // Act
+    let outcome = run_in(&repository).finish(&GitOperation::Commit { message: "merged".to_owned(), scope: CommitScope::AllChanges });
+
+    // Assert
+    assert!(matches!(&outcome, OperationOutcome::Succeeded { commit: Some(_) }), "{outcome:?}");
+    assert_eq!(repository.git(["log", "--format=%P", "-1"]).map(|parents| parents.split(' ').count()).ok(), Some(2));
+    assert_eq!(repository.git(["ls-files"]).ok().as_deref(), Some("a.txt"));
 }
 
 /// Covers GITBASE-032: nothing is committed when the user cancels before Git was started.

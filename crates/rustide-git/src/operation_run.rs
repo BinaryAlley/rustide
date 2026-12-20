@@ -99,9 +99,22 @@ impl OperationRun {
     /// Stages `paths`. Git gets them as plain names and not as patterns, which would take a folder for the files in it: where a deleted file was replaced by a
     /// folder, staging the deletion must not stage what is in the folder.
     fn stage(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        self.check_temporary_files(paths)?;
         self.check_conflicts(paths)?;
         self.check_presence(paths)?;
         self.change(&["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &zero_separated(paths))
+    }
+
+    /// Checks that none of `paths` is a temporary file of a save, unless Git tracks it already (GITBASE-099).
+    fn check_temporary_files(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
+        let temporary_files: Vec<&RepositoryPath> = paths.iter().filter(|path| path.is_temporary_file()).collect();
+        if temporary_files.is_empty() {
+            return Ok(());
+        }
+        let tracked = self.ask(&["ls-files", "-z"], |output| read_paths(output, |record| record.get(..)))?;
+        temporary_files.iter().find(|path| !tracked.contains(**path)).map_or(Ok(()), |path| {
+            Err(failed(&format!("{} was left by a save that was cut off. Such files stay out of Git, so nothing was staged.", path.to_shown_text())))
+        })
     }
 
     /// Checks that none of `paths` that are in conflict still holds a conflict marker (GITCONFLICT-021).
@@ -152,7 +165,7 @@ impl OperationRun {
     /// Makes a commit of `scope` with `message`, and returns its short id.
     ///
     /// All changes are staged first, and Git then commits what is staged, in one run that nothing has to follow. `git commit --all` would leave new files out,
-    /// and on Windows it would leave its lock behind when it is cancelled.
+    /// and on Windows it would leave its lock behind when it is cancelled. Temporary files of saves are left out (GITBASE-099).
     fn commit(&self, message: &str, scope: CommitScope) -> Result<Option<String>, OperationOutcome> {
         let lock = self.ask(&["rev-parse", "--path-format=absolute", "--git-path", "index.lock"], read_text)?;
         self.cancellation.set_index_lock(lock.into());
@@ -167,11 +180,35 @@ impl OperationRun {
         if !self.run_question(&["diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none"])? {
             return Err(failed("Some files were staged or came into conflict meanwhile. Look at them, then commit again."));
         }
-        let committed = self.change(&["add", all_files], b"").and_then(|()| self.commit_staged(message, last_commit.as_deref()));
+        let temporary_files = self.temporary_files()?;
+        let staged = if temporary_files.is_empty() || scope == CommitScope::ChangesToKnownFiles {
+            self.change(&["add", all_files], b"")
+        } else {
+            self.change(&["add", all_files, "--pathspec-from-file=-", "--pathspec-file-nul"], &everything_except(&temporary_files))
+        };
+        let committed = staged.and_then(|()| {
+            if !temporary_files.is_empty() && self.is_nothing_to_commit()? {
+                // Git would name the temporary files as ones that could be added.
+                return Err(failed("There is nothing to commit, because no file has changed that would be in the commit."));
+            }
+            self.commit_staged(message, last_commit.as_deref())
+        });
         committed.map_err(|outcome| match self.change(&["reset", "--quiet", "--", "."], b"") {
             Ok(()) => outcome,
             Err(problem) => with_problem(outcome, &problem),
         })
+    }
+
+    /// Returns the temporary files of saves in the folders of the repository that Git does not track.
+    fn temporary_files(&self) -> Result<Vec<RepositoryPath>, OperationOutcome> {
+        let new_files = self.ask(&["ls-files", "--others", "--exclude-standard", "-z"], |output| read_paths(output, |record| record.get(..)))?;
+        Ok(new_files.into_iter().filter(RepositoryPath::is_temporary_file).collect())
+    }
+
+    /// Returns whether a commit of what is staged would be empty. One that ends a merge may be.
+    fn is_nothing_to_commit(&self) -> Result<bool, OperationOutcome> {
+        Ok(self.run_question(&["diff", "--cached", "--quiet", "--no-ext-diff", "--ignore-submodules=none"])?
+            && !self.run_question(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])?)
     }
 
     /// Commits what is staged with `message`. `last_commit` is the commit before it.
@@ -315,6 +352,17 @@ fn zero_separated(paths: &[RepositoryPath]) -> Vec<u8> {
         bytes.push(0);
     }
     bytes
+}
+
+/// Returns the patterns, as Git reads them from its input, that stand for every file except `left_out`.
+fn everything_except(left_out: &[RepositoryPath]) -> Vec<u8> {
+    let mut patterns = b".\0".to_vec();
+    for path in left_out {
+        patterns.extend_from_slice(b":(top,exclude,literal)");
+        patterns.extend_from_slice(path.as_bytes());
+        patterns.push(0);
+    }
+    patterns
 }
 
 /// Reads the paths that `path_in` finds in the records of `output`, which each end with a zero byte.

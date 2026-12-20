@@ -6,24 +6,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[cfg(unix)]
-use crate::whole_file::unix::{open_for_replacing, sync_folder_of, write_like};
-#[cfg(windows)]
-use crate::whole_file::windows::{open_for_replacing, write_like};
-use crate::{PathDestination, temporary_file::TemporaryFile};
+use crate::{PathDestination, SavesFolder, saves_folder::place_below, temporary_file::TemporaryFile};
 
 #[cfg(windows)]
 mod access_rights;
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
+
+#[cfg(unix)]
+pub(crate) use crate::whole_file::unix as system;
+#[cfg(windows)]
+pub(crate) use crate::whole_file::windows as system;
 
 /// Gives the file at `path` the content `content`, or creates it. This blocks, so it belongs on a background thread.
 ///
-/// - The content goes to a new file in the same folder, which takes the place of the earlier one in one step once it is on the disk. So there is always either
-///   the earlier file or the new one, as a whole, also after a power failure. Only a power failure or the end of this process can leave the new file behind
-///   under its temporary name, which no [`FolderWatch`](crate::FolderWatch) reports.
+/// - The content goes to a temporary file beside the file. Once it is on the disk it is read again and compared, the name of the temporary file gets a mark
+///   that says so, and only then it takes the place of the earlier file. So everybody sees either the earlier file or the new one, as a whole.
+/// - On Windows there can be no file under the name `path` for a moment before this returns, because the system's own renaming has such a gap now and then.
+///   After that the new file is there.
+/// - When a power failure or the end of this process cuts the save off, the temporary file stays. [`UnfinishedSave`](crate::UnfinishedSave) finds it and
+///   finishes the save. No [`FolderWatch`](crate::FolderWatch) reports it.
 /// - When `path` is a link, the file that it leads to is written, over however many links. When there is nothing yet where it leads, the file is created there.
 /// - The file keeps its permission bits on Linux and macOS, and its access rights, attributes, streams and time of creation on Windows. On Linux and macOS it
 ///   also keeps its owner and group as far as this user may give files to them; otherwise the new file belongs to this user. Further access lists and extended
@@ -32,31 +36,128 @@ mod windows;
 ///
 /// # Errors
 ///
-/// Returns why the file could not be written: it is protected against writing, it is something else than a file, its links lead to each other, or what the
-/// operating system reported. Then everything is as it was.
+/// Returns why the file could not be written: it is protected against writing, it is something else than a file, its links lead to each other, the disk does
+/// not give back what was written, or what the operating system reported. Then everything is as it was.
 pub fn write_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    let target = file_behind_links(path)?;
-    let temporary = match fs::metadata(&target) {
-        Ok(metadata) => {
-            check_is_writable_file(&metadata)?;
-            let earlier = open_for_replacing(&target)?;
-            let temporary = TemporaryFile::create_beside(&target)?;
-            write_like(&earlier, &target, temporary.path(), content)?;
-            temporary
+    RunningSave::start(path, content, None)?.finish(content)
+}
+
+/// Does what [`write_whole_file`] does, with the temporary file in `saves` when the file is in its root or below it. Elsewhere, in Git's own data and in the
+/// hidden folder of a solution, and when `saves` is missing, cannot be written, is a link or would give the file something else than its own folder does, such
+/// as no encryption, the temporary file is beside the file. It is there as well when the way through `saves` fails, for example because that is on another
+/// disk, or because nobody may give the file the rights that only the system gives to one made in its folder.
+///
+/// # Errors
+///
+/// Returns what [`write_whole_file`] returns.
+pub fn write_whole_file_through(saves: &SavesFolder, path: &Path, content: &[u8]) -> io::Result<()> {
+    let save = RunningSave::start(path, content, Some(saves))?;
+    let is_in_folder = save.temporary.path().starts_with(saves.path());
+    match save.finish(content) {
+        // A save that fails has changed nothing and left nothing, so it can begin anew.
+        Err(error) if is_in_folder => {
+            tracing::debug!(%error, path = %path.display(), "a file is saved again with the temporary file beside it");
+            write_whole_file(path, content)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let temporary = TemporaryFile::create_beside(&target)?;
-            let mut file = File::options().write(true).open(temporary.path())?;
-            file.write_all(content)?;
-            file.sync_all()?;
-            temporary
+        finished => finished,
+    }
+}
+
+/// A save on its way, step by step. Dropping it before the end deletes what it has made.
+#[derive(Debug)]
+#[must_use]
+pub(crate) struct RunningSave {
+    /// The file that is saved, behind all links.
+    pub(crate) target: PathBuf,
+    /// The file as it was, open with every right that writing it anew needs, until the new one is like it. A new file has none.
+    pub(crate) earlier: Option<File>,
+    /// The new file.
+    pub(crate) temporary: TemporaryFile,
+}
+
+impl RunningSave {
+    /// Creates the temporary file for giving the file at `path` the content `content`, in `saves` if possible.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file cannot be written, as far as that is known by now.
+    pub(crate) fn start(path: &Path, content: &[u8], saves: Option<&SavesFolder>) -> io::Result<Self> {
+        let target = file_behind_links(path)?;
+        let (earlier, old) = match fs::metadata(&target) {
+            Ok(metadata) => {
+                check_is_writable_file(&metadata)?;
+                (Some(system::open_for_replacing(&target)?), Some(fs::read(&target)?))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+            Err(error) => return Err(error),
+        };
+        let temporary = match saves.and_then(|folder| create_in(folder, &target, old.as_deref(), content)) {
+            Some(created) => created,
+            None => TemporaryFile::create_beside(&target, old.as_deref(), content)?,
+        };
+        Ok(Self { target, earlier, temporary })
+    }
+
+    /// Writes `content` into the temporary file, makes that like the earlier file in everything else, and waits until it is on the disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the operating system when one of these is not possible.
+    pub(crate) fn write(&mut self, content: &[u8]) -> io::Result<()> {
+        if let Some(earlier) = self.earlier.take() {
+            return system::write_like(&earlier, &self.target, self.temporary.path(), content);
         }
-        Err(error) => return Err(error),
-    };
-    temporary.put_in_place(&target)?;
-    #[cfg(unix)]
-    sync_folder_of(&target);
-    Ok(())
+        let folder = self.target.parent().unwrap_or_else(|| Path::new(""));
+        if self.temporary.path().parent() != Some(folder) {
+            system::give_rights_of_folder(self.temporary.path(), folder)?;
+        }
+        let mut file = File::options().write(true).open(self.temporary.path())?;
+        file.write_all(content)?;
+        file.sync_all()
+    }
+
+    /// Reads the temporary file again and, when it holds `content`, marks it as complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the disk gives back something else, and the error of the operating system when the file cannot be read or marked.
+    pub(crate) fn mark_complete(&mut self, content: &[u8]) -> io::Result<()> {
+        if !self.temporary.holds(content)? {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "the disk does not give back what was written to it"));
+        }
+        self.temporary.mark_complete()
+    }
+
+    /// Leaves everything on the disk as it is, as a crash does. The save counts as running until the result is dropped.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(crate) fn leave(self) -> Option<File> {
+        self.temporary.release()
+    }
+
+    /// Takes all steps that are left.
+    ///
+    /// # Errors
+    ///
+    /// Returns why one of them was not possible.
+    fn finish(mut self, content: &[u8]) -> io::Result<()> {
+        self.write(content)?;
+        self.mark_complete(content)?;
+        self.temporary.put_in_place(&self.target)?;
+        #[cfg(unix)]
+        system::sync_folder_of(&self.target);
+        Ok(())
+    }
+}
+
+/// Creates the temporary file for `target`, which holds `old` or is a new one, in `saves`, or returns `None` when it has to be elsewhere.
+fn create_in(saves: &SavesFolder, target: &Path, old: Option<&[u8]>, content: &[u8]) -> Option<TemporaryFile> {
+    let place = place_below(saves.root(), target)?;
+    if !saves.is_usable() || !system::makes_same_files(saves.path(), target.parent()?) {
+        return None;
+    }
+    TemporaryFile::create_in(saves.path(), &place, old, content)
+        .inspect_err(|error| tracing::debug!(%error, folder = %saves.path().display(), "a temporary file goes beside its file"))
+        .ok()
 }
 
 /// Returns `path`, or where it leads when it is a link. Links on the way to its folder need no attention, because the new file takes the same way.
@@ -64,7 +165,7 @@ pub fn write_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
 /// # Errors
 ///
 /// Returns the error of the operating system when nobody can say where the link leads.
-fn file_behind_links(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn file_behind_links(path: &Path) -> io::Result<PathBuf> {
     if !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
         return Ok(path.to_path_buf());
     }

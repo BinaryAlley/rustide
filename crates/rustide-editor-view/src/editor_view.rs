@@ -27,11 +27,11 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, Span, StatusMessage, SurfaceCorner, TextField,
-    TextFieldEvent, TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, drop_in_background, first_beside_corner, first_to_show,
-    to_color,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
+    SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, UnfinishedSaves,
+    drop_in_background, first_beside_corner, first_to_show, to_color,
 };
-use rustide_workspace::TextFile;
+use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
 
 use crate::{
@@ -374,14 +374,19 @@ impl EditorView {
         let read = context.background_spawn(async move {
             let destination = access.follow(&path)?;
             files_in_change.settled(&destination).await;
-            Ok((destination, TextFile::read(&path)))
+            // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
+            let saves = RecoveredSave::of_file(&path);
+            Ok((destination, TextFile::read(&path), saves))
         });
         self.load_task = Some(context.spawn(async move |view, task_context| {
             let result = read.await;
             let finished = view.update(task_context, |this, update_context| {
                 this.is_refused = result.is_err();
-                let file = result.and_then(|(destination, file)| {
+                let file = result.and_then(|(destination, file, saves)| {
                     this.destination = Some(destination);
+                    for save in saves {
+                        UnfinishedSaves::report(update_context, save);
+                    }
                     file.map_err(|error| error.to_string())
                 });
                 this.finish_load(file, update_context);
@@ -990,10 +995,10 @@ impl EditorView {
             DocumentState::Failed(message) => return Task::ready(Err(message.clone())),
         };
         let path = self.path.clone();
-        let access = FileAccess::now(context);
+        let (access, saves) = (FileAccess::now(context), OpenSolutionSaves::now(context));
         let write = context.background_spawn(async move {
             access.check_on_disk(&path)?;
-            TextFile::write(&path, &text, encoding).map_err(|error| error.to_string())
+            saves.write(&path, &text, encoding).map_err(|error| error.to_string())
         });
         context.spawn(async move |view, task_context| {
             write.await?;
