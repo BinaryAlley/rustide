@@ -57,10 +57,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   closes, not with every letter (decision).
 - **QUICKFIND-006** (stage 1) — Each editor has a box of its own, and it stays open when the user goes to another document
   and back (inferred). Each keeps its own text and place while it is open; the options are the same in all of them. One
-  that is opened later begins with the last text, and Ctrl+F in an
-  open one keeps its own text where the editor has no word at the caret (decision, 2026-12-20). The box closes with its document and does not come back after a
-  restart. Without an open document the commands are disabled; from a tool window that has no Ctrl+F of its own, Ctrl+F
-  opens the box of the active document (decision).
+  that is opened later begins with the last text, and Ctrl+F in an open one keeps its own text where the editor has no
+  word at the caret (decision, 2026-12-20). The box closes with its document and does not come back after a restart.
+  Without an open document the commands are disabled; from a tool window that has no Ctrl+F of its own, Ctrl+F opens the
+  box of the active document (decision).
 - **QUICKFIND-008** (stage 1) — **Keys.** While the focus is in the box, Alt+C, Alt+W, Alt+E, Alt+R, Alt+A and Alt+V belong to it
   and not to the menu bar (MENUBAR-003). Ctrl+Z undoes what was typed in the box (UNDOREDO-012). All other shortcuts
   work as everywhere (decision).
@@ -122,6 +122,7 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | Match case; Match whole word | Match case (Alt+C); Match whole word (Alt+W) |
   | Use regular expressions; Preserve case | Use Regular Expressions (Alt+E); Preserve case (Alt+V) |
   | Replace Next; Replace All | Replace next (Alt+R); Replace all (Alt+A) |
+  | "(a)+" | Insert an expression (decision, 2026-12-20) |
   | Where to search | the label of the place, such as "Current document" |
 
   The small arrow at Find Next and the grip have none. After Find Previous the button says "Find Previous (Shift+F3)"
