@@ -53,6 +53,46 @@ fn for_outcome_when_nothing_failed_should_have_information_about_commits_only() 
     }
 }
 
+/// Covers GITBASE-035: for an unknown author the bar keeps its own words and adds Git's line, and no line when Git said none.
+#[test]
+fn for_outcome_when_the_author_is_unknown_should_add_only_what_git_said() {
+    // Arrange
+    let prefix = "Could not commit, because Git does not know the name and e-mail address for your commits.";
+    let cases = [
+        ("Author identity unknown\n\n*** Please tell me who you are.\n", format!("{prefix} Author identity unknown")),
+        ("", prefix.to_owned()),
+        ("hint: please configure your name\n", prefix.to_owned()),
+        ("https://ada:s3cret@example.invalid/x\n", format!("{prefix} https://***@example.invalid/x")),
+    ];
+
+    for (output, expected) in cases {
+        let outcome = OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, message: GitMessage::from_output(output.as_bytes()) };
+
+        // Act
+        let message = BarMessage::for_outcome(OperationKind::Commit, Some(&outcome), false);
+        let text = message.as_ref().map_or_default(BarMessage::text).to_owned();
+
+        // Assert
+        assert_eq!(text, expected, "case: {output:?}");
+        assert!(!text.contains("s3cret"), "case: {output:?}");
+    }
+}
+
+/// Covers GITBASE-035: when Git names no reason for a lock, the bar's sentences are joined by one space.
+#[test]
+fn for_outcome_when_a_locked_failure_has_no_reason_should_join_its_sentences_with_one_space() {
+    // Arrange
+    let outcome = OperationOutcome::Failed { reason: FailureReason::Locked, message: GitMessage::from_output(b"") };
+
+    // Act
+    let message = BarMessage::for_outcome(OperationKind::Stage, Some(&outcome), false);
+    let text = message.as_ref().map_or_default(BarMessage::text).to_owned();
+
+    // Assert
+    assert!(text.contains("repository.") && text.contains("The lock file"), "{text}");
+    assert!(!text.contains("  "), "the sentences are joined by one space: {text:?}");
+}
+
 #[test]
 fn to_json_when_there_are_details_should_hold_all_that_git_wrote() {
     // Arrange

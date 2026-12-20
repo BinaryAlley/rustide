@@ -1023,3 +1023,123 @@ fn message_bar_when_staging_fails_during_a_rebase_should_keep_the_failure_until_
     assert!(failed.contains("index locked"), "the failure stays while the rebase goes on: {failed:?}");
     assert!(after_closing.to_lowercase().contains("terminal"), "the rebase is named once the failure is closed: {after_closing:?}");
 }
+
+/// Covers GITCONFLICT-003 and GITBASE-034: when a rebase begins while an older information message is in the bar, the bar says that the rebase has
+/// to be finished in a terminal.
+#[test]
+fn message_bar_when_a_rebase_begins_after_a_commit_succeeded_should_name_the_rebase() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let before_commit = snapshot_of(RepositorySnapshotOverrides { files: Override::Fixed(vec![modified("a.txt")]), ..RepositorySnapshotOverrides::default() });
+    let clean = snapshot_of(RepositorySnapshotOverrides { files: Override::Fixed(Vec::new()), ..RepositorySnapshotOverrides::default() });
+    let rebasing = RepositorySnapshot { ongoing_operation: Some(rebase), ..before_commit.clone() };
+    let mut changes = ChangesWindow::with_snapshot(&before_commit).expect("the window opens");
+    changes.run("git.set-commit-message", &[("text", "Fix")]);
+    changes.run("git.commit-all", &[]);
+    changes.git.shell.end_next_operation(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }, &clean).expect("the commit ran");
+    let after_commit = changes.bar_text();
+
+    // Act
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(rebasing))).expect("the repository is read");
+    let after_rebase = changes.bar_text();
+
+    // Assert
+    assert!(after_commit.contains("1a2b3c4d"), "the commit is named first: {after_commit:?}");
+    assert!(after_rebase.to_lowercase().contains("terminal"), "the bar names the rebase that began: {after_rebase:?}");
+}
+
+/// Covers GITCONFLICT-003: the notice goes away by itself when the rebase ends while the notice is still shown.
+#[test]
+fn message_bar_when_a_rebase_ends_while_its_notice_is_shown_should_take_the_notice_away() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let rebasing = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let ended = snapshot_of(RepositorySnapshotOverrides { files: Override::Fixed(vec![modified("a.txt")]), ..RepositorySnapshotOverrides::default() });
+    let mut changes = ChangesWindow::with_snapshot(&rebasing).expect("the window opens");
+    let shown = changes.bar_text();
+
+    // Act
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(ended))).expect("the repository is read");
+    let after_ending = changes.bar_text();
+
+    // Assert
+    assert!(shown.to_lowercase().contains("terminal"), "the rebase is named while it goes on: {shown:?}");
+    assert_eq!(after_ending, "", "the notice goes when the rebase is over");
+}
+
+/// Covers GITCHANGES-007: the Amend check box has a tooltip that opens below it while the pointer rests on it.
+#[test]
+fn amend_when_the_pointer_rests_on_it_should_show_its_tooltip_below() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+    let amend = changes.bounds("git-amend");
+
+    // Act
+    changes.git.point_at("git-amend");
+    changes.git.shell.pass(Duration::from_secs(2));
+
+    // Assert
+    assert!(changes.is_drawn("tooltip"), "the Amend check box has a tooltip");
+    let tooltip = changes.bounds("tooltip");
+    assert!(tooltip.top() >= amend.bottom(), "the tooltip opens below it: {tooltip:?}, {amend:?}");
+}
+
+/// Covers GITCHANGES-007 and GITCHANGES-035: an enabled Commit button with an empty message has no tooltip.
+#[test]
+fn commit_button_when_it_is_enabled_with_an_empty_message_should_have_no_tooltip() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+
+    // Act
+    changes.git.point_at(COMMIT_BUTTON);
+    changes.git.shell.pass(Duration::from_secs(2));
+
+    // Assert
+    assert_eq!(changes.field("/commitButton/isEnabled"), Some(json!(true)));
+    assert!(!changes.is_drawn("tooltip"), "the Commit button has no tooltip of its own");
+}
+
+/// Covers GITCONFLICT-003: once the user closed the notice of a rebase, it stays closed while an operation runs and ends in the same rebase.
+#[test]
+fn message_bar_when_the_rebase_notice_was_closed_and_an_operation_runs_should_stay_closed() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+    changes.run("git.close-message", &[]);
+
+    // Act
+    changes.run("git.stage-all", &[]);
+    changes.git.shell.end_next_operation(DONE, &snapshot).expect("staging ran");
+    let after_staging = changes.bar_text();
+
+    // Assert
+    assert_eq!(after_staging, "", "the closed notice does not come back while the rebase goes on");
+}

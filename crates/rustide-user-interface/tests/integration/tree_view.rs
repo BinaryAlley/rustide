@@ -409,3 +409,62 @@ fn render_when_a_row_has_a_long_name_and_a_dimmed_suffix_should_keep_the_suffix_
     let suffix = suffix.expect("the dimmed suffix is drawn");
     assert!(suffix.size.width > px(0.0) && suffix.left() >= row.left() && suffix.right() <= row.right(), "the suffix stays in the row: {suffix:?}, {row:?}");
 }
+
+/// Covers GITCONFLICT-011 and GITCHANGES-048: in a narrow tree a deep file in conflict keeps its dimmed suffix within the row and apart from the letter.
+#[test]
+fn render_when_a_deep_conflict_row_has_little_room_should_keep_the_suffix_and_the_letter_apart() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new().with_name("conflict"));
+    let row = TreeRow::new(5, "Clash.cs", "file").with_letter("C").with_dimmed_suffix(" [deleted by incoming]");
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(vec![row], None, view_context)));
+    window.simulate_resize(size(px(250.0), px(100.0)));
+    window.run_until_parked();
+    let row_bounds = window.debug_bounds("conflict-row-0").expect("the row is drawn");
+    let letter = window.debug_bounds("conflict-row-0-letter").expect("the letter is drawn");
+
+    // Act
+    let suffix = window.debug_bounds("conflict-row-0-text-suffix").expect("the suffix is drawn");
+
+    // Assert
+    assert!(suffix.right() <= letter.left(), "the suffix ends before the letter: {suffix:?}, {letter:?}, {row_bounds:?}");
+    assert!(suffix.left() >= row_bounds.left() && suffix.right() <= row_bounds.right(), "the suffix stays in the row: {suffix:?}, {row_bounds:?}");
+}
+
+/// Covers GITCONFLICT-011 and SESEARCH-043: a search highlight of a row with a dimmed suffix paints a box behind the matched letters of the name and
+/// another behind those of the suffix.
+#[test]
+fn render_when_a_row_has_a_dimmed_suffix_and_highlights_should_paint_a_box_behind_each_match() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new().with_name("highlighted"));
+    let suffix_start = "Clash.cs".len();
+    let row = TreeRow {
+        highlights: vec![ByteOffset::new(0)..ByteOffset::new(5), ByteOffset::new(suffix_start + 2)..ByteOffset::new(suffix_start + 6)],
+        ..TreeRow::new(0, "Clash.cs", "file")
+    }
+    .with_dimmed_suffix(" [both modified]");
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(vec![row], None, view_context)));
+    window.simulate_resize(size(px(400.0), px(100.0)));
+    window.run_until_parked();
+    let row_bounds = window.debug_bounds("highlighted-row-0").expect("the row is drawn");
+    let suffix = window.debug_bounds("highlighted-row-0-text-suffix").expect("the suffix is drawn");
+
+    // Act
+    let highlights = painted_highlights(window);
+
+    // Assert
+    let [in_name, in_suffix] = highlights.as_slice() else { panic!("one box in the name and one in the suffix: {highlights:?}") };
+    let scale_factor = window.update(|drawn, _| drawn.scale_factor());
+    let left = |highlight: &Bounds<ScaledPixels>| highlight.origin.x.as_f32() / scale_factor;
+    let width = |highlight: &Bounds<ScaledPixels>| highlight.size.width.as_f32() / scale_factor;
+    assert!(left(in_name) < suffix.left().as_f32(), "the first box is in the name: {in_name:?}, {suffix:?}");
+    assert!(
+        left(in_suffix) >= suffix.left().as_f32() && left(in_suffix) + width(in_suffix) <= suffix.right().as_f32(),
+        "the second box is in the suffix: {in_suffix:?}, {suffix:?}"
+    );
+    assert!(width(in_name) > width(in_suffix) && width(in_suffix) > 0.0, "five letters, then four: {highlights:?}");
+    assert!(highlights.iter().all(|highlight| (highlight.center().y.as_f32() / scale_factor) >= row_bounds.top().as_f32()), "{highlights:?}");
+}

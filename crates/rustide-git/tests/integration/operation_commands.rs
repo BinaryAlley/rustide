@@ -446,6 +446,56 @@ fn stage_when_it_takes_long_should_be_named_in_the_status_bar() {
     assert_eq!(text(&shell), before, "the text goes with the operation");
 }
 
+/// Covers GITBASE-015 and GITBASE-031: when another solution is opened while an operation names itself in the status bar, the status bar is put back
+/// and the operation's end does not write over it again.
+#[test]
+fn stage_when_another_solution_is_opened_while_it_is_named_should_put_the_status_bar_back() {
+    // Arrange
+    let snapshot = simple_snapshot();
+    let other = RepositorySnapshot { top_folder: work_path("../Another"), ..simple_snapshot() };
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    let text = |shown: &GitShell| shown.context.read(StatusMessage::text).to_string();
+    let before = text(&shell);
+    let number = number(&shell.run("git.stage-all", &[]));
+    shell.pass(Duration::from_millis(600));
+    let named = text(&shell);
+
+    // Act
+    shell.open_solution(&other.top_folder);
+    shell.answer_reads(&other);
+    let after_switch = text(&shell);
+    shell.context.update(|app| StatusMessage::set(app, "untouched"));
+    let _ended = shell.next_operation().expect("the first operation runs").end(DONE);
+    shell.answer_reads(&other);
+
+    // Assert
+    assert!(number.is_some());
+    assert!(named != before && named.to_lowercase().contains("stag"), "the operation named itself: {named:?}");
+    assert_eq!(after_switch, before, "the new solution's status bar is as it was before the operation");
+    assert_eq!(text(&shell), "untouched", "the operation's end leaves what came after it");
+}
+
+/// Covers GITBASE-015 and GITBASE-031: an operation whose solution is replaced before it takes long never names itself in the new solution's status bar.
+#[test]
+fn stage_when_its_solution_is_gone_before_it_is_named_should_not_name_itself_later() {
+    // Arrange
+    let snapshot = simple_snapshot();
+    let other = RepositorySnapshot { top_folder: work_path("../Another"), ..simple_snapshot() };
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    let text = |shown: &GitShell| shown.context.read(StatusMessage::text).to_string();
+    let before = text(&shell);
+    shell.run("git.stage-all", &[]);
+
+    // Act
+    shell.open_solution(&other.top_folder);
+    shell.answer_reads(&other);
+    shell.pass(Duration::from_millis(600));
+
+    // Assert
+    assert_eq!(text(&shell), before, "the new solution's status bar stays as it was");
+    assert_eq!(field(&shell.repository(), "/runningOperation"), Some(Value::Null));
+}
+
 /// Covers GITBASE-033: closing the solution gives an operation five seconds and then cancels it, if it can be cancelled.
 #[test]
 fn close_when_an_operation_runs_should_cancel_it_only_after_five_seconds() {

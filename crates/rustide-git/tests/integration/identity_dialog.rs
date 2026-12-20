@@ -6,8 +6,8 @@ use std::fs;
 use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, Pixels, VisualTestContext, px, size};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_git::{
-    COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, FailureReason, GitMessage, GitOperation, IdentityScope, OperationOutcome, RepositoryReading,
-    RepositorySnapshot,
+    COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, FailureReason, GitMessage, GitOperation, GitVersion, IdentityScope, OperationOutcome,
+    RepositoryReading, RepositorySnapshot,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides, TestRepository},
     register_git_changes_window,
 };
@@ -987,4 +987,131 @@ fn dialog_window_when_open_should_keep_the_main_window_from_taking_clicks() {
     assert_eq!((clicked_during, clicked_after), (true, true), "the commit button was there to be clicked");
     assert!(!started_during, "the click did not reach the main window while the dialog was open");
     assert!(started_after, "it works again after the dialog closed");
+}
+
+/// Covers GITBASE-043 and QUESTION-025: Space presses the focused button, here Cancel, which closes the dialog without writing anything.
+#[test]
+fn dialog_window_when_space_is_pressed_on_the_focused_cancel_button_should_close_without_writing() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    dialog.simulate_input("Ada Example");
+    dialog.simulate_keystrokes("tab tab tab tab tab");
+    let before = (bar_text(&git.shell), git.shell.commit_message(), field(&git.shell.repository(), "/operations"));
+
+    // Act
+    dialog.simulate_keystrokes("space");
+    git.shell.context.run_until_parked();
+    git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(identity(&git.shell), Value::Null, "the dialog closed");
+    assert_eq!(window_count(&git), 1, "its window closed");
+    let after = (bar_text(&git.shell), git.shell.commit_message(), field(&git.shell.repository(), "/operations"));
+    assert_eq!(after, before, "nothing was written and the bar and the message stayed");
+    assert!(git.shell.next_operation().is_none());
+}
+
+/// Covers GITBASE-043 and QUESTION-025: Enter presses the focused button, here Cancel, which closes the dialog without writing anything.
+#[test]
+fn dialog_window_when_enter_is_pressed_on_the_focused_cancel_button_should_close_without_writing() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    dialog.simulate_input("Ada Example");
+    dialog.simulate_keystrokes("tab tab tab tab tab");
+    let before = (bar_text(&git.shell), git.shell.commit_message(), field(&git.shell.repository(), "/operations"));
+
+    // Act
+    dialog.simulate_keystrokes("enter");
+    git.shell.context.run_until_parked();
+    git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(identity(&git.shell), Value::Null, "the dialog closed");
+    assert_eq!(window_count(&git), 1, "its window closed");
+    let after = (bar_text(&git.shell), git.shell.commit_message(), field(&git.shell.repository(), "/operations"));
+    assert_eq!(after, before, "nothing was written and the bar and the message stayed");
+    assert!(git.shell.next_operation().is_none());
+}
+
+/// Covers GITBASE-043: opening the dialog while it is open keeps its one window and what was typed into its fields.
+#[test]
+fn dialog_window_when_the_dialog_is_opened_again_should_keep_its_window_and_fields() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    dialog.simulate_input("Ada Example");
+    git.shell.context.run_until_parked();
+
+    // Act
+    let outcome = git.shell.run(OPEN, &[]);
+    git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(window_count(&git), 2, "the dialog is in one window only");
+    assert_eq!(identity(&git.shell).get("name"), Some(&json!("Ada Example")), "what was typed stays");
+}
+
+/// Covers GITBASE-043, GITBASE-096 and GITBASE-100: what commands put into the open dialog shows in its fields and choices.
+#[test]
+fn dialog_window_when_commands_fill_it_should_show_them_in_its_fields_and_choices() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    git.shell.run(SET_NAME, &[("name", "Ada Example")]);
+    git.shell.run(SET_EMAIL, &[("email", "ada@example.invalid")]);
+    git.shell.run(SET_SCOPE, &[("scope", "repository")]);
+    git.window.run_until_parked();
+    dialog.run_until_parked();
+
+    // Act
+    dialog.simulate_input("!");
+    git.shell.context.run_until_parked();
+    let dots = ["identity-scope-all-radio-dot", "identity-scope-repository-radio-dot"].map(|selector| dialog.debug_bounds(selector).is_some());
+
+    // Assert
+    assert_eq!(identity(&git.shell).get("name"), Some(&json!("Ada Example!")), "the typing goes on from what the command put in the field");
+    assert_eq!(dots, [false, true], "the choice follows the command");
+}
+
+/// Covers GITBASE-004 and GITBASE-043: without a usable repository the dialog does not open, whatever the state says.
+#[test]
+fn open_identity_dialog_when_there_is_no_usable_repository_should_refuse_in_every_state() {
+    // Arrange
+    let version = GitVersion::parse("git version 2.10.2").expect("it is a version");
+    let cases = [
+        ("the solution lies in no repository", RepositoryReading::NoRepository),
+        ("Git is not installed", RepositoryReading::GitNotFound),
+        ("Git is too old", RepositoryReading::GitTooOld { installed: version, needed: GitVersion::MINIMUM }),
+        ("the repository cannot be read", RepositoryReading::Unreadable { message: GitMessage::from_output(b"fatal: no") }),
+    ];
+
+    for (case, reading) in cases {
+        let mut shell = GitShell::new().expect("the service can be created");
+        shell.open_solution(&work_folder());
+        shell.answer_next(reading).expect("the repository is read");
+
+        // Act
+        let outcome = shell.run(OPEN, &[]);
+
+        // Assert
+        assert!(!refusal(&outcome).is_empty(), "case: {case}: {outcome:?}");
+        assert_eq!(identity(&shell), Value::Null, "case: {case}");
+        assert!(shell.next_operation().is_none(), "case: {case}");
+    }
+    let mut reading = GitShell::new().expect("the service can be created");
+    reading.open_solution(&work_folder());
+    let while_reading = reading.run(OPEN, &[]);
+    assert!(!refusal(&while_reading).is_empty(), "while the repository is still read: {while_reading:?}");
+    assert_eq!(identity(&reading), Value::Null);
 }

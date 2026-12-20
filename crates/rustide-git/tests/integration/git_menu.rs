@@ -1,9 +1,9 @@
 //! Behavior tests for the Git menu (specs/git/git-menu.md), read as automation reads it through `shell.menus` and the command registry.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{App, AppContext as _, TestAppContext};
-use rustide_commands::{AgentAccess, CommandAvailability, CommandId, CommandOutcome, PermissionNeed};
+use rustide_commands::{AgentAccess, Command, CommandAvailability, CommandId, CommandOutcome, PermissionNeed};
 use rustide_git::{
     COMMIT, GitMessage, GitService, GitServiceOptions, GitVersion, RepositoryReading, RepositorySnapshot,
     fixtures::{FakeOperationRunner, FakeRepositoryReader, RepositorySnapshotFixture, RepositorySnapshotOverrides},
@@ -11,7 +11,7 @@ use rustide_git::{
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
-    CommandDispatcher, DocumentWell, PUSH, RUN_PROGRAMS, SolutionService, StateRegistry, StatusMessage, main_menus, register_shell_commands,
+    CommandDispatcher, CommandHandler, DocumentWell, PUSH, RUN_PROGRAMS, SolutionService, StateRegistry, StatusMessage, main_menus, register_shell_commands,
     register_shell_states,
 };
 use rustide_workspace::HostLaunchOptions;
@@ -365,4 +365,23 @@ fn git_menu_when_the_git_feature_is_not_registered_should_be_empty_and_filled_by
     let rows = with_feature.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
     assert!(rows.iter().any(|row| row.get("command") == Some(&json!("git.commit-or-stash"))), "the feature fills the menu: {with_feature}");
     assert!(rows.iter().any(|row| row.get("label") == Some(&json!("Local Repositories..."))), "the feature fills the menu: {with_feature}");
+}
+
+/// Covers GITMENU-005, GITBASE-070 and NOTDONE-005: the command of View > Git Repository is a placeholder, so the feature that brings the window
+/// replaces it and its rows turn normal.
+#[test]
+fn view_git_repository_when_its_feature_registers_it_should_replace_the_placeholder() {
+    // Arrange
+    let shell = shell_after(RepositoryReading::Ready(Box::new(snapshot()))).expect("the shell can be set up");
+
+    // Act
+    let registered = shell.context.update(|app| {
+        let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+        CommandDispatcher::register(app, Command::new(CommandId::new("view.git-repository"), "Git Repository"), Some(handler))
+    });
+    let is_implemented = shell.context.read(|app| CommandDispatcher::is_implemented(app, CommandId::new("view.git-repository")));
+
+    // Assert
+    assert!(registered.is_ok(), "the placeholder gives way to the command: {registered:?}");
+    assert!(is_implemented, "the command of the Git Repository window works now");
 }

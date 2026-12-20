@@ -396,6 +396,25 @@ fn start_operation_when_signing_fails_should_make_no_commit() {
     assert_eq!((files_now(&repository), repository.git(["rev-parse", "HEAD"]).ok()), before);
 }
 
+/// Covers GITBASE-044: the line ending rules of the user's Git configuration convert what is committed as they do on the command line.
+#[test]
+fn start_operation_when_line_endings_are_converted_should_commit_what_git_stores() {
+    // Arrange
+    let repository = repository_with(&["a.txt"]).expect("git works");
+    repository.git(["config", "core.autocrlf", "true"]).expect("git works");
+    repository.write("a.txt", "first\r\nsecond\r\n").expect("the folder is writable");
+
+    // Act
+    let outcome = run(&repository, commit("converted", CommitScope::AllChanges));
+
+    // Assert
+    let stored = repository.git(["ls-files", "--eol", "a.txt"]).expect("git works");
+    let message = repository.git(["log", "--format=%s", "-1"]).expect("git works");
+    assert!(matches!(outcome, Some(OperationOutcome::Succeeded { commit: Some(_) })), "{outcome:?}");
+    assert!(stored.contains("i/lf") && stored.contains("w/crlf"), "the index holds LF and the folder CRLF: {stored:?}");
+    assert_eq!(message, "converted");
+}
+
 /// Covers GITBASE-035. What was staged can be gone when the commit begins, and Git does not call that an error.
 #[test]
 fn start_operation_when_there_is_nothing_to_commit_should_fail_with_what_git_says() {

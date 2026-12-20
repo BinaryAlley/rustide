@@ -336,6 +336,45 @@ fn toolbar_state_when_a_button_opens_a_menu_should_keep_its_command_and_list_the
     assert_eq!(button.pointer("/dropDown/rows/1/kind"), Some(&json!("separator")));
 }
 
+/// Covers GITREMOTE-003, NOTDONE-002 and NOTDONE-005: a button that opens a menu is implemented exactly while at least one command row of its menu is,
+/// also when that row lies in a submenu.
+#[test]
+fn toolbar_state_when_a_button_opens_a_menu_should_mark_it_by_whether_a_row_works() {
+    // Arrange
+    let context = TestAppContext::single();
+    let placeholder_row = CommandId::new("test.placeholder-row");
+    let registered_row = CommandId::new("test.registered-row");
+    let unimplemented_row = CommandId::new("test.unimplemented-row");
+    context
+        .update(|app| {
+            CommandDispatcher::register_placeholder(app, Command::new(placeholder_row, "Later"))?;
+            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+            CommandDispatcher::register(app, Command::new(registered_row, "Works"), Some(Rc::clone(&handler)))?;
+            CommandDispatcher::register(app, Command::new(unimplemented_row, "Never").not_implemented(), Some(handler))
+        })
+        .expect("the ids are new");
+    let cases: [(&str, Vec<MenuItem>, bool); 4] = [
+        ("empty", Vec::new(), false),
+        ("only placeholders", vec![MenuItem::Command(placeholder_row), MenuItem::Separator], false),
+        ("only an unimplemented command", vec![MenuItem::Command(unimplemented_row)], false),
+        ("a working row in a submenu", vec![MenuItem::Separator, MenuItem::Submenu { label: "More", items: vec![MenuItem::Command(registered_row)] }], true),
+    ];
+
+    // Act
+    let shown: Vec<bool> = cases
+        .iter()
+        .map(|(_, rows, _)| {
+            let items = [ToolbarItem::Button(ToolbarButton::new(CommandId::new("test.menu"), "additional-operations", "More").with_menu(rows.clone()))];
+            context.read(|app| toolbar_state(&items, app).pointer("/0/isImplemented") == Some(&json!(true)))
+        })
+        .collect();
+
+    // Assert
+    for ((case, _, expected), is_implemented) in cases.iter().zip(shown) {
+        assert_eq!(is_implemented, *expected, "case: {case}");
+    }
+}
+
 /// Covers GITREMOTE-001: a button that opens a menu runs no command itself and has no drop-down part.
 #[test]
 fn click_when_a_button_opens_a_menu_should_not_run_its_command_or_show_a_drop_down_part() {
