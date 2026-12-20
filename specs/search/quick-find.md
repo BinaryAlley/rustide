@@ -57,7 +57,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   closes, not with every letter (decision).
 - **QUICKFIND-006** (stage 1) — Each editor has a box of its own, and it stays open when the user goes to another document
   and back (inferred). Each keeps its own text and place while it is open; the options are the same in all of them. One
-  that is opened later begins with the last text. The box closes with its document and does not come back after a
+  that is opened later begins with the last text, and Ctrl+F in an
+  open one keeps its own text where the editor has no word at the caret (decision, 2026-12-20). The box closes with its document and does not come back after a
   restart. Without an open document the commands are disabled; from a tool window that has no Ctrl+F of its own, Ctrl+F
   opens the box of the active document (decision).
 - **QUICKFIND-008** (stage 1) — **Keys.** While the focus is in the box, Alt+C, Alt+W, Alt+E, Alt+R, Alt+A and Alt+V belong to it
@@ -265,6 +266,11 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - Replace All stays inside, the area grows and shrinks with the new texts and stays, and one Undo takes everything back,
     with the area and the marks. When nothing is left of it, the place is Current document (decision).
   - Find All names "Selection" as the place, and Refresh searches the place where it has moved to.
+  - Chosen from the list with several carets it is what the main one selects. Ctrl+F with nothing selected keeps a
+    Selection that is being searched, and several selected lines choose it also in a box that is open with another place
+    (decision, 2026-12-20).
+  - Once the document is closed, Refresh of the results of a part of it is refused, as nobody knows any more where that is
+    (decision, 2026-12-20; the same for a block).
   - In the state `place` is `selection`, and `searchedRange` is where it is; it is null for the places that are not a part
     of the document. Agents cannot choose it; they give Find in Files a text.
 - **QUICKFIND-035** (stage 3) — **The wider places in detail** (decision, 2026-12-19):
@@ -348,6 +354,10 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - The commands are `edit.incremental-search` and `edit.reverse-incremental-search`, for the user only. The state
     `quick-find.incremental-search` is `{ path, text, isBackwards, isFound }`, or null (decision).
 - **QUICKFIND-038** (stage 3) — **Current block** is a place that limits the search to the block around the caret.
+  - More about the label (decision, 2026-12-20): of several variables in one declaration the first name counts, default
+    values and modifiers of parameters are left out, and type parameters and the name of an explicit interface are shown.
+    Undo and Redo do not count as moving the caret, so the block stays. While the block is not known yet, as right after
+    opening a large file, the steps wait for it, and Find All is refused.
   - **In the list** it is the first row, before "Selection" and "Current document" (observed, 2026-12-20).
   - **Which block** (observed, 2026-12-20): the innermost declaration around the caret, also without a body: a method,
     constructor, finalizer, operator, property, indexer, event, field, enum member, delegate, class, struct, record,
