@@ -17,6 +17,7 @@ mod closed_folders;
 mod color_tabs_by;
 mod column_arrangement;
 mod column_list;
+mod column_sorting;
 mod command_dispatcher;
 mod compared_content;
 mod compared_version;
@@ -254,6 +255,7 @@ pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
 pub use column_arrangement::ColumnArrangement;
 pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook};
+pub use column_sorting::{ColumnSorting, SortDirection, SortValue};
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,
     StartingCommandHandler, ToolWindowCommandEnablement, UserCommandListener, agent_refusal,

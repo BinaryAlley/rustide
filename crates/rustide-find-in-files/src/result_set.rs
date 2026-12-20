@@ -12,7 +12,7 @@ use rustide_commands::CommandOrigin;
 use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEditsEvent, FileSearchOutcome, FileSearches, ListSelection, NewText, SettingsRegistry, StatePart, StatusMessage,
+    ColumnSorting, CommandDispatcher, DocumentEditsEvent, FileSearchOutcome, FileSearches, ListSelection, NewText, SettingsRegistry, StatePart, StatusMessage,
     drop_in_background,
 };
 use rustide_workspace::EditLog;
@@ -29,7 +29,7 @@ use crate::{
     result_filters::ResultFilters,
     result_list::{MovedPlaces, PlacesToMove, ResultList},
     result_rows::ResultRows,
-    result_showing::ShowingResults,
+    result_showing::{HidingResults, ShowingResults},
     results_toolbar::{description, summary},
     row_order::RowOrder,
     search_access::SearchAccess,
@@ -78,8 +78,12 @@ pub(crate) struct ResultSet {
     pub(crate) grouping: Grouping,
     /// The groupings that were used since the window opened beside those that are always offered, in the order in which they were (FINDFILES-088).
     pub(crate) used_groupings: Vec<Grouping>,
+    /// The column that they are sorted by inside of their groups (FINDFILES-090). It stays for the next search until the window is closed.
+    pub(crate) sorting: Option<ColumnSorting>,
     /// Whether they are shown as plain text, in no groups then (FINDFILES-036).
     pub(crate) is_list_view: bool,
+    /// Hides all values of a column in the background, while that takes long.
+    pub(crate) hiding: Option<HidingResults>,
     /// Finds out in the background which results are shown, while that takes long.
     pub(crate) showing: Option<ShowingResults>,
     /// The edits that results do not follow yet, or that a search which runs has to know, and those that were not saved, which closing a document can take
@@ -137,7 +141,9 @@ impl ResultSet {
             filters: ResultFilters::default(),
             grouping,
             used_groupings: Vec::new(),
+            sorting: None,
             is_list_view,
+            hiding: None,
             showing: None,
             edits,
             edited: BTreeSet::new(),
@@ -222,6 +228,7 @@ impl ResultSet {
         let mut waiting: VecDeque<(PlannedSearch, Arc<SearchAccess>)> = searches.iter().cloned().map(with_access).collect::<Result<_, String>>()?;
         let Some((first, access)) = waiting.pop_front() else { return Ok(()) };
         let run = self.begin_run(&first, TextPattern::new(&first.choices.query)?, access, context)?;
+        self.finish_hiding(context);
         let filters = self.filters.clone();
         self.empty_results(context);
         self.filters = filters;
@@ -280,6 +287,7 @@ impl ResultSet {
         self.is_open = false;
         self.is_kept = false;
         self.used_groupings.clear();
+        self.sorting = None;
         self.empty_results(context);
         context.notify();
     }
@@ -357,6 +365,8 @@ impl ResultSet {
             }
         };
         self.end_search(status, context);
+        // What came while the rows rested is shown now.
+        self.show_added(context);
         self.catch_up(context);
         context.notify();
     }
@@ -408,8 +418,9 @@ impl ResultSet {
         self.waiting.clear();
         drop_in_background(self.selection.clear(), context);
         self.catching_up = None;
-        self.showing = None;
-        self.filters = ResultFilters::default();
+        self.stop_showing(context);
+        self.stop_hiding(context);
+        drop_in_background(mem::take(&mut self.filters), context);
         let emptied = ResultList::new(self.results.next_id(), self.edits.next_number()).ordered(self.order());
         drop_in_background(mem::replace(&mut self.results, emptied), context);
         self.edits.forget_saved();
@@ -472,6 +483,7 @@ impl ResultSet {
                 let Self { edited, edits, .. } = this;
                 edited.retain(|key| edits.steps(key.as_path(), first_edit..u64::MAX).next().is_some());
                 this.catching_up = None;
+                this.follow_moved_places(update_context);
                 this.catch_up(update_context);
                 update_context.notify();
             });

@@ -3,6 +3,7 @@
 mod active_search;
 mod active_step;
 mod arranged_rows;
+mod background_outcome;
 mod block_list;
 mod chosen_folders;
 mod chosen_part;

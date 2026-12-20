@@ -345,6 +345,10 @@ pub struct ThemeMetrics {
     pub column_minimum_width: LogicalPixels,
     /// How far beside the line between two headings the pointer still takes that line (FINDFILES-074).
     pub column_line_reach: LogicalPixels,
+    /// How wide the triangle is that shows how a column is sorted (FINDFILES-090).
+    pub column_sort_mark_width: LogicalPixels,
+    /// How tall that triangle is (FINDFILES-090).
+    pub column_sort_mark_height: LogicalPixels,
     /// How much further in the text of a row is for each level that it is below another one (FINDFILES-033).
     pub list_level_indent: LogicalPixels,
     /// The space between the check box and the text of a row in the list of a column's values (FINDFILES-086).

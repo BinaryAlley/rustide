@@ -159,3 +159,39 @@ fn filter_column_when_an_agent_runs_it_should_hide_the_results_that_it_names() {
     let outcome = shared.person_runs("find-in-files.show-column-filter", &[("column", "file")]);
     assert_eq!(outcome, CommandOutcome::Completed, "the user cannot open the list");
 }
+
+/// Covers FINDFILES-090: an agent sorts the results, reads them in their order and goes to the first one, and takes the sorting back.
+#[test]
+fn sort_results_when_an_agent_runs_it_should_order_the_rows_that_it_reads() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "Shop/App/Price.cs"];
+    files.write(names[0], "Total\n");
+    files.write(names[1], "\nTotal\n");
+    files.add_project("App", &names);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.open_window();
+    shared.agent_call("command_find-in-files_group-by", json!({ "grouping": "none" }));
+    shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "entire-solution" }));
+    let read = || {
+        let window = state(&shared, "results-window");
+        let rows: Vec<Value> = window["rows"].as_array().into_iter().flatten().map(|row| row["file"].clone()).collect();
+        (rows, window["sorting"].clone())
+    };
+    let before = read();
+
+    // Act
+    let (_, has_failed) = shared.agent_call("command_find-in-files_sort-results", json!({ "column": "line", "direction": "down" }));
+    let sorted = read();
+    let (_, has_step_failed) = shared.agent_call("command_find-in-files_next-result", json!({}));
+    let opened = shared.open_documents();
+    let (_, is_nonsense_refused) = shared.agent_call("command_find-in-files_sort-results", json!({ "column": "weight", "direction": "up" }));
+    let (_, has_undoing_failed) = shared.agent_call("command_find-in-files_sort-results", json!({ "direction": "none" }));
+
+    // Assert
+    assert_eq!([has_failed, has_step_failed, is_nonsense_refused, has_undoing_failed], [false, false, true, false], "sort-results is refused or not there");
+    assert_eq!(before, (vec![json!("Cart.cs"), json!("Price.cs")], Value::Null));
+    assert_eq!(sorted, (vec![json!("Price.cs"), json!("Cart.cs")], json!({ "column": "line", "direction": "down" })));
+    assert_eq!(opened, [files.path(names[1]).display().to_string()]);
+    assert_eq!(read(), before);
+}

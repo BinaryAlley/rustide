@@ -153,6 +153,13 @@ impl GroupTree {
         }
     }
 
+    /// Puts the results that are directly in each group into the order that `sort` gives them. The groups keep their places, also between these results.
+    pub(crate) fn sort_results(&mut self, sort: impl Fn(&mut [ResultPlace])) {
+        for node in &mut self.nodes {
+            sort(&mut node.results);
+        }
+    }
+
     /// Returns the groups with shown results in the order of their rows, and the results in theirs.
     pub(crate) fn into_rows(mut self) -> (Vec<RowGroup>, Vec<ResultPlace>) {
         let (mut groups, mut order): (Vec<RowGroup>, Vec<ResultPlace>) = (Vec::new(), Vec::new());

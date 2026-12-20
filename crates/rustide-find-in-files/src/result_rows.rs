@@ -1,6 +1,7 @@
 //! The [`ResultRows`] type.
 
 use std::{
+    collections::HashSet,
     iter, mem,
     ops::Range,
     path::{Component, PathBuf},
@@ -11,7 +12,7 @@ use std::{
 };
 
 use rustide_platform::normalize_lexically;
-use rustide_user_interface::ListRows;
+use rustide_user_interface::{ColumnSorting, ListRows, SortValue};
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -20,6 +21,7 @@ use crate::{
     group_tree::{GroupId, GroupTree, GroupValue, ResultPlace},
     grouping::{GroupLevel, Grouping},
     path_key::PathKey,
+    result_columns::{CODE, LINE, file_column},
     result_filters::{ResultFilters, ShownResults},
     result_list::{FollowedPlaces, to_number},
     result_row_key::ResultRowKey,
@@ -50,6 +52,8 @@ pub(crate) struct ResultRows {
     folders: BlockList<ListedFolder>,
     /// The indexes of the folders that the last file lies in, the outermost first.
     open_folders: Vec<usize>,
+    /// The extensions of the files in small letters, which are few even for very many files.
+    extensions: Arc<HashSet<String>>,
     /// How many folders all files share.
     shared_depth: usize,
     /// How many results there are.
@@ -191,6 +195,13 @@ impl ResultRows {
         (0..self.files.length()).filter_map(|index| self.files.get(index)).map(|file| &*file.found)
     }
 
+    /// Returns those of these files that lie in another folder than the one before them: at least one for each folder that has files itself.
+    pub(crate) fn first_files_of_folders(&self) -> impl Iterator<Item = &FoundFile> {
+        let mut previous = None;
+        let files = (0..self.files.length()).filter_map(|index| self.files.get(index));
+        files.filter(move |file| previous.replace(file.folder) != Some(file.folder)).map(|file| &*file.found)
+    }
+
     /// Returns the file at `index`, to move its results.
     pub(crate) fn file_mut(&mut self, index: usize) -> Option<&mut ListedFile> {
         self.files.get_mut(index)
@@ -212,6 +223,28 @@ impl ResultRows {
         starts.zip(ends).filter_map(found_in).collect()
     }
 
+    /// Returns whether any of the files lies in the folder with the key `folder` itself, and not only below it. It does not look into each file, because there
+    /// can be very many.
+    pub(crate) fn has_files_in(&self, folder: &PathKey) -> bool {
+        let starts = [0].into_iter().chain(self.parts.iter().copied());
+        let ends = self.parts.iter().copied().chain([self.files.length()]);
+        let is_found_in = |(start, end): (usize, usize)| {
+            let first = self.files.partition_point_in(start..end, |file| file.found.key < *folder);
+            let file = self.files.get(first).filter(|_| first < end)?;
+            // The files below a folder stand together, so the folder is the one that lies so many levels above the first of them.
+            let levels = file.found.key.folders_below(folder)?.len();
+            let index = (0..levels).try_fold(file.folder, |inner, _| Some(self.folders.get(inner?)?.parent))?;
+            let mut files = (first..end).filter_map(|position| self.files.get(position));
+            files.any(|other| other.folder == index && other.found.key.folder() == *folder).then_some(())
+        };
+        starts.zip(ends).any(|part| is_found_in(part).is_some())
+    }
+
+    /// Returns whether any of the files has the extension `small_letters`, which is in small letters.
+    pub(crate) fn has_extension(&self, small_letters: &str) -> bool {
+        self.extensions.contains(small_letters)
+    }
+
     /// Makes the rows ready for the files of one more search, whose order begins anew.
     pub(crate) fn begin_part(&mut self) {
         self.parts.push(self.files.length());
@@ -229,6 +262,10 @@ impl ResultRows {
             let parent = self.open_folders.last().copied();
             self.open_folders.push(self.folders.length());
             self.folders.push(ListedFolder { first_file: file_index, depth: folder_depth, parent });
+        }
+        let extension = found.extension().to_lowercase();
+        if !self.extensions.contains(&extension) {
+            Arc::make_mut(&mut self.extensions).insert(extension);
         }
         let places = FollowedPlaces::where_found(first_edit);
         let folder = self.open_folders.last().copied();
@@ -310,7 +347,29 @@ impl ResultRows {
                 tree.add(group, in_file.map(|result| ResultPlace { file: index, index: result, position: file.start.saturating_add(result) }));
             }
         }
+        if let Some(sorting) = self.shown.order.sorting {
+            self.sort(&mut tree, sorting);
+        }
         Some(ArrangedRows::new(tree, self.count))
+    }
+
+    /// Sorts the results in each group of `tree` as `sorting` says: those of Line and Col by number, and the others by their text (FINDFILES-090).
+    fn sort(&self, tree: &mut GroupTree, ColumnSorting { column, direction }: ColumnSorting) {
+        let of_result = |place: &ResultPlace| self.files.get(place.file)?.found.lines.results.get(place.index);
+        if column == CODE {
+            tree.sort_results(|results| direction.sort_by_key(results, |place| SortValue::Text(of_result(place).map_or("", |result| &result.text))));
+        } else if let Some(text_of) = file_column(column) {
+            let texts: Vec<String> = self.found_files().map(text_of).collect();
+            tree.sort_results(|results| direction.sort_by_key(results, |place| SortValue::Text(texts.get(place.file).map_or("", String::as_str))));
+        } else {
+            let numbers_of = |file: &ListedFile| -> Vec<u64> {
+                let number =
+                    |index| file.position_of(index).map_or(0, |place| u64::from(if column == LINE { place.line } else { place.column.unwrap_or_default() }));
+                (0..file.found.lines.results.len()).map(number).collect()
+            };
+            let numbers: Vec<u64> = (0..self.files.length()).filter_map(|index| self.files.get(index)).flat_map(numbers_of).collect();
+            tree.sort_results(|results| direction.sort_by_key(results, |place| SortValue::Number(numbers.get(place.position).copied().unwrap_or_default())));
+        }
     }
 
     /// Returns the innermost group of `tree` that the results of `file` are in, which has the index `index`. Those that are not there yet are added.

@@ -6,7 +6,7 @@ use rustide_user_interface::to_color;
 use serde_json::{Value, json};
 
 use crate::{
-    find_shell::value_at,
+    find_shell::{many_files, value_at},
     results_menu::heading,
     results_window::{searched, selected},
     window_shell::{SEARCH_RESULTS, WindowShell, bounds_of, click, press},
@@ -114,4 +114,30 @@ fn clear_all_filters_when_there_is_a_text_too_should_take_both_back() {
 
     // Assert
     assert_eq!((before, outcome, windows.shown().len(), windows.results_window("searchText")), (0, CommandOutcome::Completed, 3, json!("")));
+}
+
+/// Covers FINDFILES-089 and AGENTS.md rule 24: hiding all of very many files goes on in the background, and what is chosen meanwhile comes after it.
+#[test]
+fn filter_column_when_there_are_very_many_files_should_hide_them_in_the_background() {
+    // Arrange
+    let files = many_files(5_100);
+    let windows = WindowShell::new(Some(&files)).expect("the shell can be set up");
+    windows.shell.find("Price", &[]);
+    let filter = |pairs: &[(&str, &str)]| windows.shell.start("find-in-files.filter-column", pairs);
+
+    // Act
+    let hidden = filter(&[("column", "file"), ("isShown", "false")]);
+    let at_once = windows.results_window("columnFilters");
+    let refused = filter(&[("column", "extension"), ("value", ".cs"), ("isShown", "false")]);
+    windows.shell.settle();
+    let after_both = windows.shown();
+    let again = [filter(&[("column", "file"), ("isShown", "true")]), filter(&[("column", "file"), ("isShown", "false")])];
+    let cleared = windows.shell.run("find-in-files.clear-all-filters", &[]);
+    windows.shell.settle();
+
+    // Assert
+    assert_eq!((hidden, at_once), (CommandOutcome::Completed, json!([])));
+    assert!(matches!(refused, CommandOutcome::Failed { .. }), "{refused:?}");
+    assert_eq!((after_both.len(), again, cleared), (0, [CommandOutcome::Completed, CommandOutcome::Completed], CommandOutcome::Completed));
+    assert!(!windows.shown().is_empty() && windows.results_window("columnFilters") == json!([]));
 }

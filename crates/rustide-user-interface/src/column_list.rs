@@ -12,13 +12,19 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, ColumnArrangement, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, TooltipView, dotted_line::dotted_outline,
-    drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture, single_line::CUT_OFF_MARK,
-    text_measure::text_width_in_editor_font, to_color,
+    ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, SortDirection, TooltipView,
+    dotted_line::dotted_outline, drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture,
+    single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color, triangle::triangle,
 };
 
 /// The icon of a filter in a heading.
 const FILTER_ICON: &str = "column-filter";
+
+/// How long a line of plain text is at least of which only the part that can be seen is drawn. Shaping a short one costs nothing.
+const LONG_LINE: usize = 500;
+
+/// How many letters beside that part are drawn too.
+const LETTERS_AROUND: usize = 32;
 
 /// Returns the selection that a list draws.
 type SelectionReader<R> = Rc<dyn for<'app> Fn(&'app App) -> &'app ListSelection<R>>;
@@ -63,6 +69,8 @@ pub enum ColumnListEvent<K> {
         /// Where the pointer was.
         position: Point<Pixels>,
     },
+    /// The user clicked the heading of the column with this id ([`ColumnList::with_sortable_headings`]), but not the icon of its filter.
+    HeadingClicked(&'static str),
     /// The user clicked the icon of the filter in the heading of the column with this id ([`ColumnList::with_filters`]).
     FilterRequested(&'static str),
     /// The user dragged the line between two headings to another place. [`ColumnList::arrangement`] has the widths now, for the owner to keep.
@@ -99,6 +107,8 @@ struct LineDrag {
 /// - The headings of some columns can have the icon of a filter ([`Self::with_filters`]), which shows while the pointer is over the heading or the column is
 ///   filtered ([`Self::set_filtered_columns`]). The owner opens the list of the values below the heading ([`Self::heading_bounds`]), and gives the heading the
 ///   focus afterwards ([`Self::focus_heading`]), from which a key goes back to the rows.
+/// - An owner that sorts its rows gets a click on a heading ([`Self::with_sortable_headings`]), finds out with [`ColumnSorting::after_click`] what it means,
+///   and says by which column the rows are sorted then ([`Self::set_sorting`]).
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
@@ -118,6 +128,10 @@ pub struct ColumnList<R: ListRows> {
     with_filters: &'static [&'static str],
     /// The ids of those that are filtered.
     filtered: Vec<&'static str>,
+    /// Whether a click on a heading means something to the owner.
+    has_sortable_headings: bool,
+    /// The column that the rows are sorted by.
+    sorting: Option<ColumnSorting>,
     /// The id of the column whose heading the pointer is over.
     hovered_heading: Option<&'static str>,
     /// The id of the column whose heading has the focus in place of the rows.
@@ -186,6 +200,8 @@ impl<R: ListRows> ColumnList<R> {
             own_minimum_widths: BTreeMap::new(),
             with_filters: &[],
             filtered: Vec::new(),
+            has_sortable_headings: false,
+            sorting: None,
             hovered_heading: None,
             focused_heading: None,
             drag: None,
@@ -229,6 +245,21 @@ impl<R: ListRows> ColumnList<R> {
     pub const fn with_filters(mut self, ids: &'static [&'static str]) -> Self {
         self.with_filters = ids;
         self
+    }
+
+    /// Returns the list with headings that the user clicks to sort the rows.
+    #[must_use]
+    pub const fn with_sortable_headings(mut self) -> Self {
+        self.has_sortable_headings = true;
+        self
+    }
+
+    /// Shows with a triangle in the heading which column the rows are sorted by, or that they are not with `None`. The rows stay as their owner gave them.
+    pub fn set_sorting(&mut self, sorting: Option<ColumnSorting>, context: &mut Context<'_, Self>) {
+        if self.sorting != sorting {
+            self.sorting = sorting;
+            context.notify();
+        }
     }
 
     /// Says that the columns `ids` are filtered, whose icons can be seen all the time then.
@@ -427,9 +458,13 @@ impl<R: ListRows> ColumnList<R> {
     fn needed_width(&self, text_font: Option<&Font>, theme: &Theme, window: &Window) -> Pixels {
         if let Some(font) = text_font {
             let widest = self.rows.widest_row().and_then(|position| (self.content.cells)(&self.rows, position).into_iter().next());
-            let text = widest.map(|cell| cell.shown_text().clone()).filter(|text| !text.is_empty());
+            let widest_text = widest.map(|cell| cell.shown_text().clone()).filter(|text| !text.is_empty());
             let inset = px(theme.metrics.list_cell_inset.get() * 2.0);
-            return text.map_or(px(0.0), |text| text_width_in_editor_font(text, font.clone(), theme, window) + inset);
+            let width_of = |text: SharedString| match letter_width(font, theme, window).filter(|_| has_equal_letters(&text)) {
+                Some(width) => width * text.len(),
+                None => text_width_in_editor_font(text, font.clone(), theme, window),
+            };
+            return widest_text.map_or(px(0.0), |text| width_of(text) + inset);
         }
         if self.arrangement.is_none() {
             return px(0.0);
@@ -548,7 +583,7 @@ impl<R: ListRows> ColumnList<R> {
         let (colors, metrics, name, id) = (&theme.colors, &theme.metrics, self.name, column.id);
         let is_draggable = self.arrangement.as_ref().is_some_and(|arrangement| !arrangement.are_widths_locked());
         // A heading that does nothing when it is clicked does not light up.
-        let is_hovered = self.hovered_heading == Some(id) && !self.with_filters.is_empty();
+        let is_hovered = self.hovered_heading == Some(id) && (self.has_sortable_headings || !self.with_filters.is_empty());
         let reach = px(metrics.column_line_reach.get());
         let drawn = Rc::clone(&self.heading_bounds);
         let recorder = canvas(
@@ -573,7 +608,12 @@ impl<R: ListRows> ColumnList<R> {
                 }
                 hover_context.notify();
             }))
-            .child(div().flex_1().min_w_0().truncate().child(column.heading))
+            .child(div().min_w_0().truncate().child(column.heading))
+            .children(self.sorting.filter(|sorting| sorting.column == id).map(|sorting| self.render_sort_mark(sorting, theme)))
+            .child(div().flex_1())
+            .when(self.has_sortable_headings, |heading| {
+                heading.on_click(context.listener(move |_, _, _, click_context| click_context.emit(ColumnListEvent::HeadingClicked(id))))
+            })
             // Around the line on the right, which belongs to the heading.
             .child(recorder.absolute().top_0().left_0().right(px(-1.0)).h_full())
             .when(has_focus, |heading| heading.child(dotted_outline(to_color(colors.focus_outline)).top_0().left_0()))
@@ -585,13 +625,33 @@ impl<R: ListRows> ColumnList<R> {
     fn render_filter_icon(&self, id: &'static str, window: &Window, context: &Context<'_, Self>) -> Option<Stateful<Div>> {
         let (name, is_seen) = (self.name, self.hovered_heading == Some(id) || self.filtered.contains(&id));
         (is_seen && self.with_filters.contains(&id)).then(|| {
-            div()
-                .id("filter")
-                .debug_selector(move || format!("{name}-heading-{id}-filter"))
-                .flex_none()
-                .child(icon(FILTER_ICON, window))
-                .on_click(context.listener(move |_, _, _, click_context| click_context.emit(ColumnListEvent::FilterRequested(id))))
+            div().id("filter").debug_selector(move || format!("{name}-heading-{id}-filter")).flex_none().child(icon(FILTER_ICON, window)).on_click(
+                context.listener(move |_, _, _, click_context| {
+                    // The heading around it means something else.
+                    click_context.stop_propagation();
+                    click_context.emit(ColumnListEvent::FilterRequested(id));
+                }),
+            )
         })
+    }
+
+    /// Returns the triangle behind the name of a column that shows how the rows are sorted by it.
+    fn render_sort_mark(&self, ColumnSorting { column, direction }: ColumnSorting, theme: &Theme) -> Div {
+        let (name, metrics) = (self.name, &theme.metrics);
+        let corners = move |bounds: Bounds<Pixels>| {
+            let middle = bounds.center().x;
+            match direction {
+                SortDirection::Up => [point(middle, bounds.top()), bounds.bottom_right(), bounds.bottom_left()],
+                SortDirection::Down => [point(middle, bounds.bottom()), bounds.origin, bounds.top_right()],
+            }
+        };
+        div()
+            .debug_selector(move || format!("{name}-heading-{column}-sorted-{}", direction.name()))
+            .flex_none()
+            .ml(px(metrics.list_cell_inset.get()))
+            .w(px(metrics.column_sort_mark_width.get()))
+            .h(px(metrics.column_sort_mark_height.get()))
+            .child(triangle(corners, to_color(theme.colors.column_heading_text)).size_full())
     }
 
     /// Returns the headings, with a line below them and one after each. Together they need the room `needed_width`.
@@ -623,7 +683,12 @@ impl<R: ListRows> ColumnList<R> {
     }
 
     /// Returns the rows at `range`, drawn. The widest of all needs the room `needed_width`.
-    fn render_rows(entity: &Entity<Self>, (range, needed_width): (Range<usize>, Pixels), theme: &Theme, window: &Window, app: &App) -> Vec<AnyElement> {
+    fn render_rows(entity: &Entity<Self>, (range, needed_width): (Range<usize>, Pixels), theme: &Theme, window: &Window, app: &mut App) -> Vec<AnyElement> {
+        let letter_width = match entity.read(app).look {
+            ColumnListLook::Text => letter_width(&editor_font(&theme.fonts, window, app), theme, window),
+            ColumnListLook::Table => None,
+        };
+        let app = &*app;
         let list = entity.read(app);
         let selection = (list.selection)(app);
         let row_height = list.row_height(app);
@@ -635,7 +700,7 @@ impl<R: ListRows> ColumnList<R> {
                 let fill = selection.contains(key).then_some(selected_fill);
                 let (cells, row_fill) = match list.look {
                     ColumnListLook::Table => (list.render_cells(entity, (position, key), theme, window), fill),
-                    ColumnListLook::Text => (list.render_line(position, fill, theme), None),
+                    ColumnListLook::Text => (list.render_line((position, fill), letter_width, theme, window), None),
                 };
                 let contents = list.scrolled_to_the_side(needed_width, cells);
                 list.render_row(entity, (position, key)).h(row_height).when_some(row_fill, Styled::bg).child(contents).into_any_element()
@@ -659,15 +724,33 @@ impl<R: ListRows> ColumnList<R> {
         cells.collect()
     }
 
-    /// Returns the whole text of the row at `position`, with `fill` behind its letters.
-    fn render_line(&self, position: usize, fill: Option<Hsla>, theme: &Theme) -> Vec<AnyElement> {
+    /// Returns the text of the row at `position`, with `fill` behind its letters. Of a long one in letters that are all `letter_width` wide, only the part that
+    /// can be seen is there, in a place as wide as the whole, because shaping thousands of letters in each row takes longer than a frame.
+    fn render_line(&self, (position, fill): (usize, Option<Hsla>), letter_width: Option<Pixels>, theme: &Theme, window: &Window) -> Vec<AnyElement> {
         let name = self.name;
         let line = |cell: ListCell| {
             let text = div().debug_selector(move || format!("{name}-row-{position}-text")).whitespace_nowrap().when_some(fill, Styled::bg);
             let place = div().h_full().flex_none().flex().items_center().px(px(theme.metrics.list_cell_inset.get()));
-            place.child(text.child(with_matches(&cell, theme))).into_any_element()
+            let length = cell.shown_text().len();
+            let contents = match letter_width.filter(|_| length >= LONG_LINE && has_equal_letters(cell.shown_text())) {
+                Some(width) => {
+                    let part = self.letters_in_view(width, length, window);
+                    text.w(width * length).child(div().ml(width * part.start).child(with_matches(&cell.part(part), theme)))
+                }
+                None => text.child(with_matches(&cell, theme)),
+            };
+            place.child(contents).into_any_element()
         };
         (self.content.cells)(&self.rows, position).into_iter().take(1).map(line).collect()
+    }
+
+    /// Returns which of `length` letters that are each `letter_width` wide can be seen where the list is scrolled to the side, with some around them. The list
+    /// counts as wide as the window, because how wide it is now is known only after this.
+    fn letters_in_view(&self, letter_width: Pixels, length: usize, window: &Window) -> Range<usize> {
+        let index = |distance: Pixels| usize::from(px((distance / letter_width).max(0.0)));
+        let left = -self.side_scroll.offset().x;
+        let end = index(left + window.viewport_size().width).saturating_add(LETTERS_AROUND).min(length);
+        index(left).saturating_sub(LETTERS_AROUND).min(end)..end
     }
 
     /// Returns the empty row `key` at `position`, which tells the owner what the mouse does on it. Its height is up to the caller.
@@ -818,6 +901,17 @@ impl<R: ListRows> Render for ColumnList<R> {
             .children(self.render_side_scroll_bar(right_inset, &theme, context))
             .children(dragging)
     }
+}
+
+/// Returns how wide each letter of `font` is at `theme`'s size for the editor, or `None` when they are not all as wide.
+fn letter_width(font: &Font, theme: &Theme, window: &Window) -> Option<Pixels> {
+    let [narrow, wide] = ["iiiiiiiiii", "WWWWWWWWWW"].map(|letters| text_width_in_editor_font(letters.into(), font.clone(), theme, window));
+    ((narrow - wide).abs() < px(0.001) && narrow > px(0.0)).then(|| narrow / 10.0)
+}
+
+/// Returns whether all letters of `text` are as wide as each other in a font whose letters are. A tab or a letter of another script can have another width.
+fn has_equal_letters(text: &str) -> bool {
+    text.bytes().all(|byte| matches!(byte, b' '..=b'~'))
 }
 
 /// Returns the text of `cell` with a fill behind the parts that a search found.

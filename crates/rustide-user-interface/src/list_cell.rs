@@ -69,6 +69,13 @@ impl ListCell {
         &self.matches
     }
 
+    /// Returns the cell with only the bytes `part` of its text, and with what of the matches is in them.
+    pub(crate) fn part(&self, part: Range<usize>) -> Self {
+        let in_part = |offset: usize| offset.clamp(part.start, part.end).saturating_sub(part.start);
+        let matches = self.matches.iter().map(|found| in_part(found.start)..in_part(found.end));
+        Self { text: SharedString::from(self.text.get(part.clone()).unwrap_or_default().to_owned()), ..self.clone() }.with_matches(matches)
+    }
+
     /// Returns how far the text is indented.
     pub(crate) const fn level(&self) -> usize {
         self.level

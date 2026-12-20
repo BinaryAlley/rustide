@@ -9,6 +9,7 @@ use rustide_user_interface::{ColumnArrangement, ColumnListContent, ColumnWidth, 
 use crate::{
     result_rows::{ResultRowContent, ResultRows},
     search_result::SearchResult,
+    searched_file::FoundFile,
 };
 
 /// How the user arranged the columns of every window with results (FINDFILES-074).
@@ -25,13 +26,13 @@ pub(crate) const COLUMNS: [(&str, &str); 6] = [(CODE, "Code"), (FILE, "File"), (
 pub(crate) const HIDDEN_AT_FIRST: [&str; 2] = [PATH, EXTENSION];
 
 /// The column with the line of the file.
-const CODE: &str = "code";
+pub(crate) const CODE: &str = "code";
 
 /// The column with the file's name.
 pub(crate) const FILE: &str = "file";
 
 /// The column with the number of the line.
-const LINE: &str = "line";
+pub(crate) const LINE: &str = "line";
 
 /// The column with the column in the line.
 pub(crate) const COLUMN: &str = "column";
@@ -102,6 +103,16 @@ pub(crate) fn shown_code(result: &SearchResult) -> (String, Vec<Range<usize>>) {
     let in_shown = |offset: usize| offset.saturating_sub(start).saturating_add(mark.len());
     let matches = result.highlights.iter().map(|highlight| in_shown(highlight.start)..in_shown(highlight.end)).collect();
     (format!("{mark}{text}"), matches)
+}
+
+/// Returns what the column `id` shows of a file, or `None` for a column that has something else for each result.
+pub(crate) fn file_column(id: &str) -> Option<fn(&FoundFile) -> String> {
+    match id {
+        FILE => Some(FoundFile::name),
+        PATH => Some(FoundFile::folder),
+        EXTENSION => Some(FoundFile::extension),
+        _ => None,
+    }
 }
 
 /// Returns the text of the row of a group: its name and how many matching lines are in it.

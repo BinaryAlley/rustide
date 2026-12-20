@@ -166,8 +166,8 @@ impl ErrorListWindow {
                 self.pending_context_menu = Some(position);
                 context.notify();
             }
-            // Its columns have no filters and cannot be dragged.
-            ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
+            // Its headings cannot be clicked, and its columns have no filters and cannot be dragged.
+            ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
         }
     }
 

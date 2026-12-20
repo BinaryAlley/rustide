@@ -245,6 +245,7 @@ const HARMLESS: &[&str] = &[
     "find-in-files.search-results",
     "find-in-files.show-results",
     "find-in-files.skip-file",
+    "find-in-files.sort-results",
     "find-in-files.stop",
     "find-in-files.toggle-column",
     "find-in-files.toggle-grouping",

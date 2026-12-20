@@ -3,8 +3,8 @@
 use std::{path::Path, rc::Rc};
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, PathDialog, SettingsRegistry};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_user_interface::{ColumnSorting, CommandDispatcher, CommandHandler, PathDialog, SettingsRegistry, SortDirection};
 
 use crate::{
     FindInFiles,
@@ -37,6 +37,8 @@ pub(crate) const FILTER_RESULTS: CommandId = CommandId::new("find-in-files.filte
 pub(crate) const FILTER_COLUMN: CommandId = CommandId::new("find-in-files.filter-column");
 /// The icon in the heading of a column: opens the list of its values (FINDFILES-086).
 pub(crate) const SHOW_COLUMN_FILTER: CommandId = CommandId::new("find-in-files.show-column-filter");
+/// The heading of a column: sorts the results by it (FINDFILES-090).
+pub(crate) const SORT_RESULTS: CommandId = CommandId::new("find-in-files.sort-results");
 /// Toolbar: Clear All Filters (FINDFILES-032).
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("find-in-files.clear-all-filters");
 /// Toolbar: how the results are grouped (FINDFILES-032).
@@ -58,6 +60,9 @@ pub(crate) const SEARCH_RESULTS: CommandId = CommandId::new("find-in-files.searc
 
 /// The key context of the list of results, where the shortcuts for its rows work.
 pub(crate) const RESULTS_KEY_CONTEXT: &str = "FindResults";
+
+/// What [`SORT_RESULTS`] calls the direction that puts the order of the search back.
+pub(crate) const UNSORTED: &str = "none";
 
 /// Why no agent runs [`SET_CHOICE`].
 const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the window Find and Replace. A search takes its own options.";
@@ -111,6 +116,22 @@ const COLUMN_FILTER_PARAMETERS: &[CommandParameter] = &[
         is_required: false,
     },
     CommandParameter { name: "isShown", description: "Whether these results are shown: true or false.", kind: ParameterKind::Text, is_required: true },
+];
+
+/// The input of [`SORT_RESULTS`].
+const SORTING_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "column",
+        description: "The column that the results are sorted by inside of their groups: code, file, line, column, path or extension. It can be left out with the direction none.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "direction",
+        description: "up for the beginning of the alphabet or the smallest number first, down for the other end first, or none for the order of the search.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
 ];
 
 /// The input of [`SHOW_COLUMN_FILTER`].
@@ -294,7 +315,24 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
     Ok(())
 }
 
-/// Registers the commands for the filters of the columns (FINDFILES-089), of which `show_list` is what [`SHOW_COLUMN_FILTER`] does. List View has no headings.
+/// Returns the sorting that the arguments of [`SORT_RESULTS`] name, which is `None` for the order of the search.
+///
+/// # Errors
+///
+/// Returns that there is no such column or direction, or that one of them is missing.
+fn sorting_of(arguments: &CommandArguments) -> Result<Option<ColumnSorting>, String> {
+    let known = |name: &str| COLUMNS.iter().find(|(id, _)| *id == name).map(|(id, _)| *id).ok_or_else(|| format!("There is no column called \"{name}\"."));
+    let column = arguments.get("column").map(known).transpose()?;
+    let name = arguments.get("direction").ok_or_else(|| "The argument direction is missing.".to_owned())?;
+    if name == UNSORTED {
+        return Ok(None);
+    }
+    let direction = SortDirection::from_name(name).ok_or_else(|| format!("direction must be up, down or none, not \"{name}\"."))?;
+    Ok(Some(ColumnSorting { column: column.ok_or_else(|| "The argument column is missing.".to_owned())?, direction }))
+}
+
+/// Registers the commands for the filters of the columns (FINDFILES-089) and for sorting by one (FINDFILES-090), of which `show_list` is what
+/// [`SHOW_COLUMN_FILTER`] does. List View has no headings.
 fn register_column_filter_commands(app: &mut App, service: &Entity<FindInFiles>, show_list: CommandHandler) -> Result<(), CommandError> {
     let filtered = service.clone();
     let filter: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -305,6 +343,14 @@ fn register_column_filter_commands(app: &mut App, service: &Entity<FindInFiles>,
     });
     let filter_command = Command::new(FILTER_COLUMN, "Filter Find Results by Column").with_parameters(COLUMN_FILTER_PARAMETERS);
     CommandDispatcher::register(app, filter_command, Some(filter))?;
+    let sorted = service.clone();
+    let sort: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let sorting = sorting_of(arguments)?;
+        let results = sorted.read(handler_app).used_last().clone();
+        results.update(handler_app, |this, context| this.sort(sorting, context));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SORT_RESULTS, "Sort Find Results").with_parameters(SORTING_PARAMETERS), Some(sort))?;
     let show_command = Command::new(SHOW_COLUMN_FILTER, "Show Filter of Results Column")
         .with_parameters(FILTER_LIST_PARAMETERS)
         .with_agent_access(AgentAccess::UserOnly { reason: LIST_IS_THE_USERS });

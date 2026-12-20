@@ -9,9 +9,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup, MenuPopupEvent,
-    NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds,
-    menu_rows_state, moving_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, ColumnListLook, ColumnSorting, CommandDispatcher, DockingService, ListRows as _, MenuChoice, MenuPopup,
+    MenuPopupEvent, NavigationService, SelectionChange, SettingsRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolWindowId, ToolWindowNavigation,
+    ToolbarButtonBounds, menu_rows_state, moving_line, to_color, to_pixels, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -29,7 +29,7 @@ use crate::{
     result_set::{ColumnFilterRequested, ResultSet},
     results_menu::results_menu,
     results_toolbar::{description, summary, toolbar_items},
-    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS, SHOW_COLUMN_FILTER},
+    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS, SHOW_COLUMN_FILTER, SORT_RESULTS, UNSORTED},
 };
 
 /// The most files that a replacement could not change that show at once. One scrolls to the others.
@@ -93,6 +93,7 @@ impl ResultsWindow {
                 .with_row_height(row_height)
                 .with_hidden_at_first(&HIDDEN_AT_FIRST)
                 .with_filters(&FilteredColumn::IDS)
+                .with_sortable_headings()
                 .with_minimum_width(FILE, theme.metrics.find_results_file_minimum_width)
         });
         let style = TextFieldStyle {
@@ -168,6 +169,7 @@ impl ResultsWindow {
         let is_new_search = operation != self.operation;
         self.operation = operation;
         let filter_text = set.filters.text().to_owned();
+        let sorting = set.sorting;
         let filtered = set.filters.columns().filtered_columns().map(FilteredColumn::id).collect();
         if self.filled_text != filter_text {
             self.search_field.update(context, |field, field_context| {
@@ -186,6 +188,7 @@ impl ResultsWindow {
             }
             list.set_arrangement(arrangement, list_context);
             list.set_filtered_columns(filtered, list_context);
+            list.set_sorting(sorting, list_context);
             list.set_rows(rows, None, list_context);
             if is_new_search {
                 list.scroll_to_top(list_context);
@@ -228,6 +231,15 @@ impl ResultsWindow {
                 }
                 self.pending_context_menu = Some(position);
                 context.notify();
+                return;
+            }
+            ColumnListEvent::HeadingClicked(column) => {
+                let sorting = ColumnSorting::after_click(self.set.read(context).sorting, column);
+                context.defer(move |app| {
+                    let direction = sorting.map_or(UNSORTED, |next| next.direction.name());
+                    let outcome = CommandDispatcher::run(SORT_RESULTS, &CommandArguments::default().with("column", column).with("direction", direction), app);
+                    tracing::debug!(column, ?outcome, "a heading was clicked");
+                });
                 return;
             }
             ColumnListEvent::FilterRequested(column) => {
@@ -397,6 +409,7 @@ impl ResultsWindow {
             "filter": set.filters.files().name(),
             "grouping": set.grouping().name(),
             "searchText": set.filters.text(),
+            "sorting": set.sorting.map(|sorting| json!({ "column": sorting.column, "direction": sorting.direction.name() })),
             "openList": self.open_list_name(),
             "columnFilters": set.filters.columns().filtered_columns().map(FilteredColumn::id).collect::<Vec<_>>(),
             "columnFilter": self.column_filter.as_ref().and_then(|open| open.state(app)),

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 /// Rows that are only a text each.
 #[derive(Debug, Clone)]
-struct Lines(Arc<[&'static str]>);
+pub(crate) struct Lines(Arc<[&'static str]>);
 
 impl ListRows for Lines {
     type Key = usize;
@@ -65,12 +65,21 @@ fn content() -> ColumnListContent<Lines> {
 
 /// Opens a window with the list, in which the user arranges the columns when it `is_arrangeable`.
 fn open(context: &mut TestAppContext, is_arrangeable: bool) -> (Entity<ColumnList<Lines>>, &mut VisualTestContext) {
+    open_with(context, is_arrangeable, |list| list)
+}
+
+/// Opens a window with the list as [`open`] does, with what `prepare` makes of it.
+pub(crate) fn open_with(
+    context: &mut TestAppContext,
+    is_arrangeable: bool,
+    prepare: fn(ColumnList<Lines>) -> ColumnList<Lines>,
+) -> (Entity<ColumnList<Lines>>, &mut VisualTestContext) {
     context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
     let (list_window, window) = context.add_window_view(|_, view_context| {
         let selection = view_context.new(|_| ListSelection::default());
         let (selected, focus_handle) = (selection.clone(), view_context.focus_handle());
         let rows = Lines(Arc::new(["Cart.cs", "Price.cs"]));
-        let list = view_context.new(|_| ColumnList::new("lines", content(), rows, move |app| selected.read(app), focus_handle));
+        let list = view_context.new(|_| prepare(ColumnList::new("lines", content(), rows, move |app| selected.read(app), focus_handle)));
         ListWindow { list, _selection: selection }
     });
     let list = window.update(|_, app| list_window.read(app).list.clone());
@@ -81,7 +90,7 @@ fn open(context: &mut TestAppContext, is_arrangeable: bool) -> (Entity<ColumnLis
 }
 
 /// Gives `list` the arrangement `arrangement`.
-fn arrange(list: &Entity<ColumnList<Lines>>, arrangement: ColumnArrangement, window: &mut VisualTestContext) {
+pub(crate) fn arrange(list: &Entity<ColumnList<Lines>>, arrangement: ColumnArrangement, window: &mut VisualTestContext) {
     window.update(|_, app| list.update(app, |shown, list_context| shown.set_arrangement(arrangement, list_context)));
     window.run_until_parked();
 }
@@ -100,7 +109,7 @@ fn headings(window: &mut VisualTestContext) -> [Option<(Pixels, Pixels)>; 3] {
 }
 
 /// Presses the left button at `start`, moves the pointer by `distance` to the right, and releases the button.
-fn drag(window: &mut VisualTestContext, start: Point<Pixels>, distance: f32) {
+pub(crate) fn drag(window: &mut VisualTestContext, start: Point<Pixels>, distance: f32) {
     window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     for share in [0.5, 1.0] {
         window.simulate_mouse_move(start + point(px(distance * share), px(0.0)), MouseButton::Left, Modifiers::none());
