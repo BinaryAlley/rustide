@@ -144,6 +144,30 @@ fn commit_when_it_fails_should_keep_the_message_and_say_why() {
     }
 }
 
+/// Covers GITBASE-035 and GITBASE-043: the bar's own words for an unknown author are followed by the first line of what Git said, unchanged.
+#[test]
+fn commit_when_git_does_not_know_the_author_should_end_the_bar_with_the_first_line_git_said() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut shell = shell_with(&snapshot, "the message").expect("the repository is read");
+    shell.run("git.commit-all", &[]);
+
+    // Act
+    let ended = shell.end_next_operation(
+        OperationOutcome::Failed {
+            reason: FailureReason::UnknownAuthor,
+            message: GitMessage::from_output(b"Author identity unknown\n\n*** Please tell me who you are.\n"),
+        },
+        &snapshot,
+    );
+
+    // Assert
+    let text = bar_text(&shell);
+    assert_eq!(ended, Ok(()));
+    assert!(text.ends_with("for your commits. Author identity unknown"), "the first line of Git's message follows our words: {text}");
+    assert!(!text.contains("Please tell me"), "only the first line: {text}");
+}
+
 /// A message that was typed while the commit ran belongs to the next commit.
 #[test]
 fn commit_when_the_message_was_changed_meanwhile_should_not_throw_the_new_one_away() {

@@ -42,7 +42,7 @@ impl BarMessage {
                 let text = match reason {
                     FailureReason::Other => format!("{failure}. {cause}"),
                     FailureReason::UnknownAuthor => {
-                        format!("{failure}, because Git does not know the name and e-mail address for your commits.")
+                        format!("{failure}, because Git does not know the name and e-mail address for your commits. {cause}")
                     }
                     FailureReason::Locked => {
                         format!(
