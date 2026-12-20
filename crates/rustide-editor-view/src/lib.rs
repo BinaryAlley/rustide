@@ -23,6 +23,8 @@ mod editor_undo;
 mod editor_view;
 mod failed_requests;
 mod focused_commands;
+mod go_to_line;
+mod go_to_line_dialog;
 mod horizontal_scroll_bar;
 mod language_support;
 mod reference_counting;

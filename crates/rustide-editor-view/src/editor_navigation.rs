@@ -52,6 +52,11 @@ impl EditorView {
     /// Makes `range` the only selection, with the caret at its end, expanding the collapsed regions that hide its ends, and scrolls only as far as needed to
     /// show the caret (NAVHIST-030, FINDFILES-023). An empty range is a caret without a selection. Nothing is edited or reported (NAVHIST-022, NAVHIST-032).
     pub(crate) fn go_to_navigation_place(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
+        self.go_to_place(range, PlaceToShow::Caret, NavigationReport::Edits, context);
+    }
+
+    /// Makes `range` the only selection as [`EditorView::go_to_navigation_place`] does, scrolls to `place` and reports `report` to the navigation history.
+    pub(crate) fn go_to_place(&mut self, range: Range<TextPosition>, place: PlaceToShow, report: NavigationReport, context: &mut Context<'_, Self>) {
         let Ok(model) = self.model_mut() else {
             tracing::debug!(path = %self.file_path().display(), "a place in a document that is not open yet was not reached");
             return;
@@ -62,9 +67,9 @@ impl EditorView {
             expand_regions_hiding(model, end);
         }
         model.set_selection(Selection::new(anchor, head));
-        self.show_place(PlaceToShow::Caret);
+        self.show_place(place);
         self.follow_highlights(context);
-        self.follow_navigation(NavigationReport::Edits, context);
+        self.follow_navigation(report, context);
         self.restart_caret_blink(context);
         context.notify();
     }

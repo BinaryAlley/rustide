@@ -45,6 +45,7 @@ use crate::{
     editor_marks::EditorMarks,
     editor_navigation::NavigationReport,
     failed_requests::FailedRequests,
+    go_to_line::GoToLineForm,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
@@ -154,6 +155,8 @@ pub struct EditorView {
     pub(crate) marks: EditorMarks,
     /// The box about the symbol under the pointer or at the caret.
     pub(crate) information: InformationBox,
+    /// The dialog that asks for a line number, while it is open.
+    pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
     pub(crate) click_count: u64,
     /// The upper right corner, with the box that a feature puts there.
@@ -185,6 +188,8 @@ pub(crate) struct LoadedStep {
 pub(crate) enum PlaceToShow {
     /// The main caret, wherever it is.
     Caret,
+    /// The main caret too, in the middle of the view when it was out of view (GOTOLINE-004).
+    CaretInMiddle,
     /// A range of the text at a version, beside the box in the corner.
     Range(Range<ByteOffset>, TextVersion),
 }
@@ -331,6 +336,7 @@ impl EditorView {
                 is_following_pointer: false,
                 marks: EditorMarks::default(),
                 information: InformationBox::default(),
+                go_to_line: None,
                 click_count: 0,
                 corner: SurfaceCorner::default(),
                 typing_receiver: None,
@@ -963,6 +969,10 @@ impl EditorView {
                 self.reveal_caret();
                 false
             }
+            PlaceToShow::CaretInMiddle => {
+                self.reveal_caret_in_middle();
+                false
+            }
             PlaceToShow::Range(range, version) => {
                 self.reveal_range(range, *version);
                 self.corner.is_waiting()
@@ -976,6 +986,19 @@ impl EditorView {
         if let Some(place) = self.waiting_place.take() {
             self.show_place(place);
         }
+    }
+
+    /// Scrolls so that the caret is inside the view, and its row in the middle of it when that was out of view.
+    fn reveal_caret_in_middle(&mut self) {
+        self.follow_rows();
+        if let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) {
+            let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
+            let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
+            if row < self.scroll_top || row + 1.0 > self.scroll_top + shown_rows {
+                self.scroll_to((row - (shown_rows - 1.0) / 2.0).floor(), self.scroll_left);
+            }
+        }
+        self.reveal_caret();
     }
 
     /// Scrolls so that the caret is inside the view.
@@ -1205,6 +1228,7 @@ impl EditorView {
                     "referenceHints": self.hints_state(),
                     "symbolHighlights": self.highlights_state(),
                     "symbolInformation": self.information_state(app),
+                    "goToLine": self.go_to_line_state(),
                     "visibleRowCount": self.rows_below_top().saturating_add(1),
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),

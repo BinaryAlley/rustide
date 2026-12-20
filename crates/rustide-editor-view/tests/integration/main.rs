@@ -7,6 +7,7 @@ mod completion_list_view;
 mod corner_box;
 mod editor_fixture;
 mod failed_classification;
+mod go_to_line;
 mod hostile_input;
 mod language_support;
 mod new_file_contents;

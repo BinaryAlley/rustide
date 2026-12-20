@@ -52,7 +52,7 @@ pub(crate) enum CompletionAction {
 }
 
 /// The input every completion command takes: which document, the active one by default.
-const PATH_PARAMETER: CommandParameter = CommandParameter {
+pub(crate) const PATH_PARAMETER: CommandParameter = CommandParameter {
     name: "path",
     description: "The path of an open text document, as the state shell.documents lists it; the active document when left out.",
     kind: ParameterKind::Path,

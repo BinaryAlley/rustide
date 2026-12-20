@@ -321,6 +321,8 @@ pub struct ThemeMetrics {
     pub dialog_text_box_height: LogicalPixels,
     /// The space between the left border of a text box in a dialog and its text.
     pub dialog_text_box_text_inset: LogicalPixels,
+    /// The width of the dialog that asks for a line number (GOTOLINE-002).
+    pub go_to_line_dialog_width: LogicalPixels,
     /// The width of the dialog for a new item (FILEOP-021).
     pub new_item_dialog_width: LogicalPixels,
     /// The width that the box for the name of a new item keeps however long the folder before it is (FILEOP-021).

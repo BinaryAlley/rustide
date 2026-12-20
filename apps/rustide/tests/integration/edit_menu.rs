@@ -23,7 +23,7 @@ enum Row {
 
 /// The rows of the Edit menu (MENUBAR-028).
 const EDIT_ROWS: [Row; 29] = [
-    Row::Submenu("Go To", false),
+    Row::Submenu("Go To", true),
     Row::Submenu("Find and Replace", true),
     Row::Red("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
     Row::Line,
@@ -62,7 +62,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
     (
         "Go To",
         &[
-            Row::Red("edit.go-to-line", "Go To Line...", Some("Ctrl+G"), None),
+            Row::Runs("edit.go-to-line", "Go To Line...", Some("Ctrl+G"), None),
             Row::Red("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
             Row::Red("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
             Row::Red("edit.go-to-file", "Go To File...", None, None),

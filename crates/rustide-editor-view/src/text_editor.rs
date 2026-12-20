@@ -13,6 +13,7 @@ use crate::{
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
     editor_commands::register_editor_commands,
+    go_to_line::register_go_to_line,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     reference_hints::register_reference_hints,
@@ -93,7 +94,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Registers what the editor shows about the meaning of code, with its settings and their pages of the options window.
+/// Registers what the editor shows about the meaning of code, with its settings and their pages of the options window, and going to a line.
 ///
 /// # Errors
 ///
@@ -102,6 +103,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_reference_hints(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;
+    register_go_to_line(app)?;
     register_csharp_options(app)
 }
 
