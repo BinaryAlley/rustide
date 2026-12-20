@@ -176,7 +176,7 @@ fn list_view_when_another_repository_is_shown_should_start_sorted_by_path_again(
 
     // Assert
     assert_eq!(before, ["  a.txt M", "  b.txt M"], "sorted by name before the switch: {before:?}");
-    assert_eq!(after, ["  b.txt M", "  z/a.txt M"], "sorted by path again after the switch: {after:?}");
+    assert_eq!(after, ["  b.txt M", "  a.txt M"], "sorted by path again after the switch (b.txt before z/a.txt): {after:?}");
 }
 
 /// Covers GITCHANGES-011 and GITCHANGES-073: while the first state is being read, the Amend check box is shown disabled rather than hidden.
