@@ -121,6 +121,7 @@ mod output_reading;
 mod output_scroll;
 mod output_service;
 mod output_viewport;
+mod path_dialog;
 mod pin;
 mod pointer_capture;
 mod popup_layer;
@@ -311,6 +312,9 @@ pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;
+pub use path_dialog::PathDialog;
+#[cfg(any(test, feature = "fixtures"))]
+pub use path_dialog::fail_path_dialogs;
 pub use pointer_capture::pointer_capture;
 pub use popup_layer::{popup_backdrop, popup_panel};
 pub use question::Question;

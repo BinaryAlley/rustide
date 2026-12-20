@@ -2,13 +2,13 @@
 
 use std::{path::PathBuf, rc::Rc};
 
-use gpui::{App, Entity, PathPromptOptions, SharedString};
+use gpui::{App, Entity, SharedString};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
-    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton, ToolbarItem,
-    TopLevelMenu,
+    NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton,
+    ToolbarItem, TopLevelMenu,
     agent_permissions::register_agent_permissions,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
@@ -171,28 +171,8 @@ fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut
 /// Returns that an agent wants the dialog while the options window is open (OPTIONS-005).
 fn prompt_and_open(solution: &Entity<SolutionService>, app: &mut App) -> Result<(), String> {
     OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app)?;
-    let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
     let chosen_solution = solution.clone();
-    let origin = CommandDispatcher::origin(app);
-    app.spawn(async move |task_app| {
-        let path = match receiver.await {
-            Ok(Ok(Some(mut paths))) => paths.pop(),
-            Ok(Ok(None)) | Err(_) => None,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the open dialog failed");
-                None
-            }
-        };
-        if let Some(path) = path {
-            task_app.update(|open_app| {
-                let opened = CommandDispatcher::run_for(open_app, origin, |origin_app| open_solution_at(&chosen_solution, path, origin_app));
-                if let Err(message) = opened {
-                    StatusMessage::set(open_app, message);
-                }
-            });
-        }
-    })
-    .detach();
+    PathDialog::File("Open").ask(app, move |path, open_app| open_solution_at(&chosen_solution, path, open_app));
     Ok(())
 }
 

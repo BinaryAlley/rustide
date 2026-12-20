@@ -2,9 +2,9 @@
 
 use std::{path::Path, rc::Rc};
 
-use gpui::{App, Context, Entity, PathPromptOptions};
+use gpui::{App, Context, Entity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, SettingsRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, PathDialog, SettingsRegistry};
 
 use crate::{
     FindInFiles,
@@ -159,39 +159,15 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     register_filter_commands(app, service)?;
     register_column_commands(app, service)?;
     let choose_folders: CommandHandler = Rc::new(|_, handler_app| {
-        ask_for_folder(handler_app);
+        // Nothing is searched by it (FINDFILES-081).
+        PathDialog::Folder("Look in").ask(handler_app, |folder, chosen_app| add_folder(&folder, chosen_app));
         Ok(())
     });
     let choose_command = Command::new(CHOOSE_FOLDERS, "Choose Search Folders...").with_agent_access(AgentAccess::UserOnly { reason: FOLDERS_ARE_ASKED_FOR });
     CommandDispatcher::register(app, choose_command, Some(choose_folders))
 }
 
-/// Opens the operating system's dialog for a folder. The one that the user chooses there joins the folders to look in, or takes the place of another place
-/// (FINDFILES-081). Nothing is searched.
-fn ask_for_folder(app: &mut App) {
-    let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Look in".into()) };
-    let receiver = app.prompt_for_paths(options);
-    app.spawn(async move |task_app| {
-        let folder = match receiver.await {
-            Ok(Ok(Some(mut paths))) => paths.pop(),
-            Ok(Ok(None)) | Err(_) => None,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the dialog for a folder failed");
-                None
-            }
-        };
-        if let Some(path) = folder {
-            task_app.update(|chosen_app| {
-                if let Err(message) = add_folder(&path, chosen_app) {
-                    StatusMessage::set(chosen_app, message);
-                }
-            });
-        }
-    })
-    .detach();
-}
-
-/// Adds `folder` to the folders to look in.
+/// Adds `folder` to the folders to look in. It takes the place of another place (FINDFILES-081).
 ///
 /// # Errors
 ///

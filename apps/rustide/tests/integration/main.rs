@@ -4,6 +4,7 @@ mod building;
 mod changing_large_texts;
 mod closed_folders;
 mod dangerous_commands;
+mod dialogs_that_fail;
 mod edit_menu;
 mod edit_shell;
 mod error_list_window;

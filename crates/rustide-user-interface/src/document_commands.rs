@@ -6,13 +6,13 @@ use std::{
     time::Duration,
 };
 
-use gpui::{App, AppContext as _, Entity, PathPromptOptions, Task};
+use gpui::{App, AppContext as _, Entity, Task};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_platform::{plain_path, plain_path_on_disk};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, SolutionService,
-    StateRegistry, StatusMessage, TabLayout,
+    CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, PathDialog,
+    SolutionService, StateRegistry, StatusMessage, TabLayout,
     document_editors::{editor_for, set_main_document_well},
     options_window::OptionsWindow,
     register_exit_work,
@@ -334,28 +334,8 @@ pub(crate) fn activating(app: &mut App, activate: impl FnOnce(&mut App) -> Resul
 /// Returns that an agent wants the dialog while the options window is open (OPTIONS-005).
 fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
     OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app)?;
-    let receiver = app.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Open".into()) });
     let chosen_documents = documents.clone();
-    let origin = CommandDispatcher::origin(app);
-    app.spawn(async move |task_app| {
-        let path = match receiver.await {
-            Ok(Ok(Some(mut paths))) => paths.pop(),
-            Ok(Ok(None)) | Err(_) => None,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the open dialog failed");
-                None
-            }
-        };
-        if let Some(path) = path {
-            task_app.update(|open_app| {
-                let opened = CommandDispatcher::run_for(open_app, origin, |origin_app| open_path(&chosen_documents, &path, origin_app));
-                if let Err(message) = opened {
-                    StatusMessage::set(open_app, message);
-                }
-            });
-        }
-    })
-    .detach();
+    PathDialog::File("Open").ask(app, move |path, open_app| open_path(&chosen_documents, &path, open_app));
     Ok(())
 }
 
