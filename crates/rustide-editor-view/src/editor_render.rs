@@ -5,21 +5,25 @@ use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
     AnyElement, AppContext as _, AvailableSpace, Bounds, Context, CursorStyle, Div, Focusable as _, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _, Window, canvas, div, point, px, size,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    point, px, size,
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, character_width, editor_font, icon, text_width, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, TooltipView, character_width, editor_font, icon, text_width, to_color, to_pixels,
+};
 
 use crate::{
     EditorView,
     caret_position::caret_position_text,
+    change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
-    editor_painter::{EditorPaint, paint_editor, text_area},
+    editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -45,11 +49,16 @@ impl EditorView {
         let display = model.outlining().display_map();
         let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
+        let track_height = f32::from(size_now.height);
+        let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, track_height);
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
+            change_marks,
+            scroll_bar_change_marks,
+            change_mark_metrics: ChangeMarkMetrics::of(metrics),
             frame,
             geometry,
             colors: theme.colors.clone(),
@@ -71,15 +80,54 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        self.geometry = Some(geometry);
+        self.render_text_container(paint, scroll_bar_width, mark_tooltips, context)
+    }
+
+    /// Returns the change marks of the margin and of the scroll bar for the frame, and an invisible element with a tooltip over each margin mark
+    /// (EDITOR-038, EDITOR-133).
+    fn change_mark_frame(
+        &self,
+        theme: &Theme,
+        model: &EditorModel,
+        frame: &EditorFrame,
+        geometry: &EditorGeometry,
+        track_height: f32,
+    ) -> (Vec<FrameChangeMark>, Rc<[ScrollBarChangeMark]>, Vec<AnyElement>) {
+        let metrics = &theme.metrics;
+        let display = model.outlining().display_map();
+        let triangle_height = metrics.editor_change_mark_triangle_height.get() * geometry.scale;
+        let marks = self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height);
+        let layout = ScrollBarLayout {
+            rows: self.scrolled_height(),
+            visible: geometry.rows_in(track_height),
+            track: track_height,
+            minimum: metrics.editor_change_mark_scroll_min_height.get(),
+            hint_height: self.hint_height,
+        };
+        let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
+        let tooltips = change_mark_tooltips(&marks, geometry);
+        (marks, scroll_bar, tooltips)
+    }
+
+    /// Returns the text area with its change-mark tooltips and the corner box around it, painted with `paint` (EDITOR-133).
+    fn render_text_container(
+        &mut self,
+        paint: EditorPaint,
+        scroll_bar_width: f32,
+        mark_tooltips: Vec<AnyElement>,
+        context: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        self.geometry = Some(paint.geometry);
         let recorded = Rc::clone(&self.text_bounds);
         let text = div()
+            .relative()
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
-            .child(text_canvas(paint, recorded, scroll_bar_width));
+            .child(text_canvas(paint, recorded, scroll_bar_width))
+            .children(mark_tooltips);
         let text = self.with_key_contexts(text);
         let shown = context.entity();
         let corner = self.corner.render(scroll_bar_width, move |app| {
@@ -346,4 +394,26 @@ fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, s
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// Returns an invisible element over each change mark with its tooltip (EDITOR-133).
+fn change_mark_tooltips(marks: &[FrameChangeMark], geometry: &EditorGeometry) -> Vec<AnyElement> {
+    marks
+        .iter()
+        .enumerate()
+        .map(|(index, mark)| {
+            let selector = format!("editor-change-mark-{index}");
+            let named = selector.clone();
+            div()
+                .id(gpui::ElementId::Name(selector.into()))
+                .debug_selector(move || named)
+                .absolute()
+                .left(px(geometry.change_mark_left))
+                .top(px(mark.top))
+                .w(px(geometry.change_mark_width))
+                .h(px(mark.height))
+                .tooltip(TooltipView::builder(mark.description()))
+                .into_any_element()
+        })
+        .collect()
 }

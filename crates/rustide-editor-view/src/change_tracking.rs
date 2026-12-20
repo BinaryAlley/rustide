@@ -1,0 +1,821 @@
+//! Change tracking in the text editor: the marks beside added, changed and deleted lines, compared with the file as it was opened or with its last
+//! commit (EDITOR-007, EDITOR-008, EDITOR-133 to EDITOR-135, GITLINK-030 to GITLINK-034).
+
+use std::{cell::RefCell, cmp::Ordering, ops::Range, rc::Rc};
+
+use gpui::{App, AppContext as _, Context, Subscription, Task};
+use rustide_commands::{CommandError, CommandId};
+use rustide_editor::{DisplayRow, EditorModel};
+use rustide_text::{ByteOffset, LineIndex, TextSnapshot, TextVersion};
+use rustide_user_interface::{ChangeMarkKind, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, Setting, SettingsRegistry, line_changes};
+
+use crate::{
+    EditorView,
+    editor_frame::EditorFrame,
+    editor_geometry::{EditorGeometry, mark_top},
+};
+
+/// What the change marks compare the text with (EDITOR-007, EDITOR-135).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ChangeTrackingMode {
+    /// The file's version in the last commit (GITLINK-030).
+    #[default]
+    Git,
+    /// The file as it was opened (EDITOR-007).
+    File,
+}
+
+impl ChangeTrackingMode {
+    /// Returns its name as the settings file and the editor's state write it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Git => "git",
+            Self::File => "file",
+        }
+    }
+}
+
+/// The setting that decides what change marks compare the text with (EDITOR-007, EDITOR-135).
+pub(crate) const CHANGE_TRACKING_MODE: Setting<ChangeTrackingMode> = Setting {
+    name: "editor.change-tracking-mode",
+    default: ChangeTrackingMode::Git,
+    description: "What change marks compare the text with: the file's version in the last commit (git) or the file as it was opened (file).",
+};
+
+/// Registers the setting of the change marks.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the setting is already registered.
+pub(crate) fn register_change_tracking(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &CHANGE_TRACKING_MODE).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
+}
+
+/// What the editor's marks are compared with, as the editor's state writes it (EDITOR-135).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ComparedWith {
+    /// The file as it was opened or last saved (EDITOR-007).
+    #[default]
+    File,
+    /// The file's version in the last commit (GITLINK-030).
+    LastCommit,
+}
+
+impl ComparedWith {
+    /// Returns its name as the editor's state writes it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::LastCommit => "lastCommit",
+        }
+    }
+}
+
+/// A mark resolved for the text as it is now, in lines counted from 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedChange {
+    /// What kind of change the mark stands for.
+    pub(crate) kind: ChangeMarkKind,
+    /// For added and changed lines the lines they cover, from the first included to the last excluded; for deleted lines, an empty range at the line
+    /// before which they stood, which can be the line after the last.
+    pub(crate) lines: Range<usize>,
+    /// Whether the change is saved in the file.
+    pub(crate) is_saved: bool,
+}
+
+/// A mark as the editor draws it in the margin, in pixels from the text area's top left corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FrameChangeMark {
+    /// What kind of change the mark stands for.
+    pub(crate) kind: ChangeMarkKind,
+    /// Whether the change is saved in the file.
+    pub(crate) is_saved: bool,
+    /// Whether this is a mark of "File changes" (EDITOR-007) rather than of "Git changes" (EDITOR-133).
+    pub(crate) is_file_changes: bool,
+    /// The top edge.
+    pub(crate) top: f32,
+    /// The height.
+    pub(crate) height: f32,
+}
+
+impl FrameChangeMark {
+    /// Returns what the mark stands for in words, for its tooltip (EDITOR-133).
+    pub(crate) fn description(&self) -> String {
+        let kind = match (self.is_file_changes, self.kind) {
+            (true, _) | (false, ChangeMarkKind::Changed) => "Changed",
+            (false, ChangeMarkKind::Added) => "Added",
+            (false, ChangeMarkKind::Deleted) => "Deleted",
+        };
+        let state = if self.is_saved { "saved" } else { "not saved" };
+        format!("{kind}, {state}")
+    }
+}
+
+/// A mark as the editor draws it in the vertical scroll bar, in pixels from the bar's top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScrollBarChangeMark {
+    /// What kind of change the mark stands for.
+    pub(crate) kind: ChangeMarkKind,
+    /// Whether the change is saved in the file.
+    pub(crate) is_saved: bool,
+    /// Whether this is a mark of "File changes" (EDITOR-007) rather than of "Git changes" (EDITOR-133).
+    pub(crate) is_file_changes: bool,
+    /// The top edge.
+    pub(crate) top: f32,
+    /// The height.
+    pub(crate) height: f32,
+}
+
+/// What the provider last said about the file, and whether a request is under way (GITLINK-031).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum ProviderState {
+    /// No provider answered for this text: there is none, or the document is not open.
+    #[default]
+    Unavailable,
+    /// A request is under way; the old marks are not shown while it is.
+    Pending,
+    /// The file has no committed version, so the marks of "File changes" show (EDITOR-134).
+    NoCommittedVersion,
+    /// Marks the provider gave for a version of the text.
+    Marks {
+        /// The version the marks were computed for.
+        version: TextVersion,
+        /// The changes, as the provider gave them.
+        changes: Vec<LineChange>,
+    },
+}
+
+/// The lines of the current text that differ from the saved text (EDITOR-008).
+#[derive(Debug, Clone)]
+struct SavedDiff {
+    /// The lines of the current text that are added or changed since the saved text.
+    changed: Vec<Range<ByteOffset>>,
+    /// The places in the current text where the saved text has lines that it lacks.
+    deleted_at: Vec<ByteOffset>,
+}
+
+impl SavedDiff {
+    /// Works out the differences of `current` from `saved`.
+    fn of(saved: &TextSnapshot, current: &TextSnapshot) -> Self {
+        let differences = line_changes(saved, current);
+        let changed = differences.iter().filter(|change| change.kind != ChangeMarkKind::Deleted).map(|change| change.range.clone()).collect();
+        let deleted_at = differences.iter().filter(|change| change.kind == ChangeMarkKind::Deleted).map(|change| change.range.start).collect();
+        Self { changed, deleted_at }
+    }
+
+    /// Returns whether `change` is saved in the file: none of its lines differs from the saved text, and no deleted line lies in it.
+    fn is_saved(&self, change: &LineChange) -> bool {
+        match change.kind {
+            ChangeMarkKind::Deleted => !self.deleted_at.contains(&change.range.start),
+            ChangeMarkKind::Added | ChangeMarkKind::Changed => {
+                let overlaps = self.changed.iter().any(|range| change.range.start < range.end && range.start < change.range.end);
+                let contains_deletion = self.deleted_at.iter().any(|at| change.range.start <= *at && *at < change.range.end);
+                !overlaps && !contains_deletion
+            }
+        }
+    }
+}
+
+/// What the editor works out in the background for the text at one version.
+#[derive(Debug)]
+struct LocalComparison {
+    /// The version of the text.
+    version: TextVersion,
+    /// The differences from the saved text.
+    saved: SavedDiff,
+    /// The changed lines against the opened text, when the marks may need them.
+    file_changes: Option<Vec<LineChange>>,
+}
+
+/// How the scroll bar's change marks are laid out (EDITOR-038).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ScrollBarLayout {
+    /// How many rows high everything that can be scrolled is.
+    pub(crate) rows: usize,
+    /// How many rows are in view.
+    pub(crate) visible: usize,
+    /// The height of the bar.
+    pub(crate) track: f32,
+    /// The least height of a mark.
+    pub(crate) minimum: f32,
+    /// How high a hint between rows is, in heights of a row.
+    pub(crate) hint_height: f32,
+}
+
+/// Where the marks in the scroll bar were worked out for.
+#[derive(Debug, Clone, PartialEq)]
+struct ScrollBarPlace {
+    /// The version of the resolved marks.
+    revision: u64,
+    /// The lines shown as which rows.
+    display: rustide_editor::DisplayMap,
+    /// The rows, the height of the bar and the least height of a mark.
+    layout: ScrollBarLayout,
+}
+
+/// The change marks of one open document and how they stay up to date (EDITOR-007, GITLINK-031).
+#[derive(Debug)]
+pub(crate) struct ChangeTracking {
+    /// What the marks are compared with.
+    mode: ChangeTrackingMode,
+    /// The text as it was opened or last loaded from disk.
+    opened: Option<TextSnapshot>,
+    /// The text as it was last saved.
+    saved: Option<TextSnapshot>,
+    /// What the provider last said.
+    provider_state: ProviderState,
+    /// The local comparison for the version it was worked out for.
+    local: Option<LocalComparison>,
+    /// The marks resolved for the current text.
+    marks: Vec<ResolvedChange>,
+    /// What the marks are really compared with (EDITOR-135).
+    compared_with: ComparedWith,
+    /// Whether the text is above the size for which marks are shown (GITLINK-034).
+    is_too_large: bool,
+    /// How often the resolved marks changed, which tells the scroll bar marks when to be worked out again.
+    revision: u64,
+    /// The generation of the local comparison under way.
+    local_generation: u64,
+    /// The generation of the provider request under way.
+    provider_generation: u64,
+    /// The local comparison under way. Replacing it ends the one before.
+    local_task: Option<Task<()>>,
+    /// The provider request under way. Replacing it ends the one before.
+    provider_task: Option<Task<()>>,
+    /// Where the scroll bar marks were worked out for, and the marks.
+    scroll_bar: RefCell<Option<(ScrollBarPlace, Rc<[ScrollBarChangeMark]>)>>,
+    /// Follows the setting and the announcements of the provider.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Default for ChangeTracking {
+    fn default() -> Self {
+        Self {
+            mode: ChangeTrackingMode::Git,
+            opened: None,
+            saved: None,
+            provider_state: ProviderState::Unavailable,
+            local: None,
+            marks: Vec::new(),
+            compared_with: ComparedWith::File,
+            is_too_large: false,
+            revision: 0,
+            local_generation: 0,
+            provider_generation: 0,
+            local_task: None,
+            provider_task: None,
+            scroll_bar: RefCell::new(None),
+            _subscriptions: Vec::new(),
+        }
+    }
+}
+
+impl ChangeTracking {
+    /// Creates the change tracking of a document, which follows the setting and the announcements of the provider while `self` lives.
+    pub(crate) fn new(context: &mut Context<'_, EditorView>) -> Self {
+        let mode = SettingsRegistry::get(context, &CHANGE_TRACKING_MODE);
+        let setting = context.observe_global::<SettingsRegistry>(EditorView::change_tracking_setting_changed);
+        let provider = context.observe_global::<ChangeMarks>(EditorView::change_tracking_provider_changed);
+        Self { mode, _subscriptions: vec![setting, provider], ..Self::default() }
+    }
+
+    /// Forgets everything kept for the text before, such as when another file was loaded into the view.
+    pub(crate) fn reset(&mut self) {
+        self.opened = None;
+        self.saved = None;
+        self.provider_state = ProviderState::Unavailable;
+        self.local = None;
+        self.marks.clear();
+        self.compared_with = ComparedWith::File;
+        self.is_too_large = false;
+        self.local_generation = self.local_generation.saturating_add(1);
+        self.provider_generation = self.provider_generation.saturating_add(1);
+        self.local_task = None;
+        self.provider_task = None;
+        self.scroll_bar.replace(None);
+        self.revision = self.revision.saturating_add(1);
+    }
+
+    /// Makes `snapshot` the text as it was opened and as it was saved, as when the file is opened or loaded from disk.
+    pub(crate) fn open(&mut self, snapshot: TextSnapshot) {
+        self.opened = Some(snapshot.clone());
+        self.saved = Some(snapshot);
+    }
+
+    /// Makes `snapshot` the text as it was last saved.
+    pub(crate) fn note_saved(&mut self, snapshot: TextSnapshot) {
+        self.saved = Some(snapshot);
+    }
+
+    /// Returns whether the local comparison has to work out the changed lines against the opened text too.
+    fn needs_file_changes(&self, app: &App) -> bool {
+        match self.mode {
+            ChangeTrackingMode::File => true,
+            ChangeTrackingMode::Git => match &self.provider_state {
+                ProviderState::NoCommittedVersion => true,
+                ProviderState::Unavailable => ChangeMarks::provider(app).is_none(),
+                ProviderState::Pending | ProviderState::Marks { .. } => false,
+            },
+        }
+    }
+
+    /// Returns the marks in the scroll bar, worked out again only when the marks, the view or the size of the bar changed.
+    pub(crate) fn scroll_bar_marks(&self, display: &rustide_editor::DisplayMap, line_count: usize, layout: ScrollBarLayout) -> Rc<[ScrollBarChangeMark]> {
+        let place = ScrollBarPlace { revision: self.revision, display: display.clone(), layout };
+        let is_current = self.scroll_bar.borrow().as_ref().is_some_and(|(known, _)| *known == place);
+        if !is_current {
+            let marks: Rc<[ScrollBarChangeMark]> = scroll_bar_marks_of(&self.marks, self.compared_with == ComparedWith::File, line_count, &place).into();
+            self.scroll_bar.replace(Some((place, marks)));
+        }
+        self.scroll_bar.borrow().as_ref().map_or_else(|| Rc::from([]), |(_, marks)| Rc::clone(marks))
+    }
+
+    /// Returns the marks to draw in the margin, from the top of the text to the bottom, in the frame as it is now.
+    pub(crate) fn frame_marks(
+        &self,
+        model: &EditorModel,
+        frame: &EditorFrame,
+        geometry: &EditorGeometry,
+        scroll_top: f32,
+        triangle_height: f32,
+    ) -> Vec<FrameChangeMark> {
+        if self.marks.is_empty() || frame.rows.is_empty() {
+            return Vec::new();
+        }
+        let is_file_changes = self.compared_with == ComparedWith::File;
+        let mut marks = row_marks(self, model, frame, is_file_changes, geometry.line_height);
+        marks.extend(deleted_triangles(self, model, geometry, frame, scroll_top, triangle_height));
+        marks.sort_by(|first, second| first.top.partial_cmp(&second.top).unwrap_or(Ordering::Equal));
+        marks
+    }
+}
+
+impl EditorView {
+    /// Starts change tracking for the text just loaded into the view.
+    pub(crate) fn change_tracking_loaded(&mut self, context: &mut Context<'_, Self>) {
+        let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
+        self.change_tracking.reset();
+        self.change_tracking.open(snapshot);
+        self.follow_change_tracking(context);
+    }
+
+    /// Brings the marks up to date after the text changed, was loaded from disk or was saved.
+    pub(crate) fn follow_change_tracking(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        if snapshot.length().get() > MAXIMUM_CHANGE_MARK_BYTES {
+            self.change_tracking.is_too_large = true;
+            self.change_tracking.marks.clear();
+            self.change_tracking.compared_with = ComparedWith::File;
+            self.change_tracking.local = None;
+            self.change_tracking.local_task = None;
+            self.change_tracking.provider_task = None;
+            self.change_tracking.local_generation = self.change_tracking.local_generation.saturating_add(1);
+            self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
+            self.change_tracking.provider_state = ProviderState::Unavailable;
+            self.change_tracking.revision = self.change_tracking.revision.saturating_add(1);
+            self.change_tracking.scroll_bar.replace(None);
+            return;
+        }
+        self.change_tracking.is_too_large = false;
+        if self.change_tracking.opened.is_none() {
+            self.change_tracking.opened = Some(snapshot.clone());
+        }
+        if self.change_tracking.saved.is_none() {
+            self.change_tracking.saved = Some(snapshot);
+        }
+        let has_provider = ChangeMarks::provider(context).is_some();
+        if self.change_tracking.mode == ChangeTrackingMode::Git && has_provider {
+            if !matches!(self.change_tracking.provider_state, ProviderState::NoCommittedVersion) {
+                self.request_provider_marks(context);
+            }
+        } else {
+            self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
+            self.change_tracking.provider_task = None;
+            self.change_tracking.provider_state = ProviderState::Unavailable;
+        }
+        self.request_local_comparison(context);
+        self.rebuild_change_marks(context);
+    }
+
+    /// Brings the marks up to date after the document was saved, which changes which changes are saved.
+    pub(crate) fn follow_change_tracking_after_save(&mut self, context: &mut Context<'_, Self>) {
+        if self.change_tracking.opened.is_some() {
+            self.request_local_comparison(context);
+            self.rebuild_change_marks(context);
+        }
+    }
+
+    /// Starts comparing the text of the model in the background with the opened and saved texts it was given.
+    fn request_local_comparison(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        let (Some(opened), Some(saved)) = (self.change_tracking.opened.clone(), self.change_tracking.saved.clone()) else { return };
+        let include_file_changes = self.change_tracking.needs_file_changes(context);
+        self.change_tracking.local_generation = self.change_tracking.local_generation.saturating_add(1);
+        let generation = self.change_tracking.local_generation;
+        let comparing = context.background_spawn(async move { compare_locally(&snapshot, &opened, &saved, include_file_changes) });
+        self.change_tracking.local_task = Some(context.spawn(async move |view, task_context| {
+            let comparison = comparing.await;
+            let applied = view.update(task_context, |this, update_context| {
+                if this.change_tracking.local_generation != generation {
+                    return;
+                }
+                let Some(current_version) = this.model().map(EditorModel::version) else { return };
+                if comparison.version != current_version {
+                    return;
+                }
+                this.change_tracking.local = Some(comparison);
+                this.rebuild_change_marks(update_context);
+                update_context.notify();
+            });
+            if let Err(error) = applied {
+                tracing::debug!(%error, "an editor closed before its change marks were compared");
+            }
+        }));
+    }
+
+    /// Asks the provider for the marks of the file at the text as it is now, away from the user interface thread (GITLINK-031, GITLINK-032).
+    pub(crate) fn request_provider_marks(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        let Some(provider) = ChangeMarks::provider(context) else {
+            self.change_tracking.provider_state = ProviderState::Unavailable;
+            return;
+        };
+        let path = self.file_path().to_path_buf();
+        self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
+        let generation = self.change_tracking.provider_generation;
+        self.change_tracking.provider_state = ProviderState::Pending;
+        let computing = context.background_spawn(async move { provider.change_marks(&path, &snapshot) });
+        self.change_tracking.provider_task = Some(context.spawn(async move |view, task_context| {
+            let reading = computing.await;
+            let applied = view.update(task_context, |this, update_context| {
+                if this.change_tracking.provider_generation != generation {
+                    return;
+                }
+                this.take_provider_reading(reading, update_context);
+            });
+            if let Err(error) = applied {
+                tracing::debug!(%error, "an editor closed before its change marks arrived");
+            }
+        }));
+    }
+
+    /// Takes `reading` from the provider, which was asked for the text as it is now.
+    fn take_provider_reading(&mut self, reading: ChangeMarksReading, context: &mut Context<'_, Self>) {
+        let Some(version) = self.model().map(EditorModel::version) else { return };
+        match reading {
+            ChangeMarksReading::Marks { version: marks_version, changes } if marks_version == version => {
+                self.change_tracking.provider_state = ProviderState::Marks { version: marks_version, changes };
+                self.rebuild_change_marks(context);
+            }
+            ChangeMarksReading::Marks { .. } => {
+                // Marks of another text cannot be mapped safely and are dropped (AGENTS.md rule 25).
+                self.change_tracking.provider_state = ProviderState::Pending;
+                self.rebuild_change_marks(context);
+            }
+            ChangeMarksReading::NoCommittedVersion => {
+                self.change_tracking.provider_state = ProviderState::NoCommittedVersion;
+                let needs_local = self.change_tracking.local.as_ref().is_none_or(|local| local.version != version || local.file_changes.is_none());
+                if needs_local {
+                    self.request_local_comparison(context);
+                }
+                self.rebuild_change_marks(context);
+            }
+        }
+        context.notify();
+    }
+
+    /// Drops the marks and asks again when the setting of the change tracking mode changed.
+    fn change_tracking_setting_changed(&mut self, context: &mut Context<'_, Self>) {
+        let mode = SettingsRegistry::get(context, &CHANGE_TRACKING_MODE);
+        if mode == self.change_tracking.mode {
+            return;
+        }
+        self.change_tracking.mode = mode;
+        self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
+        self.change_tracking.provider_task = None;
+        self.change_tracking.provider_state = ProviderState::Unavailable;
+        self.follow_change_tracking(context);
+        context.notify();
+    }
+
+    /// Drops the old marks and asks again when the provider or what it compares files with changed (GITLINK-002).
+    fn change_tracking_provider_changed(&mut self, context: &mut Context<'_, Self>) {
+        if self.change_tracking.mode != ChangeTrackingMode::Git {
+            return;
+        }
+        self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
+        self.change_tracking.provider_task = None;
+        self.change_tracking.provider_state = ProviderState::Unavailable;
+        if ChangeMarks::provider(context).is_some() {
+            self.request_provider_marks(context);
+        }
+        self.rebuild_change_marks(context);
+        context.notify();
+    }
+
+    /// Works out the marks of the current text from the local comparison and what the provider said.
+    pub(crate) fn rebuild_change_marks(&mut self, context: &mut Context<'_, Self>) {
+        let Some(model) = self.model() else { return };
+        let snapshot = model.snapshot();
+        if self.change_tracking.is_too_large {
+            self.change_tracking.marks.clear();
+            self.change_tracking.compared_with = ComparedWith::File;
+            self.finish_rebuild();
+            return;
+        }
+        let resolved = self.resolve_current_marks(&snapshot, context);
+        let (marks, compared_with) = resolved;
+        self.change_tracking.marks = marks;
+        self.change_tracking.compared_with = compared_with;
+        self.finish_rebuild();
+    }
+
+    /// Returns the marks of `snapshot` and what they are compared with, as the sources stand now.
+    fn resolve_current_marks(&self, snapshot: &TextSnapshot, app: &App) -> (Vec<ResolvedChange>, ComparedWith) {
+        let tracking = &self.change_tracking;
+        let Some(local) = tracking.local.as_ref().filter(|local| local.version == snapshot.version()) else {
+            return (Vec::new(), ComparedWith::File);
+        };
+        let has_provider = ChangeMarks::provider(app).is_some();
+        if tracking.mode == ChangeTrackingMode::Git && has_provider {
+            match &tracking.provider_state {
+                ProviderState::Marks { version, changes } if *version == snapshot.version() => {
+                    let marks = resolve_changes(snapshot, changes.iter(), &local.saved, None);
+                    return (marks, ComparedWith::LastCommit);
+                }
+                ProviderState::Marks { .. } | ProviderState::Pending | ProviderState::Unavailable => {
+                    return (Vec::new(), ComparedWith::File);
+                }
+                ProviderState::NoCommittedVersion => {}
+            }
+        }
+        let Some(changes) = local.file_changes.as_deref() else { return (Vec::new(), ComparedWith::File) };
+        let marks =
+            resolve_changes(snapshot, changes.iter().filter(|change| change.kind != ChangeMarkKind::Deleted), &local.saved, Some(ChangeMarkKind::Changed));
+        (marks, ComparedWith::File)
+    }
+
+    /// Notes that the resolved marks changed, so that the scroll bar works them out again.
+    fn finish_rebuild(&mut self) {
+        self.change_tracking.revision = self.change_tracking.revision.saturating_add(1);
+        self.change_tracking.scroll_bar.replace(None);
+    }
+
+    /// Returns the change tracking fields of the document's state (EDITOR-135).
+    pub(crate) fn change_tracking_state(&self) -> serde_json::Value {
+        let marks: Vec<serde_json::Value> = self
+            .change_tracking
+            .marks
+            .iter()
+            .map(|mark| match mark.kind {
+                ChangeMarkKind::Deleted => serde_json::json!({
+                    "kind": "deleted",
+                    "line": mark.lines.start.saturating_add(1),
+                    "isSaved": mark.is_saved,
+                }),
+                ChangeMarkKind::Added | ChangeMarkKind::Changed => serde_json::json!({
+                    "kind": if mark.kind == ChangeMarkKind::Added { "added" } else { "changed" },
+                    "startLine": mark.lines.start.saturating_add(1),
+                    "endLine": mark.lines.end,
+                    "isSaved": mark.is_saved,
+                }),
+            })
+            .collect();
+        serde_json::json!({
+            "changeTrackingMode": self.change_tracking.mode.name(),
+            "changesComparedWith": self.change_tracking.compared_with.name(),
+            "changeMarks": marks,
+        })
+    }
+}
+
+/// Returns the comparison of `snapshot` with the opened and saved texts, worked out away from the user interface thread.
+fn compare_locally(snapshot: &TextSnapshot, opened: &TextSnapshot, saved: &TextSnapshot, include_file_changes: bool) -> LocalComparison {
+    let saved_diff = SavedDiff::of(saved, snapshot);
+    let file_changes = include_file_changes.then_some(line_changes(opened, snapshot));
+    LocalComparison { version: snapshot.version(), saved: saved_diff, file_changes }
+}
+
+/// Returns the resolved marks for `changes` of `snapshot`, with their saved state from `saved`.
+fn resolve_changes<'change>(
+    snapshot: &TextSnapshot,
+    changes: impl Iterator<Item = &'change LineChange>,
+    saved: &SavedDiff,
+    kind_override: Option<ChangeMarkKind>,
+) -> Vec<ResolvedChange> {
+    let mut ordered: Vec<&LineChange> = changes.collect();
+    ordered.sort_by_key(|change| change.range.start);
+    let mut marks: Vec<ResolvedChange> = Vec::new();
+    for change in ordered {
+        let Some((kind, lines)) = resolve_one(snapshot, change, kind_override) else { continue };
+        let is_saved = saved.is_saved(change);
+        push_merged(&mut marks, ResolvedChange { kind, lines, is_saved });
+    }
+    marks
+}
+
+/// Returns the kind and the lines in `snapshot` that `change` stands for, or `None` for an empty range.
+fn resolve_one(snapshot: &TextSnapshot, change: &LineChange, kind_override: Option<ChangeMarkKind>) -> Option<(ChangeMarkKind, Range<usize>)> {
+    let kind = kind_override.unwrap_or(change.kind);
+    if kind == ChangeMarkKind::Deleted {
+        let boundary = boundary_line(snapshot, change.range.start);
+        return Some((kind, boundary..boundary));
+    }
+    if change.range.end <= change.range.start {
+        return None;
+    }
+    let start = snapshot.line_of(change.range.start).get();
+    let end = line_exclusive_at(snapshot, change.range.end);
+    (start < end).then_some((kind, start..end))
+}
+
+/// Adds `mark` to `marks`, joining it with the last one when both are of lines, of the same kind and saved state, and touch.
+fn push_merged(marks: &mut Vec<ResolvedChange>, mark: ResolvedChange) {
+    if mark.kind != ChangeMarkKind::Deleted
+        && let Some(last) = marks.last_mut()
+        && last.kind == mark.kind
+        && last.is_saved == mark.is_saved
+        && last.lines.end == mark.lines.start
+    {
+        last.lines.end = mark.lines.end;
+        return;
+    }
+    marks.push(mark);
+}
+
+/// Returns the line that begins at `offset`, or the line after the last when `offset` is at the end of the text.
+fn boundary_line(snapshot: &TextSnapshot, offset: ByteOffset) -> usize {
+    if offset >= snapshot.length() {
+        return snapshot.line_count();
+    }
+    let line = snapshot.line_of(offset);
+    let start = snapshot.line_start(line).unwrap_or_default();
+    if start == offset { line.get() } else { line.get().saturating_add(1) }
+}
+
+/// Returns the line after the last line that ends at or before `offset`: the line that begins at `offset`, or the one after it when `offset` is inside it.
+fn line_exclusive_at(snapshot: &TextSnapshot, offset: ByteOffset) -> usize {
+    if offset >= snapshot.length() {
+        let last = snapshot.last_line();
+        let starts_at_end = snapshot.line_start(last).is_some_and(|start| start == offset);
+        return if starts_at_end { last.get() } else { snapshot.line_count() };
+    }
+    let line = snapshot.line_of(offset);
+    let start = snapshot.line_start(line).unwrap_or_default();
+    if start == offset { line.get() } else { line.get().saturating_add(1) }
+}
+
+/// Returns the marks of the visible rows of `frame`, one mark around a run of neighboring rows with the same kind and saved state.
+fn row_marks(tracking: &ChangeTracking, model: &EditorModel, frame: &EditorFrame, is_file_changes: bool, line_height: f32) -> Vec<FrameChangeMark> {
+    let display = model.outlining().display_map();
+    let line_count = model.snapshot().line_count();
+    let row_count = display.row_count();
+    let mut marks: Vec<FrameChangeMark> = Vec::new();
+    let mut next_mark = 0_usize;
+    for row in &frame.rows {
+        let line = LineIndex::new(row.number.saturating_sub(1));
+        let display_row = display.row_of_line(line);
+        let start = line.get();
+        let end = if display_row.get().saturating_add(1) < row_count {
+            display.line_of_row(DisplayRow::new(display_row.get().saturating_add(1))).get()
+        } else {
+            line_count
+        }
+        .max(start.saturating_add(1));
+        let Some((kind, is_saved)) = row_mark(tracking, start..end, &mut next_mark) else { continue };
+        let bottom = row.top + line_height;
+        match marks.last_mut() {
+            Some(last) if last.kind == kind && last.is_saved == is_saved => last.height = bottom - last.top,
+            _ => marks.push(FrameChangeMark { kind, is_saved, is_file_changes, top: row.top, height: line_height }),
+        }
+    }
+    marks
+}
+
+/// Returns the aggregated mark of the lines `lines` of one visible row, which hides them all inside a collapsed row.
+fn row_mark(tracking: &ChangeTracking, lines: Range<usize>, next_mark: &mut usize) -> Option<(ChangeMarkKind, bool)> {
+    let mut found: Option<(ChangeMarkKind, bool)> = None;
+    while let Some(mark) = tracking.marks.get(*next_mark) {
+        let is_before = match mark.kind {
+            ChangeMarkKind::Deleted => mark.lines.start <= lines.start,
+            ChangeMarkKind::Added | ChangeMarkKind::Changed => mark.lines.end <= lines.start,
+        };
+        if !is_before {
+            break;
+        }
+        *next_mark = next_mark.saturating_add(1);
+    }
+    let mut index = *next_mark;
+    while let Some(mark) = tracking.marks.get(index) {
+        if mark.lines.start >= lines.end {
+            break;
+        }
+        let affects = match mark.kind {
+            ChangeMarkKind::Deleted => mark.lines.start > lines.start && mark.lines.start < lines.end,
+            ChangeMarkKind::Added | ChangeMarkKind::Changed => mark.lines.start < lines.end && lines.start < mark.lines.end,
+        };
+        if affects {
+            let kind = if mark.kind == ChangeMarkKind::Deleted { ChangeMarkKind::Changed } else { mark.kind };
+            found = Some(match found {
+                None => (kind, mark.is_saved),
+                Some((known_kind, known_saved)) => (merge_kinds(known_kind, kind), known_saved && mark.is_saved),
+            });
+        }
+        index = index.saturating_add(1);
+    }
+    found
+}
+
+/// Returns the kind of a collapsed row that hides changes of `first` and `second` kinds (EDITOR-008).
+const fn merge_kinds(first: ChangeMarkKind, second: ChangeMarkKind) -> ChangeMarkKind {
+    if matches!(first, ChangeMarkKind::Added) && matches!(second, ChangeMarkKind::Added) { ChangeMarkKind::Added } else { ChangeMarkKind::Changed }
+}
+
+/// Returns the triangles of deleted lines that lie between visible lines of `frame` (EDITOR-133).
+fn deleted_triangles(
+    tracking: &ChangeTracking,
+    model: &EditorModel,
+    geometry: &EditorGeometry,
+    frame: &EditorFrame,
+    scroll_top: f32,
+    triangle_height: f32,
+) -> Vec<FrameChangeMark> {
+    let display = model.outlining().display_map();
+    let line_count = model.snapshot().line_count();
+    let last_row = DisplayRow::new(display.row_count().saturating_sub(1));
+    let mut found = Vec::new();
+    for mark in tracking.marks.iter().filter(|mark| mark.kind == ChangeMarkKind::Deleted) {
+        let boundary = mark.lines.start;
+        let is_hidden = boundary < line_count && display.is_hidden(LineIndex::new(boundary));
+        if is_hidden {
+            continue;
+        }
+        let boundary_y = if boundary == 0 {
+            geometry.y_of_shown_row(display, DisplayRow::new(0), scroll_top)
+        } else if boundary >= line_count {
+            geometry.y_of_shown_row(display, last_row, scroll_top) + geometry.line_height
+        } else {
+            let row = display.row_of_line(LineIndex::new(boundary));
+            geometry.y_of_shown_row(display, row, scroll_top)
+        };
+        let in_frame = frame.rows.iter().any(|row| boundary_y >= row.top && boundary_y <= row.top + geometry.line_height);
+        if !in_frame {
+            continue;
+        }
+        found.push(FrameChangeMark {
+            kind: ChangeMarkKind::Deleted,
+            is_saved: mark.is_saved,
+            is_file_changes: false,
+            top: boundary_y - triangle_height / 2.0,
+            height: triangle_height,
+        });
+    }
+    found
+}
+
+/// Returns the marks in the scroll bar for `marks`, at the places that match their lines (EDITOR-038).
+fn scroll_bar_marks_of(marks: &[ResolvedChange], is_file_changes: bool, line_count: usize, place: &ScrollBarPlace) -> Vec<ScrollBarChangeMark> {
+    if marks.is_empty() {
+        return Vec::new();
+    }
+    let layout = place.layout;
+    let rows = layout.rows.max(1);
+    let mut found = Vec::with_capacity(marks.len());
+    for mark in marks {
+        match mark.kind {
+            ChangeMarkKind::Deleted => {
+                let offset = if mark.lines.start == 0 {
+                    place.display.offset_of_row(DisplayRow::new(0), layout.hint_height)
+                } else if mark.lines.start >= line_count {
+                    let last = DisplayRow::new(place.display.row_count().saturating_sub(1));
+                    place.display.offset_of_row(last, layout.hint_height)
+                } else {
+                    let row = place.display.row_of_line(LineIndex::new(mark.lines.start));
+                    place.display.offset_of_row(row, layout.hint_height)
+                };
+                let top = mark_top(offset, rows, layout.visible, layout.track, layout.minimum);
+                found.push(ScrollBarChangeMark { kind: ChangeMarkKind::Deleted, is_saved: mark.is_saved, is_file_changes, top, height: layout.minimum });
+            }
+            ChangeMarkKind::Added | ChangeMarkKind::Changed => {
+                let start_line = mark.lines.start.min(line_count.saturating_sub(1));
+                let end_line = mark.lines.end.saturating_sub(1).min(line_count.saturating_sub(1));
+                let start_row = place.display.row_of_line(LineIndex::new(start_line));
+                let end_row = place.display.row_of_line(LineIndex::new(end_line));
+                let start_offset = place.display.offset_of_row(start_row, layout.hint_height);
+                let end_offset = place.display.offset_of_row(end_row, layout.hint_height);
+                let top = mark_top(start_offset, rows, layout.visible, layout.track, layout.minimum);
+                let bottom = mark_top(end_offset, rows, layout.visible, layout.track, layout.minimum) + layout.minimum;
+                found.push(ScrollBarChangeMark { kind: mark.kind, is_saved: mark.is_saved, is_file_changes, top, height: (bottom - top).max(layout.minimum) });
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/change_tracking.rs"]
+mod tests;

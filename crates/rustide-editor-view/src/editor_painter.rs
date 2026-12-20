@@ -1,17 +1,18 @@
 //! Painting an [`EditorFrame`]: margins, selection, text, structure guides, outlining marks, the caret and the
 //! vertical scroll bar.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
     Pixels, SharedString, TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, quad, size,
 };
-use rustide_theme::{ClassificationStyles, ThemeColors};
-use rustide_user_interface::{ColoredMarks, TypingReceiver, to_color};
+use rustide_theme::{ClassificationStyles, ThemeColor, ThemeColors, ThemeMetrics};
+use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_color};
 
 use crate::{
     EditorView,
+    change_tracking::{FrameChangeMark, ScrollBarChangeMark},
     editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline, FrameRectangle},
     editor_geometry::{EditorGeometry, mark_top, vertical_thumb},
 };
@@ -26,6 +27,12 @@ pub(crate) struct EditorPaint {
     pub(crate) marks: Vec<ColoredMarks<FrameRectangle>>,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
+    /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
+    pub(crate) change_marks: Vec<FrameChangeMark>,
+    /// The change marks in the vertical scroll bar (EDITOR-038).
+    pub(crate) scroll_bar_change_marks: Rc<[ScrollBarChangeMark]>,
+    /// The sizes of the change marks (EDITOR-133).
+    pub(crate) change_mark_metrics: ChangeMarkMetrics,
     /// How far those are from the left edge of the scroll bar, and their width.
     pub(crate) scroll_bar_mark_place: (f32, f32),
     /// Where the margins and rows are.
@@ -66,6 +73,54 @@ pub(crate) struct EditorPaint {
     pub(crate) typing_receiver: Option<Entity<TypingReceiver>>,
     /// The view's focus handle.
     pub(crate) focus_handle: FocusHandle,
+}
+
+/// The sizes of the change marks, in logical pixels before the zoom, from the theme (EDITOR-133).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ChangeMarkMetrics {
+    /// The thickness of the outline of a hollow change mark.
+    pub(crate) border: f32,
+    /// The distance between the diagonal stripes of a changed-line mark.
+    pub(crate) stripe_period: f32,
+    /// The thickness of a diagonal stripe.
+    pub(crate) stripe_thickness: f32,
+    /// The width of the triangle that marks deleted lines.
+    pub(crate) triangle_width: f32,
+    /// The width of a change mark in the vertical scroll bar.
+    pub(crate) scroll_width: f32,
+    /// The least height of a change mark in the vertical scroll bar.
+    pub(crate) scroll_min_height: f32,
+}
+
+impl ChangeMarkMetrics {
+    /// Returns the sizes of the change marks that `metrics` sets.
+    pub(crate) fn of(metrics: &ThemeMetrics) -> Self {
+        Self {
+            border: metrics.editor_change_mark_border.get(),
+            stripe_period: metrics.editor_change_mark_stripe_period.get(),
+            stripe_thickness: metrics.editor_change_mark_stripe_thickness.get(),
+            triangle_width: metrics.editor_change_mark_triangle_width.get(),
+            scroll_width: metrics.editor_change_mark_scroll_width.get(),
+            scroll_min_height: metrics.editor_change_mark_scroll_min_height.get(),
+        }
+    }
+}
+
+/// The kind, saved state and stroke sizes of a box that marks added, changed or file-changed lines (EDITOR-008, EDITOR-133).
+#[derive(Debug, Clone, Copy)]
+struct LinesBoxStyle {
+    /// What kind of change the box stands for.
+    kind: ChangeMarkKind,
+    /// Whether the change is saved in the file.
+    is_saved: bool,
+    /// Whether the box marks "File changes" (EDITOR-007) rather than Git changes (EDITOR-133).
+    is_file_changes: bool,
+    /// The thickness of the outline of a hollow box, at the zoom.
+    border: f32,
+    /// The distance between the diagonal stripes of a changed-line box, at the zoom.
+    stripe_period: f32,
+    /// The thickness of a diagonal stripe, at the zoom.
+    stripe_thickness: f32,
 }
 
 /// Returns the text area of the editor drawn in `bounds`: all but the vertical scroll bar.
@@ -113,6 +168,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             paint_hints(paint, &at, window, app);
             paint_guides(paint, &at, window);
         });
+        paint_change_marks(paint, &at, window);
         for row in &paint.frame.rows {
             let color = if row.is_caret_line { colors.line_number_current } else { colors.line_number };
             let number = row.number.to_string();
@@ -326,6 +382,10 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
         Bounds::new(point(thumb_left, bounds.origin.y + px(thumb_top)), size(px(thumb_width), px(thumb_height))),
         to_color(paint.colors.scroll_bar_thumb),
     ));
+    let change_at = |x: f32, y: f32| point(bar_left + px(x), bounds.origin.y + px(y));
+    for mark in paint.scroll_bar_change_marks.iter() {
+        paint_scroll_bar_change_mark(mark, &change_at, paint, window);
+    }
     let (mark_left, mark_width) = paint.scroll_bar_mark_place;
     for marks in &paint.scroll_bar_marks {
         for place in &marks.places {
@@ -338,4 +398,112 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
         Bounds::new(point(bar_left, bounds.origin.y + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),
         to_color(paint.colors.scroll_bar_caret_mark),
     ));
+}
+
+/// Paints the change marks beside the lines of the frame (EDITOR-007, EDITOR-008, EDITOR-133).
+fn paint_change_marks(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    let geometry = paint.geometry;
+    let metrics = paint.change_mark_metrics;
+    let scale = geometry.scale;
+    let border = (metrics.border * scale).max(1.0);
+    let stripe_period = metrics.stripe_period * scale;
+    let stripe_thickness = (metrics.stripe_thickness * scale).max(1.0);
+    for mark in &paint.change_marks {
+        if mark.kind == ChangeMarkKind::Deleted {
+            paint_deleted_triangle(mark, border, at, paint, window);
+            continue;
+        }
+        let bounds = Bounds::new(at(geometry.change_mark_left, mark.top), size(px(geometry.change_mark_width), px(mark.height)));
+        let style = LinesBoxStyle { kind: mark.kind, is_saved: mark.is_saved, is_file_changes: mark.is_file_changes, border, stripe_period, stripe_thickness };
+        paint_lines_box(bounds, style, &paint.colors, window);
+    }
+}
+
+/// Paints `mark`, a triangle pointing right at the border where lines were deleted (EDITOR-133).
+fn paint_deleted_triangle(mark: &FrameChangeMark, border: f32, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window) {
+    let width = paint.change_mark_metrics.triangle_width * paint.geometry.scale;
+    let right = paint.geometry.change_mark_left + paint.geometry.change_mark_width;
+    let left = right - width;
+    let points = [at(left, mark.top), at(right, mark.top + mark.height / 2.0), at(left, mark.top + mark.height)];
+    let mut builder = if mark.is_saved { PathBuilder::fill() } else { PathBuilder::stroke(px(border)) };
+    builder.add_polygon(&points, true);
+    match builder.build() {
+        Ok(path) => window.paint_path(path, to_color(paint.colors.change_mark_deleted)),
+        Err(error) => tracing::warn!(%error, "a deleted change mark could not be built"),
+    }
+}
+
+/// Paints the box of a mark of added, changed or file-changed lines at `bounds` (EDITOR-008, EDITOR-133).
+fn paint_lines_box(bounds: Bounds<Pixels>, style: LinesBoxStyle, colors: &ThemeColors, window: &mut Window) {
+    let (color, fill_color, stripes_color) = mark_colors(style.kind, style.is_saved, style.is_file_changes, colors);
+    if let Some(fill_color) = fill_color {
+        window.paint_quad(fill(bounds, to_color(fill_color)));
+    }
+    if let Some(stripes_color) = stripes_color {
+        paint_stripes(bounds, style.stripe_period, style.stripe_thickness, to_color(stripes_color), window);
+    }
+    if fill_color.is_none() {
+        window.paint_quad(quad(bounds, px(0.0), gpui::transparent_black(), px(style.border), to_color(color), BorderStyle::Solid));
+    }
+}
+
+/// Returns the color of a mark, its fill when it is filled, and the color of its diagonal stripes when it has them (THEMEDARK-059, THEMEDARK-291).
+fn mark_colors(kind: ChangeMarkKind, is_saved: bool, is_file_changes: bool, colors: &ThemeColors) -> (ThemeColor, Option<ThemeColor>, Option<ThemeColor>) {
+    if is_file_changes {
+        let color = if is_saved { colors.change_mark_saved } else { colors.change_mark };
+        return (color, is_saved.then_some(color), None);
+    }
+    match kind {
+        ChangeMarkKind::Added => {
+            let color = colors.change_mark_added;
+            (color, is_saved.then_some(color), None)
+        }
+        ChangeMarkKind::Changed => {
+            let color = colors.change_mark_changed;
+            if is_saved { (color, Some(color), Some(colors.change_mark_changed_stripes)) } else { (color, None, Some(color)) }
+        }
+        ChangeMarkKind::Deleted => (colors.change_mark_deleted, is_saved.then_some(colors.change_mark_deleted), None),
+    }
+}
+
+/// Paints the diagonal stripes of a changed-line mark across `bounds`, `stripe_period` apart and `stripe_thickness` thick.
+fn paint_stripes(bounds: Bounds<Pixels>, stripe_period: f32, stripe_thickness: f32, color: Hsla, window: &mut Window) {
+    let (left, top) = (f32::from(bounds.left()), f32::from(bounds.top()));
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let period = stripe_period.max(1.0);
+    let mut builder = PathBuilder::stroke(px(stripe_thickness.max(1.0)));
+    let mut offset = -height;
+    while offset < width {
+        builder.move_to(point(px(left + offset), px(top + height)));
+        builder.line_to(point(px(left + offset + height), px(top)));
+        offset += period;
+    }
+    match builder.build() {
+        Ok(path) => window.with_content_mask(Some(ContentMask { bounds }), |window| window.paint_path(path, color)),
+        Err(error) => tracing::warn!(%error, "the stripes of a change mark could not be built"),
+    }
+}
+
+/// Paints `mark` at the left side of the vertical scroll bar (EDITOR-038).
+fn paint_scroll_bar_change_mark(mark: &ScrollBarChangeMark, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window) {
+    let metrics = paint.change_mark_metrics;
+    let bounds = Bounds::new(at(0.0, mark.top), size(px(metrics.scroll_width), px(mark.height.max(metrics.scroll_min_height))));
+    if mark.kind == ChangeMarkKind::Deleted {
+        let color = to_color(paint.colors.change_mark_deleted);
+        if mark.is_saved {
+            window.paint_quad(fill(bounds, color));
+        } else {
+            window.paint_quad(quad(bounds, px(0.0), gpui::transparent_black(), px(metrics.border.max(1.0)), color, BorderStyle::Solid));
+        }
+        return;
+    }
+    let style = LinesBoxStyle {
+        kind: mark.kind,
+        is_saved: mark.is_saved,
+        is_file_changes: mark.is_file_changes,
+        border: metrics.border.max(1.0),
+        stripe_period: metrics.stripe_period,
+        stripe_thickness: metrics.stripe_thickness.max(1.0),
+    };
+    paint_lines_box(bounds, style, &paint.colors, window);
 }

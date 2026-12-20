@@ -196,8 +196,18 @@ pub struct ThemeColors {
     pub collapsed_box_border: ThemeColor,
     /// The text in a collapsed region's box (THEMEDARK-058).
     pub collapsed_box_text: ThemeColor,
-    /// The mark beside lines with unsaved changes (THEMEDARK-059).
+    /// The mark of "File changes" beside lines with changes that are not saved (THEMEDARK-059).
     pub change_mark: ThemeColor,
+    /// The mark of "File changes" beside lines with changes that are saved (THEMEDARK-059).
+    pub change_mark_saved: ThemeColor,
+    /// The mark of "Git changes" beside added lines (THEMEDARK-291).
+    pub change_mark_added: ThemeColor,
+    /// The mark of "Git changes" beside changed lines (THEMEDARK-291).
+    pub change_mark_changed: ThemeColor,
+    /// The diagonal stripes across the mark of changed lines and the stripes of their hollow mark (THEMEDARK-291).
+    pub change_mark_changed_stripes: ThemeColor,
+    /// The mark of "Git changes" where lines were deleted (THEMEDARK-291).
+    pub change_mark_deleted: ThemeColor,
     /// The fill of the editor's bottom bar (THEMEDARK-060).
     pub editor_bottom_bar: ThemeColor,
     /// The fill of the bottom bar's zoom box (THEMEDARK-060).

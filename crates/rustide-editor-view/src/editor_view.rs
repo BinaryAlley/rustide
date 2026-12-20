@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 
 use crate::{
     caret_position::CaretPositionRoom,
+    change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
@@ -153,6 +154,8 @@ pub struct EditorView {
     pub(crate) is_following_pointer: bool,
     /// The marks on the text, those of features and the editor's own.
     pub(crate) marks: EditorMarks,
+    /// The change marks beside added, changed and deleted lines (EDITOR-007).
+    pub(crate) change_tracking: ChangeTracking,
     /// The box about the symbol under the pointer or at the caret.
     pub(crate) information: InformationBox,
     /// The dialog that asks for a line number, while it is open.
@@ -290,8 +293,7 @@ impl EditorView {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
         let indentation_provider = indentation_provider_for(app, &path);
-        let bracket_pairs = bracket_pairs_for(app, &path).unwrap_or_default();
-        let opening_brace_style = opening_brace_style_for(app, &path).unwrap_or_default();
+        let (bracket_pairs, opening_brace_style) = Self::brackets_and_brace_style_for(app, &path);
         let language_service = language_service_for(app, &path);
         let classification = DocumentClassification::start(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
@@ -335,6 +337,7 @@ impl EditorView {
                 navigation_point: None,
                 is_following_pointer: false,
                 marks: EditorMarks::default(),
+                change_tracking: ChangeTracking::new(context),
                 information: InformationBox::default(),
                 go_to_line: None,
                 click_count: 0,
@@ -347,6 +350,11 @@ impl EditorView {
             view.load(context);
             view
         })
+    }
+
+    /// Returns the brackets and the opening brace style of the file at `path`, or their defaults when no provider serves it.
+    fn brackets_and_brace_style_for(app: &App, path: &Path) -> (&'static [BracketPair], OpeningBraceStyle) {
+        (bracket_pairs_for(app, path).unwrap_or_default(), opening_brace_style_for(app, path).unwrap_or_default())
     }
 
     /// Returns the text field of the zoom box (EDITOR-042) and the subscription that follows what is typed into it.
@@ -475,6 +483,7 @@ impl EditorView {
             Err(message) => DocumentState::Failed(message),
         };
         self.marks = EditorMarks::default();
+        self.change_tracking_loaded(context);
         self.show_or_hide_hints(context);
         self.schedule_structure(Duration::ZERO, context);
         self.measuring_task = None;
@@ -672,6 +681,7 @@ impl EditorView {
         self.marked = None;
         self.schedule_structure(STRUCTURE_DELAY, context);
         self.schedule_classification(context);
+        self.follow_change_tracking(context);
         self.reveal_caret();
         self.refresh_semantics(context);
         self.restart_caret_blink(context);
@@ -877,6 +887,7 @@ impl EditorView {
             self.marked = None;
             self.schedule_structure(STRUCTURE_DELAY, context);
             self.schedule_classification(context);
+            self.follow_change_tracking(context);
         }
         self.follow_rows();
         match anchor {
@@ -1117,8 +1128,11 @@ impl EditorView {
     /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings. It waits for the save before it, so that the
     /// newest text is the last one to reach the file (FILECMD-037).
     fn start_save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
-        let (text, encoding, point) = match &self.state {
-            DocumentState::Ready { model, encoding } => (model.snapshot().to_text(), *encoding, model.save_point()),
+        let (text, encoding, point, saved_snapshot) = match &self.state {
+            DocumentState::Ready { model, encoding } => {
+                let snapshot = model.snapshot();
+                (snapshot.to_text(), *encoding, model.save_point(), snapshot)
+            }
             DocumentState::Loading => return Task::ready(Err(format!("{} is still loading.", self.path.display()))),
             DocumentState::Failed(message) => return Task::ready(Err(message.clone())),
         };
@@ -1143,6 +1157,8 @@ impl EditorView {
                 if let Ok(saved) = this.model_mut() {
                     saved.mark_saved_at(point);
                 }
+                this.change_tracking.note_saved(saved_snapshot);
+                this.follow_change_tracking_after_save(update_context);
                 update_context.notify();
             })
             .map_err(|error| error.to_string())
@@ -1177,7 +1193,7 @@ impl EditorView {
     /// Returns what automation shows about the document (AGENTS.md rule 61).
     fn document_state(&self, app: &App) -> Value {
         let path = self.path.display().to_string();
-        match &self.state {
+        let state = match &self.state {
             DocumentState::Loading => json!({ "path": path, "status": "loading" }),
             DocumentState::Failed(message) => json!({ "path": path, "status": "failed", "error": message }),
             DocumentState::Ready { model, encoding } => {
@@ -1234,7 +1250,19 @@ impl EditorView {
                     "completionList": self.completion_state(),
                 })
             }
+        };
+        self.with_change_tracking(state)
+    }
+
+    /// Returns `state` with the change tracking fields added (EDITOR-135).
+    fn with_change_tracking(&self, mut state: Value) -> Value {
+        let tracking = self.change_tracking_state();
+        if let (Some(fields), Some(tracking_fields)) = (state.as_object_mut(), tracking.as_object()) {
+            for (name, value) in tracking_fields {
+                fields.insert(name.clone(), value.clone());
+            }
         }
+        state
     }
 }
 

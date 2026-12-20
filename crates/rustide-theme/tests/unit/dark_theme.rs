@@ -809,3 +809,32 @@ fn dark_theme_when_called_should_size_the_status_glyph_inside_its_slot() {
     assert!(metrics.tree_status_slot_width < metrics.icon_size, "the slot is narrower than a node icon");
     assert!(metrics.tree_status_glyph_size < metrics.tree_row_height, "the glyph fits in the row");
 }
+
+/// Covers THEMEDARK-059 and THEMEDARK-291: the colors of the change marks, each role its own token.
+#[test]
+fn dark_theme_when_called_should_color_the_change_marks_as_specified() {
+    // Arrange
+    let rgb = ThemeColor::rgb;
+
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!((colors.change_mark, colors.change_mark_saved), (rgb(0xD0, 0xB1, 0x32), rgb(0x55, 0xB1, 0x55)), "THEMEDARK-059");
+    assert_eq!((colors.change_mark_added, colors.change_mark_changed), (rgb(0x55, 0xB1, 0x55), rgb(0x00, 0x78, 0xD4)), "THEMEDARK-291");
+    assert_eq!((colors.change_mark_changed_stripes, colors.change_mark_deleted), (rgb(0x1C, 0x26, 0x2D), rgb(0xFF, 0x66, 0x66)), "THEMEDARK-291");
+}
+
+/// Covers EDITOR-007, EDITOR-008, EDITOR-133 and EDITOR-038: the sizes of the change marks in the margin and in the scroll bar.
+#[test]
+fn dark_theme_when_called_should_size_the_change_marks_for_every_kind() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    assert!(metrics.editor_change_mark_border.get() > 0.0 && metrics.editor_change_mark_border < metrics.editor_change_mark_width, "EDITOR-008");
+    assert!(metrics.editor_change_mark_stripe_period > metrics.editor_change_mark_stripe_thickness, "EDITOR-133");
+    assert!(metrics.editor_change_mark_triangle_width.get() > 0.0 && metrics.editor_change_mark_triangle_height.get() > 0.0, "EDITOR-133");
+    assert!(metrics.editor_change_mark_scroll_width.get() > 0.0 && metrics.editor_change_mark_scroll_width <= metrics.editor_scroll_bar_width, "EDITOR-038");
+    assert!(metrics.editor_change_mark_scroll_min_height.get() > 0.0, "EDITOR-038");
+}

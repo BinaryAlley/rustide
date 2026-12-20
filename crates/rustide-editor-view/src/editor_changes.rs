@@ -65,10 +65,16 @@ impl EditorView {
         let version = model.version();
         let made = model.put_loaded_text(text.change, after.1, LOADING_STEP).map_err(|error| error.to_string())?;
         self.set_written_as(after);
+        if let Some(snapshot) = self.model().map(EditorModel::snapshot) {
+            self.change_tracking.reset();
+            self.change_tracking.open(snapshot);
+        }
         if let Some(id) = made {
             self.loadings.entry(id).or_insert(LoadedStep { before, after }).after = after;
             self.close_completion(context);
             self.follow_action(version, NavigationReport::Nothing, anchor, context);
+        } else {
+            self.follow_change_tracking(context);
         }
         // The encoding shows in the window, and that the text counts as saved.
         context.notify();

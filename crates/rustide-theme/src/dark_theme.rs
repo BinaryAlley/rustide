@@ -122,7 +122,12 @@ const fn dark_colors() -> ThemeColors {
         collapsed_row_fill: ThemeColor::rgb(0x23, 0x23, 0x23),
         collapsed_box_border: ThemeColor::rgb(0x74, 0x74, 0x74),
         collapsed_box_text: ThemeColor::rgb(0x80, 0x80, 0x80),
-        change_mark: ThemeColor::rgb(0xBA, 0x9F, 0x30),
+        change_mark: ThemeColor::rgb(0xD0, 0xB1, 0x32),                 // THEMEDARK-059
+        change_mark_saved: ThemeColor::rgb(0x55, 0xB1, 0x55),           // THEMEDARK-059
+        change_mark_added: ThemeColor::rgb(0x55, 0xB1, 0x55),           // THEMEDARK-291
+        change_mark_changed: ThemeColor::rgb(0x00, 0x78, 0xD4),         // THEMEDARK-291
+        change_mark_changed_stripes: ThemeColor::rgb(0x1C, 0x26, 0x2D), // THEMEDARK-291
+        change_mark_deleted: ThemeColor::rgb(0xFF, 0x66, 0x66),         // THEMEDARK-291
         editor_bottom_bar: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         zoom_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
@@ -363,6 +368,13 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_indicator_margin: LogicalPixels::new(17.0),
         editor_line_number_gap: LogicalPixels::new(37.0),
         editor_change_mark_width: LogicalPixels::new(6.0),
+        editor_change_mark_border: LogicalPixels::new(1.0),
+        editor_change_mark_stripe_period: LogicalPixels::new(8.0),
+        editor_change_mark_stripe_thickness: LogicalPixels::new(1.0),
+        editor_change_mark_triangle_width: LogicalPixels::new(8.0),
+        editor_change_mark_triangle_height: LogicalPixels::new(10.0),
+        editor_change_mark_scroll_width: LogicalPixels::new(6.0),
+        editor_change_mark_scroll_min_height: LogicalPixels::new(3.0),
         editor_outlining_margin: LogicalPixels::new(16.0),
         editor_text_inset: LogicalPixels::new(4.0),
         editor_bottom_bar_height: LogicalPixels::new(19.0),

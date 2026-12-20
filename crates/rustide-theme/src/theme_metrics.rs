@@ -199,6 +199,20 @@ pub struct ThemeMetrics {
     pub editor_line_number_gap: LogicalPixels,
     /// The width of the change mark column.
     pub editor_change_mark_width: LogicalPixels,
+    /// The thickness of the outline of a hollow change mark (EDITOR-008).
+    pub editor_change_mark_border: LogicalPixels,
+    /// The distance between the diagonal stripes of a changed-line mark (EDITOR-133).
+    pub editor_change_mark_stripe_period: LogicalPixels,
+    /// The thickness of each diagonal stripe of a changed-line mark (EDITOR-133).
+    pub editor_change_mark_stripe_thickness: LogicalPixels,
+    /// The width of the triangle that marks deleted lines (EDITOR-133).
+    pub editor_change_mark_triangle_width: LogicalPixels,
+    /// The height of the triangle that marks deleted lines (EDITOR-133).
+    pub editor_change_mark_triangle_height: LogicalPixels,
+    /// The width of the change marks in the vertical scroll bar (EDITOR-038).
+    pub editor_change_mark_scroll_width: LogicalPixels,
+    /// The least height of a change mark in the vertical scroll bar (EDITOR-038).
+    pub editor_change_mark_scroll_min_height: LogicalPixels,
     /// The width of the outlining margin.
     pub editor_outlining_margin: LogicalPixels,
     /// The space between the outlining margin and the text.

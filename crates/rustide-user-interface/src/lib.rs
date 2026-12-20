@@ -11,6 +11,7 @@ mod asked_question;
 mod asset_folder_source;
 mod background_drop;
 mod caret_blink;
+mod change_marks;
 mod check_box;
 mod closed_folder;
 mod closed_folders;
@@ -75,6 +76,9 @@ mod expression_target;
 mod file_access;
 mod file_searches;
 mod files_in_change;
+#[cfg(any(test, feature = "fixtures"))]
+#[path = "../tests/fixtures/fixtures.rs"]
+pub mod fixtures;
 mod floating_drag;
 mod floating_tool_window;
 mod focus_holder;
@@ -261,6 +265,7 @@ pub use agent_permissions::{
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
+pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, line_changes};
 pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button};
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;

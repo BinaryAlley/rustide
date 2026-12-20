@@ -9,6 +9,7 @@ use rustide_user_interface::{DocumentEditorFactory, DocumentEntry, SettingsRegis
 
 use crate::{
     EditorView, LanguageSupport,
+    change_tracking::register_change_tracking,
     completion_commands::register_completion_commands,
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
@@ -36,6 +37,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_editor_commands(app)?;
     register_completion_commands(app)?;
     register_completion_preferences(app)?;
+    register_change_tracking(app)?;
     SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     register_code_features(app)?;
     register_language(
