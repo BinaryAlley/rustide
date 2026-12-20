@@ -544,6 +544,80 @@ pub struct ThemeMetrics {
     pub find_box_text_row_height: LogicalPixels,
     /// A row in the list of places.
     pub find_box_place_row_height: LogicalPixels,
+    /// The narrowest the content of the Git Changes window gets before it is cut at the right (GITCHANGES-005).
+    pub git_changes_minimum_width: LogicalPixels,
+    /// The space between the Git Changes window's sides and its boxes (GITCHANGES-020).
+    pub git_changes_side_inset: LogicalPixels,
+    /// The space above the first control of the Git Changes window (GITCHANGES-003).
+    pub git_changes_top_inset: LogicalPixels,
+    /// The space below the last section of the Git Changes window (GITCHANGES-004).
+    pub git_changes_bottom_inset: LogicalPixels,
+    /// The 1 px lines and borders of the Git Changes window (GITCHANGES-045).
+    pub git_changes_border: LogicalPixels,
+    /// The height of the box with the branch's name (GITCHANGES-020).
+    pub git_changes_branch_box_height: LogicalPixels,
+    /// The width of the arrow part of the branch box, behind its divider (GITCHANGES-020).
+    pub git_changes_branch_box_arrow_width: LogicalPixels,
+    /// How far the branch's name begins from the box's left edge (GITCHANGES-020).
+    pub git_changes_branch_box_text_inset: LogicalPixels,
+    /// The space between the branch box and the buttons beside it (GITCHANGES-003).
+    pub git_changes_branch_buttons_gap: LogicalPixels,
+    /// The height of the line with the outgoing and incoming commits (GITCHANGES-022).
+    pub git_changes_commits_line_height: LogicalPixels,
+    /// The space between what lies above the line with the commits and that line (GITCHANGES-003).
+    pub git_changes_commits_gap: LogicalPixels,
+    /// The space between the glyph of the commits line and its text (GITCHANGES-022).
+    pub git_changes_commits_icon_gap: LogicalPixels,
+    /// The height of the text area of the message box, without its strip (GITCHANGES-030).
+    pub git_changes_message_text_height: LogicalPixels,
+    /// The height of the strip below the message text, with the "#" button (GITCHANGES-030).
+    pub git_changes_message_strip_height: LogicalPixels,
+    /// How far the message text begins from the box's left border (GITCHANGES-030).
+    pub git_changes_message_text_inset_left: LogicalPixels,
+    /// How far the message text begins below the box's top border (GITCHANGES-030).
+    pub git_changes_message_text_inset_top: LogicalPixels,
+    /// The sides of the "#" button in the strip of the message box (GITCHANGES-008).
+    pub git_changes_message_issue_size: LogicalPixels,
+    /// How far the "#" button ends before the message box's right border (GITCHANGES-030).
+    pub git_changes_message_issue_right: LogicalPixels,
+    /// The space between the message box and the Commit button (GITCHANGES-034).
+    pub git_changes_commit_gap: LogicalPixels,
+    /// The height of the Commit button, and of the buttons beside the branch box (GITCHANGES-034).
+    pub git_changes_commit_button_height: LogicalPixels,
+    /// The width of the arrow part of the Commit button, behind its divider (GITCHANGES-034).
+    pub git_changes_commit_button_arrow_width: LogicalPixels,
+    /// The space before and after the Commit button's label (GITCHANGES-034).
+    pub git_changes_commit_button_padding: LogicalPixels,
+    /// The space between the Commit button and the Amend check box (GITCHANGES-034, GITCHANGES-070).
+    pub git_changes_amend_gap: LogicalPixels,
+    /// The sides of the Amend check box (GITCHANGES-070).
+    pub git_changes_amend_box: LogicalPixels,
+    /// The space between the Amend check box and its label (GITCHANGES-070).
+    pub git_changes_amend_label_gap: LogicalPixels,
+    /// The space between the Commit row and the first section header (GITCHANGES-003).
+    pub git_changes_sections_gap: LogicalPixels,
+    /// The height of a section's header (GITCHANGES-006).
+    pub git_changes_section_header_height: LogicalPixels,
+    /// The width of the chevron slot of a section's header (GITCHANGES-006).
+    pub git_changes_section_header_chevron: LogicalPixels,
+    /// The space between a section header's chevron and its name (GITCHANGES-006).
+    pub git_changes_section_header_text_gap: LogicalPixels,
+    /// The sides of a button at the right end of a section's header (GITCHANGES-007).
+    pub git_changes_section_header_button: LogicalPixels,
+    /// How far the buttons of a section header end before the window's right border (GITCHANGES-006).
+    pub git_changes_section_header_right_inset: LogicalPixels,
+    /// The space between a section header and its tree or its empty text (GITCHANGES-045).
+    pub git_changes_tree_gap: LogicalPixels,
+    /// The space between a section with a tree and the header below it (GITCHANGES-003).
+    pub git_changes_section_spacing: LogicalPixels,
+    /// The height of the line that says that a section has nothing (GITCHANGES-012).
+    pub git_changes_empty_section_height: LogicalPixels,
+    /// How many rows a tree keeps when several trees share the room, if it has that many (GITCHANGES-004).
+    pub git_changes_min_tree_rows: usize,
+    /// The space around and between the parts of the message bar (GITBASE-034).
+    pub git_changes_message_bar_padding: LogicalPixels,
+    /// The space between the glyph, text and links of the message bar (GITBASE-034).
+    pub git_changes_message_bar_gap: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

@@ -736,3 +736,29 @@ fn dark_theme_when_called_should_color_the_git_windows_with_their_measured_value
     assert!(colors.git_box_fill.brightness() > colors.tool_window_background.brightness(), "the message box stands on the window");
     assert!(colors.git_button_text.brightness() > colors.git_button_fill.brightness(), "the label is readable on the button");
 }
+
+/// Covers the measurements of specs/git/git-changes.md: the sizes of the Git Changes window.
+#[test]
+fn dark_theme_when_called_should_size_the_git_changes_window_as_measured() {
+    // Arrange
+    let metrics = dark_theme().metrics;
+    let pixels = LogicalPixels::new;
+
+    // Assert
+    assert_eq!(metrics.git_changes_minimum_width, pixels(250.0), "GITCHANGES-005");
+    assert_eq!((metrics.git_changes_side_inset, metrics.git_changes_branch_box_text_inset), (pixels(7.0), pixels(7.0)), "GITCHANGES-020");
+    assert_eq!((metrics.git_changes_branch_box_height, metrics.git_changes_branch_box_arrow_width), (pixels(23.0), pixels(15.0)), "GITCHANGES-020");
+    assert_eq!(metrics.git_changes_message_text_height, pixels(49.0), "GITCHANGES-030");
+    assert_eq!(metrics.git_changes_message_strip_height, pixels(24.0), "GITCHANGES-030");
+    let message_box_height =
+        metrics.git_changes_message_text_height.get() + metrics.git_changes_message_strip_height.get() + 3.0 * metrics.git_changes_border.get();
+    assert!((message_box_height - 76.0).abs() < f32::EPSILON, "GITCHANGES-030: the message box is 76 px high with its borders and the line inside");
+    assert_eq!((metrics.git_changes_commit_button_height, metrics.git_changes_commit_button_arrow_width), (pixels(23.0), pixels(15.0)), "GITCHANGES-034");
+    assert_eq!((metrics.git_changes_amend_box, metrics.git_changes_amend_label_gap), (pixels(13.0), pixels(4.0)), "GITCHANGES-070");
+    assert_eq!(metrics.git_changes_section_header_height, pixels(21.0), "GITCHANGES-006");
+    assert_eq!(metrics.git_changes_section_header_button, pixels(18.0), "GITCHANGES-007");
+    assert_eq!(metrics.git_changes_section_header_chevron, pixels(16.0), "GITCHANGES-006");
+    assert_eq!(metrics.git_changes_min_tree_rows, 3, "GITCHANGES-004");
+    assert_eq!(metrics.git_changes_message_issue_size, pixels(14.0), "GITCHANGES-030");
+    assert_eq!(metrics.git_changes_section_spacing, pixels(18.0), "GITCHANGES-003");
+}
