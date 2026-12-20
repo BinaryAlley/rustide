@@ -266,6 +266,7 @@ fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, argument
     }
     SharedSearch::keep_text(app, &query.text);
     SharedSearch::keep_options(app, &query);
+    direction.keep(app);
     search.update(app, |this, context| {
         this.renew_lost_block(context);
         this.look_for(query.clone(), false, context);

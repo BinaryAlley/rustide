@@ -47,16 +47,16 @@ const UNTOUCHED: &str = "untouched";
 type PlaceChange = (&'static str, fn(&PlacesShell), &'static str, &'static str);
 
 /// The workbench with the solution of [`FILES`] open.
-struct PlacesShell {
+pub(crate) struct PlacesShell {
     /// The workbench with its window.
-    shell: EditShell,
+    pub(crate) shell: EditShell,
     /// The files; removed when this is dropped.
-    files: SolutionOnDisk,
+    pub(crate) files: SolutionOnDisk,
 }
 
 impl PlacesShell {
     /// Opens the solution, whose projects hold all files but the last one, and the documents `names`, the last of which is active and has the focus.
-    fn new(names: &[&str]) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(names: &[&str]) -> Result<Self, Box<dyn Error>> {
         let mut files = SolutionOnDisk::new();
         for (name, text) in FILES {
             files.write(name, text);
@@ -72,7 +72,7 @@ impl PlacesShell {
     }
 
     /// Opens the box over the active document with `text` and Match case, and chooses `place`. The focus is in the box.
-    fn with_box(names: &[&str], text: &str, place: &str) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn with_box(names: &[&str], text: &str, place: &str) -> Result<Self, Box<dyn Error>> {
         let shell = Self::new(names)?;
         shell.run("edit.quick-find", &[]);
         shell.choose("text", text);
@@ -82,30 +82,30 @@ impl PlacesShell {
     }
 
     /// Opens the solution `files` in place of the one that is open.
-    fn open_solution(&self, files: &SolutionOnDisk) {
+    pub(crate) fn open_solution(&self, files: &SolutionOnDisk) {
         let (load, solution) = (files.load(), self.shell.workbench.solution.clone());
         self.shell.context.update(|app| solution.update(app, |service, context| service.open_load(load, context)));
         self.settle();
     }
 
     /// Opens the file `name`.
-    fn open(&self, name: &str) {
+    pub(crate) fn open(&self, name: &str) {
         self.run("file.open-file", &[("path", &self.files.path(name).to_string_lossy())]);
     }
 
     /// Lets everything that waits happen, also what waits for a moment.
-    fn settle(&self) {
+    pub(crate) fn settle(&self) {
         self.shell.settle();
     }
 
     /// Runs the command `id` with the arguments `pairs` of names and values. What it starts in the background has not run yet.
-    fn start(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    pub(crate) fn start(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         self.shell.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app))
     }
 
     /// Runs the command `id` as [`Self::start`] does, to its end.
-    fn run(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    pub(crate) fn run(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let outcome = self.start(id, pairs);
         self.settle();
         outcome
@@ -116,13 +116,13 @@ impl PlacesShell {
     /// # Panics
     ///
     /// Panics when the command refuses, which makes the test fail.
-    fn choose(&self, choice: &str, value: &str) {
+    pub(crate) fn choose(&self, choice: &str, value: &str) {
         let outcome = self.run("quick-find.set-choice", &[("choice", choice), ("value", value)]);
         assert_eq!(outcome, CommandOutcome::Completed, "{choice} does not become {value}");
     }
 
     /// Gives the window "Find and Replace" choices with which nothing is found, and returns them as [`Self::of_the_window`] does.
-    fn narrow_the_window(&self) -> [Value; 5] {
+    pub(crate) fn narrow_the_window(&self) -> [Value; 5] {
         for (choice, value) in [("lookIn", "current-document"), ("fileTypes", "*.nothing"), ("includeMiscellaneousFiles", "false")] {
             self.run("find-in-files.set-choice", &[("choice", choice), ("value", value)]);
         }
@@ -130,13 +130,13 @@ impl PlacesShell {
     }
 
     /// Returns what the window "Find and Replace" keeps for itself.
-    fn of_the_window(&self) -> [Value; 5] {
+    pub(crate) fn of_the_window(&self) -> [Value; 5] {
         let search = self.shell.state("find-in-files.search");
         CHOICES_OF_THE_WINDOW.map(|choice| search.get(choice).cloned().unwrap_or_default())
     }
 
     /// Presses `keys` in the main window, each to its end.
-    fn press(&mut self, keys: &str) {
+    pub(crate) fn press(&mut self, keys: &str) {
         for key in keys.split(' ') {
             self.shell.press(key);
             self.settle();
@@ -144,7 +144,7 @@ impl PlacesShell {
     }
 
     /// Returns the fields `fields` of the box of the file `name`, each null when the file is not open.
-    fn shown<const COUNT: usize>(&self, name: &str, fields: [&str; COUNT]) -> [Value; COUNT] {
+    pub(crate) fn shown<const COUNT: usize>(&self, name: &str, fields: [&str; COUNT]) -> [Value; COUNT] {
         let path = self.files.path(name).to_string_lossy().into_owned();
         let boxes = self.shell.state("quick-find.boxes");
         let of_the_file = boxes.as_array().into_iter().flatten().find(|shown| shown.get("path").and_then(Value::as_str) == Some(path.as_str()));
@@ -152,19 +152,19 @@ impl PlacesShell {
     }
 
     /// Returns the places of [`PLACES`] that the box of the file `name` offers, in its order, each with whether it is implemented.
-    fn offered(&self, name: &str) -> Vec<(String, bool)> {
+    pub(crate) fn offered(&self, name: &str) -> Vec<(String, bool)> {
         let [places] = self.shown(name, ["places"]);
         let read = |place: &Value| Some((place.get("name")?.as_str()?.to_owned(), place.get("isImplemented")?.as_bool()?));
         places.as_array().into_iter().flatten().filter_map(read).filter(|(place, _)| PLACES.contains(&place.as_str())).collect()
     }
 
     /// Returns the name that [`FILES`] has for the file at `path`.
-    fn name_of(&self, path: &str) -> &'static str {
+    pub(crate) fn name_of(&self, path: &str) -> &'static str {
         FILES.iter().find(|(name, _)| self.files.path(name).to_string_lossy() == path).map_or("", |(name, _)| *name)
     }
 
     /// Returns the name of the active file, and what is selected there, from its start to its end.
-    fn at(&self) -> (&'static str, Range<u64>) {
+    pub(crate) fn at(&self) -> (&'static str, Range<u64>) {
         let documents = self.shell.state("shell.documents");
         let editor = self.shell.editor();
         let end = |path: &str| editor.pointer(path).and_then(Value::as_u64).unwrap_or(u64::MAX);
@@ -173,12 +173,12 @@ impl PlacesShell {
     }
 
     /// Returns the files whose box is open.
-    fn open_boxes(&self) -> Vec<&'static str> {
+    pub(crate) fn open_boxes(&self) -> Vec<&'static str> {
         FILES.iter().map(|(name, _)| *name).filter(|name| self.shown(name, ["isOpen"]) == [json!(true)]).collect()
     }
 
     /// Returns the file and the line of each result of Find in Files, sorted.
-    fn results(&self) -> Vec<(&'static str, u64)> {
+    pub(crate) fn results(&self) -> Vec<(&'static str, u64)> {
         let results = self.shell.state("find-in-files.results");
         let file = |item: &Value| self.name_of(item.get("path").and_then(Value::as_str).unwrap_or_default());
         let read = |item: &Value| (file(item), item.get("line").and_then(Value::as_u64).unwrap_or_default());
@@ -188,17 +188,17 @@ impl PlacesShell {
     }
 
     /// Returns the text of the file `name` on disk.
-    fn on_disk(&self, name: &str) -> String {
+    pub(crate) fn on_disk(&self, name: &str) -> String {
         fs::read_to_string(self.files.path(name)).unwrap_or_default()
     }
 
     /// Puts [`UNTOUCHED`] into the status bar.
-    fn clear_status(&self) {
+    pub(crate) fn clear_status(&self) {
         self.shell.context.update(|app| StatusMessage::set(app, UNTOUCHED));
     }
 
     /// Returns the text of the status bar.
-    fn status(&self) -> String {
+    pub(crate) fn status(&self) -> String {
         self.shell.context.read(StatusMessage::text).to_string()
     }
 }

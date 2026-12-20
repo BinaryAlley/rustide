@@ -140,3 +140,23 @@ fn box_when_an_agent_works_elsewhere_should_go_on_for_the_user() {
     // Assert
     assert_eq!(shell.box_of(&closed)["matchCount"], json!(4));
 }
+
+/// Covers QUICKFIND-052 and QUICKFIND-057: the button in the box and its tooltip follow the user's Find Previous, and not that of an agent.
+#[test]
+fn find_previous_when_an_agent_uses_it_should_leave_the_button_of_the_user() {
+    // Arrange
+    let shell = QuickFindShell::new().expect("the shell can be set up");
+    shell.open("Shop.txt", "cart one\ncart two\n").expect("the file opens");
+    shell.find("cart");
+    let tooltip = || shell.active_box()["tooltips"]["findNext"].clone();
+
+    // Act
+    shell.run_as_an_agent(FIND_PREVIOUS, &[]);
+    let after_the_agent = tooltip();
+    shell.run(FIND_PREVIOUS, &[]);
+
+    // Assert
+    assert_eq!((after_the_agent, tooltip()), (json!("Find Next (F3)"), json!("Find Previous (Shift+F3)")));
+    shell.run(FIND_NEXT, &[]);
+    assert_eq!(tooltip(), json!("Find Next (F3)"));
+}

@@ -3,8 +3,10 @@
 use serde_json::{Value, json};
 
 use crate::{
-    find_box::{BOX, CLEAR_TEXT, CLOSE_BUTTON, FIND_NEXT_BUTTON, OPTION_BUTTONS, TEXT, TEXT_LIST_BUTTON, bounds_of, click, is_drawn},
-    quick_find_shell::{QUICK_FIND, QuickFindShell, places_of},
+    find_box::{
+        BOX, CLEAR_TEXT, CLOSE_BUTTON, FIND_NEXT_BUTTON, FIND_NEXT_MENU_BUTTON, OPTION_BUTTONS, TEXT, TEXT_LIST_BUTTON, bounds_of, click, is_drawn, menu_row,
+    },
+    quick_find_shell::{FIND_NEXT, QUICK_FIND, QuickFindShell, places_of},
 };
 
 /// The text of the document.
@@ -110,4 +112,35 @@ fn close_button_when_clicked_should_close_the_box_and_go_back_to_the_document() 
     shell.type_text("my ");
     assert_eq!(shell.text(), format!("my {SHOP}"));
     assert_ne!(shell.active_box(), Value::Null);
+}
+
+/// Covers QUICKFIND-052: after Find Previous the button in the box goes to the previous match, until Find Next is used again.
+#[test]
+fn find_next_button_when_find_previous_was_used_should_go_back() {
+    // Arrange
+    let text = "cart\n".repeat(6);
+    let places = places_of("cart", &text);
+    let mut shell = QuickFindShell::new().expect("the shell can be set up");
+    shell.open("Shop.txt", &text).expect("the file opens");
+    shell.find("cart");
+    for _ in 0..4 {
+        shell.run(FIND_NEXT, &[]);
+    }
+    let at_first = shell.selection();
+
+    // Act
+    click(&mut shell, FIND_NEXT_MENU_BUTTON);
+    click(&mut shell, menu_row(1));
+    let mut visited = vec![shell.selection()];
+    for command in [None, None, Some(FIND_NEXT), None] {
+        match command {
+            Some(id) => drop(shell.run(id, &[])),
+            None => click(&mut shell, FIND_NEXT_BUTTON),
+        }
+        visited.push(shell.selection());
+    }
+
+    // Assert
+    assert_eq!(at_first, places[3]);
+    assert_eq!(visited, [2, 1, 0, 1, 2].map(|index: usize| places[index].clone()));
 }

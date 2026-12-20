@@ -285,6 +285,11 @@ impl FindBox {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        if self.open_list.is_some() && event.keystroke.key == "tab" && (!modifiers.modified() || (modifiers.shift && modifiers.number_of_modifiers() == 1)) {
+            // It would leave the list open without its text (FINDFILES-084).
+            context.stop_propagation();
+            return;
+        }
         let is_in_new_text = self.new_text.is_focused(window, context);
         let list = if is_in_new_text { BoxList::EarlierNewTexts } else { BoxList::EarlierTexts };
         if !modifiers.modified() && self.list_key_down(event.keystroke.key.as_str(), list, context) {
@@ -300,6 +305,11 @@ impl FindBox {
             "tab" if (is_plain || is_shift) && self.is_replace_shown(context) => {
                 let other = if is_in_new_text { &self.text } else { &self.new_text };
                 window.focus(&other.field.focus_handle(context), context);
+            }
+            "v" if is_alt => {
+                if self.is_replace_shown(context) {
+                    self.switch_preserve_case(context);
+                }
             }
             "r" | "a" if is_alt => {
                 if self.is_replace_shown(context) {

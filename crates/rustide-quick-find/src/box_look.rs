@@ -1,9 +1,10 @@
 //! The [`BoxLook`] type.
 
+use gpui::SharedString;
 use rustide_text_search::TextQuery;
 use rustide_user_interface::NewText;
 
-use crate::box_place::BoxPlace;
+use crate::{box_place::BoxPlace, search_step::StepDirection};
 
 /// What the box shows of the search in its document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,8 +17,14 @@ pub(crate) struct BoxLook {
     pub(crate) number: Option<MatchNumber>,
     /// Where it is looked for.
     pub(crate) place: BoxPlace,
+    /// What the box calls that place.
+    pub(crate) place_label: SharedString,
     /// Whether a command has found nothing in all of that place, which can be wider than the document.
     pub(crate) is_nowhere: bool,
+    /// Whether a search runs, which ends when the text is emptied.
+    pub(crate) is_searching: bool,
+    /// Which way the button in the box goes.
+    pub(crate) direction: StepDirection,
 }
 
 /// Which match is selected and how many there are (QUICKFIND-013).
@@ -41,6 +48,13 @@ pub(crate) struct ReplaceLook {
 }
 
 impl BoxLook {
+    /// Returns whether the search text has the border of a wrong one (QUICKFIND-013): the expression is wrong, or nothing is found where it is looked for. A
+    /// place that is wider than the document can have matches elsewhere.
+    pub(crate) fn is_wrong(&self) -> bool {
+        let has_no_match = self.number.is_some_and(|number| number.count == 0 && number.is_complete);
+        self.error.is_some() || (has_no_match && !self.query.text.is_empty() && !self.place.is_wider())
+    }
+
     /// Returns what the box says about the number of matches in the document, which is nothing without a text that can be looked for. Where a wider place is
     /// searched, others can have some, so it says that there are none at all only when that is known (QUICKFIND-035).
     pub(crate) fn number_text(&self) -> String {

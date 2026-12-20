@@ -57,6 +57,7 @@ mod options_pages;
 mod options_shell;
 mod options_window;
 mod output_service;
+mod path_dialog;
 mod question_commands;
 mod question_dialog;
 mod question_service;

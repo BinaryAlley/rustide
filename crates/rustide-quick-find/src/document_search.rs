@@ -312,8 +312,17 @@ impl DocumentSearch {
                 is_complete: matches.rest().is_none(),
             })
         };
-        let (query, place, is_nowhere) = (open.query.clone(), open.place, open.is_nowhere);
-        Some(BoxLook { query, error, number, place, is_nowhere })
+        let is_stepping = self.last_step.as_ref().is_some_and(|step| step.status == LastStepStatus::Running && step.replacement_count.is_none());
+        Some(BoxLook {
+            query: open.query.clone(),
+            error,
+            number,
+            place: open.place,
+            place_label: self.place_label(open.place, app),
+            is_nowhere: open.is_nowhere,
+            is_searching: is_stepping || self.running.as_ref().is_some_and(|running| !running.is_replacement),
+            direction: StepDirection::last(app),
+        })
     }
 
     /// Takes note of what changed in the text: edits, after which it is searched again in a moment, and movements of the caret, which is then where the search

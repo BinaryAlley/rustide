@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use gpui::{App, Global};
 use rustide_commands::CommandOrigin;
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_text_search::{ReplacementText, TextPattern, TextQuery};
@@ -69,6 +70,24 @@ pub(crate) enum StepDirection {
     Next,
     /// To the previous match.
     Previous,
+}
+
+/// The way that the user went last.
+#[derive(Debug)]
+struct LastDirection(StepDirection);
+
+impl Global for LastDirection {}
+
+impl StepDirection {
+    /// Returns the way that the user went last with Find Next or Find Previous, which the button in the box goes too (QUICKFIND-052).
+    pub(crate) fn last(app: &App) -> Self {
+        app.try_global::<LastDirection>().map_or(Self::Next, |last| last.0)
+    }
+
+    /// Makes this the way that the user went last.
+    pub(crate) fn keep(self, app: &mut App) {
+        app.set_global(LastDirection(self));
+    }
 }
 
 /// Where a step begins. It is looked up when the matches are there, so that the step goes by the text as it is then.

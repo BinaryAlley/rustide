@@ -138,6 +138,7 @@ const fn dark_colors() -> ThemeColors {
         find_box_hover_fill: ThemeColor::rgb(0x33, 0x33, 0x33),                 // THEMEDARK-320
         find_box_option_frame: ThemeColor::rgb(0x70, 0x70, 0x70),               // THEMEDARK-321
         find_box_text_fill: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                  // THEMEDARK-322
+        find_box_wrong_border: ThemeColor::rgb(0xFF, 0x99, 0xA4),               // THEMEDARK-327
         find_box_text_open_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-322
         find_box_new_text_fill: ThemeColor::rgb(0x38, 0x38, 0x38),              // THEMEDARK-322
         find_box_new_text_border: ThemeColor::rgb(0x42, 0x42, 0x42),            // THEMEDARK-322

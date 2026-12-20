@@ -6,21 +6,23 @@ use gpui::{
     App, ClickEvent, Context, CursorStyle, Div, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, transparent_black,
 };
+use rustide_editor::ZoomLevel;
 use rustide_text_search::SearchOption;
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{ActiveTheme, ToolbarButton, ToolbarButtonBounds, TooltipMemory, corner_grip, icon_of_size, pointer_capture, to_color, to_pixels};
 
 use crate::{
     box_choice::BoxChoice,
+    box_control::BoxControl,
     box_look::BoxLook,
-    box_place::BoxPlace,
     find_box::{BoxList, FindBox, set_choice_later},
     find_box_lists::render_backdrop,
-    find_commands::{CLOSE, FIND_NEXT, QUICK_REPLACE, REPLACE_ALL, REPLACE_NEXT},
+    find_commands::{CLOSE, FIND_NEXT, FIND_PREVIOUS, QUICK_REPLACE, REPLACE_ALL, REPLACE_NEXT},
+    search_step::StepDirection,
 };
 
 /// What commands call an option, its icon, and its tooltip.
-type OptionLook = (&'static str, &'static str, &'static str);
+type OptionLook = (&'static str, &'static str, SharedString);
 
 impl FindBox {
     /// Returns the first row: the switch to Replace, the search text, Find Next with its arrow, and Close.
@@ -32,18 +34,18 @@ impl FindBox {
             .items_center()
             .h(to_pixels(metrics.find_box_text_height))
             .mt(to_pixels(metrics.find_box_gap))
-            .child(div().flex_none().w(to_pixels(metrics.find_box_text_left)).child(self.render_replace_switch(theme, window, context)))
+            .child(div().flex_none().w(to_pixels(metrics.find_box_text_left)).child(self.render_replace_switch(look, theme, window, context)))
             .child(self.render_text(look, theme, window, context))
             .child(
                 buttons_beside_text(theme)
-                    .child(ToolbarButton::new(FIND_NEXT, "find-next", "Find Next (F3)").at_zoom(zoom))
+                    .child(render_find_button(look, zoom))
                     .child(self.render_menu_button(theme, window, context))
-                    .child(div().flex_none().ml_auto().mr(px(1.0)).child(ToolbarButton::new(CLOSE, "close", "Close (Esc)").at_zoom(zoom))),
+                    .child(div().flex_none().ml_auto().mr(px(1.0)).child(ToolbarButton::new(CLOSE, "close", BoxControl::Close.tooltip(look)).at_zoom(zoom))),
             )
     }
 
     /// Returns the row for the new text, which the form with Replace has (QUICKFIND-050): the text, Replace Next and Replace All.
-    fn render_replace_row(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Div {
+    fn render_replace_row(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Div {
         let (metrics, zoom) = (&theme.metrics, self.zoom(context));
         div()
             .flex_none()
@@ -52,16 +54,16 @@ impl FindBox {
             .h(to_pixels(metrics.find_box_text_height))
             .mt(to_pixels(metrics.find_box_gap))
             .pl(to_pixels(metrics.find_box_text_left))
-            .child(self.render_new_text(theme, window, context))
+            .child(self.render_new_text(look, theme, window, context))
             .child(
                 buttons_beside_text(theme)
-                    .child(ToolbarButton::new(REPLACE_NEXT, "replace-next", "Replace next (Alt+R)").at_zoom(zoom))
-                    .child(ToolbarButton::new(REPLACE_ALL, "replace-all", "Replace all (Alt+A)").at_zoom(zoom)),
+                    .child(ToolbarButton::new(REPLACE_NEXT, "replace-next", BoxControl::ReplaceNext.tooltip(look)).at_zoom(zoom))
+                    .child(ToolbarButton::new(REPLACE_ALL, "replace-all", BoxControl::ReplaceAll.tooltip(look)).at_zoom(zoom)),
             )
     }
 
     /// Returns the new text with the arrow of its list. While it is empty and without the focus it shows "Replace...".
-    fn render_new_text(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn render_new_text(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let colors = &theme.colors;
         let list = BoxList::EarlierNewTexts;
         let is_list_open = self.open_list == Some(list);
@@ -71,10 +73,11 @@ impl FindBox {
             .bg(to_color(if is_list_open { colors.find_box_text_open_fill } else { colors.find_box_new_text_fill }))
             .border_color(to_color(colors.find_box_new_text_border))
             .child(div().relative().flex_1().min_w_0().h_full().child(self.new_text.field.clone()).when(shows_hint, |area| area.child(hint)))
-            .child(render_list_button("quick-find-new-text-list-button", list, theme, window, context))
+            .child(render_list_button(("quick-find-new-text-list-button", list), BoxControl::NewTextList.tooltip(look), theme, window, context))
             .child(recorder(&self.new_text.bounds))
             .when(is_list_open, |area| area.child(render_backdrop(window, context)).child(self.render_text_list(list, theme, context)));
-        TooltipMemory::attach(text_box, "quick-find-new-text", |_| "Replacement term".into(), false, window, context)
+        let tooltip = BoxControl::NewText.tooltip(look);
+        TooltipMemory::attach(text_box, "quick-find-new-text", move |_| tooltip.clone(), false, window, context)
     }
 
     /// Returns the search text with the number of matches, the cross or the magnifier, and the arrow of its list.
@@ -83,35 +86,38 @@ impl FindBox {
         let list = BoxList::EarlierTexts;
         let is_list_open = self.open_list == Some(list);
         let fill = if is_list_open { colors.find_box_text_open_fill } else { colors.find_box_text_fill };
-        let border = if look.error.is_some() { colors.wrong_field } else { fill };
+        let border = if look.is_wrong() { colors.find_box_wrong_border } else { fill };
         let number = div().flex_none().whitespace_nowrap().text_color(to_color(colors.find_box_glyph)).child(look.number_text());
         let text_box = text_shape("quick-find-text", theme)
             .bg(to_color(fill))
             .border_color(to_color(border))
             .child(div().flex_1().min_w_0().h_full().child(self.text.field.clone()))
             .child(number)
-            .child(self.render_text_button(theme, window, context))
-            .child(render_list_button("quick-find-text-list-button", list, theme, window, context))
+            .child(self.render_text_button(look, theme, window, context))
+            .child(render_list_button(("quick-find-text-list-button", list), BoxControl::TextList.tooltip(look), theme, window, context))
             .child(recorder(&self.text.bounds))
             .when(is_list_open, |area| area.child(render_backdrop(window, context)).child(self.render_text_list(list, theme, context)));
-        let tooltip = SharedString::from(look.error.clone().unwrap_or_else(|| "Search term".to_owned()));
+        let tooltip = BoxControl::Text.tooltip(look);
         TooltipMemory::attach(text_box, "quick-find-text", move |_| tooltip.clone(), true, window, context)
     }
 
     /// Returns the cross that empties the search text (QUICKFIND-053), or the magnifier while it is empty.
-    fn render_text_button(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Stateful<Div> {
+    fn render_text_button(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let button = centered("quick-find-text-button", theme.metrics.find_box_text_button_width);
         if self.text.field.read(context).text().is_empty() {
             return button.child(icon_of_size("search", theme.metrics.icon_size, window));
         }
-        button
+        let cross = button
             .debug_selector(|| "quick-find-clear-text".to_owned())
+            .relative()
             .child(icon_of_size("close", theme.metrics.icon_size, window))
-            .on_click(context.listener(|_, _, _, click_context| set_choice_later(BoxChoice::TEXT, String::new(), click_context)))
+            .on_click(context.listener(|_, _, _, click_context| set_choice_later(BoxChoice::TEXT, String::new(), click_context)));
+        let tooltip = BoxControl::ClearText.tooltip(look);
+        TooltipMemory::attach(cross, "quick-find-clear-text", move |_| tooltip.clone(), false, window, context)
     }
 
     /// Returns the arrow beside Find Next, which opens its menu, and the menu while it is open.
-    fn render_menu_button(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Div {
+    fn render_menu_button(&self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
         let hover_fill = to_color(theme.colors.find_box_hover_fill);
         let button = centered("quick-find-find-next-menu-button", theme.metrics.find_box_menu_button_width)
             .debug_selector(|| "quick-find-find-next-menu-button".to_owned())
@@ -120,12 +126,11 @@ impl FindBox {
             .child(icon_of_size("dropdown-arrow", theme.metrics.icon_size, window))
             .child(recorder(&self.menu_button_bounds))
             .on_click(context.listener(|this, _, click_window, click_context| this.open_menu(click_window, click_context)));
-        let with_tooltip = TooltipMemory::attach(button, "quick-find-find-next-menu-button", |_| "Find options".into(), false, window, context);
-        div().flex_none().h_full().child(with_tooltip).children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
+        div().flex_none().h_full().child(button).children(self.menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 
     /// Returns the button that switches between the two forms (QUICKFIND-001).
-    fn render_replace_switch(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn render_replace_switch(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let is_shown = self.is_replace_shown(context);
         let hover_fill = to_color(theme.colors.find_box_hover_fill);
         let size = theme.metrics.find_box_switch_size;
@@ -135,8 +140,8 @@ impl FindBox {
             .hover(move |style| style.bg(hover_fill))
             .child(icon_of_size(if is_shown { "chevron-up" } else { "chevron-down" }, theme.metrics.icon_size, window))
             .on_click(context.listener(|this, _, click_window, click_context| this.switch_replace(click_window, click_context)));
-        let tooltip = if is_shown { "Switch to Find (Ctrl+F)" } else { "Switch to Replace (Ctrl+H)" };
-        TooltipMemory::attach(button, "quick-find-replace-switch", move |_| tooltip.into(), false, window, context)
+        let tooltip = BoxControl::ReplaceSwitch.tooltip(look);
+        TooltipMemory::attach(button, "quick-find-replace-switch", move |_| tooltip.clone(), false, window, context)
     }
 
     /// Returns the last row: the options, with Preserve case in the form with Replace, then the button "(a)+" while expressions are on,
@@ -146,16 +151,16 @@ impl FindBox {
         let mut options = div().flex_none().flex().gap(to_pixels(metrics.find_box_gap));
         for option in SearchOption::ALL {
             let switch = context.listener(move |this: &mut Self, _: &ClickEvent, _, click_context| this.switch_option(option, click_context));
-            options = options.child(render_option(look_of_option(option), look.query.is_on(option), switch, (theme, window, context)));
+            options = options.child(render_option(look_of_option(option, look), look.query.is_on(option), switch, (theme, window, context)));
         }
         let replace = self.replace_look(context).filter(|shown| shown.is_shown);
         let is_replace_shown = replace.is_some();
         if let Some(shown) = replace {
             let switch = context.listener(|this: &mut Self, _: &ClickEvent, _, click_context| this.switch_preserve_case(click_context));
-            let look_of_preserve_case = (BoxChoice::PRESERVE_CASE, "preserve-case", "Preserve case");
+            let look_of_preserve_case = (BoxChoice::PRESERVE_CASE, "preserve-case", BoxControl::PreserveCase.tooltip(look));
             options = options.child(render_option(look_of_preserve_case, shown.new_text.should_preserve_case, switch, (theme, window, context)));
         }
-        options = options.children(self.render_expressions_button(theme, window, context));
+        options = options.children(self.render_expressions_button(look, theme, window, context));
         div()
             .flex_none()
             .flex()
@@ -165,11 +170,11 @@ impl FindBox {
             .pr(to_pixels(metrics.find_box_place_right))
             .when(!is_replace_shown, |row| row.gap(to_pixels(metrics.find_box_button_gap)))
             .child(options)
-            .child(self.render_place(look.place, theme, window, context))
+            .child(self.render_place(look, theme, window, context))
     }
 
-    /// Returns the control that says that `place` is searched, with the list of the places while that is open.
-    fn render_place(&self, place: BoxPlace, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+    /// Returns the control that says which place is searched, with the list of the places while that is open.
+    fn render_place(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let is_open = self.open_list == Some(BoxList::Places);
         let (fill, arrow_fill) =
@@ -185,7 +190,7 @@ impl FindBox {
             .pl(to_pixels(metrics.find_box_place_inset))
             .bg(to_color(fill))
             .text_color(to_color(colors.find_box_text))
-            .child(self.place_label(place, context));
+            .child(look.place_label.clone());
         let arrow = centered("quick-find-place-arrow", metrics.find_box_arrow_width)
             .debug_selector(|| "quick-find-place-arrow".to_owned())
             .bg(to_color(arrow_fill))
@@ -203,7 +208,8 @@ impl FindBox {
             .child(arrow)
             .on_click(context.listener(|this, _, _, click_context| this.toggle_list(BoxList::Places, click_context)))
             .when(is_open, |area| area.child(render_backdrop(window, context)).child(self.render_place_list(theme, context)));
-        TooltipMemory::attach(control, "quick-find-place", |_| "Where to search".into(), false, window, context)
+        let tooltip = BoxControl::Place.tooltip(look);
+        TooltipMemory::attach(control, "quick-find-place", move |_| tooltip.clone(), false, window, context)
     }
 
     /// Returns the grip in the lower left corner (QUICKFIND-054), above the line for the focus.
@@ -262,7 +268,7 @@ impl Render for FindBox {
             .capture_key_down(context.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, context.listener(Self::pressed))
             .child(self.render_first_row(&look, &theme, window, context))
-            .children(has_new_text.then(|| self.render_replace_row(&theme, window, context)))
+            .children(has_new_text.then(|| self.render_replace_row(&look, &theme, window, context)))
             .child(self.render_option_row(&look, &theme, window, context))
             .child(focus_line)
             .child(Self::render_grip(&theme, context))
@@ -296,22 +302,41 @@ fn text_shape(name: &'static str, theme: &Theme) -> Stateful<Div> {
         .line_height(to_pixels(metrics.find_box_caret_height))
 }
 
-/// Returns the arrow at the end of a text, known as `name`, which opens `list`.
-fn render_list_button(name: &'static str, list: BoxList, theme: &Theme, window: &Window, context: &Context<'_, FindBox>) -> Stateful<Div> {
-    centered(name, theme.metrics.find_box_arrow_width)
-        .debug_selector(move || name.to_owned())
-        .child(icon_of_size("dropdown-arrow", theme.metrics.icon_size, window))
-        .on_click(context.listener(move |this, _, _, click_context| this.toggle_list(list, click_context)))
+/// Returns the button that goes to the next match, or to the previous one after Find Previous (QUICKFIND-052). It is known by the same name either way.
+fn render_find_button(look: &BoxLook, zoom: ZoomLevel) -> Div {
+    let tooltip = BoxControl::FindNext.tooltip(look);
+    match look.direction {
+        StepDirection::Next => div().child(ToolbarButton::new(FIND_NEXT, "find-next", tooltip).at_zoom(zoom)),
+        StepDirection::Previous => {
+            div().debug_selector(|| format!("{FIND_NEXT}-button")).child(ToolbarButton::new(FIND_PREVIOUS, "find-previous", tooltip).at_zoom(zoom))
+        }
+    }
 }
 
-/// Returns what commands call `option`, its icon, and its tooltip.
-const fn look_of_option(option: SearchOption) -> OptionLook {
-    let (icon_name, tooltip) = match option {
-        SearchOption::MatchCase => ("match-case", "Match case (Alt+C)"),
-        SearchOption::MatchWholeWord => ("match-whole-word", "Match whole word (Alt+W)"),
-        SearchOption::UseRegularExpressions => ("use-regular-expressions", "Use regular expressions (Alt+E)"),
+/// Returns the arrow at the end of a text, known as `name`, which opens `list` and has `tooltip`.
+fn render_list_button(
+    (name, list): (&'static str, BoxList),
+    tooltip: SharedString,
+    theme: &Theme,
+    window: &mut Window,
+    context: &mut Context<'_, FindBox>,
+) -> Stateful<Div> {
+    let button = centered(name, theme.metrics.find_box_arrow_width)
+        .debug_selector(move || name.to_owned())
+        .relative()
+        .child(icon_of_size("dropdown-arrow", theme.metrics.icon_size, window))
+        .on_click(context.listener(move |this, _, _, click_context| this.toggle_list(list, click_context)));
+    TooltipMemory::attach(button, name, move |_| tooltip.clone(), false, window, context)
+}
+
+/// Returns what commands call `option`, its icon, and its tooltip in a box with `look`.
+fn look_of_option(option: SearchOption, look: &BoxLook) -> OptionLook {
+    let icon_name = match option {
+        SearchOption::MatchCase => "match-case",
+        SearchOption::MatchWholeWord => "match-whole-word",
+        SearchOption::UseRegularExpressions => "use-regular-expressions",
     };
-    (option.name(), icon_name, tooltip)
+    (option.name(), icon_name, BoxControl::Option(option).tooltip(look))
 }
 
 /// Returns the button of an option, with a frame while it `is_on` (QUICKFIND-051), which `switch` switches.
@@ -332,7 +357,7 @@ fn render_option(
         .hover(move |style| style.bg(hover_fill))
         .child(icon_of_size(icon_name, theme.metrics.icon_size, window))
         .on_click(switch);
-    TooltipMemory::attach(button, &name, move |_| tooltip.into(), false, window, context)
+    TooltipMemory::attach(button, &name, move |_| tooltip.clone(), false, window, context)
 }
 
 /// Returns a part known as `name` that is `width` wide and as high as its row, with what it shows in its middle.

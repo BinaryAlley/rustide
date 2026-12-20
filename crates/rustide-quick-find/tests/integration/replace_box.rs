@@ -275,3 +275,27 @@ fn is_enabled_when_no_document_is_open_should_be_off_for_the_commands_that_repla
     shell.run(QUICK_REPLACE, &[]);
     assert_eq!(commands.map(|command| shell.is_enabled(command)), [true; 3]);
 }
+
+/// Covers QUICKFIND-002 and QUICKFIND-008: in either text Alt+V switches Preserve case on and off and types nothing. Without the row it does nothing.
+#[test]
+fn alt_v_when_pressed_in_the_box_should_switch_preserve_case() {
+    // Arrange
+    let mut shell = ready_to_replace(SHOP, ("cart", "bag")).expect("the box opens");
+
+    for part in [TEXT, NEW_TEXT] {
+        for expected in [true, false] {
+            click(&mut shell, part);
+
+            // Act
+            shell.press("alt-v");
+
+            // Assert
+            let shown = shell.active_box();
+            assert_eq!([&shown["preserveCase"], &shown["text"], &shown["newText"]], [&json!(expected), &json!("cart"), &json!("bag")], "in {part}");
+        }
+    }
+    shell.press("ctrl-f");
+    let before = shell.active_box();
+    shell.press("alt-v");
+    assert_eq!((shell.active_box(), before["isReplaceShown"].clone(), shell.text().as_str()), (before, json!(false), SHOP));
+}

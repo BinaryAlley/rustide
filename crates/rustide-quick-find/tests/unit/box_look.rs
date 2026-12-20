@@ -3,7 +3,7 @@
 use rustide_text_search::TextQuery;
 
 use super::{BoxLook, MatchNumber};
-use crate::box_place::BoxPlace;
+use crate::{box_place::BoxPlace, search_step::StepDirection};
 
 /// Returns the query for `text` without options.
 fn query_for(text: &str) -> TextQuery {
@@ -12,7 +12,16 @@ fn query_for(text: &str) -> TextQuery {
 
 /// Returns the look of a box with a text and the number `number`.
 fn look_with(number: Option<MatchNumber>) -> BoxLook {
-    BoxLook { query: query_for("cart"), error: None, number, place: BoxPlace::CurrentDocument, is_nowhere: false }
+    BoxLook {
+        query: query_for("cart"),
+        error: None,
+        number,
+        place: BoxPlace::CurrentDocument,
+        place_label: "Current document".into(),
+        is_nowhere: false,
+        is_searching: false,
+        direction: StepDirection::Next,
+    }
 }
 
 #[test]
@@ -72,5 +81,30 @@ fn number_text_when_nothing_can_be_looked_for_should_be_empty() {
 
         // Assert
         assert_eq!(text, "", "{look:?}");
+    }
+}
+
+/// Covers QUICKFIND-013: the text is wrong only once it is known that there is no match where it is looked for, or when the expression is wrong.
+#[test]
+fn is_wrong_when_the_number_is_known_should_tell_whether_nothing_is_found() {
+    let number = |count, is_complete| Some(MatchNumber { selected: None, count, is_complete });
+    let document = BoxPlace::CurrentDocument;
+    for (text, error, counted, place, expected) in [
+        ("cart", None, number(0, true), document, true),
+        ("cart", None, number(0, false), document, false),
+        ("cart", None, None, document, false),
+        ("cart", None, number(1, true), document, false),
+        ("", None, number(0, true), document, false),
+        ("cart", None, number(0, true), BoxPlace::EntireSolution, false),
+        ("(cart", Some("It is wrong."), number(0, true), BoxPlace::EntireSolution, true),
+    ] {
+        // Arrange
+        let look = BoxLook { query: query_for(text), error: error.map(str::to_owned), place, ..look_with(counted) };
+
+        // Act
+        let is_wrong = look.is_wrong();
+
+        // Assert
+        assert_eq!(is_wrong, expected, "{look:?}");
     }
 }

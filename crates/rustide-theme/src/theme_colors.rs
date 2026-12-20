@@ -230,6 +230,8 @@ pub struct ThemeColors {
     pub find_box_option_frame: ThemeColor,
     /// The search text in the box (THEMEDARK-322).
     pub find_box_text_fill: ThemeColor,
+    /// The border of the search text when it finds nothing or is a wrong expression (THEMEDARK-327).
+    pub find_box_wrong_border: ThemeColor,
     /// The search text while its list is open (THEMEDARK-322), and the line in that list.
     pub find_box_text_open_fill: ThemeColor,
     /// The fill of the new text in the form with Replace.

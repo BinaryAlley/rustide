@@ -6,6 +6,8 @@ use rustide_theme::Theme;
 use rustide_user_interface::{EXPRESSIONS_LABEL, ExpressionList, ExpressionTarget, MenuPopupEvent, TooltipMemory, to_color};
 
 use crate::{
+    box_control::BoxControl,
+    box_look::BoxLook,
     find_box::FindBox,
     find_box_parts::{centered, recorder},
 };
@@ -32,7 +34,7 @@ impl FindBox {
     }
 
     /// Returns the button "(a)+", which is there while expressions are on, and its list while that is open.
-    pub(crate) fn render_expressions_button(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Option<Div> {
+    pub(crate) fn render_expressions_button(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Option<Div> {
         if !self.offers_expressions(context) {
             return None;
         }
@@ -46,7 +48,8 @@ impl FindBox {
             .child(EXPRESSIONS_LABEL)
             .child(recorder(&self.expressions_button_bounds))
             .on_click(context.listener(|this, _, click_window, click_context| this.open_expressions(click_window, click_context)));
-        let with_tooltip = TooltipMemory::attach(button, BUTTON, |_| "Insert an expression".into(), false, window, context);
+        let tooltip = BoxControl::Expressions.tooltip(look);
+        let with_tooltip = TooltipMemory::attach(button, BUTTON, move |_| tooltip.clone(), false, window, context);
         Some(div().flex_none().h_full().child(with_tooltip).children(self.expressions.as_ref().map(|(list, _)| list.clone())))
     }
 

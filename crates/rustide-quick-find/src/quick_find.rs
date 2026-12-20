@@ -16,6 +16,7 @@ use rustide_user_interface::{
 use serde_json::{Map, Value, json};
 
 use crate::{
+    box_control::BoxControl,
     box_look::{BoxLook, ReplaceLook},
     box_place::BoxPlace,
     document_search::DocumentSearch,
@@ -23,6 +24,7 @@ use crate::{
     find_commands::register_find_commands,
     last_step::LastStep,
     quick_find_settings::{LIMIT_TO_SELECTION, box_width, register_settings},
+    search_step::StepDirection,
     wider_search::{follow_end, stop_outdated_steps},
 };
 
@@ -147,10 +149,20 @@ impl QuickFind {
         let shown = search.and_then(|search| search.look(app));
         let is_open = shown.is_some();
         let number_text = shown.as_ref().map(BoxLook::number_text).filter(|text| !text.is_empty());
-        let closed = || BoxLook { query: SharedSearch::last_query(app), error: None, number: None, place: BoxPlace::CurrentDocument, is_nowhere: false };
-        let BoxLook { query, error, number, place, .. } = shown.unwrap_or_else(closed);
+        let closed = || BoxLook {
+            query: SharedSearch::last_query(app),
+            error: None,
+            number: None,
+            place: BoxPlace::CurrentDocument,
+            place_label: BoxPlace::CurrentDocument.label().into(),
+            is_nowhere: false,
+            is_searching: false,
+            direction: StepDirection::last(app),
+        };
         let no_row = || ReplaceLook { is_shown: false, new_text: NewText::chosen_last(app) };
         let ReplaceLook { is_shown, new_text } = search.and_then(|open_search| open_search.replace_look(app)).unwrap_or_else(no_row);
+        let tooltips = shown.as_ref().map(|look| BoxControl::tooltips_state(look, is_shown));
+        let BoxLook { query, error, number, place, .. } = shown.unwrap_or_else(closed);
         let places: Vec<Value> = match search.filter(|_| is_open) {
             Some(open_search) => open_search.offered_places(app).into_iter().map(|offered| offered.to_json(&open_search.place_label(offered, app))).collect(),
             None => BoxPlace::offered(entry.path(), (false, false), app).into_iter().map(|offered| offered.to_json(offered.label())).collect(),
@@ -177,6 +189,7 @@ impl QuickFind {
             "isCountComplete": number.is_some_and(|known| known.is_complete),
             "selectedMatch": number.and_then(|known| known.selected),
             "error": error,
+            "tooltips": tooltips,
             "lastStep": search.and_then(DocumentSearch::last_step).map(LastStep::to_json),
         });
         if let Value::Object(rest) = rest {
@@ -201,7 +214,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         BOXES_STATE,
-        "The box of Quick Find of each open document: its path, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the box shows it, or null when it shows none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last.",
+        "The box of Quick Find of each open document: its path, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the box shows it, or null when it shows none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last.",
         Rc::new(move |reader_app| quick_find.read(reader_app).boxes_state(reader_app)),
     )
     .map_err(duplicate)

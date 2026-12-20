@@ -1,6 +1,7 @@
 //! Quick Find: the small box over the editor that marks every match in the open document and goes from one to the next.
 
 mod box_choice;
+mod box_control;
 mod box_look;
 mod box_place;
 mod document_area;
