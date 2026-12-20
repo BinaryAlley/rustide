@@ -186,11 +186,9 @@ fn serve_mcp_when_an_agent_edits_files_about_git_should_let_it() {
         let path = session.path(name);
 
         // Act
-        let results = session.call(&[
-            ("command_file_open-file", json!({ "path": path })),
-            ("command_editor_insert-text", json!({ "path": path, "text": "# by an agent\n" })),
-            ("command_file_save", json!({})),
-        ]);
+        let mut results = session.call(&[("command_file_open-file", json!({ "path": path }))]);
+        // The file is there once everything has come to rest. Until then nobody can type in it.
+        results.extend(session.call(&[("command_editor_insert-text", json!({ "path": path, "text": "# by an agent\n" })), ("command_file_save", json!({}))]));
 
         // Assert
         assert!(results.iter().all(|(_, is_error)| !is_error), "case: {name}, results: {results:?}");
