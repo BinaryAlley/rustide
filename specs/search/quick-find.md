@@ -309,6 +309,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-036** (stage 3) — **The Output window in detail** (decision, 2026-12-19, where nothing else is said):
   - The box lies over the output that is shown, in its upper right corner, and looks as in the editor, with the same
     controls (observed, 2026-12-20). Marks of matches have a fill of their own there (see "Measurements").
+    The selected match differs from the measured color on purpose, because the gray text was hard to read on it: the text
+    of the output has a contrast of at least 4.5 to 1 to its mark, and the mark still differs clearly from the other
+    matches, from the block that is searched and from the background (operator, 2026-12-20).
   - **The places** are "Current block (Current Paragraph)", "Selection" while there is one, "Current window", and then All
     open documents, Current project and Entire solution. The box begins with "Current window", the whole output that is
     shown (observed, 2026-12-20).
