@@ -334,3 +334,25 @@ fn go_to_line_when_the_document_is_closed_should_close_the_dialog() {
     assert_eq!(shell.fixture.active_path(), None);
     assert_eq!(window_count(&shell), 1);
 }
+
+/// Covers EDITOR-037: the caret's line in the scroll bar is at the middle of the thumb after going to a line out of view, in a long text too.
+#[test]
+fn go_to_line_when_the_line_comes_into_the_middle_should_show_it_at_the_middle_of_the_thumb() {
+    for (lines, line) in [(820, "590"), (6_000, "1500"), (6_000, "5200")] {
+        // Arrange
+        let mut shell = SurfaceShell::new("Shop.txt", &numbered_lines(lines)).expect("the window opens");
+
+        // Act
+        shell.run(GO_TO_LINE, &[("line", line)]);
+
+        // Assert
+        let case = format!("line {line} of {lines}");
+        let mark = shell.painted(|colors| colors.scroll_bar_caret_mark).into_iter().map(|quad| quad.bounds).max_by(|one, other| one.left().cmp(&other.left()));
+        let mark = mark.expect("the caret's line is in the scroll bar");
+        let thumbs = shell.painted(|colors| colors.scroll_bar_thumb);
+        let thumb = thumbs.iter().map(|quad| quad.bounds).find(|bounds| mark.left() <= bounds.left() && bounds.right() <= mark.right());
+        let thumb = thumb.expect("the thumb is in the scroll bar");
+        let distance = (mark.center().y - thumb.center().y).as_f32().abs();
+        assert!(distance <= 3.0, "{case}: {distance} from the middle of {thumb:?}");
+    }
+}

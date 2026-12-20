@@ -3,7 +3,7 @@
 use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
-use crate::editor_geometry::{EditorArea, EditorGeometry, horizontal_thumb, row_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb};
+use crate::editor_geometry::{EditorArea, EditorGeometry, horizontal_thumb, mark_top, row_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb};
 
 /// The character width the tests use at 100%.
 const CHARACTER_WIDTH: f32 = 7.6;
@@ -118,6 +118,31 @@ fn vertical_thumb_when_scrolled_to_the_ends_should_touch_the_track_ends() {
     assert!((top_at_end + height - track).abs() < 0.01, "EDITOR-036");
     assert!(tiny >= 16.0, "the thumb keeps a size that can be grabbed");
     assert!(whole <= track);
+}
+
+/// Covers EDITOR-037: the mark of a row in view is beside the thumb, and that of the row in the middle of the view beside its middle, wherever the view is.
+#[test]
+fn mark_top_when_the_row_is_in_view_should_be_where_the_thumb_is() {
+    let (visible, track, mark) = (40, 670.0, 2.0);
+    for rows in [45, 800, 5_000] {
+        for first in [0, rows / 3, rows * 3 / 4, rows - 1] {
+            // Arrange
+            let (thumb_top, thumb_height) = vertical_thumb(to_float(first), rows, visible, track);
+
+            // Act
+            let top_of = |row: usize| mark_top(to_float(row), rows, visible, track, mark);
+
+            // Assert
+            let case = format!("{first} of {rows} rows");
+            let last = (first + visible - 1).min(rows - 1);
+            assert!(top_of(first) >= thumb_top - mark, "{case}: the first row in view");
+            assert!(top_of(last) + mark <= thumb_top + thumb_height + mark, "{case}: the last row in view");
+            let middle = first + visible / 2;
+            if middle < rows {
+                assert!((top_of(middle) - thumb_top - thumb_height / 2.0).abs() <= 2.0 * mark, "{case}: the row in the middle");
+            }
+        }
+    }
 }
 
 #[test]

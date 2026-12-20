@@ -170,6 +170,21 @@ pub(crate) fn vertical_thumb(scroll_top: f32, rows: usize, visible: usize, track
     (thumb.start, thumb.length)
 }
 
+/// Returns the top and height of the part of a track `track` tall that the marks of the rows are in, each `mark` tall, beside the thumb of [`vertical_thumb`].
+/// A row in the middle of the view has its mark at the middle of the thumb. The rest stands for the empty room that the last row can scroll over.
+pub(crate) fn marked_part(rows: usize, visible: usize, track: f32, mark: f32) -> (f32, f32) {
+    let (_, thumb) = vertical_thumb(0.0, rows, visible, track);
+    let room = track - thumb;
+    let half_view = room / to_float(rows.saturating_sub(1).max(1)) * to_float(visible) / 2.0;
+    ((thumb / 2.0 - half_view).max(0.0), room + mark)
+}
+
+/// Returns the top of a mark `mark` tall for what is `offset` rows down, in the same scroll bar.
+pub(crate) fn mark_top(offset: f32, rows: usize, visible: usize, track: f32, mark: f32) -> f32 {
+    let (top, height) = marked_part(rows, visible, track, mark);
+    top + offset / to_float(rows.saturating_sub(1).max(1)) * (height - mark)
+}
+
 /// Returns the left edge and width of the horizontal scroll bar's thumb in a track `track` wide, for a view scrolled `scroll_left` columns right showing
 /// `visible` of `columns` columns. The thumb is never outside the track, however narrow that is, so in an editor without room for any it has no width.
 pub(crate) fn horizontal_thumb(scroll_left: f32, columns: f32, visible: f32, track: f32) -> (f32, f32) {

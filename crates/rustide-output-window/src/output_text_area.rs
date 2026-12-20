@@ -10,8 +10,8 @@ use gpui::{
 use rustide_editor::text_columns;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{
-    ActiveTheme, AreaColumns, ColoredMarks, OutputPlace, OutputReading, OutputScroll, ShownLine, character_width, editor_font, pointer_capture, to_color,
-    to_float,
+    ActiveTheme, AreaColumns, ColoredMarks, MarkTrack, OutputPlace, OutputReading, OutputScroll, ShownLine, character_width, editor_font, pointer_capture,
+    to_color, to_float,
 };
 use rustide_workspace::{OUTPUT_TAB_SIZE, OutputLine, OutputLineKind, OutputSnapshot};
 
@@ -145,7 +145,8 @@ impl OutputWindow {
     fn render_scroll_bar_marks(&mut self, geometry: &TextGeometry, theme: &Theme) -> Vec<Div> {
         let Some(text) = self.searchable.as_ref() else { return Vec::new() };
         let metrics = &theme.metrics;
-        self.marks.follow_scroll_bar(text, f32::from(geometry.area.size.height), metrics.editor_scroll_mark_height.get());
+        let height = f32::from(geometry.area.size.height);
+        self.marks.follow_scroll_bar(text, MarkTrack { top: 0.0, height, mark_height: metrics.editor_scroll_mark_height.get(), hint_height: 0.0 });
         let mark_at = |color: ThemeColor, place: Range<f32>| {
             let left = geometry.area.size.width + px(metrics.editor_scroll_mark_left.get());
             div().absolute().left(left).w(px(metrics.editor_scroll_mark_width.get())).top(px(place.start)).h(px(place.end - place.start)).bg(to_color(color))

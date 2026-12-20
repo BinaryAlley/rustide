@@ -5,7 +5,7 @@ use std::{iter, ops::Range, sync::Arc};
 use rustide_editor::{BraceStructureProvider, EditorModel, EditorSettings, Selection, StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::{Theme, ThemeColor, ThemeColors};
-use rustide_user_interface::TextMarkKind;
+use rustide_user_interface::{MarkTrack, TextMarkKind};
 
 use super::EditorMarks;
 use crate::{
@@ -24,6 +24,9 @@ const BAR: f32 = 600.0;
 
 /// The height of a mark in it.
 const MARK: f32 = 6.0;
+
+/// The whole bar, beside a text without hints.
+const TRACK: MarkTrack = MarkTrack { top: 0.0, height: BAR, mark_height: MARK, hint_height: 0.0 };
 
 /// Returns a color of the theme.
 fn caret_color(colors: &ThemeColors) -> ThemeColor {
@@ -81,7 +84,7 @@ fn searched_area(model: &EditorModel, places: &[(usize, usize)], scroll_left: f3
 
 /// Returns the places of `marks` in the scroll bar beside `model`.
 fn in_scroll_bar(marks: &mut EditorMarks, model: &EditorModel) -> Vec<Range<f32>> {
-    marks.follow_scroll_bar(model, BAR, MARK);
+    marks.follow_scroll_bar(model, TRACK);
     marks.in_scroll_bar(&Theme::dark().colors).into_iter().flat_map(|each| each.places).collect()
 }
 
@@ -189,7 +192,7 @@ fn follow_scroll_bar_when_the_text_or_the_height_changes_should_move_the_marks()
     // Act
     model.set_selection(Selection::caret(ByteOffset::new(204)));
     let edited = model.insert_text(&"\nhay".repeat(50)).map(|()| in_scroll_bar(&mut marks, &model));
-    marks.follow_scroll_bar(&model, BAR / 2.0, MARK);
+    marks.follow_scroll_bar(&model, MarkTrack { height: BAR / 2.0, ..TRACK });
     let lower = marks.in_scroll_bar(&Theme::dark().colors);
 
     // Assert

@@ -5,7 +5,7 @@ use std::ops::Range;
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::ThemeColors;
-use rustide_user_interface::{AreaColumns, ColoredMarks, ShownLine, SurfaceMarks, TextMarkKind};
+use rustide_user_interface::{AreaColumns, ColoredMarks, MarkTrack, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
     editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
@@ -74,9 +74,9 @@ impl EditorMarks {
             .collect()
     }
 
-    /// Brings the places of the marks in the scroll bar up to date, which is `height` high. A mark is `mark_height` high.
-    pub(crate) fn follow_scroll_bar(&mut self, model: &EditorModel, height: f32, mark_height: f32) {
-        self.marks.follow_scroll_bar(model, height, mark_height);
+    /// Brings the places of the marks in the scroll bar up to date, which are in `track`.
+    pub(crate) fn follow_scroll_bar(&mut self, model: &EditorModel, track: MarkTrack) {
+        self.marks.follow_scroll_bar(model, track);
     }
 
     /// Returns the marks in the scroll bar, from their top to their bottom, as they were worked out last, in the order in which they are drawn.

@@ -10,7 +10,7 @@ use gpui::{
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, MenuPopup, MenuPopupEvent, character_width, editor_font, icon, text_width, to_color, to_pixels};
+use rustide_user_interface::{ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, character_width, editor_font, icon, text_width, to_color, to_pixels};
 
 use crate::{
     EditorView,
@@ -18,7 +18,7 @@ use crate::{
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, horizontal_thumb, to_float},
+    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
     editor_painter::{EditorPaint, paint_editor, text_area},
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
@@ -43,7 +43,7 @@ impl EditorView {
             Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size_now.width), height: f32::from(size_now.height) };
         let frame = EditorFrame::build(model, &geometry, viewport);
         let display = model.outlining().display_map();
-        let caret_row = display.row_of_line(snapshot.line_of(model.selection().head)).get();
+        let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
@@ -63,7 +63,7 @@ impl EditorView {
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
             hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
             scrolled_height: self.scrolled_height(),
-            rows: (self.scroll_top, display.row_count(), caret_row),
+            rows: (self.scroll_top, self.offset_of_row(caret_row)),
             is_focused: self.focus_handle.is_focused(window),
             is_caret_visible: self.caret_blink.is_visible(),
             is_dragging: self.drag.is_some(),
@@ -115,7 +115,10 @@ impl EditorView {
         let height = f32::from(self.text_area_size(theme, window).height);
         let mut marks = mem::take(&mut self.marks);
         if let Some(model) = self.model() {
-            marks.follow_scroll_bar(model, height, theme.metrics.editor_scroll_mark_height.get());
+            let mark_height = theme.metrics.editor_scroll_mark_height.get();
+            let visible = self.geometry.map_or(1, |geometry| geometry.rows_in(height));
+            let (top, marked_height) = marked_part(self.scrolled_height(), visible, height, mark_height);
+            marks.follow_scroll_bar(model, MarkTrack { top, height: marked_height, mark_height, hint_height: self.hint_height });
         }
         self.marks = marks;
     }

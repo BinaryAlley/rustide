@@ -427,7 +427,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   track, an 11 px wide lighter thumb centered in it, and small gray triangles pointing up at its top and down at its
   bottom (THEMEDARK-017) (capture).
 - **EDITOR-037** — The vertical scroll bar marks the caret's line with a 2 px light gray horizontal line across the
-  bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061).
+  bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061). It
+  is beside the thumb while the line is in view, and beside its middle when the line is in the middle of the view
+  (operator with a capture, 2026-12-20); the same holds for the other marks.
 - **EDITOR-038** — The vertical scroll bar also shows the marks of EDITOR-007 at its left side, 6 px wide, at the place
   that matches the lines, in the same colors, filled or hollow in the same way; a deletion is a small filled or hollow
   box in red (published screenshot; capture for the striped blue one and its width). A mark is at least 3 px tall

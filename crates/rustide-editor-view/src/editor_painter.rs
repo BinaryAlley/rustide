@@ -13,7 +13,7 @@ use rustide_user_interface::{ColoredMarks, TypingReceiver, to_color};
 use crate::{
     EditorView,
     editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline, FrameRectangle},
-    editor_geometry::{EditorGeometry, to_float, vertical_thumb},
+    editor_geometry::{EditorGeometry, mark_top, vertical_thumb},
 };
 
 /// Everything a frame needs to be painted.
@@ -52,8 +52,8 @@ pub(crate) struct EditorPaint {
     pub(crate) hint_font: (Font, Pixels),
     /// How many rows high everything is that can be scrolled, with the hints between the rows.
     pub(crate) scrolled_height: usize,
-    /// How many heights of a row the view is scrolled down, how many rows there are and the caret's row.
-    pub(crate) rows: (f32, usize, usize),
+    /// How many heights of a row the view is scrolled down, and how far down the caret's row is, with the hints above it.
+    pub(crate) rows: (f32, f32),
     /// Whether the editor has the focus: the caret shows only then.
     pub(crate) is_focused: bool,
     /// Whether the blinking caret is in its shown phase.
@@ -315,7 +315,7 @@ fn paint_outline(outline: FrameOutline, at: &impl Fn(f32, f32) -> gpui::Point<Pi
 /// (EDITOR-036, EDITOR-037).
 fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window) {
     let (bar_width, thumb_width) = paint.scroll_bar;
-    let (scroll_top, rows, caret_row) = paint.rows;
+    let (scroll_top, caret_offset) = paint.rows;
     let track = f32::from(bounds.size.height);
     let bar_left = area.origin.x + area.size.width;
     window.paint_quad(fill(Bounds::new(point(bar_left, bounds.origin.y), size(px(bar_width), bounds.size.height)), to_color(paint.colors.scroll_bar_track)));
@@ -333,8 +333,7 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
             window.paint_quad(fill(Bounds::new(origin, size(px(mark_width), px(place.end - place.start))), to_color(marks.color)));
         }
     }
-    let last_row = to_float(rows.saturating_sub(1));
-    let caret_top = if last_row > 0.0 { to_float(caret_row) / last_row * (track - paint.scroll_caret_mark) } else { 0.0 };
+    let caret_top = mark_top(caret_offset, paint.scrolled_height, visible, track, paint.scroll_caret_mark);
     window.paint_quad(fill(
         Bounds::new(point(bar_left, bounds.origin.y + px(caret_top)), size(px(bar_width), px(paint.scroll_caret_mark))),
         to_color(paint.colors.scroll_bar_caret_mark),

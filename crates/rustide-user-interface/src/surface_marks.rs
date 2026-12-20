@@ -6,7 +6,7 @@ use rustide_editor::TextMarks;
 use rustide_text::ByteOffset;
 use rustide_theme::{ThemeColor, ThemeColors};
 
-use crate::{MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
+use crate::{MarkTrack, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
 
 /// What features have put on the text of a [`crate::TextSurface`]: the marks (QUICKFIND-014), where those of the scroll bar are, and the area that a search is
 /// limited to (QUICKFIND-038). The surface keeps one of these, hands on what features set, and asks for the columns to draw in the lines in view.
@@ -101,11 +101,11 @@ impl SurfaceMarks {
         drawn
     }
 
-    /// Brings the places of the marks in the scroll bar up to date, which is `height` high. A mark is `mark_height` high.
-    pub fn follow_scroll_bar(&mut self, text: &impl MarkedText, height: f32, mark_height: f32) {
-        let is_current = self.scroll_bar.as_mut().is_some_and(|made| made.follow(&self.kinds, text, height, mark_height));
+    /// Brings the places of the marks in the scroll bar up to date, which are in `track`.
+    pub fn follow_scroll_bar(&mut self, text: &impl MarkedText, track: MarkTrack) {
+        let is_current = self.scroll_bar.as_mut().is_some_and(|made| made.follow(&self.kinds, text, track));
         if !is_current {
-            self.scroll_bar = Some(ScrollBarMarks::new(&self.kinds, text, height, mark_height));
+            self.scroll_bar = Some(ScrollBarMarks::new(&self.kinds, text, track));
         }
     }
 
