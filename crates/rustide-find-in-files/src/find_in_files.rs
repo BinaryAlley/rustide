@@ -718,12 +718,27 @@ impl FindInFiles {
             DocumentEditsEvent::Saved { unsaved_count, .. } => self.edits.mark_saved(key.as_path(), unsaved_count),
             DocumentEditsEvent::Discarded { .. } => self.edits.take_back_unsaved(key.as_path()),
         }
+        self.follow_round(&key, event);
         if !self.step.as_ref().is_some_and(ActiveStep::is_running) {
             if text.is_none() {
                 self.edits.forget_saved_in(key.as_path(), self.edits.next_number());
             }
         } else if let Some(step) = self.step.as_ref().and_then(ActiveStep::running).filter(|_| !matches!(event, DocumentEditsEvent::Saved { .. })) {
             step.set_edited(&key, EditedFile { text: text.cloned(), first_edit: self.edits.next_number() });
+        }
+    }
+
+    /// Keeps the round at its match after `event` of the document with the key `key`. When that match is gone, or the document was closed and its text is that
+    /// of the file again, the round is over (QUICKFIND-035).
+    fn follow_round(&mut self, key: &PathKey, event: DocumentEditsEvent<'_>) {
+        let Some(round) = self.round.as_mut().filter(|round| round.key == *key) else { return };
+        let goes_on = match event {
+            DocumentEditsEvent::Edited { edit, .. } => round.keep_match_at(edit),
+            DocumentEditsEvent::Saved { .. } => true,
+            DocumentEditsEvent::Discarded { .. } => false,
+        };
+        if !goes_on {
+            self.round = None;
         }
     }
 

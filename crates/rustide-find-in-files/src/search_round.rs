@@ -4,7 +4,7 @@ use std::{collections::HashMap, ops::Range};
 
 use rustide_text::TextVersion;
 use rustide_text_search::TextQuery;
-use rustide_workspace::SourcePosition;
+use rustide_workspace::{DocumentEdit, SourcePosition};
 
 use crate::{
     file_to_search::FileToSearch,
@@ -27,10 +27,27 @@ pub(crate) struct SearchRound {
     pub(crate) direction: StepDirection,
     /// The key of the file in which it is.
     pub(crate) key: PathKey,
-    /// The match there to which it went last.
+    /// The match there to which it went last, in the text as it is now ([`Self::keep_match_at`]).
     pub(crate) last: Range<SourcePosition>,
     /// How far it is.
     pub(crate) stand: RoundStand,
+}
+
+impl SearchRound {
+    /// Moves the match to which the round went last along with `edit` of the document in which it is, and returns whether the match is still there. It is not
+    /// when the edit changed something in it.
+    ///
+    /// It is a line and a column, so this needs no text, which a file that was closed does not have until it is loaded.
+    #[must_use]
+    pub(crate) fn keep_match_at(&mut self, edit: &DocumentEdit) -> bool {
+        let is_before = edit.replaced.end <= self.last.start;
+        // What is put right behind the match does not become part of it.
+        let is_behind = edit.replaced.start >= self.last.end;
+        if is_before && !is_behind {
+            self.last = edit.map(self.last.start)..edit.map(self.last.end);
+        }
+        is_before || is_behind
+    }
 }
 
 /// How far a round is.

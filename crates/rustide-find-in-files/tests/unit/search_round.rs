@@ -4,12 +4,15 @@ use std::{collections::HashMap, ops::Range, path::Path, sync::atomic::AtomicBool
 
 use regex::Regex;
 use rustide_text::TextVersion;
+use rustide_text_search::TextQuery;
+use rustide_workspace::{DocumentEdit, SourcePosition};
 
 use crate::{
     file_to_search::{FileToSearch, TextSource},
     find_step::{StepDirection, StepStart, WantedMatch},
+    look_in::LookIn,
     path_key::PathKey,
-    search_round::{DocumentCaret, FileStand, RoundCourse, RoundStand},
+    search_round::{DocumentCaret, FileStand, RoundCourse, RoundStand, SearchRound},
 };
 
 /// The text of every file in these tests, with a match at 0, 10 and 20.
@@ -165,5 +168,36 @@ fn find_when_there_is_a_limit_should_stay_on_its_side() {
 
         // Assert
         assert_eq!(found.map(|place| place.start), expected, "{wanted:?}");
+    }
+}
+
+/// Covers QUICKFIND-035: the match to which the last step went moves along with the edits before it. It stays at edits behind it, also right behind it, and is
+/// gone when something in it was changed.
+#[test]
+fn keep_match_at_when_the_text_is_edited_should_follow_the_match() {
+    let at = |line: u32, column: u32| SourcePosition { line, column: Some(column) };
+    let cases = [
+        ("a line above", at(1, 1)..at(1, 1), at(2, 1), Some(at(4, 5)..at(4, 9))),
+        ("the line above deleted", at(2, 1)..at(3, 1), at(2, 1), Some(at(2, 5)..at(2, 9))),
+        ("text before it in its line", at(3, 2)..at(3, 2), at(3, 5), Some(at(3, 8)..at(3, 12))),
+        ("text right before it", at(3, 5)..at(3, 5), at(3, 7), Some(at(3, 7)..at(3, 11))),
+        ("text right behind it", at(3, 9)..at(3, 9), at(3, 12), Some(at(3, 5)..at(3, 9))),
+        ("a line below", at(4, 1)..at(4, 1), at(5, 1), Some(at(3, 5)..at(3, 9))),
+        ("a letter in it", at(3, 7)..at(3, 7), at(3, 8), None),
+        ("all of it deleted", at(3, 5)..at(3, 9), at(3, 5), None),
+        ("more than it replaced", at(3, 1)..at(4, 1), at(3, 1), None),
+    ];
+
+    for (edit, replaced, new_end, expected) in cases {
+        // Arrange
+        let stand = RoundStand { first: key("a"), in_file: FileStand { origin: None, has_passed_end: false } };
+        let query = TextQuery { text: "cart".to_owned(), should_match_case: true, should_match_whole_word: false, should_use_expressions: false };
+        let mut round = SearchRound { query, look_in: LookIn::default(), direction: StepDirection::Next, key: key("a"), last: at(3, 5)..at(3, 9), stand };
+
+        // Act
+        let is_there = round.keep_match_at(&DocumentEdit { replaced, new_end });
+
+        // Assert
+        assert_eq!(is_there.then_some(round.last), expected, "{edit}");
     }
 }

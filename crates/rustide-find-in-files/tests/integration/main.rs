@@ -51,6 +51,7 @@ mod running_replacement;
 mod running_search;
 mod search_choices;
 mod search_results;
+mod search_rounds;
 mod selected_rows;
 mod set_choice;
 mod sorted_rows;

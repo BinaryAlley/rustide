@@ -293,11 +293,14 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     documents that are searched, and the next step begins a new round in the document that is active then. The message
     about the end of a document comes only when the match is in that document too (decision, 2026-12-20).
   - **What belongs to one round** (decision, 2026-12-20): another text, option, place or direction begins a new round, and so
-    does a caret that is no longer at the match to which the last step went. When the text is edited meanwhile, the place
-    where the round began moves along with it. Replace Next goes on with the round that is under way, and one that begins
-    with it ends before the new text. The message that there are no more matches is an informational one (QUICKFIND-040).
+    does a caret that is no longer at the match to which the last step went, also one without a selection at the end of that
+    match. When the text is edited meanwhile, the place where the round began and that match move along with it. An edit in
+    the match ends the round, but not text put right behind it, and so does closing its document without saving. Replace
+    Next goes on with the round that is under way, and one that begins with it ends before the new text. The message that
+    there are no more matches is an informational one (QUICKFIND-040).
   - The commands of Find in Files do this only when they are run with `goesInRounds`, also for agents. The step then ends
-    with the status `roundEnded` in place of `notFound`.
+    with the status `roundEnded` in place of `notFound`. When the first step of a round finds nothing at all, its status is
+    `notFound`.
   - A file that was closed opens in an ordinary tab, not in the preview tab (observed, 2026-12-20).
   - The number says "No matches in this document" as soon as this document has none, and "No matches" only after a step, Find
     All or Replace All found nothing anywhere, until the text, the options or the place change. Nothing is searched in
