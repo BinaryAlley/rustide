@@ -1,6 +1,6 @@
 //! The [`ChangedFile`] type and what it says about a file.
 
-use crate::RepositoryPath;
+use crate::{RepositoryPath, changes_model::shown_on_one_line};
 
 /// A file in one section of the changes. A file that was staged and changed again after that is in two sections, so there are two of these for it
 /// (GITCHANGES-050).
@@ -95,11 +95,11 @@ pub(crate) fn status_text(file: &ChangedFile) -> String {
         ChangeKind::Added => "new".to_owned(),
         ChangeKind::Deleted => "deleted".to_owned(),
         ChangeKind::Renamed => match &file.old_path {
-            Some(old_path) => format!("renamed from {}", old_path.to_shown_text()),
+            Some(old_path) => format!("renamed from {}", shown_on_one_line(&old_path.to_shown_text())),
             None => "renamed".to_owned(),
         },
         ChangeKind::Copied => match &file.old_path {
-            Some(old_path) => format!("new, copied from {}", old_path.to_shown_text()),
+            Some(old_path) => format!("new, copied from {}", shown_on_one_line(&old_path.to_shown_text())),
             None => "new".to_owned(),
         },
         ChangeKind::InConflict(conflict) => format!("conflict [{}]", conflict_text(conflict)),

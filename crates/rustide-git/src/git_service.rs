@@ -33,7 +33,7 @@ use crate::{
     git_status_bar::register_git_status_bar,
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
-    operation_command::OperationCommand,
+    operation_command::{OperationCommand, OperationProblem},
     operation_kind::OperationKind,
     operation_list::{OperationList, RequestedOperation},
     repository_state::RepositoryState,
@@ -66,6 +66,9 @@ const BAR_NAMING_DELAY: Duration = Duration::from_secs(2);
 
 /// What the message bar says while a rebase is in progress in stage 1 to 3 (GITCONFLICT-003).
 const REBASE_NOTICE: &str = "A rebase is in progress. It has to be finished in a terminal.";
+
+/// Why an operation that waited for its turn or for an answer is dropped when its solution or repository is no longer shown (GITBASE-015).
+const STALE_OPERATION_PROBLEM: &str = "Nothing was done, because another solution or repository was opened meanwhile.";
 
 /// The name of the output that holds everything Git, the user's hooks and the servers wrote (GITBASE-035).
 pub(crate) const OUTPUT_NAME: &str = "Git";
@@ -129,8 +132,8 @@ pub struct GitService {
     pub(crate) identity: IdentityState,
     /// What the message bar says.
     bar_message: Option<BarMessage>,
-    /// Whether the message bar was already told that a rebase has to be finished in a terminal.
-    rebase_notice_shown: bool,
+    /// Whether the user closed the notice that a rebase has to be finished in a terminal (GITCONFLICT-003).
+    rebase_notice_dismissed: bool,
     /// The text of the message box, for each repository.
     messages: CommitMessages,
     /// The rows that the Git Changes window has selected in the sections that staging and unstaging act on (GITCHANGES-090).
@@ -241,7 +244,7 @@ impl GitService {
                 idle_waiters: Vec::new(),
                 identity: IdentityState::default(),
                 bar_message: None,
-                rebase_notice_shown: false,
+                rebase_notice_dismissed: false,
                 messages: CommitMessages::new(message_folder, context.background_executor()),
                 selected_rows: SelectedRows::default(),
                 progress: ServiceProgress::default(),
@@ -285,9 +288,13 @@ impl GitService {
         self.progress.read_is_long
     }
 
-    /// Returns what is known of the operation that runs, for the progress line and the message bar of the Git Changes window (GITBASE-031, GITBASE-032).
+    /// Returns what is known of the operation that runs in the shown repository, for the progress line and the message bar of the Git Changes window
+    /// (GITBASE-015, GITBASE-031, GITBASE-032).
     pub(crate) fn running_operation(&self) -> Option<RunningOperationStatus> {
         let started = self.operations.running()?;
+        if !self.is_current_repository(&started.top_folder) {
+            return None;
+        }
         Some(RunningOperationStatus {
             activity: started.kind.activity(),
             can_cancel: self.operations.check_can_cancel().is_ok(),
@@ -316,6 +323,12 @@ impl GitService {
     /// command's check would give, for the command that the button runs in the current state.
     pub(crate) fn commit_problem(&self, app: &App) -> Result<(), String> {
         self.check_command(self.commit_button_command(), app)
+    }
+
+    /// Returns the tooltip of the Commit button, when it has one: only while it is disabled because new files would be left out
+    /// (GITCHANGES-007, GITCHANGES-036).
+    pub(crate) fn commit_tooltip(&self, app: &App) -> Option<String> {
+        self.command_problem(self.commit_button_command(), app).and_then(OperationProblem::only_new_files_sentence)
     }
 
     /// Returns the commit command that the Commit button runs now: Commit Staged while something is staged or a merge waits, else Commit All (GITCHANGES-034).
@@ -465,10 +478,15 @@ impl GitService {
         self.last_read = None;
         self.messages.leave();
         self.bar_message = None;
-        self.rebase_notice_shown = false;
+        self.rebase_notice_dismissed = false;
         self.selected_rows = SelectedRows::default();
         self.progress.read_is_long = false;
+        self.progress.running_is_long = false;
+        self.progress.running_is_named = false;
         self.read_progress = None;
+        self.naming = None;
+        self.bar_naming = None;
+        self.restore_status_text(context);
         if let Some(form) = self.identity.form.take() {
             form.close(context);
         }
@@ -479,6 +497,7 @@ impl GitService {
         if let Some(question) = self.question.take() {
             QuestionService::withdraw(context, question);
         }
+        self.drop_waiting_operations();
         // Until the first read says what else has to be followed, changes near the solution are not missed.
         self.follow_folders(self.folder.iter().cloned().collect());
         self.show(if self.folder.is_some() { RepositoryState::Reading } else { RepositoryState::NoSolution }, context);
@@ -604,8 +623,27 @@ impl GitService {
     /// Makes `state` the one that is shown, and gives it the next number.
     fn show(&mut self, state: RepositoryState, context: &mut Context<'_, Self>) {
         let replaced = mem::replace(&mut self.state, Arc::new(state));
+        let top_folder = self.state.snapshot().map(|snapshot| snapshot.top_folder.clone());
+        self.operations.show_repository(top_folder.as_deref());
         self.state_number = self.state_number.saturating_add(1);
         drop_in_background(replaced, context);
+    }
+
+    /// Drops the operations that still wait for their turn, because their solution was closed or another one was opened (GITBASE-015, GITBASE-033).
+    fn drop_waiting_operations(&mut self) {
+        for number in self.operations.drop_waiting() {
+            self.operations.record(number, None, Some(STALE_OPERATION_PROBLEM.to_owned()));
+            tracing::debug!(number, "an operation that waited was dropped with its solution");
+        }
+    }
+
+    /// Puts the status bar back to the text it had before a long operation named itself there, when it still shows that name.
+    fn restore_status_text(&mut self, context: &mut Context<'_, Self>) {
+        if let Some((before, shown)) = self.status_texts.take()
+            && context.try_global::<StatusMessage>() == Some(&shown)
+        {
+            context.set_global(before);
+        }
     }
 
     /// Returns the state `git.repository`.
@@ -621,11 +659,18 @@ impl GitService {
 
     /// Returns why `command` cannot run right now, if so. An operation that is in the way comes first, because it ends by itself.
     pub(crate) fn check_command(&self, command: OperationCommand, app: &App) -> Result<(), String> {
+        self.command_problem(command, app).map_or(Ok(()), |problem| Err(problem.sentence().to_owned()))
+    }
+
+    /// Returns why `command` cannot run right now, if so. An operation that is in the way comes first, because it ends by itself.
+    fn command_problem(&self, command: OperationCommand, app: &App) -> Option<OperationProblem> {
         if self.operation_runner.is_none() {
-            return Err("This Rustide can only read repositories.".to_owned());
+            return Some(OperationProblem::other("This Rustide can only read repositories."));
         }
-        self.operations.check_can_start(command.kind())?;
-        command.check(&self.state, SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES))
+        if let Err(problem) = self.operations.check_can_start(command.kind()) {
+            return Some(OperationProblem::other(problem));
+        }
+        command.problem(&self.state, SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES))
     }
 
     /// Runs `command`, for which [`Self::check_command`] found nothing in the way, and returns the number of the operation, or `None` when there is a question
@@ -745,8 +790,12 @@ impl GitService {
                 let gone_on = service.update(task_context, |this, update_context| {
                     this.prepared_count = this.prepared_count.saturating_sub(1);
                     if let Some(problem) = problem {
-                        this.bar_message = Some(BarMessage::failure(wanted.command.kind(), &problem));
-                        update_context.notify();
+                        if this.is_wanted_current(&wanted) {
+                            this.bar_message = Some(BarMessage::failure(wanted.command.kind(), &problem));
+                            update_context.notify();
+                        } else {
+                            tracing::debug!("a save that failed after another solution was opened was dropped");
+                        }
                     } else {
                         this.go_on(wanted, None, update_context);
                     }
@@ -760,17 +809,20 @@ impl GitService {
     }
 
     /// Does what [`Self::start_or_ask`] does after an answer, when everything may be different from when the command ran, and no command is there to say that
-    /// it cannot go on; the status bar says it then.
+    /// it cannot go on; the status bar says it then. What was for a solution or repository that is no longer shown is dropped (GITBASE-015).
     fn go_on(&mut self, wanted: WantedOperation, left_out: Option<&BTreeSet<PathBuf>>, context: &mut Context<'_, Self>) {
-        let is_same_repository = self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder));
-        let started = if is_same_repository {
-            self.check_command(wanted.command, context).and_then(|()| self.start_or_ask(wanted, left_out, context))
-        } else {
-            Err("Nothing was done, because another solution or repository was opened meanwhile.".to_owned())
-        };
-        if let Err(problem) = started {
+        if !self.is_wanted_current(&wanted) {
+            tracing::debug!(kind = ?wanted.command.kind(), "an operation that waited was dropped because another solution or repository is shown");
+            return;
+        }
+        if let Err(problem) = self.check_command(wanted.command, context).and_then(|()| self.start_or_ask(wanted, left_out, context)) {
             StatusMessage::set(context, problem);
         }
+    }
+
+    /// Returns whether `wanted` is still about the solution and repository that are shown (GITBASE-015).
+    fn is_wanted_current(&self, wanted: &WantedOperation) -> bool {
+        self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder))
     }
 
     /// Returns the documents with unsaved changes whose files `operation` reads from the disk in the repository `snapshot` (GITBASE-050, GITCHANGES-040).
@@ -793,6 +845,7 @@ impl GitService {
         if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
             self.bar_message = None;
         }
+        self.show_rebase_notice(context);
         self.progress.running_is_long = false;
         self.progress.running_is_named = false;
         self.bar_naming = None;
@@ -889,11 +942,7 @@ impl GitService {
         self.progress.running_is_long = false;
         self.progress.running_is_named = false;
         self.closing = None;
-        if let Some((before, shown)) = self.status_texts.take()
-            && context.try_global::<StatusMessage>() == Some(&shown)
-        {
-            context.set_global(before);
-        }
+        self.restore_status_text(context);
         self.start_next_operation(context);
         self.release_waiters();
         context.notify();
@@ -941,29 +990,27 @@ impl GitService {
         self.state.snapshot().is_some_and(|snapshot| snapshot.top_folder == top_folder)
     }
 
-    /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), and takes
-    /// the notice away when it is over.
+    /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), unless the user closed
+    /// that notice, and takes it away when the rebase is over. Another message stays until the bar would be empty.
     fn show_rebase_notice(&mut self, context: &mut Context<'_, Self>) {
         let is_rebasing = self
             .state
             .snapshot()
             .and_then(|snapshot| snapshot.ongoing_operation.as_ref())
             .is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase);
-        if is_rebasing {
-            if !self.rebase_notice_shown && self.bar_message.as_ref().is_none_or(|message| !message.is_warning()) {
-                if self.bar_message.as_ref().is_none_or(|message| message.text() != REBASE_NOTICE) {
-                    self.bar_message = Some(BarMessage::information(REBASE_NOTICE));
-                    context.notify();
-                }
-                self.rebase_notice_shown = true;
-            }
-        } else {
-            if self.rebase_notice_shown && self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
+        if !is_rebasing {
+            if self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
                 self.bar_message = None;
                 context.notify();
             }
-            self.rebase_notice_shown = false;
+            self.rebase_notice_dismissed = false;
+            return;
         }
+        if self.rebase_notice_dismissed || self.bar_message.is_some() {
+            return;
+        }
+        self.bar_message = Some(BarMessage::information(REBASE_NOTICE));
+        context.notify();
     }
 
     /// Returns whether no operation runs, waits or is about to start.
@@ -986,7 +1033,7 @@ impl GitService {
         self.naming = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             pause.await;
             let named = service.update(task_context, |this, update_context| {
-                if this.operations.running().is_none_or(|running| running.number != number) {
+                if this.operations.running().is_none_or(|running| running.number != number || !this.is_current_repository(&running.top_folder)) {
                     return;
                 }
                 this.progress.running_is_long = true;
@@ -1007,7 +1054,7 @@ impl GitService {
         self.bar_naming = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             pause.await;
             let named = service.update(task_context, |this, update_context| {
-                if this.operations.running().is_none_or(|running| running.number != number) {
+                if this.operations.running().is_none_or(|running| running.number != number || !this.is_current_repository(&running.top_folder)) {
                     return;
                 }
                 this.progress.running_is_named = true;
@@ -1053,10 +1100,14 @@ impl GitService {
         if self.bar_message.is_some() { Ok(()) } else { Err("There is no message to close.".to_owned()) }
     }
 
-    /// Closes the message bar.
+    /// Closes the message bar. Closing the notice of a rebase keeps it closed until that rebase is over (GITCONFLICT-003).
     fn close_message(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_message()?;
+        if self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
+            self.rebase_notice_dismissed = true;
+        }
         self.bar_message = None;
+        self.show_rebase_notice(context);
         context.notify();
         Ok(())
     }

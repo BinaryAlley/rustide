@@ -1,13 +1,16 @@
 //! Behavior tests for the sections of the Git Changes window and their trees (specs/git/git-changes.md, GITCHANGES-003 to GITCHANGES-012 and GITCHANGES-045 to
 //! GITCHANGES-055), read as automation reads them.
 
-use rustide_commands::CommandOutcome;
+use std::rc::Rc;
+
+use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_git::{
     ChangeKind, ChangeSection, ChangedFile, ConflictKind, RepositoryPath, RepositoryReading,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::{StatePart, StateRegistry};
+use rustide_theme::Theme;
+use rustide_user_interface::{CommandDispatcher, CommandHandler, StatePart, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -598,4 +601,35 @@ fn rows_when_a_renamed_file_old_name_holds_a_line_break_should_keep_the_three_li
     // Assert
     assert_eq!(tooltip.lines().count(), 3, "tooltip: {tooltip:?}");
     assert!(tooltip.contains("old\u{FFFD}name.txt"), "the line break is a replacement character: {tooltip:?}");
+}
+
+/// Covers GITCHANGES-080, NOTDONE-002 and NOTDONE-005: the "..." button of a section is marked as not implemented exactly while no row of its menu
+/// works, and turns normal by itself when one does.
+#[test]
+fn section_options_when_a_row_of_its_menu_is_implemented_should_no_longer_be_marked() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+    changes.show();
+    let wash = Theme::dark().colors.not_implemented_icon_wash;
+    let button = changes.bounds("git-section-changes-menu-button");
+    let is_marked = |shown: &mut ChangesWindow| shown.git.boxes_painted(wash).iter().any(|mark| mark.intersects(&button));
+    let options = |shown: &ChangesWindow| entries(shown.section("changes", "buttons").as_ref());
+    let before = (options(&changes), is_marked(&mut changes));
+
+    // Act
+    changes
+        .git
+        .shell
+        .context
+        .update(|app| {
+            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+            CommandDispatcher::register(app, Command::new(CommandId::new("git.toggle-changes-filter"), "Show Filter"), Some(handler))
+        })
+        .expect("the placeholder gives way to the command");
+    changes.show();
+    let after = (options(&changes), is_marked(&mut changes));
+
+    // Assert
+    assert_eq!(before, (vec!["Options (not implemented)".to_owned()], true), "no row of the menu works yet");
+    assert_eq!(after, (vec!["Options".to_owned()], false), "one row works now, so the button is no longer red");
 }

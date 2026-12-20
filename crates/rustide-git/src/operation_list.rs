@@ -1,6 +1,10 @@
 //! The [`OperationList`] type.
 
-use std::{collections::VecDeque, fmt, mem, path::PathBuf};
+use std::{
+    collections::VecDeque,
+    fmt, mem,
+    path::{Path, PathBuf},
+};
 
 use rustide_commands::CommandOrigin;
 use rustide_user_interface::DocumentEntry;
@@ -24,6 +28,18 @@ pub(crate) struct OperationList {
     ended: Vec<EndedOperation>,
     /// How the last operations went, the oldest first.
     records: VecDeque<OperationRecord>,
+    /// Which repository's operations automation shows (GITBASE-015, GITBASE-081).
+    shown_repository: ShownRepository,
+}
+
+/// Which repository the operations that automation shows belong to (GITBASE-015, GITBASE-081).
+#[derive(Debug, Default)]
+enum ShownRepository {
+    /// Every repository, until a repository is shown.
+    #[default]
+    All,
+    /// Only the repository with this top folder; none while there is no repository.
+    Only(Option<PathBuf>),
 }
 
 /// An operation that the user asked for.
@@ -90,6 +106,8 @@ struct OperationRecord {
     number: u64,
     /// What it does.
     kind: OperationKind,
+    /// The top folder of its repository.
+    top_folder: PathBuf,
     /// The word for how it went so far.
     result: &'static str,
     /// Why it failed.
@@ -111,9 +129,21 @@ impl OperationList {
             self.records.pop_front();
         }
         let kind = OperationKind::of(&requested.operation);
-        self.records.push_back(OperationRecord { number: self.last_number, kind, result: "running", problem: None });
+        let top_folder = requested.top_folder.clone();
+        self.records.push_back(OperationRecord { number: self.last_number, kind, top_folder, result: "running", problem: None });
         self.waiting.push_back((self.last_number, requested));
         self.last_number
+    }
+
+    /// Shows in automation only the operations of the repository with `top_folder`, and none while there is no repository
+    /// (GITBASE-015, GITBASE-081).
+    pub(crate) fn show_repository(&mut self, top_folder: Option<&Path>) {
+        self.shown_repository = ShownRepository::Only(top_folder.map(Path::to_path_buf));
+    }
+
+    /// Removes the operations that wait for their turn and returns their numbers (GITBASE-015, GITBASE-033).
+    pub(crate) fn drop_waiting(&mut self) -> Vec<u64> {
+        self.waiting.drain(..).map(|(number, _)| number).collect()
     }
 
     /// Makes the next operation that waits the one that runs, and returns its number and what to do, or `None` when one runs already or none waits.
@@ -208,21 +238,40 @@ impl OperationList {
 
     /// Returns the operation that runs as automation shows it, or null. Until its effect was read, one that has ended counts as running.
     pub(crate) fn running_to_json(&self) -> Value {
-        let can_cancel = self.check_can_cancel().is_ok();
-        self.current().map_or(Value::Null, |(number, kind)| json!({ "number": number, "kind": kind.name(), "progress": null, "canCancel": can_cancel }))
+        let is_shown_running = self.running().is_some_and(|started| self.belongs(&started.top_folder));
+        let can_cancel = is_shown_running && self.check_can_cancel().is_ok();
+        self.current_shown().map_or(Value::Null, |(number, kind)| json!({ "number": number, "kind": kind.name(), "progress": null, "canCancel": can_cancel }))
     }
 
     /// Returns how the last operations went, as automation shows it.
     pub(crate) fn records_to_json(&self) -> Value {
         self.records
             .iter()
+            .filter(|record| self.belongs(&record.top_folder))
             .map(|record| json!({ "number": record.number, "kind": record.kind.name(), "result": record.result, "problem": record.problem }))
             .collect()
+    }
+
+    /// Returns whether an operation of the repository with `top_folder` is shown in automation (GITBASE-015).
+    fn belongs(&self, top_folder: &Path) -> bool {
+        match &self.shown_repository {
+            ShownRepository::All => true,
+            ShownRepository::Only(Some(shown)) => shown == top_folder,
+            ShownRepository::Only(None) => false,
+        }
     }
 
     /// Returns the number and the kind of the operation that is going on as far as anybody can see.
     fn current(&self) -> Option<(u64, OperationKind)> {
         self.running().or_else(|| self.ended.last().map(|ended| &ended.started)).map(|started| (started.number, started.kind))
+    }
+
+    /// Returns the number and the kind of the operation that is going on in the shown repository, as far as anybody can see.
+    fn current_shown(&self) -> Option<(u64, OperationKind)> {
+        self.running()
+            .filter(|started| self.belongs(&started.top_folder))
+            .or_else(|| self.ended.iter().rev().find(|ended| self.belongs(&ended.started.top_folder)).map(|ended| &ended.started))
+            .map(|started| (started.number, started.kind))
     }
 }
 

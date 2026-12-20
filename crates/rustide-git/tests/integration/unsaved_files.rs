@@ -2,13 +2,13 @@
 //! setting that replaces it (GITBASE-053).
 
 use gpui::Entity;
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::{
     ASK_BEFORE_USING_UNSAVED_FILES, ChangeKind, ChangeSection, GitOperation, OperationOutcome, RepositorySnapshot,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
 use rustide_testkit::Override;
-use rustide_user_interface::{SettingsRegistry, StateRegistry, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::git_shell::{FakeDocumentView, GitShell, changed, field, work_folder, work_path};
@@ -286,4 +286,55 @@ fn commands_when_they_are_refused_should_not_ask() {
     // Assert
     assert!(outcomes.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{outcomes:?}");
     assert_eq!(Question::files(&shell), None);
+}
+
+/// Covers GITBASE-015: a save that ends after another solution was opened starts nothing and says nothing in the new solution.
+#[test]
+fn save_when_another_solution_was_opened_meanwhile_should_leave_the_new_repository_alone() {
+    // Arrange
+    let another = RepositorySnapshot { top_folder: work_path("../Another"), ..sample_snapshot(false) };
+    let (mut shell, document) = shell_with_changed_document(false).expect("the repository is read");
+    shell.run("git.commit-all", &[]);
+    let asked = Question::number(&shell).map_or_default(|number| number.to_string());
+    let status_before = shell.context.read(StatusMessage::text).to_string();
+
+    // Act
+    shell.context.update(|app| {
+        let arguments = CommandArguments::default().with("question", asked.as_str()).with("answer", Question::SAVE);
+        let _outcome = CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app);
+    });
+    shell.open_solution(&another.top_folder);
+    let _answered = shell.answer_reads(&another);
+    shell.context.run_until_parked();
+
+    // Assert
+    assert!(!has_unsaved_changes(&shell, &document), "the document is still saved");
+    assert_eq!(shell.context.read(StatusMessage::text).to_string(), status_before, "the new solution's status bar stays as it was");
+    assert!(shell.next_operation().is_none(), "nothing starts");
+    assert_eq!(field(&shell.repository(), "/runningOperation"), Some(Value::Null));
+}
+
+/// Covers GITBASE-015: a save that fails after another solution was opened shows nothing in the new repository's message bar.
+#[test]
+fn save_when_another_solution_was_opened_meanwhile_and_fails_should_leave_the_new_repository_alone() {
+    // Arrange
+    let another = RepositorySnapshot { top_folder: work_path("../Another"), ..sample_snapshot(false) };
+    let (mut shell, document) = shell_with_changed_document(false).expect("the repository is read");
+    document.update(&mut shell.context, |view, _| view.refuse_saving("the disk is full"));
+    shell.run("git.commit-all", &[]);
+    let asked = Question::number(&shell).map_or_default(|number| number.to_string());
+    let status_before = shell.context.read(StatusMessage::text).to_string();
+
+    // Act
+    shell.context.update(|app| {
+        let arguments = CommandArguments::default().with("question", asked.as_str()).with("answer", Question::SAVE);
+        let _outcome = CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app);
+    });
+    shell.open_solution(&another.top_folder);
+    let _answered = shell.answer_reads(&another);
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(field(&shell.repository(), "/message"), Some(Value::Null), "the failure belongs to the closed repository");
+    assert_eq!(shell.context.read(StatusMessage::text).to_string(), status_before, "the new solution's status bar stays as it was");
 }

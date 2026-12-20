@@ -184,6 +184,15 @@ impl ToolbarButton {
         CommandDispatcher::is_enabled_in(app, self.command, self.tool_window)
     }
 
+    /// Returns whether the button is drawn as implemented: a button that opens a menu is implemented exactly when at least one command row of its
+    /// menu is (GITREMOTE-003, NOTDONE-002, NOTDONE-005); any other follows its own command.
+    fn is_implemented(&self, app: &App) -> bool {
+        match self.drop_down {
+            DropDown::Menu => self.drop_down_rows.as_deref().is_some_and(|rows| CommandDispatcher::is_menu_implemented(app, rows)),
+            DropDown::None | DropDown::Arrow | DropDown::Split(_) => CommandDispatcher::is_implemented(app, self.command),
+        }
+    }
+
     /// Returns the drop-down command of a split button.
     pub const fn drop_down_command(&self) -> Option<CommandId> {
         match self.drop_down {
@@ -199,7 +208,7 @@ impl ToolbarButton {
             "kind": "button",
             "command": self.command.as_str(),
             "tooltip": self.tooltip.as_ref(),
-            "isImplemented": CommandDispatcher::is_implemented(app, self.command),
+            "isImplemented": self.is_implemented(app),
             "isEnabled": self.is_enabled(app),
         });
         if let Some(fields) = state.as_object_mut() {
@@ -236,7 +245,7 @@ impl ToolbarButton {
 
     /// Returns the text after the icon, if the button has one: red while the command is not implemented, dim while it is disabled.
     fn render_text(&self, is_enabled: bool, theme: &Theme, app: &App) -> Option<Div> {
-        let color = match (CommandDispatcher::is_implemented(app, self.command), is_enabled) {
+        let color = match (self.is_implemented(app), is_enabled) {
             (false, _) => theme.colors.not_implemented_text,
             (true, true) => theme.colors.text_primary,
             (true, false) => theme.colors.text_disabled,
@@ -245,9 +254,9 @@ impl ToolbarButton {
         Some(div().flex_none().pl(px(theme.metrics.toolbar_text_button_gap.get())).whitespace_nowrap().text_color(to_color(color)).child(text))
     }
 
-    /// Returns `content`, under the not-implemented wash when the button's command is not implemented (NOTDONE-003).
+    /// Returns `content`, under the not-implemented wash when the button is not implemented (NOTDONE-003).
     fn with_not_implemented_wash(&self, content: Div, theme: &Theme, app: &App) -> Div {
-        if CommandDispatcher::is_implemented(app, self.command) {
+        if self.is_implemented(app) {
             return content;
         }
         content.child(div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)))

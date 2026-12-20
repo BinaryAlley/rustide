@@ -93,33 +93,36 @@ impl OperationCommand {
         }
     }
 
-    /// Checks whether it has something to do in a repository with the state `state`. `includes_new_files` says whether Commit All commits new files.
-    ///
-    /// # Errors
-    ///
-    /// Returns why not, in a sentence.
-    pub(crate) fn check(self, state: &RepositoryState, includes_new_files: bool) -> Result<(), String> {
-        let snapshot = state.usable_snapshot()?;
-        let Some(counts) = state.counts() else { return Ok(()) };
-        let problem = match self {
-            Self::StageAll => (counts.changes == 0).then_some("There are no changes to stage."),
-            Self::UnstageAll => (counts.staged == 0).then_some("Nothing is staged."),
-            Self::CommitAll | Self::CommitStaged if is_in_progress(snapshot, OngoingOperationKind::Rebase) => {
-                Some("A rebase is in progress. It has to be finished in a terminal.")
-            }
-            Self::CommitAll | Self::CommitStaged if counts.unmerged > 0 => Some("Some files are in conflict. Solve the conflicts and stage these files first."),
-            Self::CommitAll if snapshot.ongoing_operation.is_some() => {
-                Some("A merge or the like is in progress. Commit Staged finishes it with what is staged.")
-            }
-            Self::CommitAll if counts.staged > 0 => Some("Something is staged, so only Commit Staged can commit."),
-            Self::CommitAll if counts.changes == 0 => Some("Nothing has changed since the last commit."),
-            Self::CommitAll if counts.changes_to_known_files == 0 && !includes_new_files => {
-                Some("There are only new files, which have to be staged before they can be committed.")
-            }
-            Self::CommitStaged if counts.staged == 0 && !is_in_progress(snapshot, OngoingOperationKind::Merge) => Some("Nothing is staged."),
-            Self::Stage | Self::Unstage | Self::SetIdentity | Self::CommitAll | Self::CommitStaged => None,
+    /// Returns why it has nothing to do in a repository with the state `state`, when it has not (GITCHANGES-035). `includes_new_files` says
+    /// whether Commit All commits new files (GITCHANGES-036).
+    pub(crate) fn problem(self, state: &RepositoryState, includes_new_files: bool) -> Option<OperationProblem> {
+        let snapshot = match state.usable_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(sentence) => return Some(OperationProblem::other(sentence)),
         };
-        problem.map_or(Ok(()), |problem| Err(problem.to_owned()))
+        let counts = state.counts()?;
+        match self {
+            Self::StageAll if counts.changes == 0 => Some(OperationProblem::other("There are no changes to stage.")),
+            Self::UnstageAll if counts.staged == 0 => Some(OperationProblem::other("Nothing is staged.")),
+            Self::CommitAll | Self::CommitStaged if is_in_progress(snapshot, OngoingOperationKind::Rebase) => {
+                Some(OperationProblem::other("A rebase is in progress. It has to be finished in a terminal."))
+            }
+            Self::CommitAll | Self::CommitStaged if counts.unmerged > 0 => {
+                Some(OperationProblem::other("Some files are in conflict. Solve the conflicts and stage these files first."))
+            }
+            Self::CommitAll if snapshot.ongoing_operation.is_some() => {
+                Some(OperationProblem::other("A merge or the like is in progress. Commit Staged finishes it with what is staged."))
+            }
+            Self::CommitAll if counts.staged > 0 => Some(OperationProblem::other("Something is staged, so only Commit Staged can commit.")),
+            Self::CommitAll if counts.changes == 0 => Some(OperationProblem::other("Nothing has changed since the last commit.")),
+            Self::CommitAll if counts.changes_to_known_files == 0 && !includes_new_files => {
+                Some(OperationProblem::only_new_files("There are only new files, which have to be staged before they can be committed."))
+            }
+            Self::CommitStaged if counts.staged == 0 && !is_in_progress(snapshot, OngoingOperationKind::Merge) => {
+                Some(OperationProblem::other("Nothing is staged."))
+            }
+            Self::Stage | Self::Unstage | Self::SetIdentity | Self::CommitAll | Self::CommitStaged | Self::StageAll | Self::UnstageAll => None,
+        }
     }
 
     /// Returns the operation that the command starts in the repository `snapshot` with `arguments`. `message` is the message of a commit.
@@ -156,6 +159,38 @@ impl OperationCommand {
                 scope: identity_scope_argument(arguments)?,
             }),
         }
+    }
+}
+
+/// Why an operation cannot run right now, from [`OperationCommand::problem`] (GITCHANGES-035, GITCHANGES-036).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OperationProblem {
+    /// The sentence that says why.
+    sentence: String,
+    /// Whether the command is disabled only because new files would be left out (GITCHANGES-036).
+    is_only_new_files: bool,
+}
+
+impl OperationProblem {
+    /// Creates the problem that `sentence` says, which is not about new files that are left out.
+    pub(crate) fn other(sentence: impl Into<String>) -> Self {
+        Self { sentence: sentence.into(), is_only_new_files: false }
+    }
+
+    /// Creates the problem that only new files would be committed, which the setting leaves out (GITCHANGES-036).
+    fn only_new_files(sentence: &str) -> Self {
+        Self { sentence: sentence.to_owned(), is_only_new_files: true }
+    }
+
+    /// Returns the sentence that says why.
+    pub(crate) fn sentence(&self) -> &str {
+        &self.sentence
+    }
+
+    /// Returns the sentence when the command is disabled only because new files would be left out, as the Commit button's tooltip says
+    /// (GITCHANGES-036).
+    pub(crate) fn only_new_files_sentence(self) -> Option<String> {
+        self.is_only_new_files.then_some(self.sentence)
     }
 }
 

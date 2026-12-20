@@ -992,3 +992,34 @@ fn message_bar_when_another_solution_is_opened_should_show_the_rebase_notice_of_
     assert_eq!(without_rebase, "", "the other repository has no rebase");
     assert!(changes.bar_text().to_lowercase().contains("terminal"), "then its own rebase is named: {:?}", changes.bar_text());
 }
+
+/// Covers GITCONFLICT-003 and GITBASE-034: a failure while a rebase is in progress stays until it is closed, and then the bar says again that the rebase
+/// has to be finished in a terminal.
+#[test]
+fn message_bar_when_staging_fails_during_a_rebase_should_keep_the_failure_until_it_is_closed() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+    let failure = OperationOutcome::Failed { reason: rustide_git::FailureReason::Other, message: GitMessage::from_output(b"fatal: index locked") };
+
+    // Act
+    changes.run("git.stage-all", &[]);
+    changes.git.shell.end_next_operation(failure, &snapshot).expect("staging ran");
+    let failed = changes.bar_text();
+    changes.run("git.close-message", &[]);
+    let after_closing = changes.bar_text();
+
+    // Assert
+    assert!(failed.contains("index locked"), "the failure stays while the rebase goes on: {failed:?}");
+    assert!(after_closing.to_lowercase().contains("terminal"), "the rebase is named once the failure is closed: {after_closing:?}");
+}

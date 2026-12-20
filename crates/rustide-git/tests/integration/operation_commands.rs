@@ -529,6 +529,70 @@ fn commands_when_there_is_no_usable_repository_should_be_disabled_and_say_why() 
     }
 }
 
+/// Covers GITBASE-015 and GITBASE-082: another solution shows neither the running operation nor the records of the repository that was closed.
+#[test]
+fn stage_when_another_solution_is_opened_should_leave_its_operations_out_of_the_new_repository_state() {
+    // Arrange
+    let original = simple_snapshot();
+    let other = RepositorySnapshot { top_folder: work_path("../Another"), ..original.clone() };
+    let mut shell = GitShell::with_snapshot(&original).expect("the repository is read");
+    let outcome = shell.run("git.stage-all", &[]);
+    let operation = shell.next_operation().expect("the operation runs");
+
+    // Act
+    shell.open_solution(&other.top_folder);
+    shell.answer_reads(&other);
+    let while_running = (field(&shell.repository(), "/runningOperation"), field(&shell.repository(), "/operations"));
+    let _ended = operation.end(DONE);
+    shell.answer_reads(&other);
+
+    // Assert
+    assert!(number(&outcome).is_some());
+    assert_eq!(while_running, (Some(Value::Null), Some(json!([]))), "the operation of the closed repository does not show");
+    assert_eq!(field(&shell.repository(), "/runningOperation"), Some(Value::Null));
+    assert_eq!(field(&shell.repository(), "/operations"), Some(json!([])), "nor does its result");
+}
+
+/// Covers GITBASE-015, GITBASE-030 and GITBASE-033: operations that wait for their turn do not run after their solution was closed or another one was
+/// opened, and say so when their repository is shown again.
+#[test]
+fn stage_when_its_solution_is_gone_should_not_run_the_operations_that_were_waiting() {
+    // Arrange
+    let original = sample_snapshot();
+    let other = RepositorySnapshot { top_folder: work_path("../Another"), ..simple_snapshot() };
+
+    for closed in [false, true] {
+        let case = if closed { "closed" } else { "another solution" };
+        let mut shell = GitShell::with_snapshot(&original).expect("the repository is read");
+        let first_number = number(&shell.run("git.stage-all", &[]));
+        let queued_number = number(&shell.run("git.stage", &[("path", &path("srcs.txt"))]));
+        let first = shell.next_operation().expect("the first operation runs");
+        assert!(shell.next_operation().is_none(), "the second one waits: {case}");
+
+        // Act
+        if closed {
+            shell.close_solution();
+        } else {
+            shell.open_solution(&other.top_folder);
+            shell.answer_reads(&other);
+        }
+        let _ended = first.end(DONE);
+        shell.context.run_until_parked();
+        if !closed {
+            shell.answer_reads(&other);
+        }
+        let ran_next = shell.next_operation().is_some();
+        shell.open_solution(&original.top_folder);
+        shell.answer_reads(&original);
+
+        // Assert
+        assert!(first_number.is_some() && queued_number.is_some(), "case: {case}");
+        assert!(!ran_next, "no waiting operation runs once its solution is gone: {case}");
+        assert_eq!(result(&shell, queued_number), Some(json!("failed")), "the waiting operation did not pretend to work: {case}");
+        assert!(shell.operation(queued_number.unwrap_or_default()).and_then(|operation| field(&operation, "/problem")).is_some(), "case: {case}");
+    }
+}
+
 /// Covers GITBASE-096.
 #[test]
 fn set_identity_when_given_a_name_and_an_address_should_hand_them_to_git() {

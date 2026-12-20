@@ -59,6 +59,9 @@ pub enum TreeViewEvent {
 /// Builds the rows of a tree at a range of indices.
 type RowBuilder = Rc<dyn Fn(Range<usize>, &App) -> Vec<TreeRow>>;
 
+/// The byte ranges of a row's text that have a style, each with that style.
+type TextHighlights = Vec<(Range<usize>, HighlightStyle)>;
+
 /// The rows of a tree: how many there are, and how to build those that are drawn.
 #[derive(Clone)]
 struct RowSource {
@@ -606,13 +609,32 @@ impl RowRenderer<'_> {
         let strike = row.is_struck_through.then(|| StrikethroughStyle { thickness: px(thickness), color: Some(text_color) });
         let highlights = text_highlights(row, self.theme, self.marks.colors, strike);
         let selector_name = SharedString::from(self.name);
+        let suffix_selector = SharedString::from(self.name);
         let mut text = div()
             .debug_selector(move || format!("{selector_name}-row-{index}-text"))
             .min_w_0()
-            .truncate()
             .line_height(px(self.theme.metrics.search_match_height.get()))
-            .text_color(text_color)
-            .child(StyledText::new(row.text.clone()).with_highlights(highlights));
+            .text_color(text_color);
+        let suffix_parts = row.dimmed_suffix_start.and_then(|start| {
+            let name = row.text.get(..start.get())?;
+            let suffix = row.text.get(start.get()..)?;
+            Some((start.get(), name, suffix))
+        });
+        text = match suffix_parts {
+            Some((boundary, name, suffix)) => {
+                let (name_highlights, suffix_highlights) = split_highlights(&highlights, boundary);
+                text.flex()
+                    .flex_row()
+                    .child(div().min_w_0().truncate().child(StyledText::new(SharedString::from(name.to_owned())).with_highlights(name_highlights)))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("{suffix_selector}-row-{index}-text-suffix"))
+                            .flex_none()
+                            .child(StyledText::new(SharedString::from(suffix.to_owned())).with_highlights(suffix_highlights)),
+                    )
+            }
+            None => text.truncate().child(StyledText::new(row.text.clone()).with_highlights(highlights)),
+        };
         if row.is_bold {
             text = text.font_weight(FontWeight::BOLD);
         }
@@ -705,7 +727,7 @@ impl RowRenderer<'_> {
 
 /// Returns the parts of the row's text that have a style behind, through or in front of them: a fill where a search found the
 /// text, a line when `strike` is set, and the dimmer color of a dimmed suffix.
-fn text_highlights(row: &TreeRow, theme: &Theme, look: RowColors, strike: Option<StrikethroughStyle>) -> Vec<(Range<usize>, HighlightStyle)> {
+fn text_highlights(row: &TreeRow, theme: &Theme, look: RowColors, strike: Option<StrikethroughStyle>) -> TextHighlights {
     let colors = &theme.colors;
     let end = row.text.len();
     let suffix_start = row.dimmed_suffix_start.map(|start| start.get().min(end));
@@ -736,6 +758,23 @@ fn text_highlights(row: &TreeRow, theme: &Theme, look: RowColors, strike: Option
             (*start < *stop).then(|| (*start..*stop, style(is_match, is_dimmed)))
         })
         .collect()
+}
+
+/// Returns the highlights of a row that is laid out as a name up to `boundary` and a suffix after it, each with ranges from the start of its own text.
+fn split_highlights(highlights: &[(Range<usize>, HighlightStyle)], boundary: usize) -> (TextHighlights, TextHighlights) {
+    let mut name = Vec::new();
+    let mut suffix = Vec::new();
+    for (range, style) in highlights {
+        let name_end = range.end.min(boundary);
+        if range.start < name_end {
+            name.push((range.start..name_end, *style));
+        }
+        let suffix_start = range.start.max(boundary);
+        if suffix_start < range.end {
+            suffix.push((suffix_start.saturating_sub(boundary)..range.end.saturating_sub(boundary), *style));
+        }
+    }
+    (name, suffix)
 }
 
 /// Returns the last part of the command identifier `command`, which names its button in debug selectors: `stage` for `git.stage`.

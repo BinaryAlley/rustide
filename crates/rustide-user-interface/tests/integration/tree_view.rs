@@ -382,3 +382,30 @@ fn render_when_a_tree_has_row_geometry_should_draw_hit_test_and_page_with_it() {
     let row = scrolled.expect("the row scrolled to is drawn");
     assert!(row.top() >= px(0.0) && row.bottom() <= px(200.0), "row 10 is in view: {row:?}");
 }
+
+/// Covers GITCONFLICT-011: a dimmed suffix stays visible when the name before it is too long for the row.
+#[test]
+fn render_when_a_row_has_a_long_name_and_a_dimmed_suffix_should_keep_the_suffix_in_view() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new().with_name("conflict"));
+    let long_name = format!("{}.cs", "a-very-long-file-name-".repeat(20));
+    let suffix_start = long_name.len();
+    let highlighted = TreeRow {
+        highlights: vec![ByteOffset::new(0)..ByteOffset::new(4), ByteOffset::new(suffix_start + 1)..ByteOffset::new(suffix_start + 3)],
+        ..TreeRow::new(0, long_name, "file")
+    };
+    let rows = vec![highlighted.with_dimmed_suffix(" [both modified]")];
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(rows, None, view_context)));
+    window.simulate_resize(size(px(240.0), px(100.0)));
+    window.run_until_parked();
+    let row = window.debug_bounds("conflict-row-0").expect("the row is drawn");
+
+    // Act
+    let suffix = window.debug_bounds("conflict-row-0-text-suffix");
+
+    // Assert
+    let suffix = suffix.expect("the dimmed suffix is drawn");
+    assert!(suffix.size.width > px(0.0) && suffix.left() >= row.left() && suffix.right() <= row.right(), "the suffix stays in the row: {suffix:?}, {row:?}");
+}

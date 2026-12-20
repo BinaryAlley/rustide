@@ -148,7 +148,7 @@ struct CommitInfo {
     label: &'static str,
     /// Whether the button is enabled.
     is_enabled: bool,
-    /// Why it is disabled, or `None` when it is enabled.
+    /// The tooltip, only while it is disabled because new files would be left out (GITCHANGES-007, GITCHANGES-036).
     tooltip: Option<String>,
     /// Whether something is staged, which chooses the command and the menu's labels.
     has_staged: bool,
@@ -518,7 +518,12 @@ impl GitChangesWindow {
     fn commit_info(service: &GitService, repository: &RepositoryState, app: &App) -> CommitInfo {
         let has_staged = repository.should_commit_staged();
         let problem = service.commit_problem(app);
-        CommitInfo { label: if has_staged { "Commit Staged" } else { "Commit All" }, is_enabled: problem.is_ok(), tooltip: problem.err(), has_staged }
+        CommitInfo {
+            label: if has_staged { "Commit Staged" } else { "Commit All" },
+            is_enabled: problem.is_ok(),
+            tooltip: service.commit_tooltip(app),
+            has_staged,
+        }
     }
 
     /// Returns the message bar as it is now, or `None` when there is none.
@@ -665,7 +670,7 @@ impl GitChangesWindow {
                 "kind": "button",
                 "command": "git.section-options",
                 "tooltip": "Options",
-                "isImplemented": false,
+                "isImplemented": CommandDispatcher::is_menu_implemented(app, &section_menu()),
                 "isEnabled": true,
                 "dropDown": { "command": "git.section-options", "isOpen": is_open, "rows": menu_rows_state(&section_menu(), app) },
             }));
@@ -1160,7 +1165,7 @@ fn command_handler(id: CommandId, window: &Entity<GitChangesWindow>) -> CommandH
 /// Returns a [`RegistrationError`] when a command or state with the same identifier is registered already, so also when this is called twice.
 pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, docking: &Entity<DockingService>) -> Result<(), RegistrationError> {
     for command in placeholder_commands() {
-        CommandDispatcher::register(app, command, None)?;
+        CommandDispatcher::register_placeholder(app, command)?;
     }
     set_commit_condition_labels(app, service);
     set_stash_enablements(app, service);
@@ -1809,11 +1814,8 @@ impl GitChangesWindow {
             let bounds = ToolbarButtonBounds::default();
             let click_bounds = Rc::clone(&bounds);
             let tip_bounds = Rc::clone(&bounds);
-            let glyph = div()
-                .relative()
-                .flex()
-                .child(icon("additional-operations", window))
-                .child(div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)));
+            let is_implemented = CommandDispatcher::is_menu_implemented(context, &section_menu());
+            let glyph = chevron_with_wash("additional-operations", !is_implemented, theme, window);
             let selector_debug = selector.clone();
             let button = div()
                 .id(ElementId::Name(selector.into()))
