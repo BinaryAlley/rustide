@@ -43,6 +43,13 @@ impl OptionsSetting {
         Self { setting: Some(setting.name), ..Self::planned(label) }
     }
 
+    /// Creates a check box labelled `label` that switches the setting `name` of another feature, which is an on or off one. Features do not know each other, so
+    /// a page with it asks first whether that setting is registered, each time, with [`crate::OptionsItem::Following`], and has [`Self::planned`] in its place
+    /// while it is not.
+    pub const fn check_box_named(name: &'static str, label: &'static str) -> Self {
+        Self { setting: Some(name), ..Self::planned(label) }
+    }
+
     /// Creates a check box labelled `label` for a setting that Rustide does not have yet. It is drawn in the not-implemented red and cannot be used
     /// (OPTIONS-033).
     pub const fn planned(label: &'static str) -> Self {

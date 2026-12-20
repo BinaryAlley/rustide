@@ -7,7 +7,7 @@ use gpui::{App, TestAppContext};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_user_interface::{
     CommandDispatcher, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, OptionsText, RegistrationError, Setting, SettingsRegistry,
-    StateRegistry, register_options_entry, register_options_page,
+    StateRegistry, register_mcp, register_options_entry, register_options_page,
 };
 use serde_json::{Value, json};
 
@@ -504,5 +504,90 @@ fn options_settings_when_a_feature_uses_a_setting_of_mcp_should_refuse_it() {
         assert_ne!(shell.listed(&everything).get("isForUserOnly"), Some(&json!(false)), "{name}");
         assert!(!shell.in_force(&everything), "{name} is in force");
         assert_eq!(shell.on_disk(), Value::Null, "{name} is written");
+    }
+}
+
+/// Covers QUICKFIND-040 and OPTIONS-070: a check box for the setting of another feature, which is known by its name only, is like one for a setting that the
+/// page's own feature has: the window shows the same, and OK puts in force what was chosen there.
+#[test]
+fn check_box_named_when_the_setting_is_registered_should_be_like_check_box() {
+    let shown = [OptionsSetting::check_box(&IS_NEW, "New"), OptionsSetting::check_box_named(IS_NEW.name, "New")].map(|check_box| {
+        // Arrange
+        let shell = OptionsShell::new().expect("the shell can be set up");
+        let registered = shell.shell.context.update(|app| {
+            SettingsRegistry::register(app, &IS_NEW).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+            let contents = vec![OptionsItem::Setting(check_box.harmless_for_agents())];
+            register_options_page(app, OptionsPage { entry: entry_of("alpha.named", "Named", Some("alpha"), Some(300)), contents })
+        });
+        shell.open_at("alpha.named");
+        let at_first = shell.window_field("contents");
+
+        // Act
+        let chosen = shell.choose(&IS_NEW, true);
+        let while_open = (shell.window_field("contents"), shell.in_force(&IS_NEW));
+        shell.run("options.accept", &[]);
+        shell.settle();
+
+        // Assert
+        assert_eq!((registered, chosen), (Ok(()), CommandOutcome::Completed));
+        assert_eq!((while_open.1, shell.in_force(&IS_NEW)), (false, true));
+        assert_eq!(shell.on_disk().get(IS_NEW.name), Some(&json!(true)));
+        (at_first, while_open.0, shell.listed(&IS_NEW))
+    });
+    assert_eq!(shown[0], shown[1]);
+}
+
+/// Covers OPTIONS-071: a check box named after a setting that nobody registered makes the page fail with that name, as for any other, also among items that
+/// follow something. A page that shows the setting of another feature therefore asks first whether it is there.
+#[test]
+fn check_box_named_when_the_setting_is_not_registered_should_be_refused() {
+    // Arrange
+    let shell = OptionsShell::new().expect("the shell can be set up");
+    let check_box = || OptionsItem::Setting(OptionsSetting::check_box_named(IS_NEW.name, "New"));
+    let page = |id, contents| OptionsPage { entry: entry_of(id, "Named", Some("alpha"), Some(300)), contents };
+
+    // Act
+    let results = shell.shell.context.update(|app| {
+        let following = OptionsItem::Following(Rc::new(move |_| vec![check_box()]));
+        [page("alpha.named", vec![check_box()]), page("alpha.following", vec![following])].map(|refused| register_options_page(app, refused))
+    });
+
+    // Assert
+    let unknown = || Err(RegistrationError::UnknownSetting { name: IS_NEW.name });
+    assert_eq!(results, [unknown(), unknown()]);
+}
+
+/// Covers MCPOPTIONS-051: a setting that decides what agents may do stays out of the pages of features, also when it is named and registered, and cannot be
+/// changed there.
+#[test]
+fn check_box_named_when_the_setting_decides_about_agents_should_stay_out() {
+    for name in ["mcp.enabled", "mcp.allow-run-programs", "mcp."] {
+        // Arrange
+        let everything: Setting<bool> = Setting { name, default: false, description: "Whether agents may do everything." };
+        let shell = OptionsShell::new().expect("the shell can be set up");
+        let check_box = move || OptionsItem::Setting(OptionsSetting::check_box_named(name, "Everything").harmless_for_agents());
+        let page = |id, contents| OptionsPage { entry: entry_of(id, "Agents", Some("alpha"), Some(300)), contents };
+
+        // Act
+        let (registered, on_the_page, following) = shell.shell.context.update(|app| {
+            let registered = register_mcp(app).is_ok();
+            let items = OptionsItem::Following(Rc::new(move |_| vec![check_box()]));
+            let working = OptionsItem::Setting(OptionsSetting::check_box(&IS_ON, "On"));
+            (
+                registered,
+                register_options_page(app, page("alpha.named", vec![check_box()])),
+                register_options_page(app, page("alpha.following", vec![working, items])),
+            )
+        });
+        shell.open_at("alpha.following");
+        let chosen = shell.choose(&everything, true);
+        shell.run("options.accept", &[]);
+        shell.settle();
+
+        // Assert
+        assert!(registered && on_the_page.is_err() && following.is_ok(), "{name}: {on_the_page:?}, {following:?}");
+        assert!(matches!(chosen, CommandOutcome::Failed { .. }), "{name}: {chosen:?}");
+        assert_ne!(shell.listed(&everything).get("isForUserOnly"), Some(&json!(false)), "{name}");
+        assert!(!shell.in_force(&everything), "{name} is in force");
     }
 }

@@ -18,6 +18,9 @@ const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-file
 /// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).
 const QUICK_FIND_SETTINGS: [&str; 4] = ["find.fill-from-editor", "find.limit-to-selection", "find.show-informational-messages", "find.show-warning-messages"];
 
+/// The setting of Find in Files that keeps the results of every search, which the page of Quick Find shows (QUICKFIND-040).
+const KEEP_RESULTS: &str = "find-in-files.keep-results-by-default";
+
 /// The entries of the tree in their order, one on each line and two spaces further in for each level (OPTIONS-030 and OPTIONS-034).
 const TREE: &str = "\
 MCP
@@ -447,8 +450,8 @@ fn options_window_when_the_external_items_are_switched_on_should_do_the_same_as_
     assert_eq!(after_the_search_box, (Some(false), Some(false)));
 }
 
-/// Covers QUICKFIND-040, OPTENV-006 and OPTIONS-033: the page has its settings in the order of the specification. Four work, and the others are there in red
-/// and cannot be changed.
+/// Covers QUICKFIND-040, OPTENV-006 and OPTIONS-033: the page has its settings in the order of the specification. Five work, and the other one is there in red
+/// and cannot be changed. Keeping the results of searches belongs to Find in Files, and is off at first.
 #[test]
 fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_what_does_not_yet() {
     // Arrange
@@ -469,7 +472,7 @@ fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_w
         ("Automatically populate Find What with text from the editor", works),
         ("Automatically limit search to selection", works),
         ("Use editor background in the Find All References tool window", is_planned),
-        ("Keep search results by default", is_planned),
+        ("Keep search results by default", works),
     ];
     assert_eq!(opened, CommandOutcome::Completed);
     assert_eq!(shown, expected.map(|(label, (is_implemented, is_enabled))| (label, is_implemented, is_enabled)));
@@ -477,6 +480,53 @@ fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_w
         let setting = contents.iter().find(|item| text(item, "setting") == name);
         assert_eq!(setting.and_then(|item| is_on(item, "value")), Some(true), "{name} is on at first");
     }
+    let kept = contents.iter().find(|item| text(item, "label") == "Keep search results by default").cloned().unwrap_or_default();
+    assert_eq!((text(&kept, "setting"), is_on(&kept, "value")), (KEEP_RESULTS, Some(false)), "{kept}");
+}
+
+/// Covers QUICKFIND-040 and FINDFILES-037: with the check box ticked and OK, the searches from then on keep their results; with Cancel nothing changes.
+#[test]
+fn options_window_when_keeping_results_is_switched_on_should_keep_those_of_the_next_searches() {
+    for (close, is_kept) in [("options.cancel", false), ("options.accept", true)] {
+        // Arrange
+        let shell = EditShell::new().expect("the workbench opens");
+        shell.open("Shop.txt", "one two\n").expect("the file opens");
+        let find = |word: &str| {
+            let outcome = shell.run("find-in-files.find-all", &[("text", word), ("lookIn", "current-document")]);
+            shell.settle();
+            assert!(matches!(outcome, CommandOutcome::Started { .. }), "{word}: {outcome:?}");
+        };
+        let windows = || {
+            let listed = shell.state("find-in-files.results-windows").get("windows").and_then(Value::as_array).cloned().unwrap_or_default();
+            listed.iter().map(|window| (text(window, "title").to_owned(), window.get("isKept").and_then(Value::as_bool))).collect::<Vec<_>>()
+        };
+        find("one");
+        let before = windows();
+        open_page(&shell, "Environment > Find and Replace");
+
+        // Act
+        let chosen = shell.run("options.set-value", &[("setting", KEEP_RESULTS), ("value", "true")]);
+        shell.run(close, &[]);
+        find("two");
+
+        // Assert
+        assert_eq!((chosen, before), (CommandOutcome::Completed, vec![("Find \"one\"".to_owned(), Some(false))]), "{close}");
+        assert_eq!(windows(), [("Find \"two\"".to_owned(), Some(is_kept))], "{close}");
+    }
+}
+
+/// Covers QUICKFIND-040 and OPTIONS-081: agents may change whether results are kept, as they may keep them themselves.
+#[test]
+fn options_settings_when_read_should_say_that_agents_may_keep_results_by_default() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+
+    // Act
+    let listed = shell.state("options.settings").as_array().cloned().unwrap_or_default();
+
+    // Assert
+    let setting = listed.iter().find(|setting| text(setting, "name") == KEEP_RESULTS).cloned().unwrap_or_default();
+    assert_eq!((text(&setting, "page"), setting.get("isForUserOnly")), ("environment.find-and-replace", Some(&json!(false))), "{setting}");
 }
 
 /// Covers OPTIONS-079 and QUICKFIND-040: what Rustide remembers without a page is in no page of the window, but can be read.
@@ -492,7 +542,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     let registered = shell.context.read(SettingsRegistry::settings);
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
-    let expected: Vec<&str> = [ASK_BEFORE_GLOBAL_UNDO].into_iter().chain(QUICK_FIND_SETTINGS).chain([EXTERNAL_ITEMS]).collect();
+    let expected: Vec<&str> = [ASK_BEFORE_GLOBAL_UNDO, KEEP_RESULTS].into_iter().chain(QUICK_FIND_SETTINGS).chain([EXTERNAL_ITEMS]).collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }
 

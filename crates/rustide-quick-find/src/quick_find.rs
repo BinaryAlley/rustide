@@ -7,7 +7,7 @@ use rustide_commands::{CommandError, CommandId};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
     DocumentEntry, DocumentWell, DocumentWellEvent, ExpressionTarget, FileSearches, GroupPlace, NewText, OptionsEntry, OptionsItem, OptionsPage,
-    OptionsSetting, RegistrationError, SharedSearch, SolutionService, StateRegistry, ToolWindowText, register_options_page,
+    OptionsSetting, RegistrationError, SettingsRegistry, SharedSearch, SolutionService, StateRegistry, ToolWindowText, register_options_page,
 };
 use serde_json::{Map, Value, json};
 
@@ -26,6 +26,9 @@ use crate::{
     searched_text::SearchedText,
     wider_search::{follow_end, stop_outdated_steps},
 };
+
+/// The name of the setting of Find in Files that keeps the results of every search, which the page of both shows (QUICKFIND-040).
+const KEEP_RESULTS_BY_DEFAULT: &str = "find-in-files.keep-results-by-default";
 
 /// The state of the boxes (QUICKFIND-042).
 const BOXES_STATE: &str = "quick-find.boxes";
@@ -293,13 +296,21 @@ pub fn register_quick_find_options(app: &mut App) -> Result<(), RegistrationErro
         place: Some(GroupPlace::new(500)),
         search_words: &["Quick Find"],
     };
-    let contents = [
+    let settings = [
         OptionsSetting::check_box(&SharedSearch::SHOW_INFORMATIONAL_MESSAGES, "Display informational messages").harmless_for_agents(),
         OptionsSetting::check_box(&SharedSearch::SHOW_WARNING_MESSAGES, "Display warning messages").harmless_for_agents(),
         OptionsSetting::check_box(&SharedSearch::FILL_FROM_EDITOR, "Automatically populate Find What with text from the editor").harmless_for_agents(),
         OptionsSetting::check_box(&LIMIT_TO_SELECTION, "Automatically limit search to selection").harmless_for_agents(),
         OptionsSetting::planned("Use editor background in the Find All References tool window"),
-        OptionsSetting::planned("Keep search results by default"),
     ];
-    register_options_page(app, OptionsPage { entry, contents: contents.map(OptionsItem::Setting).to_vec() })
+    let keeping = OptionsItem::Following(Rc::new(|page_app| vec![OptionsItem::Setting(keeping_results(page_app))]));
+    let contents = settings.map(OptionsItem::Setting).into_iter().chain([keeping]).collect();
+    register_options_page(app, OptionsPage { entry, contents })
+}
+
+/// Returns the check box for the setting of Find in Files that keeps the results of every search. Without that feature nothing would follow it.
+fn keeping_results(app: &App) -> OptionsSetting {
+    let label = "Keep search results by default";
+    let is_there = SettingsRegistry::settings(app).iter().any(|(name, _)| *name == KEEP_RESULTS_BY_DEFAULT);
+    if is_there { OptionsSetting::check_box_named(KEEP_RESULTS_BY_DEFAULT, label).harmless_for_agents() } else { OptionsSetting::planned(label) }
 }
